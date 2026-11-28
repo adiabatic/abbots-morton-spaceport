@@ -12,11 +12,12 @@
 //!
 //! A certificate does not show that HarfBuzz applies the rule; `gate:conform` checks that over the compiled font. A certificate shows that the rule is reachable under the kernel's own settlement. The fold's unreachable-rule check cannot show this, because it replays only the table's own rows, and a row is reachable only if its left state is.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 use crate::crossconfig::{ImportedRow, Spellings};
 use crate::fixpoint::right_token_label;
-use crate::fold::{LabelRows, Rule, boundaryish, first_match, rules_by_input};
+use crate::fold::{KeyedRows, LabelRows, Rule, boundaryish, first_match, rules_by_input};
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::options::WindowOptions;
@@ -39,6 +40,34 @@ const EDGE_LABEL: &str = "#EDGE";
 
 /// The chain length of a row no start row reaches through the successor relation.
 pub const UNREACHED: u32 = u32::MAX;
+
+/// Every row's shortest row chain as [`certify`] and the exchange read it, a row at a time: whole ([`RowChains`]) or parked as stretches ([`ParkedChains`]).
+pub trait Chains {
+    /// How many rows row `row`'s chain holds before it, or [`UNREACHED`] for a row no start row reaches.
+    fn length(&self, row: usize) -> u32;
+
+    /// The row that row `row` is reached from, which means something only for a reached row that is no start row.
+    fn parent(&self, row: usize) -> u32;
+
+    /// The rows of `row`'s chain, the start row first and `row` itself last, or `None` for an unreached row.
+    fn chain(&self, row: usize) -> Option<Vec<usize>> {
+        let length = self.length(row);
+        if length == UNREACHED {
+            return None;
+        }
+        let mut chain: Vec<usize> = Vec::with_capacity(length as usize + 1);
+        let mut at = row;
+        loop {
+            chain.push(at);
+            if self.length(at) == 0 {
+                break;
+            }
+            at = self.parent(at) as usize;
+        }
+        chain.reverse();
+        Some(chain)
+    }
+}
 
 /// Every row's shortest row chain: the row it is reached from, and how many rows the chain holds before it (zero for a start row). Because the rows are in key order, a row's successors are a few contiguous runs found by binary search, one for each slot at which a successor's window may stop carrying slots. A run is scanned at most once, because every row in it is assigned the first time. A row the pass never reaches keeps [`UNREACHED`], which the fold ranks as the longest chain.
 pub struct RowChains {
@@ -184,25 +213,7 @@ impl RowChains {
         &self.dist
     }
 
-    /// The rows of `row`'s chain, the start row first and `row` itself last, or `None` for an unreached row.
-    fn chain(&self, row: usize) -> Option<Vec<usize>> {
-        if self.dist[row] == UNREACHED {
-            return None;
-        }
-        let mut chain: Vec<usize> = Vec::with_capacity(self.dist[row] as usize + 1);
-        let mut at = row;
-        loop {
-            chain.push(at);
-            if self.dist[at] == 0 {
-                break;
-            }
-            at = self.parent[at] as usize;
-        }
-        chain.reverse();
-        Some(chain)
-    }
-
-    /// The chains as they wait parked ([`ParkedChains`]). A chain length past what a stretch's byte holds is refused, naming the field.
+    /// The chains parked ([`ParkedChains`]). A chain length past what a stretch's byte holds is refused, naming the field.
     pub fn park(self) -> Result<ParkedChains, String> {
         let Self { dist, parent } = self;
         let opens =
@@ -212,7 +223,7 @@ impl RowChains {
             starts: Vec::with_capacity(count),
             dists: Vec::with_capacity(count),
             parents: Vec::with_capacity(count),
-            rows: dist.len(),
+            last: Cell::new(0),
         };
         for row in (0..dist.len()).filter(|&row| opens(row)) {
             let length = match dist[row] {
@@ -240,32 +251,44 @@ impl RowChains {
 /// The byte a parked stretch holds for [`UNREACHED`]; every finite chain length it holds is below it.
 const PARKED_UNREACHED: u8 = u8::MAX;
 
-/// Every row's shortest row chain as it waits parked for the cross-configuration exchange ([`crate::fold::Parked`]): the stretches of consecutive rows that share a parent and a chain length, each its first row, its length in a byte and its parent. The three fields are three arrays, because as one struct padding would take a stretch from nine bytes to twelve. A successor query gives its parent and length to contiguous runs of rows in key order, so a stretch usually spans several rows.
+impl Chains for RowChains {
+    fn length(&self, row: usize) -> u32 {
+        self.dist[row]
+    }
+
+    fn parent(&self, row: usize) -> u32 {
+        self.parent[row]
+    }
+}
+
+/// Every row's shortest row chain as a parked product holds it ([`crate::fold::Parked`]): the stretches of consecutive rows that share a parent and a chain length, each its first row, its length in a byte and its parent. The three fields are three arrays, because as one struct padding would take a stretch from nine bytes to twelve. A successor query gives its parent and length to contiguous runs of rows in key order, so a stretch usually spans several rows.
+///
+/// A row's stretch is the last one that starts at or before it. `last` is the stretch the last row asked about lay in: a reader that asks in row order, as the fold's replay does, finds the next row in that stretch or the one after it, and any other row by binary search.
 pub struct ParkedChains {
     starts: Vec<u32>,
     dists: Vec<u8>,
     parents: Vec<u32>,
-    rows: usize,
+    last: Cell<usize>,
 }
 
 impl ParkedChains {
-    /// Every row's chain length and parent again, as [`RowChains::over`] found them.
-    pub fn unpark(self) -> RowChains {
-        let mut dist: Vec<u32> = Vec::with_capacity(self.rows);
-        let mut parent: Vec<u32> = Vec::with_capacity(self.rows);
-        for (at, (&length, &from)) in self.dists.iter().zip(&self.parents).enumerate() {
-            let end = self
-                .starts
-                .get(at + 1)
-                .map_or(self.rows, |&next| next as usize);
-            let length = match length {
-                PARKED_UNREACHED => UNREACHED,
-                length => u32::from(length),
-            };
-            dist.resize(end, length);
-            parent.resize(end, from);
-        }
-        RowChains { dist, parent }
+    /// The stretch row `row` lies in.
+    fn stretch(&self, row: usize) -> usize {
+        let past = |at: usize| {
+            self.starts
+                .get(at)
+                .is_none_or(|&start| start as usize > row)
+        };
+        let last = self.last.get();
+        let at = if self.starts[last] as usize <= row && past(last + 1) {
+            last
+        } else if !past(last + 1) && past(last + 2) {
+            last + 1
+        } else {
+            self.starts.partition_point(|&start| start as usize <= row) - 1
+        };
+        self.last.set(at);
+        at
     }
 
     /// How many stretches the rows' chains take.
@@ -282,6 +305,19 @@ impl ParkedChains {
         self.starts.capacity() * size_of::<u32>()
             + self.dists.capacity()
             + self.parents.capacity() * size_of::<u32>()
+    }
+}
+
+impl Chains for ParkedChains {
+    fn length(&self, row: usize) -> u32 {
+        match self.dists[self.stretch(row)] {
+            PARKED_UNREACHED => UNREACHED,
+            length => u32::from(length),
+        }
+    }
+
+    fn parent(&self, row: usize) -> u32 {
+        self.parents[self.stretch(row)]
     }
 }
 
@@ -314,11 +350,11 @@ fn partition(rows: &LabelRows<'_>, before: impl Fn(&[&str; 6]) -> bool) -> usize
 /// A rule no own row first-matches is a guard rule, reached only by rows the configuration imported ([`crate::crossconfig`]), and `guard` gives its certificate ([`guard_certificate`]).
 ///
 /// A hand-built test product can get an empty list instead of an error, in two cases: one of a rule's rows has a label the spec models no rune for, or an unreached row's left is no row's outcome. A build's product can do neither, because every label of an enumeration is a modeled rune or a boundary and every letter left is some window's outcome. `run_build`'s witness stage fails a table whose certificate count differs from its rule count, so an empty list cannot reach a font; the errors here are the check meant to catch a build's wrong slot restriction.
-pub fn certify(
+pub fn certify<'a>(
     index: &SpecIndex,
     options: &mut WindowOptions<'_>,
-    chains: &RowChains,
-    rows: &LabelRows<'_>,
+    chains: &impl Chains,
+    rows: &impl KeyedRows<'a>,
     rules: &[Rule],
     first_rows: &[Vec<usize>],
     guard: &mut GuardHook<'_>,
@@ -448,8 +484,8 @@ pub fn guard_certificate(
 }
 
 /// The error message for a rule none of whose replayed rows lies on a row chain. It names the rule, the first such row, and why no chain reaches that row. A producer of the row would be a row whose outcome is the row's left, whose right1 is the row's input, and whose right2, right3, and right4 equal the row's right1, right2, and right3 up to the first `#NA`. This filters the rows by those conditions in that order, and the first condition no row meets is what the worklist admitted without a window to produce it: the left before the input, or an unsupported right slot. When every condition has rows that meet it, no slot is unsupported, and the message says instead that none of those producers lies on a row chain. Returns `None` when no row settles to the row's left at all. The worklist only admits a left it settled in some window, so that happens only in a hand-built product, which gets the empty certificate list.
-fn unreached_rows_error(
-    rows: &LabelRows<'_>,
+fn unreached_rows_error<'a>(
+    rows: &impl KeyedRows<'a>,
     rule_index: usize,
     rule: &Rule,
     row: usize,
@@ -463,7 +499,7 @@ fn unreached_rows_error(
     if producers.is_empty() {
         return None;
     }
-    producers.retain(|&other| rows.right1(other).as_ref() == input);
+    producers.retain(|&other| rows.key(other)[2] == input);
     let finding = if producers.is_empty() {
         format!(
             "has a left no row produces before its input: rows settle to {left}, but none of them before {input}, so that left before this input was never produced"
@@ -498,10 +534,10 @@ fn unreached_rows_error(
 }
 
 /// The tokens one replayed row fixes, and the position of the row's input among them. The tokens are the start row's boundary (left out when it is the run edge), the family of each earlier row's input on the chain, the family of the row's input, and then the row's right slots up to the first `#NA` or `#EDGE`. Tail completion chooses only what follows. Returns `None` for a row no start row reaches, and an error for a label the spec does not model.
-pub(crate) fn fixed_tokens(
+pub(crate) fn fixed_tokens<'a>(
     index: &SpecIndex,
-    chains: &RowChains,
-    rows: &LabelRows<'_>,
+    chains: &impl Chains,
+    rows: &impl KeyedRows<'a>,
     row: usize,
 ) -> Result<Option<(Vec<RightToken>, usize)>, String> {
     let Some(chain) = chains.chain(row) else {
@@ -515,13 +551,9 @@ pub(crate) fn fixed_tokens(
         tokens.push(input_token(index, rows.input_glyph(earlier))?);
     }
     let position = tokens.len();
-    tokens.push(input_token(index, rows.input_glyph(row))?);
-    for label in [
-        &**rows.right1(row),
-        &**rows.right2(row),
-        &**rows.right3(row),
-        &**rows.right4(row),
-    ] {
+    let key = rows.key(row);
+    tokens.push(input_token(index, key[0])?);
+    for label in &key[2..] {
         match slot_token(index, label)? {
             Some(token) => tokens.push(token),
             None => break,
@@ -863,7 +895,7 @@ mod tests {
         ranges
     }
 
-    /// Parked chains read back every row's length and parent, an unreached row and the longest length a stretch's byte holds among them, in one stretch for each run of rows that share both. A chain one row longer is refused, naming the field.
+    /// Parked chains give every row's length and parent, an unreached row and the longest length a stretch's byte holds among them, from one stretch for each run of rows that share both, whether the rows are asked in order, in reverse or each after every other. A chain one row longer is refused, naming the field.
     #[test]
     fn parked_chains_read_back_every_length_a_byte_holds_and_refuse_a_longer_one() {
         let dist = vec![0, 0, 254, 254, 254, UNREACHED, UNREACHED, 1];
@@ -874,9 +906,15 @@ mod tests {
         };
         let parked = chains.park().expect("every length fits a stretch's byte");
         assert_eq!(parked.len(), 5);
-        let read_back = parked.unpark();
-        assert_eq!(read_back.dist, dist);
-        assert_eq!(read_back.parent, parent);
+        let rows = 0..dist.len();
+        let pairs = rows
+            .clone()
+            .flat_map(|first| rows.clone().map(move |second| [first, second]))
+            .flatten();
+        for row in rows.clone().chain(rows.clone().rev()).chain(pairs) {
+            assert_eq!(parked.length(row), dist[row], "row {row}");
+            assert_eq!(Chains::parent(&parked, row), parent[row], "row {row}");
+        }
         let longer = RowChains {
             dist: vec![0, 255],
             parent: vec![UNREACHED, 0],
@@ -1184,7 +1222,7 @@ mod tests {
                 })
             })
             .expect("a letter-left row and a slot label no window before it carries");
-        let mut phantom = real.clone();
+        let mut phantom = *real;
         match slot {
             0 => phantom.left = label,
             1 => phantom.right1 = label,
@@ -1196,7 +1234,7 @@ mod tests {
         phantom_product.settled_records.push(settled);
         let outcome = phantom_product.labels.intern("qsPhantom.unsupported");
         phantom_product.outcomes.push(outcome);
-        phantom_product.transitions.push(phantom.clone());
+        phantom_product.transitions.push(phantom);
         phantom_product.transitions.sort_by(|left, right| {
             left.key(&phantom_product.labels)
                 .cmp(&right.key(&phantom_product.labels))
@@ -1263,15 +1301,14 @@ mod tests {
             );
         }
 
-        let mut bench_row = product
+        let mut bench_row = *product
             .transitions
             .iter()
             .find(|row| {
                 boundaryish(product.labels.text(row.left))
                     && !boundaryish(product.labels.text(row.right1))
             })
-            .expect("a start row with a letter at right1")
-            .clone();
+            .expect("a start row with a letter at right1");
         let mut bench = product.clone();
         bench_row.right2 = bench.labels.intern("qsNever");
         let settled = bench.settled(&bench_row).clone();
@@ -1279,7 +1316,7 @@ mod tests {
         bench.settled_records.push(settled);
         let outcome = bench.labels.intern("qsPhantom.unsupported");
         bench.outcomes.push(outcome);
-        bench.transitions.push(bench_row.clone());
+        bench.transitions.push(bench_row);
         bench
             .transitions
             .sort_by(|left, right| left.key(&bench.labels).cmp(&right.key(&bench.labels)));
@@ -1322,15 +1359,14 @@ mod tests {
             .expect("and folds")
             .decision
             .rules;
-        let mut looped = product
+        let mut looped = *product
             .transitions
             .iter()
             .find(|row| {
                 !boundaryish(product.labels.text(row.left))
                     && !boundaryish(product.labels.text(row.right1))
             })
-            .expect("a letter-left row")
-            .clone();
+            .expect("a letter-left row");
         let mut looped_product = product.clone();
         let left = looped_product.labels.intern("qsPhantom.looped");
         looped.left = left;
@@ -1342,7 +1378,7 @@ mod tests {
         looped.settled = SettledId::at(looped_product.settled_records.len());
         looped_product.settled_records.push(settled);
         looped_product.outcomes.push(left);
-        looped_product.transitions.push(looped.clone());
+        looped_product.transitions.push(looped);
         looped_product.transitions.sort_by(|a, b| {
             a.key(&looped_product.labels)
                 .cmp(&b.key(&looped_product.labels))

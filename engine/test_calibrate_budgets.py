@@ -504,7 +504,7 @@ def test_the_report_states_the_width_each_constant_implies_here(tmp_path, capsys
 
 
 def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tmp_path, capsys):
-    """`render_rows` takes the machine's memory, its cores, and the source tree as arguments, so this test checks the width arithmetic against a stated machine and a fixture tree instead of the machine and checkout running the test. The conformance sweep's second width is beside the corpus build's one process, 10 GB in the tree, which keeps its core, so on twelve cores the sweep is capped at 11 beside 10 GB, and on six cores at 5. The kernel's whole wave, the memo, the tree's 3 settlement configurations' parked products, 2 delta slots and default's fold preparation, comes to 29 GB, below the rendezvous, where the 3 configurations' products read back take 10 GB each, so the build books 30 GB, which fits the 40 GB the reserve leaves of 48 GB, so all three run at once; of 36 GB the reserve leaves 28 GB, so the wave divides the 18 GB left beside the memo and the parked products by a delta slot, capped at the 2 deltas, for 26 GB. The tree's 13 GB from-scratch peak, less a parked product in place of a delta's slot, leaves the 48 GB machine room for both deltas beside `default`, where the start, 39 GB for `default` and both of them, binds over the wave's 35 GB, so both start, booked at 39 GB, though one alone would book 41 GB, its start holding the tree's 28 GB uncapped peak for `default`, whose memo the other delta reads, beside its own 13 GB: the count is the largest that fits, not the last before the first that misses. On the 36 GB machine, whose width leaves room to start only one, that one would book 41 GB where the reserve leaves 28 GB, so none starts."""
+    """`render_rows` takes the machine's memory, its cores, and the source tree as arguments, so this test checks the width arithmetic against a stated machine and a fixture tree instead of the machine and checkout running the test. The conformance sweep's second width is beside the corpus build's one process, 10 GB in the tree, which keeps its core, so on twelve cores the sweep is capped at 11 beside 10 GB, and on six cores at 5. The kernel's whole wave, the memo, the tree's 3 settlement configurations' parked products, 2 delta slots and default's fold preparation, comes to 29 GB, above `default`'s own start at the tree's 28 GB uncapped peak and below the rendezvous, which books 10 GB for each of the 3 configurations, so the build books 30 GB, which fits the 40 GB the reserve leaves of 48 GB, so all three run at once; of 36 GB the reserve leaves 28 GB, so the wave divides the 18 GB left beside the memo and the parked products by a delta slot, capped at the 2 deltas, for 26 GB. The tree's 13 GB from-scratch peak, less a parked product in place of a delta's slot, leaves the 48 GB machine room for both deltas beside `default`, where the start, 39 GB for `default` and both of them, binds over the wave's 35 GB, so both start, booked at 39 GB, though one alone would book 41 GB, its start holding the tree's 28 GB uncapped peak for `default`, whose memo the other delta reads, beside its own 13 GB: the count is the largest that fits, not the last before the first that misses. On the 36 GB machine, whose width leaves room to start only one, that one would book 41 GB where the reserve leaves 28 GB, so none starts."""
     tree = tmp_path / "tree"
     (tree / "engine" / "tools").mkdir(parents=True)
     (tree / "engine" / "tools" / "artifact_cycle.py").write_text(
@@ -516,7 +516,7 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
         f"{cb.KERNEL_DELTA_NAME} = 8_000_000_000\n{cb.KERNEL_MEMO_NAME} = 4_000_000_000\n"
         f"{cb.KERNEL_PARKED_NAME} = 2_000_000_000\n{cb.KERNEL_PREPARATION_NAME} = 3_000_000_000\n"
         f"{cb.KERNEL_SCRATCH_NAME} = 13_000_000_000\n{cb.KERNEL_UNCAPPED_NAME} = 28_000_000_000\n"
-        f"{cb.KERNEL_READ_BACK_NAME} = 10_000_000_000\n",
+        f"{cb.KERNEL_RENDEZVOUS_NAME} = 10_000_000_000\n",
         encoding="utf-8",
     )
     (tree / cb.CONFORM_SOURCE).write_text(
@@ -532,7 +532,10 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
         "its delta wave runs all 3 settlement configurations at once, booked at 30.00 GB of the 40.00 GB the reserve leaves of 48.00 GB ("
         in out
     )
-    assert "every width is booked at no less than the rendezvous, 30.00 GB (READ_BACK_FOLD_BYTES" in out
+    assert (
+        "every width is booked at no less than default's own start, 28.00 GB (UNCAPPED_SCRATCH_PEAK_BYTES), and the rendezvous, 30.00 GB (RENDEZVOUS_FOLD_BYTES"
+        in out
+    )
     assert (
         "it starts at most 2 of the heaviest deltas from scratch beside default, in whole tiers, booked at 39.00 GB"
         in out
@@ -678,7 +681,7 @@ def test_the_kernel_build_row_proposes_no_value_and_names_the_constants_to_re_me
     proposal = _proposal(_block(out, "kernel-build"))
     assert proposal.startswith("  proposal  : no value — ")
     assert cb.KERNEL_DELTA_NAME in proposal and "DEFAULT_MEMO_BYTES" in proposal
-    assert f"{cb.KERNEL_PARKED_NAME} and {cb.KERNEL_READ_BACK_NAME} together" in proposal
+    assert f"{cb.KERNEL_PARKED_NAME} and {cb.KERNEL_RENDEZVOUS_NAME} together" in proposal
     assert " GB" not in proposal
 
 

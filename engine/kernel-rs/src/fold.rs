@@ -6,10 +6,12 @@
 //!
 //! Expansion order is `table.Window.key` order, reached without a global sort. The product's rows are already in key order, so rows sharing an (input, left, right1, right2) prefix are contiguous, and sorting each such run by its two deep labels leaves the whole vector in key order. The per-run sort is stable, so rows that tie on the full key keep their class-row order.
 //!
-//! A build of several configurations runs the same steps through [`Prepared`]: the expansion, the prospect pass and the row chains once, then the rule fold, again for each input that takes in windows another configuration keeps live ([`crate::crossconfig`]), then the checks and the certificates over the configuration's own rows and the imported ones ([`Prepared::finish`]). Between its first rule fold and the exchange the product waits parked ([`Parked`]): its class rows coded against the previous row in blocks, one joint bit a label-grain row and its row chains as stretches, so that every configuration's product waits compact beside the deltas still enumerating; once every configuration has parked, each reads its product back whole ([`Parked::unpark`]). An imported row reaches [`crate::rulefold`] through a [`MergedRows`] view beside the own rows; the prospect pass, the join fold, the reachable-cells check, the row chains, the windows and the digest read only the own rows.
+//! A build of several configurations runs the same steps through [`Prepared`]: the expansion, the prospect pass and the row chains once, then the rule fold, again for each input that takes in windows another configuration keeps live ([`crate::crossconfig`]), then the checks and the certificates over the configuration's own rows and the imported ones ([`Prepared::finish`]). From its first rule fold on the product is parked ([`Parked`]): its class rows coded against the previous row in blocks, one joint bit a label-grain row and its row chains as stretches, so that every configuration's product waits compact beside the deltas still enumerating, and the exchange and the finish read that compact form in place, a block or an input at a time ([`ParkedLabelRows`], [`Parked::fold_inputs`], [`Parked::finish`]). An imported row reaches [`crate::rulefold`] through a [`MergedRows`] view beside the own rows; the prospect pass, the join fold, the reachable-cells check, the row chains, the windows and the digest read only the own rows.
 //!
 //! The replay that checks the outcome partition also records, for each rule, up to [`crate::certificate::ROW_CAP`] of the replayed rows that first-match it, preferring the rows with the shortest row chains. [`crate::certificate`] completes the chain of one of those rows into a string the rule first-matches at the row's own position. These certificates, one per rule, are written into the windows head beside the rules, and the witness stage settles each one to show that every rule is reachable.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -24,7 +26,7 @@ use crate::stream::{
     FixpointProduct, Label, LabelPool, TransitionRow, cell_key, cell_key_repr, key_repr,
     python_repr, python_tuple,
 };
-use crate::types::{AdjustmentToken, CellId, NotesId, Settled, SettledId, Side};
+use crate::types::{AdjustmentToken, CellId, NotesId, SettledId, Side};
 
 type FoldReporter<'a> = dyn FnMut(&str, Duration) + 'a;
 
@@ -92,7 +94,7 @@ pub struct JoinRow {
 /// The decision table keeps the product's label pool and settled-id outcome table, through which windows and digests resolve a row's six labels and its outcome. Settled records and provenance lists are needed only while folding, so they are not kept.
 pub struct DecisionTable {
     pub config: String,
-    pub transitions: Vec<TransitionRow>,
+    pub transitions: Transitions,
     pub labels: LabelPool,
     pub outcomes: Vec<Label>,
     pub rules: Vec<Rule>,
@@ -118,6 +120,75 @@ impl DecisionTable {
     }
 }
 
+/// A decision table's class-grain rows in key order: the coded blocks a fold parked them in ([`Parked`]), which a reader decodes a row at a time, or a plain vector, for a table built from one.
+pub struct Transitions(Held);
+
+enum Held {
+    Rows(Vec<TransitionRow>),
+    Parked(ParkedRows),
+}
+
+impl Transitions {
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            Held::Rows(rows) => rows.len(),
+            Held::Parked(parked) => parked.rows,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The rows in key order.
+    pub fn iter(&self) -> TransitionRows<'_> {
+        TransitionRows(match &self.0 {
+            Held::Rows(rows) => HeldRows::Rows(rows.iter()),
+            Held::Parked(parked) => HeldRows::Parked(parked.iter()),
+        })
+    }
+}
+
+impl From<Vec<TransitionRow>> for Transitions {
+    fn from(rows: Vec<TransitionRow>) -> Self {
+        Self(Held::Rows(rows))
+    }
+}
+
+impl std::fmt::Debug for Transitions {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "Transitions({} rows)", self.len())
+    }
+}
+
+impl<'a> IntoIterator for &'a Transitions {
+    type Item = TransitionRow;
+    type IntoIter = TransitionRows<'a>;
+
+    fn into_iter(self) -> TransitionRows<'a> {
+        self.iter()
+    }
+}
+
+/// [`Transitions::iter`]'s rows.
+pub struct TransitionRows<'a>(HeldRows<'a>);
+
+enum HeldRows<'a> {
+    Rows(std::slice::Iter<'a, TransitionRow>),
+    Parked(ClassRows<'a>),
+}
+
+impl Iterator for TransitionRows<'_> {
+    type Item = TransitionRow;
+
+    fn next(&mut self) -> Option<TransitionRow> {
+        match &mut self.0 {
+            HeldRows::Rows(rows) => rows.next().copied(),
+            HeldRows::Parked(rows) => rows.next(),
+        }
+    }
+}
+
 /// One configuration's join table, `table.JoinTable`.
 #[derive(Debug)]
 pub struct JoinTable {
@@ -139,6 +210,7 @@ pub struct Folded {
 pub type ReplayLefts = HashMap<Rc<str>, HashSet<Rc<str>>>;
 
 /// One label-grain row: the index (`class_row`) of the class row it expanded from, its two deep labels as ids in the product's label pool, and the joint flag the prospect pass sets. Everything else about the row is read from the class row. A configuration's expansion runs to tens of millions of rows and is held through the cross-configuration exchange, so the row holds pool ids, not shared strings, in twelve bytes.
+#[derive(Clone, Copy)]
 pub struct FoldRow {
     pub class_row: u32,
     pub right3: Label,
@@ -150,22 +222,38 @@ pub struct FoldRow {
 #[derive(Clone, Copy)]
 pub struct LabelRows<'a> {
     product: &'a FixpointProduct,
+    transitions: &'a [TransitionRow],
     fold: &'a [FoldRow],
 }
 
 impl<'a> LabelRows<'a> {
     pub fn new(product: &'a FixpointProduct, fold: &'a [FoldRow]) -> Self {
-        Self { product, fold }
+        Self::over(product, &product.transitions, fold)
+    }
+
+    /// The expanded rows `fold` over the class rows `transitions`, which each names by its index there, read through `product`'s label pool, outcomes and provenance: the form for class rows the product itself does not hold, as a parked product's decoded input is ([`Parked::fold_inputs`]).
+    pub(crate) fn over(
+        product: &'a FixpointProduct,
+        transitions: &'a [TransitionRow],
+        fold: &'a [FoldRow],
+    ) -> Self {
+        Self {
+            product,
+            transitions,
+            fold,
+        }
     }
 
     /// The expanded rows `start..end`, over the same class rows.
     pub fn slice(&self, start: usize, end: usize) -> Self {
         Self {
             product: self.product,
+            transitions: self.transitions,
             fold: &self.fold[start..end],
         }
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.fold.len()
     }
@@ -174,38 +262,47 @@ impl<'a> LabelRows<'a> {
         self.fold.is_empty()
     }
 
+    #[inline]
     pub fn base(&self, row: usize) -> &'a TransitionRow {
-        &self.product.transitions[self.fold[row].class_row as usize]
+        &self.transitions[self.fold[row].class_row as usize]
     }
 
+    #[inline]
     pub fn input_glyph(&self, row: usize) -> &'a Rc<str> {
         self.product.labels.text(self.base(row).input_glyph)
     }
 
+    #[inline]
     pub fn left(&self, row: usize) -> &'a Rc<str> {
         self.product.labels.text(self.base(row).left)
     }
 
+    #[inline]
     pub fn right1(&self, row: usize) -> &'a Rc<str> {
         self.product.labels.text(self.base(row).right1)
     }
 
+    #[inline]
     pub fn right2(&self, row: usize) -> &'a Rc<str> {
         self.product.labels.text(self.base(row).right2)
     }
 
+    #[inline]
     pub fn right3(&self, row: usize) -> &'a Rc<str> {
         self.product.labels.text(self.fold[row].right3)
     }
 
+    #[inline]
     pub fn right4(&self, row: usize) -> &'a Rc<str> {
         self.product.labels.text(self.fold[row].right4)
     }
 
+    #[inline]
     pub fn outcome(&self, row: usize) -> &'a Rc<str> {
         self.product.outcome(self.base(row))
     }
 
+    #[inline]
     pub fn joint(&self, row: usize) -> bool {
         self.fold[row].joint
     }
@@ -215,6 +312,7 @@ impl<'a> LabelRows<'a> {
     }
 
     /// The six labels one row is keyed by, in `table.Window.key` order.
+    #[inline]
     pub fn key(&self, row: usize) -> [&'a str; 6] {
         let base = self.base(row);
         [
@@ -227,9 +325,14 @@ impl<'a> LabelRows<'a> {
         ]
     }
 
-    /// The product the rows expand.
+    /// The product whose label pool, outcomes and provenance the rows are read through.
     pub(crate) fn product(&self) -> &'a FixpointProduct {
         self.product
+    }
+
+    /// The class rows the expanded rows name by index.
+    pub(crate) fn class_rows(&self) -> &'a [TransitionRow] {
+        self.transitions
     }
 
     /// The index of the class row one expanded row came from.
@@ -286,6 +389,82 @@ impl RowSource for LabelRows<'_> {
     }
     fn own(&self, _row: usize) -> bool {
         true
+    }
+}
+
+/// One configuration's own label-grain rows in `table.Window.key` order, as the exchange, the replay and the certificates read them: by row index, and by key through a search of the order. [`LabelRows`] holds the rows whole; [`ParkedLabelRows`] reads them from a parked product's blocks. A row's labels are ids of the one pool `pool` returns, and every text handed out lives as long as the product does, not as long as the reader.
+pub trait KeyedRows<'a>: Copy {
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn pool(&self) -> &'a LabelPool;
+    /// One row's six labels, in key order.
+    fn ids(&self, row: usize) -> [Label; 6];
+    fn key(&self, row: usize) -> [&'a str; 6] {
+        self.pool().spelled(&self.ids(row))
+    }
+    fn input_glyph(&self, row: usize) -> &'a Rc<str>;
+    fn left(&self, row: usize) -> &'a Rc<str>;
+    fn outcome(&self, row: usize) -> &'a Rc<str>;
+    fn joint(&self, row: usize) -> bool;
+    fn provenance(&self, row: usize) -> &'a [String];
+    /// The first row of `start..end` whose key's first `wanted.len()` labels are not below `wanted`, or `end`.
+    fn lower_bound(&self, start: usize, end: usize, wanted: &[&str]) -> usize {
+        search(start, end, |row| self.key(row)[..wanted.len()] < *wanted)
+    }
+    /// The first row of `start..end` whose key's first `wanted.len()` labels are above `wanted`, or `end`.
+    fn upper_bound(&self, start: usize, end: usize, wanted: &[&str]) -> usize {
+        search(start, end, |row| self.key(row)[..wanted.len()] <= *wanted)
+    }
+}
+
+/// The first index of `low..high` for which `before` is false, or `high`; `before` holds for a prefix of the range.
+pub(crate) fn search(mut low: usize, mut high: usize, before: impl Fn(usize) -> bool) -> usize {
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if before(mid) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+impl<'a> KeyedRows<'a> for LabelRows<'a> {
+    fn len(&self) -> usize {
+        LabelRows::len(self)
+    }
+    fn pool(&self) -> &'a LabelPool {
+        &self.product.labels
+    }
+    fn ids(&self, row: usize) -> [Label; 6] {
+        let base = self.base(row);
+        let deep = &self.fold[row];
+        [
+            base.input_glyph,
+            base.left,
+            base.right1,
+            base.right2,
+            deep.right3,
+            deep.right4,
+        ]
+    }
+    fn input_glyph(&self, row: usize) -> &'a Rc<str> {
+        LabelRows::input_glyph(self, row)
+    }
+    fn left(&self, row: usize) -> &'a Rc<str> {
+        LabelRows::left(self, row)
+    }
+    fn outcome(&self, row: usize) -> &'a Rc<str> {
+        LabelRows::outcome(self, row)
+    }
+    fn joint(&self, row: usize) -> bool {
+        LabelRows::joint(self, row)
+    }
+    fn provenance(&self, row: usize) -> &'a [String] {
+        LabelRows::provenance(self, row)
     }
 }
 
@@ -403,7 +582,7 @@ pub fn fold_product(index: &SpecIndex, product: FixpointProduct) -> Result<Folde
     fold_with(index, product, &mut options)
 }
 
-/// One configuration's two tables, folded from the product the worklist produced and nothing else. The steps run in this order: the key-order check, the expansion and the prospect pass, the row-chain search, the rule fold, the reachable-cells cross-check, the join fold, the reduced first-match-wins replay, the deep-class union check, and last the certificates. Each check returns an error where its invariant does not hold. A build of several configurations runs the same steps through [`Prepared`], with the rows the others keep live imported between the rule fold and the rest ([`crate::crossconfig`]).
+/// One configuration's two tables, folded from the product the worklist produced and nothing else. The steps run in this order: the key-order check, the expansion and the prospect pass, the row-chain search, the rule fold, the parking, the reachable-cells cross-check, the join fold, the reduced first-match-wins replay, the deep-class union check, and last the certificates. Each check returns an error where its invariant does not hold. A build of several configurations runs the same steps through [`Prepared`] and [`Parked`], with the rows the others keep live imported between the rule fold and the rest ([`crate::crossconfig`]).
 ///
 /// `options` is the enumeration's own, so the certificates read the formation guard's verdicts from the memo the worklist already filled instead of sweeping them again.
 pub fn fold_with(
@@ -415,13 +594,16 @@ pub fn fold_with(
     let imports = Imports::default();
     let mut folds = prepared.unfolded();
     prepared.fold_inputs(index, &imports, None, &mut folds)?;
-    prepared.finish(index, options, folds, &imports, None, None)
+    prepared
+        .park()?
+        .finish(index, options, folds, &imports, None, None)
 }
 
 /// One configuration's rows ready to fold: the product after the key-order check, its label-grain expansion with the prospect pass's joint flags written back to the class rows, each input's run of the expansion, and every row's shortest row chain. Everything here depends on the configuration's own rows only, so it is computed once, before any rows are imported.
 pub struct Prepared {
     product: FixpointProduct,
     fold_rows: Vec<FoldRow>,
+    members: DeepMembers,
     runs: Vec<(usize, usize)>,
     chains: certificate::RowChains,
 }
@@ -433,7 +615,7 @@ impl Prepared {
         report: Option<&mut FoldReporter<'_>>,
     ) -> Result<Self, String> {
         assert_key_sorted(&product)?;
-        let mut fold_rows = expand(&mut product);
+        let (mut fold_rows, members) = expand_with(&mut product);
         flag_prospect_joints(&product, &mut fold_rows);
         let mut class_joint: Vec<bool> = product.transitions.iter().map(|row| row.joint).collect();
         for row in &fold_rows {
@@ -454,6 +636,7 @@ impl Prepared {
         Ok(Self {
             product,
             fold_rows,
+            members,
             runs,
             chains,
         })
@@ -488,22 +671,7 @@ impl Prepared {
             if inputs.is_some_and(|wanted| !wanted.contains(&input_glyph)) {
                 continue;
             }
-            let rune = input_glyph.split('.').next().unwrap_or(&input_glyph);
-            let Some(modeled) = index.sym_of(rune).filter(|name| index.is_modeled(*name)) else {
-                return Err(format!(
-                    "{input_glyph}: the spec models no rune {}",
-                    python_repr(rune)
-                ));
-            };
-            let never_locked = !index.is_entry_bearing(modeled);
-            let imported = imports.for_input(&input_glyph);
-            *slot = Some(if imported.is_empty() {
-                rules_for_input(&input_glyph, &slice, never_locked)?
-            } else {
-                let order = MergedRows::order(&slice, imported);
-                let merged = MergedRows::new(slice, imported, &order);
-                rules_for_input(&input_glyph, &merged, never_locked)?
-            });
+            *slot = Some(fold_input(index, imports, &input_glyph, slice)?);
         }
         Ok(())
     }
@@ -516,10 +684,222 @@ impl Prepared {
             .flat_map(|fold| fold.rules.iter().cloned())
             .collect()
     }
+}
+
+/// One input's rule fold: `slice` is the input's own label-grain rows, read merged with what `imports` holds for the input. An input whose rune the spec does not model is refused.
+fn fold_input(
+    index: &SpecIndex,
+    imports: &Imports,
+    input_glyph: &Rc<str>,
+    slice: LabelRows<'_>,
+) -> Result<RuleFold, String> {
+    let rune = input_glyph.split('.').next().unwrap_or(input_glyph);
+    let Some(modeled) = index.sym_of(rune).filter(|name| index.is_modeled(*name)) else {
+        return Err(format!(
+            "{input_glyph}: the spec models no rune {}",
+            python_repr(rune)
+        ));
+    };
+    let never_locked = !index.is_entry_bearing(modeled);
+    let imported = imports.for_input(input_glyph);
+    if imported.is_empty() {
+        rules_for_input(input_glyph, &slice, never_locked)
+    } else {
+        let order = MergedRows::order(&slice, imported);
+        let merged = MergedRows::new(slice, imported, &order);
+        rules_for_input(input_glyph, &merged, never_locked)
+    }
+}
+
+/// How many coded bytes a parked block of class rows reaches before it ends at the next near-slot run boundary. The longest run is a few dozen class rows, so a block passes this by little, and its 27-byte index entry costs a few hundredths of a byte a class row.
+const PARKED_BLOCK_BYTES: usize = 4 << 10;
+
+/// The size of the chunks a parked product's coded class rows are held in.
+const PARKED_CHUNK_BYTES: usize = 1 << 20;
+
+/// How many blocks a parked product keeps decoded at label grain for its readers ([`Parked::row`]), the most recently read first. A scan reads one block at a time and a search two, so the rest serve the rows a certificate's candidates and an export's boundary kin come back to.
+const OPEN_BLOCKS: usize = 16;
+
+impl Prepared {
+    /// The product parked ([`Parked`]): the class rows coded in blocks, one joint bit a label-grain row, the first row of each input and left pair, and the row chains as stretches ([`certificate::ParkedChains`]), each vector dropped once it is coded. An id, a dictionary index, a row index or a chain length past what its code holds is refused, naming the field.
+    pub fn park(self) -> Result<Parked, String> {
+        self.park_in(PARKED_BLOCK_BYTES, PARKED_CHUNK_BYTES)
+    }
+
+    fn park_in(self, block_bytes: usize, chunk_bytes: usize) -> Result<Parked, String> {
+        let Self {
+            mut product,
+            fold_rows,
+            members,
+            runs,
+            chains,
+        } = self;
+        let transitions = std::mem::take(&mut product.transitions);
+        let pairs = pair_spans(&transitions, &fold_rows)?;
+        let rows = ParkedRows::code(&transitions, &product, &fold_rows, block_bytes, chunk_bytes)?;
+        drop(transitions);
+        let joints = JointBits::of(&fold_rows);
+        drop(fold_rows);
+        let chains = chains.park()?;
+        Ok(Parked {
+            product,
+            runs,
+            rows,
+            members,
+            pairs,
+            joints,
+            chains,
+            open: RefCell::default(),
+        })
+    }
+}
+
+/// A [`Prepared`] product from its first rule fold on, parked inside its slot so that every configuration's product waits compact beside the deltas still enumerating, and read in that form by the cross-configuration exchange and the finish. Its class rows, its label-grain expansion and its row chains are coded ([`ParkedRows`], [`JointBits`], [`certificate::ParkedChains`]); the rest of the product stays as it is: its label pool, whose texts are `Rc`s, its outcome, settled and provenance tables, its deep classes and cells, each input's run of the expansion, and the first label-grain row of each input and left pair ([`PairSpan`]).
+///
+/// Nothing reads the product back whole. A reader of the label-grain rows ([`ParkedLabelRows`]) decodes the block that holds a row and expands it, keeping the last [`OPEN_BLOCKS`] blocks it read; a refold decodes one input ([`Parked::fold_inputs`]); and the finish's passes over every class row decode forward a row at a time ([`ParkedRows::iter`]).
+pub struct Parked {
+    product: FixpointProduct,
+    runs: Vec<(usize, usize)>,
+    rows: ParkedRows,
+    members: DeepMembers,
+    pairs: Vec<PairSpan>,
+    joints: JointBits,
+    chains: certificate::ParkedChains,
+    open: RefCell<Vec<OpenBlock>>,
+}
+
+/// One block of a parked product read back at label grain: its class rows, and their expansion with each row's joint flag from its bit, each expanded row naming its class row by its index in the block. `first` is the product-wide index of the block's first label-grain row.
+#[derive(Default)]
+struct OpenBlock {
+    first: usize,
+    class_rows: Vec<TransitionRow>,
+    fold: Vec<FoldRow>,
+}
+
+impl Parked {
+    /// The configuration's own label-grain rows, read from the blocks.
+    pub fn rows(&self) -> ParkedLabelRows<'_> {
+        ParkedLabelRows { parked: self }
+    }
+
+    pub fn chains(&self) -> &certificate::ParkedChains {
+        &self.chains
+    }
+
+    /// One empty slot per input, for [`Parked::fold_inputs`] to fill.
+    pub fn unfolded(&self) -> Vec<Option<RuleFold>> {
+        self.runs.iter().map(|_| None).collect()
+    }
+
+    /// [`Prepared::fold_inputs`] over the parked product: each input folded is decoded alone, its blocks' class rows and their expansion, and dropped once its rules are folded.
+    pub fn fold_inputs(
+        &self,
+        index: &SpecIndex,
+        imports: &Imports,
+        inputs: Option<&HashSet<Rc<str>>>,
+        folds: &mut [Option<RuleFold>],
+    ) -> Result<(), String> {
+        for (slot, (start, end)) in folds.iter_mut().zip(&self.runs) {
+            let input_glyph = Rc::clone(self.rows().input_glyph(*start));
+            if inputs.is_some_and(|wanted| !wanted.contains(&input_glyph)) {
+                continue;
+            }
+            let first = self.block_of(*start);
+            let mut decoded = OpenBlock::default();
+            self.decode(first..self.block_of(*end - 1) + 1, &mut decoded);
+            let from = *start - decoded.first;
+            let slice = LabelRows::over(
+                &self.product,
+                &decoded.class_rows,
+                &decoded.fold[from..from + (*end - *start)],
+            );
+            *slot = Some(fold_input(index, imports, &input_glyph, slice)?);
+        }
+        Ok(())
+    }
+
+    /// The block that holds label-grain row `row`: the last one whose first label-grain row is not past it, since a block none of whose class rows expands shares its first row with the block after it.
+    fn block_of(&self, row: usize) -> usize {
+        self.rows
+            .blocks
+            .partition_point(|block| u32::from_le_bytes(block.fold_row) as usize <= row)
+            - 1
+    }
+
+    /// The first label-grain row of block `block`, or the row count for the block past the last.
+    fn fold_start(&self, block: usize) -> usize {
+        self.rows
+            .blocks
+            .get(block)
+            .map_or(self.joints.rows, |entry| {
+                u32::from_le_bytes(entry.fold_row) as usize
+            })
+    }
+
+    /// Reads the blocks `blocks` back at label grain into `into`: their class rows, and the expansion [`expand`] gave them, each row's joint flag from its bit. A block starts and ends at near-slot run boundaries, so its expansion is the whole product's over its rows, and the expansion read back has as many rows as the blocks' index entries span.
+    fn decode(&self, blocks: Range<usize>, into: &mut OpenBlock) {
+        into.first = self.fold_start(blocks.start);
+        into.class_rows.clear();
+        into.fold.clear();
+        let end = self.fold_start(blocks.end);
+        for block in blocks {
+            self.rows.block_into(block, &mut into.class_rows);
+        }
+        expand_into(
+            &into.class_rows,
+            &self.members,
+            &self.rows.ranks,
+            &mut into.fold,
+        );
+        assert_eq!(
+            into.first + into.fold.len(),
+            end,
+            "a parked block's expansion ends where the next block's first label-grain row starts"
+        );
+        for (at, row) in into.fold.iter_mut().enumerate() {
+            row.joint = self.joints.get(into.first + at);
+        }
+    }
+
+    /// Label-grain row `row`: the class row it expanded from and its own deep labels and joint flag, read from the block that holds it. The block is decoded unless it is one of the last [`OPEN_BLOCKS`] read, and becomes the most recently read.
+    fn row(&self, row: usize) -> (TransitionRow, FoldRow) {
+        let mut open = self.open.borrow_mut();
+        let held = open
+            .iter()
+            .position(|block| (block.first..block.first + block.fold.len()).contains(&row));
+        let at = match held {
+            Some(at) => at,
+            None => {
+                let mut block = if open.len() == OPEN_BLOCKS {
+                    open.pop().expect("a full list has a last")
+                } else {
+                    OpenBlock::default()
+                };
+                let wanted = self.block_of(row);
+                self.decode(wanted..wanted + 1, &mut block);
+                open.push(block);
+                open.len() - 1
+            }
+        };
+        open[..=at].rotate_right(1);
+        let block = &open[0];
+        let fold = block.fold[row - block.first];
+        (block.class_rows[fold.class_row as usize], fold)
+    }
+
+    /// The input and left pair label-grain row `row` belongs to.
+    fn pair_of(&self, row: usize) -> &PairSpan {
+        &self.pairs[self
+            .pairs
+            .partition_point(|pair| pair.start as usize <= row)
+            - 1]
+    }
 
     /// Finishes the fold from the per-input rule folds: the reachable-cells cross-check, the join fold, the reduced first-match-wins replay over the own rows and every imported row, the deep-class union check, and the certificates, which `report` times as `partition` around the replay. `crossing` names the build's spellings and this configuration's position in them, which a guard rule's certificate needs; it is `None` when nothing is imported.
     ///
     /// An imported row must first-match a rule with its outcome, like an own row, and a rule an imported row first-matches is reached. A rule that only imported rows first-match is a guard rule, whose certificate is completed from one of those rows' chains in the configuration the row is live in ([`certificate::guard_certificate`]).
+    ///
+    /// The parked product is read as it stands. The reachable cells, the join fold and the ZWNJ cells come from one forward pass over the class rows: a class row with a label-grain row stands for each of them there, since the settled record, the left and the left's settled record are the class row's, and a class row whose deep class has no member has none. The replay walks only the spans of the lefts it covers, in row order, with each row's chain length from the stretches; the deep-class union check is a second forward pass; and the certificates read the rows the replay kept and the pairs their chains pass through.
     pub fn finish(
         self,
         index: &SpecIndex,
@@ -529,57 +909,77 @@ impl Prepared {
         crossing: Option<(&Spellings, usize)>,
         report: Option<&mut FoldReporter<'_>>,
     ) -> Result<Folded, String> {
-        let Self {
-            product,
-            fold_rows,
-            runs,
-            chains,
-        } = self;
-        let rows = LabelRows::new(&product, &fold_rows);
+        let rows = self.rows();
+        let product = &self.product;
+        let labels = &product.labels;
         let mut rules: Vec<Rule> = Vec::new();
         let mut identity_guards: i64 = 0;
         let mut replay_lefts: ReplayLefts = HashMap::default();
-        for ((start, _end), fold) in runs.iter().zip(folds) {
-            let fold = fold.ok_or_else(|| {
-                format!(
-                    "{}: the input's rules were never folded",
-                    rows.input_glyph(*start)
-                )
-            })?;
+        for ((start, _end), fold) in self.runs.iter().zip(folds) {
+            let input_glyph = rows.input_glyph(*start);
+            let fold =
+                fold.ok_or_else(|| format!("{input_glyph}: the input's rules were never folded"))?;
             identity_guards += fold.identity_guards;
             rules.extend(fold.rules);
-            replay_lefts.insert(Rc::clone(rows.input_glyph(*start)), fold.replay_lefts);
+            replay_lefts.insert(Rc::clone(input_glyph), fold.replay_lefts);
         }
 
-        assert_reachable_cells(index, &rows, &product.settled_records, &product.cells)?;
+        let mut settled_into = vec![false; product.settled_records.len()];
+        let mut zwnj = ZwnjSides::new(labels);
+        let mut junctions: HashSet<(Label, SettledId, SettledId)> = HashSet::default();
+        let mut last_junction: Option<(Label, SettledId, SettledId)> = None;
+        for row in self.rows.iter() {
+            zwnj.take(&row, &product.outcomes);
+            if self.members.width(row.right3) * self.members.width(row.right4) == 0 {
+                continue;
+            }
+            settled_into[row.settled.index()] = true;
+            if let Some(left_settled) = row.left_settled {
+                let junction = (row.left, row.settled, left_settled);
+                if last_junction != Some(junction) {
+                    junctions.insert(junction);
+                    last_junction = Some(junction);
+                }
+            }
+        }
+        assert_reachable_cells(
+            index,
+            product
+                .settled_records
+                .iter()
+                .zip(&settled_into)
+                .filter(|(_, reached)| **reached)
+                .map(|(settled, _)| &settled.cell)
+                .collect(),
+            &product.cells,
+        )?;
 
         let entry_extensions: HashMap<&CellId, i64> = product
             .cells
             .iter()
             .map(|cell| (cell, entry_extension(cell)))
             .collect();
-        let (zwnj_before, zwnj_after) = zwnj_cells(&product);
+        let (zwnj_before, zwnj_after) = zwnj.cells(labels);
         let mut seen: HashSet<(Rc<str>, Rc<str>, String, i64)> = HashSet::default();
-        for row in 0..rows.len() {
-            let base = rows.base(row);
-            let Some(left_settled) = product.left_settled(base) else {
-                continue;
-            };
+        for (left, settled, left_settled) in junctions {
+            let outcome = labels.text(product.outcomes[settled.index()]);
+            let left_settled = &product.settled_records[left_settled.index()];
             match left_settled.junction {
                 None => {
                     seen.insert((
-                        Rc::clone(rows.left(row)),
-                        Rc::clone(rows.outcome(row)),
+                        Rc::clone(labels.text(left)),
+                        Rc::clone(outcome),
                         "break".to_owned(),
                         0,
                     ));
                 }
                 Some(junction) => {
                     seen.insert((
-                        Rc::clone(rows.left(row)),
-                        Rc::clone(rows.outcome(row)),
+                        Rc::clone(labels.text(left)),
+                        Rc::clone(outcome),
                         index.resolve(junction).to_owned(),
-                        left_settled.extension + entry_extensions[&product.settled(base).cell],
+                        left_settled.extension
+                            + entry_extensions[&product.settled_records[settled.index()].cell],
                     ));
                 }
             }
@@ -597,12 +997,26 @@ impl Prepared {
         join_rows.sort();
 
         let started = report.is_some().then(Instant::now);
-        let first_rows = first_match_rows_open(
+        let mut covered: Vec<Range<usize>> = Vec::new();
+        for (at, pair) in self.pairs.iter().enumerate() {
+            if replay_lefts
+                .get(&**labels.text(pair.input))
+                .is_some_and(|lefts| lefts.contains(&**labels.text(pair.left)))
+            {
+                let end = self
+                    .pairs
+                    .get(at + 1)
+                    .map_or(self.joints.rows, |next| next.start as usize);
+                covered.push(pair.start as usize..end);
+            }
+        }
+        let chains = &self.chains;
+        let first_rows = replay(
             &rows,
             &rules,
-            Some(&replay_lefts),
+            &covered,
             certificate::ROW_CAP,
-            Some(chains.dist()),
+            Some(&|row| certificate::Chains::length(chains, row)),
         )?;
         let imported_first = imported_first_rows(&rules, imports, crossing)?;
         assert_reached(&rules, |rule| {
@@ -611,51 +1025,58 @@ impl Prepared {
         if let (Some(report), Some(started)) = (report, started) {
             report("partition", started.elapsed());
         }
-        assert_deep_class_unions(&product, &rules)?;
-        let by_input = rules_by_input(&rules);
-        let certificates = certificate::certify(
-            index,
-            options,
-            &chains,
-            &rows,
-            &rules,
-            &first_rows,
-            &mut |options, rule_index| {
-                let Some((spellings, receiver)) = crossing else {
-                    return Err(format!(
-                        "rule {rule_index} has no replayed row, and nothing is imported"
-                    ));
-                };
-                for &at in &imported_first[rule_index] {
-                    if let Some(certificate) = certificate::guard_certificate(
-                        index,
-                        options,
-                        spellings,
-                        receiver,
-                        &by_input,
-                        rule_index,
-                        &imports.rows()[at],
-                    )? {
-                        return Ok(certificate);
+        deep_class_unions(labels, &product.deep_classes, self.rows.iter(), &rules)?;
+        let certificates = {
+            let by_input = rules_by_input(&rules);
+            certificate::certify(
+                index,
+                options,
+                chains,
+                &rows,
+                &rules,
+                &first_rows,
+                &mut |options, rule_index| {
+                    let Some((spellings, receiver)) = crossing else {
+                        return Err(format!(
+                            "rule {rule_index} has no replayed row, and nothing is imported"
+                        ));
+                    };
+                    for &at in &imported_first[rule_index] {
+                        if let Some(certificate) = certificate::guard_certificate(
+                            index,
+                            options,
+                            spellings,
+                            receiver,
+                            &by_input,
+                            rule_index,
+                            &imports.rows()[at],
+                        )? {
+                            return Ok(certificate);
+                        }
                     }
-                }
-                let rule = &rules[rule_index];
-                Err(format!(
-                    "guard rule {rule_index} ({} -> {}) first-matches only windows another configuration keeps live ({} of them), and none of them completes into a string it first-matches there",
-                    rule.input_glyph,
-                    rule.outcome,
-                    imported_first[rule_index].len()
-                ))
-            },
-        )?;
+                    let rule = &rules[rule_index];
+                    Err(format!(
+                        "guard rule {rule_index} ({} -> {}) first-matches only windows another configuration keeps live ({} of them), and none of them completes into a string it first-matches there",
+                        rule.input_glyph,
+                        rule.outcome,
+                        imported_first[rule_index].len()
+                    ))
+                },
+            )?
+        };
 
+        let Self {
+            product,
+            rows: class_rows,
+            ..
+        } = self;
         let config = product.config.clone();
         let buckets = crossing.map_or_else(Vec::new, |(spellings, own)| {
             crate::crossconfig::rule_buckets(spellings, own, &rules)
         });
         let decision = DecisionTable {
             config: product.config,
-            transitions: product.transitions,
+            transitions: Transitions(Held::Parked(class_rows)),
             labels: product.labels,
             outcomes: product.outcomes,
             rules,
@@ -698,90 +1119,13 @@ impl Prepared {
             replay_lefts,
         })
     }
-}
 
-/// How many coded bytes a parked block of class rows reaches before it ends at the next near-slot run boundary. The longest run is a few dozen class rows, so a block passes this by little, and its 27-byte index entry costs a few hundredths of a byte a class row.
-const PARKED_BLOCK_BYTES: usize = 4 << 10;
-
-/// The size of the chunks a parked product's coded class rows are held in. Reading the product back frees each chunk once its bytes are decoded.
-const PARKED_CHUNK_BYTES: usize = 1 << 20;
-
-impl Prepared {
-    /// The product as it waits parked for the cross-configuration exchange ([`Parked`]): the class rows coded in blocks, one joint bit a label-grain row, and the row chains as stretches ([`certificate::ParkedChains`]), each vector dropped once it is coded. An id, a dictionary index or a chain length past what its code holds is refused, naming the field.
-    pub fn park(self) -> Result<Parked, String> {
-        self.park_in(PARKED_BLOCK_BYTES, PARKED_CHUNK_BYTES)
-    }
-
-    fn park_in(self, block_bytes: usize, chunk_bytes: usize) -> Result<Parked, String> {
-        let Self {
-            mut product,
-            fold_rows,
-            runs,
-            chains,
-        } = self;
-        let transitions = std::mem::take(&mut product.transitions);
-        let rows = ParkedRows::code(&transitions, &product, &fold_rows, block_bytes, chunk_bytes)?;
-        drop(transitions);
-        let joints = JointBits::of(&fold_rows);
-        drop(fold_rows);
-        let chains = chains.park()?;
-        Ok(Parked {
-            product,
-            runs,
-            rows,
-            joints,
-            chains,
-        })
-    }
-}
-
-/// A [`Prepared`] product parked between its first rule fold and the rendezvous before the cross-configuration exchange, inside its slot, so that every configuration's product waits compact beside the deltas still enumerating. Its class rows, its label-grain expansion and its row chains are coded ([`ParkedRows`], [`JointBits`], [`certificate::ParkedChains`]); the rest of the product stays as it is: its label pool, whose texts are `Rc`s, its outcome, settled and provenance tables, its deep classes and cells, and each input's run of the expansion. [`Parked::unpark`] reads it back whole.
-pub struct Parked {
-    product: FixpointProduct,
-    runs: Vec<(usize, usize)>,
-    rows: ParkedRows,
-    joints: JointBits,
-    chains: certificate::ParkedChains,
-}
-
-impl Parked {
-    /// The product read back whole: the class rows from their blocks, freeing each chunk once its bytes are decoded, the expansion by [`expand`] with each row's joint flag from its bit, and the row chains from their stretches. The expansion interns no label, since every deep class's members were interned when the product was prepared, and each block's first label-grain row is where the expansion of its first class row starts.
-    pub fn unpark(self) -> Prepared {
-        let Self {
-            mut product,
-            runs,
-            rows,
-            joints,
-            chains,
-        } = self;
-        let (transitions, starts) = rows.decode(&product.labels);
-        product.transitions = transitions;
-        let labels = product.labels.len();
-        let mut fold_rows = expand(&mut product);
-        assert_eq!(
-            product.labels.len(),
-            labels,
-            "reading a parked product back interns no label"
-        );
-        joints.apply(&mut fold_rows);
-        for [class_row, fold_row] in starts {
-            assert_eq!(
-                fold_rows.partition_point(|row| (row.class_row as usize) < class_row),
-                fold_row,
-                "a parked block's first label-grain row is where its first class row's expansion starts"
-            );
-        }
-        Prepared {
-            product,
-            fold_rows,
-            runs,
-            chains: chains.unpark(),
-        }
-    }
-
-    /// The bytes the coded forms hold: the class rows' chunks, block index and pairs dictionary, the joint bits and the chain stretches.
+    /// The bytes the coded forms hold: the class rows' chunks, block index, pairs dictionary and rank tables, the joint bits, the pair spans and the chain stretches.
     pub fn bytes(&self) -> usize {
-        self.rows.bytes() + self.joints.bytes() + self.chains.bytes()
+        self.rows.bytes()
+            + self.joints.bytes()
+            + self.pairs.capacity() * size_of::<PairSpan>()
+            + self.chains.bytes()
     }
 
     pub fn class_rows(&self) -> usize {
@@ -795,6 +1139,125 @@ impl Parked {
     pub fn stretches(&self) -> usize {
         self.chains.len()
     }
+}
+
+/// A parked product's own label-grain rows ([`Parked::rows`]). A row's labels, outcome and provenance come from the block that holds it ([`Parked::row`]), its joint flag from its bit, and its input and left from the pair it belongs to, which reads no block. A search of the key order is two steps: the block index, whose entries hold each block's first class row in full, finds the block or two the answer lies in by their near slots, and the rows of those blocks are searched as the whole order would be.
+#[derive(Clone, Copy)]
+pub struct ParkedLabelRows<'a> {
+    parked: &'a Parked,
+}
+
+impl<'a> ParkedLabelRows<'a> {
+    /// The four near-slot labels of block `block`'s first class row.
+    fn near(&self, block: &BlockEntry) -> [&'a str; 4] {
+        let label = |at: usize| {
+            &**self.parked.product.labels.text(Label(u16::from_le_bytes([
+                block.first[2 * at],
+                block.first[2 * at + 1],
+            ])))
+        };
+        [label(0), label(1), label(2), label(3)]
+    }
+}
+
+impl<'a> KeyedRows<'a> for ParkedLabelRows<'a> {
+    fn len(&self) -> usize {
+        self.parked.joints.rows
+    }
+    fn pool(&self) -> &'a LabelPool {
+        &self.parked.product.labels
+    }
+    fn ids(&self, row: usize) -> [Label; 6] {
+        let (base, deep) = self.parked.row(row);
+        [
+            base.input_glyph,
+            base.left,
+            base.right1,
+            base.right2,
+            deep.right3,
+            deep.right4,
+        ]
+    }
+    fn input_glyph(&self, row: usize) -> &'a Rc<str> {
+        self.pool().text(self.parked.pair_of(row).input)
+    }
+    fn left(&self, row: usize) -> &'a Rc<str> {
+        self.pool().text(self.parked.pair_of(row).left)
+    }
+    fn outcome(&self, row: usize) -> &'a Rc<str> {
+        let (base, _) = self.parked.row(row);
+        self.pool()
+            .text(self.parked.product.outcomes[base.settled.index()])
+    }
+    fn joint(&self, row: usize) -> bool {
+        self.parked.joints.get(row)
+    }
+    fn provenance(&self, row: usize) -> &'a [String] {
+        let (base, _) = self.parked.row(row);
+        &self.parked.product.notes[base.provenance.index()]
+    }
+    /// The blocks' near slots ascend strictly, since a near-slot run lies inside one block. So every row ahead of the block before the first block whose near slots are not below `wanted`'s is below `wanted`, and every row from the block after that one on is above it: the answer lies in those two blocks or at the end of the second.
+    fn lower_bound(&self, start: usize, end: usize, wanted: &[&str]) -> usize {
+        let near = wanted.len().min(4);
+        let ahead = self
+            .parked
+            .rows
+            .blocks
+            .partition_point(|block| self.near(block)[..near] < wanted[..near]);
+        let low = self
+            .parked
+            .fold_start(ahead.saturating_sub(1))
+            .clamp(start, end);
+        let high = self.parked.fold_start(ahead + 1).clamp(start, end);
+        search(low, high, |row| self.key(row)[..wanted.len()] < *wanted)
+    }
+    /// As [`ParkedLabelRows::lower_bound`], from the first block whose near slots are above `wanted`'s: every row from it on is above `wanted`, and every row ahead of the block before it is not, so the answer lies in that one block or at its end.
+    fn upper_bound(&self, start: usize, end: usize, wanted: &[&str]) -> usize {
+        let near = wanted.len().min(4);
+        let ahead = self
+            .parked
+            .rows
+            .blocks
+            .partition_point(|block| self.near(block)[..near] <= wanted[..near]);
+        let low = self
+            .parked
+            .fold_start(ahead.saturating_sub(1))
+            .clamp(start, end);
+        let high = self.parked.fold_start(ahead).clamp(start, end);
+        search(low, high, |row| self.key(row)[..wanted.len()] <= *wanted)
+    }
+}
+
+/// One input and left pair of a parked product: its two labels and its first label-grain row, eight bytes. The pairs are in row order, so a pair's rows end where the next pair's start, and a row's input and left are those of the last pair that starts at or before it.
+struct PairSpan {
+    input: Label,
+    left: Label,
+    start: u32,
+}
+
+/// Every input and left pair of `fold_rows`, the expansion of `transitions`, in row order. A first row past what four bytes hold is refused, naming the field.
+fn pair_spans(
+    transitions: &[TransitionRow],
+    fold_rows: &[FoldRow],
+) -> Result<Vec<PairSpan>, String> {
+    let pair = |row: &FoldRow| {
+        let base = &transitions[row.class_row as usize];
+        (base.input_glyph, base.left)
+    };
+    let opens = |at: usize| at == 0 || pair(&fold_rows[at]) != pair(&fold_rows[at - 1]);
+    let mut pairs: Vec<PairSpan> =
+        Vec::with_capacity((0..fold_rows.len()).filter(|&at| opens(at)).count());
+    for at in (0..fold_rows.len()).filter(|&at| opens(at)) {
+        let (input, left) = pair(&fold_rows[at]);
+        pairs.push(PairSpan {
+            input,
+            left,
+            start: u32::try_from(at).map_err(|_| {
+                format!("a parked pair's first label-grain row {at} is past what four bytes hold")
+            })?,
+        });
+    }
+    Ok(pairs)
 }
 
 /// The label-grain rows' joint flags, one bit a row in row order.
@@ -815,15 +1278,8 @@ impl JointBits {
         }
     }
 
-    fn apply(self, fold_rows: &mut [FoldRow]) {
-        assert_eq!(
-            fold_rows.len(),
-            self.rows,
-            "the expansion read back has as many rows as the joint bits"
-        );
-        for (at, row) in fold_rows.iter_mut().enumerate() {
-            row.joint = self.words[at / 64] >> (at % 64) & 1 == 1;
-        }
+    fn get(&self, row: usize) -> bool {
+        self.words[row / 64] >> (row % 64) & 1 == 1
     }
 
     fn bytes(&self) -> usize {
@@ -849,16 +1305,19 @@ struct BlockEntry {
     fold_row: [u8; 4],
 }
 
-/// A product's class rows as they wait parked ([`Parked`]), coded against the previous row in key order, in blocks that end at near-slot run boundaries, and held in chunks.
+/// A product's class rows parked ([`Parked`]), coded against the previous row in key order, in blocks that end at near-slot run boundaries, and held in chunks, every one but the last of `chunk_bytes`, beside the label ranks the code reads a right2 through.
 ///
 /// A row's code starts with a header byte. Its low three bits hold the depth of the first label that differs from the previous row's (six when none does); then come one bit each for an outcome that differs, a provenance that differs, the prospect and the joint flag, and a last bit for a settled record or a left_settled that differs where the labels do not say so. The labels from that depth follow: the input, the left and right1 as two-byte ids; right2 as a two-byte id when an earlier label differs and otherwise as a varint of how far its rank rose, one byte for nearly every row; right3 and right4 as their index into a dictionary of the pairs the product holds, one byte for each of the first 255 pairs and, past them, the byte 255 followed by the index in two bytes. Then come the settled record's id when the outcome bit or the last bit is set, the left_settled's id (zero for none) when the input or the left differs or the last bit is set, and the provenance's id when its bit is set. Every field that is not written is the previous row's, so no field is inferred from another. A label, provenance or pair id is its index and a settled record's is its index plus one. A label's, a settled record's and a provenance's id are two bytes as a row holds them, and a pair's index past what two bytes hold is refused.
 ///
 /// Each block's index entry ([`BlockEntry`]) holds its first row in full, so a block decodes alone, and its first label-grain row starts a near-slot run, since the expansion sorts each run on its own.
 struct ParkedRows {
     chunks: Vec<Vec<u8>>,
+    chunk_bytes: usize,
     coded: usize,
     blocks: Vec<BlockEntry>,
     pairs: Vec<[Label; 2]>,
+    ranks: Vec<u32>,
+    by_rank: Vec<Label>,
     rows: usize,
 }
 
@@ -871,6 +1330,10 @@ impl ParkedRows {
         chunk_bytes: usize,
     ) -> Result<Self, String> {
         let ranks = product.labels.ranks();
+        let mut by_rank: Vec<Label> = vec![Label(0); ranks.len()];
+        for (id, &rank) in ranks.iter().enumerate() {
+            by_rank[rank as usize] = Label(id as u16);
+        }
         let mut out = ChunkWriter {
             chunks: Vec::new(),
             chunk_bytes,
@@ -902,53 +1365,49 @@ impl ParkedRows {
         blocks.shrink_to_fit();
         Ok(Self {
             chunks: out.chunks,
+            chunk_bytes,
             coded: out.written,
             blocks,
             pairs: pairs.pairs,
+            ranks,
+            by_rank,
             rows: rows.len(),
         })
     }
 
-    /// The class rows in key order, with each block's first class row and first label-grain row.
-    fn decode(self, labels: &LabelPool) -> (Vec<TransitionRow>, Vec<[usize; 2]>) {
-        let Self {
-            chunks,
-            coded,
-            blocks,
-            pairs,
-            rows: count,
-        } = self;
-        let ranks = labels.ranks();
-        let mut by_rank: Vec<Label> = vec![Label(0); ranks.len()];
-        for (id, &rank) in ranks.iter().enumerate() {
-            by_rank[rank as usize] = Label(id as u16);
-        }
-        let mut input = ChunkReader {
-            chunks: chunks.into_iter(),
-            current: Vec::new(),
-            at: 0,
-            read: 0,
-        };
-        let mut rows: Vec<TransitionRow> = Vec::with_capacity(count);
-        let mut starts: Vec<[usize; 2]> = Vec::with_capacity(blocks.len());
-        for (at, block) in blocks.iter().enumerate() {
-            let end = blocks
-                .get(at + 1)
-                .map_or(coded, |next| u32::from_le_bytes(next.offset) as usize);
-            starts.push([rows.len(), u32::from_le_bytes(block.fold_row) as usize]);
-            let mut row = row_in_full(&block.first);
-            while input.read < end {
-                let next = decode_row(&mut input, &row, &ranks, &by_rank, &pairs);
-                rows.push(std::mem::replace(&mut row, next));
-            }
-            rows.push(row);
-        }
-        assert_eq!(
-            rows.len(),
-            count,
-            "a parked product reads back every class row"
+    /// Where block `block`'s codes end: the next block's offset, or the end of the coded bytes.
+    fn block_end(&self, block: usize) -> usize {
+        self.blocks
+            .get(block + 1)
+            .map_or(self.coded, |next| u32::from_le_bytes(next.offset) as usize)
+    }
+
+    /// Appends block `block`'s class rows to `out`, in key order: its first from the index entry, and each later one decoded against the row before it.
+    fn block_into(&self, block: usize, out: &mut Vec<TransitionRow>) {
+        let entry = &self.blocks[block];
+        let end = self.block_end(block);
+        let mut input = CodeReader::at(
+            &self.chunks,
+            self.chunk_bytes,
+            u32::from_le_bytes(entry.offset) as usize,
         );
-        (rows, starts)
+        let mut row = row_in_full(&entry.first);
+        while input.read < end {
+            let next = decode_row(&mut input, &row, &self.ranks, &self.by_rank, &self.pairs);
+            out.push(std::mem::replace(&mut row, next));
+        }
+        out.push(row);
+    }
+
+    /// Every class row in key order, decoded as it is asked for.
+    fn iter(&self) -> ClassRows<'_> {
+        ClassRows {
+            rows: self,
+            input: CodeReader::at(&self.chunks, self.chunk_bytes, 0),
+            block: 0,
+            end: 0,
+            last: None,
+        }
     }
 
     fn bytes(&self) -> usize {
@@ -956,6 +1415,42 @@ impl ParkedRows {
             + self.chunks.capacity() * size_of::<Vec<u8>>()
             + self.blocks.capacity() * size_of::<BlockEntry>()
             + self.pairs.capacity() * size_of::<[Label; 2]>()
+            + self.ranks.capacity() * size_of::<u32>()
+            + self.by_rank.capacity() * size_of::<Label>()
+    }
+}
+
+/// [`ParkedRows::iter`]'s rows: one forward decode of the coded bytes, which holds the row it last gave and nothing else. A block's codes end where the next block's start, so the reader is at each block's offset when it opens it.
+struct ClassRows<'p> {
+    rows: &'p ParkedRows,
+    input: CodeReader<'p>,
+    block: usize,
+    end: usize,
+    last: Option<TransitionRow>,
+}
+
+impl Iterator for ClassRows<'_> {
+    type Item = TransitionRow;
+
+    fn next(&mut self) -> Option<TransitionRow> {
+        let row = match &self.last {
+            Some(before) if self.input.read < self.end => decode_row(
+                &mut self.input,
+                before,
+                &self.rows.ranks,
+                &self.rows.by_rank,
+                &self.rows.pairs,
+            ),
+            _ => {
+                let entry = self.rows.blocks.get(self.block)?;
+                debug_assert_eq!(self.input.read, u32::from_le_bytes(entry.offset) as usize);
+                self.end = self.rows.block_end(self.block);
+                self.block += 1;
+                row_in_full(&entry.first)
+            }
+        };
+        self.last = Some(row);
+        Some(row)
     }
 }
 
@@ -1031,21 +1526,35 @@ impl ChunkWriter {
     }
 }
 
-/// Reads the coded bytes back in order, dropping each chunk once the next one is needed.
-struct ChunkReader {
-    chunks: std::vec::IntoIter<Vec<u8>>,
-    current: Vec<u8>,
+/// Reads the coded bytes in order from one offset on, a chunk at a time.
+struct CodeReader<'c> {
+    chunks: &'c [Vec<u8>],
+    next: usize,
+    current: &'c [u8],
     at: usize,
     read: usize,
 }
 
-impl ChunkReader {
+impl<'c> CodeReader<'c> {
+    /// A reader at byte `offset` of `chunks`, each but the last of which holds `chunk_bytes`.
+    fn at(chunks: &'c [Vec<u8>], chunk_bytes: usize, offset: usize) -> Self {
+        let chunk = offset / chunk_bytes;
+        Self {
+            chunks,
+            next: chunk + 1,
+            current: chunks.get(chunk).map_or(&[], Vec::as_slice),
+            at: offset % chunk_bytes,
+            read: offset,
+        }
+    }
+
     fn byte(&mut self) -> u8 {
         if self.at == self.current.len() {
             self.current = self
                 .chunks
-                .next()
+                .get(self.next)
                 .expect("a parked row's code ends inside the coded bytes");
+            self.next += 1;
             self.at = 0;
         }
         let byte = self.current[self.at];
@@ -1205,7 +1714,7 @@ fn code_row(
 
 /// Reads back the row [`code_row`] coded against `before`.
 fn decode_row(
-    input: &mut ChunkReader,
+    input: &mut CodeReader<'_>,
     before: &TransitionRow,
     ranks: &[u32],
     by_rank: &[Label],
@@ -1319,24 +1828,30 @@ fn assert_key_sorted(product: &FixpointProduct) -> Result<(), String> {
 
 /// The label-grain expansion of one product, in `table.Window.key` order. The module doc says why sorting each prefix run is enough. Every deep class's members are interned into the product's label pool, which the rows' ids index, and the expansion is allocated at its exact length. It is public so a caller replaying a perturbed rule list can build the rows the fold checked.
 pub fn expand(product: &mut FixpointProduct) -> Vec<FoldRow> {
-    let mut members: HashMap<Label, Vec<Label>> = HashMap::default();
-    for (token, names) in &product.deep_classes {
-        let token = product.labels.intern(token);
-        let interned = names
-            .iter()
-            .map(|name| product.labels.intern(name))
-            .collect();
-        members.insert(token, interned);
-    }
+    expand_with(product).0
+}
 
-    let product = &*product;
+/// [`expand`], with the deep classes' members it expanded the rows through.
+fn expand_with(product: &mut FixpointProduct) -> (Vec<FoldRow>, DeepMembers) {
+    let members = DeepMembers::interning(product);
+    let ranks = product.labels.ranks();
     let rows = &product.transitions;
-    let width = |label: Label| members.get(&label).map_or(1, Vec::len);
     let mut expanded: Vec<FoldRow> = Vec::with_capacity(
         rows.iter()
-            .map(|row| width(row.right3) * width(row.right4))
+            .map(|row| members.width(row.right3) * members.width(row.right4))
             .sum(),
     );
+    expand_into(rows, &members, &ranks, &mut expanded);
+    (expanded, members)
+}
+
+/// Appends to `expanded` the label-grain expansion of `rows`, class rows in key order that start and end at near-slot run boundaries, each expanded row naming its class row by its index in `rows`. A run's rows sort by their two deep labels' ranks, which order as the texts do ([`LabelPool::ranks`]), and the sort is stable.
+fn expand_into(
+    rows: &[TransitionRow],
+    members: &DeepMembers,
+    ranks: &[u32],
+    expanded: &mut Vec<FoldRow>,
+) {
     let mut start = 0;
     while start < rows.len() {
         let mut end = start + 1;
@@ -1345,14 +1860,8 @@ pub fn expand(product: &mut FixpointProduct) -> Vec<FoldRow> {
         }
         let run = expanded.len();
         for (class_row, row) in rows.iter().enumerate().take(end).skip(start) {
-            let members3 = members
-                .get(&row.right3)
-                .map_or(std::slice::from_ref(&row.right3), Vec::as_slice);
-            let members4 = members
-                .get(&row.right4)
-                .map_or(std::slice::from_ref(&row.right4), Vec::as_slice);
-            for &right3 in members3 {
-                for &right4 in members4 {
+            for &right3 in members.of(&row.right3) {
+                for &right4 in members.of(&row.right4) {
                     expanded.push(FoldRow {
                         class_row: class_row as u32,
                         right3,
@@ -1362,13 +1871,51 @@ pub fn expand(product: &mut FixpointProduct) -> Vec<FoldRow> {
                 }
             }
         }
-        let text = |label: Label| &**product.labels.text(label);
-        expanded[run..].sort_by(|left, right| {
-            (text(left.right3), text(left.right4)).cmp(&(text(right.right3), text(right.right4)))
-        });
+        expanded[run..]
+            .sort_by_key(|row| (ranks[row.right3.0 as usize], ranks[row.right4.0 as usize]));
         start = end;
     }
-    expanded
+}
+
+/// The deep classes' members as label ids, by the class token's id: what a class row's right3 or right4 expands to. A label that names no deep class expands to itself.
+struct DeepMembers {
+    by_token: Vec<Option<Box<[Label]>>>,
+}
+
+impl DeepMembers {
+    /// The members of every deep class of `product`, each token and member interned into its label pool.
+    fn interning(product: &mut FixpointProduct) -> Self {
+        let mut classes: Vec<(Label, Box<[Label]>)> = Vec::new();
+        for (token, names) in &product.deep_classes {
+            let token = product.labels.intern(token);
+            let members = names
+                .iter()
+                .map(|name| product.labels.intern(name))
+                .collect();
+            classes.push((token, members));
+        }
+        let mut by_token: Vec<Option<Box<[Label]>>> = vec![None; product.labels.len()];
+        for (token, members) in classes {
+            by_token[token.0 as usize] = Some(members);
+        }
+        Self { by_token }
+    }
+
+    /// What `label` expands to: its class's members, or itself.
+    fn of<'m>(&'m self, label: &'m Label) -> &'m [Label] {
+        match self.by_token.get(label.0 as usize) {
+            Some(Some(members)) => members,
+            _ => std::slice::from_ref(label),
+        }
+    }
+
+    /// How many labels `label` expands to.
+    fn width(&self, label: Label) -> usize {
+        match self.by_token.get(label.0 as usize) {
+            Some(Some(members)) => members.len(),
+            _ => 1,
+        }
+    }
 }
 
 /// The four labels a run of the product shares while its deep slots vary.
@@ -1461,20 +2008,52 @@ fn input_runs(rows: &LabelRows<'_>) -> Vec<(usize, usize)> {
 
 /// The cells one configuration settles immediately before a ZWNJ (the outcomes of the rows whose first right slot is the ZWNJ) and immediately after one (the outcomes of the rows whose left slot is the ZWNJ), each sorted and without repeats. A row whose first right slot is a boundary reads nothing past it and a row whose left is the ZWNJ reads nothing before it, so every cell of the first set meets every cell of the second across a ZWNJ in some text: their product is exactly the set of pairs a ZWNJ separates, which no join row records. The class rows are read, since the left and the first right slot are class-row fields.
 pub fn zwnj_cells(product: &FixpointProduct) -> (Vec<String>, Vec<String>) {
-    let mut before: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-    let mut after: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    let mut sides = ZwnjSides::new(&product.labels);
     for row in &product.transitions {
-        if &**product.labels.text(row.right1) == ZWNJ_LABEL {
-            before.insert(product.outcome(row));
-        }
-        if &**product.labels.text(row.left) == ZWNJ_LABEL {
-            after.insert(product.outcome(row));
+        sides.take(row, &product.outcomes);
+    }
+    sides.cells(&product.labels)
+}
+
+/// [`zwnj_cells`] as it gathers them, a class row at a time: the outcome labels of the rows with the ZWNJ at their first right slot and of those with it at their left. A pool that holds no ZWNJ label has no such row.
+struct ZwnjSides {
+    zwnj: Option<Label>,
+    before: HashSet<Label>,
+    after: HashSet<Label>,
+}
+
+impl ZwnjSides {
+    fn new(labels: &LabelPool) -> Self {
+        Self {
+            zwnj: labels.find(ZWNJ_LABEL),
+            before: HashSet::default(),
+            after: HashSet::default(),
         }
     }
-    (
-        before.into_iter().map(str::to_owned).collect(),
-        after.into_iter().map(str::to_owned).collect(),
-    )
+
+    fn take(&mut self, row: &TransitionRow, outcomes: &[Label]) {
+        let Some(zwnj) = self.zwnj else {
+            return;
+        };
+        if row.right1 == zwnj {
+            self.before.insert(outcomes[row.settled.index()]);
+        }
+        if row.left == zwnj {
+            self.after.insert(outcomes[row.settled.index()]);
+        }
+    }
+
+    /// The two sides' outcomes as texts, each sorted.
+    fn cells(self, labels: &LabelPool) -> (Vec<String>, Vec<String>) {
+        let sorted = |side: HashSet<Label>| -> Vec<String> {
+            let texts: BTreeSet<&str> = side
+                .into_iter()
+                .map(|label| &**labels.text(label))
+                .collect();
+            texts.into_iter().map(str::to_owned).collect()
+        };
+        (sorted(self.before), sorted(self.after))
+    }
 }
 
 /// How far one settled cell's own adjustments move its entry. The join fold adds this to the left's extension.
@@ -1490,16 +2069,12 @@ fn entry_extension(cell: &CellId) -> i64 {
     total
 }
 
-/// Checks that the two grains agree: the set of cells the fold rows settle into, read through the product's settled table, equals the product's `cells`.
+/// Checks that the two grains agree: `folded`, the set of cells the fold rows settle into, read through the product's settled table, equals the product's `cells`.
 fn assert_reachable_cells(
     index: &SpecIndex,
-    rows: &LabelRows<'_>,
-    settled_records: &[Settled],
+    folded: HashSet<&CellId>,
     cells: &[CellId],
 ) -> Result<(), String> {
-    let folded: HashSet<&CellId> = (0..rows.len())
-        .map(|row| &settled_records[rows.base(row).settled.index()].cell)
-        .collect();
     let counted: HashSet<&CellId> = cells.iter().collect();
     if folded == counted {
         return Ok(());
@@ -1575,15 +2150,14 @@ struct IndexedRule {
     slots: [Option<Box<[u16]>>; 5],
 }
 
-struct IndexedMatcher<'a> {
-    rows: LabelRows<'a>,
+struct IndexedMatcher {
     by_input: HashMap<u16, Vec<IndexedRule>>,
 }
 
-impl<'a> IndexedMatcher<'a> {
-    /// Compiles the ordered rules [`first_match`] reads into sorted classes of product-local label IDs. The cloned pool keeps every existing row ID, the expansion's deep labels included ([`expand`] interns them), and rule members that the pool lacks are interned after them. The IDs are used only to test membership, so the order they are minted in affects no result.
-    fn new(rows: &LabelRows<'a>, rules: &[Rule]) -> Self {
-        let mut labels = rows.product.labels.clone();
+impl IndexedMatcher {
+    /// Compiles the ordered rules [`first_match`] reads into sorted classes of ids in `labels`, the pool of the rows the matcher is asked about. The cloned pool keeps every existing row ID, the expansion's deep labels included ([`expand`] interns them), and rule members that the pool lacks are interned after them. The IDs are used only to test membership, so the order they are minted in affects no result.
+    fn new(labels: &LabelPool, rules: &[Rule]) -> Self {
+        let mut labels = labels.clone();
         let mut by_input: HashMap<u16, Vec<IndexedRule>> = HashMap::default();
         for (position, rule) in rules.iter().enumerate() {
             let input = labels.intern(&rule.input_glyph).0;
@@ -1603,34 +2177,18 @@ impl<'a> IndexedMatcher<'a> {
                 .or_default()
                 .push(IndexedRule { position, slots });
         }
-        Self {
-            rows: *rows,
-            by_input,
-        }
+        Self { by_input }
     }
 
-    fn first_match(&self, row: usize) -> Option<usize> {
-        let rows = self.rows;
-        let base = rows.base(row);
-        let deep = &rows.fold[row];
-        let slots = [
-            base.left.0,
-            base.right1.0,
-            base.right2.0,
-            deep.right3.0,
-            deep.right4.0,
-        ];
-        for rule in self
-            .by_input
-            .get(&base.input_glyph.0)
-            .map_or(&[][..], Vec::as_slice)
-        {
-            if rule
-                .slots
-                .iter()
-                .zip(slots)
-                .any(|(class, label)| class.as_deref().is_some_and(|class| !admits(class, label)))
-            {
+    /// [`first_match`] over one row's six labels, as ids of the pool the matcher was compiled for.
+    fn first_match(&self, key: [Label; 6]) -> Option<usize> {
+        let [input, slots @ ..] = key;
+        for rule in self.by_input.get(&input.0).map_or(&[][..], Vec::as_slice) {
+            if rule.slots.iter().zip(slots).any(|(class, label)| {
+                class
+                    .as_deref()
+                    .is_some_and(|class| !admits(class, label.0))
+            }) {
                 continue;
             }
             return Some(rule.position);
@@ -1760,7 +2318,7 @@ fn assert_reached(rules: &[Rule], reached: impl Fn(usize) -> bool) -> Result<(),
     ))
 }
 
-/// [`first_match_rows`] without its reachability check: a rule no replayed row first-matches gets an empty list. [`Prepared::finish`] checks reachability over these rows and the imported ones together. The replay returns, for every rule, up to `keep` of the replayed rows that first-match it, as indices into `rows`. When `dist` ranks the rows ([`crate::certificate::RowChains`]), these are the rows with the shortest row chains, an unreached row ranking last. Otherwise they are the first rows in replay order. The errors are the assertion's: an outcome mismatch, or a rule no replayed row first-matches. The `IndexedMatcher` is built and dropped inside this call, so its build time and memory count toward the `partition` phase.
+/// [`first_match_rows`] without its reachability check: a rule no replayed row first-matches gets an empty list. The replay returns, for every rule, up to `keep` of the replayed rows that first-match it, as indices into `rows`. When `dist` ranks the rows ([`crate::certificate::RowChains`]), these are the rows with the shortest row chains, an unreached row ranking last. Otherwise they are the first rows in replay order. The error is an outcome mismatch. The rows replayed are every row of each input and left pair `lefts` covers ([`replay`]).
 pub fn first_match_rows_open(
     rows: &LabelRows<'_>,
     rules: &[Rule],
@@ -1768,23 +2326,51 @@ pub fn first_match_rows_open(
     keep: usize,
     dist: Option<&[u32]>,
 ) -> Result<Vec<Vec<usize>>, String> {
-    let matcher = IndexedMatcher::new(rows, rules);
+    let mut covered: Vec<Range<usize>> = Vec::new();
+    match lefts {
+        None => covered.push(0..rows.len()),
+        Some(lefts) => {
+            let pair = |row: usize| (rows.base(row).input_glyph, rows.base(row).left);
+            let mut start = 0;
+            while start < rows.len() {
+                let mut end = start + 1;
+                while end < rows.len() && pair(end) == pair(start) {
+                    end += 1;
+                }
+                if lefts
+                    .get(&**rows.input_glyph(start))
+                    .is_some_and(|covered| covered.contains(&**rows.left(start)))
+                {
+                    covered.push(start..end);
+                }
+                start = end;
+            }
+        }
+    }
+    match dist {
+        Some(dist) => replay(rows, rules, &covered, keep, Some(&|row| dist[row])),
+        None => replay(rows, rules, &covered, keep, None),
+    }
+}
+
+/// The first-match-wins replay of the rows in `covered`, spans in row order, against the ordered rules: for every rule, up to `keep` of the replayed rows that first-match it, as indices into `rows`, those `dist` ranks lowest where it ranks the rows and otherwise the first, rows that tie keeping row order. A replayed row whose first match gives another outcome than it settled to is an error. The `IndexedMatcher` is built and dropped inside this call, so its build time and memory count toward the `partition` phase.
+fn replay<'a, R: KeyedRows<'a>>(
+    rows: &R,
+    rules: &[Rule],
+    covered: &[Range<usize>],
+    keep: usize,
+    dist: Option<&dyn Fn(usize) -> u32>,
+) -> Result<Vec<Vec<usize>>, String> {
+    let labels = rows.pool();
+    let matcher = IndexedMatcher::new(labels, rules);
     let mut failures: Vec<String> = Vec::new();
     let mut count = 0usize;
     let mut first_rows: Vec<Vec<usize>> = vec![Vec::new(); rules.len()];
     let mut ranks: Vec<Vec<u32>> = vec![Vec::new(); rules.len()];
-    for row in 0..rows.len() {
-        let input = rows.input_glyph(row);
-        let left = rows.left(row);
-        if let Some(lefts) = lefts
-            && !lefts
-                .get(&**input)
-                .is_some_and(|covered| covered.contains(&**left))
-        {
-            continue;
-        }
-        let mut predicted: &str = input;
-        if let Some(position) = matcher.first_match(row) {
+    for row in covered.iter().cloned().flatten() {
+        let key = rows.ids(row);
+        let mut predicted: &str = labels.text(key[0]);
+        if let Some(position) = matcher.first_match(key) {
             predicted = &rules[position].outcome;
             match dist {
                 None => {
@@ -1793,7 +2379,7 @@ pub fn first_match_rows_open(
                     }
                 }
                 Some(dist) => {
-                    let rank = dist[row];
+                    let rank = dist(row);
                     let kept = &mut first_rows[position];
                     let ranked = &mut ranks[position];
                     if kept.len() < keep || rank < *ranked.last().expect("a full list has a last") {
@@ -1814,7 +2400,7 @@ pub fn first_match_rows_open(
             if failures.len() < 5 {
                 failures.push(format!(
                     "{}: settlement says {settled}, rules say {predicted}",
-                    key_repr(rows.key(row))
+                    key_repr(labels.spelled(&key))
                 ));
             }
         }
@@ -1855,11 +2441,25 @@ fn slot_repr(slot: &Option<Vec<Rc<str>>>) -> String {
 
 /// Checks that every emitted lookahead class in look3 or look4, among the rules that match a class row's near slots, contains that row's deep class either whole or not at all. This makes conform's rule-membership tests, which test one representative member per deep class, exact.
 pub fn assert_deep_class_unions(product: &FixpointProduct, rules: &[Rule]) -> Result<(), String> {
-    if product.deep_classes.is_empty() {
+    deep_class_unions(
+        &product.labels,
+        &product.deep_classes,
+        product.transitions.iter().copied(),
+        rules,
+    )
+}
+
+/// [`assert_deep_class_unions`] over `rows`, a product's class rows in key order, read through its label pool and deep classes. A product with no deep class reads no row.
+fn deep_class_unions(
+    labels: &LabelPool,
+    deep_classes: &[(String, Vec<String>)],
+    rows: impl Iterator<Item = TransitionRow>,
+    rules: &[Rule],
+) -> Result<(), String> {
+    if deep_classes.is_empty() {
         return Ok(());
     }
-    let members: HashMap<&str, HashSet<&str>> = product
-        .deep_classes
+    let members: HashMap<&str, HashSet<&str>> = deep_classes
         .iter()
         .map(|(token, names)| {
             (
@@ -1868,23 +2468,29 @@ pub fn assert_deep_class_unions(product: &FixpointProduct, rules: &[Rule]) -> Re
             )
         })
         .collect();
+    let mut by_token: Vec<Option<&HashSet<&str>>> = vec![None; labels.len()];
+    for (token, set) in &members {
+        if let Some(label) = labels.find(token) {
+            by_token[label.0 as usize] = Some(set);
+        }
+    }
     let mut by_input: HashMap<&str, Vec<&Rule>> = HashMap::default();
     for rule in rules {
         by_input.entry(&rule.input_glyph).or_default().push(rule);
     }
-    for row in &product.transitions {
-        let set3 = members.get(&**product.labels.text(row.right3));
-        let set4 = members.get(&**product.labels.text(row.right4));
+    for row in rows {
+        let set3 = by_token[row.right3.0 as usize];
+        let set4 = by_token[row.right4.0 as usize];
         if set3.is_none() && set4.is_none() {
             continue;
         }
         for rule in by_input
-            .get(&**product.labels.text(row.input_glyph))
+            .get(&**labels.text(row.input_glyph))
             .map_or(&[][..], Vec::as_slice)
         {
-            if !matches_slot(&rule.backtrack, product.labels.text(row.left))
-                || !matches_slot(&rule.look1, product.labels.text(row.right1))
-                || !matches_slot(&rule.look2, product.labels.text(row.right2))
+            if !matches_slot(&rule.backtrack, labels.text(row.left))
+                || !matches_slot(&rule.look1, labels.text(row.right1))
+                || !matches_slot(&rule.look2, labels.text(row.right2))
             {
                 continue;
             }
@@ -1892,9 +2498,9 @@ pub fn assert_deep_class_unions(product: &FixpointProduct, rules: &[Rule]) -> Re
                 let inside = intersection(set3, look3);
                 if !inside.is_empty() && inside.len() != set3.len() {
                     return Err(partial_class(
-                        row,
-                        &product.labels,
-                        product.labels.text(row.right3),
+                        &row,
+                        labels,
+                        labels.text(row.right3),
                         "look3",
                         &inside,
                         set3,
@@ -1908,16 +2514,16 @@ pub fn assert_deep_class_unions(product: &FixpointProduct, rules: &[Rule]) -> Re
                         Some(set3) => !intersection(set3, look3).is_empty(),
                         None => look3
                             .iter()
-                            .any(|member| **member == **product.labels.text(row.right3)),
+                            .any(|member| **member == **labels.text(row.right3)),
                     },
                 };
                 if reaches {
                     let inside = intersection(set4, look4);
                     if !inside.is_empty() && inside.len() != set4.len() {
                         return Err(partial_class(
-                            row,
-                            &product.labels,
-                            product.labels.text(row.right4),
+                            &row,
+                            labels,
+                            labels.text(row.right4),
                             "look4",
                             &inside,
                             set4,
@@ -1974,11 +2580,12 @@ fn python_str_list(values: &[&str]) -> String {
 mod tests {
     use super::*;
     use crate::artifacts;
-    use crate::crossconfig::{ForeignRow, SharedRules, Source, SourceRows, one_outcome_per_key};
+    use crate::crossconfig::{
+        ForeignRow, SharedRules, Source, SourceRows, find_row, one_outcome_per_key,
+    };
     use crate::fixpoint::{EnumerationModes, deep_class_id, enumerate_transitions};
     use crate::index::fixtures;
-    use crate::types::{NotesId, SettledId};
-    use std::cell::RefCell;
+    use crate::types::{NotesId, Settled};
 
     /// The default modes, which the fixture is folded in.
     const DEFAULT_MODES: EnumerationModes = EnumerationModes {
@@ -2041,11 +2648,11 @@ mod tests {
         let rows = LabelRows::new(&product, &fold_rows);
         let rules = &folded.decision.rules;
         let by_input = rules_by_input(rules);
-        let indexed = IndexedMatcher::new(&rows, rules);
+        let indexed = IndexedMatcher::new(rows.pool(), rules);
         for row in 0..rows.len() {
             assert_eq!(
                 first_match(&by_input, rows.key(row)),
-                indexed.first_match(row),
+                indexed.first_match(rows.ids(row)),
                 "{}",
                 key_repr(rows.key(row))
             );
@@ -2375,7 +2982,9 @@ mod tests {
         })
         .expect("a third fold")
         .decision;
-        fewer_rows.transitions.pop();
+        let mut rows: Vec<TransitionRow> = fewer_rows.transitions.iter().collect();
+        rows.pop();
+        fewer_rows.transitions = rows.into();
         let digests: HashSet<String> = [
             whole,
             artifacts::table_digest(&index, &fewer_rules, &folded.joins),
@@ -2785,12 +3394,17 @@ mod tests {
             },
         ];
         let by_input = rules_by_input(&rules);
-        let indexed = IndexedMatcher::new(&rows, &rules);
+        let indexed = IndexedMatcher::new(rows.pool(), &rules);
         let mut saw_identity = false;
         for row in 0..rows.len() {
             let key = rows.key(row);
             let reference = first_match(&by_input, key);
-            assert_eq!(reference, indexed.first_match(row), "{}", key_repr(key));
+            assert_eq!(
+                reference,
+                indexed.first_match(rows.ids(row)),
+                "{}",
+                key_repr(key)
+            );
             let expected = if key[1] == "uni200C" {
                 Some(2)
             } else if key[2] == "qsTea" {
@@ -2973,7 +3587,7 @@ mod tests {
         );
     }
 
-    /// Parking a prepared product and reading it back gives the class rows, the label-grain rows with their joint flags, and the row chains it parked, field for field. The products are every one the mini fixture enumerates, under no feature and under `ss03`, at class grain and at label grain, and a bench product that takes every path of a row's code the fixture does not: a first changed label at right3, at right4 and at none, a right2 whose rank rises past what one varint byte holds, a settled record and a left_settled that change where the labels do not say so, and a deep-class row whose label-grain rows' joint flags differ from its own, and a second bench product whose rows name 300 right3 and right4 pairs, past the 255 a pair's one-byte index holds. Each is parked in blocks of the shipped size and in blocks of a few rows held in chunks of seven bytes, so that blocks start mid-chunk and codes cross chunks.
+    /// A parked product's readers give what the prepared product it parked holds: its class rows in order, every label-grain row's labels, input, left, outcome, joint flag and provenance, every row's chain length and parent, the same answer to every search of the key order, over the whole order and inside each row's own input and left pair, for each row's key cut at every length and for keys no row holds, the row a search for a key comes to, which is the one a binary search of the whole rows' keys probes first where several rows tie on the key, and the same rules for every input folded from its decoded rows. The label-grain rows are read in row order and then from the last row back and by alternating ends, so that blocks leave the reader's cache and come back. The products are every one the mini fixture enumerates, under no feature and under `ss03`, at class grain and at label grain, and a bench product that takes every path of a row's code the fixture does not: a first changed label at right3, at right4 and at none, a right2 whose rank rises past what one varint byte holds, a settled record and a left_settled that change where the labels do not say so, and a deep-class row whose label-grain rows' joint flags differ from its own, a second bench product whose rows name 300 right3 and right4 pairs, past the 255 a pair's one-byte index holds, and a third in which a deep class's rows and its members' own rows expand to the same keys. Each is parked in blocks of the shipped size and in blocks of a few rows held in chunks of seven bytes, so that blocks start mid-chunk and codes cross chunks.
     #[test]
     fn a_parked_product_reads_back_the_rows_and_chains_it_parked() {
         let index = fixtures::mini();
@@ -3056,12 +3670,42 @@ mod tests {
             })
             .collect();
         products.push(paired.product(rows, Vec::new()));
-        let fold_fields = |rows: &[FoldRow]| -> Vec<(u32, Label, Label, bool)> {
-            rows.iter()
-                .map(|row| (row.class_row, row.right3, row.right4, row.joint))
-                .collect()
+        let tied = Bench::new();
+        let class = deep_class_id(&["D".to_owned(), "E".to_owned()]);
+        let mut rows: Vec<TransitionRow> = [&class, "D", "E", "F"]
+            .into_iter()
+            .flat_map(|right3| {
+                ["C", "G"].map(|right2| {
+                    tied.row(
+                        ["qsIt", "#EDGE", "qsMay", right2, right3, "#NA", "qsIt.x"],
+                        0,
+                        false,
+                    )
+                })
+            })
+            .collect();
+        rows.sort_by(|left, right| {
+            let labels = tied.labels.borrow();
+            left.key(&labels).cmp(&right.key(&labels))
+        });
+        products.push(tied.product(rows, vec![(class, vec!["D".to_owned(), "E".to_owned()])]));
+        // The search `find_row` stands for: a binary search of the rows' keys that returns the first probe to land on the key.
+        let probed = |rows: &LabelRows<'_>, start: usize, end: usize, key: [&str; 6]| {
+            let (mut low, mut high) = (start, end);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                match rows.key(mid).cmp(&key) {
+                    std::cmp::Ordering::Less => low = mid + 1,
+                    std::cmp::Ordering::Greater => high = mid,
+                    std::cmp::Ordering::Equal => return Some(mid),
+                }
+            }
+            None
         };
+        let mut most_tied = 0;
+        let index = Bench::new().index;
         let mut most_pairs = 0;
+        let mut most_blocks = 0;
         for product in products {
             for (block_bytes, chunk_bytes) in [(PARKED_BLOCK_BYTES, PARKED_CHUNK_BYTES), (16, 7)] {
                 let expected = Prepared::new(product.clone(), None).expect("the product prepares");
@@ -3073,20 +3717,103 @@ mod tests {
                     assert!(parked.rows.blocks.len() > 1 && parked.rows.chunks.len() > 1);
                 }
                 most_pairs = most_pairs.max(parked.rows.pairs.len());
-                let read_back = parked.unpark();
-                assert_eq!(read_back.product, expected.product);
-                assert_eq!(read_back.product.transitions, expected.product.transitions);
-                assert_eq!(
-                    fold_fields(&read_back.fold_rows),
-                    fold_fields(&expected.fold_rows)
-                );
-                certificate::assert_same_chains(&expected.chains, &read_back.chains);
+                most_blocks = most_blocks.max(parked.rows.blocks.len());
+                let class_rows: Vec<TransitionRow> = parked.rows.iter().collect();
+                assert_eq!(class_rows, expected.product.transitions);
+                let whole = expected.rows();
+                let read = parked.rows();
+                assert_eq!(KeyedRows::len(&read), whole.len());
+                let count = whole.len();
+                let ends = (0..count).map(|at| {
+                    if at % 2 == 0 {
+                        at / 2
+                    } else {
+                        count - 1 - at / 2
+                    }
+                });
+                for row in (0..count).chain((0..count).rev()).chain(ends) {
+                    assert_eq!(read.ids(row), whole.ids(row), "row {row}");
+                    assert_eq!(read.key(row), whole.key(row), "row {row}");
+                    assert_eq!(KeyedRows::input_glyph(&read, row), whole.input_glyph(row));
+                    assert_eq!(KeyedRows::left(&read, row), whole.left(row));
+                    assert_eq!(KeyedRows::outcome(&read, row), whole.outcome(row));
+                    assert_eq!(KeyedRows::joint(&read, row), whole.joint(row), "row {row}");
+                    assert_eq!(KeyedRows::provenance(&read, row), whole.provenance(row));
+                    assert_eq!(
+                        certificate::Chains::length(parked.chains(), row),
+                        certificate::Chains::length(expected.chains(), row),
+                        "row {row}"
+                    );
+                    assert_eq!(
+                        certificate::Chains::parent(parked.chains(), row),
+                        certificate::Chains::parent(expected.chains(), row),
+                        "row {row}"
+                    );
+                }
+                let pair_of = |row: usize| {
+                    let pair = [whole.key(row)[0], whole.key(row)[1]];
+                    (
+                        whole.lower_bound(0, count, &pair),
+                        whole.upper_bound(0, count, &pair),
+                    )
+                };
+                for row in 0..count {
+                    let key = whole.key(row);
+                    let (start, end) = pair_of(row);
+                    let mut wanted: Vec<[&str; 6]> = vec![key];
+                    for slot in 0..6 {
+                        for other in ["", "D", "qsMay", "~"] {
+                            let mut absent = key;
+                            absent[slot] = other;
+                            wanted.push(absent);
+                        }
+                    }
+                    most_tied = most_tied
+                        .max(whole.upper_bound(0, count, &key) - whole.lower_bound(0, count, &key));
+                    for wanted in wanted {
+                        for (low, high) in [(0, count), (start, end), (row, end), (start, row)] {
+                            let found = probed(&whole, low, high, wanted);
+                            assert_eq!(find_row(&whole, low, high, wanted), found);
+                            assert_eq!(find_row(&read, low, high, wanted), found);
+                        }
+                        for width in 1..=6 {
+                            for (low, high) in [(0, count), (start, end), (row, end), (start, row)]
+                            {
+                                assert_eq!(
+                                    read.lower_bound(low, high, &wanted[..width]),
+                                    whole.lower_bound(low, high, &wanted[..width]),
+                                    "{wanted:?} cut at {width} in {low}..{high}"
+                                );
+                                assert_eq!(
+                                    read.upper_bound(low, high, &wanted[..width]),
+                                    whole.upper_bound(low, high, &wanted[..width]),
+                                    "{wanted:?} cut at {width} in {low}..{high}"
+                                );
+                            }
+                        }
+                    }
+                }
+                let imports = Imports::default();
+                let mut whole_folds = expected.unfolded();
+                let whole_folded = expected
+                    .fold_inputs(&index, &imports, None, &mut whole_folds)
+                    .map(|()| Prepared::rules(&whole_folds));
+                let mut read_folds = parked.unfolded();
+                let read_folded = parked
+                    .fold_inputs(&index, &imports, None, &mut read_folds)
+                    .map(|()| Prepared::rules(&read_folds));
+                assert_eq!(read_folded, whole_folded);
             }
         }
         assert!(
             most_pairs > usize::from(PAIR_ESCAPE),
             "a product's pairs pass the dictionary's one-byte indexes"
         );
+        assert!(
+            most_blocks > OPEN_BLOCKS,
+            "a product's blocks pass what its reader keeps decoded"
+        );
+        assert!(most_tied > 1, "a product holds rows that tie on their key");
     }
 
     /// A product whose right3 and right4 pairs pass what two bytes index is refused when it parks, naming the field, instead of parking a code that wrapped. No label's, settled record's or provenance's id can pass two bytes, because its pool mints it in two.
@@ -3105,7 +3832,7 @@ mod tests {
                 rows.push(TransitionRow {
                     right3: labels.intern(&format!("D{third:03}")),
                     right4: labels.intern(&format!("E{fourth:03}")),
-                    ..first.clone()
+                    ..first
                 });
             }
         }
@@ -3404,9 +4131,10 @@ mod tests {
         );
     }
 
-    /// What one configuration of an exchange holds once it ends: its prepared rows, its imports, and its rule folds.
+    /// What one configuration of an exchange holds once it ends: its prepared rows, for a test to read whole, the parked product the exchange itself read, its imports, and its rule folds.
     struct Exchanged {
         prepared: Prepared,
+        parked: Parked,
         imports: Imports,
         folds: Vec<Option<RuleFold>>,
     }
@@ -3417,7 +4145,7 @@ mod tests {
         }
     }
 
-    /// The exchange `fanout::run_configs_tables` runs across threads, run here on one: every configuration folds its own rows and publishes, then in each round every configuration evaluates every configuration's rules over its own rows for the inputs refolded last, and every configuration takes in what it was sent and refolds, until a round moves nothing, and then no two configurations may publish one key with two outcomes. The products are each configuration's, in list order.
+    /// The exchange `fanout::run_configs_tables` runs across threads, run here on one: every configuration folds its own rows, publishes and parks, then in each round every configuration evaluates every configuration's rules over its own rows for the inputs refolded last, and every configuration takes in what it was sent and refolds, until a round moves nothing, and then no two configurations may publish one key with two outcomes. The products are each configuration's, in list order.
     fn exchange(
         index: &SpecIndex,
         spellings: &Spellings,
@@ -3425,11 +4153,12 @@ mod tests {
     ) -> Result<Vec<Exchanged>, String> {
         let mut held: Vec<Exchanged> = Vec::new();
         for product in products {
-            let prepared = Prepared::new(product, None)?;
+            let prepared = Prepared::new(product.clone(), None)?;
             let mut folds = prepared.unfolded();
             prepared.fold_inputs(index, &Imports::default(), None, &mut folds)?;
             held.push(Exchanged {
                 prepared,
+                parked: Prepared::new(product, None)?.park()?,
                 imports: Imports::default(),
                 folds,
             });
@@ -3455,9 +4184,9 @@ mod tests {
                     index,
                     spellings,
                     config: source,
-                    rows: config.prepared.rows(),
+                    rows: config.parked.rows(),
                     indexed: &indexed[source],
-                    chains: config.prepared.chains(),
+                    chains: config.parked.chains(),
                     published: &everyone,
                 };
                 for (receiver, rows) in crate::crossconfig::exports(&from, refolded.as_ref())
@@ -3474,7 +4203,7 @@ mod tests {
                 let gained =
                     config
                         .imports
-                        .absorb(spellings, receiver, &config.prepared.rows(), batches)?;
+                        .absorb(spellings, receiver, &config.parked.rows(), batches)?;
                 if gained.is_empty() {
                     continue;
                 }
@@ -3484,7 +4213,7 @@ mod tests {
                         .map(|input| Box::from(&*spellings.canonical(receiver, input))),
                 );
                 let wanted: HashSet<Rc<str>> = gained.into_iter().collect();
-                config.prepared.fold_inputs(
+                config.parked.fold_inputs(
                     index,
                     &config.imports,
                     Some(&wanted),

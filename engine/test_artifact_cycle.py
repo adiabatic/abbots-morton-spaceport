@@ -32,7 +32,7 @@ from engine.tools.peak_rss import format_gb
 from engine.tools.cycle_timings import CycleTimings, PassWrites
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# Width assertions use stated machine sizes, not the host running the suite. With DEFAULT_MEMO_BYTES at 1.1 GB, a parked fold product per settlement configuration at PARKED_FOLD_BYTES (0.3 GB), DELTA_SLOT_BYTES at 2.2 GB and FOLD_PREPARATION_BYTES at 1.8 GB, the whole wave is booked at 15.7 GB, above the rendezvous's 13.8 GB at READ_BACK_FOLD_BYTES (2.3 GB) a configuration. 32 GB, which leaves 24.0 GB after `memory_budget`'s reserve, fits the whole wave; and 44 GB is `_plan`'s default machine, which the plan and width tests share. Changing a kernel term changes these expectations and can require a different size to keep the memory set aside for the pool visible in a width.
+# Width assertions use stated machine sizes, not the host running the suite. With DEFAULT_MEMO_BYTES at 1.1 GB, a parked fold product per settlement configuration at PARKED_FOLD_BYTES (0.3 GB), DELTA_SLOT_BYTES at 2.2 GB and FOLD_PREPARATION_BYTES at 1.8 GB, the whole wave is booked at 15.7 GB, above `default`'s own start at UNCAPPED_SCRATCH_PEAK_BYTES (6.6 GB) and the rendezvous's 3.6 GB at RENDEZVOUS_FOLD_BYTES (0.6 GB) a configuration. 32 GB, which leaves 24.0 GB after `memory_budget`'s reserve, fits the whole wave; and 44 GB is `_plan`'s default machine, which the plan and width tests share. Changing a kernel term changes these expectations and can require a different size to keep the memory set aside for the pool visible in a width.
 MACHINE_44_GB = 44_000_000_000
 MACHINE_33_6_GB = 33_600_000_000
 MACHINE_32_GB = 32_000_000_000

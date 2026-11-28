@@ -14,8 +14,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::certificate::{self, RowChains};
-use crate::fold::{LabelRows, NA_LABEL, Rule, boundaryish, open_slot};
+use crate::certificate::{self, Chains};
+use crate::fold::{KeyedRows, LabelRows, NA_LABEL, Rule, boundaryish, open_slot};
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::model::Sym;
@@ -574,9 +574,10 @@ pub struct SourceRows {
 }
 
 impl SourceRows {
-    /// Indexes `rows`, a configuration's own label-grain rows in key order. Two lefts share a class when their class-grain rows carry the same right slots and outcomes, read as ids of the product's one label pool.
+    /// Indexes `rows`, a configuration's own label-grain rows in key order, before the product parks. Two lefts share a class when their class-grain rows carry the same right slots and outcomes, read as ids of the product's one label pool.
     pub fn of(rows: &LabelRows<'_>) -> Self {
         let product = rows.product();
+        let class_rows = rows.class_rows();
         let mut inputs: HashMap<Rc<str>, SourceInput> = HashMap::default();
         let mut start = 0;
         while start < rows.len() {
@@ -596,7 +597,7 @@ impl SourceRows {
                 }
                 let first = rows.class_row(at) as usize;
                 let last = rows.class_row(stop - 1) as usize;
-                let signature: Vec<[u16; 5]> = product.transitions[first..=last]
+                let signature: Vec<[u16; 5]> = class_rows[first..=last]
                     .iter()
                     .map(|row| {
                         [
@@ -628,28 +629,36 @@ impl SourceRows {
     }
 }
 
-/// One configuration as a source of foreign rows: the spec, the build's spellings, its position among them, its own label-grain rows with their index and row chains, and every configuration's published rules, its own included, indexed by list position.
-#[derive(Clone, Copy)]
-pub struct Source<'a> {
+/// One configuration as a source of foreign rows: the spec, the build's spellings, its position among them, its own label-grain rows (`R`, whole or read from its parked product) with their index and row chains (`C`), and every configuration's published rules, its own included, indexed by list position.
+pub struct Source<'a, R, C> {
     pub index: &'a SpecIndex,
     pub spellings: &'a Spellings,
     pub config: usize,
-    pub rows: LabelRows<'a>,
+    pub rows: R,
     pub indexed: &'a SourceRows,
-    pub chains: &'a RowChains,
+    pub chains: &'a C,
     pub published: &'a [&'a SharedRules],
 }
 
-/// The row of `rows[start..end]` whose key is `key`, by binary search over the key order.
-fn find_row(rows: &LabelRows<'_>, start: usize, end: usize, key: [&str; 6]) -> Option<usize> {
+/// The row of `rows[start..end]` whose key is `key`: the one a binary search of `start..end` over the key order comes to first. The rows that hold the key are found through the rows' own search of the order, and the binary search's probes are then read against that range, so which of several rows that tie on the key is returned does not depend on how the rows are held.
+pub(crate) fn find_row<'a>(
+    rows: &impl KeyedRows<'a>,
+    start: usize,
+    end: usize,
+    key: [&str; 6],
+) -> Option<usize> {
+    let first = rows.lower_bound(start, end, &key);
+    let after = rows.upper_bound(first, end, &key);
     let mut low = start;
     let mut high = end;
     while low < high {
         let mid = low + (high - low) / 2;
-        match rows.key(mid).cmp(&key) {
-            std::cmp::Ordering::Less => low = mid + 1,
-            std::cmp::Ordering::Greater => high = mid,
-            std::cmp::Ordering::Equal => return Some(mid),
+        if mid < first {
+            low = mid + 1;
+        } else if mid >= after {
+            high = mid;
+        } else {
+            return Some(mid);
         }
     }
     None
@@ -660,7 +669,10 @@ fn find_row(rows: &LabelRows<'_>, start: usize, end: usize, key: [&str; 6]) -> O
 /// The shipped first match on a window is the first match of whichever configuration's own first match ships earliest, since the emitter's sort keeps each table's order among the rules that match one window and the fold keeps a rule at its first occurrence. So a row is sent to a configuration when that configuration's first match on some window of the row gives another outcome and ships ahead of every first match, in any configuration, that gives the row's outcome (`misanswering`). The source's own first match is one of those, so a wrong rule shipped after it never needs a row; this is how a marker-copy rule's head start in the shipped order already protects the windows that name the copy. A row whose outcome no configuration's rule gives, because it settles to the input, is sent to every configuration whose rule matches it. A row is also sent to every configuration that publishes the key of the source's own first match on it with another outcome, since the emitter ships one rule for that key.
 ///
 /// For each input, each class of lefts that share their rows and that every configuration's backtrack classes admit alike is evaluated once, over its first left's rows, and every left of the class sends the rows found. A row with a boundary in some slot also sends the rows that differ from it only by another boundary there, which the source holds beside it: the receiver's boundary lefts must keep one signature, and a boundary rule and the fallback behind it each need a row to reach them.
-pub fn exports(from: &Source<'_>, inputs: Option<&HashSet<Box<str>>>) -> Vec<Vec<ForeignRow>> {
+pub fn exports<'a, R: KeyedRows<'a>, C: Chains>(
+    from: &Source<'_, R, C>,
+    inputs: Option<&HashSet<Box<str>>>,
+) -> Vec<Vec<ForeignRow>> {
     let Source {
         index,
         spellings,
@@ -669,7 +681,8 @@ pub fn exports(from: &Source<'_>, inputs: Option<&HashSet<Box<str>>>) -> Vec<Vec
         indexed: source_rows,
         chains,
         published,
-    } = *from;
+    } = from;
+    let (index, spellings, source, rows, chains) = (*index, *spellings, *source, *rows, *chains);
     let count = published.len();
     let ranks: Vec<usize> = (0..count).map(|config| spellings.rank(config)).collect();
     let shipped_rank = |rule: &Compiled| {
@@ -891,11 +904,11 @@ impl Imports {
     /// Takes in what each source sent `receiver` this round, one batch per source in list order, and returns the inputs that gained a row, sorted. `own` is the receiver's own rows.
     ///
     /// A key two sources send with different outcomes is an error naming both, and so is a key that overlaps one of the receiver's own rows, or a row it imported, with a different outcome (`overlapping` reads `#NA` after a letter as every label): the shipped lookup cannot answer both. A key the receiver already holds with the same outcome is dropped, so an imported row never repeats an own row's key. A row with a boundary left must arrive for each boundary left the receiver has for that input, so its default block keeps one signature.
-    pub fn absorb(
+    pub fn absorb<'a>(
         &mut self,
         spellings: &Spellings,
         receiver: usize,
-        own: &LabelRows<'_>,
+        own: &impl KeyedRows<'a>,
         batches: Vec<Vec<ForeignRow>>,
     ) -> Result<Vec<Rc<str>>, String> {
         let tokens = spellings.tokens();
@@ -1036,8 +1049,8 @@ impl Imports {
     }
 }
 
-/// The own rows that overlap `key` ([`overlapping`]): those that carry every slot `key` carries up to its open slot, which are contiguous in key order, and those that stop at an earlier slot after agreeing with `key` up to it, at most one per slot. Each is a binary search, so a row with a large left costs no scan of its rows.
-fn overlapping_rows(rows: &LabelRows<'_>, key: [&str; 6]) -> Vec<usize> {
+/// The own rows that overlap `key` ([`overlapping`]): those that carry every slot `key` carries up to its open slot, which are contiguous in key order, and those that stop at an earlier slot after agreeing with `key` up to it, at most one per slot. Each is a search of the key order, so a row with a large left costs no scan of its rows.
+fn overlapping_rows<'a>(rows: &impl KeyedRows<'a>, key: [&str; 6]) -> Vec<usize> {
     let open = open_slot(&key).unwrap_or(6);
     let mut found: Vec<usize> = Vec::new();
     for stop in 3..open {
@@ -1053,40 +1066,18 @@ fn overlapping_rows(rows: &LabelRows<'_>, key: [&str; 6]) -> Vec<usize> {
         }
     }
     let prefix = &key[..open];
-    let start = partition(rows.len(), |row| rows.key(row)[..open] < *prefix);
-    let end = partition(rows.len(), |row| rows.key(row)[..open] <= *prefix);
+    let start = rows.lower_bound(0, rows.len(), prefix);
+    let end = rows.upper_bound(0, rows.len(), prefix);
     found.extend(start..end);
     found
 }
 
 /// The half-open range of `rows` whose input is `input` and whose left is `left`.
-fn pair_span(rows: &LabelRows<'_>, input: &str, left: &str) -> (usize, usize) {
-    let before = |row: usize| {
-        let key = rows.key(row);
-        (key[0], key[1]) < (input, left)
-    };
-    let through = |row: usize| {
-        let key = rows.key(row);
-        (key[0], key[1]) <= (input, left)
-    };
+fn pair_span<'a>(rows: &impl KeyedRows<'a>, input: &str, left: &str) -> (usize, usize) {
     (
-        partition(rows.len(), before),
-        partition(rows.len(), through),
+        rows.lower_bound(0, rows.len(), &[input, left]),
+        rows.upper_bound(0, rows.len(), &[input, left]),
     )
-}
-
-fn partition(count: usize, before: impl Fn(usize) -> bool) -> usize {
-    let mut low = 0usize;
-    let mut high = count;
-    while low < high {
-        let mid = low + (high - low) / 2;
-        if before(mid) {
-            low = mid + 1;
-        } else {
-            high = mid;
-        }
-    }
-    low
 }
 
 /// The error for a received row that overlaps a held row (`held`, live in `holder`) with a different outcome.
@@ -1112,10 +1103,10 @@ fn conflict(
 }
 
 /// Checks that every accepted row with a boundary left arrived for exactly the boundary lefts `own` has for its input.
-fn check_boundary_lefts(
+fn check_boundary_lefts<'a>(
     tokens: &[String],
     receiver: usize,
-    own: &LabelRows<'_>,
+    own: &impl KeyedRows<'a>,
     accepted: &[([String; 6], ForeignRow)],
 ) -> Result<(), String> {
     let mut arrived: BTreeMap<[&str; 5], Vec<&str>> = BTreeMap::new();

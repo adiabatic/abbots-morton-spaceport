@@ -944,7 +944,7 @@ mod tests {
                 text.push_str(label);
                 text.push('\t');
             }
-            text.push_str(decision.outcome(row));
+            text.push_str(decision.outcome(&row));
             text.push('\n');
         }
         text
@@ -1439,7 +1439,7 @@ mod tests {
         let opened: Vec<([&str; 6], &str, usize)> = decision
             .transitions
             .iter()
-            .map(|row| (row.key(&decision.labels), &**decision.outcome(row)))
+            .map(|row| (row.key(&decision.labels), &**decision.outcome(&row)))
             .filter_map(|(key, outcome)| open_slot(&key).map(|open| (key, outcome, open)))
             .filter(|(key, _, open)| (1..*open).all(|slot| !key[slot].starts_with('#')))
             .take(6)
@@ -1496,7 +1496,7 @@ mod tests {
             universe.dedup();
             decision.transitions.iter().all(|row| {
                 let key = row.key(&decision.labels);
-                let outcome = decision.outcome(row);
+                let outcome = decision.outcome(&row);
                 let open = if literal {
                     6
                 } else {

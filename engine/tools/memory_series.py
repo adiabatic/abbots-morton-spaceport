@@ -9,6 +9,7 @@ A table line holds, beside `step` (`tables`), the alphabet's size (`runes`, and 
 - `wall_s` and `cpu_s`: the child's wall time and its own user and system time, from the rusage `os.wait4` reaps it with.
 - `peak_resident` and `peak_footprint`: the child's resident peak from that rusage and its lifetime peak footprint, read between its exit and its reap as `peak_rss.reap_peaks_bytes` reads it. This module reaps the child itself, because that function discards the rusage the CPU figure comes from.
 - `start`, `peak` and `end`: a sampler thread reads the child's resident set and footprint (`peak_rss.resident_bytes`, `peak_rss.footprint_bytes`) and the machine (`read_machine`: swap in use, `peak_rss.swap_used_bytes`; the compressor's occupancy, `peak_rss.parse_compressor_bytes`, and the swapout count, `peak_rss.parse_swapouts`, both over `vm_stat`; and the internal SSD's write counter, as the write meter reads it) every `--interval` seconds. `start` is the machine just before the spawn, `peak` the sample whose footprint was highest, and `end` the machine once the child is reaped beside the last sample's child figures, whose footprint reads None when that sample caught the child exiting (`peak_rss.footprint_bytes`). `compressor_max` and `swap_used_max` are the highest of every reading, and `samples` how many the sampler took.
+- `rendezvous`: the moment every configuration had parked its fold product, which the crate names in wall-clock time on its `[c] <config> rendezvous unix_ms=` line (`fanout::table_thread` in the crate): `at_s`, that moment in seconds since the spawn, and the highest `resident` and `footprint` among the samples from it on, which is what the build holds through the cross-configuration exchange and the finishes (`kernel_exec.RENDEZVOUS_FOLD_BYTES`). It is None for a child that prints no such line.
 - `windows`: each configuration's `[windows, rules, cells]`, counted from its payload as `counts` counts them. `digests`: each configuration's table digest from the child's stdout.
 - `phases`: the child's `[t]` lines, label to seconds. `tables`: the `[c]` lines that give a collection's length and capacity, as `[len, cap, load]` by configuration and collection, the load being length over capacity. `resident`: the `[c]` lines that give a resident size, in bytes. `stats`: every other `[c]` line's fields (`cache_lines` says how a line is keyed).
 - `written`: the write meter's fields (`engine/tools/write_meter.py`). The meter is read with the device `--idle-seconds` before the step and again just before the child's spawn, which gives the device's idle rate (`idle_rate`); then once the child is reaped and every payload's pipe drained (`end`), and again `--after-seconds` after that (`after`), since a write the kernel defers and the swap the pressure leaves reach the device late. Each of the two blocks reads from the reading just before the spawn: `basis`, `written` (the coalition's logical writes, `WriteDelta.bytes`), `diskio`, `device`, `device_net` (the device's delta less the idle rate over the same seconds), `swap` (the VM volume's writes), `swapouts` (the `vm_stat` swapout delta from `start`), `seconds`, and the meter's `warning` when it has one. `vm.swapusage` lags and does not fall back once the pressure ends, so the swapout delta is the swap reading a step owns. The window from that reading to `end` holds the build and the machine reading before its spawn, and nothing on the disk for the payloads, whose pipes have no path; it holds neither the step directory's making, with its links, nor its removal. Before the step's idle reading the run flushes its own setup's writes (the crate's build, the binary's copy, the spec dump, the index refresh `git describe` makes and the record's rewrite) with `os.sync` and waits `SETTLE_S` for them to reach the device, so the idle rate holds none of them. A basis other than `own` or a warning also prints a `[warn]` line.
@@ -121,7 +122,7 @@ class Sample:
 
 @dataclass(frozen=True)
 class ChildRun:
-    """What `run_child` returns: the child's exit status, stdout and stderr, wall and CPU seconds, resident and footprint peaks, the machine before its spawn, its samples, and the machine after its reap."""
+    """What `run_child` returns: the child's exit status, stdout and stderr, wall and CPU seconds, resident and footprint peaks, the machine before its spawn, its samples, the machine after its reap, and the wall-clock time of its spawn in seconds since the Unix epoch (zero where no caller reads it)."""
 
     returncode: int
     stdout: bytes
@@ -133,6 +134,7 @@ class ChildRun:
     begin: Machine
     samples: tuple[Sample, ...]
     end: Machine
+    spawned_at: float = 0.0
 
 
 def bare_flags(
@@ -255,6 +257,7 @@ def run_child(
     """Run one kernel child with its stdout and stderr on pipes drained by threads of their own, sampled (`Sampler`) until it exits, and return what it did (`ChildRun`). With `payloads`, the child also inherits the write end of each payload's pipe (`kernel_exec.PayloadPipes`), and this process closes its own copies right after the spawn, and after a failed spawn too, so each payload's reader meets end of file when the child exits. Once both pipes close it waits for the exit without reaping (`os.waitid` with `WNOWAIT`), stops the sampler, reads the child's peak footprint, and reaps it with `os.wait4`, whose rusage gives its resident peak and CPU time. The sampler stops before the reap, so it never reads a pid the reap has freed. An interrupt kills and reaps the child before it propagates, so no crate outlives the end of its payloads' reads (`kernel_exec.stream_payloads`)."""
     begin = machine()
     origin = time.perf_counter()
+    spawned_at = time.time()
     try:
         process = subprocess.Popen(
             list(arguments),
@@ -302,6 +305,7 @@ def run_child(
         begin,
         samples,
         machine(),
+        spawned_at,
     )
 
 
@@ -448,6 +452,21 @@ def moments(child: ChildRun) -> dict[str, object]:
     }
 
 
+def rendezvous(child: ChildRun, stats: Mapping[str, Mapping[str, object]]) -> dict[str, object] | None:
+    """Return what a table build's child held from its rendezvous on, the module docstring's `rendezvous`: the moment's seconds since the spawn, from the `rendezvous` line among `stats` (`cache_lines`' `stats`) and the child's `spawned_at`, and the highest resident set and footprint among the samples from it on. None when no configuration's lines name the moment."""
+    stamps = [lines["rendezvous"] for lines in stats.values() if "rendezvous" in lines]
+    at_ms = stamps[0].get("unix_ms") if stamps and isinstance(stamps[0], Mapping) else None
+    if not isinstance(at_ms, int):
+        return None
+    at = at_ms / 1000 - child.spawned_at
+    later = [sample for sample in child.samples if sample.at >= at]
+    return {
+        "at_s": round(at, 3),
+        "resident": _highest(sample.resident for sample in later),
+        "footprint": _highest(sample.footprint for sample in later),
+    }
+
+
 def idle_rate(earlier: write_meter.WriteReading, later: write_meter.WriteReading) -> float | None:
     """The device's write rate between two readings taken while the run ran nothing, in bytes a second, or None when either lacks the device or no time passed."""
     seconds = later.at - earlier.at
@@ -520,6 +539,7 @@ def measure_step(
     rate = None if idle is None else idle_rate(idle, start)
     answers = check_child(child, configs, arguments)
     digests = {config: answer["digest"] for config, answer in answers.items()}
+    kinds = cache_lines(child.stderr)
     windows: dict[str, list[int]] = {}
     for config in configs:
         payload = kernel_exec.windows_payload(step_dir, config)
@@ -538,10 +558,11 @@ def measure_step(
         "samples": len(child.samples),
         "interval_s": interval_s,
         **moments(child),
+        "rendezvous": rendezvous(child, kinds["stats"]),
         "windows": windows,
         "digests": digests,
         "phases": {match.group(1): float(match.group(2)) for match in INNER_LINE.finditer(child.stderr)},
-        **cache_lines(child.stderr),
+        **kinds,
         "written": {
             "idle_s": idle_s,
             "idle_rate": None if rate is None else round(rate),

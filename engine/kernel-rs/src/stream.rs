@@ -56,6 +56,11 @@ impl LabelPool {
         id
     }
 
+    /// The pool's id for this text, or `None` when the pool does not have it.
+    pub(crate) fn find(&self, text: &str) -> Option<Label> {
+        self.ids.get(text).copied()
+    }
+
     /// The text an id was interned for, as a shared handle.
     pub(crate) fn text(&self, label: Label) -> &Rc<str> {
         &self.texts[label.0 as usize]
@@ -205,7 +210,7 @@ struct ResolvedRow {
 }
 
 /// One window's six label ids, plus the indexes of its settled records and provenance. Labels resolve through the owning product's pool, and the outcome through its outcome table. Id equality and `Debug` output mean something only within that pool; ordering and diagnostics use the resolved texts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransitionRow {
     pub input_glyph: Label,
     pub left: Label,

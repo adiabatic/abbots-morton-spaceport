@@ -488,6 +488,31 @@ def test_the_peak_moment_is_the_sample_with_the_highest_footprint():
     assert (found["compressor_max"], found["swap_used_max"]) == (400, 2)
 
 
+def test_the_rendezvous_reads_the_samples_from_the_moment_the_crate_names():
+    """The crate names the rendezvous in wall-clock milliseconds on one configuration's line, and the child's spawn time places it among the samples: the figures are the highest resident set and footprint from that moment on, whatever the samples before it read. A child whose lines name no rendezvous has none."""
+    child = ms.ChildRun(
+        returncode=0,
+        stdout=b"",
+        stderr="",
+        wall=3.0,
+        cpu=5.0,
+        peak_resident=90,
+        peak_footprint=80,
+        begin=QUIET,
+        samples=(
+            ms.Sample(0.5, 90, 80, QUIET),
+            ms.Sample(1.5, 7, 11, QUIET),
+            ms.Sample(2.0, 9, None, QUIET),
+            ms.Sample(2.5, 2, 13, QUIET),
+        ),
+        end=QUIET,
+        spawned_at=1_000.0,
+    )
+    stats = {"default": {"parked": {"bytes": 1}, "rendezvous": {"unix_ms": 1_001_250}}, "ss03": {}}
+    assert ms.rendezvous(child, stats) == {"at_s": 1.25, "resident": 9, "footprint": 13}
+    assert ms.rendezvous(child, {"default": {"parked": {"bytes": 1}}}) is None
+
+
 def test_the_series_refuses_while_the_alphabet_switch_is_set(monkeypatch):
     """A run measures the whole alphabet, which the switch narrows, so a switch left set refuses the run before anything is read or built."""
     monkeypatch.setenv(spec_load.RUNES_ENV, "qsTea,qsMay")

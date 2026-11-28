@@ -234,7 +234,7 @@ pub fn write_windows(
         out.write_all(line.as_bytes()).map_err(fail)?;
         for row in &decision.transitions {
             line.clear();
-            window_line_into(&mut line, row, decision);
+            window_line_into(&mut line, &row, decision);
             out.write_all(line.as_bytes()).map_err(fail)?;
         }
         out.flush().map_err(fail)?;
@@ -243,9 +243,9 @@ pub fn write_windows(
     out.write_all(line.as_bytes()).map_err(fail)?;
     let mut prior = Vec::new();
     let mut held = previous.next_into(&mut prior)?;
-    let mut last: Option<&TransitionRow> = None;
+    let mut last: Option<TransitionRow> = None;
     for row in &decision.transitions {
-        if let Some(before) = last
+        if let Some(before) = &last
             && row.key(&decision.labels) <= before.key(&decision.labels)
         {
             return Err(format!(
@@ -257,7 +257,7 @@ pub fn write_windows(
         }
         last = Some(row);
         line.clear();
-        window_line_into(&mut line, row, decision);
+        window_line_into(&mut line, &row, decision);
         let key = &line.as_bytes()[..line.rfind('\t').expect("a window row has seven fields")];
         while held && row_merge::compare_keys(prior_key(&prior), key) == std::cmp::Ordering::Less {
             write_tombstone(&mut out, prior_key(&prior)).map_err(fail)?;
@@ -475,7 +475,7 @@ pub fn table_digest(index: &SpecIndex, decision: &DecisionTable, joins: &JoinTab
     digest.update(b"--windows--\n");
     for row in &decision.transitions {
         line.clear();
-        window_line_into(&mut line, row, decision);
+        window_line_into(&mut line, &row, decision);
         digest.update(line.as_bytes());
     }
     digest.update(b"--joins--\n");
