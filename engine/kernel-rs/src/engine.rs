@@ -11,7 +11,6 @@
 //! Condition matching raises three spec defects: a left condition carrying `then:`, a right condition carrying a left-only axis, and an unresolvable class name (raised by [`SpecIndex::class_members`]). Enumeration reports every other rejection as an elimination: an unavailable entry, a forbidden pairing, an exit the closure rules out, and a refusal. A window with no candidates at all is reported by [`Engine::transition_trace`].
 
 use std::hash::{Hash, Hasher};
-use std::num::NonZeroU16;
 use std::rc::Rc;
 
 use crate::error::SettleError;
@@ -1052,73 +1051,11 @@ struct CaptureScratch {
     reads: Vec<Read>,
 }
 
-/// A [`SettledId`] narrowed to two bytes for a [`TraceEntry`] (issue #266), which panics past its range instead of wrapping. It is a separate type because the shared id must stay four bytes wide: its `NonZeroU32` niche keeps a fixpoint product row's `Option<SettledId>` at four bytes ([`crate::fixpoint`]), and a product holds every record a whole fixpoint reaches. This memo holds only what one engine traced, and `default`'s memo names a few hundred distinct settled records. The integer is the index plus one, so the range is [`TraceSettledId::CAPACITY`] records. [`TraceSettledId::at`] and [`TraceSettledId::index`] are the conversions, and [`TraceSettledId::widen`] returns the pool's own id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct TraceSettledId(NonZeroU16);
-
-impl TraceSettledId {
-    /// How many records a trace memo can index: every index whose successor fits in a `u16`.
-    #[cfg(test)]
-    pub(crate) const CAPACITY: usize = u16::MAX as usize;
-
-    /// The id for the pool's `index`-th record, or `None` past the range.
-    pub(crate) fn try_at(index: usize) -> Option<Self> {
-        let raw = u16::try_from(index.checked_add(1)?).ok()?;
-        NonZeroU16::new(raw).map(Self)
-    }
-
-    /// The id for the pool's `index`-th record. Panics past the range instead of wrapping.
-    pub(crate) fn at(index: usize) -> Self {
-        Self::try_at(index).expect("a trace memo holds fewer than 65,536 distinct settled records")
-    }
-
-    /// The id as the pool's index.
-    pub(crate) fn index(self) -> usize {
-        usize::from(self.0.get()) - 1
-    }
-
-    /// The pool's own id for the record this one names.
-    pub(crate) fn widen(self) -> SettledId {
-        SettledId::at(self.index())
-    }
-}
-
-/// A [`NotesId`] narrowed to two bytes for a [`TraceEntry`], like [`TraceSettledId`], with the same conversions and the same panic past [`TraceNotesId::CAPACITY`] lists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct TraceNotesId(NonZeroU16);
-
-impl TraceNotesId {
-    /// How many lists a trace memo can index: every index whose successor fits in a `u16`.
-    #[cfg(test)]
-    pub(crate) const CAPACITY: usize = u16::MAX as usize;
-
-    /// The id for the pool's `index`-th list, or `None` past the range.
-    pub(crate) fn try_at(index: usize) -> Option<Self> {
-        let raw = u16::try_from(index.checked_add(1)?).ok()?;
-        NonZeroU16::new(raw).map(Self)
-    }
-
-    /// The id for the pool's `index`-th list. Panics past the range instead of wrapping.
-    pub(crate) fn at(index: usize) -> Self {
-        Self::try_at(index).expect("a trace memo holds fewer than 65,536 distinct notes lists")
-    }
-
-    /// The id as the pool's index.
-    pub(crate) fn index(self) -> usize {
-        usize::from(self.0.get()) - 1
-    }
-
-    /// The pool's own id for the list this one names.
-    pub(crate) fn widen(self) -> NotesId {
-        NotesId::at(self.index())
-    }
-}
-
 /// What the trace memo holds per window: two-byte indexes into the memo's settled and notes pools, four-byte indexes into [`Engine::deltas`] and the engine's reads pool, and one byte packing the prospect, the joint flag and the stage. That is sixteen bytes at four-byte alignment, with no heap. Packing the three fields into a byte saves nothing alone, because the alignment pads it. The two-byte indexes are what take the entry from twenty bytes to sixteen. An instrumented run of an earlier layout (issue #165), which held the whole [`TransitionTrace`] and a boxed delta per entry, measured over a million entries per configuration naming a couple of hundred distinct settled records, about a hundred distinct notes lists and a few tens of thousands of distinct deltas. The ranking is stored separately in [`TraceMemo::rankings`], because only an engine built with [`EngineModes::explain_ranking`] has one, and neither the fixpoint nor the string replay is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TraceEntry {
-    pub(crate) settled: TraceSettledId,
-    pub(crate) notes: TraceNotesId,
+    pub(crate) settled: SettledId,
+    pub(crate) notes: NotesId,
     pub(crate) delta: DeltaId,
     pub(crate) reads: ReadsId,
     /// The prospect bit at the bottom (the term is a junction count of zero or one), the joint flag above it, and the stage's ordinal, at most six, from bit two up. [`TraceEntry::prospect`], [`TraceEntry::joint_tiebreak`] and [`TraceEntry::decided_stage`] read them back, and a packed snapshot codes the byte as it is ([`crate::memo::SnapshotEntries`]).
@@ -1128,8 +1065,8 @@ pub(crate) struct TraceEntry {
 impl TraceEntry {
     /// One entry over its four ids and the three packed fields. The prospect is passed as the `i64` the ranking sums, and a value outside zero or one panics.
     pub(crate) fn new(
-        settled: TraceSettledId,
-        notes: TraceNotesId,
+        settled: SettledId,
+        notes: NotesId,
         delta: DeltaId,
         reads: ReadsId,
         prospect: i64,
@@ -1212,8 +1149,8 @@ impl TraceMemo {
             return false;
         }
         let entry = TraceEntry::new(
-            TraceSettledId::at(self.settled.intern(&trace.settled).index()),
-            TraceNotesId::at(self.notes.intern_slice(&trace.notes).index()),
+            self.settled.intern(&trace.settled),
+            self.notes.intern_slice(&trace.notes),
             delta,
             reads,
             trace.prospect,
@@ -1238,11 +1175,11 @@ impl TraceMemo {
     /// The trace one entry stands for, rebuilt from the pools as its miss returned it: the settled record and the notes cloned out, the prospect widened back to `i64`, and the ranking read from the side map when one was recorded.
     fn trace(&self, key: &TraceKey, entry: TraceEntry) -> TransitionTrace {
         TransitionTrace {
-            settled: self.settled.get(entry.settled.widen()).clone(),
+            settled: self.settled.get(entry.settled).clone(),
             joint_tiebreak: entry.joint_tiebreak(),
             prospect: i64::from(entry.prospect()),
             decided_stage: entry.decided_stage(),
-            notes: self.notes.get(entry.notes.widen()).to_vec(),
+            notes: self.notes.get(entry.notes).to_vec(),
             ranking: self.rankings.get(key).cloned(),
         }
     }
@@ -4485,7 +4422,7 @@ impl<'i> Engine<'i> {
             slots,
         );
         if let Some(&entry) = memo.entries.get(&key) {
-            let answer = read(memo.settled.get(entry.settled.widen()));
+            let answer = read(memo.settled.get(entry.settled));
             replay_own(
                 &mut self.fired_log,
                 &self.capture_starts,
@@ -6985,8 +6922,8 @@ mod tests {
             for joint_tiebreak in [false, true] {
                 for stage in DecidedStage::ALL {
                     let entry = TraceEntry::new(
-                        TraceSettledId::at(3),
-                        TraceNotesId::at(5),
+                        SettledId::at(3),
+                        NotesId::at(5),
                         DeltaId::at(7),
                         ReadsId::at(11),
                         prospect,
@@ -7008,40 +6945,13 @@ mod tests {
         }
     }
 
-    /// A two-byte index covers every pool index below its `CAPACITY`. The last one widens to the pool's own id, and `try_at` returns `None` for the first index past the range instead of wrapping to a low id.
-    #[test]
-    fn a_trace_id_covers_its_range_and_wraps_past_none_of_it() {
-        let last = TraceSettledId::CAPACITY - 1;
-        assert_eq!(TraceSettledId::at(last).widen(), SettledId::at(last));
-        assert_eq!(TraceNotesId::at(last).widen(), NotesId::at(last));
-        assert_eq!(TraceSettledId::at(0).index(), 0);
-        assert_eq!(TraceNotesId::at(0).index(), 0);
-        assert!(TraceSettledId::try_at(TraceSettledId::CAPACITY).is_none());
-        assert!(TraceNotesId::try_at(TraceNotesId::CAPACITY).is_none());
-        assert!(TraceSettledId::try_at(usize::MAX).is_none());
-    }
-
-    /// `TraceSettledId::at` panics past the `u16` range instead of wrapping.
-    #[test]
-    #[should_panic(expected = "fewer than 65,536 distinct settled records")]
-    fn a_settled_table_past_the_range_raises_at_the_mint() {
-        let _ = TraceSettledId::at(TraceSettledId::CAPACITY);
-    }
-
-    /// `TraceNotesId::at` panics past the `u16` range instead of wrapping.
-    #[test]
-    #[should_panic(expected = "fewer than 65,536 distinct notes lists")]
-    fn a_notes_table_past_the_range_raises_at_the_mint() {
-        let _ = TraceNotesId::at(TraceNotesId::CAPACITY);
-    }
-
     /// `TraceEntry::new` panics on a prospect other than zero or one instead of truncating it into the bit.
     #[test]
     #[should_panic(expected = "a prospect is a junction count, zero or one")]
     fn a_prospect_past_one_raises_at_the_entry() {
         let _ = TraceEntry::new(
-            TraceSettledId::at(0),
-            TraceNotesId::at(0),
+            SettledId::at(0),
+            NotesId::at(0),
             DeltaId::at(0),
             ReadsId::at(0),
             2,

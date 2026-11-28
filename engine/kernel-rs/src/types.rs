@@ -6,7 +6,7 @@
 //!
 //! The functions here that take a [`SpecIndex`] only resolve symbols and ordinals. They take the index, not a bare interner, because [`cell_label`] also needs the registry's height-to-y map, and every caller already has the index.
 
-use std::num::NonZeroU32;
+use std::num::NonZeroU16;
 
 use crate::emit::json_string;
 use crate::hash::HashMap;
@@ -251,25 +251,42 @@ pub struct Settled {
     pub extension: i64,
 }
 
-/// The index of one distinct [`Settled`] record in a product's table, stored in a row in place of the record. A configuration reaches millions of rows but only a few thousand distinct settled records. Storing the record by value would copy it, with its heap-allocated adjustments, into hundreds of thousands of rows; an id names it in four bytes, and comparing two rows' settled records is one integer comparison. An id means nothing without its table, so it is used only inside a product and never written to the stream. The stream writer resolves the id through the table and writes the cell's index in the stream head.
+/// The index of one distinct [`Settled`] record in a pool's table, stored in a row in place of the record. A configuration reaches tens of millions of rows but only hundreds of distinct settled records, as its `settled_ids` `[c]` line counts them. Storing the record by value would copy it, with its heap-allocated adjustments, into every row; an id names it in two bytes, and comparing two rows' settled records is one integer comparison. An id means nothing without its table, so it is used only inside the crate and never written to the stream. The stream writer resolves the id through the table and writes the cell's index in the stream head.
 ///
-/// The integer is the index plus one, in a `NonZeroU32`, for the same reason as [`Sym`]: a row's left id is absent for a boundary left, and the zero niche keeps `Option<SettledId>` at four bytes where `Option<u32>` takes eight. [`SettledId::at`] and [`SettledId::index`] are the only conversions, and nothing else reads the integer.
+/// The integer is the index plus one, in a `NonZeroU16`, for the same reason as [`Sym`]: a row's left id is absent for a boundary left, and the zero niche keeps `Option<SettledId>` at two bytes where `Option<u16>` takes four. That leaves room for [`SettledId::CAPACITY`] records, and [`SettledId::at`] panics past them instead of wrapping to a low id. [`SettledId::at`], [`SettledId::try_at`] and [`SettledId::index`] convert between an id and its index, and [`SettledId::code`] and [`SettledId::of_code`] between an id and the integer, for the forms that write an id as two bytes with zero for an absent one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SettledId(NonZeroU32);
+pub struct SettledId(NonZeroU16);
 
 impl SettledId {
-    /// The id for the table's `index`-th record.
+    /// How many records a table can index: every index whose successor fits in a `u16`.
+    pub const CAPACITY: usize = u16::MAX as usize;
+
+    /// The id for the table's `index`-th record, or `None` past the range.
+    pub fn try_at(index: usize) -> Option<Self> {
+        let raw = u16::try_from(index.checked_add(1)?).ok()?;
+        NonZeroU16::new(raw).map(Self)
+    }
+
+    /// The id for the table's `index`-th record. Panics past the range instead of wrapping.
     pub fn at(index: usize) -> Self {
-        let raw = u32::try_from(index)
-            .ok()
-            .and_then(|index| index.checked_add(1))
-            .expect("a configuration reaches fewer than 2^32 distinct settled records");
-        Self(NonZeroU32::new(raw).expect("an index's successor is never zero"))
+        Self::try_at(index).unwrap_or_else(|| {
+            panic!("settled record {index} is past the 65,535 records a two-byte id names")
+        })
     }
 
     /// The id as the table's index.
     pub fn index(self) -> usize {
-        (self.0.get() - 1) as usize
+        usize::from(self.0.get()) - 1
+    }
+
+    /// The id's own integer, the index plus one.
+    pub(crate) fn code(self) -> u16 {
+        self.0.get()
+    }
+
+    /// The id whose integer is `code`, or `None` for zero, which no id holds.
+    pub(crate) fn of_code(code: u16) -> Option<Self> {
+        NonZeroU16::new(code).map(Self)
     }
 }
 
@@ -317,22 +334,41 @@ impl SettledPool {
     }
 }
 
-/// The index of one distinct provenance list in a product's table, stored in a row as its provenance. A row's notes name the records that eliminated, preferred, and adjusted at its window, in first-seen order. A configuration's millions of rows share a few thousand distinct lists, so a row that owned its list would duplicate a vector and one heap string per pointer across hundreds of thousands of rows; an id names the list in four bytes. The rule fold reads a sample row's list through the table.
+/// The index of one distinct provenance list in a pool's table, stored in a row as its provenance. A row's notes name the records that eliminated, preferred, and adjusted at its window, in first-seen order. A configuration's tens of millions of rows share hundreds of distinct lists, as its `notes` `[c]` line counts them, so a row that owned its list would duplicate a vector and one heap string per pointer in every row; an id names the list in two bytes. The rule fold reads a sample row's list through the table.
+///
+/// The integer is the index, so there is room for [`NotesId::CAPACITY`] lists, and [`NotesId::at`] panics past them instead of wrapping to a low id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NotesId(u32);
+pub struct NotesId(u16);
 
 impl NotesId {
-    /// The id for the table's `index`-th list.
+    /// How many lists a table can index: every index a `u16` holds.
+    pub const CAPACITY: usize = u16::MAX as usize + 1;
+
+    /// The id for the table's `index`-th list, or `None` past the range.
+    pub fn try_at(index: usize) -> Option<Self> {
+        u16::try_from(index).ok().map(Self)
+    }
+
+    /// The id for the table's `index`-th list. Panics past the range instead of wrapping.
     pub fn at(index: usize) -> Self {
-        Self(
-            u32::try_from(index)
-                .expect("a configuration reaches fewer than 2^32 distinct provenance lists"),
-        )
+        Self::try_at(index).unwrap_or_else(|| {
+            panic!("provenance list {index} is past the 65,536 lists a two-byte id names")
+        })
     }
 
     /// The id as the table's index.
     pub fn index(self) -> usize {
-        self.0 as usize
+        usize::from(self.0)
+    }
+
+    /// The id's own integer, the index.
+    pub(crate) fn code(self) -> u16 {
+        self.0
+    }
+
+    /// The id whose integer is `code`.
+    pub(crate) fn of_code(code: u16) -> Self {
+        Self(code)
     }
 }
 
@@ -925,6 +961,49 @@ fn height_y(index: &SpecIndex, height: Sym) -> i64 {
 mod tests {
     use super::*;
     use crate::index::fixtures;
+
+    /// A two-byte id covers every table index below its `CAPACITY`, and `try_at` returns `None` for the first index past the range instead of wrapping to a low id. An id's code reads back as the id, and no settled id has the code zero, which stands for an absent one.
+    #[test]
+    fn a_two_byte_id_covers_its_range_and_wraps_past_none_of_it() {
+        let last = SettledId::CAPACITY - 1;
+        assert_eq!(SettledId::at(last).index(), last);
+        assert_eq!(SettledId::at(0).index(), 0);
+        assert!(SettledId::try_at(SettledId::CAPACITY).is_none());
+        assert!(SettledId::try_at(usize::MAX).is_none());
+        assert_eq!(
+            SettledId::of_code(SettledId::at(last).code()),
+            Some(SettledId::at(last))
+        );
+        assert_eq!(SettledId::at(0).code(), 1);
+        assert_eq!(SettledId::of_code(0), None);
+        let last = NotesId::CAPACITY - 1;
+        assert_eq!(NotesId::at(last).index(), last);
+        assert_eq!(NotesId::at(0).index(), 0);
+        assert!(NotesId::try_at(NotesId::CAPACITY).is_none());
+        assert!(NotesId::try_at(usize::MAX).is_none());
+        assert_eq!(
+            NotesId::of_code(NotesId::at(last).code()),
+            NotesId::at(last)
+        );
+        assert_eq!(std::mem::size_of::<Option<SettledId>>(), 2);
+        assert_eq!(std::mem::size_of::<NotesId>(), 2);
+    }
+
+    /// `SettledId::at` panics past its range instead of wrapping.
+    #[test]
+    #[should_panic(
+        expected = "settled record 65535 is past the 65,535 records a two-byte id names"
+    )]
+    fn a_settled_table_past_the_range_raises_at_the_mint() {
+        let _ = SettledId::at(SettledId::CAPACITY);
+    }
+
+    /// `NotesId::at` panics past its range instead of wrapping.
+    #[test]
+    #[should_panic(expected = "provenance list 65536 is past the 65,536 lists a two-byte id names")]
+    fn a_notes_table_past_the_range_raises_at_the_mint() {
+        let _ = NotesId::at(NotesId::CAPACITY);
+    }
 
     /// The ordinal table and the enum agree: every stage is in `ALL` at its own ordinal, every ordinal reads back its stage, the first ordinal past the seven reads nothing, and the seven fit in the packed entry's three bits.
     #[test]

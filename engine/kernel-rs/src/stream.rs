@@ -10,9 +10,9 @@ use crate::index::SpecIndex;
 use crate::model::Sym;
 use crate::types::{CellId, NotesId, Settled, SettledId, adjustment_text};
 
-/// A window label's id in a [`LabelPool`]: the index at which its text was first interned. Within one pool, two ids are equal exactly when their texts are. Id order is interning order, which nothing reads; lexicographic order comes from [`LabelPool::ranks`].
+/// A window label's id in a [`LabelPool`]: the index at which its text was first interned, in two bytes. Within one pool, two ids are equal exactly when their texts are. Id order is interning order, which nothing reads; lexicographic order comes from [`LabelPool::ranks`]. A row holds six of them, and a configuration holds tens of millions of rows and a few hundred labels (its `labels` `[c]` line counts them before the fold's expansion interns the deep classes' members), so the id's width is most of a row's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Label(pub(crate) u32);
+pub struct Label(pub(crate) u16);
 
 /// Interned window labels for one product, shared by the fixpoint, the fold, and the decision table. Rows store compact ids, and only code that needs the text resolves them through this pool. Ids from different pools are unrelated.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,12 +45,12 @@ impl LabelPool {
         self.mint(Rc::from(text))
     }
 
-    /// Adds a text the pool does not have, at the next id.
+    /// Adds a text the pool does not have, at the next id. Panics past the 65,536 labels two bytes name instead of wrapping to a low id.
     fn mint(&mut self, shared: Rc<str>) -> Label {
-        let id = Label(
-            u32::try_from(self.texts.len())
-                .expect("a configuration's distinct labels number in the tens of thousands, nowhere near the u32 ids can index"),
-        );
+        let index = self.texts.len();
+        let id = Label(u16::try_from(index).unwrap_or_else(|_| {
+            panic!("label {index} is past the 65,536 labels a two-byte id names")
+        }));
         self.ids.insert(Rc::clone(&shared), id);
         self.texts.push(shared);
         id
@@ -378,6 +378,20 @@ mod tests {
         ]
         .map(|text| labels.intern(text))
         .to_vec()
+    }
+
+    /// A pool mints every id two bytes hold, and panics on the label past them instead of wrapping to a low id.
+    #[test]
+    #[should_panic(expected = "label 65536 is past the 65,536 labels a two-byte id names")]
+    fn a_label_pool_past_two_bytes_raises_at_the_mint() {
+        let mut labels = LabelPool::default();
+        for filler in 0..=usize::from(u16::MAX) {
+            assert_eq!(
+                labels.intern(&format!("filler{filler}")),
+                Label(filler as u16)
+            );
+        }
+        labels.intern("one past");
     }
 
     #[test]

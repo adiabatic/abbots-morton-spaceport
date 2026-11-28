@@ -138,7 +138,7 @@ pub struct Folded {
 /// The lefts a first-match-wins replay has to cover, per input glyph.
 pub type ReplayLefts = HashMap<Rc<str>, HashSet<Rc<str>>>;
 
-/// One label-grain row: the index (`class_row`) of the class row it expanded from, its two deep labels as ids in the product's label pool, and the joint flag the prospect pass sets. Everything else about the row is read from the class row. A configuration's expansion runs to tens of millions of rows and is held through the cross-configuration exchange, so the row holds pool ids, not shared strings, in sixteen bytes.
+/// One label-grain row: the index (`class_row`) of the class row it expanded from, its two deep labels as ids in the product's label pool, and the joint flag the prospect pass sets. Everything else about the row is read from the class row. A configuration's expansion runs to tens of millions of rows and is held through the cross-configuration exchange, so the row holds pool ids, not shared strings, in twelve bytes.
 pub struct FoldRow {
     pub class_row: u32,
     pub right3: Label,
@@ -839,16 +839,6 @@ const PROSPECT: u8 = 1 << 5;
 const JOINT: u8 = 1 << 6;
 const SETTLED_UNIMPLIED: u8 = 1 << 7;
 
-/// The fields a parked class row codes its six labels as, which a refusal names.
-const LABEL_FIELDS: [&str; 6] = [
-    "input_glyph",
-    "left",
-    "right1",
-    "right2",
-    "right3",
-    "right4",
-];
-
 /// How many bytes a class row takes in full: its six labels, its settled record, its left_settled and its provenance as two-byte ids, and its prospect and joint flag in one byte.
 const FULL_ROW_BYTES: usize = 19;
 
@@ -861,7 +851,7 @@ struct BlockEntry {
 
 /// A product's class rows as they wait parked ([`Parked`]), coded against the previous row in key order, in blocks that end at near-slot run boundaries, and held in chunks.
 ///
-/// A row's code starts with a header byte. Its low three bits hold the depth of the first label that differs from the previous row's (six when none does); then come one bit each for an outcome that differs, a provenance that differs, the prospect and the joint flag, and a last bit for a settled record or a left_settled that differs where the labels do not say so. The labels from that depth follow: the input, the left and right1 as two-byte ids; right2 as a two-byte id when an earlier label differs and otherwise as a varint of how far its rank rose, one byte for nearly every row; right3 and right4 as their index into a dictionary of the pairs the product holds, one byte for each of the first 255 pairs and, past them, the byte 255 followed by the index in two bytes. Then come the settled record's id when the outcome bit or the last bit is set, the left_settled's id (zero for none) when the input or the left differs or the last bit is set, and the provenance's id when its bit is set. Every field that is not written is the previous row's, so no field is inferred from another. A label, provenance or pair id is its index and a settled record's is its index plus one, and an id past what two bytes hold is refused, naming the field.
+/// A row's code starts with a header byte. Its low three bits hold the depth of the first label that differs from the previous row's (six when none does); then come one bit each for an outcome that differs, a provenance that differs, the prospect and the joint flag, and a last bit for a settled record or a left_settled that differs where the labels do not say so. The labels from that depth follow: the input, the left and right1 as two-byte ids; right2 as a two-byte id when an earlier label differs and otherwise as a varint of how far its rank rose, one byte for nearly every row; right3 and right4 as their index into a dictionary of the pairs the product holds, one byte for each of the first 255 pairs and, past them, the byte 255 followed by the index in two bytes. Then come the settled record's id when the outcome bit or the last bit is set, the left_settled's id (zero for none) when the input or the left differs or the last bit is set, and the provenance's id when its bit is set. Every field that is not written is the previous row's, so no field is inferred from another. A label, provenance or pair id is its index and a settled record's is its index plus one. A label's, a settled record's and a provenance's id are two bytes as a row holds them, and a pair's index past what two bytes hold is refused.
 ///
 /// Each block's index entry ([`BlockEntry`]) holds its first row in full, so a block decodes alone, and its first label-grain row starts a near-slot run, since the expansion sorts each run on its own.
 struct ParkedRows {
@@ -931,7 +921,7 @@ impl ParkedRows {
         let ranks = labels.ranks();
         let mut by_rank: Vec<Label> = vec![Label(0); ranks.len()];
         for (id, &rank) in ranks.iter().enumerate() {
-            by_rank[rank as usize] = Label(id as u32);
+            by_rank[rank as usize] = Label(id as u16);
         }
         let mut input = ChunkReader {
             chunks: chunks.into_iter(),
@@ -984,7 +974,12 @@ impl PairDictionary {
         if let Some(&id) = self.ids.get(&pair) {
             return Ok(id);
         }
-        let id = short_id(self.pairs.len(), "right3 and right4 pair")?;
+        let id = u16::try_from(self.pairs.len()).map_err(|_| {
+            format!(
+                "a parked class row's right3 and right4 pair id {} is past the 65,535 two bytes hold",
+                self.pairs.len()
+            )
+        })?;
         self.ids.insert(pair, id);
         self.pairs.push(pair);
         Ok(id)
@@ -1091,31 +1086,13 @@ fn block_field(value: usize, field: &str) -> Result<[u8; 4], String> {
         .map_err(|_| format!("a parked block's {field} {value} is past what four bytes hold"))
 }
 
-/// An id's two-byte code, or the refusal naming the field whose id is past what two bytes hold.
-fn short_id(id: usize, field: &str) -> Result<u16, String> {
-    u16::try_from(id).map_err(|_| {
-        format!("a parked class row's {field} id {id} is past the 65,535 two bytes hold")
-    })
-}
-
-fn label_code(label: Label, field: &str) -> Result<u16, String> {
-    short_id(label.0 as usize, field)
-}
-
-fn settled_code(id: SettledId, field: &str) -> Result<u16, String> {
-    short_id(id.index() + 1, field)
-}
-
-fn left_settled_code(id: Option<SettledId>) -> Result<u16, String> {
-    id.map_or(Ok(0), |id| settled_code(id, "left_settled"))
+/// A left_settled's two-byte code: the record's, or zero for none.
+fn left_settled_code(id: Option<SettledId>) -> u16 {
+    id.map_or(0, SettledId::code)
 }
 
 fn settled_of(code: u16) -> SettledId {
-    SettledId::at(usize::from(code) - 1)
-}
-
-fn left_settled_of(code: u16) -> Option<SettledId> {
-    (code != 0).then(|| settled_of(code))
+    SettledId::of_code(code).expect("a parked settled record's code is its index plus one")
 }
 
 /// The prospect's bit: a prospect is a junction count, zero or one, and any other value is refused.
@@ -1132,11 +1109,11 @@ fn prospect_bit(prospect: i8) -> Result<u8, String> {
 fn full_row(row: &TransitionRow) -> Result<[u8; FULL_ROW_BYTES], String> {
     let mut codes = [0u16; 9];
     for (slot, label) in row.labels().into_iter().enumerate() {
-        codes[slot] = label_code(label, LABEL_FIELDS[slot])?;
+        codes[slot] = label.0;
     }
-    codes[6] = settled_code(row.settled, "settled")?;
-    codes[7] = left_settled_code(row.left_settled)?;
-    codes[8] = short_id(row.provenance.index(), "provenance")?;
+    codes[6] = row.settled.code();
+    codes[7] = left_settled_code(row.left_settled);
+    codes[8] = row.provenance.code();
     let mut full = [0u8; FULL_ROW_BYTES];
     for (at, code) in codes.into_iter().enumerate() {
         full[2 * at..2 * at + 2].copy_from_slice(&code.to_le_bytes());
@@ -1147,7 +1124,7 @@ fn full_row(row: &TransitionRow) -> Result<[u8; FULL_ROW_BYTES], String> {
 
 fn row_in_full(full: &[u8; FULL_ROW_BYTES]) -> TransitionRow {
     let code = |at: usize| u16::from_le_bytes([full[2 * at], full[2 * at + 1]]);
-    let label = |at: usize| Label(u32::from(code(at)));
+    let label = |at: usize| Label(code(at));
     let flags = full[FULL_ROW_BYTES - 1];
     TransitionRow {
         input_glyph: label(0),
@@ -1157,8 +1134,8 @@ fn row_in_full(full: &[u8; FULL_ROW_BYTES]) -> TransitionRow {
         right3: label(4),
         right4: label(5),
         settled: settled_of(code(6)),
-        left_settled: left_settled_of(code(7)),
-        provenance: NotesId::at(usize::from(code(8))),
+        left_settled: SettledId::of_code(code(7)),
+        provenance: NotesId::of_code(code(8)),
         prospect: i8::from(flags & PROSPECT != 0),
         joint: flags & JOINT != 0,
     }
@@ -1197,11 +1174,11 @@ fn code_row(
         }
     }
     out.byte(header);
-    for (slot, label) in labels.iter().enumerate().take(3).skip(depth) {
-        out.short(label_code(*label, LABEL_FIELDS[slot])?);
+    for label in labels.iter().take(3).skip(depth) {
+        out.short(label.0);
     }
     match depth {
-        0..=2 => out.short(label_code(row.right2, LABEL_FIELDS[3])?),
+        0..=2 => out.short(row.right2.0),
         3 => out.varint(
             ranks[row.right2.0 as usize]
                 .checked_sub(ranks[before.right2.0 as usize])
@@ -1215,13 +1192,13 @@ fn code_row(
         out.pair(pairs.id([row.right3, row.right4])?);
     }
     if outcome_changed || unimplied {
-        out.short(settled_code(row.settled, "settled")?);
+        out.short(row.settled.code());
     }
     if left_written || unimplied {
-        out.short(left_settled_code(row.left_settled)?);
+        out.short(left_settled_code(row.left_settled));
     }
     if provenance_changed {
-        out.short(short_id(row.provenance.index(), "provenance")?);
+        out.short(row.provenance.code());
     }
     Ok(())
 }
@@ -1238,10 +1215,10 @@ fn decode_row(
     let depth = usize::from(header & DEPTH_BITS);
     let mut labels = before.labels();
     for label in labels.iter_mut().take(3).skip(depth) {
-        *label = Label(u32::from(input.short()));
+        *label = Label(input.short());
     }
     match depth {
-        0..=2 => labels[3] = Label(u32::from(input.short())),
+        0..=2 => labels[3] = Label(input.short()),
         3 => labels[3] = by_rank[(ranks[before.right2.0 as usize] + input.varint()) as usize],
         _ => {}
     }
@@ -1255,12 +1232,12 @@ fn decode_row(
         before.settled
     };
     let left_settled = if depth <= 1 || unimplied {
-        left_settled_of(input.short())
+        SettledId::of_code(input.short())
     } else {
         before.left_settled
     };
     let provenance = if header & PROVENANCE_CHANGED != 0 {
-        NotesId::at(usize::from(input.short()))
+        NotesId::of_code(input.short())
     } else {
         before.provenance
     };
@@ -1595,24 +1572,24 @@ const LINEAR_CLASS_MAX: usize = 8;
 
 struct IndexedRule {
     position: usize,
-    slots: [Option<Box<[u32]>>; 5],
+    slots: [Option<Box<[u16]>>; 5],
 }
 
 struct IndexedMatcher<'a> {
     rows: LabelRows<'a>,
-    by_input: HashMap<u32, Vec<IndexedRule>>,
+    by_input: HashMap<u16, Vec<IndexedRule>>,
 }
 
 impl<'a> IndexedMatcher<'a> {
     /// Compiles the ordered rules [`first_match`] reads into sorted classes of product-local label IDs. The cloned pool keeps every existing row ID, the expansion's deep labels included ([`expand`] interns them), and rule members that the pool lacks are interned after them. The IDs are used only to test membership, so the order they are minted in affects no result.
     fn new(rows: &LabelRows<'a>, rules: &[Rule]) -> Self {
         let mut labels = rows.product.labels.clone();
-        let mut by_input: HashMap<u32, Vec<IndexedRule>> = HashMap::default();
+        let mut by_input: HashMap<u16, Vec<IndexedRule>> = HashMap::default();
         for (position, rule) in rules.iter().enumerate() {
             let input = labels.intern(&rule.input_glyph).0;
             let slots = rule.slots().map(|slot| {
                 slot.as_ref().map(|members| {
-                    let mut ids: Vec<u32> = members
+                    let mut ids: Vec<u16> = members
                         .iter()
                         .map(|member| labels.intern(member).0)
                         .collect();
@@ -1662,7 +1639,7 @@ impl<'a> IndexedMatcher<'a> {
     }
 }
 
-fn admits(class: &[u32], label: u32) -> bool {
+fn admits(class: &[u16], label: u16) -> bool {
     if class.len() <= LINEAR_CLASS_MAX {
         class.contains(&label)
     } else {
@@ -3112,26 +3089,37 @@ mod tests {
         );
     }
 
-    /// A product whose label ids pass what two bytes hold is refused when it parks, naming the field, instead of parking a code that wrapped.
+    /// A product whose right3 and right4 pairs pass what two bytes index is refused when it parks, naming the field, instead of parking a code that wrapped. No label's, settled record's or provenance's id can pass two bytes, because its pool mints it in two.
     #[test]
     fn a_product_past_what_a_parked_row_codes_is_refused_naming_the_field() {
         let bench = Bench::new();
-        for filler in 0..=u16::MAX {
-            bench.labels.borrow_mut().intern(&format!("filler{filler}"));
-        }
-        let row = bench.row(
-            ["qsIt", "#EDGE", "#EDGE", "#NA", "#NA", "#NA", "qsIt.x"],
+        let first = bench.row(
+            ["qsIt", "#EDGE", "qsMay", "C", "D000", "E000", "qsIt.x"],
             0,
             false,
         );
-        let product = bench.product(vec![row], Vec::new());
+        let mut rows: Vec<TransitionRow> = Vec::new();
+        for third in 0..257 {
+            for fourth in 0..257 {
+                let mut labels = bench.labels.borrow_mut();
+                rows.push(TransitionRow {
+                    right3: labels.intern(&format!("D{third:03}")),
+                    right4: labels.intern(&format!("E{fourth:03}")),
+                    ..first.clone()
+                });
+            }
+        }
+        let product = bench.product(rows, Vec::new());
         let Err(refused) = Prepared::new(product, None)
             .expect("the product prepares")
             .park()
         else {
-            panic!("a label id past 65,535 is refused");
+            panic!("a pair id past 65,535 is refused");
         };
-        assert!(refused.contains("input_glyph id 65536"), "{refused}");
+        assert!(
+            refused.contains("right3 and right4 pair id 65536"),
+            "{refused}"
+        );
     }
 
     /// The fold reads `is_entry_bearing` off the input's rune, and a name the spec models no rune for has no such rune. The fold returns an error instead of treating the input as never locked and emitting ZWNJ guards for it. A name the spec interned as something other than a rune, such as a stance, gets the same error as an unknown name.

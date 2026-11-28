@@ -585,7 +585,7 @@ impl SourceRows {
             while end < rows.len() && rows.base(end).input_glyph == input_id {
                 end += 1;
             }
-            let mut classes: HashMap<Vec<[u32; 5]>, u32> = HashMap::default();
+            let mut classes: HashMap<Vec<[u16; 5]>, u32> = HashMap::default();
             let mut lefts: Vec<SourceLeft> = Vec::new();
             let mut at = start;
             while at < end {
@@ -596,7 +596,7 @@ impl SourceRows {
                 }
                 let first = rows.class_row(at) as usize;
                 let last = rows.class_row(stop - 1) as usize;
-                let signature: Vec<[u32; 5]> = product.transitions[first..=last]
+                let signature: Vec<[u16; 5]> = product.transitions[first..=last]
                     .iter()
                     .map(|row| {
                         [

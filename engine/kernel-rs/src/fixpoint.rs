@@ -164,7 +164,7 @@ struct Item {
     right3_allowed: Option<Allowed>,
 }
 
-/// One product-local index narrowed to two bytes for the row log and the pending rows, held as the index plus one so that an absent one takes no byte beside it, which leaves room for 65,535 indexes. Past them it panics, naming the field it narrows for, as [`crate::engine::TraceSettledId`] panics past its range (#266), instead of wrapping to a low id. A configuration reaches hundreds of labels, settled records and notes lists, as its `labels`, `settled_ids` and `notes` `[c]` lines count them.
+/// A product-local index in two bytes, held as the index plus one so that an absent one takes no byte beside it, which leaves room for 65,535 indexes. Past them it panics, naming the field it narrows for, instead of wrapping to a low id. A row's labels, its settled records and its provenance need no narrowing, because their ids are two bytes where their pools mint them ([`Label`], [`SettledId`], [`NotesId`]).
 fn narrow16(index: usize, field: &str) -> NonZeroU16 {
     index
         .checked_add(1)
@@ -182,48 +182,6 @@ fn narrow32(index: usize, field: &str) -> NonZeroU32 {
         .unwrap_or_else(|| {
             panic!("{field} {index} is past the 4,294,967,295 indexes four bytes hold")
         })
-}
-
-/// A [`Label`] narrowed by [`narrow16`]: a row's last three labels, and the three a fragment carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct ShortLabel(NonZeroU16);
-
-impl ShortLabel {
-    fn of(label: Label, field: &str) -> Self {
-        Self(narrow16(label.0 as usize, field))
-    }
-
-    fn widen(self) -> Label {
-        Label(u32::from(self.0.get()) - 1)
-    }
-}
-
-/// A [`SettledId`] narrowed by [`narrow16`]: a row's or a pending row's settled record, and a fragment's or a pending row's left_settled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct ShortSettled(NonZeroU16);
-
-impl ShortSettled {
-    fn of(id: SettledId, field: &str) -> Self {
-        Self(narrow16(id.index(), field))
-    }
-
-    fn widen(self) -> SettledId {
-        SettledId::at(usize::from(self.0.get()) - 1)
-    }
-}
-
-/// A [`NotesId`] narrowed by [`narrow16`]: a row's or a pending row's provenance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct ShortNotes(NonZeroU16);
-
-impl ShortNotes {
-    fn of(id: NotesId, field: &str) -> Self {
-        Self(narrow16(id.index(), field))
-    }
-
-    fn widen(self) -> NotesId {
-        NotesId::at(usize::from(self.0.get()) - 1)
-    }
 }
 
 /// A window slot's token in two bytes, for a pending row: the five other kinds as one to five, and a letter as its rune-field ordinal plus five, from which [`TokenCode::token`] rebuilds the token [`SpecIndex::letter`] gives that rune. A letter whose ordinal leaves no room panics, naming the field.
@@ -363,49 +321,46 @@ impl Flags {
     }
 }
 
-/// One recorded window as the row log holds it: its last three labels, its settled record and its provenance, each narrowed to two bytes, and its prospect and joint flag in one byte, twelve bytes with the padding and no heap allocation of its own. The rest of its key and its left_settled are its [`Fragment`]'s. The settled record and the provenance are indexes into the run's [`SettledPool`] and [`NotesPool`]: a configuration reaches millions of rows but only hundreds of distinct records, so holding each record by value would copy its heap allocations into every row. The outcome is not stored: it is the settled cell's label, resolved once per settled record when the product is built.
+/// One recorded window as the row log holds it: its last three labels, its settled record and its provenance, each a two-byte id, and its prospect and joint flag in one byte, twelve bytes with the padding and no heap allocation of its own. The rest of its key and its left_settled are its [`Fragment`]'s. The settled record and the provenance are indexes into the run's [`SettledPool`] and [`NotesPool`]: a configuration reaches millions of rows but only hundreds of distinct records, so holding each record by value would copy its heap allocations into every row. The outcome is not stored: it is the settled cell's label, resolved once per settled record when the product is built.
 #[derive(Clone, Copy, Debug)]
 struct LogRow {
-    right2: ShortLabel,
-    right3: ShortLabel,
-    right4: ShortLabel,
-    settled: ShortSettled,
-    provenance: ShortNotes,
+    right2: Label,
+    right3: Label,
+    right4: Label,
+    settled: SettledId,
+    provenance: NotesId,
     flags: Flags,
 }
 
 impl LogRow {
     fn new(slots: [Label; 3], settled: SettledId, provenance: NotesId, flags: Flags) -> Self {
+        let [right2, right3, right4] = slots;
         Self {
-            right2: ShortLabel::of(slots[0], "a row's right2 label"),
-            right3: ShortLabel::of(slots[1], "a row's right3 label"),
-            right4: ShortLabel::of(slots[2], "a row's right4 label"),
-            settled: ShortSettled::of(settled, "a row's settled record"),
-            provenance: ShortNotes::of(provenance, "a row's provenance"),
+            right2,
+            right3,
+            right4,
+            settled,
+            provenance,
             flags,
         }
     }
 
     /// The three labels past the row's base.
     fn slots(self) -> [Label; 3] {
-        [
-            self.right2.widen(),
-            self.right3.widen(),
-            self.right4.widen(),
-        ]
+        [self.right2, self.right3, self.right4]
     }
 }
 
 /// How many rows one chunk of the row log holds: as many as 64 KiB holds.
 const ROWS_PER_CHUNK: usize = (64 << 10) / size_of::<LogRow>();
 
-/// One run of one base's rows in its input's chain: the base's three labels and the left_settled its rows share, narrowed as a row's fields are, the chain position of its first row and how many rows follow it there, the base's next fragment, and, on a base's first fragment, the base's latest pending class-grain row, twenty-four bytes in all. A fragment never crosses a chunk boundary, so its rows are one slice of one chunk.
+/// One run of one base's rows in its input's chain: the base's three labels and the left_settled its rows share, the chain position of its first row and how many rows follow it there, the base's next fragment, and, on a base's first fragment, the base's latest pending class-grain row, twenty-four bytes in all. A fragment never crosses a chunk boundary, so its rows are one slice of one chunk.
 #[derive(Clone, Copy, Debug)]
 struct Fragment {
-    input: ShortLabel,
-    left: ShortLabel,
-    right1: ShortLabel,
-    left_settled: Option<ShortSettled>,
+    input: Label,
+    left: Label,
+    right1: Label,
+    left_settled: Option<SettledId>,
     start: u32,
     next: Option<FragmentId>,
     pending: Option<PendingId>,
@@ -415,12 +370,12 @@ struct Fragment {
 impl Fragment {
     /// A fragment of `base` holding no rows yet, starting at chain position `start`.
     fn new(base: BaseKey, left_settled: Option<SettledId>, start: usize) -> Self {
+        let [input, left, right1] = base;
         Self {
-            input: ShortLabel::of(base[0], "a fragment's input label"),
-            left: ShortLabel::of(base[1], "a fragment's left label"),
-            right1: ShortLabel::of(base[2], "a fragment's right1 label"),
-            left_settled: left_settled
-                .map(|id| ShortSettled::of(id, "a fragment's left_settled record")),
+            input,
+            left,
+            right1,
+            left_settled,
             start: u32::try_from(start).unwrap_or_else(|_| {
                 panic!(
                     "a fragment's chain position {start} is past the 4,294,967,296 positions four bytes hold"
@@ -433,7 +388,7 @@ impl Fragment {
     }
 
     fn base(&self) -> BaseKey {
-        [self.input.widen(), self.left.widen(), self.right1.widen()]
+        [self.input, self.left, self.right1]
     }
 }
 
@@ -601,9 +556,9 @@ impl RowLog {
         let mut at = Some(first);
         while let Some(id) = at {
             let fragment = &self.fragments[id.index()];
-            let recorded = fragment.left_settled.map(ShortSettled::widen);
+            let recorded = fragment.left_settled;
             for row in self.chains[chain].rows(fragment) {
-                rows.insert(row.slots(), (row.settled.widen(), recorded));
+                rows.insert(row.slots(), (row.settled, recorded));
             }
             last = id;
             at = fragment.next;
@@ -627,10 +582,8 @@ impl RowLog {
     /// Appends one row to the base `cursor` is at. The base's last fragment takes it when that fragment ends the chain, shares the row's left_settled and has room in its chunk; otherwise a fragment chained from the last one does.
     fn append(&mut self, cursor: &mut Cursor, row: LogRow, left_settled: Option<SettledId>) {
         let position = self.chains[cursor.chain].len;
-        let narrowed =
-            left_settled.map(|id| ShortSettled::of(id, "a fragment's left_settled record"));
         let last = &self.fragments[cursor.last.index()];
-        let extends = last.left_settled == narrowed
+        let extends = last.left_settled == left_settled
             && last.start as usize + usize::from(last.count) == position
             && (last.count == 0 || !position.is_multiple_of(ROWS_PER_CHUNK));
         if !extends {
@@ -650,7 +603,7 @@ impl RowLog {
         row: LogRow,
         left_settled: Option<SettledId>,
     ) -> bool {
-        let chain = self.chain_for(self.fragments[first.index()].input.widen());
+        let chain = self.chain_for(self.fragments[first.index()].input);
         let slots = row.slots();
         let mut last = first;
         let mut at = Some(first);
@@ -724,9 +677,9 @@ impl RowLog {
             let start = rows.len();
             for id in &chain.fragments {
                 let fragment = &fragments[id.index()];
-                let left = fragment.left.widen();
-                let right1 = fragment.right1.widen();
-                let left_settled = fragment.left_settled.map(ShortSettled::widen);
+                let left = fragment.left;
+                let right1 = fragment.right1;
+                let left_settled = fragment.left_settled;
                 rows.extend(chain.rows(fragment).iter().map(|row| {
                     let [right2, right3, right4] = row.slots();
                     TransitionRow {
@@ -736,9 +689,9 @@ impl RowLog {
                         right2,
                         right3,
                         right4,
-                        settled: row.settled.widen(),
+                        settled: row.settled,
                         left_settled,
-                        provenance: row.provenance.widen(),
+                        provenance: row.provenance,
                         prospect: row.flags.prospect(),
                         joint: row.flags.joint(),
                     }
@@ -885,9 +838,9 @@ struct PendingDeepRow {
     boundary3: Option<TokenCode>,
     traced_r3_member: TokenCode,
     traced_r4_member: Option<TokenCode>,
-    settled: ShortSettled,
-    left_settled: Option<ShortSettled>,
-    provenance: ShortNotes,
+    settled: SettledId,
+    left_settled: Option<SettledId>,
+    provenance: NotesId,
     flags: Flags,
 }
 
@@ -897,15 +850,15 @@ impl PendingDeepRow {
     }
 
     fn settled(&self) -> SettledId {
-        self.settled.widen()
+        self.settled
     }
 
     fn left_settled(&self) -> Option<SettledId> {
-        self.left_settled.map(ShortSettled::widen)
+        self.left_settled
     }
 
     fn provenance(&self) -> NotesId {
-        self.provenance.widen()
+        self.provenance
     }
 
     /// Whether a cross-check trace's record matches the representative's in the four fields a row stores: the settled triple and the notes (each read back through its pool), the prospect, and the joint-tiebreak flag. The ranking that reached them is not compared because the row does not store it.
@@ -1352,20 +1305,9 @@ fn enumerate_from_seeds<'i>(
                                                     "a pending row's traced_r4_member token",
                                                 )
                                             }),
-                                            settled: ShortSettled::of(
-                                                settled,
-                                                "a pending row's settled record",
-                                            ),
-                                            left_settled: left_id.map(|id| {
-                                                ShortSettled::of(
-                                                    id,
-                                                    "a pending row's left_settled record",
-                                                )
-                                            }),
-                                            provenance: ShortNotes::of(
-                                                provenance,
-                                                "a pending row's provenance",
-                                            ),
+                                            settled,
+                                            left_settled: left_id,
+                                            provenance,
                                             flags: Flags::new(trace.prospect, trace.joint_tiebreak),
                                         },
                                         &admitted3,
@@ -2408,17 +2350,17 @@ mod tests {
     /// The two heights the ordinary fixtures join at.
     const HEIGHTS: &[(&str, &str)] = &[("baseline", "0"), ("x-height", "5")];
 
-    /// A row of the row log is eleven bytes of fields padded to twelve, and a chunk holds the rows 64 KiB holds. A fragment header is twenty-four bytes and a base index entry sixteen, beside its control byte. A pending class-grain row is forty-eight bytes with its first `admitted3` word, and the worklist's stack holds four bytes an item. A product row's optional left index takes four bytes whether present or absent, and a `TransitionRow` adds six four-byte labels and is padded to forty.
+    /// A row of the row log is eleven bytes of fields padded to twelve, and a chunk holds the rows 64 KiB holds. A fragment header is twenty-four bytes and a base index entry twelve, beside its control byte. A pending class-grain row is forty-eight bytes with its first `admitted3` word, and the worklist's stack holds four bytes an item. A product row's optional left index takes two bytes whether present or absent, and a `TransitionRow` is twenty bytes with no padding: six two-byte labels, its settled record, its left_settled and its provenance in two bytes each, and its prospect and joint flag in a byte each.
     #[test]
     fn a_row_is_its_fields_and_no_padding() {
         assert_eq!(size_of::<LogRow>(), 12);
         assert_eq!(ROWS_PER_CHUNK, 5461);
         assert_eq!(size_of::<Fragment>(), 24);
-        assert_eq!(size_of::<(BaseKey, FragmentId)>(), 16);
+        assert_eq!(size_of::<(BaseKey, FragmentId)>(), 12);
         assert_eq!(size_of::<PendingDeepRow>(), 48);
         assert_eq!(size_of::<ItemId>(), 4);
-        assert_eq!(size_of::<Option<SettledId>>(), 4);
-        assert_eq!(size_of::<TransitionRow>(), 40);
+        assert_eq!(size_of::<Option<SettledId>>(), 2);
+        assert_eq!(size_of::<TransitionRow>(), 20);
     }
 
     /// One row of the row log behind `slots`, with provenance zero, no prospect and no joint tiebreak.
@@ -2451,9 +2393,9 @@ mod tests {
             boundary3: None,
             traced_r3_member: TokenCode::of(EDGE, "a test row's third member"),
             traced_r4_member: None,
-            settled: ShortSettled::of(SettledId::at(0), "a test row's settled record"),
-            left_settled: left_settled.map(|id| ShortSettled::of(id, "a test row's left")),
-            provenance: ShortNotes::of(NotesId::at(0), "a test row's provenance"),
+            settled: SettledId::at(0),
+            left_settled,
+            provenance: NotesId::at(0),
             flags: Flags::new(0, false),
         }
     }
@@ -2608,16 +2550,12 @@ mod tests {
     /// One capacity case: the text its panic carries, and the narrowing that panics.
     type CapacityCase = (&'static str, Box<dyn Fn()>);
 
-    /// Each field the row log, the pending rows and the worklist narrow panics past its capacity with a message naming the field, instead of wrapping to a low id, as `TraceSettledId` panics past its range (#266).
+    /// Each field the row log, the pending rows and the worklist narrow panics past its capacity with a message naming the field, instead of wrapping to a low id. The labels, settled records and provenance a row holds are two bytes where their pools mint them, and `types.rs` and `stream.rs` test those capacities.
     #[test]
     fn a_narrowed_field_past_its_capacity_panics_naming_the_field() {
         let index = deep_alphabet();
         let pea = fixtures::sym(&index, "qsPea");
         let fits = Label(0);
-        let past = Label(65_535);
-        let settled = SettledId::at(0);
-        let notes = NotesId::at(0);
-        let flags = Flags::new(0, false);
         let four_bytes = u32::MAX as usize;
         let letter = move |ordinal: u16| {
             RightToken::of_letter(
@@ -2626,60 +2564,6 @@ mod tests {
             )
         };
         let cases: Vec<CapacityCase> = vec![
-            (
-                "a row's right2 label 65535",
-                Box::new(move || {
-                    let _ = LogRow::new([past, fits, fits], settled, notes, flags);
-                }),
-            ),
-            (
-                "a row's right3 label 65535",
-                Box::new(move || {
-                    let _ = LogRow::new([fits, past, fits], settled, notes, flags);
-                }),
-            ),
-            (
-                "a row's right4 label 65535",
-                Box::new(move || {
-                    let _ = LogRow::new([fits, fits, past], settled, notes, flags);
-                }),
-            ),
-            (
-                "a row's settled record 65535",
-                Box::new(move || {
-                    let _ = LogRow::new([fits; 3], SettledId::at(65_535), notes, flags);
-                }),
-            ),
-            (
-                "a row's provenance 65535",
-                Box::new(move || {
-                    let _ = LogRow::new([fits; 3], settled, NotesId::at(65_535), flags);
-                }),
-            ),
-            (
-                "a fragment's input label 65535",
-                Box::new(move || {
-                    let _ = Fragment::new([past, fits, fits], None, 0);
-                }),
-            ),
-            (
-                "a fragment's left label 65535",
-                Box::new(move || {
-                    let _ = Fragment::new([fits, past, fits], None, 0);
-                }),
-            ),
-            (
-                "a fragment's right1 label 65535",
-                Box::new(move || {
-                    let _ = Fragment::new([fits, fits, past], None, 0);
-                }),
-            ),
-            (
-                "a fragment's left_settled record 65535",
-                Box::new(move || {
-                    let _ = Fragment::new([fits; 3], Some(SettledId::at(65_535)), 0);
-                }),
-            ),
             (
                 "a fragment's chain position 4294967296",
                 Box::new(move || {

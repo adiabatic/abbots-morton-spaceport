@@ -11,14 +11,11 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::engine::{
-    DeltaId, Pointer, ReadsId, TraceEntry, TraceKey, TraceNotesId, TraceSettledId, VerdictEntry,
-    VerdictKey,
-};
+use crate::engine::{DeltaId, Pointer, ReadsId, TraceEntry, TraceKey, VerdictEntry, VerdictKey};
 use crate::hash::{FastHasher, HashMap, HashSet, ShardedMap};
 use crate::index::{Read, SpecIndex};
 use crate::model::{PolicyRecord, Sym, When};
-use crate::types::{AdjustmentToken, PackedKinds, Settled, TransitionTrace};
+use crate::types::{AdjustmentToken, NotesId, PackedKinds, Settled, SettledId, TransitionTrace};
 
 /// How many decoded blocks a reading engine's cache holds for each shared memo unless the caller sets another: 455 blocks of [`SnapshotPacking::BLOCK_RECORDS`] thirty-six-byte records, 8.4 MB. `build-tables` takes `--snapshot-cache-blocks=` to set another, zero for no cache. The tables are the same bytes at any size.
 pub const SNAPSHOT_CACHE_BLOCKS: usize = 455;
@@ -519,8 +516,8 @@ impl<'a> Cursor<'a> {
 
     fn entry(&self) -> TraceEntry {
         TraceEntry {
-            settled: TraceSettledId::at(self.ids[0] as usize),
-            notes: TraceNotesId::at(self.ids[1] as usize),
+            settled: SettledId::at(self.ids[0] as usize),
+            notes: NotesId::at(self.ids[1] as usize),
             delta: DeltaId::at(self.ids[2] as usize),
             reads: ReadsId::at(self.ids[3] as usize),
             packed: self.packed,
@@ -866,8 +863,8 @@ mod tests {
     /// The entry the store-shape tests record at sorted position `at`: the settled id runs in fives and the reads id in fifties, so an id often equals the previous record's, the notes id cycles through three, and the delta id takes zero, one past 2^21, one past 2^28 and `u32::MAX`, so its varint takes one, four and five bytes.
     fn entry_at(at: usize) -> TraceEntry {
         TraceEntry::new(
-            TraceSettledId::at(at / 5),
-            TraceNotesId::at(at % 3),
+            SettledId::at(at / 5),
+            NotesId::at(at % 3),
             DeltaId::at(match at % 4 {
                 0 => 0,
                 1 => (1 << 21) + at,

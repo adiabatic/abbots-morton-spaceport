@@ -266,7 +266,9 @@ mod tests {
 
     #[test]
     fn a_sharded_map_holds_each_key_once_and_spreads_the_keys_evenly_over_its_shards() {
-        let key = |n: u32| [n & 63, (n >> 6) & 63, n >> 12, 0, 0, 0].map(crate::stream::Label);
+        let key = |n: u32| {
+            [n & 63, (n >> 6) & 63, n >> 12, 0, 0, 0].map(|part| crate::stream::Label(part as u16))
+        };
         let count = 1u32 << 16;
         let mut map: ShardedMap<[crate::stream::Label; 6], u32> = ShardedMap::default();
         for n in 0..count {
