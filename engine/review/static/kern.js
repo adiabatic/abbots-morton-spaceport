@@ -442,7 +442,7 @@ export function manualTexts(model, entry) {
   return [...breaks, ...joins];
 }
 
-// Which pane the kerning view's keys act in, from the focused element: `detail` inside the detail panel, `grid` inside the grid, and `page` anywhere else, a header button among them, where Enter keeps its own meaning.
+// Which pane the kerning view's arrows and Enter act in, from the focused element: `detail` inside the detail panel, `grid` inside the grid, and `page` anywhere else, a header button among them, where Enter keeps its own meaning.
 export function paneFor(active, grid, detail) {
   if (active && detail?.contains(active)) return 'detail';
   if (active && grid?.contains(active)) return 'grid';

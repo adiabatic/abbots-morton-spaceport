@@ -2,13 +2,13 @@
 //
 // Editing: a change applies to the drawings at once, as an entry of `view.edits` that the drawings read before the server's values. Presses on one scope within `COALESCE_MS` of each other become one `POST kern`, and the view sends one request at a time, each against the block the last reply named. A reply that took the change gives the server's values, which replace the edit; a conflict whose reply carries the block as it stands is sent once more against that block; a refusal or a second conflict drops the edit, so the drawing goes back, and shows the server's message beside the pair; a reply that says a cycle pass holds the runes keeps the edit, marked as waiting, until `GET kern` reports no pending change. Each change the server wrote or queued goes on the tab's undo history with its journal seq (`historyAfterReply`). `u` drops the newest edit not sent yet, and otherwise asks the server to undo the history's newest change by its seq (`POST kern/undo`), which cancels it while it still waits for a pass.
 //
-// Relatives: under the facing pairs, the detail panel lists the selected facing pair's relatives (`relativesOf`, the facing pairs whose junction is the same one, mirrored, upside down or turned half round), grouped by the value each takes, and its near relatives (`nearRelativesOf`). A class of relatives that takes more than one value is kerned inconsistently (`splitStanding`): its members are marked in the grid and in their detail rows, `r` and `w` move to the next and the previous such class, `t` sets the selected facing pair to the value most of its relatives take, `v` gives its value to every relative that differs, and `a` marks it as apart on purpose (`POST kern/apart`), which leaves it out of the comparison, and moves on.
+// Relatives: under the facing pairs, the detail panel lists the selected facing pair's relatives (`relativesOf`, the facing pairs whose junction is the same one, mirrored, upside down or turned half round), grouped by the value each takes, and its near relatives (`nearRelativesOf`). A class of relatives that takes more than one value is kerned inconsistently (`splitStanding`): its members are marked in the grid and in their detail rows, `r` and `w` move to the next and the previous such class, `y` sets the selected facing pair to the value most of its relatives take, `m` gives its value to every relative that differs, and `p` marks it as apart on purpose (`POST kern/apart`), which leaves it out of the comparison, and moves on.
 //
 // Layout: the facing pairs are listed by second shape (`facingOrder`), under a line naming it when the two letters have several, and only those with the selected pair's second shape are listed in full, the others as one line each; the relatives and comparables are tiles, a small drawing with a name, a line and its buttons, the rest in the tile's tooltip.
 //
-// List mode: with the URL hash's `pairs` (`parsePairList`), the grid pane shows only the listed pairs of letters, in the listed order, one cell each, drawn as the grid draws its cells (`paintCell`), with a line above it that counts them and a button that leaves the list for the whole grid. A listed pair the inventory does not know, or whose letters never meet at a break, keeps its place with a note saying which (`listedNote`), and the cursor passes over the ones the inventory does not know. The arrows, `]` and `[`, and up and down past either end of the detail panel stay among the listed pairs; any other move to a pair outside the list, the jump box's among them, leaves list mode as a new history entry, so the browser's Back returns to the list.
+// List mode: with the URL hash's `pairs` (`parsePairList`), the grid pane shows only the listed pairs of letters, in the listed order, one cell each, drawn as the grid draws its cells (`paintCell`), with a line above it that counts them and a button that leaves the list for the whole grid. A listed pair the inventory does not know, or whose letters never meet at a break, keeps its place with a note saying which (`listedNote`), and the cursor passes over the ones the inventory does not know. The grid's moves, `]` and `[`, and a move past either end of the detail panel's facing pairs stay among the listed pairs; any other move to a pair outside the list, the jump box's among them, leaves list mode as a new history entry, so the browser's Back returns to the list.
 //
-// Sections: an inventory with punctuation marks (the registry's kern glyphs, doc/kerning-design.md section 9) has three grids, of which the pane shows one (`view.section`): every letter before every letter, every letter before every mark, and every mark before every letter. The buttons beside the title, and `p`, choose it, and a move to a pair of another section (the jump box, a relative's tile, `r` and `w`) shows that pair's section. A mark is a rune of the inventory like any letter, with one shape on each side, so the detail panel, the edits and the relatives treat a pair with one as any other; its record is written to the letter's rune file when the letter leads, and to the mark's own entry of glyph_data/punctuation.yaml when the mark does.
+// Sections: an inventory with punctuation marks (the registry's kern glyphs, doc/kerning-design.md section 9) has three grids, of which the pane shows one (`view.section`): every letter before every letter, every letter before every mark, and every mark before every letter. The buttons beside the title, and `g`, choose it, and a move to a pair of another section (the jump box, a relative's tile, `r` and `w`) shows that pair's section. A mark is a rune of the inventory like any letter, with one shape on each side, so the detail panel, the edits and the relatives treat a pair with one as any other; its record is written to the letter's rune file when the letter leads, and to the mark's own entry of glyph_data/punctuation.yaml when the mark does.
 //
 // Comparables: the section's three buttons, and `c`, choose what it lists (`view.compare`): the relatives, or the facing pairs with the same second shape whose first shape is like the selected pair's (`comparablesOf` with `COMPARE_LEAD`: every letter shaped like ·Ye before half ·Way), or those with the same first shape and a like second shape. Each row gives how alike the two shapes are, how far apart the pair's ink is where it is closest (`clearanceOf`) against the selected pair's, and buttons that tighten or loosen that pair in place or set it to the selected pair's clearance.
 
@@ -259,9 +259,9 @@ export function createKernView({ root, toast, writeSelection }) {
     const actions = el('div', 'kern-actions');
     const amount = el('span', 'kern-scope-value');
     actions.append(
-      button('tighten', 'kern-tighten', 'Pull the follower a pixel closer', ['s', '←']),
+      button('tighten', 'kern-tighten', 'Pull the follower a pixel closer', ['j', '←']),
       amount,
-      button('loosen', 'kern-loosen', 'Push the follower a pixel away', ['f', '→']),
+      button('loosen', 'kern-loosen', 'Push the follower a pixel away', ['l', '→']),
       button('drop own value', 'kern-drop', 'Remove this scope’s own record, so it takes what it inherits', ['0']),
       button('note', 'kern-note', 'Write the why: of this scope’s record', ['n']),
       button('undo', 'kern-undo', 'Undo the last change', ['u']),
@@ -754,7 +754,7 @@ export function createKernView({ root, toast, writeSelection }) {
     const edit = editOf(id);
     if (edit) what.append(el('span', `kern-pending ${edit.state}`, `changed here, ${EDIT_STATES[edit.state]}`));
     if (view.split.pairs.has(id)) what.append(el('span', 'kern-differs', 'kerned differently from a relative: see Relatives below'));
-    if (isApart(model, values, id)) what.append(el('span', 'kern-apart', 'kerned apart from its relatives on purpose (a takes the mark off)'));
+    if (isApart(model, values, id)) what.append(el('span', 'kern-apart', 'kerned apart from its relatives on purpose (p takes the mark off)'));
     if (notInFont(model, values, id)) what.append(el('span', 'kern-mark', `not in the built font yet, which has ${signed(builtValue(model, values, id))}`));
     const number = el('div', `kern-value${value === 0 ? ' zero' : ''}`, signed(value));
     row.append(stage(draw), what, number);
@@ -1311,7 +1311,7 @@ export function createKernView({ root, toast, writeSelection }) {
     focusFirst();
   }
 
-  // Give the keys a pane when nothing on the page has focus, as when the view has just opened or reloaded: the detail panel when the selected pair of letters has a facing pair, so its keys act on the selected one at once, and the grid otherwise.
+  // Give the arrows a pane when nothing on the page has focus, as when the view has just opened or reloaded: the detail panel when the selected pair of letters has a facing pair, so they act on the selected one at once, and the grid otherwise. The letter keys act the same in either.
   function focusFirst() {
     const active = document.activeElement;
     if (active && active !== document.body) return;
@@ -1414,7 +1414,7 @@ export function createKernView({ root, toast, writeSelection }) {
     } else if (action === 'kern-compare') {
       setCompare(nextComparison(view.compare));
     } else if (action === 'kern-take' || action === 'kern-give' || action === 'kern-apart') {
-      if (view.compare !== COMPARE_JUNCTION) toast('t, v and a act on the same-junction relatives; c shows them');
+      if (view.compare !== COMPARE_JUNCTION) toast('y, m and p act on the same-junction relatives; o shows them');
       else if (action === 'kern-take') takeRelatives();
       else if (action === 'kern-give') giveRelatives();
       else markApart();
@@ -1717,9 +1717,9 @@ export function createKernView({ root, toast, writeSelection }) {
     nodes.push(el('p', `kern-relatives-note${differing > 0 && !apart ? ' differs' : ''}`, note));
     const actions = el('div', 'kern-actions');
     actions.append(
-      button('take their value', 'kern-take', 'Set this shape pair to the value most of its relatives take', ['t']),
-      button('give them this value', 'kern-give', 'Set every relative that has another value, and is not marked apart, to this shape pair’s value', ['v']),
-      button(apart ? 'not apart' : 'apart on purpose', 'kern-apart', 'Mark this shape pair as kerned apart from its relatives on purpose, so it is compared with none of them, and move to the next group kerned differently; on a marked pair, take the mark off', ['a']),
+      button('take their value', 'kern-take', 'Set this shape pair to the value most of its relatives take', ['y']),
+      button('give them this value', 'kern-give', 'Set every relative that has another value, and is not marked apart, to this shape pair’s value', ['m']),
+      button(apart ? 'not apart' : 'apart on purpose', 'kern-apart', 'Mark this shape pair as kerned apart from its relatives on purpose, so it is compared with none of them, and move to the next group kerned differently; on a marked pair, take the mark off', ['p']),
       button('previous', 'kern-prev-split', 'The previous group of matching shape pairs kerned differently', ['w']),
       button('next', 'kern-next-split', 'The next group of matching shape pairs kerned differently', ['r']),
     );
@@ -1772,7 +1772,7 @@ export function createKernView({ root, toast, writeSelection }) {
     else if (!unlisted()) toast(step > 0 ? 'This is the last listed pair of letters' : 'This is the first listed pair of letters');
   }
 
-  // The pane the view's keys act in (`paneFor`): the detail panel or the grid while it has focus, and the page anywhere else.
+  // The pane the view's arrows and Enter act in (`paneFor`): the detail panel or the grid while it has focus, and the page anywhere else.
   function pane() {
     return paneFor(document.activeElement, view.dom?.grid, view.dom?.detail);
   }
