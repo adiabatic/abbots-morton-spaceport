@@ -1,6 +1,7 @@
 {
   "format": "ams-review-snapshot-pointer/1",
   "snapshot_format": "ams-review-snapshot/5",
-  "digest": "723a2fca5a8987b8b3cbe35ce197344e1ce5845d8dd86bc3de2a62cc3d478222",
-  "taken_at": "2026-11-29T10:52:20Z"
+  "digest": "8bf613ce9d0f21b64b44ad74d99fb5b707b479448b7093df37276858c8f232f1",
+  "taken_at": "2026-11-29T12:14:04Z",
+  "python": "3.15.2"
 }

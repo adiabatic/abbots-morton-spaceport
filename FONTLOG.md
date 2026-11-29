@@ -4,6 +4,10 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.002
+
+Quikscript Senior sets ·Pea, ·Bay, and ·Thaw a pixel closer to a hyphen-minus (-) in front of them, as it already did after the dashes ‐ ‑ ‒ – —.
+
 ### 17.001
 
 Keming edition
