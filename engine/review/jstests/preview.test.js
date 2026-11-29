@@ -21,20 +21,20 @@ test('normalizeName strips only the apostrophe and hyphen that belong to a name,
 });
 
 test('middot-joined names concatenate into one word', () => {
-  assert.deepEqual(parsePreview('·day·utter'), { text: '\ue653\ue67a', unknown: [] });
+  assert.deepEqual(parsePreview('·Day·Utter'), { text: '\ue653\ue67a', unknown: [] });
 });
 
 test('a leading name without its middot still parses', () => {
-  assert.deepEqual(parsePreview('day·utter·low'), { text: '\ue653\ue67a\ue667', unknown: [] });
+  assert.deepEqual(parsePreview('Day·Utter·Low'), { text: '\ue653\ue67a\ue667', unknown: [] });
 });
 
 test('whitespace separates words with a literal space', () => {
-  assert.deepEqual(parsePreview('·day·utter ·low'), { text: '\ue653\ue67a \ue667', unknown: [] });
-  assert.deepEqual(parsePreview('  day   utter  '), { text: '\ue653 \ue67a', unknown: [] });
+  assert.deepEqual(parsePreview('·Day·Utter ·Low'), { text: '\ue653\ue67a \ue667', unknown: [] });
+  assert.deepEqual(parsePreview('  Day   Utter  '), { text: '\ue653 \ue67a', unknown: [] });
 });
 
 test('plain dots separate names when every piece is recognized', () => {
-  assert.deepEqual(parsePreview('.day.utter'), { text: '\ue653\ue67a', unknown: [] });
+  assert.deepEqual(parsePreview('.Day.Utter'), { text: '\ue653\ue67a', unknown: [] });
 });
 
 test('dots stay literal when the pieces are not all recognized tokens', () => {
@@ -42,9 +42,9 @@ test('dots stay literal when the pieces are not all recognized tokens', () => {
 });
 
 test('boundary tokens from the notation line work', () => {
-  assert.deepEqual(parsePreview('·day·utter ␣ ·low'), { text: '\ue653\ue67a   \ue667', unknown: [] });
-  assert.deepEqual(parsePreview('·it ◊ZWNJ ·eat'), { text: '\ue670 \u200c \ue671', unknown: [] });
-  assert.deepEqual(parsePreview('·day·zwnj·utter'), { text: '\ue653\u200c\ue67a', unknown: [] });
+  assert.deepEqual(parsePreview('·Day·Utter ␣ ·Low'), { text: '\ue653\ue67a   \ue667', unknown: [] });
+  assert.deepEqual(parsePreview('·It ◊ZWNJ ·Eat'), { text: '\ue670 \u200c \ue671', unknown: [] });
+  assert.deepEqual(parsePreview('·Day·zwnj·Utter'), { text: '\ue653\u200c\ue67a', unknown: [] });
   assert.deepEqual(parsePreview('·'), { text: '·', unknown: [] });
 });
 
@@ -57,13 +57,17 @@ test('an adjacent diamond starts a boundary token without inserting spaces', () 
 
 test('raw codepoint tokens resolve, with bare hex confined to the PUA', () => {
   assert.deepEqual(parsePreview('uniE653'), { text: '\ue653', unknown: [] });
-  assert.deepEqual(parsePreview('U+E653·utter'), { text: '\ue653\ue67a', unknown: [] });
+  assert.deepEqual(parsePreview('U+E653·Utter'), { text: '\ue653\ue67a', unknown: [] });
   assert.deepEqual(parsePreview('e653'), { text: '\ue653', unknown: [] });
   assert.deepEqual(parsePreview('deed'), { text: '', unknown: ['deed'] });
 });
 
+test('letter names match in any case', () => {
+  assert.deepEqual(parsePreview('·day·UTTER·lOw'), { text: '\ue653\ue67a\ue667', unknown: [] });
+});
+
 test('names win over hex readings', () => {
-  assert.deepEqual(parsePreview('·fee'), { text: '\ue658', unknown: [] });
+  assert.deepEqual(parsePreview('·Fee'), { text: '\ue658', unknown: [] });
 });
 
 test('pasted Quikscript characters pass through verbatim', () => {
@@ -71,32 +75,42 @@ test('pasted Quikscript characters pass through verbatim', () => {
 });
 
 test('punctuation stuck to a name stays as literal text around its letter', () => {
-  assert.deepEqual(parsePreview('·day, ·low!'), { text: ', !', unknown: [] });
-  assert.deepEqual(parsePreview('(·day·utter)'), { text: '()', unknown: [] });
-  assert.deepEqual(parsePreview('“·day” ‘·low’'), { text: '“” ‘’', unknown: [] });
-  assert.deepEqual(parsePreview("'·day'"), { text: "''", unknown: [] });
-  assert.deepEqual(parsePreview('¿·day? ¡·low!'), { text: '¿? ¡!', unknown: [] });
-  assert.deepEqual(parsePreview('·day;·low: «·it»'), { text: ';: «»', unknown: [] });
-  assert.deepEqual(parsePreview('·day-·low ·day—·low'), { text: '- —', unknown: [] });
-  assert.deepEqual(parsePreview('uniE653, U+E667.'), { text: ', .', unknown: [] });
+  assert.deepEqual(parsePreview('·Day, ·Low!'), { text: '\ue653, \ue667!', unknown: [] });
+  assert.deepEqual(parsePreview('(·Day·Utter)'), { text: '(\ue653\ue67a)', unknown: [] });
+  assert.deepEqual(parsePreview('“·Day” ‘·Low’'), { text: '“\ue653” ‘\ue667’', unknown: [] });
+  assert.deepEqual(parsePreview("'·Day'"), { text: "'\ue653'", unknown: [] });
+  assert.deepEqual(parsePreview('¿·Day? ¡·Low!'), { text: '¿\ue653? ¡\ue667!', unknown: [] });
+  assert.deepEqual(parsePreview('·Day;·Low: «·It»'), { text: '\ue653;\ue667: «\ue670»', unknown: [] });
+  assert.deepEqual(parsePreview('·Day-·Low ·Day—·Low'), { text: '\ue653-\ue667 \ue653—\ue667', unknown: [] });
+  assert.deepEqual(parsePreview('uniE653, U+E667.'), { text: '\ue653, \ue667.', unknown: [] });
 });
 
 test('names keep their own apostrophe and hyphen beside punctuation', () => {
-  assert.deepEqual(parsePreview('·-ing, ‘·-ing’ ·J’ai!'), { text: ', ‘’ !', unknown: [] });
-  assert.deepEqual(parsePreview('-·day'), { text: '-', unknown: [] });
-  assert.deepEqual(parsePreview('·day◊ZWNJ,'), { text: '‌,', unknown: [] });
+  assert.deepEqual(parsePreview('·-ing, ‘·-ing’ ·J’ai!'), { text: '\ue664, ‘\ue664’ \ue65d!', unknown: [] });
+  assert.deepEqual(parsePreview('-·Day'), { text: '-\ue653', unknown: [] });
+  assert.deepEqual(parsePreview('·Day◊ZWNJ,'), { text: '\ue653\u200c,', unknown: [] });
 });
 
 test('a dot after a name, or one with no name after it, is a period', () => {
-  assert.deepEqual(parsePreview('·day.'), { text: '.', unknown: [] });
-  assert.deepEqual(parsePreview('.day.utter.'), { text: '.', unknown: [] });
-  assert.deepEqual(parsePreview('·day... ·low.)'), { text: '... .)', unknown: [] });
-  assert.deepEqual(parsePreview('·day.·low'), { text: '.', unknown: [] });
+  assert.deepEqual(parsePreview('·Day.'), { text: '\ue653.', unknown: [] });
+  assert.deepEqual(parsePreview('.Day.Utter.'), { text: '\ue653\ue67a.', unknown: [] });
+  assert.deepEqual(parsePreview('·Day... ·Low.)'), { text: '\ue653... \ue667.)', unknown: [] });
+  assert.deepEqual(parsePreview('·Day.·Low'), { text: '\ue653.\ue667', unknown: [] });
   assert.deepEqual(parsePreview('...'), { text: '...', unknown: [] });
 });
 
+test('a doubled middot writes a namer dot', () => {
+  assert.deepEqual(parsePreview('·Why·Et·No ·It·No ··Roe·Owe·May'), {
+    text: '\ue663\ue672\ue666 \ue670\ue666 ·\ue668\ue67c\ue665',
+    unknown: [],
+  });
+  assert.deepEqual(parsePreview('·Day··Low'), { text: '\ue653·\ue667', unknown: [] });
+  assert.deepEqual(parsePreview('··'), { text: '·', unknown: [] });
+  assert.deepEqual(parsePreview('···Roe'), { text: '··\ue668', unknown: [] });
+});
+
 test('unrecognized names are reported and contribute nothing', () => {
-  assert.deepEqual(parsePreview('·day·dayx'), { text: '\ue653', unknown: ['dayx'] });
+  assert.deepEqual(parsePreview('·Day·dayx'), { text: '\ue653', unknown: ['dayx'] });
 });
 
 test('empty and blank input parse to nothing', () => {

@@ -51,7 +51,7 @@ const SPECIAL_TOKENS = new Map([
   ['␣', ' '],
 ]);
 
-// Only the apostrophe inside J’ai and the hyphen that opens -ing belong to a name, so quotes and dashes around a name stay punctuation ('·pea' keeps its quotes).
+// Only the apostrophe inside J’ai and the hyphen that opens -ing belong to a name, so quotes and dashes around a name stay punctuation ('·Pea' keeps its quotes).
 export function normalizeName(piece) {
   return piece
     .toLowerCase()
@@ -78,7 +78,7 @@ function resolveToken(piece) {
   return hexChar(piece);
 }
 
-// Resolves a token with punctuation stuck to either end of it (·pea, (·tea) “·low”), keeping the punctuation as literal text. The widest span that names a token wins, so -ing keeps its hyphen and ◊zwnj its diamond.
+// Resolves a token with punctuation stuck to either end of it (·Pea, (·Tea) “·Low”), keeping the punctuation as literal text. The widest span that names a token wins, so -ing keeps its hyphen and ◊zwnj its diamond.
 function resolveWithPunctuation(piece) {
   const whole = resolveToken(piece);
   if (whole !== null) return whole;
@@ -102,7 +102,7 @@ function resolveSegment(segment) {
   return null;
 }
 
-// A plain dot separates letters (.day.utter) where a token follows it and a token or the start of the piece precedes it, provided every lettered stretch between dots resolves. Every other dot is a literal period, as in ·day. or 3.14.
+// A plain dot separates letters (.Day.Utter) where a token follows it and a token or the start of the piece precedes it, provided every lettered stretch between dots resolves. Every other dot is a literal period, as in ·Day. or 3.14.
 function resolveDotted(piece) {
   const segments = piece.split('.');
   const resolved = segments.map(resolveSegment);
@@ -126,8 +126,13 @@ export function parsePreview(input) {
       continue;
     }
     let text = '';
-    for (const piece of word.split(/·|(?=◊)/u)) {
-      if (piece === '') continue;
+    // In a run of middots the last one separates letters and the rest are literal namer dots, so ··Roe writes a namer dot before ·Roe.
+    for (const piece of word.split(/(?=◊)|(·+)/u)) {
+      if (piece === undefined || piece === '') continue;
+      if (piece.startsWith('·')) {
+        text += piece.slice(1);
+        continue;
+      }
       const dotted = piece.includes('.') ? resolveDotted(piece) : null;
       const resolved = dotted ?? resolveSegment(piece)?.text ?? null;
       if (resolved !== null) text += resolved;
