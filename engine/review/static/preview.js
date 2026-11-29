@@ -51,8 +51,12 @@ const SPECIAL_TOKENS = new Map([
   ['␣', ' '],
 ]);
 
+// Only the apostrophe inside J’ai and the hyphen that opens -ing belong to a name, so quotes and dashes around a name stay punctuation ('·pea' keeps its quotes).
 export function normalizeName(piece) {
-  return piece.toLowerCase().replace(/['’-]/gu, '');
+  return piece
+    .toLowerCase()
+    .replace(/(?<=\p{L})['’](?=\p{L})/gu, '')
+    .replace(/^-(?=ing$)/u, '');
 }
 
 function hexChar(piece) {
@@ -74,13 +78,42 @@ function resolveToken(piece) {
   return hexChar(piece);
 }
 
-function piecesOf(word) {
-  // A plain dot also separates letters (.day.utter), but only when every piece is a recognized token. Otherwise the dot is literal text, as in 3.14 or punctuation in pasted Quikscript.
-  if (word.includes('.')) {
-    const dotSplit = word.split(/[·.]|(?=◊)/u);
-    if (dotSplit.every((piece) => piece === '' || resolveToken(piece) !== null)) return dotSplit;
+// Resolves a token with punctuation stuck to either end of it (·pea, (·tea) “·low”), keeping the punctuation as literal text. The widest span that names a token wins, so -ing keeps its hyphen and ◊zwnj its diamond.
+function resolveWithPunctuation(piece) {
+  const whole = resolveToken(piece);
+  if (whole !== null) return whole;
+  const lead = piece.match(/^[^\p{L}\p{N}]*/u)[0].length;
+  const trail = piece.match(/[^\p{L}\p{N}]*$/u)[0].length;
+  for (let start = 0; start <= lead; start += 1) {
+    for (let end = piece.length; end >= Math.max(piece.length - trail, start + 1); end -= 1) {
+      if (start === 0 && end === piece.length) continue;
+      const core = resolveToken(piece.slice(start, end));
+      if (core !== null) return piece.slice(0, start) + core + piece.slice(end);
+    }
   }
-  return word.split(/·|(?=◊)/u);
+  return null;
+}
+
+// A piece resolves to its token with any punctuation around it, or, when it holds no Latin letter, to itself (3, ?!, pasted Quikscript). `token` says which, since only a token can sit on either side of a separating dot.
+function resolveSegment(segment) {
+  const resolved = resolveWithPunctuation(segment);
+  if (resolved !== null) return { text: resolved, token: true };
+  if (!/[a-z]/iu.test(segment)) return { text: segment, token: false };
+  return null;
+}
+
+// A plain dot separates letters (.day.utter) where a token follows it and a token or the start of the piece precedes it, provided every lettered stretch between dots resolves. Every other dot is a literal period, as in ·day. or 3.14.
+function resolveDotted(piece) {
+  const segments = piece.split('.');
+  const resolved = segments.map(resolveSegment);
+  if (resolved.some((segment) => segment === null)) return null;
+  let text = resolved[0].text;
+  for (let index = 1; index < segments.length; index += 1) {
+    const previousOpens = resolved[index - 1].token || (index === 1 && segments[0] === '');
+    if (!(resolved[index].token && previousOpens)) text += '.';
+    text += resolved[index].text;
+  }
+  return text;
 }
 
 export function parsePreview(input) {
@@ -93,11 +126,11 @@ export function parsePreview(input) {
       continue;
     }
     let text = '';
-    for (const piece of piecesOf(word)) {
+    for (const piece of word.split(/·|(?=◊)/u)) {
       if (piece === '') continue;
-      const resolved = resolveToken(piece);
+      const dotted = piece.includes('.') ? resolveDotted(piece) : null;
+      const resolved = dotted ?? resolveSegment(piece)?.text ?? null;
       if (resolved !== null) text += resolved;
-      else if (!/[a-z]/iu.test(piece)) text += piece;
       else unknown.push(piece);
     }
     words.push(text);

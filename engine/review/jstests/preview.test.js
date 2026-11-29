@@ -11,7 +11,9 @@ test('the letter map covers all 44 letters at their doc/glyph-names.md codepoint
   assert.equal(LETTER_CODEPOINTS.get('ooze'), 0xe67e);
 });
 
-test('normalizeName strips apostrophes and hyphens and lowercases', () => {
+test('normalizeName strips only the apostrophe and hyphen that belong to a name, and lowercases', () => {
+  assert.equal(normalizeName("'tea'"), "'tea'");
+  assert.equal(normalizeName('-tea'), '-tea');
   assert.equal(normalizeName("J'ai"), 'jai');
   assert.equal(normalizeName('J’ai'), 'jai');
   assert.equal(normalizeName('-ing'), 'ing');
@@ -66,6 +68,31 @@ test('names win over hex readings', () => {
 
 test('pasted Quikscript characters pass through verbatim', () => {
   assert.deepEqual(parsePreview('\ue653\ue67a\ue667!'), { text: '\ue653\ue67a\ue667!', unknown: [] });
+});
+
+test('punctuation stuck to a name stays as literal text around its letter', () => {
+  assert.deepEqual(parsePreview('·day, ·low!'), { text: ', !', unknown: [] });
+  assert.deepEqual(parsePreview('(·day·utter)'), { text: '()', unknown: [] });
+  assert.deepEqual(parsePreview('“·day” ‘·low’'), { text: '“” ‘’', unknown: [] });
+  assert.deepEqual(parsePreview("'·day'"), { text: "''", unknown: [] });
+  assert.deepEqual(parsePreview('¿·day? ¡·low!'), { text: '¿? ¡!', unknown: [] });
+  assert.deepEqual(parsePreview('·day;·low: «·it»'), { text: ';: «»', unknown: [] });
+  assert.deepEqual(parsePreview('·day-·low ·day—·low'), { text: '- —', unknown: [] });
+  assert.deepEqual(parsePreview('uniE653, U+E667.'), { text: ', .', unknown: [] });
+});
+
+test('names keep their own apostrophe and hyphen beside punctuation', () => {
+  assert.deepEqual(parsePreview('·-ing, ‘·-ing’ ·J’ai!'), { text: ', ‘’ !', unknown: [] });
+  assert.deepEqual(parsePreview('-·day'), { text: '-', unknown: [] });
+  assert.deepEqual(parsePreview('·day◊ZWNJ,'), { text: '‌,', unknown: [] });
+});
+
+test('a dot after a name, or one with no name after it, is a period', () => {
+  assert.deepEqual(parsePreview('·day.'), { text: '.', unknown: [] });
+  assert.deepEqual(parsePreview('.day.utter.'), { text: '.', unknown: [] });
+  assert.deepEqual(parsePreview('·day... ·low.)'), { text: '... .)', unknown: [] });
+  assert.deepEqual(parsePreview('·day.·low'), { text: '.', unknown: [] });
+  assert.deepEqual(parsePreview('...'), { text: '...', unknown: [] });
 });
 
 test('unrecognized names are reported and contribute nothing', () => {
