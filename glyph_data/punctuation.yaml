@@ -133,7 +133,7 @@ glyphs:
       - " #"
       - "# "
 
-  hyphen.prop: &HYPHEN  # - U+002D (HYPHEN-MINUS)
+  hyphen.prop:  # - U+002D (HYPHEN-MINUS)
     y_offset: 3
     bitmap:
       - "###"
@@ -143,7 +143,7 @@ glyphs:
       - "#"
       - "#"
 
-  slash.prop: &SLASH  # / U+002F
+  slash.prop:  # / U+002F
     bitmap:
       - "   #"
       - "   #"
@@ -781,20 +781,32 @@ glyphs:
     y_offset: 3
     bitmap:
       - "###"
+    kern:
+    - {right: {family: qsPea, stance: full}, by: -1}
+    - {right: {family: qsBay}, by: -1}
 
-  uni2011.prop: *HYPHEN  # ‑ U+2011 (NON-BREAKING HYPHEN)
+  uni2011.prop:  # ‑ U+2011 (NON-BREAKING HYPHEN)
+    y_offset: 3
+    bitmap:
+      - "###"
 
-  uni2012.prop: &ENDASH  # ‒ U+2012 (FIGURE DASH)
+  uni2012.prop:  # ‒ U+2012 (FIGURE DASH)
     y_offset: 3
     bitmap:
       - "#####"
 
-  endash.prop: *ENDASH  # – U+2013 (EN DASH)
+  endash.prop:  # – U+2013 (EN DASH)
+    y_offset: 3
+    bitmap:
+      - "#####"
 
   emdash.prop:  # — U+2014
     y_offset: 3
     bitmap:
       - "#######"
+    kern:
+    - {right: {family: qsPea, stance: full}, by: -1}
+    - {right: {family: qsBay}, by: -1}
 
   uni2015.prop:  # ― HORIZONTAL BAR
     y_offset: 3
@@ -971,7 +983,16 @@ glyphs:
     bitmap:
       - "#####"
 
-  uni2215.prop: *SLASH  # ∕ U+2215 (DIVISION SLASH)
+  uni2215.prop:  # ∕ U+2215 (DIVISION SLASH)
+    bitmap:
+      - "   #"
+      - "   #"
+      - "  # " #
+      - "  # "
+      - " #  "
+      - " #  "
+      - "#   "
+      - "#   " #
 
   uni2219.prop:  # ∙ U+2219 (BULLET OPERATOR)
     y_offset: 3

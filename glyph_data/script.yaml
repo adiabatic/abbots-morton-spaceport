@@ -48,6 +48,8 @@ kern_glyphs:
 - periodcentered.lowered
 - guillemotright
 - uni2010
+- uni2011
+- uni2012
 - endash
 - emdash
 - quoteleft
@@ -57,6 +59,7 @@ kern_glyphs:
 - ellipsis
 - guilsinglleft
 - guilsinglright
+- uni2215
 - qsAngleParenLeft
 - qsAngleParenRight
 families:
