@@ -127,6 +127,29 @@
         &[hidden] {
           display: none;
         }
+
+        /* The box is the font's own ☐ and ☑, which only Sans Junior and Senior carry: Mono's cells are too narrow for a 9-pixel box. */
+        input {
+          appearance: none;
+          margin: 0;
+          font: inherit;
+          font-family: "Abbots Morton Spaceport Sans Junior";
+          color: inherit;
+          cursor: inherit;
+
+          &::before {
+            content: "\2610";
+          }
+
+          &:checked::before {
+            content: "\2611\FE0E";
+          }
+
+          &:focus-visible {
+            outline: 2px solid light-dark(#0066cc, #4a9eff);
+            outline-offset: 2px;
+          }
+        }
       }
 
       .type-preview-set-name {
