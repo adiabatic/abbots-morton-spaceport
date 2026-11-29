@@ -6,6 +6,7 @@ The build is a real table build of the pipeline's mini fixture spec with the fro
 import functools
 import gzip
 import json
+import platform
 import shutil
 import subprocess
 from pathlib import Path
@@ -383,7 +384,33 @@ def test_a_remake_whose_build_gives_another_digest_names_the_retake_and_installs
     assert _remake(root, home, built, source=other) == 1
     out = capsys.readouterr().out
     assert "not" in out and "make review-accept ARGS='--apply --retake'" in out
+    assert "took the accepted snapshot" not in out
     assert snapshot.current(home) is None and (root / "work").exists()
+
+
+def test_a_remake_that_misses_names_the_python_that_took_the_accepted_snapshot_when_another_remade_it(
+    pointed, built, tmp_path, capsys
+):
+    """The tables' stamp is the AST dump of the Python that builds it, so a remake under another Python than the one the pointer records misses on the stamp alone; the refusal names both, and says nothing of either when the pointer records none."""
+    root, _taken = pointed
+    pointer_path = root / snapshot.POINTER_RELATIVE
+    pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+    other = tmp_path / "other-build"
+    shutil.copytree(built, other)
+    (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
+    _write_json(pointer_path, {**pointer, "python": "3.0.0"})
+    _git(root, "commit", "-q", "-am", "taken under another Python")
+    assert _remake(root, tmp_path / "home", built, source=other) == 1
+    out = capsys.readouterr().out
+    assert (
+        f"Python 3.0.0 took the accepted snapshot and Python {platform.python_version()} the remade one"
+        in out
+    )
+    assert "make review-accept ARGS='--apply --retake'" in out
+    _write_json(pointer_path, {key: value for key, value in pointer.items() if key != "python"})
+    _git(root, "commit", "-q", "-am", "a pointer from before the record named its Python")
+    assert _remake(root, tmp_path / "home", built, source=other) == 1
+    assert "took the accepted snapshot" not in capsys.readouterr().out
 
 
 def test_the_remake_refuses_with_no_pointer_commit_or_another_snapshot_format(tmp_path, built, capsys):
@@ -408,13 +435,16 @@ def test_the_remake_refuses_with_no_pointer_commit_or_another_snapshot_format(tm
     assert "reads only" in capsys.readouterr().out
 
 
-def test_the_remake_environment_shares_this_checkouts_caches_without_its_virtual_environment(
+def test_the_remake_environment_shares_this_checkouts_caches_and_python_without_its_virtual_environment(
     monkeypatch, tmp_path
 ):
+    """The tree's environment is made with this process's Python, so a tree exported from a commit with no `.python-version`, or another one, stamps its tables as this checkout does."""
     monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/.venv")
+    monkeypatch.setenv("UV_PYTHON", "3.0")
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     environment = accept.remake_environment(tmp_path)
     assert "VIRTUAL_ENV" not in environment
+    assert environment["UV_PYTHON"] == platform.python_version()
     assert environment["UV_CACHE_DIR"] == str(tmp_path / ".uv-cache")
     assert environment["CARGO_TARGET_DIR"] == str(
         tmp_path / "engine" / "kernel-rs" / "target" / "snapshot-remake"

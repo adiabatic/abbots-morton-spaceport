@@ -6,8 +6,11 @@
 import ast
 import hashlib
 import json
+import re
 import subprocess
+import sys
 import textwrap
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -794,6 +797,20 @@ def test_code_digest_falls_back_to_bytes_on_unparseable_python(tmp_path):
     undecodable = tmp_path / "latin.py"
     undecodable.write_bytes(b"# -*- coding: utf-8 -*-\nNAME = '\xff'\n")
     assert fingerprint.code_file_digest(undecodable) == fingerprint.file_sha256(undecodable)
+
+
+def test_the_running_python_is_the_minor_version_the_checkout_pins():
+    """The Python projection is the running Python's AST dump, whose text differs between minor versions, so a machine on another one stamps the same tables differently and remakes no snapshot another machine accepted. `.python-version` pins the minor version: `uv run` makes the checkout's environment with it, and the remake makes the environment of the tree it exports with this process's Python (`accept.remake_environment`). The pin must satisfy `requires-python`."""
+    pinned = (REPO_ROOT / ".python-version").read_text(encoding="utf-8").strip()
+    assert re.fullmatch(r"3\.\d+", pinned), f".python-version pins {pinned!r}, not a minor version"
+    assert (
+        f"{sys.version_info.major}.{sys.version_info.minor}" == pinned
+    ), f"this Python is {sys.version.split()[0]}, not the {pinned} that .python-version pins"
+    with open(REPO_ROOT / "pyproject.toml", "rb") as handle:
+        requires = tomllib.load(handle)["project"]["requires-python"]
+    floor = re.fullmatch(r">=(\d+)\.(\d+)", requires)
+    assert floor is not None, f"requires-python is {requires!r}, not a >= bound"
+    assert (int(floor[1]), int(floor[2])) <= sys.version_info[:2]
 
 
 RUST_MODULE = textwrap.dedent("""\

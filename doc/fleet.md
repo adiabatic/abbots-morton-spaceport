@@ -33,3 +33,5 @@ The build, the gates and the cycle run on Linux: `make all`, `make test`, `make 
 - **The detach recipe** in `doc/running-long-steps.md` holds the Mac awake with `caffeinate`; that file gives the Linux form.
 
 The Macs' Python packs with the system's zlib and the HP desktop's with zlib-ng, which packs the same bytes differently. The accepted snapshot's digest rests on each file's unpacked content for that reason (`engine/review/snapshot.py`), so either platform remakes a snapshot the other accepted.
+
+Every machine runs the Python minor version `.python-version` pins, which `uv run` installs where it is missing. The tables' stamp hashes the pipeline's code as the running Python's AST dump (`fingerprint._projected_python`), whose text differs between minor versions, so a machine on another one stamps the same tables differently and remakes no snapshot another machine accepted. `engine/test_fingerprint.py` fails on a Python the pin does not name.

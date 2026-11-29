@@ -186,7 +186,7 @@ def _without_docstrings(tree: ast.Module) -> ast.Module:
 
 
 def _projected_python(raw: bytes) -> str:
-    """Return the AST dump of a Python source with its docstrings blanked. The dump has no line positions, so comments, blank lines, and shifted line numbers don't change it; identifiers, constants, annotations, defaults, and decorators do."""
+    """Return the AST dump of a Python source with its docstrings blanked. The dump has no line positions, so comments, blank lines, and shifted line numbers don't change it; identifiers, constants, annotations, defaults, and decorators do. The dump's text is the running Python's, and it differs between minor versions (3.15's leaves out the default `ctx=Load()` that 3.14's prints), so every stamp over Python code depends on the minor version; `.python-version` pins it for every checkout and every tree a remake exports, and engine/test_fingerprint.py checks that the running Python is the pinned one."""
     return ast.dump(_without_docstrings(ast.parse(raw)))
 
 

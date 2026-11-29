@@ -5,11 +5,11 @@ A snapshot directory holds, for each configuration it covers (the settled config
 - `settlement-<config>.tsv.gz` and `joins-<config>.tsv.gz`, the build's two tables, gzipped with no name or time in the gzip header, so one table always gives the same bytes from one build of zlib, and other bytes from another, such as zlib-ng;
 - `certificates-<config>.ndjson.gz`, one line per settlement rule in rule order, `{"rule": i, "text": [code points], "under": null}`: the text of the certificate the crate wrote beside the rule, read from the configuration's windows head through `table.read_windows_head`, the one reader of a table's head, and spelled out over the spec the build was loaded from (`certificate_text`). A guard rule's certificate settles under another configuration (`GUARD_MARKER`), which `under` names.
 
-and once: `Senior-Regular.otf`, the Regular font the tables shipped in, `kern.tsv.gz`, the build's kern table, and `snapshot.json`. That record holds the format, the digest, when the snapshot was taken (`taken_at`), the tables' stamp (the `inputs` stamp every configuration's windows head records), the configurations, the directory it was taken from, and the sha256 and length of each file's content (`_content`): a gzipped file's unpacked bytes, and any other file's own. The packed bytes are recorded nowhere, because the zlib that packs them decides them.
+and once: `Senior-Regular.otf`, the Regular font the tables shipped in, `kern.tsv.gz`, the build's kern table, and `snapshot.json`. That record holds the format, the digest, when the snapshot was taken (`taken_at`), the version of the Python that took it (`python`, `platform.python_version()`), the tables' stamp (the `inputs` stamp every configuration's windows head records), the configurations, the directory it was taken from, and the sha256 and length of each file's content (`_content`): a gzipped file's unpacked bytes, and any other file's own. The packed bytes are recorded nowhere, because the zlib that packs them decides them.
 
-The digest is the sha256 of the format, the tables' stamp, the configurations and each file's content sha256, written as canonical JSON (`_digest`). It leaves out when the snapshot was taken and where from, so the same build taken again, in this checkout, in a tree exported from a commit, or on a machine whose Python links another zlib, gives the same digest, and its first `DIGEST_NAME_LENGTH` hex digits name the directory. `take` keeps the snapshot it writes and the one `current` named before it, and deletes any older snapshot directory under the home; `install` does the same for a snapshot taken elsewhere, which the remake (`engine/review/accept.py`) takes in an exported tree.
+The digest is the sha256 of the format, the tables' stamp, the configurations and each file's content sha256, written as canonical JSON (`_digest`). It leaves out when the snapshot was taken, where from and under which Python, so the same build taken again, in this checkout, in a tree exported from a commit, or on a machine whose Python links another zlib, gives the same digest, and its first `DIGEST_NAME_LENGTH` hex digits name the directory. The build itself is not the same under every Python: the tables' stamp hashes the pipeline's code as the running Python's AST dump (`fingerprint._projected_python`), whose text differs between minor versions, so a build under another minor version gives another stamp, and so another digest, from the same files. `.python-version` pins the minor version every checkout and exported tree runs, and the recorded `python` lets a remake that misses say which Python took the snapshot. `take` keeps the snapshot it writes and the one `current` named before it, and deletes any older snapshot directory under the home; `install` does the same for a snapshot taken elsewhere, which the remake (`engine/review/accept.py`) takes in an exported tree.
 
-The tracked pointer, `engine/review-snapshot.json` (`POINTER_PATH`), names the accepted snapshot: `{format, snapshot_format, digest, taken_at}` (`pointer_record`). It records no commit. The accept (`engine/review/accept.py`) writes it before the author commits, and the pointer's change goes into the commit with the edit it accepts, so the commit a snapshot stands for is the last commit that changed the pointer (`pointer_commit`), and a build of that commit remakes the snapshot.
+The tracked pointer, `engine/review-snapshot.json` (`POINTER_PATH`), names the accepted snapshot: `{format, snapshot_format, digest, taken_at, python}` (`pointer_record`), the last of which a pointer written before the snapshot recorded it lacks. It records no commit. The accept (`engine/review/accept.py`) writes it before the author commits, and the pointer's change goes into the commit with the edit it accepts, so the commit a snapshot stands for is the last commit that changed the pointer (`pointer_commit`), and a build of that commit remakes the snapshot.
 
 `certificate_text` restates `witness._token_text`, because importing the witness stage would bring the conformance sweep into the corpus build's import closure; `engine/test_review_snapshot.py` holds the two to the same text over every certificate of a built table. The reader accepts only `SNAPSHOT_FORMAT`.
 
@@ -26,6 +26,7 @@ import gzip
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -201,6 +202,10 @@ class Snapshot:
     @property
     def taken_at(self) -> str | None:
         return self.record.get("taken_at")
+
+    @property
+    def python(self) -> str | None:
+        return self.record.get("python")
 
     @property
     def tables_stamp(self) -> str | None:
@@ -396,6 +401,7 @@ def take(
             "format": SNAPSHOT_FORMAT,
             "digest": None,
             "taken_at": utc_now(),
+            "python": platform.python_version(),
             "tables_stamp": next(iter(stamps)),
             "configs": list(configs),
             "source": _relative(tables_dir, repo_root),
@@ -455,12 +461,13 @@ def make_current(found: Snapshot, home: Path = DEFAULT_HOME) -> None:
 
 
 def pointer_record(snapshot: Snapshot) -> dict:
-    """The tracked pointer's record for `snapshot`: the pointer's format, the snapshot's format, its digest and when it was taken."""
+    """The tracked pointer's record for `snapshot`: the pointer's format, the snapshot's format, its digest, when it was taken and under which Python."""
     return {
         "format": POINTER_FORMAT,
         "snapshot_format": snapshot.record.get("format"),
         "digest": snapshot.digest,
         "taken_at": snapshot.taken_at,
+        "python": snapshot.python,
     }
 
 
@@ -558,6 +565,7 @@ def describe(snapshot: Snapshot) -> Iterator[str]:
     yield f"{snapshot.directory}"
     yield f"  digest     {snapshot.digest}"
     yield f"  taken_at   {snapshot.taken_at}"
+    yield f"  python     {snapshot.python}"
     yield f"  configs    {', '.join(snapshot.configs)}"
     yield f"  tables     {snapshot.tables_stamp}"
 

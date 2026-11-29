@@ -5,6 +5,7 @@ The build directory is a real table build of the pipeline's mini fixture spec (`
 
 import gzip
 import json
+import platform
 import shutil
 import subprocess
 from pathlib import Path
@@ -41,6 +42,7 @@ def test_take_writes_every_configurations_tables_and_certificates_and_the_record
     assert taken.directory.name == taken.digest[: snapshot.DIGEST_NAME_LENGTH]
     assert taken.tables_stamp == "fp-snapshot"
     assert record["source"] == str(built)
+    assert taken.python == platform.python_version()
     expected = {snapshot.FONT_NAME, snapshot.KERN_NAME} | {
         name(config)
         for config in tablediff.SETTLED_CONFIGS
@@ -200,17 +202,19 @@ def test_the_tracked_pointer_names_a_snapshot_in_the_readers_format():
     pointer = snapshot.read_pointer(REPO_ROOT / snapshot.POINTER_RELATIVE)
     assert pointer is not None
     assert pointer["snapshot_format"] == snapshot.SNAPSHOT_FORMAT
-    assert set(pointer) == {"format", "snapshot_format", "digest", "taken_at"}
+    required = {"format", "snapshot_format", "digest", "taken_at"}
+    assert required <= set(pointer) <= required | {"python"}
 
 
-def test_the_digest_leaves_out_where_and_when_a_build_was_taken(built, tmp_path):
-    """A build taken in another directory, as the remake takes one in an exported tree, at another time, names the same digest."""
+def test_the_digest_leaves_out_where_and_when_a_build_was_taken_and_under_which_python(built, tmp_path):
+    """A build taken in another directory, as the remake takes one in an exported tree, at another time, names the same digest, and so does a record naming another Python that took it."""
     first = snapshot.take(built, tmp_path / "one", spec=SPEC)
     moved = tmp_path / "elsewhere"
     shutil.copytree(built, moved)
     second = snapshot.take(moved, tmp_path / "two", spec=SPEC)
     assert first.digest == second.digest and first.record["source"] != second.record["source"]
     assert "commit" not in first.record
+    assert snapshot._digest({**first.record, "python": "3.0.0"}) == first.digest
 
 
 def test_install_find_and_make_current_move_a_snapshot_taken_elsewhere_into_the_home(built, tmp_path):
@@ -263,6 +267,7 @@ def test_the_commit_a_snapshot_stands_for_is_the_last_one_that_changed_the_point
         "snapshot_format": snapshot.SNAPSHOT_FORMAT,
         "digest": taken.digest,
         "taken_at": taken.taken_at,
+        "python": platform.python_version(),
     }
     assert (
         snapshot.pointer_commit(taken.digest, root) is None

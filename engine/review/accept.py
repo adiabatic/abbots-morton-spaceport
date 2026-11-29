@@ -20,7 +20,7 @@ Once the refusals before it are clear, the accept, dry run and `--apply` alike, 
 
 `--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), so the snapshot is of this tree's build, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them.
 
-The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR`, and the tree's `engine/kernel-rs/target` linked to it, at `REMAKE_CARGO_TARGET` inside this checkout's crate target, so the crate's dependencies compile once across remakes and the tree's crate never replaces this checkout's own binary, at `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it.
+The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR`, and the tree's `engine/kernel-rs/target` linked to it, at `REMAKE_CARGO_TARGET` inside this checkout's crate target, so the crate's dependencies compile once across remakes and the tree's crate never replaces this checkout's own binary, at `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
 
 `uv run python -m engine.review.accept build --out DIR` is the remake's build, which it runs inside the exported tree: the tables of the tree's sources stamped as a full run stamps them, and the glyph chain over them, which writes Senior-Regular.otf and kern.tsv.
 """
@@ -33,6 +33,7 @@ import functools
 import gzip
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -428,12 +429,13 @@ def export_tree(revision: str, target: Path, repo_root: Path = ROOT) -> None:
 
 
 def remake_environment(repo_root: Path = ROOT) -> dict[str, str]:
-    """The environment the remake's children run with: this one without the virtual environment `uv run` names for this checkout, so the tree's `uv run` makes its own, with `UV_CACHE_DIR` at this checkout's uv cache unless it names one already, and `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET`."""
+    """The environment the remake's children run with: this one without the virtual environment `uv run` names for this checkout, so the tree's `uv run` makes its own, with `UV_PYTHON` at the version of the Python this process runs under, so the tree's environment is made with it, `UV_CACHE_DIR` at this checkout's uv cache unless it names one already, and `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET`."""
     environment = {
         key: value
         for key, value in os.environ.items()
         if key not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
     }
+    environment["UV_PYTHON"] = platform.python_version()
     environment.setdefault("UV_CACHE_DIR", str(Path(repo_root) / ".uv-cache"))
     environment["CARGO_TARGET_DIR"] = str(Path(repo_root) / REMAKE_CARGO_TARGET.relative_to(ROOT))
     return environment
@@ -465,6 +467,19 @@ def build_in_tree(tree: Path, out: Path, scratch_home: Path, environment: Mappin
         finished = subprocess.run(argv, cwd=tree, env=dict(environment), stdin=subprocess.DEVNULL)
         if finished.returncode != 0:
             raise Refused(f"`{' '.join(argv)}` in {tree} exited {finished.returncode}")
+
+
+def _python_clause(pointer: Mapping, remade: snapshot.Snapshot, environment: Mapping[str, str]) -> str:
+    """The clause the remake's refusal adds when the Python that took the accepted snapshot, which the pointer records, is not the one that took the remade snapshot: the version the remade snapshot's record holds, or, from a tree whose snapshot records none, `UV_PYTHON`, the one the remake had the tree's environment made with. Empty when the two are the same or either is unknown."""
+    taken = pointer.get("python")
+    remade_under = remade.python or environment.get("UV_PYTHON")
+    if not isinstance(taken, str) or not remade_under or taken == remade_under:
+        return ""
+    return (
+        f"; Python {taken} took the accepted snapshot and Python {remade_under} the remade one, and the tables' "
+        "stamp hashes the pipeline's code as the AST dump of the Python that builds it, which differs between minor "
+        "versions"
+    )
 
 
 def remake(
@@ -522,8 +537,8 @@ def remake(
             if remade.digest != digest:
                 raise Refused(
                     f"the build of {revision[:12]} gives the snapshot {remade.digest[:12]}, not {digest[:12]}, the one its "
-                    f"pointer names, so that commit does not remake it ({work} is left for inspection); take one with "
-                    f"{RETAKE_REMEDY}"
+                    f"pointer names, so that commit does not remake it{_python_clause(pointer, remade, environment)} "
+                    f"({work} is left for inspection); take one with {RETAKE_REMEDY}"
                 )
             installed = snapshot.install(remade.directory, home)
             shutil.rmtree(work, ignore_errors=True)
