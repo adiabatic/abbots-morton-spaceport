@@ -153,7 +153,7 @@ kern:
 - {right: {family: qsDay}, by: -2}
 - {right: {family: qsDay_qsEat}, by: -2}
 - {right: {family: qsDay_qsUtter}, by: -2}
-- {right: {family: qsGay}, by: -3}
+- {right: {family: qsGay}, by: -2}
 - {right: {family: qsThey}, by: -2}
 - {right: {family: qsThey_qsZoo}, by: -2}
 - {right: {family: qsThey_qsUtter}, by: -2}

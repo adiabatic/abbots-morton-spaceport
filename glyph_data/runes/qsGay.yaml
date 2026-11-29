@@ -21,15 +21,15 @@ stances:
     motion: sole
     traits: []
     bitmap:
-    - "  ## "  #
-    - " #   "
-    - " #   "
-    - "  #  "
-    - "   # "
-    - "  ###"  #
-    - " #  #"
-    - " #  #"
-    - "  ## "
+    - " ## "  #
+    - "#   "
+    - "#   "
+    - " #  "
+    - "  # "
+    - " ###"  #
+    - "#  #"
+    - "#  #"
+    - " ## "
     y_offset: -3
     bitmaps:
       reachable-at-the-baseline:
@@ -47,7 +47,7 @@ stances:
     surface:
       entries:
         baseline:
-          x: 2
+          x: 1
           stroke: horizontal
           joined: reachable-at-the-baseline
           joined_x: 0
@@ -71,11 +71,11 @@ stances:
             - qsEt
             - qsAwe
         x-height:
-          x: 2
+          x: 1
           stroke: diagonal
           stub:
             cols:
-            - 3
+            - 2
             inks_when: unjoined
           from:
           - family:
@@ -84,7 +84,7 @@ stances:
             - qsUtter
       exits:
         baseline:
-          x: 5
+          x: 4
           stroke: horizontal
           unjoined: safe
           toward:
@@ -95,7 +95,7 @@ stances:
             - {family: qsHe}
             - {family: qsExcite}
         x-height:
-          x: 4
+          x: 3
           stroke: horizontal
           toward:
           - family:
@@ -121,7 +121,11 @@ stances:
           exit: baseline
         - entry: x-height
           exit: x-height
-      cells: []
+      cells:
+      - entry: baseline
+        exit: x-height
+        bitmap: reachable-at-the-baseline
+        exit_x: 4
       unlocks: []
       require: []
 policy:

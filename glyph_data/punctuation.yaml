@@ -786,7 +786,6 @@ glyphs:
     - {right: {family: qsPea, stance: half, exit: x-height}, by: -1}
     - {right: {family: qsPea, stance: half, exit: y6}, by: -1}
     - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThaw}, by: -1}
     - {right: {family: qsThey}, by: -1}
     - {right: {family: qsThey_qsZoo}, by: -1}
@@ -820,7 +819,6 @@ glyphs:
     - {right: {family: qsPea, stance: half, exit: x-height}, by: -1}
     - {right: {family: qsPea, stance: half, exit: y6}, by: -1}
     - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThaw}, by: -1}
     - {right: {family: qsThey}, by: -1}
     - {right: {family: qsThey_qsZoo}, by: -1}
@@ -854,7 +852,6 @@ glyphs:
     - {right: {family: qsPea, stance: half, exit: x-height}, by: -1}
     - {right: {family: qsPea, stance: half, exit: y6}, by: -1}
     - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThaw}, by: -1}
     - {right: {family: qsThey}, by: -1}
     - {right: {family: qsThey_qsZoo}, by: -1}
@@ -888,7 +885,6 @@ glyphs:
     - {right: {family: qsPea, stance: half, exit: x-height}, by: -1}
     - {right: {family: qsPea, stance: half, exit: y6}, by: -1}
     - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThaw}, by: -1}
     - {right: {family: qsThey}, by: -1}
     - {right: {family: qsThey_qsZoo}, by: -1}
@@ -922,7 +918,6 @@ glyphs:
     - {right: {family: qsPea, stance: half, exit: x-height}, by: -1}
     - {right: {family: qsPea, stance: half, exit: y6}, by: -1}
     - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThaw}, by: -1}
     - {right: {family: qsThey}, by: -1}
     - {right: {family: qsThey_qsZoo}, by: -1}
@@ -964,7 +959,7 @@ glyphs:
     - {right: {class: talls}, by: -1}
     - {right: {family: qsBay}, by: -2}
     - {right: {family: [qsTea_qsOy, qsDay_qsEat, qsDay_qsUtter, qsThey_qsZoo, qsThey_qsUtter, qsSee_qsEat, qsSee_qsUtter, qsJai_qsUtter, qsJay_qsUtter, qsWay_qsUtter, qsWhy_qsUtter, qsOut_qsTea]}, by: -1}
-    - {right: {family: qsGay}, by: -2}
+    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThey}, by: -3}
     - {right: {family: qsThey_qsZoo}, by: -3}
     - {right: {family: qsThey_qsUtter}, by: -3}
@@ -1012,7 +1007,7 @@ glyphs:
     - {right: {class: talls}, by: -1}
     - {right: {family: qsBay}, by: -2}
     - {right: {family: [qsTea_qsOy, qsDay_qsEat, qsDay_qsUtter, qsThey_qsZoo, qsThey_qsUtter, qsSee_qsEat, qsSee_qsUtter, qsJai_qsUtter, qsJay_qsUtter, qsWay_qsUtter, qsWhy_qsUtter, qsOut_qsTea]}, by: -1}
-    - {right: {family: qsGay}, by: -2}
+    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThey}, by: -3}
     - {right: {family: qsThey_qsZoo}, by: -3}
     - {right: {family: qsThey_qsUtter}, by: -3}
@@ -1065,7 +1060,7 @@ glyphs:
     - {right: {class: talls}, by: -1}
     - {right: {family: qsBay}, by: -2}
     - {right: {family: [qsTea_qsOy, qsDay_qsEat, qsDay_qsUtter, qsThey_qsZoo, qsThey_qsUtter, qsSee_qsEat, qsSee_qsUtter, qsJai_qsUtter, qsJay_qsUtter, qsWay_qsUtter, qsWhy_qsUtter, qsOut_qsTea]}, by: -1}
-    - {right: {family: qsGay}, by: -2}
+    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThey}, by: -3}
     - {right: {family: qsThey_qsZoo}, by: -3}
     - {right: {family: qsThey_qsUtter}, by: -3}
@@ -1112,7 +1107,7 @@ glyphs:
     - {right: {class: talls}, by: -1}
     - {right: {family: qsBay}, by: -2}
     - {right: {family: [qsTea_qsOy, qsDay_qsEat, qsDay_qsUtter, qsThey_qsZoo, qsThey_qsUtter, qsSee_qsEat, qsSee_qsUtter, qsJai_qsUtter, qsJay_qsUtter, qsWay_qsUtter, qsWhy_qsUtter, qsOut_qsTea]}, by: -1}
-    - {right: {family: qsGay}, by: -2}
+    - {right: {family: qsGay}, by: -1}
     - {right: {family: qsThey}, by: -3}
     - {right: {family: qsThey_qsZoo}, by: -3}
     - {right: {family: qsThey_qsUtter}, by: -3}

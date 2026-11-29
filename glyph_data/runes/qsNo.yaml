@@ -208,8 +208,6 @@ kern:
 - {stance: flipped, right: {family: qsBay}, by: 0}
 - {stance: flipped, right: {family: qsTea, stance: half, exit: x-height}, by: -1}
 - {stance: flipped, right: {family: qsTea_qsOy}, by: -1}
-- {stance: flipped, right: {family: qsGay}, by: -1}
-- {stance: loop, right: {family: qsGay}, by: -1}
 - {right: {family: qsThey}, by: -1}
 - {stance: flipped, right: {family: qsThey}, by: 0}
 - {right: {family: qsWay}, by: -2}

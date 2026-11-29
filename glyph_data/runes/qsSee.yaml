@@ -185,7 +185,7 @@ policy:
 kern:
 - {right: {family: qsBay}, by: -1}
 - {right: {family: qsDay}, by: -1}
-- {right: {family: qsGay}, by: -2}
+- {right: {family: qsGay}, by: -1}
 - {right: {family: qsZoo}, by: -1}
 - {right: {family: qsShe}, by: -1}
 - {right: {family: qsWay}, by: -2}
