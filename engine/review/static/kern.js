@@ -980,6 +980,34 @@ export function facingOrder(model, entry) {
   });
 }
 
+// How much of `previous`, a side of the facing pair selected before a move, `side` keeps: its own keys (stance, then join state, then bitmap) weighted in that order. A whole-rune side has no keys to keep, so it scores 0 against anything.
+function sideLikeness(model, previous, side) {
+  const one = model.doc.sides[previous];
+  const other = model.doc.sides[side];
+  let score = 0;
+  if (one.stance !== null && one.stance === other.stance) score += 4;
+  if (one.state !== null && one.state === other.state) score += 2;
+  if (one.bitmap !== null && one.bitmap === other.bitmap) score += 1;
+  return score;
+}
+
+// The facing-pair index of `entry` to select after the cursor moves to it from a pair of letters whose selected facing pair was `previous` (a pair id, or null): the one whose two sides keep the most of `previous`'s own keys (`sideLikeness`), so moving on from `— | ·Way[half]` lands on another letter's half shape, the first in the panel's order (`facingOrder`) among equals; or 0, the default, when none keeps any.
+export function carriedFacing(model, entry, previous) {
+  if (previous === null || previous === undefined || !entry || entry.pairs.length === 0) return 0;
+  const before = model.doc.pairs[previous];
+  let best = 0;
+  let found = 0;
+  for (const index of facingOrder(model, entry)) {
+    const pair = model.doc.pairs[entry.pairs[index]];
+    const score = sideLikeness(model, before.lead, pair.lead) + sideLikeness(model, before.follow, pair.follow);
+    if (score > best) {
+      best = score;
+      found = index;
+    }
+  }
+  return found;
+}
+
 // The facing-pair index `step` places from `facing` in `order` (`facingOrder`), or null past either end, where the up and down keys move on to another pair of letters.
 export function stepInOrder(order, facing, step) {
   const at = order.indexOf(facing) + step;

@@ -14,6 +14,7 @@ import {
   WORD,
   blockOf,
   builtValue,
+  carriedFacing,
   classMembers,
   clearanceOf,
   comparablesOf,
@@ -758,6 +759,42 @@ test('a pair of letters’ facing pairs are listed by second shape, so the pairs
   // A made-up entry whose pairs alternate between two second shapes comes out with each shape's pairs together.
   const made = { doc: { pairs: [{ lead: 0, follow: 5 }, { lead: 0, follow: 6 }, { lead: 1, follow: 5 }, { lead: 1, follow: 6 }] } };
   assert.deepEqual(facingOrder(made, { pairs: [0, 1, 2, 3] }), [0, 2, 1, 3]);
+});
+
+test('moving to another pair of letters keeps the selected facing pair’s kind of shape on each side, or takes the first facing pair', () => {
+  const side = (stance, state = null, bitmap = null) => ({ stance, state, bitmap });
+  // Sides: 0 a whole mark; 1 and 2 full and half ·Way; 3 a whole ·Bay; 4, 5 and 6 half ·Tea joining at the x-height, its padded drawing, and full ·Tea; 7 and 8 flipped and plain ·No.
+  const sides = [side(null), side('full'), side('half'), side(null), side('half', 'x-height'), side('half', 'x-height', 'padded-left-1'), side('full'), side('flipped'), side('plain')];
+  const pairs = [
+    { lead: 0, follow: 1 },
+    { lead: 0, follow: 2 },
+    { lead: 0, follow: 3 },
+    { lead: 0, follow: 6 },
+    { lead: 0, follow: 5 },
+    { lead: 0, follow: 4 },
+    { lead: 8, follow: 1 },
+    { lead: 7, follow: 1 },
+    { lead: 7, follow: 2 },
+    { lead: 8, follow: 2 },
+    { lead: 7, follow: 0 },
+  ];
+  const made = { doc: { sides, pairs } };
+  const markWay = { pairs: [0, 1] };
+  const markBay = { pairs: [2] };
+  const markTea = { pairs: [3, 4, 5] };
+  const noWay = { pairs: [6, 7, 8, 9] };
+  // From half ·Way, the half shape is kept: the plain half ·Tea comes first in the panel's order, before its padded drawing.
+  assert.equal(carriedFacing(made, markTea, 1), 2);
+  assert.equal(carriedFacing(made, noWay, 1), 2);
+  // A padded half ·Tea keeps its bitmap where it can.
+  assert.equal(carriedFacing(made, markTea, 4), 1);
+  // The leading side counts as well: from flipped ·No before a mark, flipped ·No before full ·Way, listed after the plain ·No it shares a second shape with.
+  assert.equal(carriedFacing(made, noWay, 10), 1);
+  // Nothing to keep, or no selection, gives the first facing pair.
+  assert.equal(carriedFacing(made, markBay, 1), 0);
+  assert.equal(carriedFacing(made, markWay, 2), 0);
+  assert.equal(carriedFacing(made, markWay, null), 0);
+  assert.equal(carriedFacing(made, null, 1), 0);
 });
 
 test('up and down step through that order, and past either end give way to another pair of letters', () => {

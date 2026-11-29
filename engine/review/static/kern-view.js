@@ -26,6 +26,7 @@ import {
   VALUES_FORMAT,
   blockOf,
   builtValue,
+  carriedFacing,
   classMembers,
   clearanceOf,
   comparablesOf,
@@ -991,8 +992,9 @@ export function createKernView({ root, toast, writeSelection }) {
   function setCursor(cursor) {
     if (!view.model) return;
     if (view.list && listedAt(view.list, cursor) < 0) leaveList();
+    const previous = selectedPair();
     view.cursor = cursor;
-    view.facing = 0;
+    view.facing = carriedFacing(view.model, currentEntry(), previous);
     view.note = null;
     view.opened.clear();
     syncSection();
