@@ -1797,6 +1797,20 @@ body.kern-view {
       margin-right: auto;
     }
 
+    /* The buttons that choose which grid the pane shows: letters, a letter before a mark, a mark before a letter. */
+    .kern-sections {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem;
+      align-items: center;
+
+      button[aria-pressed="true"] {
+        border-color: var(--accent);
+        box-shadow: inset 0 -2px 0 var(--accent);
+        font-weight: 600;
+      }
+    }
+
     .kern-jump input {
       font: inherit;
       width: 11rem;
@@ -1969,9 +1983,23 @@ body.kern-view {
     overflow: hidden;
   }
 
+  /* A punctuation mark's column, labeled by its character: upright, where a letter's name runs down the column. */
+  .kern-col.mark {
+    align-self: end;
+    writing-mode: horizontal-tb;
+    text-align: center;
+    font-size: 16px;
+  }
+
   .kern-row {
     display: flex;
     height: var(--kern-cell-height);
+  }
+
+  /* A mark's glyph name after its character in a row's label, which tells a hyphen from a dash and one quotation mark from another. */
+  .kern-mark-name {
+    color: var(--muted);
+    font-size: 10px;
   }
 
   .kern-row-label {

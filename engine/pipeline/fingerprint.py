@@ -506,13 +506,17 @@ def rune_kern_digest(path: Path) -> str:
 
 
 def kern_lines(repo_root: Path) -> list[str]:
-    """Return one `<rune label>#kern\t<rune_kern_digest>` line per rune file, sorted. They are the run_build skip key's kern lines (`artifact_cycle.run_build_skip_lines`), the one place a rune's kern block reaches a key: a kern edit moves only its rune's line, which the cycle reads as a kern-only rebuild (`artifact_cycle.kern_only_rebuild`)."""
+    """Return one `<rune label>#kern\t<rune_kern_digest>` line per rune file and one for the kern glyphs' file (`GLYPH_KERN_PATH`, `glyph_kern_digest`), sorted. They are the run_build skip key's kern lines (`artifact_cycle.run_build_skip_lines`), the one place a kern record reaches a key: a kern edit moves only its file's line, which the cycle reads as a kern-only rebuild (`artifact_cycle.kern_only_rebuild`)."""
     root = Path(repo_root)
-    return sorted(
+    lines = [
         f"{_label(root, path)}{KERN_LINE_SUFFIX}\t{rune_kern_digest(path)}"
         for path in rune_paths(root)
         if path.is_file()
-    )
+    ]
+    glyph_file = root / GLYPH_KERN_PATH
+    if glyph_file.is_file():
+        lines.append(f"{_label(root, glyph_file)}{KERN_LINE_SUFFIX}\t{glyph_kern_digest(glyph_file)}")
+    return sorted(lines)
 
 
 CONTACT_ALLOW_LABEL = "engine/contact-allow.yaml"
@@ -559,15 +563,56 @@ def schema_file_digest(path: Path) -> str:
     return _projected_digest(path, _projected_schema, json.loads)
 
 
+GLYPH_KERN_PATH = (
+    Path("glyph_data") / "punctuation.yaml"
+)  # the glyph file whose records carry kern lists (`spec_load.DEFAULT_KERN_GLYPHS_PATH`)
+
+
+def _glyph_file_parts(documents: object) -> tuple[object, dict[str, object]]:
+    """Split a glyph file's parsed documents into the documents without any record's `kern` list and the lists by record name, each less its records' `why`. A document shaped in a way no build reads passes through unchanged."""
+    lists: dict[str, object] = {}
+    if not isinstance(documents, list):
+        return documents, lists
+    stripped: list[object] = []
+    for document in documents:
+        glyphs = document.get("glyphs") if isinstance(document, dict) else None
+        if not isinstance(glyphs, dict):
+            stripped.append(document)
+            continue
+        kept: dict[object, object] = {}
+        for name, record in glyphs.items():
+            if isinstance(record, dict) and KERN_KEY in record:
+                records = record[KERN_KEY]
+                lists[str(name)] = (
+                    [_without_why(item) for item in records] if isinstance(records, list) else records
+                )
+                record = {key: value for key, value in record.items() if key != KERN_KEY}
+            kept[name] = record
+        stripped.append({**document, "glyphs": kept})
+    return stripped, lists
+
+
+def glyph_file_digest(path: Path) -> str:
+    """Return a glyph file's `yaml_data_digest` without any record's `kern` list: what the tables and the kern inventory read of the file the kern glyphs are drawn in, so a kern edit there moves no data line."""
+    return _projected_digest(path, lambda documents: _glyph_file_parts(documents)[0], _load_yaml_stream)
+
+
+def glyph_kern_digest(path: Path) -> str:
+    """Return the digest of a glyph file's `kern` lists alone, by record name, each record less its `why`: the part `glyph_file_digest` leaves out, which `kern_lines` puts in the run_build skip key."""
+    return _projected_digest(path, lambda documents: _glyph_file_parts(documents)[1], _load_yaml_stream)
+
+
 def yaml_data_digest(path: Path) -> str:
     """Return the digest of a YAML file's parsed documents in order, key order kept, so only comments and formatting leave it. Each file is parsed as a stream, so a file of several documents hashes each in order."""
     return _projected_digest(path, lambda documents: documents, _load_yaml_stream)
 
 
 def _data_digest(root: Path, path: Path, runes: set[Path]) -> str:
-    """Return one data input's digest for `data_path_lines`: the prose-insensitive, kern-blind digest for rune files (`rune_file_digest`), `schema_file_digest` for a schema, and `yaml_data_digest` for the other YAML inputs."""
+    """Return one data input's digest for `data_path_lines`: the prose-insensitive, kern-blind digest for rune files (`rune_file_digest`), the kern-blind `glyph_file_digest` for the glyph file the kern glyphs are drawn in (`GLYPH_KERN_PATH`), `schema_file_digest` for a schema, and `yaml_data_digest` for the other YAML inputs."""
     if path in runes:
         return rune_file_digest(path)
+    if path == root / GLYPH_KERN_PATH:
+        return glyph_file_digest(path)
     if path.suffix == ".json":
         return schema_file_digest(path)
     if path.suffix == ".yaml":

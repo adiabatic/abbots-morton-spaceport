@@ -8,6 +8,9 @@ import {
   BY_LIMIT,
   SCOPE_FACING,
   SCOPE_LETTERS,
+  SECTION_AFTER,
+  SECTION_BEFORE,
+  SECTION_LETTERS,
   WORD,
   blockOf,
   builtValue,
@@ -22,6 +25,7 @@ import {
   facingOrder,
   facingScope,
   followsLetters,
+  hasMarks,
   historyAfterReply,
   indexInventory,
   indexValues,
@@ -45,6 +49,7 @@ import {
   nearRelativesOf,
   nextAfterApart,
   nextComparison,
+  nextSection,
   nextSplit,
   notInFont,
   pairFromQuery,
@@ -65,6 +70,9 @@ import {
   resendAfter,
   runePairAt,
   scopeRecord,
+  sectionAxes,
+  sectionCursor,
+  sectionOf,
   selectionFromState,
   selectionOfPair,
   shiftedPositions,
@@ -192,6 +200,61 @@ test('the grid cursor moves one cell an arrow and stays inside the grid', () => 
   assert.equal(moveFacing(0, -1, 4), 0);
   assert.equal(moveFacing(3, 1, 4), 3);
   assert.equal(moveFacing(1, 1, 4), 2);
+});
+
+// The fixture's inventory with two punctuation marks after its letters, as a build with kern glyphs lists them (`glyph: true`).
+const marked = indexInventory({
+  ...inventory,
+  runes: [...inventory.runes, { name: 'period', label: '.', letters: [0x2e], glyph: true }, { name: 'periodcentered.lowered', label: 'periodcentered.lowered', letters: [0xb7], glyph: true }],
+});
+const markAt = (name) => marked.runeIndex.get(name);
+
+test('an inventory with punctuation marks has three grids: letters, a letter before a mark, and a mark before a letter', () => {
+  assert.equal(hasMarks(model), false);
+  assert.equal(hasMarks(marked), true);
+  const letters = [...inventory.runes.keys()];
+  const marks = [markAt('period'), markAt('periodcentered.lowered')];
+  assert.deepEqual(sectionAxes(marked, SECTION_LETTERS), { rows: letters, cols: letters });
+  assert.deepEqual(sectionAxes(marked, SECTION_AFTER), { rows: letters, cols: marks });
+  assert.deepEqual(sectionAxes(marked, SECTION_BEFORE), { rows: marks, cols: letters });
+  assert.deepEqual(sectionAxes(model, SECTION_AFTER), { rows: letters, cols: letters }, 'with no mark every section is the letters');
+  assert.equal(sectionOf(marked, { row: 0, col: 1 }), SECTION_LETTERS);
+  assert.equal(sectionOf(marked, { row: 0, col: marks[0] }), SECTION_AFTER);
+  assert.equal(sectionOf(marked, { row: marks[1], col: 0 }), SECTION_BEFORE);
+  assert.equal(nextSection(marked, SECTION_LETTERS), SECTION_AFTER);
+  assert.equal(nextSection(marked, SECTION_AFTER), SECTION_BEFORE);
+  assert.equal(nextSection(marked, SECTION_BEFORE), SECTION_LETTERS);
+  assert.equal(nextSection(model, SECTION_LETTERS), SECTION_LETTERS);
+});
+
+test('a section opens at the cursor’s own letter, and the two mark sections exchange the pair', () => {
+  const no = markAt('qsNo');
+  const tea = markAt('qsTea');
+  const period = markAt('period');
+  assert.deepEqual(sectionCursor(marked, SECTION_AFTER, { row: no, col: tea }), { row: no, col: period });
+  assert.deepEqual(sectionCursor(marked, SECTION_BEFORE, { row: no, col: period }), { row: period, col: no });
+  assert.deepEqual(sectionCursor(marked, SECTION_AFTER, { row: period, col: no }), { row: no, col: period });
+  assert.deepEqual(sectionCursor(marked, SECTION_LETTERS, { row: period, col: tea }), { row: tea, col: tea });
+});
+
+test('in a section the arrows move through its rows and columns alone, held at its edges', () => {
+  const axes = sectionAxes(marked, SECTION_AFTER);
+  const first = { row: axes.rows[0], col: axes.cols[0] };
+  assert.deepEqual(moveGridCursor(first, 'kern-right', marked.size, axes), { row: axes.rows[0], col: axes.cols[1] });
+  assert.deepEqual(moveGridCursor({ row: axes.rows[0], col: axes.cols[1] }, 'kern-right', marked.size, axes), { row: axes.rows[0], col: axes.cols[1] });
+  assert.deepEqual(moveGridCursor(first, 'kern-left', marked.size, axes), first);
+  assert.deepEqual(moveGridCursor(first, 'kern-down', marked.size, axes), { row: axes.rows[1], col: axes.cols[0] });
+  assert.deepEqual(moveGridCursor({ row: axes.rows.at(-1), col: axes.cols[0] }, 'kern-down', marked.size, axes), { row: axes.rows.at(-1), col: axes.cols[0] });
+});
+
+test('a query names a punctuation mark by its character or its glyph name, with a space between the two', () => {
+  const no = markAt('qsNo');
+  assert.deepEqual(pairFromQuery('no .', marked), { lead: no, follow: markAt('period') });
+  assert.deepEqual(pairFromQuery('. ·no', marked), { lead: markAt('period'), follow: no });
+  assert.deepEqual(pairFromQuery('·no period', marked), { lead: no, follow: markAt('period') });
+  assert.deepEqual(pairFromQuery('no periodcentered.lowered', marked), { lead: no, follow: markAt('periodcentered.lowered') });
+  assert.deepEqual(pairFromQuery('·no·tea', marked), { lead: no, follow: markAt('qsTea') });
+  assert.equal(pairFromQuery('no ,', marked), null);
 });
 
 test('a query names a pair of runes by their letters, ligatures with a plus', () => {

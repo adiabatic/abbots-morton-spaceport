@@ -1446,7 +1446,11 @@ def _focus(unit: Unit, text: str, before: ShapeResult, after: ShapeResult) -> tu
     if isinstance(subject, KernChange):
         run = after if subject.new is not None else before
         for index, (left, right) in enumerate(zip(run.names, run.names[1:])):
-            if base_label(left) == subject.leading and base_label(right) == subject.following:
+            # A kern glyph's name is its glyph's own, dots and all (`periodcentered.lowered`), where a rune's is the part of its cell's label before the first dot.
+            if subject.leading in (left, base_label(left)) and subject.following in (
+                right,
+                base_label(right),
+            ):
                 return _glyph_span(run, index, length)[0], _glyph_span(run, index + 1, length)[1]
         return None
     spelled = spelling_text(subject)

@@ -36,8 +36,11 @@ pub const NA_LABEL: &str = "#NA";
 /// The lookahead class every boundary-outcome rule carries, `table.BOUNDARY_LOOKAHEAD_CLASS`. Its order is fixed here and is not sorted.
 pub const BOUNDARY_LOOKAHEAD_CLASS: [&str; 3] = ["uni200C", "space", "periodcentered"];
 
-/// The ZWNJ's label, the boundary [`zwnj_cells`] reads at a row's left slot and its first right slot.
+/// The ZWNJ's label, one of the three boundaries [`boundary_cells`] reads at a row's left slot and its first right slot.
 pub const ZWNJ_LABEL: &str = "uni200C";
+
+/// The namer dot's label, another of them. The third is the run edge, [`crate::fixpoint::EDGE_LABEL`].
+pub const NAMER_DOT_LABEL: &str = "periodcentered";
 
 /// Every label a window slot can carry that is not a letter, `table.BOUNDARYISH`. A deep-class id is never one.
 pub fn boundaryish(label: &str) -> bool {
@@ -109,9 +112,15 @@ pub struct DecisionTable {
     /// The build's configurations in [`Spellings::rank`] order and each rule's [`crate::crossconfig::bucket`] in rule order: where the exchange expects the emitter to ship the rules, which the windows head carries for `emit_gsub._fold_rules` to check. Both are empty for a fold outside a table build.
     pub fold_order: Vec<String>,
     pub buckets: Vec<u8>,
-    /// The cells that settle immediately before a ZWNJ and the cells that settle immediately after one, each sorted ([`zwnj_cells`]). No join row crosses a boundary, so these are the only record of the pairs a ZWNJ separates, which the kern stage (`engine/pipeline/kern.py`) reads from the windows head as breaks.
+    /// The cells that settle immediately before a ZWNJ and the cells that settle immediately after one, each sorted ([`boundary_cells`]). No join row crosses a boundary, so these are the only record of the pairs a ZWNJ separates, which the kern stage (`engine/pipeline/kern.py`) reads from the windows head as breaks.
     pub zwnj_before: Vec<String>,
     pub zwnj_after: Vec<String>,
+    /// The same two sets beside the run edge. The font settles a letter beside a glyph it has no class for, a full stop or a bracket, as it settles one at the edge, so these are the cells such a glyph stands beside, and the kern stage reads them as its breaks with the non-letter glyphs it kerns.
+    pub edge_before: Vec<String>,
+    pub edge_after: Vec<String>,
+    /// The same two sets beside the namer dot.
+    pub namer_dot_before: Vec<String>,
+    pub namer_dot_after: Vec<String>,
 }
 
 impl DecisionTable {
@@ -925,11 +934,11 @@ impl Parked {
         }
 
         let mut settled_into = vec![false; product.settled_records.len()];
-        let mut zwnj = ZwnjSides::new(labels);
+        let mut beside = BoundarySides::new(labels);
         let mut junctions: HashSet<(Label, SettledId, SettledId)> = HashSet::default();
         let mut last_junction: Option<(Label, SettledId, SettledId)> = None;
         for row in self.rows.iter() {
-            zwnj.take(&row, &product.outcomes);
+            beside.take(&row, &product.outcomes);
             if self.members.width(row.right3) * self.members.width(row.right4) == 0 {
                 continue;
             }
@@ -959,7 +968,7 @@ impl Parked {
             .iter()
             .map(|cell| (cell, entry_extension(cell)))
             .collect();
-        let (zwnj_before, zwnj_after) = zwnj.cells(labels);
+        let beside = beside.cells(labels);
         let mut seen: HashSet<(Rc<str>, Rc<str>, String, i64)> = HashSet::default();
         for (left, settled, left_settled) in junctions {
             let outcome = labels.text(product.outcomes[settled.index()]);
@@ -1107,8 +1116,12 @@ impl Parked {
                 .collect(),
             fold_order: crossing.map_or_else(Vec::new, |(spellings, _)| spellings.fold_order()),
             buckets,
-            zwnj_before,
-            zwnj_after,
+            zwnj_before: beside.zwnj.0,
+            zwnj_after: beside.zwnj.1,
+            edge_before: beside.edge.0,
+            edge_after: beside.edge.1,
+            namer_dot_before: beside.namer_dot.0,
+            namer_dot_after: beside.namer_dot.1,
         };
         Ok(Folded {
             decision,
@@ -2006,39 +2019,47 @@ fn input_runs(rows: &LabelRows<'_>) -> Vec<(usize, usize)> {
     runs
 }
 
-/// The cells one configuration settles immediately before a ZWNJ (the outcomes of the rows whose first right slot is the ZWNJ) and immediately after one (the outcomes of the rows whose left slot is the ZWNJ), each sorted and without repeats. A row whose first right slot is a boundary reads nothing past it and a row whose left is the ZWNJ reads nothing before it, so every cell of the first set meets every cell of the second across a ZWNJ in some text: their product is exactly the set of pairs a ZWNJ separates, which no join row records. The class rows are read, since the left and the first right slot are class-row fields.
-pub fn zwnj_cells(product: &FixpointProduct) -> (Vec<String>, Vec<String>) {
-    let mut sides = ZwnjSides::new(&product.labels);
+/// The cells one configuration settles immediately before each boundary [`BoundarySides`] reads (the outcomes of the rows whose first right slot is that boundary) and immediately after it (the outcomes of the rows whose left slot is), each sorted and without repeats. A row whose first right slot is a boundary reads nothing past it and a row whose left is one reads nothing before it, so every cell of a boundary's first set meets every cell of its second across that boundary in some text: for the ZWNJ their product is exactly the set of pairs a ZWNJ separates, which no join row records, and for the run edge and the namer dot the two sets are the cells a glyph standing there has beside it. The class rows are read, since the left and the first right slot are class-row fields.
+pub fn boundary_cells(product: &FixpointProduct) -> BesideCells {
+    let mut sides = BoundarySides::new(&product.labels);
     for row in &product.transitions {
         sides.take(row, &product.outcomes);
     }
     sides.cells(&product.labels)
 }
 
-/// [`zwnj_cells`] as it gathers them, a class row at a time: the outcome labels of the rows with the ZWNJ at their first right slot and of those with it at their left. A pool that holds no ZWNJ label has no such row.
-struct ZwnjSides {
-    zwnj: Option<Label>,
+/// [`boundary_cells`]' result: for the ZWNJ, the run edge and the namer dot, the cells settled immediately before it and immediately after it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BesideCells {
+    pub zwnj: (Vec<String>, Vec<String>),
+    pub edge: (Vec<String>, Vec<String>),
+    pub namer_dot: (Vec<String>, Vec<String>),
+}
+
+/// One boundary's cells as [`BoundarySides`] gathers them. A pool that holds no such label has no such row.
+struct BoundarySide {
+    label: Option<Label>,
     before: HashSet<Label>,
     after: HashSet<Label>,
 }
 
-impl ZwnjSides {
-    fn new(labels: &LabelPool) -> Self {
+impl BoundarySide {
+    fn new(labels: &LabelPool, label: &str) -> Self {
         Self {
-            zwnj: labels.find(ZWNJ_LABEL),
+            label: labels.find(label),
             before: HashSet::default(),
             after: HashSet::default(),
         }
     }
 
     fn take(&mut self, row: &TransitionRow, outcomes: &[Label]) {
-        let Some(zwnj) = self.zwnj else {
+        let Some(label) = self.label else {
             return;
         };
-        if row.right1 == zwnj {
+        if row.right1 == label {
             self.before.insert(outcomes[row.settled.index()]);
         }
-        if row.left == zwnj {
+        if row.left == label {
             self.after.insert(outcomes[row.settled.index()]);
         }
     }
@@ -2053,6 +2074,37 @@ impl ZwnjSides {
             texts.into_iter().map(str::to_owned).collect()
         };
         (sorted(self.before), sorted(self.after))
+    }
+}
+
+/// [`boundary_cells`] as it gathers them, a class row at a time.
+struct BoundarySides {
+    zwnj: BoundarySide,
+    edge: BoundarySide,
+    namer_dot: BoundarySide,
+}
+
+impl BoundarySides {
+    fn new(labels: &LabelPool) -> Self {
+        Self {
+            zwnj: BoundarySide::new(labels, ZWNJ_LABEL),
+            edge: BoundarySide::new(labels, crate::fixpoint::EDGE_LABEL),
+            namer_dot: BoundarySide::new(labels, NAMER_DOT_LABEL),
+        }
+    }
+
+    fn take(&mut self, row: &TransitionRow, outcomes: &[Label]) {
+        self.zwnj.take(row, outcomes);
+        self.edge.take(row, outcomes);
+        self.namer_dot.take(row, outcomes);
+    }
+
+    fn cells(self, labels: &LabelPool) -> BesideCells {
+        BesideCells {
+            zwnj: self.zwnj.cells(labels),
+            edge: self.edge.cells(labels),
+            namer_dot: self.namer_dot.cells(labels),
+        }
     }
 }
 
@@ -2921,39 +2973,65 @@ mod tests {
         );
     }
 
-    /// The table's ZWNJ cells are the sorted outcomes of the rows whose first right slot is the ZWNJ and of the rows whose left is: no cell before a ZWNJ has a live exit, no cell after one has a live entry, and a cell after one carries the lock exactly when its rune has an entry on some stance.
+    /// The table's cells beside each boundary are the sorted outcomes of the rows whose first right slot is that boundary and of the rows whose left is: no cell before one has a live exit, no cell after one has a live entry, and a cell after a ZWNJ carries the lock exactly when its rune has an entry on some stance.
     #[test]
-    fn the_zwnj_cells_are_the_outcomes_beside_a_zwnj() {
+    fn the_boundary_cells_are_the_outcomes_beside_each_boundary() {
         let (index, product, folded) = built();
         let decision = &folded.decision;
-        let mut before: Vec<String> = Vec::new();
-        let mut after: Vec<String> = Vec::new();
-        for row in &product.transitions {
-            let cell = &product.settled(row).cell;
-            if &**product.labels.text(row.right1) == ZWNJ_LABEL {
-                assert!(cell.exit.is_none(), "a cell before a ZWNJ keeps no exit");
-                before.push(product.outcome(row).to_string());
+        for (boundary, got_before, got_after) in [
+            (ZWNJ_LABEL, &decision.zwnj_before, &decision.zwnj_after),
+            (
+                crate::fixpoint::EDGE_LABEL,
+                &decision.edge_before,
+                &decision.edge_after,
+            ),
+            (
+                NAMER_DOT_LABEL,
+                &decision.namer_dot_before,
+                &decision.namer_dot_after,
+            ),
+        ] {
+            let mut before: Vec<String> = Vec::new();
+            let mut after: Vec<String> = Vec::new();
+            for row in &product.transitions {
+                let cell = &product.settled(row).cell;
+                if &**product.labels.text(row.right1) == boundary {
+                    assert!(
+                        cell.exit.is_none(),
+                        "a cell before {boundary} keeps no exit"
+                    );
+                    before.push(product.outcome(row).to_string());
+                }
+                if &**product.labels.text(row.left) == boundary {
+                    assert!(
+                        cell.entry.is_none(),
+                        "a cell after {boundary} takes no entry"
+                    );
+                    if boundary == ZWNJ_LABEL {
+                        assert_eq!(
+                            cell.adjustments.contains(&AdjustmentToken::Locked),
+                            index.is_entry_bearing(cell.rune),
+                            "the ZWNJ lock is on exactly the cells of runes with an entry"
+                        );
+                    }
+                    after.push(product.outcome(row).to_string());
+                }
             }
-            if &**product.labels.text(row.left) == ZWNJ_LABEL {
-                assert!(cell.entry.is_none(), "a cell after a ZWNJ takes no entry");
-                assert_eq!(
-                    cell.adjustments.contains(&AdjustmentToken::Locked),
-                    index.is_entry_bearing(cell.rune),
-                    "the ZWNJ lock is on exactly the cells of runes with an entry"
-                );
-                after.push(product.outcome(row).to_string());
+            for cells in [&mut before, &mut after] {
+                cells.sort();
+                cells.dedup();
             }
+            assert!(
+                !before.is_empty() && !after.is_empty(),
+                "the fixture enumerates windows beside {boundary}"
+            );
+            assert_eq!(got_before, &before);
+            assert_eq!(got_after, &after);
         }
-        for cells in [&mut before, &mut after] {
-            cells.sort();
-            cells.dedup();
-        }
-        assert!(
-            !before.is_empty() && !after.is_empty(),
-            "the fixture enumerates ZWNJ windows"
-        );
-        assert_eq!(decision.zwnj_before, before);
-        assert_eq!(decision.zwnj_after, after);
+        let beside = boundary_cells(&product);
+        assert_eq!(beside.zwnj.0, decision.zwnj_before);
+        assert_eq!(beside.edge.1, decision.edge_after);
+        assert_eq!(beside.namer_dot.0, decision.namer_dot_before);
     }
 
     /// Two folds of one product write the same bytes, and dropping a rule or a row changes the table digest.

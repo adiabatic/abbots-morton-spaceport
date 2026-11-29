@@ -182,6 +182,7 @@ const KERN_GRID = [
   ['[', 'kern-prev-listed'],
   ['r', 'kern-next-split'],
   ['w', 'kern-prev-split'],
+  ['p', 'kern-section'],
   ['/', 'kern-jump'],
   ['?', 'help'],
 ];
@@ -206,6 +207,7 @@ const KERN_DETAIL = [
   ['[', 'kern-prev-listed'],
   ['r', 'kern-next-split'],
   ['w', 'kern-prev-split'],
+  ['p', 'kern-section'],
   ['/', 'kern-jump'],
   ['?', 'help'],
 ];

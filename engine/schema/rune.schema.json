@@ -44,6 +44,14 @@
         {"type": "array", "items": {"$ref": "#/$defs/familyName"}, "minItems": 1}
       ]
     },
+    "glyphName": {"description": "A kern glyph: a punctuation mark the registry lists under `kern_glyphs`, by its glyph name in the font (`period`, `quotedblleft`, `periodcentered.lowered`).", "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[a-z0-9]+)*$"},
+    "glyphOrList": {
+      "description": "A single kern glyph (`period`) or a list of them (`[period, comma]`). Matches if any of them matches.",
+      "oneOf": [
+        {"$ref": "#/$defs/glyphName"},
+        {"type": "array", "items": {"$ref": "#/$defs/glyphName"}, "minItems": 1}
+      ]
+    },
     "motionName": {
       "type": "string",
       "allOf": [
@@ -474,7 +482,7 @@
       }
     },
     "kernRecord": {
-      "description": "One kerning value: how far a follower sits from this letter when the two don't join.\n\n`right` names the follower and `by` the pixels. `stance`, `entry` and `bitmap` narrow which of this letter's shapes it covers; leave them off to cover every shape.\n\nA record reads both letters as they finally settled, so it can name the follower's stance, which no `when:` can. It never reads a space, a text edge or the namer dot, and a ZWNJ between the two letters changes nothing.\n\nExample: `{stance: flipped, right: {family: qsTea, stance: half}, by: -1}` in ·No's file pulls a half ·Tea one pixel closer to a flipped ·No.",
+      "description": "One kerning value: how far a follower sits from this letter when the two don't join.\n\n`right` names the follower and `by` the pixels. `stance`, `entry` and `bitmap` narrow which of this letter's shapes it covers; leave them off to cover every shape.\n\nA record reads both letters as they finally settled, so it can name the follower's stance, which no `when:` can. It never reads a space or a text edge, and a ZWNJ between the two changes nothing. The follower can also be a punctuation mark, named by `right: {glyph: …}`.\n\nExample: `{stance: flipped, right: {family: qsTea, stance: half}, by: -1}` in ·No's file pulls a half ·Tea one pixel closer to a flipped ·No.",
       "type": "object",
       "additionalProperties": false,
       "required": ["right", "by"],
@@ -488,17 +496,34 @@
       }
     },
     "kernFollower": {
-      "description": "The letter after this one, as it finally settled.\n\nName it by `family` (one or a list) or `class`, and narrow it by its settled `stance`, its `exit` and a bound `bitmap`; `except` skips some of what the rest matches. A ligature is named explicitly: `family: qsTea` does not cover ·Out·Tea.\n\nExample: `{family: qsTea, stance: half}`.",
+      "description": "The letter after this one, as it finally settled, or the punctuation mark after it.\n\nName a letter by `family` (one or a list) or `class`, and narrow it by its settled `stance`, its `exit` and a bound `bitmap`; `except` skips some of what the rest matches. A ligature is named explicitly: `family: qsTea` does not cover ·Out·Tea.\n\nName a punctuation mark by `glyph`, which stands alone.\n\nExample: `{family: qsTea, stance: half}`.",
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
         "family": {"$ref": "#/$defs/familyOrList"},
+        "glyph": {"$ref": "#/$defs/glyphOrList", "description": "The punctuation mark after this letter: one of the registry's `kern_glyphs`, or a list of them.\n\nIt takes no other key beside it, since a mark has one shape. A record with no `glyph` never matches a mark, however broad it is.\n\nExample: `{glyph: period}`, `{glyph: [quoteright, quotedblright]}`."},
         "class": {"$ref": "#/$defs/motionName", "description": "A named set of letters: a group from this rune's `policy.groups`, or a script-wide predicate class. Matches if the follower is a member."},
         "stance": {"$ref": "#/$defs/motionName", "description": "The stance the follower settled into.\n\nOnly a kern record can name it, because kerning runs after both letters have settled.\n\nExample: ·Tea's `half`."},
         "exit": {"$ref": "#/$defs/heightOrNone", "description": "How the follower leaves toward the letter after it: the height it joins at, or `none`.\n\nFor a follower whose left-hand side changes with its exit.\n\nExample: `exit: none`."},
         "bitmap": {"$ref": "#/$defs/motionName", "description": "The bound bitmap the follower is drawn with: one a `bind:` names, or the `padded-left-N` copy a `pad_left` record makes.\n\nExample: ·Tea's `padded-left-1`."},
         "except": {"description": "Followers this record skips even when the rest of `right` matches them. Each entry takes the same keys as `right`, without an `except` of its own.\n\nExample: `{class: can-enter-at-baseline, except: [{family: qsNo}]}`.", "type": "array", "items": {"$ref": "#/$defs/kernFollowerAtom"}, "minItems": 1}
+      }
+    },
+    "glyphKernBlock": {
+      "description": "A punctuation mark's `kern:` list in glyph_data/punctuation.yaml: how far each letter sits from this mark when the mark comes first.\n\nThe mark must be one of the registry's `kern_glyphs`, and the list sits on the entry the proportional fonts draw (`period.prop`). A pair with the letter first lives in the letter's rune file instead, as `right: {glyph: …}`.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/glyphKernRecord"}
+    },
+    "glyphKernRecord": {
+      "description": "One kerning value: how far a letter sits from this punctuation mark when the mark comes first.\n\n`right` names the letter as a rune's record does, by `family` or `class` and narrowed by its settled `stance`, `exit` and `bitmap`, and never by `glyph`. `by` is the pixels. A mark has one shape, so the record takes no `stance`, `entry` or `bitmap` of its own.\n\nExample: `{right: {family: qsPea}, by: -1}` on `quotedblleft.prop` pulls ·Pea one pixel closer to an opening quotation mark.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["right", "by"],
+      "properties": {
+        "right": {"$ref": "#/$defs/kernFollower"},
+        "by": {"$ref": "#/$defs/kernRecord/properties/by"},
+        "why": {"$ref": "#/$defs/kernRecord/properties/why"}
       }
     },
     "kernFollowerAtom": {

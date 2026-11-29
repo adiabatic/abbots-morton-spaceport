@@ -11,17 +11,19 @@
 5. For a pair the ss10 overlay reaches, the two letters under ss10, which settle nothing: each letter is its copy.
 6. Otherwise none: the view draws the pair's first member cells side by side and marks the pair as having no witness text. A pair that a break mid-word reaches takes a witness across a ZWNJ or under ss10 only when the earlier steps found it none.
 
+**Kern glyphs** (doc/kerning-design.md section 9). The registry's punctuation marks are runes of the inventory, listed after the letters and flagged `glyph`, each one glyph with one side on each face. A witness text may hold them: `glyph_settle` cuts a text at each mark, since the font settles the letters on either side of one as at a run edge, settles the pieces through the kernel, and puts the mark's cell between them, and it turns the namer dot's boundary slot into the cell of the glyph the font draws there. The ladder's steps type a mark with its code point (`glyph_codepoints`) and are otherwise the letters' own, the lowered namer dot taking a letter after it that the font lowers it before, and the Manual's words keep the marks written against them (`manual_words`).
+
 **Positions.** `place` gives each glyph's pen position from the glyph records alone: a join puts the next glyph at the left glyph's exit anchor less the right glyph's entry anchor, a break at the left glyph's compiled advance (`kern.advance`), and a ZWNJ advances nothing. These are the offsets `defects._check_contact` places a pair at. When the build hands it the compiled font, `check_positions` shapes every text with HarfBuzz with `kern` off and checks each glyph's name and pen position against the inventory, and a disagreement raises `KernInventoryError`. HarfBuzz draws a ZWNJ as the `space` glyph, so either name passes there.
 
 **The document** (`inventory_document`; `check_document` is the authority on its shape and the build runs it before writing):
 
 - `format`, `stamp` (`tables`, `manual`), `ink_x` (the blank pixels left of a glyph's drawing, `geometry.INK_X_OFFSET`), and `configs`, which other entries name by index.
-- `runes`: every rune in code-point order with each ligature after its lead (`kern.rune_order_key`), the grid's order, each with its `name`, its `label` in letter-name notation and its `letters`.
+- `runes`: every rune in code-point order with each ligature after its lead (`kern.rune_order_key`), the grid's order, each with its `name`, its `label` in letter-name notation and its `letters`, then the kern glyphs in the registry's order, each with `glyph` true, its glyph `name`, the character it is typed with as its `label` (`glyph_label`), and that character's code point as its `letters`.
 - `glyphs`: every minted cell's glyph and the overlay's source cells: `name`, `rune` (an index), `rows` (the bitmap, top row first), `y` (the bottom row's glyph-space y) and `adv` (the compiled advance in pixels).
 - `sides`: every side of every rune (`kern.Side`): its `facing`, `name`, `rune`, the own-side keys `stance`, `state` and `bitmap` that name it, `mixed`, and its `cells` as glyph indexes.
 - `pairs`: the facing pairs in `kern.tsv` order: `lead` and `follow` (side indexes), `configs`, `reach` (some of `word`, `zwnj` and `ss10`: a break mid-word, a break across a ZWNJ, the overlay), `members` (the count of member cell pairs), `member` (the member the witness shows, or the first one), `witness` and `at`, the text and the gap in it, both null for a pair with no witness text, and, for a pair with a `mixed` side, `drawings`: one member for each distinct pair of facing edges among its members (`distinct_drawings`), so the view can draw each and measure the closest ink over all of them.
 - `joined`: the joined groups, the join rows of one stance of the leading rune and one of the following rune at one height (`joined_groups`), with the same `configs`, `members`, `member`, `witness` and `at`.
-- `texts`: `cp` (the code points), `config`, `glyphs` (glyph indexes, letters only), `x` (each glyph's pen position in pixels), `gaps` (for each gap between two glyphs, the facing pair at a break and -1 at a join), `joins` (for each gap, the joined group at a join and null at a break), `zwnj` (the gaps that hold a ZWNJ), `manual`, and `notation` (letter-name notation with `data-expect`'s connectors).
+- `texts`: `cp` (the code points), `config`, `glyphs` (glyph indexes, the letters and the kern glyphs), `x` (each glyph's pen position in pixels), `gaps` (for each gap between two glyphs, the facing pair at a break and -1 at a join), `joins` (for each gap, the joined group at a join and null at a break), `zwnj` (the gaps that hold a ZWNJ), `manual`, and `notation` (letter-name notation with `data-expect`'s connectors).
 - `rune_pairs`: every rune pair with a facing pair or a joined group: `lead` and `follow` (rune indexes), `pairs`, `rep` (the representative facing pair, null with none), `rep_member` (the two glyphs the two letters settle to alone where they break, or else the representative's `member`; null with no representative), `joined`, and `manual` (the Manual texts in which the two runes meet).
 
 Run `uv run python -m engine.pipeline.kern_inventory --out PATH` to build it over the tables and the font under `engine/out/build` without a build, for development. It stamps the inventory with the tables' own stamp, since an edit to this module moves the stamp the sources on disk give.
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import re
 import time
@@ -41,7 +44,7 @@ from pathlib import Path
 
 from engine.pipeline import geometry, kern, output_sink
 from engine.pipeline.labels import features_for_config
-from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
+from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec, is_kern_glyph_cell, kern_glyph_cell
 from engine.pipeline.settle import cell_label
 from engine.pipeline.table import DecisionTable
 
@@ -71,10 +74,12 @@ SPECIAL_LETTER_LABELS = {"qsIng": "·-ing", "qsJai": "·J’ai"}
 # The stance traits letter-name notation writes after a glyph, as `data-expect` does.
 NOTATION_TRAITS = ("alt", "half")
 _ENTITY = re.compile(r"&#[xX]([0-9a-fA-F]+);|&#([0-9]+);")
+_TAG = re.compile(r"<[^<>]*>")
+NAMER_DOT_LABEL = "periodcentered"
 _QUIKSCRIPT_RUN = re.compile("[-‌]+")
 
 Slot = CellId | str
-"""One settled position of a text: a letter's cell, or a boundary's label (`settle.cell_label`)."""
+"""One settled position of a text: a letter's cell, a kern glyph's (`model.kern_glyph_cell`), or a boundary's label (`settle.cell_label`)."""
 Settle = Callable[[Sequence[tuple[int, ...]], str], list[list[Slot] | None]]
 """Settles texts (code points) under one configuration, each to its slots, or None for a text the kernel refuses."""
 CellPair = tuple[CellId, CellId]
@@ -94,8 +99,41 @@ def rune_label(rune: str) -> str:
     return letter(parts[0]) + "".join("+" + letter(part).removeprefix("·") for part in parts[1:])
 
 
-def rune_letters(spec: ResolvedSpec, rune: str) -> tuple[int, ...]:
-    """Return the code points a rune is typed with: its own, or its components' for a ligature."""
+def glyph_label(name: str, codepoint: int) -> str:
+    """Return a kern glyph's label: the character it is typed with, or its glyph name for a character of the Private Use Area, which no page's own font draws, and for a glyph that is one form of its character (`periodcentered.lowered`)."""
+    if "." in name or 0xE000 <= codepoint <= 0xF8FF:
+        return name
+    return chr(codepoint)
+
+
+def glyph_codepoints(spec: ResolvedSpec) -> dict[str, int]:
+    """Return the code point each kern glyph of the spec is typed with, from the glyph-name map the font compile reads (`font_assembly.load_postscript_glyph_names`); a form of a character with no code point of its own (`periodcentered.lowered`) is typed with its base's. Raises `KernInventoryError` for a kern glyph no code point reaches, since no text could show it."""
+    if not spec.kern_glyphs:
+        return {}
+    from engine.pipeline import font_assembly
+
+    names = font_assembly.load_postscript_glyph_names()
+    found: dict[str, int] = {}
+    for name in spec.kern_glyphs:
+        codepoint = font_assembly._resolve_codepoint(name, names)
+        if codepoint is None:
+            codepoint = font_assembly._resolve_codepoint(name.split(".")[0], names)
+        if codepoint is None:
+            raise KernInventoryError(
+                f"the kern glyph {name} has no code point, so no text can be typed with it"
+            )
+        found[name] = codepoint
+    return found
+
+
+def rune_letters(spec: ResolvedSpec, rune: str, marks: Mapping[str, int] | None = None) -> tuple[int, ...]:
+    """Return the code points a rune is typed with: its own, or its components' for a ligature; for a kern glyph, its code point in `marks` (`glyph_codepoints`)."""
+    if rune in spec.kern_glyphs:
+        if marks is None or rune not in marks:
+            raise KernInventoryError(
+                f"the kern glyph {rune} has no code point here, so no text can be typed with it"
+            )
+        return (marks[rune],)
     found = spec.runes[rune]
     if found.sequence:
         return tuple(_codepoint(spec, part) for part in found.sequence)
@@ -129,23 +167,66 @@ def manual_digest(pages: Mapping[str, bytes | None]) -> str:
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
-def manual_words(pages: Mapping[str, bytes | None], letters: Iterable[int]) -> list[tuple[int, ...]]:
-    """Return the Manual's words: every run of Quikscript letters and ZWNJs in the pages, numeric character references decoded, with any ZWNJ at either end dropped, whose letters `letters` (the alphabet's code points) all holds, without repeats and sorted. A run with a letter the alphabet lacks is left out whole rather than cut around it."""
+def manual_words(
+    pages: Mapping[str, bytes | None], letters: Iterable[int], marks: Iterable[int] = ()
+) -> list[tuple[int, ...]]:
+    """Return the Manual's words: every run of Quikscript letters and ZWNJs in the pages, numeric character references decoded, with any ZWNJ at either end dropped, whose letters `letters` (the alphabet's code points) all holds, without repeats and sorted. A run with a letter the alphabet lacks is left out whole rather than cut around it.
+
+    With `marks`, the code points of the kern glyphs (`glyph_codepoints`), a word keeps the marks written against it, so the inventory holds the Manual's own meetings of a letter and a mark: a run is then letters, ZWNJs and marks with at least one letter, read from the page's text with its tags taken out, so an attribute's quotation marks are no word's. Where two marks stand together the run is cut between them, the first staying with what comes before and the second with what comes after, since a pair of two marks is no facing pair and no text of the inventory holds one.
+    """
     alphabet = frozenset(letters)
+    marked = frozenset(marks) - alphabet - {ZWNJ}
     words: set[tuple[int, ...]] = set()
+    pattern = _QUIKSCRIPT_RUN
+    if marked:
+        pattern = re.compile(
+            _QUIKSCRIPT_RUN.pattern[:-2] + "".join(re.escape(chr(mark)) for mark in sorted(marked)) + "]+"
+        )
     for name in MANUAL_PAGES:
         page = pages.get(name)
         if page is None:
             continue
-        text = _ENTITY.sub(
-            lambda match: chr(int(match[1], 16)) if match[1] else chr(int(match[2])),
-            page.decode("utf-8"),
-        )
-        for run in _QUIKSCRIPT_RUN.findall(text):
-            word = tuple(ord(char) for char in run.strip("‌"))
-            if word and all(codepoint == ZWNJ or codepoint in alphabet for codepoint in word):
-                words.add(word)
+        source = page.decode("utf-8")
+        if marked:
+            # A named reference ends in a semicolon, which is a mark, so every reference is decoded here, where the letters-only reading decodes the numeric ones alone.
+            text = html.unescape(_TAG.sub("\x00", source))
+        else:
+            text = _ENTITY.sub(
+                lambda match: chr(int(match[1], 16)) if match[1] else chr(int(match[2])),
+                source,
+            )
+        for run in pattern.findall(text):
+            for piece in _cut_between_marks(run, marked):
+                word = tuple(ord(char) for char in piece.strip(chr(ZWNJ)))
+                if (
+                    word
+                    and any(codepoint in alphabet for codepoint in word)
+                    and all(
+                        codepoint == ZWNJ or codepoint in alphabet or codepoint in marked
+                        for codepoint in word
+                    )
+                ):
+                    words.add(word)
     return sorted(words)
+
+
+def _cut_between_marks(run: str, marks: frozenset[int]) -> list[str]:
+    """Return `run` cut wherever two marks stand together, ZWNJs between them aside, as `manual_words` says: each piece holds no two marks without a letter between them."""
+    if not marks:
+        return [run]
+    pieces: list[str] = []
+    start = 0
+    last_mark: int | None = None
+    for index, char in enumerate(run):
+        if ord(char) in marks:
+            if last_mark is not None:
+                pieces.append(run[start : last_mark + 1])
+                start = index
+            last_mark = index
+        elif ord(char) != ZWNJ:
+            last_mark = None
+    pieces.append(run[start:])
+    return pieces
 
 
 def inventory_stamp(tables_inputs: str, pages: Mapping[str, bytes | None]) -> dict:
@@ -154,7 +235,7 @@ def inventory_stamp(tables_inputs: str, pages: Mapping[str, bytes | None]) -> di
 
 
 def place(slots: Sequence[Slot], records: Mapping[CellId, GlyphRecord]) -> list[int]:
-    """Return each slot's pen position in pixels, as the module docstring says: a join advances by the left glyph's exit anchor less the right glyph's entry anchor, a break by the left glyph's compiled advance, and a ZWNJ by nothing. A join is a pair whose left cell has a live exit, and its right cell then has a live entry (doc/kerning-design.md section 2); a pair that breaks the invariant, or a boundary other than a ZWNJ, raises `KernInventoryError`."""
+    """Return each slot's pen position in pixels, as the module docstring says: a join advances by the left glyph's exit anchor less the right glyph's entry anchor, a break by the left glyph's compiled advance, a kern glyph's own among them, and a ZWNJ by nothing. A join is a pair whose left cell has a live exit, and its right cell then has a live entry (doc/kerning-design.md section 2); a pair that breaks the invariant, or a boundary other than a ZWNJ, raises `KernInventoryError`."""
     positions: list[int] = []
     pen = 0
     for index, slot in enumerate(slots):
@@ -222,6 +303,76 @@ def kernel_settle(spec: ResolvedSpec) -> Settle:
                 )
                 for trace in traces
             ]
+        return results
+
+    return run
+
+
+def glyph_settle(spec: ResolvedSpec, settle: Settle, marks: Mapping[str, int]) -> Settle:
+    """Return a `Settle` over texts that may hold kern glyphs, typed with the code points of `marks` (`glyph_codepoints`), built on `settle`, which knows letters and boundaries alone.
+
+    The font has no class for a punctuation mark, so it settles the letters on either side of one as it settles them at a run edge (`kern.glyph_breaks`). A text is therefore cut at each such mark, its pieces are settled alone through `settle`, and the mark's own cell (`model.kern_glyph_cell`) goes between their slots. The namer dot is a boundary settlement reads, so it stays in its piece, and its slot, which `settle` gives as the boundary's label, becomes the cell of the dot's glyph: the lowered one before a letter of a rune the font lowers it before (`kern.SHORTS_CLASS`), with no ZWNJ between, and the plain one otherwise. A text with a piece the kernel refuses is refused. `check_positions` holds every such text to what HarfBuzz shapes.
+    """
+    if not spec.kern_glyphs:
+        return settle
+    dotted = kern.NAMER_DOT_GLYPH in spec.kern_glyphs
+    lowered = kern.NAMER_DOT_LOWERED_GLYPH in spec.kern_glyphs
+    cut_at = {
+        codepoint: name
+        for name, codepoint in marks.items()
+        if name not in (kern.NAMER_DOT_GLYPH, kern.NAMER_DOT_LOWERED_GLYPH)
+    }
+    shorts = spec.registry.predicate_classes.get(kern.SHORTS_CLASS, frozenset())
+
+    def dots(slots: list[Slot]) -> list[Slot]:
+        if not dotted:
+            return slots
+        found: list[Slot] = []
+        for index, slot in enumerate(slots):
+            if slot != NAMER_DOT_LABEL:
+                found.append(slot)
+                continue
+            after = slots[index + 1] if index + 1 < len(slots) else None
+            lowers = (
+                lowered
+                and isinstance(after, CellId)
+                and not is_kern_glyph_cell(after)
+                and after.rune in shorts
+            )
+            found.append(kern_glyph_cell(kern.NAMER_DOT_LOWERED_GLYPH if lowers else kern.NAMER_DOT_GLYPH))
+        return found
+
+    def run(texts: Sequence[tuple[int, ...]], config: str) -> list[list[Slot] | None]:
+        plans: list[list[tuple[int, ...] | str]] = []
+        for text in texts:
+            parts: list[tuple[int, ...] | str] = []
+            piece: list[int] = []
+            for codepoint in text:
+                if codepoint in cut_at:
+                    if piece:
+                        parts.append(tuple(piece))
+                        piece = []
+                    parts.append(cut_at[codepoint])
+                else:
+                    piece.append(codepoint)
+            if piece:
+                parts.append(tuple(piece))
+            plans.append(parts)
+        pieces = sorted({part for parts in plans for part in parts if isinstance(part, tuple)})
+        settled = dict(zip(pieces, settle(pieces, config))) if pieces else {}
+        results: list[list[Slot] | None] = []
+        for parts in plans:
+            slots: list[Slot] | None = []
+            for part in parts:
+                if isinstance(part, str):
+                    slots.append(kern_glyph_cell(part))
+                    continue
+                found = settled[part]
+                if found is None:
+                    slots = None
+                    break
+                slots.extend(found)
+            results.append(None if slots is None else dots(slots))
         return results
 
     return run
@@ -345,13 +496,34 @@ class _Search:
         tables: Mapping[str, object],
         cell_glyphs: Mapping[CellId, GlyphRecord],
         ss10_copies: Mapping[str, str] | None,
+        marks: Mapping[str, int] | None = None,
     ) -> None:
         self.spec = spec
         self.resolution = resolution
+        self.marks = marks
         cells_by_label = {record.name: cell for cell, record in cell_glyphs.items()}
         self.word = kern.check_join_rows(tables, cells_by_label)
         self.zwnj = kern.zwnj_breaks(tables, cells_by_label, kern.zwnj_reachable(spec))
-        self.overlay, _sources = kern.ss10_breaks(spec, ss10_copies or {})
+        self.overlay, sources = kern.ss10_breaks(spec, ss10_copies or {})
+        # The font draws the lowered namer dot only before a letter of a rune it lowers the dot before, so a text that is to show that glyph ends in one: the first such letter, and its cell under the overlay.
+        shorts = spec.registry.predicate_classes.get(kern.SHORTS_CLASS, frozenset())
+        self.short_cell = next(
+            (
+                cell
+                for cell in sorted(sources.values(), key=lambda cell: kern.rune_order_key(spec, cell.rune))
+                if cell.rune in shorts
+            ),
+            None,
+        )
+        # A kern glyph's breaks join the three kinds by how each is reached: beside a letter in a text, across a ZWNJ, under the overlay.
+        for breaks, reach in (
+            (self.word, kern.GLYPH_ADJACENT),
+            (self.zwnj, kern.GLYPH_ACROSS_ZWNJ),
+            (self.overlay, kern.GLYPH_OVERLAY),
+        ):
+            for member, configs in kern.glyph_breaks(spec, tables, cells_by_label, sources, (reach,)).items():
+                known = breaks.setdefault(member, [])
+                known.extend(config for config in configs if config not in known)
         self.pair_of: dict[CellPair, int] = {}
         for index, pair in enumerate(resolution.pairs):
             for member in pair.members:
@@ -387,7 +559,13 @@ class _Search:
         self.result = Witnesses(reach=list(self.reach), joined=self.groups)
 
     def letters(self, rune: str) -> tuple[int, ...]:
-        return rune_letters(self.spec, rune)
+        return rune_letters(self.spec, rune, self.marks)
+
+    def tail(self, rune: str) -> tuple[int, ...]:
+        """Return what a text must hold after `rune` for the font to draw it: a letter the font lowers the namer dot before, after the lowered dot, and nothing after anything else."""
+        if rune != kern.NAMER_DOT_LOWERED_GLYPH or self.short_cell is None:
+            return ()
+        return self.letters(self.short_cell.rune)
 
     def _accepts(self, index: int, member: CellPair, across: bool, config: str, phase: str) -> bool:
         if not across:
@@ -418,6 +596,10 @@ class _Search:
                 self.result.groups[group] = (index_of_text, gap)
                 continue
             pair = self.pair_of.get(member)
+            if pair is None and is_kern_glyph_cell(left) and is_kern_glyph_cell(right):
+                raise KernInventoryError(
+                    f"{self._text_name(text)} sets the kern glyphs {left.rune} and {right.rune} side by side; a pair of two marks is no facing pair, and no text of the inventory holds one"
+                )
             if pair is None:
                 raise KernInventoryError(
                     f"{self._text_name(text)} breaks between {cell_label(self.spec, left)} and {cell_label(self.spec, right)} under {text.config}, which no facing pair holds"
@@ -476,9 +658,10 @@ def find_witnesses(
     ss10_copies: Mapping[str, str] | None,
     words: Sequence[tuple[int, ...]],
     settle: Settle,
+    marks: Mapping[str, int] | None = None,
 ) -> Witnesses:
-    """Find every facing pair's and joined group's witness by the ladder the module docstring gives, settling candidate texts through `settle`, one batch per configuration and step."""
-    search = _Search(spec, resolution, tables, cell_glyphs, ss10_copies)
+    """Find every facing pair's and joined group's witness by the ladder the module docstring gives, settling candidate texts through `settle`, one batch per configuration and step. `marks` gives each kern glyph the code point it is typed with (`glyph_codepoints`), and `settle` then takes texts that hold them (`glyph_settle`)."""
+    search = _Search(spec, resolution, tables, cell_glyphs, ss10_copies, marks)
     configs = list(tables)
     default = configs[0] if configs else None
 
@@ -508,7 +691,10 @@ def find_witnesses(
                     for index in search.groups_waiting(config)
                 }
             )
-        typed = {runes: search.letters(runes[0]) + search.letters(runes[1]) for runes in wanted}
+        typed = {
+            runes: search.letters(runes[0]) + search.letters(runes[1]) + search.tail(runes[1])
+            for runes in wanted
+        }
         settled = dict(_settled(settle, typed.values(), config))
         for codepoints, slots in settled.items():
             search.offer(WitnessText(codepoints, config, tuple(slots), source="letters"), WORD)
@@ -532,7 +718,7 @@ def find_witnesses(
                 for member in search.group_members(index, config)[:CONTEXT_MEMBERS]
             ]
             for left, right in members:
-                core = search.letters(left.rune) + search.letters(right.rune)
+                core = search.letters(left.rune) + search.letters(right.rune) + search.tail(right.rune)
                 before = [()] + [
                     search.letters(rune) for rune in search.preds.get((config, left), [])[:width]
                 ]
@@ -552,10 +738,11 @@ def find_witnesses(
             if index in search.result.pairs or OVERLAY not in search.reach[index]:
                 continue
             left, right = next(member for member in pair.members if member in search.overlay)
+            tail = search.tail(right.rune)
             text = WitnessText(
-                search.letters(left.rune) + search.letters(right.rune),
+                search.letters(left.rune) + search.letters(right.rune) + tail,
                 overlay_config,
-                (left, right),
+                (left, right, search.short_cell) if tail and search.short_cell is not None else (left, right),
                 source="ss10",
             )
             search.result.texts.append(text)
@@ -614,7 +801,7 @@ def _witness_across_zwnj(search: _Search, settle: Settle, config: str) -> None:
                 endings[letters[-1]] = found
     start_candidates: set[tuple[int, ...]] = set()
     for cell in rights:
-        start_candidates.add((ZWNJ,) + search.letters(cell.rune))
+        start_candidates.add((ZWNJ,) + search.letters(cell.rune) + search.tail(cell.rune))
         start_candidates.update(
             (ZWNJ,) + search.letters(cell.rune) + search.letters(rune)
             for rune in search.succs.get((config, cell), [])[:ZWNJ_CONTEXT_WIDTH]
@@ -636,12 +823,14 @@ def _witness_across_zwnj(search: _Search, settle: Settle, config: str) -> None:
 
 
 def text_notation(spec: ResolvedSpec, slots: Sequence[Slot]) -> str:
-    """Return a text in letter-name notation with `data-expect`'s connectors: each glyph's rune (`rune_label`) with its stance's `alt` or `half` trait after it, `~b~`, `~x~`, `~6~` or `~t~` at a join, `|` at a break, and `| ◊ZWNJ |` across a ZWNJ."""
+    """Return a text in letter-name notation with `data-expect`'s connectors: each glyph's rune (`rune_label`) with its stance's `alt` or `half` trait after it, `~b~`, `~x~`, `~6~` or `~t~` at a join, `|` at a break, and `| ◊ZWNJ |` across a ZWNJ. A kern glyph is written as its glyph name."""
     cells = [slot for slot in slots if not isinstance(slot, str)]
     if not cells:
         return ""
 
     def token(cell: CellId) -> str:
+        if is_kern_glyph_cell(cell):
+            return cell.rune
         traits = spec.runes[cell.rune].stances[cell.stance].traits
         return rune_label(cell.rune) + "".join(f".{trait}" for trait in NOTATION_TRAITS if trait in traits)
 
@@ -673,10 +862,13 @@ def inventory_document(
     witnesses: Witnesses,
     stamp: Mapping[str, str],
     configs: Sequence[str],
+    marks: Mapping[str, int] | None = None,
 ) -> dict:
-    """Return `kern-inventory.json`'s document, laid out as the module docstring says."""
+    """Return `kern-inventory.json`'s document, laid out as the module docstring says. `marks` gives each kern glyph its code point (`glyph_codepoints`)."""
     records = {**cell_glyphs, **resolution.realized}
+    marks = marks or {}
     runes = sorted(spec.runes, key=lambda rune: (kern.rune_order_key(spec, rune), rune))
+    runes += [name for name in spec.kern_glyphs if name in marks]
     rune_index = {rune: index for index, rune in enumerate(runes)}
     ordered_cells = sorted(records, key=lambda cell: records[cell].name)
     glyph_index = {cell: index for index, cell in enumerate(ordered_cells)}
@@ -809,7 +1001,16 @@ def inventory_document(
         "ink_x": geometry.INK_X_OFFSET,
         "configs": list(configs),
         "runes": [
-            {"name": rune, "label": rune_label(rune), "letters": list(rune_letters(spec, rune))}
+            (
+                {
+                    "name": rune,
+                    "label": glyph_label(rune, marks[rune]),
+                    "letters": [marks[rune]],
+                    "glyph": True,
+                }
+                if rune in spec.kern_glyphs
+                else {"name": rune, "label": rune_label(rune), "letters": list(rune_letters(spec, rune))}
+            )
             for rune in runes
         ],
         "glyphs": [
@@ -875,8 +1076,9 @@ def check_document(document: object) -> list[str]:
             not isinstance(rune, dict)
             or not isinstance(rune.get("name"), str)
             or not isinstance(rune.get("label"), str)
+            or not isinstance(rune.get("glyph", False), bool)
         ):
-            errors.append(f"runes[{number}] must have a name and a label")
+            errors.append(f"runes[{number}] must have a name and a label, and `glyph` true or absent")
     for number, glyph in enumerate(lists["glyphs"]):
         if not isinstance(glyph, dict):
             errors.append(f"glyphs[{number}] is not an object")
@@ -1154,7 +1356,8 @@ def write_inventory(
     if stamp_of(path) == stamp:
         return InventoryOutcome(kept=True)
     counted = [0]
-    run = settle or kernel_settle(spec)
+    marks = glyph_codepoints(spec)
+    run = glyph_settle(spec, settle or kernel_settle(spec), marks)
 
     def counting(texts: Sequence[tuple[int, ...]], config: str) -> list[list[Slot] | None]:
         counted[0] += len(texts)
@@ -1162,10 +1365,17 @@ def write_inventory(
 
     letters = [rune.codepoint for rune in spec.runes.values() if rune.codepoint is not None]
     witnesses = find_witnesses(
-        spec, resolution, tables, cell_glyphs, ss10_copies, manual_words(pages, letters), counting
+        spec,
+        resolution,
+        tables,
+        cell_glyphs,
+        ss10_copies,
+        manual_words(pages, letters, marks.values()),
+        counting,
+        marks,
     )
     configs = list(dict.fromkeys([*tables, *kern.overlay_configs(spec)]))
-    document = inventory_document(spec, resolution, cell_glyphs, witnesses, stamp, configs)
+    document = inventory_document(spec, resolution, cell_glyphs, witnesses, stamp, configs, marks)
     errors = check_document(document)
     if errors:
         raise KernInventoryError("the kern inventory breaks its own shape: " + "; ".join(errors[:5]))

@@ -2,13 +2,15 @@
 
 **The block.** A rune file's `kern:` block runs from the line that opens with `kern:` to the end of the file, `kern` being the file's last key (`spec_load`'s lint); `split_file` cuts a file there, and `splice` puts a new block after the bytes before it, which it never reads past, so every byte before the `kern:` line is the file's own by construction. A file with no block gets one appended, and a block whose last record goes takes its `kern:` key with it, so the file is byte for byte what it was before its first record. The writer refuses (`BlockRefused`) a file that does not end on a newline before its block.
 
+**A kern glyph's block.** A punctuation mark the registry lists as a kern glyph keeps the pairs it leads in a `kern:` list on its own entry of `glyph_data/punctuation.yaml` (doc/kerning-design.md section 9), a hand-kept file of many entries. `locate_glyph` finds the entry by its key under `glyphs:` (`<name>.prop`, or `<name>` where the file holds no such record) and cuts the file around the list, which must be the entry's last key, as a rune's is its file's: `Located` holds the text before it, the block as a rune file would write it (the entry's four-space indent taken off), and the text after it, and `Located.with_block` puts a new block back with that indent, so every byte outside the list is the file's own. An entry with no list gets one after its last line, and a list whose last record goes takes its `kern:` key with it. Everything below reads and writes a block in the unindented form, a rune's and a kern glyph's alike, and the journal holds it so.
+
 **The form.** `render_block` writes the editor's form, the one `tools/reflow_yaml.py` keeps for a rune's `kern:` key: a block list with one flow-style record per line, through ruamel with the reflow tool's settings, so a reflow pass leaves the writer's output as it is. A new string (a `why`) that YAML 1.1, which the spec loader reads, would read as something else than the string written plain (`yes`, `null`, `12`, `a: b`) is written double-quoted (`_scalar`), and every rendered block is read back with the loader's YAML to check that it says what the records say.
 
 **Reading a block back.** `parse_block` reads a block into its records, each a ruamel mapping that keeps its own key order and quoting, so a record the writer does not change is written back byte for byte: a hand-written record with a `class`, a family list, an `except`, a `bitmap` or an `entry` and its `why` among them. It refuses a block it cannot write back exactly, with a message that says what to fix by hand: a comment or a blank line inside the block, a multi-line string, anything after the list, a value the loader's YAML 1.1 reads differently from ruamel's YAML 1.2, and a record not written as one flow mapping on a line of its own in the form `render_block` gives.
 
 **Canonical order.** `canonical` sorts a block's records by follower, then from broader to narrower: a record naming no family (a `class` alone, or nothing) first, then by the code points of the first follower it names, so a ligature comes after its lead (`kern.rune_order_key`); within one follower, by how many keys narrow it (own-side `stance`, `entry` and `bitmap`, follower `stance`, `exit` and `bitmap`, and an `except`), a family list before a single family, and then by the record's own line.
 
-**Scopes.** An edit names one record by its scope (`Scope`): the letters scope of a leading rune and a following rune is the record whose keys are only `right: {family: <following rune>}`, and a facing pair's scope is the record whose own-side keys and `right` keys are exactly the two sides' keys, read from the side names `kern.Side.name` spells (`parse_side`): a leading side's stance, `entry` state and bound drawing, and a following side's rune as `family`, its stance, `exit` state and bound drawing. A record with a `class`, a family list or an `except` is never a scope's record, so the editor never rewrites one. When a facing pair's two sides are whole runes, its scope and the letters scope are one record.
+**Scopes.** An edit names one record by its scope (`Scope`): the letters scope of a leading rune and a following rune is the record whose keys are only `right: {family: <following rune>}`, or `right: {glyph: <following kern glyph>}` once the scope is bound to the spec's kern glyphs (`Scope.bound`), and a facing pair's scope is the record whose own-side keys and `right` keys are exactly the two sides' keys, read from the side names `kern.Side.name` spells (`parse_side`): a leading side's stance, `entry` state and bound drawing, and a following side's rune as `family`, its stance, `exit` state and bound drawing. A record with a `class`, a family list or an `except` is never a scope's record, so the editor never rewrites one. When a facing pair's two sides are whole runes, its scope and the letters scope are one record.
 
 **The journal** (`Journal`) is `var/kern/journal.ndjson` beside `var/kern/journal.lock`, which every append holds. Each line is one event, numbered by `seq`:
 
@@ -65,7 +67,9 @@ NARROWING_FOLLOWER_KEYS = ("stance", "exit", "bitmap")
 LETTERS = "letters"
 FACING = "facing"
 SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-_SIDE_NAME = re.compile(r"^([A-Za-z0-9_]+)(?:\[([^\[\]]*)\])?$")
+_SIDE_NAME = re.compile(r"^([A-Za-z0-9_]+(?:\.[A-Za-z0-9]+)*)(?:\[([^\[\]]*)\])?$")
+GLYPH_ENTRY_INDENT = "  "  # the indent of an entry's key under a glyph file's `glyphs:`
+GLYPH_KEY_INDENT = "    "  # the indent of an entry's own keys, its `kern:` list among them
 
 _yaml = YAML()
 _yaml.preserve_quotes = True
@@ -91,6 +95,75 @@ def split_file(text: str) -> tuple[str, str]:
             return text[:offset], text[offset:]
         offset += len(line)
     return text, ""
+
+
+@dataclass(frozen=True)
+class Located:
+    """A kern block where its file holds it: the file's text before the block, the block in the unindented form a rune file writes (empty when the file holds none), the text after it, and the indent the file gives each of the block's lines. A rune file's block runs to the end of the file with no indent; a kern glyph's sits inside its entry (`locate_glyph`)."""
+
+    prefix: str
+    block: str
+    suffix: str = ""
+    indent: str = ""
+
+    def with_block(self, block: str, file: str) -> str:
+        """Return the file with `block`, in the unindented form, in place of this one (none when it is empty). Raises `BlockRefused` for a block that would follow a line with no newline."""
+        if block and self.prefix and not self.prefix.endswith("\n"):
+            raise BlockRefused(
+                f"{file} does not end on a newline, so a kern block cannot be appended to it; end its last line and try again"
+            )
+        if self.indent:
+            block = "".join(self.indent + line for line in block.splitlines(keepends=True))
+        return self.prefix + block + self.suffix
+
+
+def locate_rune(text: str) -> Located:
+    """Return a rune file's kern block where the file holds it (`split_file`)."""
+    prefix, block = split_file(text)
+    return Located(prefix, block)
+
+
+def locate_glyph(text: str, name: str, file: str) -> Located:
+    """Return the kern list of the kern glyph `name` where the glyph file `text` holds it, as the module docstring says. Raises `BlockRefused` when the file has no entry for the glyph, the entry is not a block mapping with lines of its own, or its `kern:` list is not its last key."""
+    lines = text.splitlines(keepends=True)
+    start = None
+    for key in (f"{name}.prop", name):
+        head = re.compile(rf"^{GLYPH_ENTRY_INDENT}{re.escape(key)}:\s*(#.*)?$")
+        start = next((index for index, line in enumerate(lines) if head.match(line.rstrip("\r\n"))), None)
+        if start is not None:
+            break
+    if start is None:
+        raise BlockRefused(
+            f"{file} has no entry for {name} written as a block mapping (`{GLYPH_ENTRY_INDENT}{name}.prop:` on a line of its own), so the editor cannot find where its kern list goes"
+        )
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or lines[end].startswith(GLYPH_KEY_INDENT)):
+        end += 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    opens = next(
+        (
+            index
+            for index in range(start + 1, end)
+            if lines[index].rstrip("\r\n") == f"{GLYPH_KEY_INDENT}{KERN_LINE}"
+        ),
+        None,
+    )
+    if opens is None:
+        if any(line.startswith(f"{GLYPH_KEY_INDENT}{KERN_LINE}") for line in lines[start + 1 : end]):
+            raise BlockRefused(
+                f"the kern: key of {name} in {file} is not a block list on the lines after it; write it as one record per line by hand"
+            )
+        return Located("".join(lines[:end]), "", "".join(lines[end:]), GLYPH_KEY_INDENT)
+    closes = opens + 1
+    while closes < end and lines[closes].startswith((f"{GLYPH_KEY_INDENT}-", f"{GLYPH_KEY_INDENT} ")):
+        closes += 1
+    if closes != end:
+        raise BlockRefused(
+            f"the entry of {name} in {file} has keys after kern:, which must be the entry's last key; move them above it"
+        )
+    block = "".join(line[len(GLYPH_KEY_INDENT) :] for line in lines[opens:closes])
+    return Located("".join(lines[:opens]), block, "".join(lines[closes:]), GLYPH_KEY_INDENT)
 
 
 def line_ending(text: str) -> str:
@@ -248,11 +321,17 @@ def parse_block(block: str, file: str, newline: str = "\n") -> list[CommentedMap
 
 
 def _follower_order(data: Mapping[str, Any], order_key: Callable[[str], tuple[int, ...]]) -> tuple:
-    family = data.get("right", {}).get("family")
+    family = _named_followers(data)
     families = [family] if isinstance(family, str) else list(family or ())
     if not families:
         return (0,)
     return (1, order_key(families[0]))
+
+
+def _named_followers(data: Mapping[str, Any]) -> Any:
+    """Return what a record's `right` names its followers by, as written: its `family`, or its `glyph` for a kern glyph follower."""
+    right = data.get("right", {})
+    return right.get("family") or right.get("glyph")
 
 
 def _narrowness(data: Mapping[str, Any]) -> int:
@@ -269,7 +348,7 @@ def canonical(
 
     def key(record: CommentedMap) -> tuple:
         data = plain(record)
-        family = data.get("right", {}).get("family")
+        family = _named_followers(data)
         single = isinstance(family, str)
         return (_follower_order(data, order_key), _narrowness(data), single, record_line(record))
 
@@ -331,7 +410,8 @@ class Scope:
 
     @property
     def follow_rune(self) -> str:
-        return dict(self.right)["family"]
+        right = dict(self.right)
+        return right["glyph"] if "glyph" in right else right["family"]
 
     @property
     def label(self) -> str:
@@ -339,9 +419,16 @@ class Scope:
         lead = kern.Side(self.rune, kern.LEADING, own.get("stance"), own.get("entry"), own.get("bitmap")).name
         right = dict(self.right)
         follow = kern.Side(
-            right["family"], kern.FOLLOWING, right.get("stance"), right.get("exit"), right.get("bitmap")
+            self.follow_rune, kern.FOLLOWING, right.get("stance"), right.get("exit"), right.get("bitmap")
         ).name
         return f"{lead} | {follow}"
+
+    def bound(self, kern_glyphs: Iterable[str]) -> "Scope":
+        """Return this scope with a follower that is one of `kern_glyphs` named by `glyph`, as a record names a kern glyph, where a scope read from a request names every follower by `family`."""
+        right = dict(self.right)
+        if right.get("family") not in set(kern_glyphs):
+            return self
+        return Scope(self.kind, self.rune, self.own, (("glyph", right["family"]),))
 
     def matches(self, record: Mapping[str, Any]) -> bool:
         data = plain(record)
@@ -419,6 +506,7 @@ def with_value(record: CommentedMap, by: int, why: str | None) -> CommentedMap:
 
 def _follower(raw: Mapping[str, Any]) -> KernFollower:
     family = raw.get("family")
+    glyph = raw.get("glyph")
     return KernFollower(
         family=(family,) if isinstance(family, str) else tuple(family or ()),
         klass=raw.get("class"),
@@ -426,6 +514,7 @@ def _follower(raw: Mapping[str, Any]) -> KernFollower:
         exit=raw.get("exit"),
         bitmap=raw.get("bitmap"),
         except_=tuple(_follower(item) for item in raw.get("except", ())),
+        glyph=(glyph,) if isinstance(glyph, str) else tuple(glyph or ()),
     )
 
 
@@ -445,9 +534,14 @@ def kern_record(rune: str, record: Mapping[str, Any], provenance: Provenance) ->
 
 
 def record_sides(rune: str, record: Mapping[str, Any]) -> list[str] | None:
-    """Return the two side names whose facing pair's scope is this record of `rune`'s block, as written, or None for a record with a `class`, a family list (one of one family among them) or an `except`, which is no scope's."""
+    """Return the two side names whose facing pair's scope is this record of `rune`'s block, as written, or None for a record with a `class`, a family list or a glyph list (one of one name among them) or an `except`, which is no scope's."""
     data = plain(record)
     right = data.get("right") if isinstance(data, dict) else None
+    if isinstance(right, dict) and isinstance(right.get("glyph"), str) and list(right) == ["glyph"]:
+        return [
+            kern.Side(rune, kern.LEADING, data.get("stance"), data.get("entry"), data.get("bitmap")).name,
+            right["glyph"],
+        ]
     if (
         not isinstance(right, dict)
         or not isinstance(right.get("family"), str)

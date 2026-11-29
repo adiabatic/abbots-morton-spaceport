@@ -31,10 +31,15 @@ export function runePairKey(lead, follow) {
   return `${lead}:${follow}`;
 }
 
-// The inventory with the lookups the view makes: each rune's index by name, each rune pair's entry by its two rune indexes, and each facing pair's key, its two sides' names, by which the server's values name it.
+// The inventory with the lookups the view makes: each rune's index by name, the indexes of the letters and of the kern glyphs (the punctuation marks, the runes the inventory flags `glyph`), each rune pair's entry by its two rune indexes, and each facing pair's key, its two sides' names, by which the server's values name it.
 export function indexInventory(doc) {
   const runeIndex = new Map();
-  for (const [index, rune] of doc.runes.entries()) runeIndex.set(rune.name, index);
+  const letters = [];
+  const marks = [];
+  for (const [index, rune] of doc.runes.entries()) {
+    runeIndex.set(rune.name, index);
+    (rune.glyph ? marks : letters).push(index);
+  }
   const runePairs = new Map();
   for (const entry of doc.rune_pairs) runePairs.set(runePairKey(entry.lead, entry.follow), entry);
   const pairKeys = [];
@@ -44,7 +49,57 @@ export function indexInventory(doc) {
     pairKeys.push(key);
     pairByKey.set(key, index);
   }
-  return { doc, runeIndex, runePairs, pairKeys, pairByKey, size: doc.runes.length };
+  return { doc, runeIndex, runePairs, pairKeys, pairByKey, size: doc.runes.length, letters, marks };
+}
+
+// The grid's sections (doc/kerning-design.md section 9). The grid shows one at a time: every letter before every letter, every letter before every punctuation mark, or every mark before every letter. A pair of two marks is not kerned, so no section holds one.
+export const SECTION_LETTERS = 'letters';
+export const SECTION_AFTER = 'after';
+export const SECTION_BEFORE = 'before';
+export const SECTIONS = [SECTION_LETTERS, SECTION_AFTER, SECTION_BEFORE];
+const SECTION_LABELS = {
+  [SECTION_LETTERS]: 'Letter · letter',
+  [SECTION_AFTER]: 'Letter · mark',
+  [SECTION_BEFORE]: 'Mark · letter',
+};
+
+export function sectionLabel(section) {
+  return SECTION_LABELS[section] ?? section;
+}
+
+// Whether the inventory has punctuation marks, and so more than one section.
+export function hasMarks(model) {
+  return (model?.marks?.length ?? 0) > 0;
+}
+
+// A section's rows and columns, as rune indexes in the inventory's order.
+export function sectionAxes(model, section) {
+  const letters = model.letters ?? [...model.doc.runes.keys()];
+  const marks = model.marks ?? [];
+  if (section === SECTION_AFTER && marks.length > 0) return { rows: letters, cols: marks };
+  if (section === SECTION_BEFORE && marks.length > 0) return { rows: marks, cols: letters };
+  return { rows: letters, cols: letters };
+}
+
+// The section that holds the grid cursor: a mark as the second rune is `after`, a mark as the first is `before`, and two letters are `letters`.
+export function sectionOf(model, cursor) {
+  if (model.doc.runes[cursor.col]?.glyph) return SECTION_AFTER;
+  if (model.doc.runes[cursor.row]?.glyph) return SECTION_BEFORE;
+  return SECTION_LETTERS;
+}
+
+// The cursor a section opens at when the grid cursor is outside it: the cursor's own letter where it has one, against the section's first row or column.
+export function sectionCursor(model, section, cursor) {
+  const axes = sectionAxes(model, section);
+  const row = axes.rows.includes(cursor.row) ? cursor.row : axes.rows.includes(cursor.col) ? cursor.col : axes.rows[0];
+  const col = axes.cols.includes(cursor.col) ? cursor.col : axes.cols.includes(cursor.row) ? cursor.row : axes.cols[0];
+  return { row, col };
+}
+
+// The section after `current` in `SECTIONS`' order, wrapping round, for the key that steps through them; `letters` alone for an inventory with no marks.
+export function nextSection(model, current) {
+  if (!hasMarks(model)) return SECTION_LETTERS;
+  return SECTIONS[(SECTIONS.indexOf(current) + 1) % SECTIONS.length];
 }
 
 export function runePairAt(model, lead, follow) {
@@ -151,11 +206,15 @@ function clamp(value, low, high) {
   return Math.min(Math.max(value, low), high);
 }
 
-// The grid cursor after an arrow key, held inside the grid.
-export function moveGridCursor(cursor, action, size) {
+// The grid cursor after an arrow key, held inside the grid: the whole `size` by `size` grid, or with `axes` (`sectionAxes`) the rows and columns of the section shown, a cursor outside them starting from the section's first.
+export function moveGridCursor(cursor, action, size, axes = null) {
   const step = CURSOR_STEPS[action];
   if (!step || size === 0) return cursor;
-  return { row: clamp(cursor.row + step[0], 0, size - 1), col: clamp(cursor.col + step[1], 0, size - 1) };
+  if (!axes) return { row: clamp(cursor.row + step[0], 0, size - 1), col: clamp(cursor.col + step[1], 0, size - 1) };
+  if (axes.rows.length === 0 || axes.cols.length === 0) return cursor;
+  const row = Math.max(axes.rows.indexOf(cursor.row), 0);
+  const col = Math.max(axes.cols.indexOf(cursor.col), 0);
+  return { row: axes.rows[clamp(row + step[0], 0, axes.rows.length - 1)], col: axes.cols[clamp(col + step[1], 0, axes.cols.length - 1)] };
 }
 
 export function moveFacing(index, delta, count) {
@@ -167,12 +226,27 @@ function normalName(name) {
   return name.toLowerCase().replace(/[·.’'\-\s]/gu, '');
 }
 
-// The rune pair a query names, `·no·tea` or `no tea` or `·day+utter·tea`, as two rune indexes, or null when the query does not name exactly two runes the inventory has.
+// The rune pair a query names, `·no·tea` or `no tea` or `·day+utter·tea`, as two rune indexes, or null when the query does not name exactly two runes the inventory has. A punctuation mark is named by its character or its glyph name, with a space between the two names: `no .`, `“ pea`, `tea periodcentered.lowered`.
 export function pairFromQuery(query, model) {
   const byName = new Map();
+  const exact = new Map();
   for (const [index, rune] of model.doc.runes.entries()) {
+    if (rune.glyph) {
+      exact.set(rune.label, index);
+      exact.set(rune.name, index);
+      continue;
+    }
     byName.set(normalName(rune.label), index);
     byName.set(normalName(rune.name.replace(/^qs/u, '').replaceAll('_qs', '+')), index);
+  }
+  const find = (token) => exact.get(token) ?? exact.get(token.replace(/^·(?=.)/u, '')) ?? byName.get(normalName(token));
+  const spaced = String(query ?? '')
+    .trim()
+    .split(/\s+/u)
+    .filter((token) => token !== '');
+  if (spaced.length === 2 && spaced.some((token) => exact.has(token))) {
+    const found = spaced.map(find);
+    return found.some((index) => index === undefined) ? null : { lead: found[0], follow: found[1] };
   }
   const tokens = String(query ?? '')
     .split(/[·.\s]+/u)

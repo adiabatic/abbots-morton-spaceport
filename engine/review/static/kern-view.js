@@ -8,6 +8,8 @@
 //
 // List mode: with the URL hash's `pairs` (`parsePairList`), the grid pane shows only the listed pairs of letters, in the listed order, one cell each, drawn as the grid draws its cells (`paintCell`), with a line above it that counts them and a button that leaves the list for the whole grid. A listed pair the inventory does not know, or whose letters never meet at a break, keeps its place with a note saying which (`listedNote`), and the cursor passes over the ones the inventory does not know. The arrows, `]` and `[`, and up and down past either end of the detail panel stay among the listed pairs; any other move to a pair outside the list, the jump box's among them, leaves list mode as a new history entry, so the browser's Back returns to the list.
 //
+// Sections: an inventory with punctuation marks (the registry's kern glyphs, doc/kerning-design.md section 9) has three grids, of which the pane shows one (`view.section`): every letter before every letter, every letter before every mark, and every mark before every letter. The buttons beside the title, and `p`, choose it, and a move to a pair of another section (the jump box, a relative's tile, `r` and `w`) shows that pair's section. A mark is a rune of the inventory like any letter, with one shape on each side, so the detail panel, the edits and the relatives treat a pair with one as any other; its record is written to the letter's rune file when the letter leads, and to the mark's own entry of glyph_data/punctuation.yaml when the mark does.
+//
 // Comparables: the section's three buttons, and `c`, choose what it lists (`view.compare`): the relatives, or the facing pairs with the same second shape whose first shape is like the selected pair's (`comparablesOf` with `COMPARE_LEAD`: every letter shaped like ·Ye before half ·Way), or those with the same first shape and a like second shape. Each row gives how alike the two shapes are, how far apart the pair's ink is where it is closest (`clearanceOf`) against the selected pair's, and buttons that tighten or loosen that pair in place or set it to the selected pair's clearance.
 
 import { formatCount } from './render.js';
@@ -19,6 +21,8 @@ import {
   COMPARE_LEAD,
   SCOPE_FACING,
   SCOPE_LETTERS,
+  SECTIONS,
+  SECTION_LETTERS,
   VALUES_FORMAT,
   blockOf,
   builtValue,
@@ -33,6 +37,7 @@ import {
   facingScope,
   followsLetters,
   hasFacingPairs,
+  hasMarks,
   heightPhrase,
   historyAfterReply,
   indexInventory,
@@ -56,6 +61,7 @@ import {
   nearRelativesOf,
   nextAfterApart,
   nextComparison,
+  nextSection,
   nextSplit,
   notInFont,
   pairFromQuery,
@@ -75,6 +81,10 @@ import {
   resendAfter,
   runePairAt,
   scopeRecord,
+  sectionAxes,
+  sectionCursor,
+  sectionLabel,
+  sectionOf,
   selectionFromState,
   selectionOfPair,
   shownValue,
@@ -184,6 +194,9 @@ export function createKernView({ root, toast, writeSelection }) {
     values: null,
     cursor: { row: 0, col: 0 },
     facing: 0,
+    // The grid's section and its rows and columns, as rune indexes (`sectionAxes`).
+    section: SECTION_LETTERS,
+    axes: { rows: [], cols: [] },
     // List mode: the hash's `pairs` as parsed (`listed`) and as it reads (`listText`, null with no list), and the listed pairs resolved against the inventory (`list`, null outside list mode).
     listed: [],
     listText: null,
@@ -300,10 +313,26 @@ export function createKernView({ root, toast, writeSelection }) {
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.setAttribute('aria-keyshortcuts', '/');
-    input.title = 'Jump to a pair of letters: their names joined with middots or spaces (·no·tea, no tea), a ligature’s with a plus (·day+utter·tea).';
+    input.title = 'Jump to a pair of letters: their names joined with middots or spaces (·no·tea, no tea), a ligature’s with a plus (·day+utter·tea). A punctuation mark is its character or its glyph name, with a space between the two (no . or “ pea).';
     jump.append('Pair ', input);
+    const sections = el('div', 'kern-scope-toggle kern-sections');
+    sections.setAttribute('role', 'group');
+    sections.setAttribute('aria-label', 'Which pairs the grid shows');
+    sections.hidden = true;
+    for (const section of SECTIONS) {
+      const node = button(sectionLabel(section), 'kern-section-set', 'Show this grid: the first of the two down the side, the second across the top');
+      node.dataset.section = section;
+      sections.append(node);
+    }
+    sections.append(el('kbd', null, 'p'));
+    sections.addEventListener('click', (event) => {
+      const section = event.target.closest?.('button[data-section]')?.dataset.section;
+      if (!section || !view.model) return;
+      setSection(section);
+      view.dom.grid.focus();
+    });
     const bar = el('div', 'kern-bar');
-    bar.append(title, summary, jump);
+    bar.append(title, sections, summary, jump);
     const status = el('div', 'kern-status');
     status.setAttribute('role', 'status');
     const listLineNode = el('p', 'kern-list-line');
@@ -346,7 +375,7 @@ export function createKernView({ root, toast, writeSelection }) {
       }
     });
     root.replaceChildren(bar, status, listLineNode, panes, live, swatches);
-    view.dom = { summary, input, status, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, rows: [], cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox() };
+    view.dom = { summary, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox() };
 
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
@@ -369,7 +398,8 @@ export function createKernView({ root, toast, writeSelection }) {
       }
       const canvas = event.target.closest?.('canvas[data-row]');
       if (!canvas || view.cell.width === 0) return;
-      setCursor({ row: Number(canvas.dataset.row), col: Math.floor(event.offsetX / view.cell.width) });
+      const col = view.axes.cols[Math.floor(event.offsetX / view.cell.width)];
+      if (col !== undefined) setCursor({ row: Number(canvas.dataset.row), col });
     });
     detail.addEventListener('click', (event) => {
       const option = event.target.closest?.('[data-facing]');
@@ -444,6 +474,8 @@ export function createKernView({ root, toast, writeSelection }) {
         : 'Kerning grid: the leading letter down the side, the following letter across the top; the arrows move the cursor, - and = tighten and loosen the two letters',
     );
     view.dom.listLine.hidden = !listing;
+    view.dom.sections.hidden = listing || !hasMarks(view.model);
+    for (const node of view.dom.sections.querySelectorAll('button[data-section]')) node.setAttribute('aria-pressed', String(node.dataset.section === view.section));
     if (listing) {
       const leave = button('Show the whole grid', 'kern-list-leave', 'Leave the list for the grid of every pair of letters, keeping the focused pair; the browser’s Back returns to the list');
       view.dom.listLine.replaceChildren(el('span', null, listLine(view.list)), ' ', leave);
@@ -484,7 +516,7 @@ export function createKernView({ root, toast, writeSelection }) {
       canvases.push(canvas);
     }
     view.dom.grid.replaceChildren(list);
-    view.dom.rows = [];
+    view.dom.rows = new Map();
     view.dom.cursor = null;
     view.dom.head = null;
     view.dom.listRows = rows;
@@ -498,24 +530,29 @@ export function createKernView({ root, toast, writeSelection }) {
     const inner = el('div', 'kern-grid-inner');
     inner.style.setProperty('--kern-cell-width', `${view.cell.width}px`);
     inner.style.setProperty('--kern-cell-height', `${view.cell.height}px`);
+    view.axes = sectionAxes(model, view.section);
     const head = el('div', 'kern-cols');
     head.append(el('span', 'kern-corner', 'first ↓ second →'));
-    for (const rune of model.doc.runes) {
-      const label = el('span', 'kern-col', rune.label);
+    for (const index of view.axes.cols) {
+      const rune = model.doc.runes[index];
+      // A mark labeled by its character is set upright and larger, since a punctuation mark turned on its side with the letters' names is hard to tell from its neighbors.
+      const label = el('span', rune.glyph && rune.label !== rune.name ? 'kern-col mark' : 'kern-col', rune.label);
       label.title = rune.name;
       head.append(label);
     }
     inner.append(head);
-    const rows = [];
-    for (const [index, rune] of model.doc.runes.entries()) {
+    const rows = new Map();
+    for (const index of view.axes.rows) {
+      const rune = model.doc.runes[index];
       const row = el('div', 'kern-row');
       const label = el('span', 'kern-row-label', rune.label);
       label.title = rune.name;
+      if (rune.glyph && rune.label !== rune.name) label.append(' ', el('span', 'kern-mark-name', rune.name));
       const canvas = el('canvas', 'kern-row-canvas');
       canvas.dataset.row = String(index);
       row.append(label, canvas);
       inner.append(row);
-      rows.push(canvas);
+      rows.set(index, canvas);
     }
     const cursor = el('div', 'kern-cursor');
     inner.append(cursor);
@@ -538,6 +575,27 @@ export function createKernView({ root, toast, writeSelection }) {
     for (const row of view.dom.rows.keys()) paintRow(row);
   }
 
+  // Show the section that holds the grid cursor, drawing the grid again when it is another one. Whether the grid was drawn again.
+  function syncSection() {
+    if (!view.model || view.list) return false;
+    const section = sectionOf(view.model, view.cursor);
+    if (section === view.section) return false;
+    view.section = section;
+    renderPane();
+    return true;
+  }
+
+  // Show a section of the grid, moving the cursor into it when it is outside (`sectionCursor`).
+  function setSection(section) {
+    if (!view.model || view.list || section === view.section) return;
+    setCursor(sectionCursor(view.model, section, view.cursor));
+    if (view.section !== section) {
+      // The cursor names a pair of another section only when this one has no row or column to hold it.
+      view.section = section;
+      renderPane();
+    }
+  }
+
   // A canvas `width` wide and a cell high, set up for a cell's text.
   function cellContext(canvas, width) {
     const context = sizedContext(canvas, width, view.cell.height);
@@ -548,8 +606,8 @@ export function createKernView({ root, toast, writeSelection }) {
 
   function paintRow(row) {
     const { model, cell } = view;
-    const context = cellContext(view.dom.rows[row], cell.width * model.size);
-    for (const col of model.doc.runes.keys()) paintCell(context, col * cell.width, runePairAt(model, row, col));
+    const context = cellContext(view.dom.rows.get(row), cell.width * view.axes.cols.length);
+    for (const [at, col] of view.axes.cols.entries()) paintCell(context, at * cell.width, runePairAt(model, row, col));
   }
 
   // One cell at `x0` of a row's canvas, a grid row's or a listed pair's: the rune pair's representative facing pair at its value, the value, `×N` for several facing pairs, the reach chip, the kerned-differently mark, and the dashed outline of a value the built font lacks. A rune pair with no facing pair leaves the cell blank.
@@ -602,9 +660,12 @@ export function createKernView({ root, toast, writeSelection }) {
       if (scroll && at >= 0) view.dom.listRows[at].scrollIntoView({ block: 'nearest' });
       return;
     }
-    const canvas = view.dom.rows[view.cursor.row];
-    if (!canvas || !view.dom.cursor) return;
-    const left = canvas.offsetLeft + view.cursor.col * view.cell.width;
+    const canvas = view.dom.rows.get(view.cursor.row);
+    const at = view.axes.cols.indexOf(view.cursor.col);
+    if (!view.dom.cursor) return;
+    view.dom.cursor.hidden = !canvas || at < 0;
+    if (!canvas || at < 0) return;
+    const left = canvas.offsetLeft + at * view.cell.width;
     const top = canvas.offsetTop;
     const box = view.dom.cursor;
     box.style.left = `${left}px`;
@@ -903,6 +964,7 @@ export function createKernView({ root, toast, writeSelection }) {
     view.facing = 0;
     view.note = null;
     view.opened.clear();
+    syncSection();
     placeCursor();
     renderDetail();
     announce();
@@ -936,6 +998,7 @@ export function createKernView({ root, toast, writeSelection }) {
     view.listed = [];
     view.listText = null;
     view.list = null;
+    if (view.model) view.section = sectionOf(view.model, view.cursor);
     renderPane();
     renderStatus();
     writeState({ push: true });
@@ -1231,6 +1294,7 @@ export function createKernView({ root, toast, writeSelection }) {
     const chosen = selectionFromState(view.model, pair, facing, view.list);
     view.cursor = chosen.cursor;
     view.facing = chosen.facing;
+    syncSection();
     placeCursor();
     renderDetail();
   }
@@ -1319,7 +1383,7 @@ export function createKernView({ root, toast, writeSelection }) {
     if (!view.model) return;
     const entry = currentEntry();
     if (action === 'kern-up' || action === 'kern-down' || action === 'kern-left' || action === 'kern-right') {
-      if (!view.list) setCursor(moveGridCursor(view.cursor, action, view.model.size));
+      if (!view.list) setCursor(moveGridCursor(view.cursor, action, view.model.size, view.axes));
       else if (!unlisted()) setCursor(view.list[moveListCursor(view.list, listedAt(view.list, view.cursor), action)].cursor);
     } else if (action === 'kern-detail') {
       view.dom.detail.focus();
@@ -1343,6 +1407,10 @@ export function createKernView({ root, toast, writeSelection }) {
       moveOn(action === 'kern-next-listed' ? 1 : -1);
     } else if (action === 'kern-next-split' || action === 'kern-prev-split') {
       jumpSplit(action === 'kern-next-split' ? 1 : -1);
+    } else if (action === 'kern-section') {
+      if (view.list) toast('The list shows its own pairs; its button leaves it for the grid');
+      else if (!hasMarks(view.model)) toast('The kern inventory has no punctuation marks, so the grid has one section');
+      else setSection(nextSection(view.model, view.section));
     } else if (action === 'kern-compare') {
       setCompare(nextComparison(view.compare));
     } else if (action === 'kern-take' || action === 'kern-give' || action === 'kern-apart') {

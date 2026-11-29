@@ -5,10 +5,11 @@
   - `live`: every facing pair a `kern:` record decides, resolved now from the rune files on disk over the tables under `engine/out/build` (`kern.resolve`), each with its value and its deciding records, or the error the stage raises over them, in which case the view shows the built values.
   - `built`: every facing pair whose value in the built font is not 0, from the `kern-classes.json` beside `Senior-Regular.otf`, which read-back vouches for, so the view marks a value the built font does not have yet.
   - `runes`: each rune file's `kern:` block, the raw text from its `kern:` line to the end of the file, that text's sha256 (an edit's `base`), why the editor cannot write it back (`refusal`, `kern_writer.parse_block`) or null, and its records with their key paths, values, flow form (`kern.describe`), `why`, the line the file holds them on (null when the block is not one record per line), the two side names whose scope the record is (`kern_writer.record_sides`, null for a record with a class, a family list or an `except`), and whether a key narrows it below the two letters (`narrow`).
+    A kern glyph's `kern:` list (doc/kerning-design.md section 9) is under `runes` too, by the glyph's name: `file` is the glyph file, `text` the list in the form of a rune's block, with the entry's indent taken off (`kern_writer.locate_glyph`), and `refusal` also says when the editor cannot find the glyph's entry.
   - `apart` (`apart`): the facing pairs the author has marked as kerned apart from their relatives on purpose, from `var/kern/apart.json`, as `lead|follow` keys; the marked keys that name no facing pair of the current build (`stale`); and why the marks cannot be read, when they cannot. The view finds a facing pair's relatives itself, from the inventory's drawings (`static/kern.js`), and leaves a marked pair out of every comparison with them.
   - `journal` (`kern_writer.Journal.summary`): the journal file's `id`, which changes when the file is deleted or replaced and its `seq`s start over, its last `seq`, how many requests wait for a running pass to end (`pending`), and the newest requests dropped when one ended, with why.
   - The staleness the view reports: `tables` (the tables' stamp and whether it is the one the sources on disk give, `run_build.tables_inputs`, recomputed at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables and the Manual pages on disk), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
-- `POST /kern` takes a delta, `{"sets": [...]}`, every set naming one record of one rune file by its scope (`parse_delta`): `{"scope": "letters", "lead": <leading rune>, "follow": <following rune>}`, the record that names only the two families, or `{"scope": "facing", "lead": <leading side>, "follow": <following side>}`, the record whose own-side and `right` keys are exactly the two sides' keys (`kern_writer.facing_scope`), with `by`, the value, from -`BY_LIMIT` to `BY_LIMIT` pixels as the schema bounds it, or null to drop the record, `base`, the sha256 of the block the client last saw, and an optional `why`, the author's typed note, stored verbatim (an empty one removes the record's note; none leaves it). The record lives in the leading rune's file, a ligature's own included. Every rune a set names, leading or following, must be one the loaded spec holds under exactly that name, and the leading rune's file must be named exactly after it (`_check_runes`, `_block`), whatever the set's value, since a case-insensitive file system would otherwise open another rune's file under a misspelled name.
+- `POST /kern` takes a delta, `{"sets": [...]}`, every set naming one record of one rune file by its scope (`parse_delta`): `{"scope": "letters", "lead": <leading rune>, "follow": <following rune>}`, the record that names only the two families, or `{"scope": "facing", "lead": <leading side>, "follow": <following side>}`, the record whose own-side and `right` keys are exactly the two sides' keys (`kern_writer.facing_scope`), with `by`, the value, from -`BY_LIMIT` to `BY_LIMIT` pixels as the schema bounds it, or null to drop the record, `base`, the sha256 of the block the client last saw, and an optional `why`, the author's typed note, stored verbatim (an empty one removes the record's note; none leaves it). The record lives in the leading rune's file, a ligature's own included, or, when a kern glyph leads, in that glyph's entry of the glyph file; a set names a kern glyph, on either side, as it names a rune, and a pair of two kern glyphs is refused. Every rune a set names, leading or following, must be one the loaded spec holds under exactly that name, and the leading rune's file must be named exactly after it (`_check_runes`, `_block`), whatever the set's value, since a case-insensitive file system would otherwise open another rune's file under a misspelled name.
 - `POST /kern/apart` (`post_apart`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>}, ...], "apart": bool}` and marks each facing pair as kerned apart from its relatives on purpose, or takes the marks off, in `var/kern/apart.json`, refusing a pair the current build does not have, and marks it cannot read. A mark changes no rune file and is not journaled.
 - `POST /kern/undo` takes `{"undoes": seq}`, the journal `seq` a write's reply gave for the change to undo (`post_undo`). A pending request's `seq` cancels it while it waits, journaled as `cancelled`, and reverts nothing written. Otherwise the change, or the `applied` event a pending request became, must be the newest applied change no undo has reverted (`kern_writer.JournalState.undo_target`), and its block must still be what it wrote; an older change, one never written, or one already undone is refused and changes nothing.
 
@@ -57,7 +58,7 @@ DRAIN_INTERVAL_MS = 1000
 JOURNAL_BUSY_TRIES = (
     5  # how many drains a pending request waits out the journal's own lock before it is dropped
 )
-RUNE_NAME = re.compile(r"^[A-Za-z0-9_]+$")
+RUNE_NAME = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9]+)*$")  # a rune's name or a kern glyph's
 BY_LIMIT = 64  # the largest |by| a kern record takes, `engine/schema/rune.schema.json`'s bound on `by`; the font's value record overflows int16 at 655 pixels
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -115,8 +116,34 @@ def _written_records(block: str, count: int) -> list[dict | None]:
     return [record if isinstance(record, dict) else None for record in records]
 
 
-def rune_blocks(spec: ResolvedSpec | None, runes_dir: Path, repo_root: Path) -> dict[str, dict]:
-    """Return each rune file's `kern:` block by the rune's name, as the module docstring lays it out. The records come from the loaded spec, so a spec that did not load gives none."""
+def _block_payload(owner: str, file: str, text: str, refusal: str | None, records: tuple) -> dict:
+    """Return one kern block as `GET /kern` reports it: `text` is the block in the unindented form, and `records` the loaded spec's records of it."""
+    lines = _record_lines(text, len(records))
+    written = _written_records(text, len(records))
+    return {
+        "file": file,
+        "sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "text": text,
+        "refusal": refusal,
+        "records": [
+            {
+                "path": record.provenance.path if record.provenance is not None else "",
+                "by": record.by,
+                "text": kern.describe(record),
+                "why": record.why,
+                "line": line,
+                "sides": None if data is None else kern_writer.record_sides(owner, data),
+                "narrow": kern_writer.record_narrow(record),
+            }
+            for record, line, data in zip(records, lines, written)
+        ],
+    }
+
+
+def rune_blocks(
+    spec: ResolvedSpec | None, runes_dir: Path, repo_root: Path, glyphs_path: Path | None = None
+) -> dict[str, dict]:
+    """Return each rune file's `kern:` block by the rune's name, and each kern glyph's `kern:` list in the glyph file at `glyphs_path` by the glyph's name, as the module docstring lays it out. The records come from the loaded spec, so a spec that did not load gives none, and no kern glyph."""
     blocks: dict[str, dict] = {}
     for path in sorted(Path(runes_dir).glob("*.yaml")):
         try:
@@ -129,27 +156,30 @@ def rune_blocks(spec: ResolvedSpec | None, runes_dir: Path, repo_root: Path) -> 
             file = str(path.relative_to(repo_root))
         except ValueError:
             file = str(path)
-        records = rune.kern.records if rune is not None else ()
-        lines = _record_lines(text, len(records))
-        written = _written_records(text, len(records))
-        blocks[path.stem] = {
-            "file": file,
-            "sha256": hashlib.sha256(text.encode()).hexdigest(),
-            "text": text,
-            "refusal": block_refusal(text, file, kern_writer.line_ending(whole)) if text else None,
-            "records": [
-                {
-                    "path": record.provenance.path if record.provenance is not None else "",
-                    "by": record.by,
-                    "text": kern.describe(record),
-                    "why": record.why,
-                    "line": line,
-                    "sides": None if data is None else kern_writer.record_sides(path.stem, data),
-                    "narrow": kern_writer.record_narrow(record),
-                }
-                for record, line, data in zip(records, lines, written)
-            ],
-        }
+        blocks[path.stem] = _block_payload(
+            path.stem,
+            file,
+            text,
+            block_refusal(text, file, kern_writer.line_ending(whole)) if text else None,
+            rune.kern.records if rune is not None else (),
+        )
+    if spec is None or glyphs_path is None or not spec.kern_glyphs:
+        return blocks
+    try:
+        whole = kern_writer.read_text(glyphs_path)
+    except OSError, UnicodeDecodeError:
+        return blocks
+    try:
+        file = str(Path(glyphs_path).relative_to(repo_root))
+    except ValueError:
+        file = str(glyphs_path)
+    for name, glyph in spec.kern_glyphs.items():
+        try:
+            text = kern_writer.locate_glyph(whole, name, file).block
+            refusal = block_refusal(text, file, kern_writer.line_ending(whole)) if text else None
+        except kern_writer.BlockRefused as refused:
+            text, refusal = "", str(refused)
+        blocks[name] = _block_payload(name, file, text, refusal, glyph.kern.records)
     return blocks
 
 
@@ -389,6 +419,31 @@ class _Context:
     before: kern.KernResolution | None
 
 
+def _glyph_where(glyph) -> str:
+    """Return the key path of a kern glyph's entry in its glyph file, `glyphs.<key>`, as the spec loader recorded it on the glyph's drawing (`spec_load._load_kern_glyphs`)."""
+    return glyph.record.provenance.partition(":")[2] or f"glyphs.{glyph.name}"
+
+
+def _relabeled(block, labels: Mapping[str, str]):
+    """Return a kern block with each record's provenance file read through `labels`, so a record loaded from a temporary copy names the file it will be written to."""
+    return replace(
+        block,
+        records=tuple(
+            (
+                replace(
+                    record,
+                    provenance=Provenance(
+                        labels.get(record.provenance.file, record.provenance.file), record.provenance.path
+                    ),
+                )
+                if record.provenance is not None
+                else record
+            )
+            for record in block.records
+        ),
+    )
+
+
 def _pair_values(resolution: kern.KernResolution) -> dict[tuple[str, str], int]:
     return {(pair.leading.name, pair.following.name): pair.by for pair in resolution.pairs}
 
@@ -409,10 +464,16 @@ class KernRoutes:
         tables_inputs: Callable[[], str] | None = None,
         *,
         runes_dir: Path | None = None,
+        glyphs_path: Path | None = None,
     ) -> None:
         self.repo_root = Path(repo_root)
         self.build_out = Path(build_out)
         self.runes_dir = Path(runes_dir) if runes_dir is not None else self.repo_root / "glyph_data" / "runes"
+        self.glyphs_path = (
+            Path(glyphs_path)
+            if glyphs_path is not None
+            else self.repo_root / spec_load.DEFAULT_KERN_GLYPHS_PATH.relative_to(spec_load.REPO_ROOT)
+        )
         self.registry = self.repo_root / "glyph_data" / "script.yaml"
         self.schema_dir = self.repo_root / "engine" / "schema"
         self.pass_lock = self.repo_root / "var" / "cycle" / "pass.lock"
@@ -487,16 +548,19 @@ class KernRoutes:
         return [
             *sorted(self.runes_dir.glob("*.yaml")),
             self.registry,
+            self.glyphs_path,
             *sorted(self.schema_dir.glob("*.json")),
         ]
 
     def _spec_signature(self) -> tuple:
         return tuple((str(path), file_signature(path)) for path in self._spec_paths())
 
-    def _load(self, runes_dir: Path) -> ResolvedSpec:
+    def _load(self, runes_dir: Path, glyphs_path: Path | None = None) -> ResolvedSpec:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", spec_load.SpecWarning)
-            spec = spec_load.load_spec(runes_dir, self.registry, self.schema_dir)
+            spec = spec_load.load_spec(
+                runes_dir, self.registry, self.schema_dir, glyphs_path or self.glyphs_path
+            )
             runes = spec_load.switch_runes()
             return spec if runes is None else spec_load.narrowed(spec, runes)
 
@@ -630,7 +694,7 @@ class KernRoutes:
             "pass": None if holder is None else {"pid": holder},
             "live": live,
             "built": built_values(self.build_out),
-            "runes": rune_blocks(self._spec, self.runes_dir, self.repo_root),
+            "runes": rune_blocks(self._spec, self.runes_dir, self.repo_root, self.glyphs_path),
             "journal": self.journal.summary(),
             "apart": self.apart(),
         }
@@ -789,18 +853,29 @@ class KernRoutes:
     def resolve_with(self, context: _Context, blocks: Mapping[str, list]) -> kern.KernResolution:
         """Return the resolution with each rune of `blocks` holding the records given for it, in canonical order with the provenance the file would give them, resolved in memory over the context's spec, tables and glyphs. Raises `kern.KernError` as the stage does."""
         runes = dict(context.spec.runes)
+        glyphs = dict(context.spec.kern_glyphs)
         order = self._order_key(context.spec)
         for rune, records in blocks.items():
-            owner = runes.get(rune)
-            if owner is None:
+            if rune in glyphs:
+                label, where = file_label(self.glyphs_path), f"{_glyph_where(glyphs[rune])}.kern"
+            elif rune in runes:
+                label, where = file_label(self.runes_dir / f"{rune}.yaml"), "kern"
+            else:
                 raise Refused("refused", f"{rune} is not a rune of the alphabet the server loads")
-            label = file_label(self.runes_dir / f"{rune}.yaml")
             built = tuple(
-                kern_writer.kern_record(rune, record, Provenance(label, f"kern[{index}]"))
+                kern_writer.kern_record(rune, record, Provenance(label, f"{where}[{index}]"))
                 for index, record in enumerate(kern_writer.canonical(records, order))
             )
-            runes[rune] = replace(owner, kern=replace(owner.kern, records=built))
-        return kern.resolve(replace(context.spec, runes=runes), context.tables, context.glyphs, context.ss10)
+            if rune in glyphs:
+                glyphs[rune] = replace(glyphs[rune], kern=replace(glyphs[rune].kern, records=built))
+            else:
+                runes[rune] = replace(runes[rune], kern=replace(runes[rune].kern, records=built))
+        return kern.resolve(
+            replace(context.spec, runes=runes, kern_glyphs=glyphs),
+            context.tables,
+            context.glyphs,
+            context.ss10,
+        )
 
     def _values_with(self, context: _Context, rune: str, records: list) -> dict[tuple[str, str], int]:
         """Return every facing pair's value with `rune`'s block holding `records` (`resolve_with`)."""
@@ -824,26 +899,39 @@ class KernRoutes:
         return self.check(context, {rune: new_text})
 
     def check(self, context: _Context, texts: Mapping[str, str]) -> tuple[ResolvedSpec, kern.KernResolution]:
-        """Check the runes directory with each rune file of `texts` replaced by the text given for it, as the next build would: the spec loader over a temporary copy, `kern.resolve`, the kern lookup's plan (`emit_gpos.kern_plan`), and the contact check at the kerned offset over every member break whose value moves. A copy in which a file of `texts` was not replaced is refused, so the check is always of the files to be written. Raises `Refused` with the build's messages. The editor checks one file this way."""
+        """Check the sources with each file of `texts` replaced by the text given for it, as the next build would: the spec loader over a temporary copy, `kern.resolve`, the kern lookup's plan (`emit_gpos.kern_plan`), and the contact check at the kerned offset over every member break whose value moves. `texts` names a rune file by its rune, and the glyph file by a kern glyph it draws, whose text is then the whole glyph file's. A copy in which a file of `texts` was not replaced is refused, so the check is always of the files to be written. Raises `Refused` with the build's messages. The editor checks one file this way."""
         real_prefix = file_label(self.runes_dir)
+        glyph_texts = {owner: text for owner, text in texts.items() if owner in context.spec.kern_glyphs}
+        rune_texts = {owner: text for owner, text in texts.items() if owner not in glyph_texts}
+        if len(set(glyph_texts.values())) > 1:
+            raise Refused("refused", "one check takes one text for the kern glyphs' file")
         with tempfile.TemporaryDirectory(prefix="kern-edit-") as scratch:
             copy_dir = Path(scratch) / self.runes_dir.name
             copy_dir.mkdir()
             replaced: set[str] = set()
             for path in sorted(self.runes_dir.glob("*.yaml")):
-                if path.stem in texts:
-                    (copy_dir / path.name).write_bytes(texts[path.stem].encode("utf-8"))
+                if path.stem in rune_texts:
+                    (copy_dir / path.name).write_bytes(rune_texts[path.stem].encode("utf-8"))
                     replaced.add(path.stem)
                 else:
                     shutil.copyfile(path, copy_dir / path.name)
-            for rune in sorted(set(texts) - replaced):
+            for rune in sorted(set(rune_texts) - replaced):
                 raise Refused("refused", f"the runes directory holds no file named exactly {rune}.yaml")
+            glyphs_copy = None
+            if glyph_texts:
+                glyphs_copy = Path(scratch) / self.glyphs_path.name
+                glyphs_copy.write_bytes(next(iter(glyph_texts.values())).encode("utf-8"))
 
             def home(text: str) -> str:
-                return text.replace(f"{copy_dir}{os.sep}", f"{real_prefix}/")
+                text = text.replace(f"{copy_dir}{os.sep}", f"{real_prefix}/")
+                return (
+                    text
+                    if glyphs_copy is None
+                    else text.replace(str(glyphs_copy), file_label(self.glyphs_path))
+                )
 
             try:
-                spec = self._load(copy_dir)
+                spec = self._load(copy_dir, glyphs_copy)
             except spec_load.SpecError as error:
                 raise Refused(
                     "refused",
@@ -859,30 +947,14 @@ class KernRoutes:
                 file_label(copy_dir / path.name): file_label(self.runes_dir / path.name)
                 for path in self.runes_dir.glob("*.yaml")
             }
+            if glyphs_copy is not None:
+                labels[file_label(glyphs_copy)] = file_label(self.glyphs_path)
         spec = replace(
             spec,
-            runes={
-                name: replace(
-                    one,
-                    kern=replace(
-                        one.kern,
-                        records=tuple(
-                            (
-                                replace(
-                                    record,
-                                    provenance=Provenance(
-                                        labels.get(record.provenance.file, record.provenance.file),
-                                        record.provenance.path,
-                                    ),
-                                )
-                                if record.provenance is not None
-                                else record
-                            )
-                            for record in one.kern.records
-                        ),
-                    ),
-                )
-                for name, one in spec.runes.items()
+            runes={name: replace(one, kern=_relabeled(one.kern, labels)) for name, one in spec.runes.items()},
+            kern_glyphs={
+                name: replace(one, kern=_relabeled(one.kern, labels))
+                for name, one in spec.kern_glyphs.items()
             },
         )
         try:
@@ -924,34 +996,52 @@ class KernRoutes:
         """Put `text` in place of `path` atomically, staged beside the journal (`kern_writer.replace_text`)."""
         kern_writer.replace_text(path, text, self.journal.path.parent)
 
-    def _block(self, rune: str) -> tuple[Path, str, str, str, str]:
-        """Return `rune`'s file, its label, its text as its bytes hold it, the text before its block and the block. The file's name must be exactly the rune's, which a case-insensitive file system would not check on its own."""
-        path = self.runes_dir / f"{rune}.yaml"
-        file = file_label(path)
-        try:
-            names = set(os.listdir(self.runes_dir))
-        except OSError:
-            names = set()
-        if path.name not in names:
-            raise Refused(
-                "refused", f"there is no rune file named exactly {path.name} in {file_label(self.runes_dir)}"
-            )
+    def _block(self, rune: str, spec: ResolvedSpec) -> tuple[Path, str, str, kern_writer.Located]:
+        """Return the file that holds the kern block of `rune`, a rune or a kern glyph of `spec`, its label, its text as its bytes hold it, and the block where the file holds it. A rune's file must be named exactly after it, which a case-insensitive file system would not check on its own; a kern glyph's block is its entry's list in the glyph file."""
+        if rune in spec.kern_glyphs:
+            path = self.glyphs_path
+            file = file_label(path)
+        else:
+            path = self.runes_dir / f"{rune}.yaml"
+            file = file_label(path)
+            try:
+                names = set(os.listdir(self.runes_dir))
+            except OSError:
+                names = set()
+            if path.name not in names:
+                raise Refused(
+                    "refused",
+                    f"there is no rune file named exactly {path.name} in {file_label(self.runes_dir)}",
+                )
         try:
             text = kern_writer.read_text(path)
         except (OSError, UnicodeDecodeError) as error:
             raise Refused("refused", f"{file} cannot be read ({type(error).__name__}: {error})") from None
-        prefix, block = kern_writer.split_file(text)
-        return path, file, text, prefix, block
+        return path, file, text, self._locate(rune, spec, text, file)
+
+    def _locate(self, rune: str, spec: ResolvedSpec, text: str, file: str) -> kern_writer.Located:
+        """Return the kern block of `rune` where `text`, its file's, holds it, or raise `Refused` when the editor cannot find a kern glyph's entry."""
+        if rune not in spec.kern_glyphs:
+            return kern_writer.locate_rune(text)
+        try:
+            return kern_writer.locate_glyph(text, rune, file)
+        except kern_writer.BlockRefused as refusal:
+            raise Refused("refused", str(refusal)) from None
 
     def _check_runes(self, sets: list[EditSet], spec: ResolvedSpec) -> None:
-        """Refuse a delta that names a rune the loaded spec does not hold, by its exact name, as the leading or the following rune of any set, whatever the set's value."""
+        """Refuse a delta that names a rune or a kern glyph the loaded spec does not hold, by its exact name, as the leading or the following side of any set, whatever the set's value, and one that names two kern glyphs, since a pair of two marks is not kerned."""
         for one in sets:
             for rune in (one.scope.rune, one.scope.follow_rune):
-                if rune not in spec.runes:
+                if rune not in spec.runes and rune not in spec.kern_glyphs:
                     raise Refused(
                         "refused",
-                        f"{rune} is no rune of the alphabet the server loads (rune names are case-sensitive)",
+                        f"{rune} is no rune of the alphabet the server loads, and no kern glyph of the registry (names are case-sensitive)",
                     )
+            if one.scope.rune in spec.kern_glyphs and one.scope.follow_rune in spec.kern_glyphs:
+                raise Refused(
+                    "refused",
+                    f"{one.scope.rune} and {one.scope.follow_rune} are both punctuation marks, and a pair of two marks is not kerned here",
+                )
 
     def _conflict(self, file: str, block: str, message: str) -> Refused:
         return Refused(
@@ -969,12 +1059,12 @@ class KernRoutes:
         context: _Context,
         checked: tuple[ResolvedSpec, kern.KernResolution],
     ) -> dict:
-        """Replace the rune file, journal the change, and keep the checked spec and resolution as the answer's, returning the journal event. A file that changed while the change was checked is a conflict, and an append that fails puts the file back. Every write moves the cache's key: the checked answer is kept under the new files' signatures only while the file holds exactly what was checked, and otherwise the next answer is computed from the disk."""
+        """Replace the file that holds the block, journal the change, and keep the checked spec and resolution as the answer's, returning the journal event. A file that changed while the change was checked is a conflict, and an append that fails puts the file back. Every write moves the cache's key: the checked answer is kept under the new files' signatures only while the file holds exactly what was checked, and otherwise the next answer is computed from the disk."""
         now = kern_writer.read_text(path)
         if now != text:
             raise self._conflict(
                 file_label(path),
-                kern_writer.split_file(now)[1],
+                self._locate(event["rune"], context.spec, now, file_label(path)).block,
                 f"{file_label(path)} changed while the change was checked; try again",
             )
         self._replace(path, new_text)
@@ -1006,7 +1096,9 @@ class KernRoutes:
         rune = sets[0].scope.rune
         context = self.context()
         self._check_runes(sets, context.spec)
-        path, file, text, prefix, block = self._block(rune)
+        sets = [replace(one, scope=one.scope.bound(context.spec.kern_glyphs)) for one in sets]
+        path, file, text, located = self._block(rune, context.spec)
+        block = located.block
         sha = kern_writer.block_sha(block)
         starts.setdefault(rune, sha)
         for one in sets:
@@ -1043,7 +1135,7 @@ class KernRoutes:
                 values = _pair_values(context.before)
             else:
                 new_block = kern_writer.render_block(kern_writer.canonical(changed, order), newline)
-                new_text = kern_writer.splice(prefix, new_block, file)
+                new_text = located.with_block(new_block, file)
                 checked = self._validate(context, rune, new_text)
                 values = _pair_values(checked[1])
             redundant = [one for one, without in inherited if without == values]
@@ -1059,7 +1151,7 @@ class KernRoutes:
                 ]
                 if [kern_writer.plain(record) for record in dropped] != plain_before:
                     dropped_block = kern_writer.render_block(kern_writer.canonical(dropped, order), newline)
-                    dropped_text = kern_writer.splice(prefix, dropped_block, file)
+                    dropped_text = located.with_block(dropped_block, file)
                     dropped_checked = self._validate(context, rune, dropped_text)
                     if _pair_values(dropped_checked[1]) == values:
                         changed, new_block, new_text, checked = (
@@ -1130,7 +1222,12 @@ class KernRoutes:
         if not (isinstance(rune, str) and isinstance(before, str) and isinstance(after, str)):
             raise Refused("refused", f"the journal's change {target} does not say which block it wrote")
         context = self.context()
-        path, file, text, prefix, block = self._block(rune)
+        if rune not in context.spec.runes and rune not in context.spec.kern_glyphs:
+            raise Refused(
+                "refused", f"the journal's change {target} names {rune}, which the server no longer loads"
+            )
+        path, file, text, located = self._block(rune, context.spec)
+        block = located.block
         starts.setdefault(rune, kern_writer.block_sha(block))
         if block != after:
             raise self._conflict(
@@ -1139,7 +1236,7 @@ class KernRoutes:
                 f"the kern block of {file} changed since change {target}, so undo cannot put back what it found; fix it by hand",
             )
         try:
-            new_text = kern_writer.splice(prefix, before, file)
+            new_text = located.with_block(before, file)
         except kern_writer.BlockRefused as refusal:
             raise Refused("refused", str(refusal)) from None
         checked = self._validate(context, rune, new_text)

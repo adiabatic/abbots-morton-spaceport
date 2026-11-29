@@ -10,7 +10,7 @@ Rows carry two deep slots, `right3` and `right4`. The kernel splits a window by 
 
 A row is joint when either §6.1 flag applies: the final tiebreak broke a ranking tie between candidates that differ in junction, or the optimistic prospect differs from the follower's settled choice. Both TSV artifacts are diff-stable (§8): a deterministic row order, provenance pointers, and deterministic labels.
 
-The windows artifact stores a built table so the conformance sweep does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the fixpoint read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, the windows the table imported from other configurations, which the string replay's narrowing reads, where the crate's exchange expects the emitter to ship each rule (`fold_order`, `buckets`), which `emit_gsub._fold_rules` checks against the order it ships, and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`, the crate's `fold::zwnj_cells`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary. Neither digest in this module reads the certificates, the imports, that expectation or the ZWNJ cells: the first three are evidence about the rules, not part of what the rules say, and the ZWNJ cells are a function of the window rows the digests already cover.
+The windows artifact stores a built table so the conformance sweep does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the fixpoint read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, the windows the table imported from other configurations, which the string replay's narrowing reads, where the crate's exchange expects the emitter to ship each rule (`fold_order`, `buckets`), which `emit_gsub._fold_rules` checks against the order it ships, and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`, the crate's `fold::boundary_cells`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary, and the same two sets beside the run edge and beside the namer dot (`BESIDE_KEYS`), the cells a non-letter glyph the stage kerns stands beside. Neither digest in this module reads the certificates, the imports, that expectation or the ZWNJ cells: the first three are evidence about the rules, not part of what the rules say, and the ZWNJ cells are a function of the window rows the digests already cover.
 
 Each configuration's windows artifact is held in two files and the segment format (`engine/pipeline/row_delta.py`), all written by `run_build.build_tables`:
 
@@ -132,9 +132,15 @@ class DecisionTable:
         ()
     )  # each rule's place in `emit_gsub._ordered_settle_rules`' sort as the crate's exchange computes it (crossconfig.rs `bucket`), in rule order; the emitter checks each
     zwnj_before: frozenset[str] | None = (
-        None  # the labels of the cells settled immediately before a ZWNJ (the crate's `fold::zwnj_cells`); None for a head that lists none
+        None  # the labels of the cells settled immediately before a ZWNJ (the crate's `fold::boundary_cells`); None for a head that lists none
     )
     zwnj_after: frozenset[str] | None = None  # the labels of the cells settled immediately after a ZWNJ
+    edge_before: frozenset[str] | None = (
+        None  # the same two sets beside the run edge, which are the cells a glyph the font has no class for stands beside (engine/pipeline/kern.py)
+    )
+    edge_after: frozenset[str] | None = None
+    namer_dot_before: frozenset[str] | None = None  # the same two sets beside the namer dot
+    namer_dot_after: frozenset[str] | None = None
     _cells: frozenset[CellId] = field(default_factory=frozenset)
 
     def reachable_cells(self) -> frozenset[CellId]:
@@ -224,6 +230,15 @@ def read_join_tsv(path: Path) -> JoinTable:
 
 WINDOWS_FORMAT = "ams-windows/3"
 WINDOWS_COLUMNS = ("input", "left", "lookahead1", "lookahead2", "lookahead3", "lookahead4", "outcome")
+# The head keys that list the cells settled immediately before and after a boundary, each a `DecisionTable` field of the same name: the ZWNJ, the run edge and the namer dot (the crate's `fold::boundary_cells`).
+BESIDE_KEYS = (
+    "zwnj_before",
+    "zwnj_after",
+    "edge_before",
+    "edge_after",
+    "namer_dot_before",
+    "namer_dot_after",
+)
 WINDOWS_COLUMN_LINE = ("\t".join(WINDOWS_COLUMNS) + "\n").encode()
 WINDOWS_MARKER = f"# {WINDOWS_FORMAT}\t".encode()
 # The stamps a windows output's head carries (`read_windows_head`).
@@ -433,12 +448,11 @@ def _windows_of(
         CellId(rune, stance, entry, exit_, tuple(adjustments))
         for rune, stance, entry, exit_, adjustments in head["cells"]
     )
-    zwnj_before = frozenset(head["zwnj_before"]) if "zwnj_before" in head else None
-    zwnj_after = frozenset(head["zwnj_after"]) if "zwnj_after" in head else None
+    beside: dict[str, frozenset[str] | None] = {
+        key: frozenset(head[key]) if key in head else None for key in BESIDE_KEYS
+    }
     if cells_only:
-        return head["inputs"], DecisionTable(
-            config=head["config"], zwnj_before=zwnj_before, zwnj_after=zwnj_after, _cells=cells
-        )
+        return head["inputs"], replace(DecisionTable(config=head["config"], _cells=cells), **beside)
     rows: tuple[Window, ...] = ()
     if windows:
         if tuple(handle.readline().rstrip("\n").split("\t")) != WINDOWS_COLUMNS:
@@ -459,11 +473,9 @@ def _windows_of(
         imports=tuple(tuple(fields) for fields in head.get("imports", ())),
         fold_order=tuple(head.get("fold_order", ())),
         buckets=tuple(head.get("buckets", ())),
-        zwnj_before=zwnj_before,
-        zwnj_after=zwnj_after,
         _cells=cells,
     )
-    return head["inputs"], decision
+    return head["inputs"], replace(decision, **beside)
 
 
 def windows_digest(decision: DecisionTable) -> str:

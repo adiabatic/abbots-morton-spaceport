@@ -8,13 +8,15 @@
 - The letters' ss10 copies (`run_build.mint_raw_glyphs`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`ss10_breaks`). A copy is drawn from its letter's isolated cell (`geometry.isolated_cell`) with its anchors stripped, so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
 - The realized glyph records, which give each cell its ink and its advance as `engine/pipeline/font_assembly.py` compiles them: the drawing's width plus `INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel (`SENIOR_TIGHTENING`).
 
+- The kern glyphs (`ResolvedSpec.kern_glyphs`, doc/kerning-design.md section 9): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. `glyph_breaks` gives each its breaks with the letters: the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells. A mark's own records live in its `KernGlyph.kern`, a rune's record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
+
 **Sides** (doc/kerning-design.md §3). A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its advance edge; a following cell's is, for each such row, the x of its leftmost ink, left bearing included (`leading_edge`, `following_edge`). `refine_sides` splits one rune's cells on one side top down, so every side is named by the record grammar: when every cell has one edge, the rune is one side; otherwise each stance whose cells share an edge is a side; otherwise each far-side state of the stance (the entry state for a leading cell, the exit state for a following cell, a height or `none`) whose cells share an edge is a side; otherwise each bound drawing of that state (the drawing the cell's last `bind` adjustment names, a `padded-left-N` copy among them, or none) is a side. A side whose cells still differ after the last split differs only in an extension, contraction or trim amount, which no record can name, and is flagged `mixed`.
 
 **Side names** spell the keys a record would use, in brackets after the rune: `qsNo` for the rune as a whole, `qsNo[flipped]` for a stance, `qsGay[sole entry=baseline]` or `qsGay[sole exit=none]` for a state of a stance on the leading or the following side, and `qsTea[half exit=x-height bitmap=padded-left-1]` for a bound drawing. A side split off at the last level with no bound drawing keeps its state's name, so `qsOut_qsTea[sole entry=baseline]` beside `qsOut_qsTea[sole entry=baseline bitmap=low-bend]` is the state's cells less the bound ones.
 
 **Facing pairs.** A facing pair is a leading side and a following side with at least one reachable break between their cells, in any settlement configuration, across a ZWNJ, or under the overlay. `resolve` keeps each one's configurations and its member cell pairs.
 
-**Matching and precedence** (doc/kerning-design.md §2). A record in rune R's block matches a break when the left cell is R's and fits the record's `stance`, `entry` and `bitmap`, and the right cell fits `right`: its `family` and `class` (a predicate class, or a group of the record's own rune, by the loader's resolved membership), its settled `stance`, its `exit` state and its bound drawing, and none of its `except` entries. A right-facing family is literal, so a ligature follower is named explicitly. A record's match set is every break it matches, the breaks it reaches through an inheriting ligature included. Among the records that match a break, the one whose match set lies inside every other's decides, and values never add. Two matching records with different values whose match sets are equal, or neither of which lies inside the other, are `E-KERN-INCOMPARABLE`; two with one value never conflict, and either may be reported as the decider.
+**Matching and precedence** (doc/kerning-design.md §2). A record in rune R's block matches a break when the left cell is R's and fits the record's `stance`, `entry` and `bitmap`, and the right cell fits `right`: its `family` and `class` (a predicate class, or a group of the record's own rune, by the loader's resolved membership), its settled `stance`, its `exit` state and its bound drawing, and none of its `except` entries. A right-facing family is literal, so a ligature follower is named explicitly. A `right.glyph` matches the kern glyphs it names and nothing else, and a `right` without one matches no kern glyph. A record's match set is every break it matches, the breaks it reaches through an inheriting ligature included. Among the records that match a break, the one whose match set lies inside every other's decides, and values never add. Two matching records with different values whose match sets are equal, or neither of which lies inside the other, are `E-KERN-INCOMPARABLE`; two with one value never conflict, and either may be reported as the decider.
 
 **Ligature inheritance.** A ligature stance in its `KernBlock.inherits` (the stances `outgoing.stance` maps, explicitly or by default) takes the kern records of the trailing component that name that component stance or no stance and set neither `entry` nor `bitmap`. They apply to the ligature stance's own leading cells and keep their `right`. Every record of the ligature's own block outranks every inherited one: inherited records are consulted at a break only when no own record matches it. A stance that opts out with `outgoing: {exception: …}` inherits nothing. The trailing component's own block is the one read, so a ligature does not pass on what it inherits.
 
@@ -40,11 +42,14 @@ from engine.pipeline.model import (
     NONE_STATE,
     CellId,
     GlyphRecord,
+    KernBlock,
     KernFollower,
     KernRecord,
     ResolvedSpec,
     cosmetic_copies,
     feature_config_token,
+    is_kern_glyph_cell,
+    kern_glyph_cell,
     parse_adjustment,
 )
 from engine.pipeline.settle import cell_label
@@ -53,6 +58,11 @@ KERN_TSV = "kern.tsv"
 KERN_CLASSES_JSON = "kern-classes.json"
 # The registry's name for the ZWNJ boundary token (glyph_data/script.yaml), which `labels` turns into the `uni200C` label the crate's ZWNJ cells are found by.
 ZWNJ_TOKEN = "zwnj"
+# The namer dot's two glyphs (`readback.NAMER_DOT_GLYPHS`): as kern glyphs they stand beside the cells settled beside the namer dot, where every other kern glyph stands beside the cells settled at the run edge (`glyph_breaks`).
+NAMER_DOT_GLYPH = "periodcentered"
+NAMER_DOT_LOWERED_GLYPH = "periodcentered.lowered"
+# The predicate class whose runes the font lowers the namer dot before (`emit_gsub.emit_gsub`'s namer-dot stage).
+SHORTS_CLASS = "shorts"
 KERN_CLASSES_FORMAT = "ams-kern-classes/2"
 TSV_COMMENT = "# kern table: one row per facing pair (doc/kerning-design.md section 3)"
 TSV_COLUMNS = ("leading", "leading_side", "following", "following_side", "by", "record", "configs", "mixed")
@@ -142,8 +152,11 @@ class KernResolution:
     cosmetic_sources: Mapping[str, CellId] = field(default_factory=dict)
 
     def glyph_sides(self, glyphs: Mapping[CellId, GlyphRecord]) -> tuple[dict[str, Side], dict[str, Side]]:
-        """Return each glyph name's leading side and following side: the settled cells' glyphs under `glyphs`, and each `.ss10` copy and each cosmetic copy under the sides of the cell it copies, so a copy kerns exactly as its cell does."""
+        """Return each glyph name's leading side and following side: the settled cells' glyphs under `glyphs`, each kern glyph under its own name, and each `.ss10` copy and each cosmetic copy under the sides of the cell it copies, so a copy kerns exactly as its cell does."""
         names = {cell: glyphs[cell].name for cell in glyphs}
+        for cell in (*self.leading, *self.following):
+            if is_kern_glyph_cell(cell):
+                names[cell] = cell.rune
         leading = {names[cell]: side for cell, side in self.leading.items() if cell in names}
         following = {names[cell]: side for cell, side in self.following.items() if cell in names}
         for copy, source in (*self.ss10_sources.items(), *self.cosmetic_sources.items()):
@@ -170,11 +183,9 @@ def _ink_rows(record: GlyphRecord) -> list[tuple[int, int, int]]:
 
 
 def advance(record: GlyphRecord) -> int:
-    """Return the record's compiled advance in pixels: what engine/pipeline/font_assembly.py gives a Quikscript letter with no explicit advance, its widest row plus `INK_X_OFFSET` blank pixels on each side, less `SENIOR_TIGHTENING`. Settled cells never carry an explicit advance."""
+    """Return the record's compiled advance in pixels: what engine/pipeline/font_assembly.py gives a Quikscript letter with no explicit advance, its widest row plus `INK_X_OFFSET` blank pixels on each side, less `SENIOR_TIGHTENING`. Settled cells never carry an explicit advance; a kern glyph's record does, the one the loader computed for it (`spec_load._load_kern_glyphs`), and its drawing sits `INK_X_OFFSET` pixels in as a letter's does."""
     if record.advance_width is not None:
-        raise KernInternalError(
-            f"{record.name} carries an explicit advance; a settled cell takes its advance from its drawing"
-        )
+        return record.advance_width
     width = max((len(row) for row in record.bitmap), default=0)
     return width + 2 * INK_X_OFFSET - SENIOR_TIGHTENING
 
@@ -334,6 +345,98 @@ def zwnj_breaks(
     return breaks
 
 
+# How a break between a letter and a kern glyph is reached (`glyph_breaks`): the two side by side in a text, across a ZWNJ, or under the overlay. The kern inventory names a facing pair's reaches with the same three words (`kern_inventory.REACHES`).
+GLYPH_ADJACENT = "word"
+GLYPH_ACROSS_ZWNJ = "zwnj"
+GLYPH_OVERLAY = "ss10"
+GLYPH_REACHES = (GLYPH_ADJACENT, GLYPH_ACROSS_ZWNJ, GLYPH_OVERLAY)
+
+
+def glyph_breaks(
+    spec: ResolvedSpec,
+    tables: Mapping[str, object],
+    cells_by_label: Mapping[str, CellId],
+    ss10_sources: Mapping[str, CellId],
+    reaches: Sequence[str] = GLYPH_REACHES,
+) -> dict[CellPair, list[str]]:
+    """Return the breaks between a letter and a kern glyph (`ResolvedSpec.kern_glyphs`), each cell pair with the configurations it occurs in, the glyph as its own cell (`model.kern_glyph_cell`); none for a spec with no kern glyph.
+
+    The font has no class for a punctuation mark, so it settles a letter beside one as it settles a letter at the run edge, and each configuration's windows head lists those cells (`table.DecisionTable.edge_before` and `edge_after`). A mark therefore follows every cell settled before the edge and leads every cell settled after it. A ZWNJ between the two changes neither glyph's place in the kern lookup's classes, so a mark also follows every cell settled before a ZWNJ and leads every cell settled after one. The namer dot is a boundary settlement reads, so its two glyphs stand beside the cells the head lists beside the namer dot (`namer_dot_before`, `namer_dot_after`) in place of the edge's, and the lowered dot leads only the cells of the runes the font lowers it before (`SHORTS_CLASS`), never one after a ZWNJ, which keeps the dot's height. Under the overlay every letter's copy stands beside every mark, the lowered dot before the same runes' copies alone, as pairs with the copy's source cell.
+
+    `reaches` narrows the result to the breaks reached in the ways it names (`GLYPH_REACHES`), which the kern inventory asks for one at a time. A configuration handed a join table alone contributes none. Raises `KernInternalError` for a decision table whose head lists no cells beside the edge or the namer dot, a label no minted glyph carries, or a listed cell with a live side facing its boundary.
+    """
+    if not spec.kern_glyphs:
+        return {}
+    shorts = spec.registry.predicate_classes.get(SHORTS_CLASS, frozenset())
+    breaks: dict[CellPair, list[str]] = {}
+
+    def add(left: CellId, right: CellId, config: str) -> None:
+        configs = breaks.setdefault((left, right), [])
+        if config not in configs:
+            configs.append(config)
+
+    for config, entry in tables.items():
+        decision = _decision_of(entry)
+        if decision is None:
+            continue
+        beside: dict[str, list[CellId]] = {}
+        for key in (
+            "edge_before",
+            "edge_after",
+            "namer_dot_before",
+            "namer_dot_after",
+            "zwnj_before",
+            "zwnj_after",
+        ):
+            labels = getattr(decision, key, None)
+            if labels is None:
+                raise KernInternalError(
+                    f"{config}'s windows head has no {key}; the tables were written by a crate that predates the cells beside the run edge and the namer dot, so rebuild them (run_build --fresh-tables)"
+                )
+            before = key.endswith("before")
+            cells = []
+            for label in sorted(labels):
+                cell = cells_by_label.get(label)
+                if cell is None:
+                    raise KernInternalError(
+                        f"{config}: the cell {label} is in the windows head's {key}, but no minted glyph is that cell"
+                    )
+                if (cell.exit if before else cell.entry) is not None:
+                    raise KernInternalError(
+                        f"{config}: {label} is in the windows head's {key} with a live {'exit' if before else 'entry'}; a cell beside a boundary has no live side facing it"
+                    )
+                cells.append(cell)
+            beside[key] = cells
+        for name in spec.kern_glyphs:
+            glyph = kern_glyph_cell(name)
+            where = "namer_dot" if name in (NAMER_DOT_GLYPH, NAMER_DOT_LOWERED_GLYPH) else "edge"
+            leaders: list[CellId] = []
+            followers: list[CellId] = []
+            if GLYPH_ADJACENT in reaches:
+                leaders += beside[f"{where}_before"]
+                followers += [
+                    cell
+                    for cell in beside[f"{where}_after"]
+                    if name != NAMER_DOT_LOWERED_GLYPH or cell.rune in shorts
+                ]
+            if GLYPH_ACROSS_ZWNJ in reaches:
+                leaders += beside["zwnj_before"]
+                if name != NAMER_DOT_LOWERED_GLYPH:
+                    followers += beside["zwnj_after"]
+            for cell in leaders:
+                add(cell, glyph, config)
+            for cell in followers:
+                add(glyph, cell, config)
+    for config in overlay_configs(spec) if GLYPH_OVERLAY in reaches else ():
+        for source in ss10_sources.values():
+            for name in spec.kern_glyphs:
+                glyph = kern_glyph_cell(name)
+                add(source, glyph, config)
+                if name != NAMER_DOT_LOWERED_GLYPH or source.rune in shorts:
+                    add(glyph, source, config)
+    return breaks
+
+
 def overlay_configs(spec: ResolvedSpec) -> tuple[str, ...]:
     """Return the configuration token of each feature the registry marks `overlay: isolated` (`model.isolated_overlay_active`), sorted: the configurations under which every pair of letters is a break between their ss10 copies. `conform.OVERLAY_CONFIGS` restates the same set, and `engine/test_conform.py` checks it against the registry."""
     return tuple(
@@ -373,6 +476,7 @@ class _Matcher:
     def __init__(self, spec: ResolvedSpec):
         self.spec = spec
         self.runes = frozenset(spec.runes)
+        self.known = self.runes | frozenset(spec.kern_glyphs)
 
     def members(self, record: KernRecord, klass: str) -> frozenset[str]:
         members = self.spec.registry.predicate_classes.get(klass)
@@ -382,6 +486,8 @@ class _Matcher:
         return members or frozenset()
 
     def _atom_fits(self, record: KernRecord, follower: KernFollower, cell: CellId) -> bool:
+        if follower.glyph or is_kern_glyph_cell(cell):
+            return is_kern_glyph_cell(cell) and cell.rune in follower.glyph
         if follower.family and cell.rune not in follower.family:
             return False
         if follower.klass is not None and cell.rune not in self.members(record, follower.klass):
@@ -406,7 +512,9 @@ class _Matcher:
         return record.bitmap is None or bound_drawing(cell) == record.bitmap
 
     def nameable(self, record: KernRecord) -> frozenset[str]:
-        """The runes the record's `right` can name: its families, the members of its class, or every rune when it names neither."""
+        """The runes the record's `right` can name: its families, the members of its class, or every rune when it names neither; for a `glyph` follower, the kern glyphs it names."""
+        if record.right.glyph:
+            return frozenset(record.right.glyph)
         named = self.runes if not record.right.family else frozenset(record.right.family)
         if record.right.klass is not None:
             named = named & self.members(record, record.right.klass)
@@ -418,6 +526,10 @@ def describe(record: KernRecord) -> str:
 
     def follower(atom: KernFollower) -> str:
         keys = []
+        if atom.glyph:
+            keys.append(
+                f"glyph: {atom.glyph[0] if len(atom.glyph) == 1 else '[' + ', '.join(atom.glyph) + ']'}"
+            )
         if atom.family:
             keys.append(
                 f"family: {atom.family[0] if len(atom.family) == 1 else '[' + ', '.join(atom.family) + ']'}"
@@ -444,7 +556,9 @@ def describe(record: KernRecord) -> str:
 
 
 def rune_order_key(spec: ResolvedSpec, rune: str) -> tuple[int, ...]:
-    """Return the code points of the rune's components, so the runes sort in code-point order with each ligature after the bare letter it leads. A component with no code point sorts after every one that has one."""
+    """Return the code points of the rune's components, so the runes sort in code-point order with each ligature after the bare letter it leads. A component with no code point sorts after every one that has one, and a kern glyph after every rune, in the registry's order."""
+    if rune in spec.kern_glyphs:
+        return (0x110000, list(spec.kern_glyphs).index(rune))
     sequence = spec.runes[rune].sequence if rune in spec.runes else None
     names = sequence or (rune,)
     key = []
@@ -468,7 +582,11 @@ def resolve(
     cells_by_label = {record.name: cell for cell, record in glyphs.items()}
     breaks = check_join_rows(tables, cells_by_label)
     overlay, ss10_sources = ss10_breaks(spec, ss10_copies or {})
-    for extra in (zwnj_breaks(tables, cells_by_label, zwnj_reachable(spec)), overlay):
+    for extra in (
+        zwnj_breaks(tables, cells_by_label, zwnj_reachable(spec)),
+        overlay,
+        glyph_breaks(spec, tables, cells_by_label, ss10_sources),
+    ):
         for pair, configs in extra.items():
             known = breaks.setdefault(pair, [])
             known.extend(config for config in configs if config not in known)
@@ -478,6 +596,8 @@ def resolve(
             realized[source] = records_by_cell[source] = geometry.realize(
                 spec, surface.resolve_cell(spec, source), name=cell_label(spec, source)
             )
+    for name, glyph in spec.kern_glyphs.items():
+        realized[kern_glyph_cell(name)] = records_by_cell[kern_glyph_cell(name)] = glyph.record
 
     leading, following = _sides(breaks, records_by_cell)
     ordered = sorted(breaks, key=lambda pair: (cell_label(spec, pair[0]), cell_label(spec, pair[1])))
@@ -540,10 +660,10 @@ def _resolve_breaks(
     taken: dict[tuple[str, str], list[KernRecord]] = {}
     for pair in ordered:
         left, right = pair
-        owner = spec.runes.get(left.rune)
-        if owner is None:
+        block = _block_of(spec, left)
+        if block is None:
             continue
-        for record in owner.kern.records:
+        for record in block.records:
             if matcher.own_fits(record, left) and matcher.right_fits(record, right):
                 matches[record].add(pair)
                 own.setdefault(pair, []).append(record)
@@ -601,7 +721,7 @@ def _resolve_breaks(
 
     issues = [("E-KERN-INCOMPARABLE", message) for message in incomparable.values()]
     for record in order:
-        if spec.narrowed or matches[record] or not (matcher.nameable(record) & matcher.runes):
+        if spec.narrowed or matches[record] or not (matcher.nameable(record) & matcher.known):
             continue
         through = _inheritors(spec, record)
         reach = (
@@ -617,7 +737,19 @@ def _resolve_breaks(
 
 
 def _all_records(spec: ResolvedSpec) -> list[KernRecord]:
-    return [record for rune in spec.runes.values() for record in rune.kern.records]
+    return [
+        *(record for rune in spec.runes.values() for record in rune.kern.records),
+        *(record for glyph in spec.kern_glyphs.values() for record in glyph.kern.records),
+    ]
+
+
+def _block_of(spec: ResolvedSpec, cell: CellId) -> KernBlock | None:
+    """Return the kern block that holds the records of the breaks `cell` leads: its rune's, or its own for a kern glyph."""
+    if is_kern_glyph_cell(cell):
+        glyph = spec.kern_glyphs.get(cell.rune)
+        return glyph.kern if glyph is not None else None
+    owner = spec.runes.get(cell.rune)
+    return owner.kern if owner is not None else None
 
 
 def inheritable(record: KernRecord, source_stance: str) -> bool:

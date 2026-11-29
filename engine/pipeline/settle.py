@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from engine.pipeline.model import CellId, Height, Provenance, ResolvedSpec, Settled
+from engine.pipeline.model import KERN_GLYPH_STANCE, CellId, Height, Provenance, ResolvedSpec, Settled
 
 BOUNDARY_KINDS = ("edge", "space", "zwnj", "namer-dot")
 BOUNDARY_STANCE = "boundary"
@@ -140,9 +140,11 @@ def isolated_overlay_traces(spec: ResolvedSpec, tokens: Sequence[RightToken]) ->
 
 
 def cell_label(spec: ResolvedSpec, cell: CellId) -> str:
-    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts and explain output. `run_build.mint_cell_glyphs` also names each settled cell's compiled glyph with it and fails on a label over `geometry.MAX_GLYPH_NAME_BYTES`. `geometry.display_name` is a different form, which `geometry.realize` uses only when no name is passed."""
+    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts and explain output. `run_build.mint_cell_glyphs` also names each settled cell's compiled glyph with it and fails on a label over `geometry.MAX_GLYPH_NAME_BYTES`. `geometry.display_name` is a different form, which `geometry.realize` uses only when no name is passed. A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
     if cell.stance == BOUNDARY_STANCE:
         return {"space": "space", "zwnj": "uni200C", "namer-dot": "periodcentered"}[cell.rune]
+    if cell.stance == KERN_GLYPH_STANCE:
+        return cell.rune
     parts = [cell.rune, cell.stance]
     if cell.entry is not None:
         parts.append(f"en-y{spec.registry.y_of(cell.entry)}")

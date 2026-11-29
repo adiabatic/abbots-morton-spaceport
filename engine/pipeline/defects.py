@@ -291,7 +291,7 @@ def _check_band(report, allow, spec: ResolvedSpec, left: CellId, right: CellId, 
 
 
 def _check_contact(report, allow, left: GlyphRecord, right: GlyphRecord, join, kern: int = 0) -> None:
-    """Overlay the two records at their offset in the font and report ink they share as E-CONTACT. A join is placed by its anchors, and side-by-side ink at any row other than the junction row is reported too. A break is placed at the left's compiled advance plus `kern`, the kern stage's value for the pair, and only an overlap is reported. A kerned break's signature ends in its kern (`contact:L:R:overlap:kern-2`), so a bless covers the overlap at that kern and not at a deeper one; a join's signature and an unkerned break's carry none."""
+    """Overlay the two records at their offset in the font and report ink they share as E-CONTACT. A join is placed by its anchors, and side-by-side ink at any row other than the junction row is reported too. A break is placed at the left's compiled advance plus `kern`, the kern stage's value for the pair, and only an overlap is reported. A record with an explicit advance, as a kern glyph's is (`model.KernGlyph`), is compiled at exactly that advance. A kerned break's signature ends in its kern (`contact:L:R:overlap:kern-2`), so a bless covers the overlap at that kern and not at a deeper one; a join's signature and an unkerned break's carry none."""
     if join is not None:
         if left.exit is None or right.entry is None:
             return
@@ -301,11 +301,9 @@ def _check_contact(report, allow, left: GlyphRecord, right: GlyphRecord, join, k
         advance = (
             left.advance_width
             if left.advance_width is not None
-            else len(max(left.bitmap, key=len, default="")) + 2
-        )
-        offset = (
-            advance - 1 + kern
+            else len(max(left.bitmap, key=len, default="")) + 2 - 1
         )  # engine/pipeline/font_assembly.py compiles a Senior Quikscript letter with no explicit advance one pixel narrower than width + 2
+        offset = advance + kern
         junction_y = None
     left_ink = geometry.ink_cells(left)
     right_ink = geometry.ink_cells(right, x_origin=offset)

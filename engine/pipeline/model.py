@@ -224,7 +224,7 @@ class Policy:
 
 @dataclass(frozen=True)
 class KernFollower:
-    """A kern record's `right:`, the follower it applies to (doc/kerning-design.md §2). Every key that is set must fit the follower's settled cell: `family` (any of them; a ligature is named explicitly), `klass` (a predicate class or a rune-local group of the record's rune), `stance`, `exit` (a height or "none"), and `bitmap` (a bound drawing). `except_` lists followers the record skips, each without an `except_` of its own."""
+    """A kern record's `right:`, the follower it applies to (doc/kerning-design.md §2). Every key that is set must fit the follower's settled cell: `family` (any of them; a ligature is named explicitly), `klass` (a predicate class or a rune-local group of the record's rune), `stance`, `exit` (a height or "none"), and `bitmap` (a bound drawing). `except_` lists followers the record skips, each without an `except_` of its own. `glyph` names kern glyphs instead (`ScriptRegistry.kern_glyphs`, any of them) and stands alone: a follower that sets it sets no other key, and a follower that leaves it unset matches no kern glyph."""
 
     family: tuple[str, ...] = ()
     klass: str | None = None
@@ -232,11 +232,12 @@ class KernFollower:
     exit: str | None = None
     bitmap: str | None = None
     except_: tuple["KernFollower", ...] = ()
+    glyph: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class KernRecord:
-    """One record of a rune's `kern:` block (doc/kerning-design.md §2). `rune` is the rune whose block holds it, which a ligature's inherited copy keeps, so its `klass` still resolves against that rune's groups. The own-side keys `stance`, `entry` (a height or "none") and `bitmap` narrow the leading cells, `right` names the followers, and `by` is the signed whole-pixel value."""
+    """One record of a rune's `kern:` block (doc/kerning-design.md §2), or of a kern glyph's `kern:` list. `rune` is the rune or the kern glyph whose block holds it, which a ligature's inherited copy keeps, so its `klass` still resolves against that rune's groups. The own-side keys `stance`, `entry` (a height or "none") and `bitmap` narrow the leading cells, and a kern glyph's record sets none of them; `right` names the followers, and `by` is the signed whole-pixel value."""
 
     rune: str
     right: KernFollower
@@ -329,6 +330,9 @@ class ScriptRegistry:
     variation_sequences: Mapping[int, VariationSelector] = field(
         default_factory=dict, metadata={KERNEL_FIELD: False}
     )  # selector code point -> its sequences; only the font compile reads them (`run_build.mint_variation_glyphs`), so the spec dump leaves them out
+    kern_glyphs: tuple[str, ...] = field(
+        default=(), metadata={KERNEL_FIELD: False}
+    )  # the glyphs outside the alphabet that kern against the letters, by compiled glyph name, in the registry's order; only engine/pipeline/kern.py and what reads its result use them, so the spec dump leaves them out
 
     def y_of(self, height: Height) -> int:
         return self.heights[height]
@@ -338,6 +342,9 @@ class ScriptRegistry:
 class ResolvedSpec:  # spec_load's output; the input to everything else
     runes: Mapping[str, Rune]  # only the modeled runes
     registry: ScriptRegistry
+    kern_glyphs: Mapping[str, "KernGlyph"] = field(
+        default_factory=dict, metadata={KERNEL_FIELD: False}
+    )  # the registry's kern glyphs with their drawings and kern records, in the registry's order; the spec dump leaves them out, as it does every kern record
     narrowed: bool = field(
         default=False, metadata={KERNEL_FIELD: False}
     )  # True on a spec spec_load.narrowed returns holding fewer runes than its input, or narrowed from an input already narrowed; only engine/pipeline/kern.py reads it, so the spec dump leaves it out and a spec read back from a dump carries False
@@ -397,6 +404,28 @@ class GlyphRecord:
     convention_exempt: tuple[str, ...] = ()  # sides exempt from E-ANCHOR ("entry"/"exit")
     safety_checks: tuple[tuple[str, Height], ...] = ()
     provenance: str = ""
+
+
+# The stance of the cell a kern glyph stands for in the kern stage (`kern_glyph_cell`). No rune's stance can carry it, since a stance name starts with a letter.
+KERN_GLYPH_STANCE = "#glyph"
+
+
+@dataclass(frozen=True)
+class KernGlyph:
+    """A glyph outside the alphabet that kerns against the letters (doc/kerning-design.md §9): a punctuation mark the registry's `kern_glyphs` lists. `name` is its compiled glyph name in Senior, `record` its drawing with the advance the font compiles it at, and `kern` the records of its own `kern:` list, each naming the letters that follow it."""
+
+    name: str
+    record: GlyphRecord
+    kern: KernBlock = field(default_factory=KernBlock)
+
+
+def kern_glyph_cell(name: str) -> CellId:
+    """Return the cell a kern glyph stands for in the kern stage and everything that reads its result: no entry, no exit, no adjustment, and a stance no rune has."""
+    return CellId(name, KERN_GLYPH_STANCE, None, None, ())
+
+
+def is_kern_glyph_cell(cell: CellId) -> bool:
+    return cell.stance == KERN_GLYPH_STANCE
 
 
 Adjustment = (
