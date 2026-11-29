@@ -2775,7 +2775,6 @@ function wireEvents() {
       noteInput: Boolean(event.target.closest?.('.note')),
       shift: event.shiftKey,
       view: kernOn ? 'kern' : null,
-      kernPane: kernOn ? kernViewOf().pane() : 'grid',
     });
     if (!action) return;
     if (action === 'escape') {

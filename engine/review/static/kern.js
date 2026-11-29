@@ -206,7 +206,7 @@ function clamp(value, low, high) {
   return Math.min(Math.max(value, low), high);
 }
 
-// The grid cursor after an arrow key, held inside the grid: the whole `size` by `size` grid, or with `axes` (`sectionAxes`) the rows and columns of the section shown, a cursor outside them starting from the section's first.
+// The grid cursor after one of the grid's moves (`kern-up`, `kern-left`, `kern-down`, `kern-right`), held inside the grid: the whole `size` by `size` grid, or with `axes` (`sectionAxes`) the rows and columns of the section shown, a cursor outside them starting from the section's first.
 export function moveGridCursor(cursor, action, size, axes = null) {
   const step = CURSOR_STEPS[action];
   if (!step || size === 0) return cursor;
@@ -326,7 +326,7 @@ export function stepListed(list, at, step) {
 
 const LIST_STEPS = { 'kern-up': -1, 'kern-left': -1, 'kern-down': 1, 'kern-right': 1 };
 
-// The listed pair an arrow key moves to from index `at`: up and left the previous one the inventory knows, down and right the next, held at either end.
+// The listed pair one of the grid's moves goes to from index `at`: up and left the previous one the inventory knows, down and right the next, held at either end.
 export function moveListCursor(list, at, action) {
   const step = LIST_STEPS[action];
   return step ? (stepListed(list, at, step) ?? at) : at;
@@ -440,13 +440,6 @@ export function manualTexts(model, entry) {
     (focus.joined ? joins : breaks).push({ id, focus });
   }
   return [...breaks, ...joins];
-}
-
-// Which pane the kerning view's arrows and Enter act in, from the focused element: `detail` inside the detail panel, `grid` inside the grid, and `page` anywhere else, a header button among them, where Enter keeps its own meaning.
-export function paneFor(active, grid, detail) {
-  if (active && detail?.contains(active)) return 'detail';
-  if (active && grid?.contains(active)) return 'grid';
-  return 'page';
 }
 
 function sameStamp(one, other) {

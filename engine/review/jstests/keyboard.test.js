@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { actionForKey, KEY_MAP, KERN_MAP, KERN_GRID_MAP, KERN_DETAIL_MAP } from '../static/keyboard.js';
+import { actionForKey, KEY_MAP, KERN_MAP } from '../static/keyboard.js';
 
 const EXPECTED = [
   ['a', 'skip'],
@@ -192,85 +192,40 @@ const KERN_ANYWHERE = [
   ['?', 'help'],
 ];
 
-const KERN_GRID = [
-  ['ArrowUp', 'kern-up'],
-  ['ArrowDown', 'kern-down'],
-  ['ArrowLeft', 'kern-left'],
-  ['ArrowRight', 'kern-right'],
-  ['Enter', 'kern-detail'],
-];
-
-const KERN_DETAIL = [
-  ['ArrowUp', 'kern-prev-pair'],
-  ['ArrowDown', 'kern-next-pair'],
-  ['ArrowLeft', 'kern-tighten'],
-  ['ArrowRight', 'kern-loosen'],
-];
-
-test('the kerning view binds exactly its planned keys, the letters the same in every pane and the arrows by the pane', () => {
+test('the kerning view binds exactly its planned keys', () => {
   assert.deepEqual([...KERN_MAP], KERN_ANYWHERE);
-  assert.deepEqual([...KERN_GRID_MAP], KERN_GRID);
-  assert.deepEqual([...KERN_DETAIL_MAP], KERN_DETAIL);
-  for (const kernPane of ['grid', 'detail', 'page']) {
-    for (const [key, action] of KERN_ANYWHERE) assert.equal(actionForKey(key, { view: 'kern', kernPane }), action, `${kernPane} ${key}`);
-  }
-  for (const [key, action] of KERN_GRID) assert.equal(actionForKey(key, { view: 'kern', kernPane: 'grid' }), action, `grid ${key}`);
-  for (const [key, action] of KERN_GRID) {
-    if (key !== 'Enter') assert.equal(actionForKey(key, { view: 'kern', kernPane: 'page' }), action, `page ${key}`);
-  }
-  for (const [key, action] of KERN_DETAIL) assert.equal(actionForKey(key, { view: 'kern', kernPane: 'detail' }), action, `detail ${key}`);
+  for (const [key, action] of KERN_ANYWHERE) assert.equal(actionForKey(key, { view: 'kern' }), action, key);
 });
 
-test('no key is bound twice across the kerning view’s maps', () => {
-  for (const key of KERN_MAP.keys()) {
-    assert.ok(!KERN_GRID_MAP.has(key), `grid ${key}`);
-    assert.ok(!KERN_DETAIL_MAP.has(key), `detail ${key}`);
-  }
-});
-
-test('the left hand’s letters move the grid and the right hand’s act on the detail panel, whichever pane has focus', () => {
-  for (const kernPane of ['grid', 'detail', 'page']) {
-    assert.equal(actionForKey('s', { view: 'kern', kernPane }), 'kern-left', kernPane);
-    assert.equal(actionForKey('j', { view: 'kern', kernPane }), 'kern-tighten', kernPane);
-    for (const key of ['t', 'v', 'a', 'c', 'h', ';', ',']) assert.equal(actionForKey(key, { view: 'kern', kernPane }), null, `${kernPane} ${key}`);
-  }
-  assert.equal(actionForKey('r', { view: 'kern', kernPane: 'grid' }), 'kern-next-split');
+test('the kerning view leaves the arrow keys and Enter to the browser, and the keys it gave up do nothing', () => {
+  for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 't', 'v', 'a', 'c', 'h', ';', ',']) assert.equal(actionForKey(key, { view: 'kern' }), null, key);
+  assert.equal(actionForKey('r', { view: 'kern' }), 'kern-next-split');
   assert.equal(actionForKey('r'), 'repeat');
-  assert.equal(actionForKey(']', { view: 'kern', kernPane: 'grid' }), 'kern-next-listed');
+  assert.equal(actionForKey(']', { view: 'kern' }), 'kern-next-listed');
   assert.equal(actionForKey(']'), 'next-class');
-  assert.equal(actionForKey('ArrowLeft', { view: 'kern', kernPane: 'detail' }), 'kern-tighten');
-  assert.equal(actionForKey('ArrowLeft', { view: 'kern', kernPane: 'grid' }), 'kern-left');
-  assert.equal(actionForKey('-', { view: 'kern', kernPane: 'grid', inInput: true }), null);
-  assert.equal(actionForKey('j', { view: 'kern', kernPane: 'detail', inInput: true }), null);
+  assert.equal(actionForKey('-', { view: 'kern', inInput: true }), null);
+  assert.equal(actionForKey('j', { view: 'kern', inInput: true }), null);
 });
 
 test('no review key acts in the kerning view', () => {
   for (const [key] of EXPECTED) {
-    const action = actionForKey(key, { view: 'kern', kernPane: 'grid' });
+    const action = actionForKey(key, { view: 'kern' });
     assert.ok(action === null || action.startsWith('kern-') || action === 'help', `key ${key} gave ${action}`);
   }
   assert.equal(actionForKey('a', { view: 'kern' }), null);
-  assert.equal(actionForKey('c', { view: 'kern', kernPane: 'detail' }), null);
-  assert.equal(actionForKey('Backspace', { view: 'kern', kernPane: 'detail' }), null);
+  assert.equal(actionForKey('c', { view: 'kern' }), null);
+  assert.equal(actionForKey('Backspace', { view: 'kern' }), null);
 });
 
-test('in the kerning view Escape leaves the detail panel for the grid, and blurs a field or does nothing more elsewhere', () => {
-  assert.equal(actionForKey('Escape', { view: 'kern', kernPane: 'detail' }), 'kern-grid');
-  assert.equal(actionForKey('Escape', { view: 'kern', kernPane: 'grid' }), 'escape');
-  assert.equal(actionForKey('Escape', { view: 'kern', kernPane: 'detail', inInput: true }), 'escape');
+test('in the kerning view Escape blurs a field and does nothing more', () => {
+  assert.equal(actionForKey('Escape', { view: 'kern' }), 'escape');
+  assert.equal(actionForKey('Escape', { view: 'kern', inInput: true }), 'escape');
 });
 
 test('the kerning view’s keys yield to a field, a modifier and an open overlay, but for help', () => {
-  assert.equal(actionForKey('ArrowUp', { view: 'kern', inInput: true }), null);
+  assert.equal(actionForKey('e', { view: 'kern', inInput: true }), null);
   assert.equal(actionForKey('/', { view: 'kern', inInput: true }), null);
-  assert.equal(actionForKey('ArrowDown', { view: 'kern', modified: true }), null);
-  assert.equal(actionForKey('ArrowDown', { view: 'kern', overlayOpen: true }), null);
+  assert.equal(actionForKey('k', { view: 'kern', modified: true }), null);
+  assert.equal(actionForKey('k', { view: 'kern', overlayOpen: true }), null);
   assert.equal(actionForKey('?', { view: 'kern', overlayOpen: true }), 'help');
-});
-
-test('Enter leaves a focused button on the page to the button: only the grid itself turns it into a move to the detail panel', () => {
-  assert.equal(actionForKey('Enter', { view: 'kern', kernPane: 'page' }), null);
-  assert.equal(actionForKey('Enter', { view: 'kern' }), null);
-  assert.equal(actionForKey('Enter', { view: 'kern', kernPane: 'grid' }), 'kern-detail');
-  assert.equal(actionForKey('Enter', { view: 'kern', kernPane: 'detail' }), null);
 });

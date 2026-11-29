@@ -1939,8 +1939,7 @@ body.kern-view {
     border: 1px solid var(--hairline);
     background: var(--card);
 
-    /* :focus, not :focus-visible: the grid and the detail panel each have keys of their own, so the outline shows which one the keys act in however it got focus, a click or a script included. */
-    &:focus {
+    &:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
@@ -2042,8 +2041,7 @@ body.kern-view {
     border: 1px solid var(--hairline);
     background: var(--card);
 
-    /* :focus for the reason .kern-grid gives. */
-    &:focus {
+    &:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }

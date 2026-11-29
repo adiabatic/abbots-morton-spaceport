@@ -56,7 +56,6 @@ import {
   pairLabel,
   pairListText,
   parsePairList,
-  paneFor,
   reachChip,
   reachText,
   refusalText,
@@ -191,7 +190,7 @@ test('a rune pair reached mid-word has no chip; one reached only across a ZWNJ o
   assert.equal(reachText([WORD, ACROSS_ZWNJ, OVERLAY]), 'mid-word, across a ZWNJ, under ss10');
 });
 
-test('the grid cursor moves one cell an arrow and stays inside the grid', () => {
+test('the grid cursor moves one cell at a time and stays inside the grid', () => {
   assert.deepEqual(moveGridCursor({ row: 0, col: 0 }, 'kern-up', 5), { row: 0, col: 0 });
   assert.deepEqual(moveGridCursor({ row: 0, col: 0 }, 'kern-down', 5), { row: 1, col: 0 });
   assert.deepEqual(moveGridCursor({ row: 4, col: 4 }, 'kern-right', 5), { row: 4, col: 4 });
@@ -237,7 +236,7 @@ test('a section opens at the cursor’s own letter, and the two mark sections ex
   assert.deepEqual(sectionCursor(marked, SECTION_LETTERS, { row: period, col: tea }), { row: tea, col: tea });
 });
 
-test('in a section the arrows move through its rows and columns alone, held at its edges', () => {
+test('in a section the grid’s moves go through its rows and columns alone, held at its edges', () => {
   const axes = sectionAxes(marked, SECTION_AFTER);
   const first = { row: axes.rows[0], col: axes.cols[0] };
   assert.deepEqual(moveGridCursor(first, 'kern-right', marked.size, axes), { row: axes.rows[0], col: axes.cols[1] });
@@ -323,7 +322,7 @@ test('each listed pair is resolved against the inventory, and one it does not kn
   assert.equal(listLine(listed.slice(1, 2)), 'The link lists 1 pair of letters.');
 });
 
-test('the list’s cursor steps over the pairs the inventory does not know, and the arrows hold it at either end', () => {
+test('the list’s cursor steps over the pairs the inventory does not know, and its moves hold it at either end', () => {
   assert.equal(listedAt(listed, noTeaCursor), 3);
   assert.equal(listedAt(listed, { row: 0, col: 0 }), -1);
   assert.equal(stepListed(listed, 1, 1), 2);
@@ -431,19 +430,6 @@ test('a text whose only meeting of the two runes is a join is focused on that jo
   assert.deepEqual(textFocus(tiny, text, 1, 2), { gap: 0, joined: true, group: 5 });
   assert.deepEqual(textFocus(tiny, text, 2, 3), { gap: 1, joined: false, group: null });
   assert.equal(textFocus(tiny, text, 1, 3), null);
-});
-
-test('the keys act in the pane the focused element is in, and anywhere else on the page', () => {
-  const inside = (members) => ({ contains: (node) => members.includes(node) });
-  const cell = {};
-  const option = {};
-  const button = {};
-  const grid = inside([cell]);
-  const detail = inside([option]);
-  assert.equal(paneFor(cell, grid, detail), 'grid');
-  assert.equal(paneFor(option, grid, detail), 'detail');
-  assert.equal(paneFor(button, grid, detail), 'page');
-  assert.equal(paneFor(null, grid, detail), 'page');
 });
 
 test('a failed fetch of the values keeps the last ones and says why; a good one replaces them', () => {

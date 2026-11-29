@@ -68,7 +68,6 @@ import {
   pairLabel,
   pairListText,
   parsePairList,
-  paneFor,
   reachChip,
   reachText,
   refusalText,
@@ -259,9 +258,9 @@ export function createKernView({ root, toast, writeSelection }) {
     const actions = el('div', 'kern-actions');
     const amount = el('span', 'kern-scope-value');
     actions.append(
-      button('tighten', 'kern-tighten', 'Pull the follower a pixel closer', ['j', '←']),
+      button('tighten', 'kern-tighten', 'Pull the follower a pixel closer', ['j']),
       amount,
-      button('loosen', 'kern-loosen', 'Push the follower a pixel away', ['l', '→']),
+      button('loosen', 'kern-loosen', 'Push the follower a pixel away', ['l']),
       button('drop own value', 'kern-drop', 'Remove this scope’s own record, so it takes what it inherits', ['0']),
       button('note', 'kern-note', 'Write the why: of this scope’s record', ['n']),
       button('undo', 'kern-undo', 'Undo the last change', ['u']),
@@ -324,7 +323,7 @@ export function createKernView({ root, toast, writeSelection }) {
       node.dataset.section = section;
       sections.append(node);
     }
-    sections.append(el('kbd', null, 'p'));
+    sections.append(el('kbd', null, 'g'));
     sections.addEventListener('click', (event) => {
       const section = event.target.closest?.('button[data-section]')?.dataset.section;
       if (!section || !view.model) return;
@@ -470,8 +469,8 @@ export function createKernView({ root, toast, writeSelection }) {
     grid.setAttribute(
       'aria-label',
       listing
-        ? 'The listed pairs of letters, in the link’s order; the arrows move the cursor, - and = tighten and loosen the two letters'
-        : 'Kerning grid: the leading letter down the side, the following letter across the top; the arrows move the cursor, - and = tighten and loosen the two letters',
+        ? 'The listed pairs of letters, in the link’s order; e, s, d and f move the cursor, - and = tighten and loosen the two letters'
+        : 'Kerning grid: the leading letter down the side, the following letter across the top; e, s, d and f move the cursor, - and = tighten and loosen the two letters',
     );
     view.dom.listLine.hidden = !listing;
     view.dom.sections.hidden = listing || !hasMarks(view.model);
@@ -1308,15 +1307,6 @@ export function createKernView({ root, toast, writeSelection }) {
     if (!view.model) return;
     const before = stateFromSelection(view.model, view.cursor, view.facing);
     if (listMoved || !view.dom.detail.firstChild || before.pair !== pair || before.facing !== facing) applySelection(pair, facing);
-    focusFirst();
-  }
-
-  // Give the arrows a pane when nothing on the page has focus, as when the view has just opened or reloaded: the detail panel when the selected pair of letters has a facing pair, so they act on the selected one at once, and the grid otherwise. The letter keys act the same in either.
-  function focusFirst() {
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
-    const target = hasFacingPairs(currentEntry()) ? view.dom.detail : view.dom.grid;
-    target.focus({ preventScroll: true });
   }
 
   // Load the inventory again after a load that failed (before the first build, or while the server restarted), and show the selection the hash last named.
@@ -1385,10 +1375,6 @@ export function createKernView({ root, toast, writeSelection }) {
     if (action === 'kern-up' || action === 'kern-down' || action === 'kern-left' || action === 'kern-right') {
       if (!view.list) setCursor(moveGridCursor(view.cursor, action, view.model.size, view.axes));
       else if (!unlisted()) setCursor(view.list[moveListCursor(view.list, listedAt(view.list, view.cursor), action)].cursor);
-    } else if (action === 'kern-detail') {
-      view.dom.detail.focus();
-    } else if (action === 'kern-grid') {
-      view.dom.grid.focus();
     } else if (action === 'kern-prev-pair' || action === 'kern-next-pair') {
       const step = action === 'kern-next-pair' ? 1 : -1;
       const at = entry ? stepInOrder(facingOrder(view.model, entry), view.facing, step) : null;
@@ -1772,16 +1758,11 @@ export function createKernView({ root, toast, writeSelection }) {
     else if (!unlisted()) toast(step > 0 ? 'This is the last listed pair of letters' : 'This is the first listed pair of letters');
   }
 
-  // The pane the view's arrows and Enter act in (`paneFor`): the detail panel or the grid while it has focus, and the page anywhere else.
-  function pane() {
-    return paneFor(document.activeElement, view.dom?.grid, view.dom?.detail);
-  }
-
   // Whether a change has not reached the server yet, so leaving the page would lose it.
   function unsent() {
     for (const edit of view.edits.values()) if (edit.state !== 'waiting') return true;
     return view.queue.length > 0;
   }
 
-  return { show, refresh, handle, pane, unsent };
+  return { show, refresh, handle, unsent };
 }
