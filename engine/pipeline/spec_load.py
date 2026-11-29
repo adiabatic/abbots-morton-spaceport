@@ -1398,7 +1398,7 @@ def _load_kern_glyphs(
 
     Each name must be listed once, be no rune, and have a record in the file (`kern_glyph_key`) that is a plain drawing: rows of one width with ink, and no key but `_KERN_GLYPH_KEYS`. Such a record compiles in Senior at its width plus one blank pixel on each side, less the Senior tightening's pixel when its name marks it as a Quikscript glyph (`font_assembly.build_font` trims those alone), and its `GlyphRecord` carries that advance, which the kern inventory checks against the compiled font (`kern_inventory.check_positions`).
 
-    A record's `kern:` list is checked against the rune schema's `glyphKernBlock` and its followers as a rune's are (`_check_kern_follower`), with no rune-local group to resolve a `class` against and no `glyph` follower, since a pair of two marks is not kerned. A `kern:` list anywhere else in the file is an error: on a glyph the registry does not list, or on the plain record of a glyph whose `.prop` record the proportional fonts draw.
+    A record's `kern:` list is checked against the rune schema's `glyphKernBlock` and its followers as a rune's are (`_check_kern_follower`), with no rune-local group to resolve a `class` against and no `glyph` follower, since a pair of two marks is not kerned. A `kern:` list anywhere else in the file is an error: on a glyph the registry does not list, or on the plain record of a glyph whose `.prop` record the proportional fonts draw. A registry that lists no kern glyph never opens the file, so a test registry without them loads beside any glyph file.
     """
     seen: set[str] = set()
     for index, name in enumerate(names):
@@ -1416,18 +1416,18 @@ def _load_kern_glyphs(
             "kern_glyphs",
             f"lists {', '.join(sorted(dots))} without {', '.join(sorted(_NAMER_DOT_GLYPHS - dots))}; the font draws the namer dot as either glyph, so the two are kern glyphs together or not at all",
         )
+    if not names:
+        return {}
     if not glyphs_path.is_file():
-        if names:
-            registry_context.error(
-                "kern_glyphs",
-                f"lists kern glyphs, but the glyph file they are drawn in, {glyphs_path}, does not exist",
-            )
+        registry_context.error(
+            "kern_glyphs",
+            f"lists kern glyphs, but the glyph file they are drawn in, {glyphs_path}, does not exist",
+        )
         return {}
     context = _FileContext(glyphs_path, issues)
     glyphs = context.data.get("glyphs") if isinstance(context.data, dict) else None
     if not isinstance(glyphs, dict):
-        if names:
-            context.error("", "the file the kern glyphs are drawn in must hold a `glyphs:` mapping")
+        context.error("", "the file the kern glyphs are drawn in must hold a `glyphs:` mapping")
         return {}
     checker = rune_checker.for_definition("glyphKernBlock")
     keys = {name: kern_glyph_key(glyphs, name) for name in seen}
