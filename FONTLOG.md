@@ -4,6 +4,38 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.001
+
+Keming edition
+
+Quikscript Senior now kerns letters against the punctuation in front of them, so a letter no longer floats a pixel or three away from an opening quote, a dash, or a namer dot. Mono is unchanged. Oddly enough, I didn’t need to fiddle with _closing_ quotes.
+
+#### Sans Junior and Sans Senior
+
+- Add ☐ ☑ ☒ (U+2610–2612)
+- Drop ·Gay’s empty left column, so ·Gay sits a pixel closer to whatever comes before it. The space after it is unchanged, and so is every join into it. In Senior, the pairs that already kerned ·Gay closer (·See, ·He, ·Ye, ·May, ·No, ·Way, ·Roe, ·-ing, ·Eight, ·Excite, and ·Ooze before ·Gay) keep their 17.000 spacing.
+
+#### Quikscript Senior — letter shapes
+
+- Drop ·See+Eat’s empty left column, so it sits a pixel closer to whatever comes before it (except ·He, which keeps its 17.000 spacing). Its join onward is unchanged.
+
+#### Quikscript Senior — kerning against punctuation
+
+17.000 didn’t kern any letter against punctuation. Now a letter right after one of these marks moves closer to it. Nothing moves further apart, and letters _before_ marks haven’t needed kerning, knock on wood.
+
+- Curly quotes ‘ ’ “ ”: every letter sits at least a pixel closer, and these sit closer still:
+  - Three pixels: ·They{,+Zoo,+Utter}, ·Low, ·Why, ·Way.half, and a ·Roe that joins on at the x-height
+  - Three pixels after ‘ and “, two after ’ and ”: ·Eat, ·No.alt, and ·Why+Utter
+  - Two pixels: ·Bay, ·Fee, ·Vie, ·See, ·She, ·J’ai{,+Utter}, ·Way{,+Utter}, ·-ing, ·May, ·At, ·Ah, ·Utter, ·Out{,+Tea}, and ·Ooze
+  - Two pixels after ‘ and “, one after ’ and ”: ·I and ·No
+  - With its narrower drawing, ·Gay ends up two pixels closer than in 17.000, and ·See+Eat (below) two pixels closer
+- Straight quotes " and ': a pixel closer for ·Bay, ·They{,+Zoo,+Utter}, ·Vie, ·See, ·She, ·J’ai{,+Utter}, ·Way{,+Utter}, ·Why{,+Utter}, ·-ing, ·May, ·No.alt, ·Low, ·Eat, ·At, ·Ah, ·Utter, ·Out{,+Tea}, and ·Ooze
+- Dashes ‐ ‑ ‒ – —: a pixel closer for ·Pea, ·Bay, ·Thaw, ·They{,+Zoo,+Utter}, ·Vie, ·See, ·J’ai{,+Utter}, ·Ye, ·Way{,+Utter}, ·Why{,+Utter} (·Why only when it doesn’t join the next letter), ·-ing, ·May, ·No, ·Low, ·At, ·Ah, and ·Awe
+- Hyphen-minus -: the same as the dashes, except that ·Pea, ·Bay, and ·Thaw don’t move, ·Why moves whether or not it joins on, and ·See+Eat moves too
+- The namer dot ·: a pixel closer for ·Bay, ·They{,+Zoo,+Utter}, ·Vie, ·See, ·J’ai{,+Utter}, ·Way{,+Utter}, ·Why{,+Utter}, ·-ing, and ·May, and for ·Low, ·At, ·Ah, and ·No.alt wherever the dot stays raised in front of them (after a ZWNJ, for instance)
+- «: a pixel closer for ·Bay, ·Vie, ·Ah, ·No.alt, and ·Why+Utter
+- …: a pixel closer for ·Pea, ·Tea.half, and ·Tea+Oy
+
 ### 17.000
 
 Ridiculously engineered edition
