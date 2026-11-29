@@ -1244,6 +1244,8 @@ def _stance_satisfies(expression: dict, rune_raw: dict, stance_raw: dict, is_lig
         if wanted == "short":
             return rows == 6 and y_offset == 0
         return rows == 9 and y_offset == -3
+    if "kind" in expression:
+        return expression["kind"] == ("ligature" if is_ligature else "letter")
     if "stroke_at" in expression:
         surface = stance_raw.get("surface") or {}
         for side, key in (("entry", "entries"), ("exit", "exits")):

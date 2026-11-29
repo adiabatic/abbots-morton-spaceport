@@ -138,6 +138,12 @@
         {
           "type": "object",
           "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {"kind": {"enum": ["letter", "ligature"]}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
           "required": ["stroke_at"],
           "properties": {
             "stroke_at": {

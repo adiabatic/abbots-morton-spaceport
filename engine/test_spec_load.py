@@ -131,6 +131,8 @@ def _resolved_stance_satisfies(expression: dict, rune: model.Rune, stance: model
             return False
         shapes = {"tall": (9, 0), "short": (6, 0), "deep": (9, -3)}
         return (len(stance.bitmap.rows), stance.bitmap.y_offset) == shapes[expression["height_class"]]
+    if "kind" in expression:
+        return expression["kind"] == ("letter" if rune.sequence is None else "ligature")
     if "stroke_at" in expression:
         for wanted, rows in (
             (expression["stroke_at"].get("entry"), stance.surface.entries),
@@ -156,6 +158,13 @@ def test_predicate_class_membership(spec):
             if any(_resolved_stance_satisfies(expression, rune, stance) for stance in rune.stances.values())
         }
         assert spec.registry.predicate_classes[class_name] == derived, class_name
+
+
+def test_kind_classes_cover_the_whole_alphabet(spec):
+    classes = spec.registry.predicate_classes
+    assert classes["runes"] == frozenset(spec.runes)
+    assert classes["ligatures"] == frozenset(name for name, rune in spec.runes.items() if rune.sequence)
+    assert classes["ligatures"] and classes["ligatures"] < classes["runes"]
 
 
 def test_group_resolution(spec):
