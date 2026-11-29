@@ -2101,6 +2101,16 @@ body.kern-view {
       }
     }
 
+    .kern-expand {
+      display: flex;
+      gap: 0.35rem;
+      align-items: center;
+      margin: 0.25rem 0;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
     .kern-facing-head {
       display: block;
       padding: 0.15rem 0 0;

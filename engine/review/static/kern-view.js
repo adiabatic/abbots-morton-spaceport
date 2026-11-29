@@ -4,7 +4,7 @@
 //
 // Relatives: under the facing pairs, the detail panel lists the selected facing pair's relatives (`relativesOf`, the facing pairs whose junction is the same one, mirrored, upside down or turned half round), grouped by the value each takes, and its near relatives (`nearRelativesOf`). A class of relatives that takes more than one value is kerned inconsistently (`splitStanding`): its members are marked in the grid and in their detail rows, `r` and `w` move to the next and the previous such class, `y` sets the selected facing pair to the value most of its relatives take, `m` gives its value to every relative that differs, and `p` marks it as apart on purpose (`POST kern/apart`), which leaves it out of the comparison, and moves on.
 //
-// Layout: the facing pairs are listed by second shape (`facingOrder`), under a line naming it when the two letters have several, and only those with the selected pair's second shape are listed in full, the others as one line each; the relatives and comparables are tiles, a small drawing with a name, a line and its buttons, the rest in the tile's tooltip.
+// Layout: the facing pairs are listed by second shape (`facingOrder`), under a line naming it when the two letters have several, and only those with the selected pair's second shape are listed in full, the others as one line each, unless the checkbox above the list (`view.expandAll`, kept in localStorage) lists every second shape in full; the relatives and comparables are tiles, a small drawing with a name, a line and its buttons, the rest in the tile's tooltip.
 //
 // List mode: with the URL hash's `pairs` (`parsePairList`), the grid pane shows only the listed pairs of letters, in the listed order, one cell each, drawn as the grid draws its cells (`paintCell`), with a line above it that counts them and a button that leaves the list for the whole grid. A listed pair the inventory does not know, or whose letters never meet at a break, keeps its place with a note saying which (`listedNote`), and the cursor passes over the ones the inventory does not know. The grid's moves, `]` and `[`, and a move past either end of the detail panel's facing pairs stay among the listed pairs; any other move to a pair outside the list, the jump box's among them, leaves list mode as a new history entry, so the browser's Back returns to the list.
 //
@@ -186,6 +186,23 @@ async function postJson(url, body) {
   }
 }
 
+// The detail panel's "every second shape in full" checkbox, kept in this browser's localStorage so it holds across pairs, reloads and corpora.
+const EXPAND_STORAGE_KEY = 'ams-review-kern-expand-all';
+
+function loadExpandAll() {
+  try {
+    return localStorage.getItem(EXPAND_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveExpandAll(on) {
+  try {
+    localStorage.setItem(EXPAND_STORAGE_KEY, on ? '1' : '0');
+  } catch {}
+}
+
 // Create the view in `root`, the app's `#kern` section. `toast` shows a short message; `writeSelection` puts the selection's `pair` and `facing`, and list mode's `pairs`, in the URL hash without moving the page, as a new history entry when its second argument has `push`.
 export function createKernView({ root, toast, writeSelection }) {
   const view = {
@@ -223,6 +240,8 @@ export function createKernView({ root, toast, writeSelection }) {
     opened: new Set(),
     near: { id: null, found: [] },
     compare: COMPARE_JUNCTION,
+    // Whether every second shape's facing pairs are listed in full, not only the selected pair's (`EXPAND_STORAGE_KEY`).
+    expandAll: loadExpandAll(),
   };
 
   function valueOf(id) {
@@ -373,8 +392,20 @@ export function createKernView({ root, toast, writeSelection }) {
         view.dom.detail.focus();
       }
     });
+    const expand = el('label', 'kern-expand');
+    const expandBox = el('input');
+    expandBox.type = 'checkbox';
+    expandBox.checked = view.expandAll;
+    expand.title = 'List the facing pairs of every second shape in full, each in its witness, not only those of the selected pair’s second shape';
+    expand.append(expandBox, ' Every second shape in full');
+    expandBox.addEventListener('change', () => {
+      view.expandAll = expandBox.checked;
+      saveExpandAll(view.expandAll);
+      renderDetail();
+      view.dom.detail.querySelector('[data-facing][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    });
     root.replaceChildren(bar, status, listLineNode, panes, live, swatches);
-    view.dom = { summary, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox() };
+    view.dom = { summary, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, expand, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox() };
 
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
@@ -906,6 +937,7 @@ export function createKernView({ root, toast, writeSelection }) {
       list.setAttribute('aria-label', 'Facing pairs');
       const selected = model.doc.pairs[entry.pairs[view.facing] ?? entry.pairs[0]].follow;
       const several = new Set(entry.pairs.map((id) => model.doc.pairs[id].follow)).size > 1;
+      if (several) nodes.push(view.dom.expand);
       let shown = null;
       for (const index of facingOrder(model, entry)) {
         const id = entry.pairs[index];
@@ -916,7 +948,7 @@ export function createKernView({ root, toast, writeSelection }) {
           list.append(head);
           shown = follow;
         }
-        list.append(follow === selected ? facingRow(id, index) : compactFacingRow(id, index));
+        list.append(follow === selected || view.expandAll ? facingRow(id, index) : compactFacingRow(id, index));
       }
       nodes.push(list);
       renderRelatives();
@@ -976,7 +1008,7 @@ export function createKernView({ root, toast, writeSelection }) {
     const before = view.model.doc.pairs[entry.pairs[view.facing] ?? entry.pairs[0]].follow;
     view.facing = moveFacing(index, 0, entry.pairs.length);
     view.opened.clear();
-    if (view.model.doc.pairs[entry.pairs[view.facing]].follow !== before) {
+    if (!view.expandAll && view.model.doc.pairs[entry.pairs[view.facing]].follow !== before) {
       // Another second shape: its group opens in full and the one left collapses.
       renderDetail();
       view.dom.detail.querySelector('[data-facing][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
