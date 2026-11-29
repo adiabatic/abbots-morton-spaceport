@@ -11,20 +11,20 @@ stances:
     outgoing: {stance: sole}
     traits: []
     bitmap:
-    - "   #   "
-    - "  #    "
-    - " #     "
-    - " #    #"  #
-    - "  #  ##"
-    - "   ## #"
-    - "   #  #"
-    - "  #   #"
-    - " #    #"  #
+    - "  #   "
+    - " #    "
+    - "#     "
+    - "#    #"  #
+    - " #  ##"
+    - "  ## #"
+    - "  #  #"
+    - " #   #"
+    - "#    #"  #
     surface:
       entries: {}
       exits:
         baseline:
-          x: 7
+          x: 6
           stroke: vertical
           unjoined: safe
       cells: []

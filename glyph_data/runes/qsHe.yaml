@@ -162,7 +162,7 @@ kern:
 - {right: {family: qsSee}, by: -1}
 - {right: {family: qsSee, stance: curled-over}, by: -2}
 - {right: {family: qsSee, stance: normal}, by: -2}
-- {right: {family: qsSee_qsEat}, by: -2}
+- {right: {family: qsSee_qsEat}, by: -1}
 - {right: {family: qsZoo}, by: -2}
 - {right: {family: qsShe}, by: -2}
 - {right: {family: qsJai}, by: -2}
