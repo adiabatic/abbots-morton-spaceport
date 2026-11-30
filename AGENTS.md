@@ -81,7 +81,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 ## Testing and gates
 
 - After any glyph or code change, run `make test`. `doc/testing.md` maps every gate to the change it answers for.
-  - `make test-engine` gates anything under `engine/` and `make kernel-gate` a kernel-semantics change. No engine test reads a live artifact; the build checks its own tables (the rule certificates among them), so run the build after a rune or pipeline edit.
+  - `make test-engine` gates anything under `engine/`, `make kernel-gate` a kernel-semantics change, and `make sweep-check` the sweep binary (`engine/sweep-rs/`, which compiles HarfBuzz and so needs a C++ compiler). No engine test reads a live artifact; the build checks its own tables (the rule certificates among them), so run the build after a rune or pipeline edit.
   - Once a rune edit's build is green, run `make artifact-cycle` without being asked, so the review app's Queue already shows the edit when the user returns to reviewing. Present the cycle's `review diff:` line and the units it counts with the rest of the change.
   - Accept those units with `make review-accept ARGS=--apply` only when the user says so, and commit the `engine/review-snapshot.json` it rewrites with the edit it accepts.
 - Detach any pass that includes the heavy gates (the engine suite and the conform sweep, so any `make artifact-cycle` or `make review-cycle` pass) from the shell's lifetime and watch `var/build-logs/latest/`; `doc/running-long-steps.md` has the recipe, the hung-run traps, and how to stop a pass whole.

@@ -7,6 +7,7 @@ ignores:
   - "tmp/**"
   - "var/**"
   - "engine/kernel-rs/target/**"
+  - "engine/sweep-rs/target/**"
 
 config:
   line-length: false

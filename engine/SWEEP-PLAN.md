@@ -1,0 +1,78 @@
+# Sweep plan: the font-versus-settlement sweep in Rust
+
+The conformance sweep, the deep sweep and the targeted sweep shape every text with HarfBuzz and compare the result with the settlement of the same text. This plan puts that per-text loop in a Rust binary, `ams-sweep` (`engine/sweep-rs/`), which links the kernel crate for settlement and HarfBuzz for shaping. Python keeps the planning, the pools, the merges and the green records.
+
+## What exists
+
+`ams-sweep` links HarfBuzz and shapes: `ams-sweep shape` gives the slots `Shaper.shape` gives, and `ams-sweep harfbuzz-version` the version uharfbuzz bundles, both held by `engine/test_compile_font.py` over the engine suite's mini font. `engine/tools/harfbuzz_source.py` fetches the source, `engine/tools/sweep_exec.py` builds and runs the binary, and `make sweep-check` and `.github/workflows/sweep.yml` gate the crate. The binary does not yet link the kernel, and every sweep still runs `conform._conformance_config`.
+
+## Why
+
+A length-5 unit of the deep sweep spends its wall time in three places, measured with timers around each stage of `conform._conformance_config` on one `default` unit, alone and with as many units running as the machine has cores:
+
+| Stage                                                    | One unit alone | A unit per core   |
+| -------------------------------------------------------- | -------------- | ----------------- |
+| HarfBuzz (`hb.shape`)                                    | about half     | about two fifths  |
+| `settle-cases` round trips to the crate                  | about a sixth  | over a quarter    |
+| Python: the walk, the checks, the shaper glue, the loop  | a third        | a third           |
+
+- The Python third goes away in a compiled loop.
+- A unit at the maximum length settles nearly two windows a text that no other text asks for, so the crate's settle work is real and stays. Alone, the round trips cost little more than that work. With a unit per core, a unit waits on its kernel processes for over twice the CPU time they use, and settling in the sweep's own process removes the wait.
+- HarfBuzz's share stays. After this plan it is most of a unit, and `WHATNEXT.md` § What bounds the HarfBuzz sweeps holds the candidates that shorten it.
+
+## Decisions
+
+### Rust, in a crate beside the kernel
+
+The sweep compares HarfBuzz's output with the kernel's settlement, and settlement semantics are written once, in `engine/kernel-rs/` (`doc/engine-design.md` §14.1). `replay.rs` already walks every text window by window there, forming ligatures and memoizing windows as `conform._SettledWindowWalk` does. The sweep is that walk with a shaper and the per-text checks beside it, in the same process as the engine, so a window no other text asks for costs one engine call and no round trip.
+
+The sweep is a crate of its own, `engine/sweep-rs/`, that depends on the kernel crate by path:
+
+- The kernel's sources, manifest and lock are in the tables' stamp and the settle memo's key (`fingerprint.pipeline_code_paths`, `settle_memo_keys.settle_memo_code_paths`), so an edit there rebuilds the tables. The sweep is gate-side code, as `conform.py`'s checks are: it feeds no table, and an edit to it must not move either key. Only the walk it shares with the replay lives in the kernel.
+- The kernel forbids unsafe code and needs no C++ compiler. A call into HarfBuzz is `unsafe`, so the binding is `engine/sweep-rs/src/hb.rs`, the one module of the sweep crate that allows it.
+- `engine/tools/sweep_exec.py` builds and runs the binary with the relink-lock discipline `kernel_exec.LOCK_PATH` describes, and `make sweep-check` is the crate's `cargo fmt`, clippy and test gate.
+
+### The real HarfBuzz, at the version uharfbuzz bundles
+
+The gate checks the shaper that applications run, so the crate links HarfBuzz itself through its C API and no Rust port of it.
+
+- The source is the `harfbuzz/src` tree inside the uharfbuzz sdist that `uv.lock` pins by URL and SHA-256. `uv.lock` is then the one authority on the HarfBuzz version for the Python `Shaper` and for the crate, and a uharfbuzz bump moves both.
+- `engine/tools/harfbuzz_source.py` fetches the sdist, checks its hash against the lock, and unpacks the tree under `engine/sweep-rs/target/harfbuzz/`, which git and the engine suite's guards already leave alone. `sweep_exec.cargo_build` runs it before cargo.
+- `build.rs` reads the uharfbuzz version from `uv.lock`, compiles `harfbuzz.cc` from that tree with the `cc` crate, and fails with the fetch command when the tree is missing. It passes the defines uharfbuzz's own build passes on a POSIX platform, less the CoreText shaper, which the sweep never asks for.
+- uharfbuzz builds with `HB_NO_MT`, so a process shapes on one thread. A unit is one process, as it is in the Python pools.
+- A test holds `hb_version_string()` in the sweep binary equal to `uharfbuzz.version_string()`.
+- `hb.rs` declares the HarfBuzz functions it calls by hand. The `harfbuzz-sys` crate vendors an older HarfBuzz and would be a second authority on the version.
+
+### What crosses the process boundary
+
+Python hands the binary facts about the font that it already computes, in one JSON file a run (`sweep_exec.sweep_facts`, gate-side like the binary: `conform.py` is in the settle memo's key): the glyph order, and by glyph id the expected-name normalization, the `hmtx` advance, the entry and exit anchors in font units, the outline class the split-buffer check compares, and the kern sides, with the kern values by side pair; and by settled cell the glyph name the build minted for it. The binary reads the font file only through HarfBuzz.
+
+The `sweep-font` subcommand takes the spec dump, the facts file, the font, a configuration's features, the maximum length, and a unit's last symbol, trigger letters and window ceiling. It writes a `ConformanceConfigResult` as JSON: the texts, the shaping runs, the divergence counts by kind, each kind's first-seen rank, the first exemplars, and the comparison modes. It writes its count of texts shaped to stderr as a counter line after each chunk, which the Python worker copies into its slot of the progress array.
+
+### One walk, in the kernel
+
+The settled-window walk comes out of `Replay` into a type of the kernel library that both the string replay and the sweep hold. The replay adds the rule check and the row store. The sweep adds the shaper, and keeps a window that spells out its whole text out of the memo, as `_SettledWindowWalk._is_pinned` does, so a unit's memory stays bounded by the windows more than one text asks for.
+
+### One home for the checks
+
+`check_glyph_names`, `check_join_gaps`, `check_break_advances`, `check_split_buffer` and `check_isolated_positions` are written once, in `sweep.rs`, with the divergence kinds and messages they have in `conform.py`. While both exist, a test runs both over the same short texts, against the built font and against facts files perturbed to raise each divergence kind, and holds the two results equal field by field. The Python functions and `_conformance_config` are deleted in the phase that moves their last caller.
+
+## Phases
+
+1. **A settlement unit.** The shared walk in the kernel, the kernel as a dependency of the sweep crate (and `engine/kernel-rs/**` among `sweep.yml`'s paths), `sweep_exec.sweep_facts`, `sweep.rs` and `sweep-font` for a settlement configuration with no memo file. The equivalence test above.
+2. **The deep sweep.** `deep_sweep._unit_worker` runs `sweep-font` for a settlement unit. Re-measure a unit's peak and revise `settlement_worker_bytes`' constants and the docstring that argues them. Time a whole `make conform-deep`.
+3. **The targeted sweep.** `sweep-font` takes a list of texts in place of a last symbol, and `deep_sweep._texts_worker` runs it.
+4. **The per-edit sweep.** The walk reads and returns the shared settle memo's rows, so `run_build_gates`' pooled units run `sweep-font`. The overlay and cosmetic configurations move in the same phase, and then the Python per-text loop and checks are deleted, with the tests that patch them rewritten against the crate.
+
+Each phase lands green by itself, and the sweep's results on the built font do not change in any of them.
+
+## Verification
+
+- `make sweep-check` for the sweep crate, `make kernel-gate` for the kernel, `make test-engine` for the pipeline, `make test` for the rest; one gate at a time.
+- After phase 2, `make conform-deep` green with the summary's `sequences`, `sequences_by_config` and `shaping_runs` equal to the last Python run's `deep_sweep_summary.json`.
+- The fault kit's rows that the conformance sweep catches (`doc/engine-design.md` §10) still fail the sweep.
+
+## Open
+
+- Whether a later phase runs a configuration's units on threads in one process. It needs a HarfBuzz built without `HB_NO_MT`, which departs from uharfbuzz's build, or one font object a thread.
+- Whether the split-buffer check keeps shaping each segment again. A segment is a shorter text of the same sweep, so a memo of segment results by text would save those shaping runs at the cost of holding them.

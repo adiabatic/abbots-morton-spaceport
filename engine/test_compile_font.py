@@ -471,3 +471,48 @@ class TestTheVariationGlyphs:
     def test_only_the_named_font_carries_a_selector(self, full):
         junior = run_build.mint_variation_glyphs(full.spec, {}, font="junior")
         assert set(junior.sequences) == {0xFE00}
+
+
+class TestSweepBinaryShapes:
+    """`ams-sweep` links the HarfBuzz the uharfbuzz wheel bundles and shapes as `Shaper.shape` does, over the mini font: every text of up to three symbols, with `kern` on and off."""
+
+    def test_the_binary_links_the_harfbuzz_uharfbuzz_bundles(self):
+        import uharfbuzz
+
+        from engine.tools import sweep_exec
+
+        bundled = uharfbuzz.version_string()  # pyright: ignore[reportAttributeAccessIssue]
+        assert sweep_exec.harfbuzz_version() == bundled
+
+    @pytest.mark.parametrize("kern", [True, False])
+    def test_every_short_text_shapes_as_the_python_shaper_shapes_it(self, built, kern):
+        import itertools
+
+        from engine.pipeline.conform import Shaper
+        from engine.tools import sweep_exec
+
+        out_path, _names = built
+        alphabet = [chr(0xE670), chr(0xE665), chr(0xE650), chr(0xE652), " ", "\u200c"]
+        texts = [
+            "".join(combo) for length in (1, 2, 3) for combo in itertools.product(alphabet, repeat=length)
+        ]
+        shaper = Shaper(out_path)
+        want = [
+            [
+                (glyph["gid"], glyph["cluster"], glyph["x_advance"], glyph["x_offset"], glyph["y_offset"])
+                for glyph in shaper.shape(text, frozenset(), kern)
+            ]
+            for text in texts
+        ]
+        got = [[tuple(slot) for slot in slots] for slots in sweep_exec.shape(out_path, texts, kern=kern)]
+        assert got == want
+
+    def test_a_feature_reaches_the_shaper(self, built):
+        """A feature the font does not define changes nothing, and one HarfBuzz cannot read as a tag is the binary's error, not a silent no-op."""
+        from engine.tools import sweep_exec
+
+        out_path, _names = built
+        text = chr(0xE670) + chr(0xE665)
+        assert sweep_exec.shape(out_path, [text], features={"ss03"}) == sweep_exec.shape(out_path, [text])
+        with pytest.raises(sweep_exec.SweepRunError, match="cannot read the feature tag"):
+            sweep_exec.shape(out_path, [text], features={"="})

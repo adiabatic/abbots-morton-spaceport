@@ -13,6 +13,7 @@ __pycache__/
 /site/*.woff2
 /site/print.pdf
 /engine/kernel-rs/target/
+/engine/sweep-rs/target/
 /engine/kernel-rs/proofs/.lake/
 
 # Scratch files, wiped freely between change sets

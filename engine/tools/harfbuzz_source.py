@@ -1,0 +1,149 @@
+"""Fetch the HarfBuzz source the sweep binary (`engine/sweep-rs`) is compiled against: the `harfbuzz/src` tree inside the uharfbuzz sdist that `uv.lock` pins. `uv.lock` is the one authority on the HarfBuzz version, for the Python `Shaper` through the uharfbuzz wheel and for the crate through this tree, so a uharfbuzz bump moves both.
+
+`ensure_source` downloads the sdist from the URL the lock names, refuses it unless its SHA-256 is the lock's, and unpacks the tree to `engine/sweep-rs/target/harfbuzz/uharfbuzz-<version>/src`, beside a `sdist.sha256` stamp that holds the hash. The stamp is written last, so a tree with the lock's hash in its stamp is whole, and a call that finds one does nothing and reaches no network. The crate's build script (`engine/sweep-rs/build.rs`) reads the same version and hash from the lock, compiles the tree it finds there, and fails with this module's command when the tree is missing or stamped with another hash. `sweep_exec.cargo_build` calls `ensure_source` before every cargo build.
+
+The module imports only the standard library.
+
+Run as: uv run python -m engine.tools.harfbuzz_source, which prints the tree's path.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import tarfile
+import tempfile
+import tomllib
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[2]
+# Under the sweep crate's `target/`, which git, the engine suite's collection and the contracts lane's closures already leave alone. It is a cache of a download the lock pins by hash, so a `cargo clean` costs one fetch.
+STORE = Path("engine") / "sweep-rs" / "target" / "harfbuzz"
+PACKAGE = "uharfbuzz"
+STAMP_NAME = "sdist.sha256"
+# The file the build script compiles: HarfBuzz's own single-file build of the shaping library.
+AMALGAMATION = "harfbuzz.cc"
+FETCH_TIMEOUT = 120
+
+
+class HarfBuzzSourceError(RuntimeError):
+    """The pinned HarfBuzz source could not be read from the lock, fetched, verified, or unpacked."""
+
+
+@dataclass(frozen=True)
+class SdistPin:
+    """The uharfbuzz sdist `uv.lock` pins: its version, its URL, and its SHA-256 in hexadecimal."""
+
+    version: str
+    url: str
+    sha256: str
+
+
+def locked_pin(lock_path: Path) -> SdistPin:
+    """Return the uharfbuzz sdist `lock_path` pins. Raises `HarfBuzzSourceError` when the lock has no uharfbuzz package or the package names no sdist with a SHA-256 hash."""
+    try:
+        lock = tomllib.loads(lock_path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise HarfBuzzSourceError(f"{lock_path} does not read: {error}") from None
+    for package in lock.get("package", []):
+        if package.get("name") != PACKAGE:
+            continue
+        sdist = package.get("sdist") or {}
+        url, digest, version = sdist.get("url"), sdist.get("hash", ""), package.get("version")
+        if not url or not version or not digest.startswith("sha256:"):
+            raise HarfBuzzSourceError(f"{lock_path} pins {PACKAGE} without an sdist URL and SHA-256 hash")
+        return SdistPin(version=version, url=url, sha256=digest.removeprefix("sha256:"))
+    raise HarfBuzzSourceError(f"{lock_path} pins no {PACKAGE} package")
+
+
+def source_dir(root: Path, pin: SdistPin) -> Path:
+    """The directory `pin`'s HarfBuzz tree is unpacked to under `root`. The build script computes the same path from the lock."""
+    return root / STORE / f"{PACKAGE}-{pin.version}" / "src"
+
+
+def _stamped(target: Path, pin: SdistPin) -> bool:
+    try:
+        stamp = (target.parent / STAMP_NAME).read_text().strip()
+    except OSError:
+        return False
+    return stamp == pin.sha256 and (target / AMALGAMATION).is_file()
+
+
+def _fetch(pin: SdistPin, destination: Path) -> None:
+    """Download `pin`'s sdist to `destination` and check its hash, deleting nothing on failure: the caller's temporary directory holds the file."""
+    digest = hashlib.sha256()
+    try:
+        with (
+            urllib.request.urlopen(pin.url, timeout=FETCH_TIMEOUT) as response,
+            destination.open("wb") as out,
+        ):
+            while chunk := response.read(1 << 16):
+                digest.update(chunk)
+                out.write(chunk)
+    except OSError as error:
+        raise HarfBuzzSourceError(
+            f"could not fetch {pin.url} ({error}) — the sweep binary is compiled against the HarfBuzz source in that sdist, so its first build after a {PACKAGE} bump needs the network"
+        ) from None
+    if digest.hexdigest() != pin.sha256:
+        raise HarfBuzzSourceError(
+            f"{pin.url} has SHA-256 {digest.hexdigest()}, not the {pin.sha256} that uv.lock pins"
+        )
+
+
+def _unpack(archive: Path, pin: SdistPin, target: Path) -> None:
+    """Write the regular files under the sdist's `harfbuzz/src` to `target`, keeping their paths below it. A member whose path leaves the tree is refused, and a link is skipped, so nothing is written outside `target`."""
+    prefix = PurePosixPath(f"{PACKAGE}-{pin.version}") / "harfbuzz" / "src"
+    written = 0
+    with tarfile.open(archive, "r:gz") as sdist:
+        for member in sdist:
+            path = PurePosixPath(member.name)
+            if not member.isfile() or not path.is_relative_to(prefix):
+                continue
+            relative = path.relative_to(prefix)
+            if ".." in relative.parts:
+                raise HarfBuzzSourceError(f"{archive.name} holds a path that leaves its tree: {member.name}")
+            source = sdist.extractfile(member)
+            assert source is not None, member.name
+            destination = target.joinpath(*relative.parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with source, destination.open("wb") as out:
+                shutil.copyfileobj(source, out)
+            written += 1
+    if not (target / AMALGAMATION).is_file():
+        raise HarfBuzzSourceError(
+            f"{archive.name} unpacked {written} files under {prefix} and no {AMALGAMATION} among them"
+        )
+
+
+def ensure_source(root: Path = ROOT) -> Path:
+    """Return the HarfBuzz source tree for the uharfbuzz that `root`'s `uv.lock` pins, fetching and unpacking it first unless a tree stamped with the lock's hash is already there. The tree is built in a temporary directory beside its home and renamed into place, and the stamp is written after the rename, so a call that is interrupted leaves no stamped tree and the next call starts over."""
+    pin = locked_pin(root / "uv.lock")
+    target = source_dir(root, pin)
+    if _stamped(target, pin):
+        return target
+    home = target.parent
+    home.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=home.parent, prefix=f".{home.name}.") as scratch:
+        archive = Path(scratch) / "sdist.tar.gz"
+        _fetch(pin, archive)
+        staged = Path(scratch) / "tree"
+        _unpack(archive, pin, staged / "src")
+        if home.exists():
+            shutil.rmtree(home)
+        staged.rename(home)
+    (home / STAMP_NAME).write_text(pin.sha256 + "\n")
+    return target
+
+
+def main() -> int:
+    try:
+        print(ensure_source())
+    except HarfBuzzSourceError as error:
+        raise SystemExit(f"harfbuzz source: {error}") from None
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

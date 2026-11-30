@@ -1,0 +1,49 @@
+name: Sweep checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - 'engine/sweep-rs/**'
+      - 'engine/tools/harfbuzz_source.py'
+      - 'uv.lock'
+      - '.github/workflows/sweep.yml'
+  pull_request:
+    paths:
+      - 'engine/sweep-rs/**'
+      - 'engine/tools/harfbuzz_source.py'
+      - 'uv.lock'
+      - '.github/workflows/sweep.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sweep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The sweep crate's fmt, clippy and test gate, on each platform the fleet builds on (doc/fleet.md). It compiles the HarfBuzz source that uv.lock pins, so a uharfbuzz bump runs it.
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      # Pinned to the kernel workflow's toolchain, so that a new clippy release cannot fail the gate on code nobody touched.
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.100.0
+
+      # `make sweep-check` runs the source fetch through uv.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Run the sweep gate
+        run: make sweep-check
