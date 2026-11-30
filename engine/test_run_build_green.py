@@ -1620,15 +1620,20 @@ class TestKernOnly:
         return out, files, store
 
     def _chain(self, monkeypatch, ran, *, error=None):
-        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile."""
+        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the build's font as the one whose layout base the compile may reuse."""
 
-        def chain(spec, tables, out_dir, commit):
+        def chain(spec, tables, out_dir, commit, reuse_layout=None):
             ran.append(out_dir)
+            assert reuse_layout == run_build.OUT_DIR / "Senior-Regular.otf"
             (out_dir / "Senior-Regular.otf").write_bytes(b"new font")
             (out_dir / "kern-classes.json").write_text("new classes\n")
             if error is not None:
                 raise error
-            summary = {"defect_errors": [], "font": str(out_dir / "Senior-Regular.otf")}
+            summary = {
+                "defect_errors": [],
+                "font": str(out_dir / "Senior-Regular.otf"),
+                "bold_font": str(out_dir / run_build.BOLD_FONT),
+            }
             (out_dir / "pipeline_summary.json").write_text(json.dumps(summary))
             return summary
 
@@ -1690,7 +1695,9 @@ class TestKernOnly:
         run_build.kern_only_run(started=time.perf_counter())
         assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
         assert (out / "kern-classes.json").read_text() == "new classes\n"
-        assert json.loads(files["pipeline"].read_text())["font"] == str(out / "Senior-Regular.otf")
+        published = json.loads(files["pipeline"].read_text())
+        assert published["font"] == str(out / "Senior-Regular.otf")
+        assert published["bold_font"] == str(out / run_build.BOLD_FONT)
         assert (out / fingerprint.STAGE_A_FILENAME).read_bytes() == record_bytes
         assert not run_build.kern_only_staging().exists()
         record = ac.read_green_record(store)

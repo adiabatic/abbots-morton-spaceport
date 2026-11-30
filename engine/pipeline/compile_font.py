@@ -1,8 +1,10 @@
 """Compile Senior (`doc/engine-design.md` §14.2).
 
-`build_font` passes `font_assembly.build_font` a glyph-data dict of glyph records (`engine/pipeline/glyph_records.py`) and the rune FEA as `quikscript_fea=`. Quikscript glyphs are keyed `<name>.prop` so the Senior build uses them as its proportional glyphs, and `engine/pipeline/font_assembly.py` trims one pixel from the advance of every glyph whose name starts with `qs` or `uniE6` (the Senior tightening). `font_assembly.build_font` returns the unsaved TTFont and prints nothing, and this module packs it and writes the OTF and the `.fea` sidecar itself. Nothing redirects stdout around the call, because a redirect swaps `sys.stdout` for the whole process: run_build's table-only branch writes its `[t]` and `[phase]` lines from another thread while the font compiles, and `engine/tools/console.py` resolves `sys.stdout` when each line is written.
+`build_senior` (and `build_font`, which returns its path alone) passes `font_assembly.build_font` a glyph-data dict of glyph records (`engine/pipeline/glyph_records.py`) and the rune FEA as `quikscript_fea=`. Quikscript glyphs are keyed `<name>.prop` so the Senior build uses them as its proportional glyphs, and `engine/pipeline/font_assembly.py` trims one pixel from the advance of every glyph whose name starts with `qs` or `uniE6` (the Senior tightening). `font_assembly.build_font` returns the unsaved TTFont without layout tables and prints nothing, and this module compiles the features into it, packs it and writes the OTF, the `.fea` sidecar and the layout-base record itself. Nothing redirects stdout around the call, because a redirect swaps `sys.stdout` for the whole process: run_build's table-only branch writes its `[t]` and `[phase]` lines from another thread while the font compiles, and `engine/tools/console.py` resolves `sys.stdout` when each line is written.
 
 The non-Quikscript part of the font is optional, so the tests that compile a font from a few runes run the same code path as the build. Without `FontSources` the font holds the rune glyphs, `space` and `uni200C`, named by `METADATA`. With them (`load_font_sources`) it is the whole Senior Regular: the glyph records of every `fingerprint.font_data_paths` file, the angle parentheses and `space` among them, with the rune pipeline's records winning where both name a glyph (the namer dot pair, `space`, `uni200C`); the metadata of glyph_data/metadata.yaml, so the name table is the shipped Senior's; and the Latin `kern`, `ccmp` and `mark` features, which `font_assembly._assemble_fea` writes ahead of the rune FEA. A Latin kern rule may not name a Quikscript glyph (`_names_a_rune`), since the runes' `kern:` blocks own every kern between rune glyphs (doc/kerning-design.md section 1), so `load_font_sources` refuses one. `variation_sequences` adds a cmap format 14 subtable (`add_variation_sequences`), from the glyphs `run_build.mint_variation_glyphs` minted. A `bold_path` also writes Bold beside Regular: the overstruck outlines, with Regular's packed GDEF, GSUB and GPOS bytes and its `usMaxContext` (`font_assembly.CompiledSeniorOTL`), so the two fonts shape alike by construction and the layout is compiled and packed once. Read-back checks both (`readback.verify_bold`).
+
+**The layout base.** The features are compiled in two parts, each through feaLib over the Latin features and one part of the rune FEA (`RuneFea`): GDEF and GSUB from the base text, which is the substitution text and the `curs` feature, and GPOS from the positioning text, which is the `curs` feature and the kern lookup. A caller with one hand-written text compiles both parts from it. So no kern record reaches GDEF or GSUB: their bytes follow from the glyph order, the base text, the toolchain and this repository's code. Every compile writes a record beside the font (`layout_base_path`) holding the key over the first three (`layout_base_digest`), the sha256 of the two tables as saved, and the `usMaxContext` the GSUB alone gives. A later compile handed that font as `reuse_layout` takes the two tables from it as bytes when the record carries its own key and still describes the font (`reusable_layout`), compiles GPOS alone, and writes the font a compile of everything writes, byte for byte, in a small part of the time: nearly all of a compile is building, packing and serializing the settlement lookup. `run_build.kern_only_run` is the caller that passes one, since its Stage A record vouches for the code. The positioning text has to stand alone, so the compile refuses a GPOS lookup that uses a mark filtering set, which names GDEF's sets by an index the base text assigns.
 
 Packing must happen before the first save. `pack_gsub.pack_font` repacks the settlement lookup's per-rule format-3 chained-context subtables into shared-ClassDef format-2 subtables on the in-memory font; that module's docstring says why. With follower prefer slots on (`kernel_exec.FOLLOWER_PREFER_SLOTS_DEFAULT`), the unpacked lookup can overflow its own uint16 subtable-offset array (at about 6,400 merged rules). fontTools' overflow resolution cannot fix an overflow of that array, so the unpacked font cannot be saved at all. `pack_font` runs on every build, so conform tests one code path. `readback.verify_font` checks the packed lookup in the written bytes and reports a failure when the subtable-offset headroom is below `readback.SUBTABLE_OFFSET_HEADROOM_FLOOR` or the largest packed group passes `readback.GROUP_RULE_BYTES_CEILING`.
 
@@ -11,10 +13,14 @@ Between the pack and the save, `build_font` measures every format-2 chained-cont
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
+import platform
 from dataclasses import dataclass, field
+from importlib import metadata as package_metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, cast
+from typing import TYPE_CHECKING, Any, Mapping, Sequence, cast
 
 from engine.pipeline import fingerprint, pack_gsub
 from engine.pipeline.model import GlyphRecord
@@ -26,6 +32,9 @@ if TYPE_CHECKING:
 
 GROUP_RULE_BYTES_LIMIT = 64_000
 LAYOUT_TABLES = ("GDEF", "GSUB", "GPOS")
+# The layout tables no kern record reaches, which the compile makes from `RuneFea.base` and a later compile may take from the font on disk (the module docstring's layout base).
+BASE_TABLES = ("GDEF", "GSUB")
+LAYOUT_BASE_FORMAT = "ams-layout-base/1"
 # The selectors of a Latin kern rule that name glyphs or glyph families; a rule with a `qs` name in one of them kerns a rune glyph by name (`_names_a_rune`).
 KERN_NAME_SELECTORS = ("left", "right", "left_family", "right_family", "left_stance", "right_stance")
 
@@ -47,6 +56,43 @@ class GroupTooLargeError(Exception):
 
 class FontSourceError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class RuneFea:
+    """The rune FEA in the three parts the compile reads apart: `substitution`, the text `emit_gsub` writes; `cursive`, the `curs` feature (`emit_gpos.emit_curs`); and `kern`, the kern lookup (`emit_gpos.emit_kern`), empty when no pair is kerned. `base` is what GDEF and GSUB are compiled from, `positioning` what GPOS is compiled from, and `text` the whole rune FEA, which the `.fea` sidecar holds."""
+
+    substitution: str
+    cursive: str
+    kern: str = ""
+
+    @property
+    def base(self) -> str:
+        return self.substitution + "\n" + self.cursive
+
+    @property
+    def positioning(self) -> str:
+        return self.cursive + ("\n" + self.kern if self.kern else "")
+
+    @property
+    def text(self) -> str:
+        return self.substitution + "\n" + self.positioning
+
+
+@dataclass(frozen=True)
+class LayoutBase:
+    """GDEF and GSUB as a compile packed and saved them, keyed by tag, with a table that compile did not produce left out, and the `usMaxContext` the GSUB alone gives."""
+
+    tables: dict[str, bytes]
+    gsub_max_context: int
+
+
+@dataclass(frozen=True)
+class BuiltSenior:
+    """What `build_senior` wrote: Regular's path, and whether its GDEF and GSUB are the reused layout base's bytes instead of a compile's."""
+
+    path: Path
+    layout_reused: bool
 
 
 @dataclass(frozen=True)
@@ -214,33 +260,166 @@ def _layout_of(data: bytes) -> Any:
         font.close()
 
 
-def build_font(
+def layout_base_path(font_path: Path) -> Path:
+    """Where the layout-base record of the font at `font_path` is kept: beside it, as `<stem>.layout-base.json`."""
+    font_path = Path(font_path)
+    return font_path.with_name(font_path.stem + ".layout-base.json")
+
+
+def layout_base_digest(glyph_order: Sequence[str], base_code: str | None) -> str:
+    """The key of a layout base: everything GDEF's and GSUB's bytes follow from but this repository's own code, which is the glyph order, the assembled feature text they are compiled from (the Latin features and `RuneFea.base`), and the Python, fontTools and uharfbuzz versions that compile and serialize them. A caller that reuses a base vouches for the code (`build_senior`)."""
+    digest = hashlib.sha256()
+    for part in (
+        LAYOUT_BASE_FORMAT,
+        platform.python_version(),
+        package_metadata.version("fonttools"),
+        package_metadata.version("uharfbuzz"),
+        json.dumps(list(glyph_order)),
+        base_code or "",
+    ):
+        data = part.encode()
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def reusable_layout(prior: Path | None, digest: str) -> LayoutBase | None:
+    """Return the layout base of the font at `prior` when the record beside it (`layout_base_path`) carries `digest` and the font holds exactly the tables the record names, each with the sha256 the record gives, and None otherwise. The record is written after its font, so a font replaced without its record fails the sha256 comparison unless its tables are the recorded ones anyway."""
+    if prior is None:
+        return None
+    try:
+        record = json.loads(layout_base_path(prior).read_text())
+    except OSError, ValueError:
+        return None
+    if (
+        not isinstance(record, dict)
+        or record.get("format") != LAYOUT_BASE_FORMAT
+        or record.get("digest") != digest
+    ):
+        return None
+    hashes, context = record.get("tables"), record.get("gsub_max_context")
+    if not isinstance(hashes, dict) or not isinstance(context, int) or not set(hashes) <= set(BASE_TABLES):
+        return None
+    from fontTools.ttLib import TTFont, TTLibError
+
+    try:
+        font = TTFont(str(prior), lazy=True)
+    except OSError, TTLibError:
+        return None
+    try:
+        reader = cast(Any, font.reader)
+        if {tag for tag in BASE_TABLES if tag in reader} != set(hashes):
+            return None
+        tables = {tag: reader[tag] for tag in BASE_TABLES if tag in hashes}
+    finally:
+        font.close()
+    if any(hashlib.sha256(data).hexdigest() != hashes[tag] for tag, data in tables.items()):
+        return None
+    return LayoutBase(tables, context)
+
+
+def _fea_texts(fea: str | RuneFea) -> tuple[str, str, str]:
+    """The whole rune FEA, the text GDEF and GSUB are compiled from, and the text GPOS is compiled from. A plain string is all three, so a caller with one hand-written text compiles every table from it."""
+    if isinstance(fea, RuneFea):
+        return fea.text, fea.base, fea.positioning
+    return fea, fea, fea
+
+
+def _compile_features(font: Any, code: str | None, tables: frozenset[str]) -> Any:
+    """Compile `tables` from the feature text `code` into `font` through feaLib, and return the builder, or None when there is no text."""
+    if code is None:
+        return None
+    from fontTools.feaLib.builder import Builder
+
+    builder = Builder(font, io.StringIO(code))
+    builder.build(tables=tables)
+    return builder
+
+
+def _install(font: Any, tag: str, data: bytes) -> None:
+    from fontTools.ttLib.tables.DefaultTable import DefaultTable
+
+    table = DefaultTable(tag)
+    table.data = data
+    font[tag] = table
+
+
+def build_senior(
     glyphs: Mapping,
-    fea: str,
+    fea: str | RuneFea,
     out_path: Path,
     sources: FontSources | None = None,
     variation_sequences: Mapping[int, Mapping[int, str]] | None = None,
     bold_path: Path | None = None,
     fea_path: Path | None = None,
-) -> Path:
-    """Compile `glyphs` and the rune FEA `fea` into the OTF at `out_path` and its FEA sidecar at `fea_path` (by default `out_path` with a `.fea` suffix), and Bold at `bold_path` when one is given, and return `out_path`. With `sources` the font is the whole Senior (the module docstring says what that adds); without them it holds the rune glyphs alone. `variation_sequences` maps each selector to its base code points' glyphs."""
+    reuse_layout: Path | None = None,
+) -> BuiltSenior:
+    """Compile `glyphs` and the rune FEA `fea` into the OTF at `out_path`, its FEA sidecar at `fea_path` (by default `out_path` with a `.fea` suffix) and its layout-base record (`layout_base_path`), and Bold at `bold_path` when one is given. With `sources` the font is the whole Senior (the module docstring says what that adds); without them it holds the rune glyphs alone. `variation_sequences` maps each selector to its base code points' glyphs.
+
+    `reuse_layout` names a font an earlier call wrote. When its layout base has this compile's key (`reusable_layout`), its GDEF and GSUB bytes go into the font as they are, and only GPOS is compiled; otherwise the call compiles everything, as it does with no `reuse_layout`. The key leaves out this repository's code, so only a caller that knows the code has not changed since that font was compiled passes one (`run_build.kern_only_run`, through its Stage A record).
+    """
     from engine.pipeline import font_assembly as builder
     from engine.pipeline.glyph_records import CompiledGlyphSet, compile_glyph_records
+    from fontTools.feaLib.builder import Builder
 
+    text, base_text, positioning_text = _fea_texts(fea)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     glyph_data = _glyph_data(glyphs, sources)
     compiled = CompiledGlyphSet(compile_glyph_records(glyph_data, "senior"))
-    font = builder.build_font(glyph_data, variant="senior", quikscript_fea=fea, compiled=compiled)
+    # An empty `senior_otl` leaves the font without layout tables and with a `usMaxContext` of 0, for the compiles below.
+    font = builder.build_font(
+        glyph_data,
+        variant="senior",
+        quikscript_fea=text,
+        compiled=compiled,
+        senior_otl=builder.CompiledSeniorOTL({}, 0),
+    )
 
     try:
+        latin = cast(str, getattr(font, "_latin_fea"))
+        base_code = builder.assemble_fea(latin, base_text)
+        positioning_code = builder.assemble_fea(latin, positioning_text)
+        digest = layout_base_digest(font.getGlyphOrder(), base_code)
+        base = reusable_layout(reuse_layout, digest)
+        os2 = cast(Any, font["OS/2"])
+        if base is None:
+            _compile_features(font, base_code, Builder.supportedTables - {"GPOS"})
+            # feaLib has set `usMaxContext` over the GSUB it built, and left the 0 when it built none.
+            gsub_max_context = os2.usMaxContext
+        else:
+            if "GDEF" in base.tables:
+                _install(font, "GDEF", base.tables["GDEF"])
+            gsub_max_context = base.gsub_max_context
+        positioned = _compile_features(font, positioning_code, frozenset({"GPOS"}))
+        if positioned is not None and positioning_code != base_code and positioned.markFilterSets_:
+            raise FontSourceError(
+                "a GPOS lookup uses a mark filtering set, which it names by its index among GDEF's sets; GDEF is compiled from another text than GPOS (`RuneFea`), which may number the sets otherwise, so the compile refuses it"
+            )
+        # feaLib has set `usMaxContext` over the tables that are in the font as tables: both on a full compile, GPOS alone beside a reused base, whose GSUB goes in as bytes below.
+        os2.usMaxContext = max(os2.usMaxContext, gsub_max_context)
         add_variation_sequences(font, variation_sequences)
-        pack_gsub.pack_font(font)
-        _check_group_sizes(font)
+        if base is None:
+            pack_gsub.pack_font(font)
+            _check_group_sizes(font)
+        elif "GSUB" in base.tables:
+            _install(font, "GSUB", base.tables["GSUB"])
         regular = _saved(font)
+        layout = _layout_of(regular)
         builder._write_if_changed(out_path, regular)
         fea_code = cast(str, getattr(font, "_fea_code"))
         builder._write_if_changed(fea_path or out_path.with_suffix(".fea"), (fea_code + "\n").encode())
+        record = {
+            "format": LAYOUT_BASE_FORMAT,
+            "digest": digest,
+            "gsub_max_context": gsub_max_context,
+            "tables": {
+                tag: hashlib.sha256(layout.tables[tag]).hexdigest()
+                for tag in BASE_TABLES
+                if tag in layout.tables
+            },
+        }
+        builder._write_if_changed(layout_base_path(out_path), (json.dumps(record, indent=2) + "\n").encode())
     finally:
         font.close()
 
@@ -249,9 +428,9 @@ def build_font(
             glyph_data,
             variant="senior",
             bold=True,
-            quikscript_fea=fea,
+            quikscript_fea=text,
             compiled=compiled,
-            senior_otl=_layout_of(regular),
+            senior_otl=layout,
         )
         try:
             add_variation_sequences(bold, variation_sequences)
@@ -259,4 +438,25 @@ def build_font(
         finally:
             bold.close()
 
-    return out_path
+    return BuiltSenior(out_path, base is not None)
+
+
+def build_font(
+    glyphs: Mapping,
+    fea: str | RuneFea,
+    out_path: Path,
+    sources: FontSources | None = None,
+    variation_sequences: Mapping[int, Mapping[int, str]] | None = None,
+    bold_path: Path | None = None,
+    fea_path: Path | None = None,
+) -> Path:
+    """Compile the font as `build_senior` does with no layout base to reuse, and return `out_path`."""
+    return build_senior(
+        glyphs,
+        fea,
+        out_path,
+        sources=sources,
+        variation_sequences=variation_sequences,
+        bold_path=bold_path,
+        fea_path=fea_path,
+    ).path

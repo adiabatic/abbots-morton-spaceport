@@ -519,6 +519,13 @@ class TestBehaviorClasses:
 
 
 class TestEmitGpos:
+    def test_the_gpos_text_is_the_curs_feature_then_the_kern_lookup(self, spec, glyphs):
+        """The compile reads the two apart (`compile_font.RuneFea`), and no kern plan reaches the `curs` feature."""
+        curs = emit_gpos.emit_curs(glyphs, spec=spec)
+        assert emit_gpos.emit_gpos(glyphs, spec=spec) == curs
+        assert emit_gpos.emit_gpos(glyphs, spec=spec, kern=emit_gpos.KernPlan()) == curs
+        assert emit_gpos.join_gpos(curs, "kerned\n") == curs + "\nkerned\n"
+
     def test_four_height_lookups_emitted(self, spec, glyphs):
         curs = emit_gpos.emit_gpos(glyphs, spec=spec)
         for y in (0, 5, 6, 8):

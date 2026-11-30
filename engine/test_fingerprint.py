@@ -358,6 +358,58 @@ def test_a_kern_edit_moves_only_the_rune_s_kern_line_and_the_suite_closure(tmp_p
     )
 
 
+def test_a_file_is_parsed_once_for_each_content_and_no_projection_changes_the_parse(tmp_path, monkeypatch):
+    """`_parsed` keeps each file's parse by content, so a key's two lines for one rune file, and every later key of the process, share it. Each projection therefore has to leave the document as it found it: after every digest has been taken, the kept parse still equals a fresh one, and the digests come out as they first did. An edit is another content, so it is parsed and its digests move."""
+    root = _fake_repo(tmp_path)
+    rune = root / "glyph_data" / "runes" / "qsPea.yaml"
+    rune.write_text(
+        KERNED_RUNE.replace("kern:", "notes: A note.\nductus: {draw: Down.}\nkern:").replace(
+            "by: -2", "by: -2, why: A rationale"
+        )
+    )
+    glyphs = root / fingerprint.GLYPH_KERN_PATH
+    glyphs.write_text(
+        "glyphs:\n  period: {bitmap: ['#'], kern: [{right: {family: qsPea}, by: -1, why: Why.}]}\n"
+    )
+    allow = root / fingerprint.CONTACT_ALLOW_LABEL
+    allow.write_text("- {signature: 'contact:a:b', why: Blessed.}\n")
+    loads: list[str] = []
+    real_load = fingerprint.yaml.load
+
+    def counting_load(text, Loader):
+        loads.append(text)
+        return real_load(text, Loader=Loader)
+
+    monkeypatch.setattr(fingerprint.yaml, "load", counting_load)
+    fingerprint._parsed.cache_clear()
+
+    def digests():
+        return (
+            fingerprint.rune_file_digest(rune),
+            fingerprint.rune_kern_digest(rune),
+            fingerprint.rune_document_digest(rune),
+            fingerprint.glyph_file_digest(glyphs),
+            fingerprint.glyph_kern_digest(glyphs),
+            fingerprint.yaml_data_digest(glyphs),
+            fingerprint.contact_allow_digest(allow),
+        )
+
+    first = digests()
+    assert loads == [rune.read_text(), allow.read_text()]
+    kept = fingerprint._parsed(rune.read_bytes(), fingerprint._load_yaml)
+    assert kept == real_load(rune.read_text(), Loader=fingerprint._SAFE_LOADER)
+    assert fingerprint._parsed(glyphs.read_bytes(), fingerprint._load_yaml_stream) == list(
+        fingerprint.yaml.load_all(glyphs.read_text(), Loader=fingerprint._SAFE_LOADER)
+    )
+    assert digests() == first
+    assert len(loads) == 2
+    rune.write_text(rune.read_text().replace("by: -2", "by: -1"))
+    edited = digests()
+    assert len(loads) == 3
+    assert edited[0] == first[0] and edited[1] != first[1] and edited[3:] == first[3:]
+    fingerprint._parsed.cache_clear()
+
+
 def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
     """The full font compile reads the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules and the glyph-name map beside the runes (`font_data_paths`). No table depends on them, so an edit to one moves neither the tables' stamp nor any Stage A component, only its own font-data line in the run_build skip key, which the cycle reads as a kern-only rebuild. glyph_data/punctuation.yaml, which holds the angle parentheses, keeps its table-side data line, because the namer dot's glyphs come from it. The registry, glyph_data/script.yaml, which the fake repo holds beside them, is no glyph file and is not in the list."""
     root = _fake_repo(tmp_path)

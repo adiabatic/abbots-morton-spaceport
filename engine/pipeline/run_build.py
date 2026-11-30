@@ -1402,8 +1402,9 @@ def _run_glyph_chain(
     out_dir: Path,
     commit: str | None,
     inventory_inputs: str | None = None,
+    reuse_layout: Path | None = None,
 ) -> dict:
-    """Run the glyph chain over one build's tables: minting, the kern stage (`kern.run_stage`, which writes `kern.tsv` and raises on `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE`, `E-KERN-NARROWER` or a broken break invariant), the defect gates with every kerned break at its kerned offset, the feature emission (the kern lookup from `emit_gpos.kern_plan`, and the namer dot's mid-word glyphs from `compile_font.FontSources.midword_glyphs`), the compile of Regular and Bold with the non-Quikscript part of glyph_data/ (`compile_font.load_font_sources`) and read-back of both, then write `kern-classes.json` (`kern.write_classes`, once read-back has passed, so it always describes the font beside it) and the glyph-facts sidecar the `data-expect` checker reads (`glyph_facts.publish`, which holds it to the compiled font's glyph order), the kerning view's inventory when `inventory_inputs` names the tables' stamp (`kern_inventory.write_inventory`, which keeps a `kern-inventory.json` already stamped for these tables and Manual pages, and otherwise settles its witnesses through the kernel and checks them against the font just compiled), and `pipeline_summary.json`. It reads the spec and the tables and writes nothing the table-only branch reads; `kern_only_run` runs it alone over the tables on disk. The `[t] readback` line carries `readback_tokens` for `commit`, the commit `run` took before the build read its inputs, and is printed before a failed read-back raises, so a build that falls through the headroom floor still records its figures."""
+    """Run the glyph chain over one build's tables: minting, the kern stage (`kern.run_stage`, which writes `kern.tsv` and raises on `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE`, `E-KERN-NARROWER` or a broken break invariant), the defect gates with every kerned break at its kerned offset, the feature emission (the kern lookup from `emit_gpos.kern_plan`, and the namer dot's mid-word glyphs from `compile_font.FontSources.midword_glyphs`), the compile of Regular and Bold with the non-Quikscript part of glyph_data/ (`compile_font.load_font_sources`), which takes GDEF and GSUB from the font `reuse_layout` names when that font's layout base is this compile's (`compile_font.build_senior`; the `[t] compile_font` line says `layout=reused` or `layout=compiled`), and read-back of both, then write `kern-classes.json` (`kern.write_classes`, once read-back has passed, so it always describes the font beside it) and the glyph-facts sidecar the `data-expect` checker reads (`glyph_facts.publish`, which holds it to the compiled font's glyph order), the kerning view's inventory when `inventory_inputs` names the tables' stamp (`kern_inventory.write_inventory`, which keeps a `kern-inventory.json` already stamped for these tables and Manual pages, and otherwise settles its witnesses through the kernel and checks them against the font just compiled), and `pipeline_summary.json`. It reads the spec and the tables and writes nothing the table-only branch reads; `kern_only_run` runs it alone over the tables on disk. The `[t] readback` line carries `readback_tokens` for `commit`, the commit `run` took before the build read its inputs, and is printed before a failed read-back raises, so a build that falls through the headroom floor still records its figures."""
     console.phase("glyph_minting")
     start = time.perf_counter()
     cell_glyphs = mint_cell_glyphs(spec, tables)
@@ -1448,15 +1449,16 @@ def _run_glyph_chain(
         )
         + "\n"
     )
-    gpos_fea = emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan)
-    fea = gsub_plan.fea_text + "\n" + gpos_fea
+    fea = compile_font.RuneFea(
+        gsub_plan.fea_text, emit_gpos.emit_curs(curs_glyphs, spec=spec), emit_gpos.emit_kern(kern_plan)
+    )
     console.timing("emit_gsub_gpos", time.perf_counter() - start)
 
     console.phase("compile_font")
     start = time.perf_counter()
     all_glyphs = {**curs_glyphs, **variation.glyphs, **dots}
     bold_path = out_dir / BOLD_FONT
-    font_path = compile_font.build_font(
+    built = compile_font.build_senior(
         all_glyphs,
         fea,
         out_dir / "Senior-Regular.otf",
@@ -1464,8 +1466,14 @@ def _run_glyph_chain(
         variation_sequences=variation.sequences,
         bold_path=bold_path,
         fea_path=out_dir / FEA_FILE,
+        reuse_layout=reuse_layout,
     )
-    console.timing("compile_font", time.perf_counter() - start)
+    font_path = built.path
+    console.timing(
+        "compile_font",
+        time.perf_counter() - start,
+        f"layout={'reused' if built.layout_reused else 'compiled'}",
+    )
 
     console.phase("readback")
     start = time.perf_counter()
@@ -2436,8 +2444,10 @@ def kern_only_staging() -> Path:
 
 
 def _publish_kern_only(staging: Path, summary: dict) -> dict:
-    """Move what a passing kern-only glyph chain wrote under `staging` into `OUT_DIR`, and return the summary as published, which names the font at its place there. When any file's bytes change, pipeline_summary.json is deleted first and written last, so a pass killed partway leaves no summary beside a font it does not describe, and the next cycle refuses the build as a gates-only rerun's base (`run_build_gates.gates_only_base`) and rebuilds. A file whose bytes are unchanged is left in place."""
+    """Move what a passing kern-only glyph chain wrote under `staging` into `OUT_DIR`, and return the summary as published, which names Regular and Bold at their places there. When any file's bytes change, pipeline_summary.json is deleted first and written last, so a pass killed partway leaves no summary beside a font it does not describe, and the next cycle refuses the build as a gates-only rerun's base (`run_build_gates.gates_only_base`) and rebuilds. A file whose bytes are unchanged is left in place."""
     published = {**summary, "font": str(OUT_DIR / "Senior-Regular.otf")}
+    if "bold_font" in summary:
+        published["bold_font"] = str(OUT_DIR / BOLD_FONT)
     summary_path = OUT_DIR / "pipeline_summary.json"
     staged = sorted(path for path in staging.iterdir() if path.is_file() and path.name != summary_path.name)
     changed = [
@@ -2457,7 +2467,7 @@ def _publish_kern_only(staging: Path, summary: dict) -> dict:
 def kern_only_run(*, started: float) -> None:
     """Run `python -m engine.pipeline.run_build --kern-only`: recompile the font over the tables on disk after an edit that moved only runes' `kern` blocks or the font's non-Quikscript data (`artifact_cycle.kern_only_rebuild`, `fingerprint.font_data_lines`). A kern block reaches no table (the spec dump leaves it out), no settlement and no review unit, and the font data reaches only the glyphs and features no Quikscript text reaches, so this runs the glyph chain alone (`_run_glyph_chain`): the kern stage, the defect gates at the kerned offsets, the emission, the compile and read-back, which give `kern.tsv`, `kern-classes.json`, the glyph-facts sidecar (`glyph_facts.FILE_NAME`), `behavior_classes.json`, Senior-Regular.otf, Senior-Bold.otf and `pipeline_summary.json`. It builds no kern inventory: `kern-inventory.json` depends on no `kern` block (`kern_inventory`), and the staged publish moves only the files the chain wrote, so the build's inventory stays in place. The string replay, the witness stage, the shipped-order walk and the Manual-pin gate do not run: their summaries stand beside the new font.
 
-    It stands on the Stage A record, which it carries forward and never writes. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`artifact_cycle.stage_a_current`): a run writes that record only once its gates pass, and every run that rewrites the gate summaries deletes it first, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red rerun's, and only a full build can say. It also reads the build a `--gates-only` pass reads and refuses the same way (`run_build_gates.gates_only_base`), and refuses when the Manual-pin summary does not read.
+    It stands on the Stage A record, which it carries forward and never writes. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`artifact_cycle.stage_a_current`): a run writes that record only once its gates pass, and every run that rewrites the gate summaries deletes it first, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red rerun's, and only a full build can say. It also reads the build a `--gates-only` pass reads and refuses the same way (`run_build_gates.gates_only_base`), and refuses when the Manual-pin summary does not read. The matching record is also what lets the chain take GDEF and GSUB, which no kern block reaches, from the font under `OUT_DIR` instead of compiling them (`compile_font.build_senior`'s `reuse_layout`): that font's layout base is keyed on everything those tables follow from but this repository's code, and the record shows the code is the code that compiled it. When the base's key is not this compile's, as after a font-data edit that changes the glyph order or a Latin feature, the chain compiles everything.
 
     The glyph chain runs into `kern_only_staging()`, and its files replace the build's only once read-back has passed (`_publish_kern_only`). So a kern error, an emission or compile error, or a read-back divergence is recorded red and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. A Stage A input that moves while the pass runs may have reached the staged font, so the pass then publishes nothing and stops red. Once published, the gate is evaluated over the new summary and the standing Manual-pin summary; run_build's green is recorded only when no input but kern lines and font-data lines moved since the last green (`artifact_cycle.kern_only_rebuild`), and otherwise the pass says which input kept it from recording one. It lives here, inside the tables' stamp like `full_run`, because it writes build artifacts.
     """
@@ -2507,7 +2517,9 @@ def kern_only_run(*, started: float) -> None:
     console.phase("run_total")
     start = time.perf_counter()
     try:
-        staged = _run_glyph_chain(spec, base.tables, staging, head_commit())
+        staged = _run_glyph_chain(
+            spec, base.tables, staging, head_commit(), reuse_layout=OUT_DIR / "Senior-Regular.otf"
+        )
     except (
         kern.KernError,
         kern.KernInternalError,
@@ -2523,7 +2535,6 @@ def kern_only_run(*, started: float) -> None:
             status="FAILED",
             key=before,
         )
-    _collect_glyph_chain()
     if fingerprint.stage_a(REPO_ROOT) != stage:
         run_build_gates._exit_red(
             f"a Stage A input changed while --kern-only ran, so the font under {staging} may not be the Stage A record's; nothing under {OUT_DIR} changed",
@@ -2569,7 +2580,7 @@ def cli() -> None:
     refusal = spec_load.small_alphabet_refusal("run_build")
     if refusal is not None:
         raise SystemExit(refusal)
-    # The batch's large live heap is mostly acyclic, so the collector stays frozen and off; the glyph chain's feaLib and fontTools cycles are the exception, which `run` frees with one collect (`_collect_glyph_chain`).
+    # The batch's large live heap is mostly acyclic, so the collector stays frozen and off; the glyph chain's feaLib and fontTools cycles are the exception, which `run` frees with one collect (`_collect_glyph_chain`). A `--kern-only` pass makes none: it ends once it has published the chain's files, so a collect would only delay that.
     gc.freeze()
     gc.disable()
     run_build_gates._run_cli()

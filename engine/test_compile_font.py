@@ -1,5 +1,6 @@
 """Integration tests for `compile_font.build_font`. The mini font: six glyphs of four mini-spec letters and a hand-written settlement lookup compiled through `font_assembly.build_font`'s `quikscript_fea=` path, then shaped and classified. The full font: the checked-in runes' raw glyphs and variation glyphs compiled with the non-Quikscript part (`compile_font.load_font_sources`), then compared glyph for glyph with the Junior `build_family` builds from the same glyph files, and its Bold with its Regular."""
 
+import json
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -176,6 +177,7 @@ def full(tmp_path_factory):
     junior = build_family.build_mono_and_junior(directory, ("junior",))[0]
     return SimpleNamespace(
         spec=spec,
+        glyphs=glyphs,
         sources=sources,
         variation=variation,
         regular=regular,
@@ -310,6 +312,136 @@ class TestTheFullFont:
         assert font_assembly.load_glyph_data(glyph_data)["glyphs"] == {"a": {"bitmap": ["#"]}}
         with pytest.raises(ValueError, match="heights"):
             font_assembly.load_glyph_data(glyph_data / "script.yaml")
+
+
+CURS_FEA = (
+    "feature curs {\n    lookup t_curs {\n"
+    "        pos cursive qsPea <anchor NULL> <anchor 250 0>;\n"
+    "        pos cursive qsTea <anchor 50 0> <anchor NULL>;\n"
+    "    } t_curs;\n} curs;\n"
+)
+OTHER_FEA = NOOP_FEA.replace("qsTea by qsPea", "qsBay by qsPea")
+
+
+def _kern_fea(value: int) -> str:
+    """A kern lookup of the shape `emit_gpos.emit_kern` writes: a value lookup, and a contextual lookup under `kern` that invokes it."""
+    return (
+        f"lookup t_kern_value {{\n    pos [qsPea] <0 0 {value} 0>;\n}} t_kern_value;\n"
+        "feature kern {\n    lookup t_kern {\n"
+        "        pos [qsPea]' lookup t_kern_value [qsTea];\n"
+        "    } t_kern;\n} kern;\n"
+    )
+
+
+class TestTheLayoutBase:
+    """A kern edit changes GPOS alone, so a compile may take GDEF and GSUB from a font an earlier compile wrote (`compile_font.build_senior`'s `reuse_layout`), and the font it writes is the one a compile of everything writes, byte for byte."""
+
+    def _build(self, full, directory, fea, **kwargs):
+        directory.mkdir()
+        return compile_font.build_senior(
+            full.glyphs,
+            fea,
+            directory / "Senior-Regular.otf",
+            sources=full.sources,
+            variation_sequences=full.variation.sequences,
+            bold_path=directory / "Senior-Bold.otf",
+            **kwargs,
+        )
+
+    def _files(self, directory):
+        return {path.name: path.read_bytes() for path in sorted(directory.iterdir())}
+
+    def test_the_rune_fea_s_parts_join_as_the_emitters_text_does(self):
+        fea = compile_font.RuneFea("substitution\n", "curs\n", "kern\n")
+        assert fea.text == "substitution\n" + "\n" + emit_gpos.join_gpos("curs\n", "kern\n")
+        assert fea.base == "substitution\n\ncurs\n"
+        assert fea.positioning == "curs\n\nkern\n"
+        assert compile_font.RuneFea("substitution\n", "curs\n").positioning == "curs\n"
+
+    @pytest.mark.parametrize(
+        "first_kern", ["", _kern_fea(-50)], ids=["no-kern-before", "another-value-before"]
+    )
+    def test_a_kern_edit_reuses_the_base_and_writes_the_font_a_compile_of_everything_writes(
+        self, full, tmp_path, first_kern
+    ):
+        first = self._build(full, tmp_path / "first", compile_font.RuneFea(NOOP_FEA, CURS_FEA, first_kern))
+        assert not first.layout_reused
+        edited = compile_font.RuneFea(NOOP_FEA, CURS_FEA, _kern_fea(-100))
+        whole = self._build(full, tmp_path / "whole", edited)
+        reused = self._build(full, tmp_path / "reused", edited, reuse_layout=first.path)
+        assert not whole.layout_reused and reused.layout_reused
+        assert self._files(tmp_path / "reused") == self._files(tmp_path / "whole")
+        assert compile_font.layout_base_path(reused.path).name == "Senior-Regular.layout-base.json"
+        assert (
+            compile_font.layout_base_path(reused.path).read_bytes()
+            == compile_font.layout_base_path(first.path).read_bytes()
+        )
+        report = readback.verify_bold(reused.path, tmp_path / "reused" / "Senior-Bold.otf")
+        assert report["glyphs"] > 0
+        with _open(reused.path) as font:
+            assert {"GDEF", "GSUB", "GPOS"} <= set(font.keys())
+            assert font["OS/2"].usMaxContext == _open(whole.path)["OS/2"].usMaxContext
+
+    def test_a_base_compiled_from_another_text_is_not_reused(self, full, tmp_path):
+        first = self._build(full, tmp_path / "first", compile_font.RuneFea(NOOP_FEA, CURS_FEA))
+        other = compile_font.RuneFea(OTHER_FEA, CURS_FEA, _kern_fea(-100))
+        whole = self._build(full, tmp_path / "whole", other)
+        again = self._build(full, tmp_path / "again", other, reuse_layout=first.path)
+        assert not again.layout_reused
+        assert self._files(tmp_path / "again") == self._files(tmp_path / "whole")
+
+    def test_another_glyph_order_is_another_base(self, full):
+        order = _open(full.regular).getGlyphOrder()
+        assert compile_font.layout_base_digest(order, "text") == compile_font.layout_base_digest(
+            list(order), "text"
+        )
+        assert compile_font.layout_base_digest(order, "text") != compile_font.layout_base_digest(
+            order[1:], "text"
+        )
+        assert compile_font.layout_base_digest(order, "text") != compile_font.layout_base_digest(
+            order, "another text"
+        )
+
+    @pytest.mark.parametrize("damage", ["no-record", "another-format", "another-font", "not-a-font"])
+    def test_a_font_its_record_does_not_describe_is_not_reused(self, full, tmp_path, damage):
+        """The record is written after its font, so a font replaced without its record is told apart by its tables' sha256."""
+        fea = compile_font.RuneFea(NOOP_FEA, CURS_FEA)
+        first = self._build(full, tmp_path / "first", fea)
+        record = compile_font.layout_base_path(first.path)
+        digest = json.loads(record.read_text())["digest"]
+        assert compile_font.reusable_layout(first.path, digest) is not None
+        assert compile_font.reusable_layout(first.path, "0" * 64) is None
+        assert compile_font.reusable_layout(None, digest) is None
+        if damage == "no-record":
+            record.unlink()
+        elif damage == "another-format":
+            record.write_text(json.dumps({**json.loads(record.read_text()), "format": "ams-layout-base/0"}))
+        elif damage == "another-font":
+            other = self._build(full, tmp_path / "other", compile_font.RuneFea(OTHER_FEA, CURS_FEA))
+            first.path.write_bytes(other.path.read_bytes())
+        else:
+            first.path.write_bytes(b"not a font")
+        assert compile_font.reusable_layout(first.path, digest) is None
+        again = self._build(full, tmp_path / "again", fea, reuse_layout=first.path)
+        assert not again.layout_reused
+
+    def test_a_gpos_lookup_with_a_mark_filtering_set_is_refused_when_gdef_comes_from_another_text(
+        self, inputs, tmp_path
+    ):
+        """A lookup names its mark filtering set by the set's index in GDEF, and GDEF is compiled from the base text, which could number the sets otherwise. One hand-written text compiles every table from itself, so there the flag stands."""
+        glyphs, fea, names = inputs
+        filtered = (
+            "feature kern {\n    lookup t_filtered {\n"
+            f"        lookupflag UseMarkFilteringSet [{names[CellId('qsPea', 'full', 'y6', None, ())]}];\n"
+            "        pos qsIt <0 0 -50 0>;\n"
+            "    } t_filtered;\n} kern;\n"
+        )
+        with pytest.raises(compile_font.FontSourceError, match="mark filtering set"):
+            compile_font.build_font(glyphs, compile_font.RuneFea(fea, "", filtered), tmp_path / "Split.otf")
+        assert not (tmp_path / "Split.otf").exists()
+        compile_font.build_font(glyphs, fea + filtered, tmp_path / "Whole.otf")
+        with _open(tmp_path / "Whole.otf") as font:
+            assert font["GDEF"].table.MarkGlyphSetsDef is not None
 
 
 class TestTheVariationGlyphs:

@@ -646,17 +646,8 @@ def _glyph_inventory(compiled: CompiledGlyphSet, variant: str, pixel_height: int
     return _GlyphInventory(glyphs_def, glyph_order, cmap, name_to_codepoint)
 
 
-def _assemble_fea(
-    glyph_data: GlyphData,
-    inventory: _GlyphInventory,
-    variant: str,
-    pixel_width: int,
-    pixel_height: int,
-    quikscript_fea: str | None,
-) -> str | None:
-    """Return the feature file a variant compiles, or None for mono, which copies Departure Mono's tables. Junior and Senior compile the Latin `kern`, `ccmp` and `mark` features their records give, then `quikscript_fea`, the caller's Quikscript feature code (see `build_font`)."""
-    if variant == "mono":
-        return None
+def _latin_fea(glyph_data: GlyphData, inventory: _GlyphInventory, pixel_width: int, pixel_height: int) -> str:
+    """Return the Latin `kern`, `ccmp` and `mark` features a proportional variant's records give, as one text, empty when they give none."""
     glyphs_def = inventory.glyphs_def
     fea_code_parts = []
 
@@ -675,9 +666,12 @@ def _assemble_fea(
     if mark_fea:
         fea_code_parts.append(mark_fea)
 
-    if quikscript_fea:
-        fea_code_parts.append(quikscript_fea)
+    return "\n\n".join(fea_code_parts)
 
+
+def assemble_fea(latin_fea: str, quikscript_fea: str | None) -> str | None:
+    """Return the feature file Junior and Senior compile: the Latin features (`_latin_fea`), then `quikscript_fea`, the caller's Quikscript feature code (see `build_font`), or None when both are empty. `build_font` leaves the Latin text in the font's `_latin_fea` attribute, so a caller that compiles the features itself assembles another Quikscript text over the same Latin features (engine/pipeline/compile_font.py)."""
+    fea_code_parts = [part for part in (latin_fea, quikscript_fea) if part]
     if not fea_code_parts:
         return None
     return "\n\n".join(fea_code_parts)
@@ -700,7 +694,7 @@ def build_font(
     compiled: CompiledGlyphSet | None = None,
     senior_otl: CompiledSeniorOTL | None = None,
 ) -> TTFont:
-    """Build a CFF OpenType font for one variant and style and return the unsaved TTFont, its feature code in the `_fea_code` attribute (None for Mono). The callers save it and the feature code themselves.
+    """Build a CFF OpenType font for one variant and style and return the unsaved TTFont, its feature code in the `_fea_code` attribute and the Latin part of that code in `_latin_fea` (both None for Mono). The callers save it and the feature code themselves.
 
     Args:
         variant: "mono", "junior", or "senior".
@@ -708,7 +702,7 @@ def build_font(
         bold: Widen each drawn pixel by `pixel_width // 2` units to the right, and name and style-link the font as Bold. The pixel grid, advance widths, and anchors do not change.
         quikscript_fea: The caller's Quikscript feature code, which goes after `mark`: for Senior, the rune FEA (engine/pipeline/compile_font.py), and for Junior, the stylistic sets and the namer dot (engine/pipeline/build_family.py). Mono ignores it.
         compiled: The variant's records (`glyph_records.compile_glyph_records`). `bold` does not affect them, so a caller building both styles compiles them once. When None, the build compiles its own.
-        senior_otl: Senior's GDEF, GSUB and GPOS as another build of the same glyph order compiled them, used only for Senior. When given, the build writes these bytes instead of compiling the feature code.
+        senior_otl: Senior's GDEF, GSUB and GPOS as another build of the same glyph order compiled them, used only for Senior. When given, the build writes these bytes instead of compiling the feature code; with no table in it, the font is left without layout tables for the caller to compile (engine/pipeline/compile_font.py).
     """
     metadata = glyph_data.get("metadata", {})
     is_proportional = variant != "mono"
@@ -943,7 +937,9 @@ def build_font(
     if bold:
         fb.font["head"].macStyle |= 0x01  # pyright: ignore[reportAttributeAccessIssue]  # Bold bit
 
-    fea_code = _assemble_fea(glyph_data, inventory, variant, pixel_width, pixel_height, quikscript_fea)
+    # Mono compiles no feature code: it copies Departure Mono's tables below.
+    latin_fea = None if variant == "mono" else _latin_fea(glyph_data, inventory, pixel_width, pixel_height)
+    fea_code = None if latin_fea is None else assemble_fea(latin_fea, quikscript_fea)
     if fea_code is not None:
         if is_senior and senior_otl is not None:
             for tag, data in senior_otl.tables.items():
@@ -967,6 +963,7 @@ def build_font(
 
     font = fb.font
     font._fea_code = fea_code  # pyright: ignore[reportAttributeAccessIssue]
+    font._latin_fea = latin_fea  # pyright: ignore[reportAttributeAccessIssue]
     return font
 
 

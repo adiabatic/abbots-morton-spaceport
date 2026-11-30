@@ -1,6 +1,6 @@
 """Publish the six shipped fonts, Mono, Junior and Senior in Regular and Bold, into site/ under their shipped file names (`uv run python -m engine.tools.build_fonts`, which `make all` runs with `--build`). The font suite's session publishes through the same function before it collects, without `--build`.
 
-Mono and Junior come from the rune files and the non-Quikscript glyph files (`build_family.build_mono_and_junior`), which need no settlement table, so they build while the tables are stale or absent. Senior is run_build's build: the command copies engine/out/build/Senior-Regular.otf and Senior-Bold.otf, and before it writes anything it refuses with `StaleSeniorError`, naming the build command, when either is missing or no longer the build of its inputs (`senior_staleness`). `--build` runs that build first (`RUN_BUILD_COMMAND`) when the Senior is not current, and refuses only when the build fails. The glyph-facts sidecar the `data-expect` checker reads stays beside the build under engine/out/build (`glyph_facts.FILE_NAME`), so site/, which the deploy uploads whole, holds only what the site serves. The staleness decision reads run_build's own records:
+Mono and Junior come from the rune files and the non-Quikscript glyph files (`build_family.build_mono_and_junior`), which need no settlement table, so they build while the tables are stale or absent. Senior is run_build's build: the command copies engine/out/build/Senior-Regular.otf and Senior-Bold.otf, and before it writes anything it refuses with `StaleSeniorError`, naming the build command, when either is missing or no longer the build of its inputs (`senior_staleness`). `--build` runs that build first (`RUN_BUILD_COMMAND`) when the Senior is not current, as its `--kern-only` pass when only kern blocks or font data moved since the last green build (`kern_only_suffices`), and refuses only when the build fails. The glyph-facts sidecar the `data-expect` checker reads stays beside the build under engine/out/build (`glyph_facts.FILE_NAME`), so site/, which the deploy uploads whole, holds only what the site serves. The staleness decision reads run_build's own records:
 
 - the run_build green record (`cycle_paths.BUILD_GREEN`) must hold every line of the run_build skip key (`artifact_cycle.run_build_skip_lines`) as it reads on disk, a gate-side line aside (`artifact_cycle.gate_side_label`), since no font reads one;
 - the Stage A record must be present (`fingerprint.read_stage_a`), since a build deletes it before its first write under engine/out/build and writes it back only once its gates pass, so its absence means a build that wrote there stopped or failed since the green one.
@@ -28,6 +28,7 @@ BUILD_OUT = Path("engine") / "out" / "build"
 SENIOR_SOURCES = {"Regular": "Senior-Regular.otf", "Bold": "Senior-Bold.otf"}
 RUN_BUILD_MODULE = "engine.pipeline.run_build"
 RUN_BUILD_COMMAND = f"uv run python -m {RUN_BUILD_MODULE}"
+KERN_ONLY_FLAG = "--kern-only"
 
 
 class StaleSeniorError(Exception):
@@ -75,20 +76,42 @@ def require_current_senior(root: Path = REPO_ROOT) -> None:
         )
 
 
+def kern_only_suffices(root: Path = REPO_ROOT) -> bool:
+    """Whether `run_build --kern-only` rebuilds the stale Senior under `root` and records its green: only kern lines and font-data lines moved since the last green build, and the build on disk is one that pass stands on. These are the artifact cycle's own conditions for planning that pass (`artifact_cycle.kern_only_rebuild`, `gates_only_base_present`, `stage_a_current`), so `make all` after a kern edit recompiles the font over the tables on disk, as a cycle pass does, instead of running the whole build. The two checks of the build on disk read the live checkout, so for any other `root` the answer is no."""
+    from engine.tools import cycle_paths
+    from engine.tools.artifact_cycle import (
+        gates_only_base_present,
+        kern_only_rebuild,
+        read_green_record,
+        run_build_skip_files,
+        stage_a_current,
+    )
+
+    root = Path(root)
+    if root != REPO_ROOT:
+        return False
+    record = read_green_record(cycle_paths.BUILD_GREEN)
+    return (
+        kern_only_rebuild(record, run_build_skip_files(root)) is not None
+        and gates_only_base_present()
+        and stage_a_current(root)
+    )
+
+
 def build_stale_senior(root: Path = REPO_ROOT) -> None:
-    """Run the Senior's build (`RUN_BUILD_COMMAND`, in a child with the terminal as its output) when `senior_staleness` gives a reason, and raise `StaleSeniorError` when the build fails or leaves the Senior stale."""
+    """Run the Senior's build (in a child with the terminal as its output) when `senior_staleness` gives a reason, and raise `StaleSeniorError` when the build fails or leaves the Senior stale. The build is `RUN_BUILD_COMMAND`, with `KERN_ONLY_FLAG` when that pass suffices (`kern_only_suffices`)."""
     reason = senior_staleness(root)
     if reason is None:
         return
-    print(
-        f"build_fonts: the build's Senior is not current ({reason}); building it with `{RUN_BUILD_COMMAND}`"
-    )
+    flags = [KERN_ONLY_FLAG] if kern_only_suffices(root) else []
+    command = " ".join([RUN_BUILD_COMMAND, *flags])
+    print(f"build_fonts: the build's Senior is not current ({reason}); building it with `{command}`")
     sys.stdout.flush()
-    returncode = subprocess.run([sys.executable, "-m", RUN_BUILD_MODULE], cwd=root, check=False).returncode
+    returncode = subprocess.run(
+        [sys.executable, "-m", RUN_BUILD_MODULE, *flags], cwd=root, check=False
+    ).returncode
     if returncode != 0:
-        raise StaleSeniorError(
-            f"`{RUN_BUILD_COMMAND}` failed (exit {returncode}), so the Senior is not published"
-        )
+        raise StaleSeniorError(f"`{command}` failed (exit {returncode}), so the Senior is not published")
     require_current_senior(root)
 
 

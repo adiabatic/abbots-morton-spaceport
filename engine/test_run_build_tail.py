@@ -84,17 +84,26 @@ def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True):
         ),
     )
     monkeypatch.setattr(run_build.emit_gsub, "behavior_classes", lambda plan: [])
-    monkeypatch.setattr(run_build.emit_gpos, "emit_gpos", lambda glyphs, spec, kern=None: "")
+    monkeypatch.setattr(run_build.emit_gpos, "emit_curs", lambda glyphs, spec: "")
     monkeypatch.setattr(run_build.emit_gpos, "cursive_registrations", lambda glyphs, spec: {})
 
-    def build_font(glyphs, fea, path, sources=None, variation_sequences=None, bold_path=None, fea_path=None):
+    def build_senior(
+        glyphs,
+        fea,
+        path,
+        sources=None,
+        variation_sequences=None,
+        bold_path=None,
+        fea_path=None,
+        reuse_layout=None,
+    ):
         events.append("compile")
         if on_compile is not None:
             on_compile()
         path.write_bytes(b"not a font")
-        return path
+        return run_build.compile_font.BuiltSenior(path, False)
 
-    monkeypatch.setattr(run_build.compile_font, "build_font", build_font)
+    monkeypatch.setattr(run_build.compile_font, "build_senior", build_senior)
     monkeypatch.setattr(
         run_build.readback,
         "verify_font",

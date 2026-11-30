@@ -29,6 +29,7 @@ The fonts and `uv.lock`, which a version bump rewrites, have version-blind diges
 from __future__ import annotations
 
 import ast
+import functools
 import hashlib
 import json
 import struct
@@ -465,13 +466,19 @@ def _load_yaml_stream(text: str) -> object:
     return list(yaml.load_all(text, Loader=_SAFE_LOADER))
 
 
+@functools.lru_cache(maxsize=1024)
+def _parsed(raw: bytes, load: Callable[[str], object]) -> object:
+    """Parse one file's bytes with `load`, once per process for each content. One key reads every rune file twice, for its data line and its kern line, and one pass computes several keys, each reading the files again, so the parse, which is most of a key's cost, is kept by content. Every caller's projection builds new containers and leaves what it is given as it was, which engine/test_fingerprint.py holds them to, so the parsed document is shared."""
+    return load(raw.decode())
+
+
 def _projected_digest(
     path: Path, project: Callable[[object], object], load: Callable[[str], object] = _load_yaml
 ) -> str:
-    """Return the SHA-256 of a file's parsed content after `project`, so comments, formatting, and whatever `project` drops don't affect it. `load` parses the text, one YAML document by default. A file that fails to parse or serialize digests to its raw bytes, so a malformed file still changes the digest and two broken drafts don't share a value."""
+    """Return the SHA-256 of a file's parsed content after `project`, so comments, formatting, and whatever `project` drops don't affect it. `load` parses the text, one YAML document by default (`_parsed`, which keeps the parse by content, so every call still reads the file). A file that fails to parse or serialize digests to its raw bytes, so a malformed file still changes the digest and two broken drafts don't share a value."""
     raw = path.read_bytes()
     try:
-        payload = json.dumps(project(load(raw.decode())), ensure_ascii=False).encode()
+        payload = json.dumps(project(_parsed(raw, load)), ensure_ascii=False).encode()
     except yaml.YAMLError, UnicodeDecodeError, TypeError, ValueError:
         return hashlib.sha256(raw).hexdigest()
     return hashlib.sha256(payload).hexdigest()

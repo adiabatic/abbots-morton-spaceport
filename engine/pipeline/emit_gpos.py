@@ -209,9 +209,8 @@ def emit_kern(plan: KernPlan) -> str:
     return "\n".join(parts) + "\n"
 
 
-def emit_gpos(
-    glyphs: Mapping[CellId, GlyphRecord], spec: ResolvedSpec | None = None, kern: KernPlan | None = None
-) -> str:
+def emit_curs(glyphs: Mapping[CellId, GlyphRecord], spec: ResolvedSpec | None = None) -> str:
+    """Return the `curs` feature's FEA: one cursive lookup for each height in `CURS_HEIGHT_YS` that has anchors. No kern record reaches it, so it is part of the text the compile's layout base is keyed on (`compile_font.RuneFea`)."""
     per_height = cursive_registrations(glyphs, spec)
     coverage_only_skipped = spec is None
 
@@ -233,6 +232,15 @@ def emit_gpos(
         header = (
             "# locked-copy NULL/NULL coverage-only registrations skipped: no spec supplied to emit_gpos.\n"
         )
-    curs = header + "feature curs {\n" + "\n".join(blocks) + "\n} curs;\n"
-    kerned = emit_kern(kern) if kern is not None else ""
+    return header + "feature curs {\n" + "\n".join(blocks) + "\n} curs;\n"
+
+
+def join_gpos(curs: str, kerned: str) -> str:
+    """The rune GPOS text: the `curs` feature (`emit_curs`), then the kern lookup (`emit_kern`) when it has a rule."""
     return curs + ("\n" + kerned if kerned else "")
+
+
+def emit_gpos(
+    glyphs: Mapping[CellId, GlyphRecord], spec: ResolvedSpec | None = None, kern: KernPlan | None = None
+) -> str:
+    return join_gpos(emit_curs(glyphs, spec), emit_kern(kern) if kern is not None else "")

@@ -75,6 +75,51 @@ class TestTheSenior:
         with pytest.raises(StaleSeniorError, match="failed"):
             build_fonts.build_stale_senior(root)
 
+    def test_build_recompiles_the_font_alone_when_only_a_kern_block_moved(self, tmp_path, monkeypatch):
+        """After a kern edit over a build the kern-only pass stands on, `--build` runs that pass, as a cycle plans it, and not the whole build. An edit to anything else a table reads, or a build on disk the pass would refuse, takes the whole build."""
+        from engine.tools import artifact_cycle
+
+        root = tmp_path / "root"
+        _fake_build(root)
+        rune = root / "glyph_data" / "runes" / "qsPea.yaml"
+        rune.parent.mkdir()
+        rune.write_text("rune: qsPea\nstances: {}\nkern:\n- {right: {family: qsBay}, by: -2}\n")
+        record_green(
+            cycle_paths.BUILD_GREEN, run_build_skip_fingerprint(root), files=run_build_skip_files(root)
+        )
+        standing = {"base": True, "stage_a": True}
+        monkeypatch.setattr(build_fonts, "REPO_ROOT", root)
+        monkeypatch.setattr(artifact_cycle, "gates_only_base_present", lambda: standing["base"])
+        monkeypatch.setattr(artifact_cycle, "stage_a_current", lambda at: standing["stage_a"])
+        assert not build_fonts.kern_only_suffices(root)
+        rune.write_text(rune.read_text().replace("by: -2", "by: -1"))
+        assert build_fonts.kern_only_suffices(root)
+        assert not build_fonts.kern_only_suffices(tmp_path / "another-root")
+        spawned: list[list[str]] = []
+
+        def fake_run(argv, cwd, check):
+            spawned.append(list(argv))
+            record_green(
+                cycle_paths.BUILD_GREEN, run_build_skip_fingerprint(root), files=run_build_skip_files(root)
+            )
+            return SimpleNamespace(returncode=0)
+
+        monkeypatch.setattr(build_fonts.subprocess, "run", fake_run)
+        build_fonts.build_stale_senior(root)
+        assert [argv[-3:] for argv in spawned] == [
+            ["-m", build_fonts.RUN_BUILD_MODULE, build_fonts.KERN_ONLY_FLAG]
+        ]
+        rune.write_text(rune.read_text().replace("by: -1", "by: -3"))
+        for name in standing:
+            standing[name] = False
+            assert not build_fonts.kern_only_suffices(root)
+            standing[name] = True
+        rune.write_text(rune.read_text().replace("stances: {}", "stances: {edited: {}}"))
+        assert not build_fonts.kern_only_suffices(root)
+        del spawned[:]
+        build_fonts.build_stale_senior(root)
+        assert [argv[-2:] for argv in spawned] == [["-m", build_fonts.RUN_BUILD_MODULE]]
+
     def test_a_missing_glyph_facts_sidecar_is_named(self, tmp_path):
         root = tmp_path / "root"
         _fake_build(root)
