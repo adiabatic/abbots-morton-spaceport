@@ -12,18 +12,22 @@ Native format-2 subtables from feaLib stay in place as barriers. Each contiguous
 
 hb.repack cannot split a chained-context subtable, so the rule tables of one group must stay under the uint16 offsets inside it. A group keeps a running total of its rules' bytes and refuses a rule that would take it past `GROUP_RULE_BYTES_CAP`, which sends the rule to a later group or a new one, as a class conflict does. The cap sits under read-back's ceiling (`readback.GROUP_RULE_BYTES_CEILING`), so a group this pass writes never trips it, and each group it adds costs 10 bytes of the settlement lookup's subtable-offset headroom. Refined, the group count tracks the rules' bytes over the cap; at 44 runes this cap packs into fewer groups and a smaller OTF and WOFF2 than a 32,000-byte cap, and HarfBuzz shapes both alike. `largest_group` measures the written groups; `compile_font` stops a build whose group passes hb.repack's limit before the save, and read-back holds the settlement lookup's largest group to its ceiling.
 
+Each format-2 subtable the pass leaves in a packed lookup, a native one among them, gets its backtrack and lookahead ClassDefs as arrays (`_array_class_def`): ClassDef format 1, one class per glyph from the first classed glyph to the last. fontTools writes a ClassDef in whichever format is smaller, and for these that is format 2, sorted ranges of glyphs, which HarfBuzz searches each time it tries a rule: it scans a glyph's rules in order and reads the class of the next glyph or two for each rule it rejects, and a base letter has thousands of rules. The array makes that read one index. The classes are the same, so every rule matches what it matched; the OTF grows by the arrays, about four bytes per glyph of the glyph order for each subtable, and the input ClassDef, read once per glyph, keeps fontTools' choice. Measured on the settlement lookup at 47 symbols with harfbuzz 12.3.2, HarfBuzz shapes random five-symbol texts in 0.64 of the time (51.4 µs to 32.8 µs a text, in Low Power Mode on the 18-core M5 Pro 48 GiB MacBook Pro of `doc/fleet.md`), with the same glyphs and positions, for 0.22 MB more OTF. The arrays share each subtable's 16-bit offset space with its rule sets, so `compile_font`'s check before the save counts them with the rules (`group_sizes`).
+
 Read-back checks the packing on the written font: `engine/pipeline/readback.py` decompiles the settlement lookup through `per_glyph_sequences` and reassembles each input glyph's planned rules from their pieces without calling this module's refinement. gate:conform then shapes the packed font like any other build.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import cache
 from itertools import product
 from typing import Any
 
 MIN_SUBTABLES = 64
 GROUP_RULE_BYTES_CAP = 48_000
+CONTEXT_CLASS_DEFS = ("BacktrackClassDef", "LookAheadClassDef")
 ZWNJ = "uni200C"
 
 
@@ -139,6 +143,30 @@ def group_rule_bytes(subtable: Any) -> int:
 def _rule_bytes(rule: LogicalRule) -> int:
     """The bytes `group_rule_bytes` counts for this rule once it is written into a format-2 group, whose rules have one input slot."""
     return 8 + 2 * (len(rule.backtrack) + len(rule.lookahead)) + 4 * len(rule.records)
+
+
+def context_class_def_bytes(subtable: Any, order: Mapping[str, int]) -> int:
+    """Return the bytes a format-2 chained-context subtable's backtrack and lookahead ClassDefs take as arrays (`_array_class_def`), with `order` each glyph's index in the glyph order: for each one that classes a glyph, three uint16s and a uint16 per glyph from its first classed glyph to its last."""
+    total = 0
+    for attribute in CONTEXT_CLASS_DEFS:
+        class_def = getattr(subtable, attribute, None)
+        glyphs = [order[glyph] for glyph in (class_def.classDefs or {})] if class_def is not None else []
+        if glyphs:
+            total += 6 + 2 * (max(glyphs) - min(glyphs) + 1)
+    return total
+
+
+def group_sizes(lookup: Any, order: Mapping[str, int]) -> list[tuple[int, int, int]]:
+    """Return, for each format-2 chained-context subtable of the lookup, its index in the lookup, its `group_rule_bytes`, and its `context_class_def_bytes`, which is 0 for a subtable whose context ClassDefs are not this pass's arrays, since fontTools writes those in whichever format is smaller."""
+    sizes = []
+    for index, subtable in enumerate(_inner_subtables(lookup)):
+        if type(subtable).__name__ != "ChainContextSubst" or subtable.Format != 2:
+            continue
+        arrays = isinstance(getattr(subtable, CONTEXT_CLASS_DEFS[-1], None), _array_class_def())
+        sizes.append(
+            (index, group_rule_bytes(subtable), context_class_def_bytes(subtable, order) if arrays else 0)
+        )
+    return sizes
 
 
 def largest_group(lookup: Any) -> tuple[int, int | None]:
@@ -354,6 +382,38 @@ def _ot() -> Any:
     return otTables
 
 
+@cache
+def _array_class_def() -> Any:
+    """Return the ClassDef that serializes as format 1, an array of one class per glyph from its first classed glyph to its last, where fontTools' own ClassDef writes whichever format is smaller, which for a context ClassDef of the settlement lookup is nearly always format 2, the sorted ranges. The classes are the same either way, so only the encoding differs. An empty ClassDef keeps fontTools' encoding, since it has no first glyph."""
+    ot = _ot()
+
+    class ArrayClassDef(ot.ClassDef):
+        def preWrite(self, font: Any) -> Any:
+            raw = super().preWrite(font)
+            classes = {font.getGlyphID(glyph): index for glyph, index in (self.classDefs or {}).items()}
+            if not classes:
+                return raw
+            first, last = min(classes), max(classes)
+            self.Format = 1
+            return {
+                "StartGlyph": font.getGlyphName(first),
+                "ClassValueArray": [classes.get(glyph, 0) for glyph in range(first, last + 1)],
+            }
+
+    return ArrayClassDef
+
+
+def _array_context_classes(subtable: Any) -> None:
+    """Replace a format-2 subtable's backtrack and lookahead ClassDefs (`CONTEXT_CLASS_DEFS`) with array ClassDefs of the same classes (`_array_class_def`). The module docstring says why those two and not the input ClassDef."""
+    for attribute in CONTEXT_CLASS_DEFS:
+        current = getattr(subtable, attribute, None)
+        if current is None:
+            continue
+        array = _array_class_def()()
+        array.classDefs = dict(current.classDefs or {})
+        setattr(subtable, attribute, array)
+
+
 def _format2_subtable(group: _Group, order: dict[str, int]) -> Any:
     ot = _ot()
 
@@ -447,9 +507,11 @@ def pack_lookup(lookup: Any, glyph_order: list[str]) -> tuple[int, int, int, int
     packed_subtables = []
     for group in groups:
         if not isinstance(group, _Group):
+            _array_context_classes(group.ExtSubTable if lookup.LookupType == 7 else group)
             packed_subtables.append(group)
             continue
         subtable = _format2_subtable(group, order)
+        _array_context_classes(subtable)
         if lookup.LookupType == 7:
             extension = ot.ExtensionSubst()
             extension.Format = 1

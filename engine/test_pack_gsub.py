@@ -4,6 +4,7 @@
 """
 
 import io
+import struct
 from copy import copy
 from itertools import product
 
@@ -117,6 +118,33 @@ def _shape_all(font, tmp_path, probes=PROBES):
         hb.shape(hb_font, buf, {"calt": True})
         shaped[probe] = [hb_font.glyph_to_string(info.codepoint) for info in buf.glyph_infos]
     return shaped
+
+
+def _class_def_formats(font):
+    """Read, from the bytes `font` saves, the format of the backtrack, input and lookahead ClassDef of every format-2 chained-context subtable in GSUB, as one (backtrack, input, lookahead) triple per subtable, with None for a ClassDef that classes no glyph. fontTools forgets a ClassDef's format once it has read it, so this follows the offsets itself."""
+    from fontTools.ttLib import TTFont
+
+    buffer = io.BytesIO()
+    font.save(buffer)
+    gsub = TTFont(io.BytesIO(buffer.getvalue())).getTableData("GSUB")
+
+    def uint16s(offset, count):
+        return struct.unpack_from(f">{count}H", gsub, offset)
+
+    (lookup_list,) = uint16s(8, 1)
+    formats = []
+    for lookup_offset in uint16s(lookup_list + 2, uint16s(lookup_list, 1)[0]):
+        lookup = lookup_list + lookup_offset
+        lookup_type, _flag, count = uint16s(lookup, 3)
+        for subtable_offset in uint16s(lookup + 6, count):
+            subtable, kind = lookup + subtable_offset, lookup_type
+            if kind == 7:
+                _format, kind, extension = struct.unpack_from(">HHL", gsub, subtable)
+                subtable += extension
+            if kind == 6 and uint16s(subtable, 1)[0] == 2:
+                heads = [uint16s(subtable + offset, 2) for offset in uint16s(subtable + 4, 3)]
+                formats.append(tuple(None if head == (2, 0) else head[0] for head in heads))
+    return formats
 
 
 def _settle_lookup(font):
@@ -428,6 +456,43 @@ feature calt { lookup t_settle; } calt;
                 for rule in class_set.ChainSubClassRule:
                     assert 0 not in (rule.Backtrack or [])
                     assert 0 not in (rule.LookAhead or [])
+
+    def test_context_class_defs_are_written_as_arrays(self, packed_pair):
+        """Every format-2 subtable the pass leaves, a native one it kept as a barrier among them, stores each backtrack and lookahead ClassDef that classes a glyph in format 1, which HarfBuzz reads by index each time it tries a rule. `group_sizes` counts those arrays' bytes beside each subtable's rule bytes. A run of glyphs in one class is where the two encodings part: fontTools' own ClassDef writes it as a range, and the pass's writes the array."""
+        _unpacked, packed, _stats, _reference, _tmp_path = packed_pair
+        packed_formats = _class_def_formats(packed)
+        assert packed_formats and all({back, ahead} <= {1, None} for back, _input, ahead in packed_formats)
+        assert any(1 in (back, ahead) for back, _input, ahead in packed_formats)
+        mixed, _barrier = _mixed_font()
+        native = len(_class_def_formats(mixed))
+        pack_gsub.pack_font(mixed, min_subtables=2)
+        mixed_formats = _class_def_formats(mixed)
+        assert native and len(mixed_formats) > native
+        assert all({back, ahead} <= {1, None} for back, _input, ahead in mixed_formats)
+
+        order = {glyph: index for index, glyph in enumerate(mixed.getGlyphOrder())}
+        lookup = _settle_lookup(mixed)
+        sizes = pack_gsub.group_sizes(lookup, order)
+        assert len(sizes) == len(mixed_formats)
+        for index, rules, arrays in sizes:
+            subtable = pack_gsub._inner_subtables(lookup)[index]
+            spans = [
+                [order[glyph] for glyph in getattr(subtable, attribute).classDefs]
+                for attribute in pack_gsub.CONTEXT_CLASS_DEFS
+            ]
+            assert rules == pack_gsub.group_rule_bytes(subtable) > 0
+            assert arrays == sum(6 + 2 * (max(span) - min(span) + 1) for span in spans if span) > 0
+
+        run = {glyph: 1 for glyph in ("A", "B", "C", "D")}
+        written = {}
+        for name, class_def in (
+            ("stock", pack_gsub._ot().ClassDef()),
+            ("array", pack_gsub._array_class_def()()),
+        ):
+            class_def.classDefs = dict(run)
+            raw = class_def.preWrite(packed)
+            written[name] = (class_def.Format, raw.get("ClassValueArray"))
+        assert written == {"stock": (2, None), "array": (1, [1, 1, 1, 1])}
 
     def test_inner_lookups_untouched(self, packed_pair):
         unpacked, packed, _stats, _reference, _tmp_path = packed_pair

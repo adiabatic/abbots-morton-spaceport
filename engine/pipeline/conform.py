@@ -166,6 +166,8 @@ class ConformReport:
 
 
 def zwnj_slots(text: str, shaped: list[dict]) -> set[int]:
+    if ZWNJ not in text:
+        return set()
     return {
         index
         for index, glyph in enumerate(shaped)
@@ -284,10 +286,14 @@ def check_break_advances(
 ) -> None:
     """Check every slot that does not exit into a join: its `x_advance − x_offset` must be its `hmtx` advance plus the kern the stage gives it and the glyph after it, ZWNJ slots skipped (the module docstring says why the difference). A break between two letters whose sides are no facing pair in `kern_sides` is a `kern-side` divergence, whether or not each glyph has sides from other breaks; a wrong advance is a `kern` divergence. A slot whose exit anchor meets the next glyph's entry anchor at one height is a join, which `check_join_gaps` checks."""
     hidden = zwnj_slots(text, shaped)
+    last = len(shaped) - 1
     for index, glyph in enumerate(shaped):
         if index in hidden:
             continue
-        following = _next_slot(shaped, index, hidden)
+        if hidden:
+            following = _next_slot(shaped, index, hidden)
+        else:
+            following = index + 1 if index < last else None
         if following is not None and anchors_of is not None:
             exit_anchor = (anchors_of(glyph["name"]) or {}).get("exit")
             entry_anchor = (anchors_of(shaped[following]["name"]) or {}).get("entry")
@@ -432,20 +438,26 @@ def check_join_gaps(
 
 
 def anchors_in_font_units(glyphs_by_name: Mapping[str, GlyphRecord]) -> Callable[[str], dict | None]:
+    """Return the lookup from a glyph name to its entry and exit anchors in font units, or None for a glyph the inventory does not hold. The lookup converts each glyph once and hands every caller the same dict, so a caller must not change it."""
     pixel = geometry.PIXEL
     offset = geometry.INK_X_OFFSET
+    converted: dict[str, dict | None] = {}
+
+    def convert(anchor):
+        if anchor is None:
+            return None
+        return ((anchor[0] + offset) * pixel, anchor[1] * pixel)
 
     def lookup(glyph_name: str) -> dict | None:
-        record = glyphs_by_name.get(glyph_name)
-        if record is None:
-            return None
-
-        def convert(anchor):
-            if anchor is None:
-                return None
-            return ((anchor[0] + offset) * pixel, anchor[1] * pixel)
-
-        return {"entry": convert(record.entry), "exit": convert(record.exit)}
+        try:
+            return converted[glyph_name]
+        except KeyError:
+            record = glyphs_by_name.get(glyph_name)
+            anchors = (
+                None if record is None else {"entry": convert(record.entry), "exit": convert(record.exit)}
+            )
+            converted[glyph_name] = anchors
+            return anchors
 
     return lookup
 
@@ -550,7 +562,7 @@ _Outcome = tuple[Settled, str, str]
 
 @dataclass
 class _WalkState:
-    """One text partway through a walk: its tokens and labels, the settled stream and names so far, the current left context, and the position reached. Between waves a state is finished (`index` past the last token), waiting at a letter position whose window the memo does not yet hold, or, during a `prefill` under `on_error="drop"`, stopped at a refused window."""
+    """One text partway through a walk: its tokens and labels, the settled stream and names so far, the position reached, and, while it waits at a memo miss, the window it waits on. Between waves a state is finished (`index` past the last token), waiting at a letter position whose window the memo does not yet hold, or, during a `prefill` under `on_error="drop"`, stopped at a refused window."""
 
     text: str
     tokens: list[settle.RightToken]
@@ -558,8 +570,18 @@ class _WalkState:
     settled: list[Settled]
     names: list[str]
     lefts: list[str]
-    left: settle.LeftContext
     index: int = 0
+    window: _Window | None = None
+
+    @property
+    def left(self) -> settle.LeftContext:
+        """The left context of the position reached: the edge at the start, the boundary before it, or the settled letter before it. Only a memo miss reads it, to write its case line, so it is built on demand."""
+        if self.index == 0:
+            return settle.LeftContext("edge")
+        kind = self.tokens[self.index - 1].kind
+        if kind != "letter":
+            return settle.LeftContext(kind)
+        return settle.LeftContext("letter", self.settled[self.index - 1])
 
 
 @dataclass(frozen=True)
@@ -3404,6 +3426,10 @@ class _SettledWindowWalk:
         self._asks: set[_Ask] | None = None
         self._refused = 0
         self._outcomes: dict[Settled, _Outcome] = {}
+        self._char_tokens: dict[str, settle.RightToken] = {}
+        self._lead_runes = frozenset(rune.sequence[0] for rune in spec.runes.values() if rune.sequence)
+        self._lead_chars: set[str] = set()
+        self._labels: tuple[dict[settle.RightToken, str], dict[settle.RightToken, str]] = ({}, {})
         self._fresh: list[_Window] = []
         self.fresh_memo: FreshMemo | None = None
         self._settle_calls = 0
@@ -3442,21 +3468,40 @@ class _SettledWindowWalk:
         return asks
 
     def _state(self, text: str) -> _WalkState:
+        """Return the state a walk of `text` starts from: its raw tokens (`settle.tokens_from_codepoints`), formed (`settle.form_ligatures`), and their labels (`formed_labels`). A walk meets each character and each token in many texts, so it asks those functions about a character once and about a token once on each side of a ZWNJ, and forms only a text that holds a rune some ligature starts with, since no other text can form one."""
         assert self.horizon is None or len(text) <= self.horizon, (text, self.horizon)
         spec = self.spec
-        tokens = settle.form_ligatures(
-            spec,
-            settle.tokens_from_codepoints(spec, [ord(ch) for ch in text]),
-            self.guard_verdicts,
-        )
+        char_tokens = self._char_tokens
+        try:
+            tokens = [char_tokens[ch] for ch in text]
+        except KeyError:
+            for ch in text:
+                if ch not in char_tokens:
+                    (token,) = settle.tokens_from_codepoints(spec, [ord(ch)])
+                    char_tokens[ch] = token
+                    if token.rune in self._lead_runes:
+                        self._lead_chars.add(ch)
+            tokens = [char_tokens[ch] for ch in text]
+        if not self._lead_chars.isdisjoint(text):
+            tokens = settle.form_ligatures(spec, tokens, self.guard_verdicts)
+        labels: list[str] = []
+        after_zwnj = False
+        for token in tokens:
+            known = self._labels[after_zwnj]
+            label = known.get(token)
+            if label is None:
+                label = known[token] = formed_labels(
+                    spec, [settle.ZWNJ, token] if after_zwnj else [token], self.features
+                )[-1]
+            labels.append(label)
+            after_zwnj = token.kind == "zwnj"
         return _WalkState(
             text=text,
             tokens=tokens,
-            labels=formed_labels(spec, tokens, self.features),
+            labels=labels,
             settled=[],
             names=[],
             lefts=[],
-            left=settle.LeftContext("edge"),
         )
 
     def _window(self, state: _WalkState) -> _Window:
@@ -3480,7 +3525,6 @@ class _SettledWindowWalk:
         state.settled.append(item)
         state.names.append(name)
         state.lefts.append(left)
-        state.left = settle.LeftContext("letter", item)
         state.index += 1
 
     def _advance(self, state: _WalkState, tolerant: bool = False) -> bool:
@@ -3491,10 +3535,13 @@ class _SettledWindowWalk:
                 state.settled.append(settle.boundary_settled(token.kind))
                 state.names.append(_BOUNDARY_KIND_LABELS[token.kind])
                 state.lefts.append(_BOUNDARY_KIND_LABELS[token.kind])
-                state.left = settle.LeftContext(token.kind)
                 state.index += 1
                 continue
-            window = self._window(state)
+            window = state.window
+            if window is None:
+                window = self._window(state)
+            else:
+                state.window = None
             outcome = self.windows.get(window)
             if outcome is None:
                 store = self._cold
@@ -3509,6 +3556,7 @@ class _SettledWindowWalk:
                 if outcome is None:
                     outcome = self._pinned.get(window)
                     if outcome is None:
+                        state.window = window
                         return True
             if isinstance(outcome, _RefusedWindow):
                 if tolerant:
@@ -3758,7 +3806,8 @@ class _SettledWindowWalk:
             cases: list[str] = []
             asked: set[_Window] = set()
             for state in pending:
-                window = self._window(state)
+                window = state.window
+                assert window is not None
                 if window in asked:
                     if self.audit_dedupe:
                         self._note_raw(window, state)

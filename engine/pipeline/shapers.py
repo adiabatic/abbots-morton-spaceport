@@ -21,6 +21,8 @@ class Shaper:
         self.hb_font = hb.Font(hb.Face(hb.Blob.from_file_path(str(font_path))))
         self.glyph_set = self.tt.getGlyphSet()
         self._outline_cache: dict[str, tuple] = {}
+        self._glyph_order = self.tt.getGlyphOrder()
+        self._advances: dict[str, int] = {}
         self._buffer = hb.Buffer()
 
     def _shaped(self, text: str, features: frozenset[str], kern: bool = True):
@@ -40,9 +42,10 @@ class Shaper:
 
     def shape(self, text: str, features: frozenset[str], kern: bool = True) -> list[dict]:
         buf = self._shaped(text, features, kern)
+        names = self._glyph_order
         return [
             {
-                "name": self.tt.getGlyphName(info.codepoint),
+                "name": names[info.codepoint],
                 "gid": info.codepoint,
                 "cluster": info.cluster,
                 "x_advance": pos.x_advance,
@@ -54,7 +57,10 @@ class Shaper:
 
     def advance(self, glyph_name: str) -> int:
         """The glyph's `hmtx` advance: how far the pen moves at a slot nothing positions, which is what the overlay sweep expects at every slot."""
-        return self.tt["hmtx"][glyph_name][0]
+        advance = self._advances.get(glyph_name)
+        if advance is None:
+            advance = self._advances[glyph_name] = self.tt["hmtx"][glyph_name][0]
+        return advance
 
     def outline_signature(self, glyph_name: str) -> tuple:
         cached = self._outline_cache.get(glyph_name)

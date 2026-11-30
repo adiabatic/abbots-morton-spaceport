@@ -106,14 +106,14 @@ def test_a_certificate_the_registry_refuses_is_reported_against_its_rule_under_a
     assert seed.save_memo()
     index = 0
     refused = witness._token_text(spec, decision.certificates[index])
-    original = settle.tokens_from_codepoints
+    original = conform._SettledWindowWalk._state
 
-    def refusing(spec_, codepoints):
-        if list(codepoints) == [ord(char) for char in refused]:
+    def refusing(walk, text):
+        if text == refused:
             raise settle.SettleError("refused for the test")
-        return original(spec_, codepoints)
+        return original(walk, text)
 
-    monkeypatch.setattr(settle, "tokens_from_codepoints", refusing)
+    monkeypatch.setattr(conform._SettledWindowWalk, "_state", refusing)
     report = witness.check_rule_certificates(
         spec, frozenset(), decision, guard, memo=dataclasses.replace(memo, read_only=True)
     )

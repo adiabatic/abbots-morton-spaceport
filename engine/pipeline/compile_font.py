@@ -8,7 +8,7 @@ The non-Quikscript part of the font is optional, so the tests that compile a fon
 
 Packing must happen before the first save. `pack_gsub.pack_font` repacks the settlement lookup's per-rule format-3 chained-context subtables into shared-ClassDef format-2 subtables on the in-memory font; that module's docstring says why. With follower prefer slots on (`kernel_exec.FOLLOWER_PREFER_SLOTS_DEFAULT`), the unpacked lookup can overflow its own uint16 subtable-offset array (at about 6,400 merged rules). fontTools' overflow resolution cannot fix an overflow of that array, so the unpacked font cannot be saved at all. `pack_font` runs on every build, so conform tests one code path. `readback.verify_font` checks the packed lookup in the written bytes and reports a failure when the subtable-offset headroom is below `readback.SUBTABLE_OFFSET_HEADROOM_FLOOR` or the largest packed group passes `readback.GROUP_RULE_BYTES_CEILING`.
 
-Between the pack and the save, `build_font` measures every format-2 chained-context subtable in GSUB (`pack_gsub.largest_group`) and raises `GroupTooLargeError` when one holds more than `GROUP_RULE_BYTES_LIMIT` bytes of rule tables, so a build that jumps past read-back's ceiling in one edit fails in seconds. fontTools serializes GSUB through hb.repack, which can split GSUB type-4 subtables and GPOS PairPos and MarkBasePos subtables but not a chained-context one. Past the limit hb.repack raises `RepackerError` and fontTools falls back to its own serializer, whose `splitTable` has no entry for GSUB types 6 and 7 either: it marks one subtable or promotes one lookup to Extension per pass and recompiles the whole GSUB each time, for tens of minutes on the settlement lookup, before it raises `OTLOffsetOverflowError`. fontTools' `USE_HARFBUZZ_REPACKER` option cannot cut that short, because `tryPackingHarfbuzz` falls back whatever the option says. The limit sits under the measured boundary: with harfbuzz 12.3.2 as uharfbuzz 0.53.3 bundles it, one group added to the settlement lookup serialized at 64,800 bytes of rules, and groups of 65,880 bytes and more raised `RepackerError`. How hb.repack lays out the rest of the table can move that boundary somewhat, which read-back's ceiling leaves room for.
+Between the pack and the save, `build_font` measures every format-2 chained-context subtable in GSUB (`pack_gsub.largest_group`) and raises `GroupTooLargeError` when one holds more than `GROUP_RULE_BYTES_LIMIT` bytes of rule tables and of the context ClassDef arrays the pack wrote into it (`pack_gsub.group_sizes`), which lie in the same 16-bit offset space, so a build that jumps past read-back's ceiling in one edit fails in seconds. fontTools serializes GSUB through hb.repack, which can split GSUB type-4 subtables and GPOS PairPos and MarkBasePos subtables but not a chained-context one. Past the limit hb.repack raises `RepackerError` and fontTools falls back to its own serializer, whose `splitTable` has no entry for GSUB types 6 and 7 either: it marks one subtable or promotes one lookup to Extension per pass and recompiles the whole GSUB each time, for tens of minutes on the settlement lookup, before it raises `OTLOffsetOverflowError`. fontTools' `USE_HARFBUZZ_REPACKER` option cannot cut that short, because `tryPackingHarfbuzz` falls back whatever the option says. The limit sits under the measured boundary: with harfbuzz 12.3.2 as uharfbuzz 0.53.3 bundles it, one group added to the settlement lookup serialized at 64,800 bytes of rules, and groups of 65,880 bytes and more raised `RepackerError`. How hb.repack lays out the rest of the table can move that boundary somewhat, which read-back's ceiling leaves room for.
 """
 
 from __future__ import annotations
@@ -164,15 +164,16 @@ def load_font_sources(root: Path = REPO_ROOT) -> FontSources:
 
 
 def _check_group_sizes(font: Any) -> None:
-    """Raise `GroupTooLargeError` when a format-2 chained-context subtable of the in-memory GSUB holds more than `GROUP_RULE_BYTES_LIMIT` bytes of rule tables, the size hb.repack cannot serialize in one subtable."""
+    """Raise `GroupTooLargeError` when a format-2 chained-context subtable of the in-memory GSUB holds more than `GROUP_RULE_BYTES_LIMIT` bytes of rule tables and context ClassDef arrays (`pack_gsub.group_sizes`), the size hb.repack cannot serialize in one subtable."""
     if "GSUB" not in font:
         return
+    order = {glyph: index for index, glyph in enumerate(font.getGlyphOrder())}
     for index, lookup in enumerate(font["GSUB"].table.LookupList.Lookup):
-        size, subtable = pack_gsub.largest_group(lookup)
-        if size > GROUP_RULE_BYTES_LIMIT:
-            raise GroupTooLargeError(
-                f"GSUB lookup {index} subtable {subtable} holds {size:,} bytes of format-2 rules, over the {GROUP_RULE_BYTES_LIMIT:,} bytes hb.repack can serialize in one chained-context subtable"
-            )
+        for subtable, rules, arrays in pack_gsub.group_sizes(lookup, order):
+            if rules + arrays > GROUP_RULE_BYTES_LIMIT:
+                raise GroupTooLargeError(
+                    f"GSUB lookup {index} subtable {subtable} holds {rules:,} bytes of format-2 rules and {arrays:,} bytes of context ClassDef arrays, over the {GROUP_RULE_BYTES_LIMIT:,} bytes hb.repack can serialize in one chained-context subtable"
+                )
 
 
 def _rune_records(glyphs: Mapping) -> dict[str, GlyphDef | None]:
