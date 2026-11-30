@@ -13,6 +13,7 @@
 //! A certificate does not show that HarfBuzz applies the rule; `gate:conform` checks that over the compiled font. A certificate shows that the rule is reachable under the kernel's own settlement. The fold's unreachable-rule check cannot show this, because it replays only the table's own rows, and a row is reachable only if its left state is.
 
 use std::cell::Cell;
+#[cfg(test)]
 use std::collections::VecDeque;
 
 use crate::crossconfig::{ImportedRow, Spellings};
@@ -21,6 +22,7 @@ use crate::fold::{KeyedRows, LabelRows, Rule, boundaryish, first_match, rules_by
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::options::WindowOptions;
+use crate::stream::Label;
 use crate::types::{EDGE, NAMER_DOT, RightToken, SPACE, TokenKind, ZWNJ};
 
 /// How many of a rule's first-matched rows, shortest chains first, the fold keeps for [`certify`] to try. The cap limits only the candidates: if a rule's only certifiable row is past the cap, the build fails.
@@ -41,7 +43,7 @@ const EDGE_LABEL: &str = "#EDGE";
 /// The chain length of a row no start row reaches through the successor relation.
 pub const UNREACHED: u32 = u32::MAX;
 
-/// Every row's shortest row chain as [`certify`] and the exchange read it, a row at a time: whole ([`RowChains`]) or parked as stretches ([`ParkedChains`]).
+/// Every row's shortest row chain as [`certify`] and the exchange read it, a row at a time. The build holds the chains as stretches ([`ParkedChains`]); the tests also hold them a row at a time.
 pub trait Chains {
     /// How many rows row `row`'s chain holds before it, or [`UNREACHED`] for a row no start row reaches.
     fn length(&self, row: usize) -> u32;
@@ -69,22 +71,23 @@ pub trait Chains {
     }
 }
 
-/// Every row's shortest row chain: the row it is reached from, and how many rows the chain holds before it (zero for a start row). Because the rows are in key order, a row's successors are a few contiguous runs found by binary search, one for each slot at which a successor's window may stop carrying slots. A run is scanned at most once, because every row in it is assigned the first time. A row the pass never reaches keeps [`UNREACHED`], which the fold ranks as the longest chain.
+/// Every row's shortest row chain a row at a time: the row it is reached from, and how many rows the chain holds before it (zero for a start row), [`UNREACHED`] for a row no start row reaches. Only the tests hold chains this way, eight bytes a row: the reference search fills it ([`RowChains::over_reference`]), and the search the build runs ([`ParkedChains::over`]) is checked against it.
+#[cfg(test)]
 pub struct RowChains {
     dist: Vec<u32>,
     parent: Vec<u32>,
 }
 
-/// One successor query, cut at the producer's first deep slot that is `#NA`. Every query holds the successor's input (the producer's right1), its left (the producer's outcome), and its right1 (the producer's right2). A query also holds the producer's right3 and right4 while they are carried. Labels past the cut are not stored, so they cannot make two otherwise equal queries differ.
+/// One successor query, cut at the producer's first deep slot that is `#NA`, as label ids of the rows' pool. Every query holds the successor's input (the producer's right1), its left (the producer's outcome), and its right1 (the producer's right2). A query also holds the producer's right3 and right4 while they are carried. Labels past the cut are not stored, so they cannot make two otherwise equal queries differ.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum SuccessorQuery<'a> {
-    ThroughRight1([&'a str; 3]),
-    ThroughRight2([&'a str; 4]),
-    ThroughRight3([&'a str; 5]),
+enum SuccessorQuery {
+    ThroughRight1([Label; 3]),
+    ThroughRight2([Label; 4]),
+    ThroughRight3([Label; 5]),
 }
 
-impl<'a> SuccessorQuery<'a> {
-    fn from_prefix(prefix: [&'a str; 5], fixed: usize) -> Self {
+impl SuccessorQuery {
+    fn from_prefix(prefix: [Label; 5], fixed: usize) -> Self {
         match fixed {
             3 => Self::ThroughRight1(prefix[..3].try_into().expect("three fixed labels")),
             4 => Self::ThroughRight2(prefix[..4].try_into().expect("four fixed labels")),
@@ -94,66 +97,29 @@ impl<'a> SuccessorQuery<'a> {
     }
 }
 
+/// One run of rows a search reached together: rows `start..end`, each `dist` rows from a start row, through `parent`.
+#[derive(Clone, Copy)]
+struct Reached {
+    start: u32,
+    end: u32,
+    dist: u8,
+    parent: u32,
+}
+
+#[cfg(test)]
 impl RowChains {
-    /// Finds every row's shortest row chain. Each distinct successor query is searched only for the first producer in queue order that asks it. An equal query yields the same runs, whose rows the first producer has already assigned, so skipping it changes no parent or distance. Distinct queries are still searched even when their runs overlap, so the `scanned` set skips only the runs the reference search skips.
-    pub fn over<'a>(rows: &LabelRows<'a>) -> RowChains {
-        let count = rows.len();
-        let mut dist = vec![UNREACHED; count];
-        let mut parent = vec![UNREACHED; count];
-        let mut queue: VecDeque<u32> = VecDeque::new();
-        let mut signatures: HashSet<SuccessorQuery<'a>> = HashSet::default();
-        let mut scanned: HashSet<(u32, u32)> = HashSet::default();
-        for (row, length) in dist.iter_mut().enumerate() {
-            if boundaryish(rows.left(row)) {
-                *length = 0;
-                queue.push_back(row as u32);
-            }
+    /// The chains the build's search finds ([`ParkedChains::over`]), a row at a time, for comparing with the reference search's.
+    pub(crate) fn over(rows: &LabelRows<'_>) -> RowChains {
+        let parked = ParkedChains::over(rows).expect("every chain length fits a stretch's byte");
+        RowChains {
+            dist: (0..rows.len()).map(|row| parked.length(row)).collect(),
+            parent: (0..rows.len())
+                .map(|row| Chains::parent(&parked, row))
+                .collect(),
         }
-        while let Some(row) = queue.pop_front() {
-            let at = row as usize;
-            let key = rows.key(at);
-            if boundaryish(key[2]) {
-                continue;
-            }
-            let outcome: &str = rows.outcome(at);
-            let prefix: [&str; 5] = [key[2], outcome, key[3], key[4], key[5]];
-            let fixed = prefix[3..]
-                .iter()
-                .position(|label| *label == NA_LABEL)
-                .map_or(5, |open| 3 + open);
-            if !signatures.insert(SuccessorQuery::from_prefix(prefix, fixed)) {
-                continue;
-            }
-            let mut runs: Vec<(usize, usize)> = Vec::new();
-            for carried in 3..=fixed {
-                let mut wanted: Vec<&str> = prefix[..carried].to_vec();
-                if carried < fixed {
-                    wanted.push(NA_LABEL);
-                }
-                let width = wanted.len();
-                let start = partition(rows, |key| key[..width] < wanted[..]);
-                let end = partition(rows, |key| key[..width] <= wanted[..]);
-                if start < end {
-                    runs.push((start, end));
-                }
-            }
-            for (start, end) in runs {
-                if !scanned.insert((start as u32, end as u32)) {
-                    continue;
-                }
-                for next in start..end {
-                    if dist[next] == UNREACHED {
-                        dist[next] = dist[at] + 1;
-                        parent[next] = row;
-                        queue.push_back(next as u32);
-                    }
-                }
-            }
-        }
-        RowChains { dist, parent }
     }
 
-    #[cfg(test)]
+    /// The search a row at a time over the rows' texts, with no query skipped: every producer's runs are found again, and only a run already scanned is skipped.
     pub(crate) fn over_reference(rows: &LabelRows<'_>) -> RowChains {
         let count = rows.len();
         let mut dist = vec![UNREACHED; count];
@@ -251,6 +217,7 @@ impl RowChains {
 /// The byte a parked stretch holds for [`UNREACHED`]; every finite chain length it holds is below it.
 const PARKED_UNREACHED: u8 = u8::MAX;
 
+#[cfg(test)]
 impl Chains for RowChains {
     fn length(&self, row: usize) -> u32 {
         self.dist[row]
@@ -261,7 +228,7 @@ impl Chains for RowChains {
     }
 }
 
-/// Every row's shortest row chain as a parked product holds it ([`crate::fold::Parked`]): the stretches of consecutive rows that share a parent and a chain length, each its first row, its length in a byte and its parent. The three fields are three arrays, because as one struct padding would take a stretch from nine bytes to twelve. A successor query gives its parent and length to contiguous runs of rows in key order, so a stretch usually spans several rows.
+/// Every row's shortest row chain as the build holds it, from the search that finds the chains ([`ParkedChains::over`]) through the parked product ([`crate::fold::Parked`]): the stretches of consecutive rows that share a parent and a chain length, each its first row, its length in a byte and its parent. The three fields are three arrays, because as one struct padding would take a stretch from nine bytes to twelve. A successor query gives its parent and length to contiguous runs of rows in key order, so a stretch usually spans several rows.
 ///
 /// A row's stretch is the last one that starts at or before it. `last` is the stretch the last row asked about lay in: a reader that asks in row order, as the fold's replay does, finds the next row in that stretch or the one after it, and any other row by binary search.
 pub struct ParkedChains {
@@ -272,6 +239,154 @@ pub struct ParkedChains {
 }
 
 impl ParkedChains {
+    /// Finds every row's shortest row chain, as stretches. Because the rows are in key order, a row's successors are a few contiguous runs found by binary search, one for each slot at which a successor's window may stop carrying slots, and a run gives every row it newly reaches the same parent and length, so the search records one [`Reached`] a run where a table by row would take eight bytes a row. The rows are searched breadth first from the start rows, and the runs, in the order they were reached, list the rows in the order the search visits them, so they are its queue, and a visited row's length is its run's. Each distinct successor query is searched only for the first producer in queue order that asks it: an equal query yields the same runs, whose rows the first producer has already reached. Distinct queries are still searched even when their runs overlap, and a run is scanned at most once. A query and a search key are label ids and their ranks ([`LabelPool::ranks`]), which order as the texts do. A row the search never reaches reads [`UNREACHED`], which the fold ranks as the longest chain. A chain length past what a stretch's byte holds is refused.
+    pub fn over(rows: &LabelRows<'_>) -> Result<ParkedChains, String> {
+        let count = rows.len();
+        u32::try_from(count).map_err(|_| {
+            format!("{count} label-grain rows are past what a row's four bytes hold")
+        })?;
+        let pool = rows.pool();
+        let ranks = pool.ranks();
+        let boundary: Vec<bool> = (0..pool.len())
+            .map(|id| boundaryish(pool.text(Label(id as u16))))
+            .collect();
+        let na = pool.find(NA_LABEL);
+        let rank = |label: Label| ranks[label.0 as usize];
+        let mut reached = vec![0u64; count.div_ceil(64)];
+        let mut runs: Vec<Reached> = Vec::new();
+        let mut signatures: HashSet<SuccessorQuery> = HashSet::default();
+        let mut scanned: HashSet<(u32, u32)> = HashSet::default();
+        let mut open: Option<Reached> = None;
+        for row in 0..count {
+            if !boundary[rows.base(row).left.0 as usize] {
+                runs.extend(open.take());
+                continue;
+            }
+            reached[row / 64] |= 1 << (row % 64);
+            match open.as_mut() {
+                Some(run) => run.end = row as u32 + 1,
+                None => {
+                    open = Some(Reached {
+                        start: row as u32,
+                        end: row as u32 + 1,
+                        dist: 0,
+                        parent: UNREACHED,
+                    });
+                }
+            }
+        }
+        runs.extend(open.take());
+        let mut visited = 0;
+        while visited < runs.len() {
+            let Reached {
+                start, end, dist, ..
+            } = runs[visited];
+            visited += 1;
+            for row in start..end {
+                let ids = rows.ids(row as usize);
+                if boundary[ids[2].0 as usize] {
+                    continue;
+                }
+                let prefix: [Label; 5] = [
+                    ids[2],
+                    rows.outcome_id(row as usize),
+                    ids[3],
+                    ids[4],
+                    ids[5],
+                ];
+                let fixed = prefix[3..]
+                    .iter()
+                    .position(|label| Some(*label) == na)
+                    .map_or(5, |open| 3 + open);
+                if !signatures.insert(SuccessorQuery::from_prefix(prefix, fixed)) {
+                    continue;
+                }
+                for carried in 3..=fixed {
+                    let mut wanted = [0u32; 6];
+                    for (slot, label) in prefix[..carried].iter().enumerate() {
+                        wanted[slot] = rank(*label);
+                    }
+                    let mut width = carried;
+                    if carried < fixed {
+                        // A successor carries the producer's fixed labels only as far as its own window enumerated slots, and every slot after that is `#NA`, so each shorter prefix followed by `#NA` is a run of successors too. No row carries a label the pool lacks.
+                        let Some(na) = na else {
+                            continue;
+                        };
+                        wanted[carried] = rank(na);
+                        width += 1;
+                    }
+                    let wanted = &wanted[..width];
+                    let key = |at: usize| rows.ids(at).map(rank);
+                    let first = crate::fold::search(0, count, |at| key(at)[..width] < *wanted);
+                    let last = crate::fold::search(first, count, |at| key(at)[..width] <= *wanted);
+                    if first == last || !scanned.insert((first as u32, last as u32)) {
+                        continue;
+                    }
+                    let mut open: Option<Reached> = None;
+                    for next in first..last {
+                        if reached[next / 64] & (1 << (next % 64)) != 0 {
+                            runs.extend(open.take());
+                            continue;
+                        }
+                        reached[next / 64] |= 1 << (next % 64);
+                        match open.as_mut() {
+                            Some(run) => run.end = next as u32 + 1,
+                            None => {
+                                let dist = dist
+                                    .checked_add(1)
+                                    .filter(|byte| *byte != PARKED_UNREACHED)
+                                    .ok_or_else(|| {
+                                        format!(
+                                            "a parked row chain's dist {} is past the {} a stretch's byte holds",
+                                            u32::from(dist) + 1,
+                                            PARKED_UNREACHED - 1
+                                        )
+                                    })?;
+                                open = Some(Reached {
+                                    start: next as u32,
+                                    end: next as u32 + 1,
+                                    dist,
+                                    parent: row,
+                                });
+                            }
+                        }
+                    }
+                    runs.extend(open.take());
+                }
+            }
+        }
+        drop((reached, signatures, scanned));
+        runs.sort_unstable_by_key(|run| run.start);
+        let mut parked = ParkedChains {
+            starts: Vec::new(),
+            dists: Vec::new(),
+            parents: Vec::new(),
+            last: Cell::new(0),
+        };
+        let mut push = |start: u32, dist: u8, parent: u32| {
+            if parked.dists.last() != Some(&dist) || parked.parents.last() != Some(&parent) {
+                parked.starts.push(start);
+                parked.dists.push(dist);
+                parked.parents.push(parent);
+            }
+        };
+        let mut next: u32 = 0;
+        for run in &runs {
+            if next < run.start {
+                push(next, PARKED_UNREACHED, UNREACHED);
+            }
+            push(run.start, run.dist, run.parent);
+            next = run.end;
+        }
+        if (next as usize) < count {
+            push(next, PARKED_UNREACHED, UNREACHED);
+        }
+        parked.starts.shrink_to_fit();
+        parked.dists.shrink_to_fit();
+        parked.parents.shrink_to_fit();
+        Ok(parked)
+    }
+
     /// The stretch row `row` lies in.
     fn stretch(&self, row: usize) -> usize {
         let past = |at: usize| {
@@ -329,6 +444,7 @@ pub(crate) fn assert_same_chains(expected: &RowChains, actual: &RowChains) {
 }
 
 /// The first row index for which `before` is false, over rows in their key order.
+#[cfg(test)]
 fn partition(rows: &LabelRows<'_>, before: impl Fn(&[&str; 6]) -> bool) -> usize {
     let mut low = 0usize;
     let mut high = rows.len();
@@ -812,6 +928,15 @@ mod tests {
         let reference = RowChains::over_reference(rows);
         let production = RowChains::over(rows);
         assert_same_chains(&reference, &production);
+        let stretches = ParkedChains::over(rows).expect("every length fits a stretch's byte");
+        let parked = RowChains::over_reference(rows)
+            .park()
+            .expect("every length fits a stretch's byte");
+        assert_eq!(
+            (&stretches.starts, &stretches.dists, &stretches.parents),
+            (&parked.starts, &parked.dists, &parked.parents),
+            "the search's stretches are the ones the chains park to"
+        );
         production
     }
 
@@ -855,22 +980,18 @@ mod tests {
             .transitions
             .iter()
             .enumerate()
-            .map(|(class_row, row)| FoldRow {
-                class_row: class_row as u32,
-                right3: row.right3,
-                right4: row.right4,
-                joint: false,
-            })
+            .map(|(class_row, row)| FoldRow::new(class_row, row.right3, row.right4, false))
             .collect();
         (product, fold)
     }
 
-    fn query_at<'a>(rows: &LabelRows<'a>, row: usize) -> (SuccessorQuery<'a>, usize) {
-        let key = rows.key(row);
-        let prefix = [key[2], rows.outcome(row).as_ref(), key[3], key[4], key[5]];
+    fn query_at(rows: &LabelRows<'_>, row: usize) -> (SuccessorQuery, usize) {
+        let ids = rows.ids(row);
+        let na = rows.pool().find(NA_LABEL);
+        let prefix = [ids[2], rows.outcome_id(row), ids[3], ids[4], ids[5]];
         let fixed = prefix[3..]
             .iter()
-            .position(|label| *label == NA_LABEL)
+            .position(|label| Some(*label) == na)
             .map_or(5, |open| 3 + open);
         (SuccessorQuery::from_prefix(prefix, fixed), fixed)
     }
@@ -928,13 +1049,14 @@ mod tests {
     /// The signature is the exact query through its last carried slot: text behind the first deep `#NA` cannot split it, while a carried label can.
     #[test]
     fn successor_query_signatures_stop_at_the_carried_slot_cutoff() {
-        let shallow_a =
-            SuccessorQuery::from_prefix(["next", "outcome", "right1", NA_LABEL, "behind-a"], 3);
-        let shallow_b =
-            SuccessorQuery::from_prefix(["next", "outcome", "right1", NA_LABEL, "behind-b"], 3);
-        let carried =
-            SuccessorQuery::from_prefix(["next", "outcome", "right1", "right2", NA_LABEL], 4);
-        let mut signatures: HashSet<SuccessorQuery<'_>> = HashSet::default();
+        let mut labels = LabelPool::default();
+        let mut query = |prefix: [&str; 5], fixed| {
+            SuccessorQuery::from_prefix(prefix.map(|text| labels.intern(text)), fixed)
+        };
+        let shallow_a = query(["next", "outcome", "right1", NA_LABEL, "behind-a"], 3);
+        let shallow_b = query(["next", "outcome", "right1", NA_LABEL, "behind-b"], 3);
+        let carried = query(["next", "outcome", "right1", "right2", NA_LABEL], 4);
+        let mut signatures: HashSet<SuccessorQuery> = HashSet::default();
         assert!(signatures.insert(shallow_a));
         assert!(!signatures.insert(shallow_b));
         assert!(signatures.insert(carried));

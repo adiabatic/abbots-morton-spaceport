@@ -1810,18 +1810,18 @@ class TestTheMemoryDerivedThreadDefault:
         "total, wanted",
         [
             (4_000_000_000, 1),
-            (16_000_000_000, 2),
-            (18_500_000_000, 3),
-            (22_000_000_000, 5),
+            (14_000_000_000, 2),
+            (16_000_000_000, 3),
+            (18_500_000_000, 5),
             (64_000_000_000, CONFIG_COUNT),
         ],
     )
     def test_the_width_follows_the_machine_and_never_falls_below_one(self, total, wanted):
-        """With `DEFAULT_MEMO_BYTES` (1.1 GB) and one parked product per configuration at `PARKED_FOLD_BYTES` (0.3 GB) off the machine, a 16 GB machine fits two delta slots at `DELTA_SLOT_BYTES` (2.2 GB), an 18.5 GB machine three and a 22 GB machine five, each the widest whose wave fits. A machine too small for one delta gets one, and a 64 GB machine fits the whole wave, every configuration at once, which is as wide as the width goes."""
+        """With `DEFAULT_MEMO_BYTES` (1.1 GB) and one parked product per configuration at `PARKED_FOLD_BYTES` (0.3 GB) off the machine, a 14 GB machine fits two delta slots at `DELTA_SLOT_BYTES` (1.4 GB), a 16 GB machine three and an 18.5 GB machine five, each the widest whose wave fits. A machine too small for one delta gets one, and a 64 GB machine fits the whole wave, every configuration at once, which is as wide as the width goes."""
         assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total) == wanted
 
     def test_the_booking_counts_every_parked_product_and_each_slot_beyond_its_own(self, monkeypatch):
-        """Each configuration keeps its prepared fold product parked until every configuration has parked, so every width books one `PARKED_FOLD_BYTES` per configuration beside `DEFAULT_MEMO_BYTES`. Each delta slot books `DELTA_SLOT_BYTES` beyond its own product, up to the delta count, and only a width above the delta count books the slot that runs `default`'s fold preparation alone, at `FOLD_PREPARATION_BYTES`. Every width starts with `default`'s own enumeration, which keeps its whole trace memo for the deltas, so no width books less than `UNCAPPED_SCRATCH_PEAK_BYTES`, which is what the narrowest books with the terms as they stand. The exchange and the finishes then read every configuration's parked product in place whatever the width, so no width books less than `RENDEZVOUS_FOLD_BYTES` per configuration either: with that term set so the rendezvous lies midway between the narrowest wave and the widest, the narrow widths, a from-scratch build's among them, book the rendezvous and the wide ones their wave. Below the whole wave, the width is the division by `DELTA_SLOT_BYTES` after the memo and the parked products come off the machine."""
+        """Each configuration keeps its prepared fold product parked until every configuration has parked, so every width books one `PARKED_FOLD_BYTES` per configuration beside `DEFAULT_MEMO_BYTES`. Each delta slot books `DELTA_SLOT_BYTES` beyond its own product, up to the delta count, and only a width above the delta count books the slot that runs `default`'s fold preparation alone, at `FOLD_PREPARATION_BYTES`. Every width starts with `default`'s own enumeration, which keeps its whole trace memo for the deltas, so no width books less than `UNCAPPED_SCRATCH_PEAK_BYTES`; with the terms as they stand the narrowest wave is above it, and with the term raised above that wave the narrowest books the start. The exchange and the finishes then read every configuration's parked product in place whatever the width, so no width books less than `RENDEZVOUS_FOLD_BYTES` per configuration either: with that term set so the rendezvous lies midway between the narrowest wave and the widest, the narrow widths, a from-scratch build's among them, book the rendezvous and the wide ones their wave. Below the whole wave, the width is the division by `DELTA_SLOT_BYTES` after the memo and the parked products come off the machine."""
         fixed = kernel_exec.DEFAULT_MEMO_BYTES + CONFIG_COUNT * kernel_exec.PARKED_FOLD_BYTES
         deltas = CONFIG_COUNT - 1
         widths = range(1, CONFIG_COUNT + 2)
@@ -1839,7 +1839,10 @@ class TestTheMemoryDerivedThreadDefault:
         start = kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES
         rendezvous = CONFIG_COUNT * kernel_exec.RENDEZVOUS_FOLD_BYTES
         assert booked() == [max(wave(width), start, rendezvous) for width in widths]
-        assert booked()[0] == start > max(wave(1), rendezvous)
+        assert booked()[0] == wave(1) > max(start, rendezvous)
+        with monkeypatch.context() as raised:
+            raised.setattr(kernel_exec, "UNCAPPED_SCRATCH_PEAK_BYTES", wave(1) + 100_000_000)
+            assert booked()[0] == kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES < wave(2)
         every = kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=18_000_000_000)
         budget = 18_000_000_000 - memory_budget.os_reserve_bytes(total_bytes=18_000_000_000) - fixed
         assert every == budget // kernel_exec.DELTA_SLOT_BYTES
@@ -1934,18 +1937,23 @@ class TestTheMemoryDerivedThreadDefault:
         assert kernel_exec.deltas_from_scratch(2, configs=2, total_bytes=roomy, from_scratch=True) == 0
 
     def test_a_build_without_default_s_memo_books_each_slot_from_scratch(self, monkeypatch, tmp_path):
-        """A set without `default` enumerates every configuration from scratch, so its slots book `SCRATCH_PEAK_BYTES` less a parked product, not a delta's slot, and its width is that division, capped at the configuration count. On an invented 14.3 GB machine, whose 6.3 GB beside the reserve holds two slots from scratch, both configurations of such a set run at once: the memo and two parked products leave 4.6 GB, and `SCRATCH_PEAK_BYTES` (2.5 GB) less a parked product (0.3 GB) is 2.2 GB a slot. A two-configuration build that shares `default`'s memo runs one wide there, since its start books `default` at `UNCAPPED_SCRATCH_PEAK_BYTES` (6.6 GB) while the delta is left to read its memo. `run_build.build_tables` asks for that width exactly when `default` is not in the set it builds."""
+        """A set without `default` enumerates every configuration from scratch, so its slots book `SCRATCH_PEAK_BYTES` less a parked product, not a delta's slot, and its width is that division, capped at the configuration count. On an invented 12.4 GB machine, with 4.4 GB beside the reserve, such a set of two runs one wide: the memo and two parked products leave 2.7 GB, and `SCRATCH_PEAK_BYTES` (1.7 GB) less a parked product (0.3 GB) is 1.4 GB a slot. A two-configuration build that shares `default`'s memo runs two wide there, since its second slot runs only `default`'s fold preparation, which books `FOLD_PREPARATION_BYTES` (1.2 GB), and its wave of 4.3 GB is above its start at `UNCAPPED_SCRATCH_PEAK_BYTES` (4.0 GB). `run_build.build_tables` asks for that width exactly when `default` is not in the set it builds."""
         fixed = kernel_exec.DEFAULT_MEMO_BYTES + 2 * kernel_exec.PARKED_FOLD_BYTES
         slot = kernel_exec.SCRATCH_PEAK_BYTES - kernel_exec.PARKED_FOLD_BYTES
         assert kernel_exec.table_build_booking_bytes(2, configs=2, from_scratch=True) == fixed + 2 * slot
-        total = 14_300_000_000
+        total = 12_400_000_000
         budget = total - memory_budget.os_reserve_bytes(total_bytes=total) - fixed
-        assert kernel_exec.table_build_booking_bytes(2, configs=2) == kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES
-        assert kernel_exec.kernel_threads_default(configs=2, total_bytes=total) == 1
+        shared = fixed + kernel_exec.DELTA_SLOT_BYTES + kernel_exec.FOLD_PREPARATION_BYTES
+        assert (
+            kernel_exec.table_build_booking_bytes(2, configs=2)
+            == shared
+            > kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES
+        )
+        assert kernel_exec.kernel_threads_default(configs=2, total_bytes=total) == 2
         assert (
             kernel_exec.kernel_threads_default(configs=2, total_bytes=total, from_scratch=True)
             == budget // slot
-            == 2
+            == 1
         )
         asked = []
         monkeypatch.setattr(

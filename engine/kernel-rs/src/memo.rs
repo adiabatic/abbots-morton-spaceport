@@ -12,9 +12,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::engine::{DeltaId, Pointer, ReadsId, TraceEntry, TraceKey, VerdictEntry, VerdictKey};
-use crate::hash::{FastHasher, HashMap, HashSet, ShardedMap};
+use crate::hash::{FastHasher, HashMap, HashSet};
 use crate::index::{Read, SpecIndex};
 use crate::model::{PolicyRecord, Sym, When};
+use crate::trace_table::TraceTable;
 use crate::types::{AdjustmentToken, NotesId, PackedKinds, Settled, SettledId, TransitionTrace};
 
 /// How many decoded blocks a reading engine's cache holds for each shared memo unless the caller sets another: 455 blocks of [`SnapshotPacking::BLOCK_RECORDS`] thirty-six-byte records, 8.4 MB. `build-tables` takes `--snapshot-cache-blocks=` to set another, zero for no cache. The tables are the same bytes at any size.
@@ -120,15 +121,8 @@ impl SnapshotEntries {
     }
 
     /// The live memo's records drained one shard at a time, each shard's table freed once its entries have moved, then packed ([`SnapshotEntries::pack`]).
-    pub(crate) fn release(
-        entries: ShardedMap<TraceKey, TraceEntry>,
-        packing: SnapshotPacking,
-    ) -> Result<Self, String> {
-        let mut records = Vec::with_capacity(entries.len());
-        for shard in entries.into_shards() {
-            records.extend(shard);
-        }
-        Self::pack(records, packing)
+    pub(crate) fn release(entries: TraceTable, packing: SnapshotPacking) -> Result<Self, String> {
+        Self::pack(entries.into_records(), packing)
     }
 
     /// Sorts `records` in place with an unstable sort, since a live memo holds no duplicate key and a stable sort would allocate half the records again, codes them block by block into chunks beside the fences and the filter, and drops them. A key equal to the one before it after the sort is refused, naming the key, as is a key field that does not fit its byte, naming the field.

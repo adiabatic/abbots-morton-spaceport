@@ -14,7 +14,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::error::SettleError;
-use crate::hash::{HashMap, HashSet, ShardCeiling, ShardedMap};
+use crate::hash::{HashMap, HashSet, ShardCeiling};
 use crate::index::{Ordinal, Read, SpecIndex, StanceId};
 use crate::memo::{
     MemoSnapshot, SharedMemo, SnapshotEntries, SnapshotPacking, SnapshotVerdicts, StoreReader,
@@ -24,6 +24,7 @@ use crate::model::{
 };
 use crate::specificity;
 use crate::token::{Lead, Question, Recorded, Role};
+use crate::trace_table::TraceTable;
 use crate::types::{
     AdjustmentToken, Candidate, CandidateOrdinals, CellId, DecidedStage, Elimination,
     EliminationStage, LeftContext, NotesId, NotesPool, PackedKinds, RankedCandidate, RightToken,
@@ -552,6 +553,7 @@ impl TraceKey {
     }
 
     /// Whether only the first slot is known, the other three `UNKNOWN`: the `[a, U, U, U]` tier, which a probe's top window asks at its third level and every window at its fourth, so the whole walk reads it. A memo at its ceiling keeps it ([`TraceCeiling`]).
+    #[cfg(test)]
     pub(crate) fn first_slot_only(&self) -> bool {
         (2..=4).all(|slot| self.kinds.get(slot) == TokenKind::Unknown)
     }
@@ -1106,7 +1108,7 @@ impl TraceEntry {
 /// The window memo and its fired journal, with the settled and notes pools its entries index. The delta is an id in the entry, not a second map on the same twenty-byte key, which would cost the key and its hash-table slack again for a value only read with its trace. It resolves through [`Engine::deltas`] because the candidate, closure and prospect memos store their deltas in the same table (issue #167). The pools belong to the memo, not to a fixpoint, because the memo lives no longer than a fixpoint and is released as one piece. The entries are a [`ShardedMap`], because a configuration's memo grows to tens of millions of windows and one table's doubling near the end of an enumeration would hold the whole old table beside the new one; a memo held to a [`TraceCeiling`] keeps each shard's table at the ceiling's share and forgets windows to stay there. `rankings` uses the same key and is filled only when the engine records rankings, so a fixpoint's memo has no ranking slot per entry, and an explain-mode hit returns the ranking its miss recorded.
 #[derive(Clone, Debug, Default)]
 struct TraceMemo {
-    entries: ShardedMap<TraceKey, TraceEntry>,
+    entries: TraceTable,
     settled: SettledPool,
     notes: NotesPool,
     rankings: HashMap<TraceKey, Box<TraceRanking>>,
@@ -1161,12 +1163,9 @@ impl TraceMemo {
             self.rankings.insert(key, ranking.clone());
         }
         match self.bound.as_ref() {
-            Some(bound) => {
-                self.entries
-                    .insert_within(key, entry, bound.shards, TraceKey::first_slot_only)
-            }
+            Some(bound) => self.entries.insert_within(&key, entry, bound.shards),
             None => {
-                self.entries.insert(key, entry);
+                self.entries.insert(&key, entry);
                 false
             }
         }
@@ -4310,7 +4309,7 @@ impl<'i> Engine<'i> {
             slots,
         );
         if let Some(memo) = self.trace_cache.as_ref()
-            && let Some(&entry) = memo.entries.get(&key)
+            && let Some(entry) = memo.entries.get(&key)
         {
             let trace = memo.trace(&key, entry);
             replay_own(
@@ -4421,7 +4420,7 @@ impl<'i> Engine<'i> {
                 .expect("a letter token carries its rune's ordinal"),
             slots,
         );
-        if let Some(&entry) = memo.entries.get(&key) {
+        if let Some(entry) = memo.entries.get(&key) {
             let answer = read(memo.settled.get(entry.settled));
             replay_own(
                 &mut self.fired_log,
@@ -7796,8 +7795,9 @@ mod tests {
         let keys: Vec<TraceKey> = every
             .entries
             .clone()
-            .into_shards()
-            .flat_map(|shard| shard.into_keys())
+            .into_records()
+            .into_iter()
+            .map(|(key, _)| key)
             .collect();
         assert!(capped.trace_memo_evictions() > 0);
         assert!(held.entries.capacity() <= ShardCeiling::entries(TRACE_BUCKETS));

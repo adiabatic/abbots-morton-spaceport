@@ -218,13 +218,51 @@ pub struct Folded {
 /// The lefts a first-match-wins replay has to cover, per input glyph.
 pub type ReplayLefts = HashMap<Rc<str>, HashSet<Rc<str>>>;
 
-/// One label-grain row: the index (`class_row`) of the class row it expanded from, its two deep labels as ids in the product's label pool, and the joint flag the prospect pass sets. Everything else about the row is read from the class row. A configuration's expansion runs to tens of millions of rows and is held through the cross-configuration exchange, so the row holds pool ids, not shared strings, in twelve bytes.
+/// One label-grain row: the index of the class row it expanded from, its two deep labels as ids in the product's label pool, and the joint flag the prospect pass sets. Everything else about the row is read from the class row. A configuration's expansion runs to tens of millions of rows and is held whole from the expansion until the product parks, so the row holds pool ids, not shared strings, and the flag takes the class row index's top bit: eight bytes, where a flag of its own would pad the row to twelve.
 #[derive(Clone, Copy)]
 pub struct FoldRow {
-    pub class_row: u32,
+    /// The class row's index, with [`FoldRow::JOINT`] set on a joint row.
+    packed: u32,
     pub right3: Label,
     pub right4: Label,
-    pub joint: bool,
+}
+
+impl FoldRow {
+    const JOINT: u32 = 1 << 31;
+
+    /// How many class rows an expansion can name: the indexes the bits below the joint flag hold.
+    pub const CLASS_ROWS: usize = Self::JOINT as usize;
+
+    /// The row expanded from class row `class_row` at these deep labels. Panics on an index past [`FoldRow::CLASS_ROWS`].
+    pub fn new(class_row: usize, right3: Label, right4: Label, joint: bool) -> Self {
+        assert!(
+            class_row < Self::CLASS_ROWS,
+            "class row {class_row} is past the 2^31 class rows a label-grain row names"
+        );
+        Self {
+            packed: class_row as u32 | if joint { Self::JOINT } else { 0 },
+            right3,
+            right4,
+        }
+    }
+
+    /// The index of the class row this row expanded from.
+    #[inline]
+    pub fn class_row(&self) -> u32 {
+        self.packed & !Self::JOINT
+    }
+
+    /// Whether the row is joint.
+    #[inline]
+    pub fn joint(&self) -> bool {
+        self.packed & Self::JOINT != 0
+    }
+
+    /// Set or clear the joint flag.
+    #[inline]
+    pub fn set_joint(&mut self, joint: bool) {
+        self.packed = self.class_row() | if joint { Self::JOINT } else { 0 };
+    }
 }
 
 /// The label-grain stream the fold and the rule fold read: expanded rows that reference their product's class rows, label pool, outcomes and provenance. [`rules_for_input`] receives one input's slice.
@@ -273,7 +311,7 @@ impl<'a> LabelRows<'a> {
 
     #[inline]
     pub fn base(&self, row: usize) -> &'a TransitionRow {
-        &self.transitions[self.fold[row].class_row as usize]
+        &self.transitions[self.fold[row].class_row() as usize]
     }
 
     #[inline]
@@ -311,9 +349,15 @@ impl<'a> LabelRows<'a> {
         self.product.outcome(self.base(row))
     }
 
+    /// The outcome's label id in the product's pool.
+    #[inline]
+    pub(crate) fn outcome_id(&self, row: usize) -> Label {
+        self.product.outcomes[self.base(row).settled.index()]
+    }
+
     #[inline]
     pub fn joint(&self, row: usize) -> bool {
-        self.fold[row].joint
+        self.fold[row].joint()
     }
 
     pub fn provenance(&self, row: usize) -> &'a [String] {
@@ -346,7 +390,7 @@ impl<'a> LabelRows<'a> {
 
     /// The index of the class row one expanded row came from.
     pub(crate) fn class_row(&self, row: usize) -> u32 {
-        self.fold[row].class_row
+        self.fold[row].class_row()
     }
 }
 
@@ -608,13 +652,13 @@ pub fn fold_with(
         .finish(index, options, folds, &imports, None, None)
 }
 
-/// One configuration's rows ready to fold: the product after the key-order check, its label-grain expansion with the prospect pass's joint flags written back to the class rows, each input's run of the expansion, and every row's shortest row chain. Everything here depends on the configuration's own rows only, so it is computed once, before any rows are imported.
+/// One configuration's rows ready to fold: the product after the key-order check, its label-grain expansion with the prospect pass's joint flags written back to the class rows, each input's run of the expansion, and every row's shortest row chain, held as stretches from the search on ([`certificate::ParkedChains`]). Everything here depends on the configuration's own rows only, so it is computed once, before any rows are imported.
 pub struct Prepared {
     product: FixpointProduct,
     fold_rows: Vec<FoldRow>,
     members: DeepMembers,
     runs: Vec<(usize, usize)>,
-    chains: certificate::RowChains,
+    chains: certificate::ParkedChains,
 }
 
 impl Prepared {
@@ -628,8 +672,8 @@ impl Prepared {
         flag_prospect_joints(&product, &mut fold_rows);
         let mut class_joint: Vec<bool> = product.transitions.iter().map(|row| row.joint).collect();
         for row in &fold_rows {
-            if row.joint {
-                class_joint[row.class_row as usize] = true;
+            if row.joint() {
+                class_joint[row.class_row() as usize] = true;
             }
         }
         for (row, joint) in product.transitions.iter_mut().zip(&class_joint) {
@@ -638,7 +682,7 @@ impl Prepared {
         let rows = LabelRows::new(&product, &fold_rows);
         let runs = input_runs(&rows);
         let started = report.is_some().then(Instant::now);
-        let chains = certificate::RowChains::over(&rows);
+        let chains = certificate::ParkedChains::over(&rows)?;
         if let (Some(report), Some(started)) = (report, started) {
             report("prefixes", started.elapsed());
         }
@@ -656,7 +700,7 @@ impl Prepared {
         LabelRows::new(&self.product, &self.fold_rows)
     }
 
-    pub fn chains(&self) -> &certificate::RowChains {
+    pub fn chains(&self) -> &certificate::ParkedChains {
         &self.chains
     }
 
@@ -730,7 +774,7 @@ const PARKED_CHUNK_BYTES: usize = 1 << 20;
 const OPEN_BLOCKS: usize = 16;
 
 impl Prepared {
-    /// The product parked ([`Parked`]): the class rows coded in blocks, one joint bit a label-grain row, the first row of each input and left pair, and the row chains as stretches ([`certificate::ParkedChains`]), each vector dropped once it is coded. An id, a dictionary index, a row index or a chain length past what its code holds is refused, naming the field.
+    /// The product parked ([`Parked`]): the class rows coded in blocks, one joint bit a label-grain row, and the first row of each input and left pair, each vector dropped once it is coded, beside the row chains, which the preparation already holds as stretches ([`certificate::ParkedChains`]). An id, a dictionary index or a row index past what its code holds is refused, naming the field.
     pub fn park(self) -> Result<Parked, String> {
         self.park_in(PARKED_BLOCK_BYTES, PARKED_CHUNK_BYTES)
     }
@@ -749,7 +793,6 @@ impl Prepared {
         drop(transitions);
         let joints = JointBits::of(&fold_rows);
         drop(fold_rows);
-        let chains = chains.park()?;
         Ok(Parked {
             product,
             runs,
@@ -866,7 +909,7 @@ impl Parked {
             "a parked block's expansion ends where the next block's first label-grain row starts"
         );
         for (at, row) in into.fold.iter_mut().enumerate() {
-            row.joint = self.joints.get(into.first + at);
+            row.set_joint(self.joints.get(into.first + at));
         }
     }
 
@@ -893,7 +936,7 @@ impl Parked {
         open[..=at].rotate_right(1);
         let block = &open[0];
         let fold = block.fold[row - block.first];
-        (block.class_rows[fold.class_row as usize], fold)
+        (block.class_rows[fold.class_row() as usize], fold)
     }
 
     /// The input and left pair label-grain row `row` belongs to.
@@ -1254,7 +1297,7 @@ fn pair_spans(
     fold_rows: &[FoldRow],
 ) -> Result<Vec<PairSpan>, String> {
     let pair = |row: &FoldRow| {
-        let base = &transitions[row.class_row as usize];
+        let base = &transitions[row.class_row() as usize];
         (base.input_glyph, base.left)
     };
     let opens = |at: usize| at == 0 || pair(&fold_rows[at]) != pair(&fold_rows[at - 1]);
@@ -1283,7 +1326,7 @@ impl JointBits {
     fn of(fold_rows: &[FoldRow]) -> Self {
         let mut words = vec![0u64; fold_rows.len().div_ceil(64)];
         for (at, row) in fold_rows.iter().enumerate() {
-            words[at / 64] |= u64::from(row.joint) << (at % 64);
+            words[at / 64] |= u64::from(row.joint()) << (at % 64);
         }
         Self {
             words,
@@ -1365,7 +1408,7 @@ impl ParkedRows {
                 continue;
             }
             block_start = out.written;
-            let fold_row = fold_rows.partition_point(|fold| (fold.class_row as usize) < at);
+            let fold_row = fold_rows.partition_point(|fold| (fold.class_row() as usize) < at);
             blocks.push(BlockEntry {
                 first: full_row(row)?,
                 offset: block_field(out.written, "offset")?,
@@ -1875,12 +1918,7 @@ fn expand_into(
         for (class_row, row) in rows.iter().enumerate().take(end).skip(start) {
             for &right3 in members.of(&row.right3) {
                 for &right4 in members.of(&row.right4) {
-                    expanded.push(FoldRow {
-                        class_row: class_row as u32,
-                        right3,
-                        right4,
-                        joint: row.joint,
-                    });
+                    expanded.push(FoldRow::new(class_row, right3, right4, row.joint));
                 }
             }
         }
@@ -1942,7 +1980,7 @@ fn near_slots(row: &TransitionRow) -> [Label; 4] {
 fn flag_prospect_joints(product: &FixpointProduct, fold: &mut [FoldRow]) {
     let class = &product.transitions;
     let prefix_of = |row: &FoldRow| {
-        let [input, left, right1, _] = near_slots(&class[row.class_row as usize]);
+        let [input, left, right1, _] = near_slots(&class[row.class_row() as usize]);
         [left, input, right1]
     };
     let mut prefixes: HashMap<[Label; 3], Range<usize>> = HashMap::default();
@@ -1958,10 +1996,10 @@ fn flag_prospect_joints(product: &FixpointProduct, fold: &mut [FoldRow]) {
     }
     let mut flagged: Vec<u32> = Vec::new();
     for (position, row) in fold.iter().enumerate() {
-        if row.joint {
+        if row.joint() {
             continue;
         }
-        let base = &class[row.class_row as usize];
+        let base = &class[row.class_row() as usize];
         if boundaryish(product.labels.text(base.right1))
             || boundaryish(product.labels.text(base.right2))
         {
@@ -1977,7 +2015,7 @@ fn flag_prospect_joints(product: &FixpointProduct, fold: &mut [FoldRow]) {
             let right2 = |follower: &FoldRow| {
                 &**product
                     .labels
-                    .text(class[follower.class_row as usize].right2)
+                    .text(class[follower.class_row() as usize].right2)
             };
             let start = followers.partition_point(|follower| right2(follower) < right3);
             let end = followers.partition_point(|follower| right2(follower) <= right3);
@@ -1988,7 +2026,7 @@ fn flag_prospect_joints(product: &FixpointProduct, fold: &mut [FoldRow]) {
             if carries_right4 && follower.right3 != row.right4 {
                 return false;
             }
-            let followed = &class[follower.class_row as usize];
+            let followed = &class[follower.class_row() as usize];
             i8::from(
                 product.settled_records[followed.settled.index()]
                     .junction
@@ -2000,7 +2038,7 @@ fn flag_prospect_joints(product: &FixpointProduct, fold: &mut [FoldRow]) {
         }
     }
     for position in flagged {
-        fold[position as usize].joint = true;
+        fold[position as usize].set_joint(true);
     }
 }
 
@@ -2339,7 +2377,7 @@ fn first_match_rows_reference(
     ))
 }
 
-/// [`assert_outcome_partition`]'s replay, returning for every rule up to `keep` of the replayed rows that first-match it, as indices into `rows`. When `dist` ranks the rows ([`crate::certificate::RowChains`]), these are the rows with the shortest row chains, an unreached row ranking last. Otherwise they are the first rows in replay order. The errors are the assertion's: an outcome mismatch, or a rule no replayed row first-matches. The `IndexedMatcher` is built and dropped inside this call, so its build time and memory count toward the `partition` phase.
+/// [`assert_outcome_partition`]'s replay, returning for every rule up to `keep` of the replayed rows that first-match it, as indices into `rows`. When `dist` ranks the rows by their chain lengths ([`crate::certificate::Chains::length`]), these are the rows with the shortest row chains, an unreached row ranking last. Otherwise they are the first rows in replay order. The errors are the assertion's: an outcome mismatch, or a rule no replayed row first-matches. The `IndexedMatcher` is built and dropped inside this call, so its build time and memory count toward the `partition` phase.
 pub fn first_match_rows(
     rows: &LabelRows<'_>,
     rules: &[Rule],
@@ -2370,7 +2408,7 @@ fn assert_reached(rules: &[Rule], reached: impl Fn(usize) -> bool) -> Result<(),
     ))
 }
 
-/// [`first_match_rows`] without its reachability check: a rule no replayed row first-matches gets an empty list. The replay returns, for every rule, up to `keep` of the replayed rows that first-match it, as indices into `rows`. When `dist` ranks the rows ([`crate::certificate::RowChains`]), these are the rows with the shortest row chains, an unreached row ranking last. Otherwise they are the first rows in replay order. The error is an outcome mismatch. The rows replayed are every row of each input and left pair `lefts` covers ([`replay`]).
+/// [`first_match_rows`] without its reachability check: a rule no replayed row first-matches gets an empty list. The replay returns, for every rule, up to `keep` of the replayed rows that first-match it, as indices into `rows`. When `dist` ranks the rows by their chain lengths ([`crate::certificate::Chains::length`]), these are the rows with the shortest row chains, an unreached row ranking last. Otherwise they are the first rows in replay order. The error is an outcome mismatch. The rows replayed are every row of each input and left pair `lefts` covers ([`replay`]).
 pub fn first_match_rows_open(
     rows: &LabelRows<'_>,
     rules: &[Rule],
@@ -3319,12 +3357,12 @@ mod tests {
         let flagged: Vec<(&str, &str, &str, bool)> = rows
             .iter()
             .map(|row| {
-                let base = &product.transitions[row.class_row as usize];
+                let base = &product.transitions[row.class_row() as usize];
                 (
                     &**product.labels.text(base.input_glyph),
                     &**product.labels.text(base.right2),
                     &**product.labels.text(row.right3),
-                    row.joint,
+                    row.joint(),
                 )
             })
             .collect();
@@ -4700,7 +4738,10 @@ mod tests {
         let prepared = Prepared::new(product, None).expect("the fixture prepares");
         let rows = prepared.rows();
         let row = (0..rows.len())
-            .find(|&row| prepared.chains().dist()[row] > 0 && rows.key(row)[1].contains('.'))
+            .find(|&row| {
+                certificate::Chains::length(prepared.chains(), row) > 0
+                    && rows.key(row)[1].contains('.')
+            })
             .expect("the fixture has a row a chain of letters reaches");
         let key = rows.key(row);
         let local: [Rc<str>; 6] = std::array::from_fn(|slot| {
