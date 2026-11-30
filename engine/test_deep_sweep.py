@@ -1,9 +1,12 @@
-"""Tests for the on-demand deep sweep's decisions, with the sweep stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at, the window bound that width comes from, the units it splits the configurations into and how it merges them back, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the counts that follow from it, the progress report's interval, estimate, and lines, how each unit's count reaches the parent's reports, and the targeted mode's texts, units, and green record. Each unit's sweep is `conform.conformance_config_worker`, which the font-facing gates already exercise; `engine/test_conform.py` checks that the units partition a configuration's texts."""
+"""Tests for the on-demand deep sweep's decisions, with the sweep stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at and the price per unit that width comes from, the units it splits the configurations into and how it merges them back, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the counts that follow from it, how the runner shares its width between spawn units and units on threads and kills every unit's process when one fails, the progress report's interval, estimate, and lines, how each unit's count reaches the parent's reports, and the targeted mode's texts, units, and green record. A settlement unit's sweep is `ams-sweep sweep-font`, which `engine/test_sweep_font.py` holds equal to `conform._conformance_config` and runs through this runner over a mini font; the overlay's and the cosmetic configurations' is `conform.conformance_config_worker`, which the font-facing gates already exercise; `engine/test_conform.py` checks that the units partition a configuration's texts."""
 
 import gzip
 import json
 import multiprocessing
 import os
+import queue
+import signal
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -14,9 +17,10 @@ import pytest
 from engine.pipeline import conform, model, row_delta, table
 from engine.pipeline.model import ResolvedSpec
 from engine.tools import artifact_cycle as ac
-from engine.tools import console, cycle_paths, deep_sweep, memory_budget
+from engine.tools import console, cycle_paths, deep_sweep, memory_budget, peak_rss
 
 MACHINE_48_GIB = 51_539_607_552
+MACHINE_HP_DESKTOP = 32_700_000_000
 CHECKS: list = []
 
 
@@ -60,28 +64,24 @@ TOY_ALPHABET = ("a", "b", "c")
 
 def _plan(
     units: tuple[deep_sweep.SweepUnit, ...],
-    windows: int = 1_000,
     unconfined=None,
     memo_windows: int = deep_sweep.DEEP_SWEEP_MEMO_WINDOWS,
 ) -> deep_sweep.SweepPlan:
     return deep_sweep.SweepPlan(
         spec=cast(ResolvedSpec, None),
         glyphs={},
-        windows=windows,
-        heaviest="a",
-        bound_seconds=0.0,
         units=units,
         memo_windows=memo_windows,
         unconfined=unconfined or {},
     )
 
 
-def _stub_plan(monkeypatch, windows=1_000, unconfined=None):
+def _stub_plan(monkeypatch, unconfined=None):
     units = deep_sweep.sweep_units(TOY_ALPHABET, 5)
     monkeypatch.setattr(
         deep_sweep,
         "plan_sweep",
-        lambda max_length, memo_windows: _plan(units, windows, unconfined, memo_windows),
+        lambda max_length, memo_windows: _plan(units, unconfined, memo_windows),
     )
 
 
@@ -279,33 +279,35 @@ def test_status_exits_on_whether_the_sweep_is_current(bench, monkeypatch, capsys
     assert deep_sweep.main(["--status", "--max-length", "7"]) == 1
 
 
-def test_the_window_bound_counts_every_held_window_of_one_unit():
-    """`window_bound` over two one-character letters and one boundary at maximum length 3, with no cell counts, where it is exact. The unit of texts that end in `a` holds 11 windows: a final `a` after the boundary, or after either letter settled from each of that letter's four lefts (the edge, the boundary, and each letter settled at the edge), and each letter cut short by the boundary at the start of a text that goes on to `a`. Every other window of the unit is pinned: a final `a` at the edge, or after one character in a text of three, and a final pair of letters. The unit of texts that end in the boundary holds only each letter cut short by it at the start of a two-character text. Cell counts cap a letter's lefts, and a ligature adds asks to the unit of the letter it ends in and lefts to every unit."""
-    letters = {"a": 1, "b": 1}
-    assert deep_sweep.window_bound(3, letters, ("|",), {}, "a") == 11
-    assert deep_sweep.window_bound(3, letters, ("|",), {}, "|") == 2
-    assert deep_sweep.window_bound(3, letters, ("|",), {"a": 3, "b": 2}, "a") == 8
-    ligature = {**letters, "ab": 2}
-    assert deep_sweep.window_bound(4, letters, ("|",), {}, "b") == 51
-    assert deep_sweep.window_bound(4, ligature, ("|",), {}, "a", {"ab": "b"}) == 58
-    assert deep_sweep.window_bound(4, ligature, ("|",), {}, "b", {"ab": "b"}) == 67
-
-
-def test_every_fleet_machine_sweeps_as_many_units_as_it_has_cores_at_length_5_and_length_6():
-    """At the length-5 bound of the heaviest settlement unit on the alphabet with ·Way (`unit_window_bounds`: 884,172 windows, the texts that end in ·Utter), below the window ceiling, every fleet machine (`doc/fleet.md`) sweeps as many of the 186 units at once as it has cores, with no shortfall, and a sweep with fewer units than cores runs them all at once. At the length-6 bound (75,807,484 windows, ·Utter's again), and at 262,522,290, the bound `window_bound` gives ·Utter's unit on a projection of the 57-rune alphabet in which each letter still to come has as many cells as the most any letter has on the alphabet with ·Way, and each ligature still to come as many as the most any ligature has, a unit is priced at the ceiling, so both machines still sweep as many units as they have cores, with no shortfall. The suite does not catch a per-window cost that is too low: only a real run's check line, which records each configuration's highest unit peak beside its estimate, does."""
+def test_every_fleet_machine_sweeps_as_many_units_as_it_has_cores_at_the_window_ceiling():
+    """Every settlement unit is priced at its window ceiling, which its walk memo never passes at any maximum length or on any alphabet, so the width does not depend on either. At DEEP_SWEEP_MEMO_WINDOWS, 7/8 of 2^23, a unit is priced at 0.94 GB, and every fleet machine (`doc/fleet.md`) sweeps as many of the 285 units of maximum length 5 on the alphabet of all 44 letters at once as it has cores, with no shortfall: the 48 GiB MacBook Pro 18 and Mac mini 12, and the HP desktop, at the 32.70 GB it prints, 16. A sweep with fewer units than cores runs them all at once. At the next table size, 7/8 of 2^24, the HP desktop would fit 13, which is why the ceiling is no larger. The suite does not catch a per-window cost that is too low: only a real run's check line, which records each configuration's highest unit peak beside its estimate, does."""
     ceiling = deep_sweep.DEEP_SWEEP_MEMO_WINDOWS
-    length_5 = deep_sweep.settlement_worker_bytes(884_172, ceiling)
-    assert length_5 == deep_sweep.DEEP_SWEEP_BASE_BYTES + 884_172 * deep_sweep.DEEP_SWEEP_WINDOW_BYTES
-    for cores in (18, 12):
-        assert deep_sweep.sweep_width(length_5, 186, ncores=cores, total_bytes=MACHINE_48_GIB) == cores
-    assert deep_sweep.memory_shortfall(length_5, total_bytes=MACHINE_48_GIB) is None
-    assert deep_sweep.sweep_width(length_5, 16, ncores=18, total_bytes=MACHINE_48_GIB) == 16
-    for bound in (75_807_484, 262_522_290):
-        length_6 = deep_sweep.settlement_worker_bytes(bound, ceiling)
-        assert length_6 == deep_sweep.settlement_worker_bytes(ceiling, ceiling)
-        for cores in (18, 12):
-            assert deep_sweep.sweep_width(length_6, 186, ncores=cores, total_bytes=MACHINE_48_GIB) == cores
-        assert deep_sweep.memory_shortfall(length_6, total_bytes=MACHINE_48_GIB) is None
+    assert ceiling == 7 * 2**23 // 8
+    price = deep_sweep.settlement_unit_bytes(ceiling)
+    assert price == deep_sweep.DEEP_SWEEP_UNIT_BYTES + ceiling * deep_sweep.DEEP_SWEEP_WINDOW_BYTES
+    assert peak_rss.format_gb(price) == "0.94"
+    for cores, total in ((18, MACHINE_48_GIB), (12, MACHINE_48_GIB), (16, MACHINE_HP_DESKTOP)):
+        assert deep_sweep.sweep_width(price, 285, ncores=cores, total_bytes=total) == cores
+        assert deep_sweep.memory_shortfall(price, total_bytes=total) is None
+    assert deep_sweep.sweep_width(price, 16, ncores=18, total_bytes=MACHINE_48_GIB) == 16
+    larger = deep_sweep.settlement_unit_bytes(7 * 2**24 // 8)
+    assert deep_sweep.sweep_width(larger, 285, ncores=16, total_bytes=MACHINE_HP_DESKTOP) == 13
+
+
+def test_a_unit_is_priced_at_its_ceiling_and_a_slot_at_no_less_than_a_spawn_process():
+    """A settlement unit's price is DEEP_SWEEP_UNIT_BYTES beside DEEP_SWEEP_WINDOW_BYTES for each window of its ceiling, whatever the maximum length. Every slot can hold a spawn process, the overlay's or a cosmetic configuration's, so a ceiling stated low enough to price a settlement unit below WORKER_BASE_BYTES leaves each slot priced at WORKER_BASE_BYTES."""
+    assert (
+        deep_sweep.settlement_unit_bytes(1_000)
+        == deep_sweep.DEEP_SWEEP_UNIT_BYTES + 1_000 * deep_sweep.DEEP_SWEEP_WINDOW_BYTES
+    )
+    tiny = deep_sweep.settlement_unit_bytes(1)
+    assert tiny < deep_sweep.WORKER_BASE_BYTES
+    total = 100_000_000_000
+    room = total - memory_budget.os_reserve_bytes(total_bytes=total) - deep_sweep.WORKER_BASE_BYTES
+    assert (
+        deep_sweep.sweep_width(tiny, 10_000, ncores=10_000, total_bytes=total)
+        == room // deep_sweep.WORKER_BASE_BYTES
+    )
 
 
 def test_the_overlay_runs_in_a_settlement_units_slot_and_its_need_is_subtracted():
@@ -315,10 +317,10 @@ def test_the_overlay_runs_in_a_settlement_units_slot_and_its_need_is_subtracted(
     assert deep_sweep.sweep_width(need, 181, ncores=18, total_bytes=roomy) == 18
     assert deep_sweep.sweep_width(need, 7, ncores=18, total_bytes=roomy) == 7
     total = 100_000_000_000
-    room = total - memory_budget.os_reserve_bytes(total_bytes=total) - deep_sweep.DEEP_SWEEP_BASE_BYTES
+    room = total - memory_budget.os_reserve_bytes(total_bytes=total) - deep_sweep.WORKER_BASE_BYTES
     assert deep_sweep.sweep_width(room // 5, 181, ncores=18, total_bytes=total) == 5
     assert deep_sweep.sweep_width(room // 5 + 1, 181, ncores=18, total_bytes=total) == 4
-    assert "first in one of their slots" in deep_sweep.sweep_width_derivation(
+    assert "the cosmetic configurations run first in their slots" in deep_sweep.sweep_width_derivation(
         need, 181, ncores=18, total_bytes=roomy
     )
 
@@ -480,12 +482,12 @@ def test_a_stated_width_replaces_the_derived_one(bench, monkeypatch, capsys):
     monkeypatch.delenv(deep_sweep.JOBS_ENV)
     assert deep_sweep.main([]) == 0
     assert swept[-1][1] == deep_sweep.sweep_width(
-        deep_sweep.settlement_worker_bytes(1_000, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS), units
+        deep_sweep.settlement_unit_bytes(deep_sweep.DEEP_SWEEP_MEMO_WINDOWS), units
     )
 
 
 def test_a_stated_window_ceiling_prices_each_unit_and_reaches_the_plan(bench, monkeypatch, capsys):
-    """Without `AMS_DEEP_SWEEP_MEMO_WINDOWS` the plan carries DEEP_SWEEP_MEMO_WINDOWS. A stated ceiling replaces it in the plan, and a settlement unit is priced at the smaller of its bound and the ceiling, which the plan line and the check line's estimate both show. A value that is not a bare count of at least one raises an error naming the variable before anything is swept."""
+    """Without `AMS_DEEP_SWEEP_MEMO_WINDOWS` the plan carries DEEP_SWEEP_MEMO_WINDOWS. A stated ceiling replaces it in the plan, and a settlement unit is priced at the ceiling, which the plan line and the check line's estimate both show. A value that is not a bare count of at least one raises an error naming the variable before anything is swept."""
     swept: list = []
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0}, swept)
     planned: list[int] = []
@@ -499,11 +501,12 @@ def test_a_stated_window_ceiling_prices_each_unit_and_reaches_the_plan(bench, mo
     monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, "400")
     assert deep_sweep.main([]) == 0
     assert planned == [deep_sweep.DEEP_SWEEP_MEMO_WINDOWS, 400]
+    capped = deep_sweep.settlement_unit_bytes(400)
+    assert capped == deep_sweep.DEEP_SWEEP_UNIT_BYTES + 400 * deep_sweep.DEEP_SWEEP_WINDOW_BYTES
     assert (
-        "releases its windows before they pass 400, so a unit holds at most 400," in capsys.readouterr().out
+        f"releases its memos before they pass 400 windows, so it is priced at {peak_rss.format_gb(capped)} GB,"
+        in capsys.readouterr().out
     )
-    capped = deep_sweep.settlement_worker_bytes(1_000, 400)
-    assert capped == deep_sweep.DEEP_SWEEP_BASE_BYTES + 400 * deep_sweep.DEEP_SWEEP_WINDOW_BYTES
     assert CHECKS[-1][1]["worker_estimate_bytes"]["default"] == capped
     for stated in ("0", "5e6", "4GB"):
         monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, stated)
@@ -513,28 +516,27 @@ def test_a_stated_window_ceiling_prices_each_unit_and_reaches_the_plan(bench, mo
 
 
 def test_each_run_records_every_workers_peak_beside_its_estimate(bench, monkeypatch):
-    """Green or red, a run writes one `conform-deep` check line with each configuration's highest unit peak footprint and the need its width was derived from: the settlement unit's estimate for a settlement configuration, and the base for the overlay."""
+    """Green or red, a run writes one `conform-deep` check line with each configuration's highest unit peak footprint and the need its width was derived from: the settlement unit's price for a settlement configuration, and a spawn process's for the overlay and each cosmetic configuration."""
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0})
     assert deep_sweep.main([]) == 0
     _stub_sweep(monkeypatch, {"pass": False, "divergences": 2})
     assert deep_sweep.main([]) == 1
     assert [outcome for outcome, _ in CHECKS] == ["green", "red"]
-    estimate = deep_sweep.settlement_worker_bytes(1_000, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
+    estimate = deep_sweep.settlement_unit_bytes(deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
     for _, kw in CHECKS:
         assert kw["worker_peak_footprint_bytes"] == PEAKS
         assert kw["worker_estimate_bytes"] == {
-            config: estimate if config in conform.SETTLEMENT_CONFIGS else deep_sweep.DEEP_SWEEP_BASE_BYTES
+            config: estimate if config in conform.SETTLEMENT_CONFIGS else deep_sweep.WORKER_BASE_BYTES
             for config in conform.ACCEPTANCE_CONFIGS
         }
 
 
 def test_a_unit_that_exceeds_the_machine_is_refused_unless_a_width_is_stated(bench, monkeypatch, capsys):
-    """A settlement unit estimated past a fleet machine's memory in all is refused by `memory_shortfall`, and one past its memory less the reserve but within the memory is only warned about. Under the checked-in window ceiling no bound reaches either, so only a ceiling stated far above it can. `main` refuses such a run before sweeping anything and names the way to run it anyway; a stated width starts it with the warning instead."""
-    beyond = deep_sweep.settlement_worker_bytes(200_000_000, 200_000_000)
+    """A settlement unit estimated past a fleet machine's memory in all is refused by `memory_shortfall`, and one past its memory less the reserve but within the memory is only warned about. At the checked-in window ceiling a unit reaches neither, so only a ceiling stated far above it can. `main` refuses such a run before sweeping anything and names the way to run it anyway; a stated width starts it with the warning instead."""
+    beyond = deep_sweep.settlement_unit_bytes(500_000_000)
     assert (
         deep_sweep.memory_shortfall(
-            deep_sweep.settlement_worker_bytes(200_000_000, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS),
-            total_bytes=MACHINE_48_GIB,
+            deep_sweep.settlement_unit_bytes(deep_sweep.DEEP_SWEEP_MEMO_WINDOWS), total_bytes=MACHINE_48_GIB
         )
         is None
     )
@@ -544,7 +546,7 @@ def test_a_unit_that_exceeds_the_machine_is_refused_unless_a_width_is_stated(ben
     assert shortfall is not None and not shortfall[0] and "may swap" in shortfall[1]
     swept: list = []
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0}, swept)
-    _stub_plan(monkeypatch, windows=10**15)
+    _stub_plan(monkeypatch)
     monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, str(10**15))
     with pytest.raises(SystemExit, match=deep_sweep.JOBS_ENV):
         deep_sweep.main([])
@@ -690,24 +692,65 @@ def test_a_worker_writes_its_start_pid_and_counts_into_its_own_slot_only(monkeyp
 
 
 class _ThreadPool(ThreadPoolExecutor):
+    """A thread pool in the spawn pool's place, which calls the pool's initializer in this process, so a worker stub stores its counts into the runner's own arrays, and records each shutdown it is asked for."""
+
+    shutdowns: list[bool] = []
+
     def __init__(self, max_workers, mp_context, max_tasks_per_child, initializer, initargs):
         initializer(*initargs)
         super().__init__(max_workers=max_workers)
 
+    def shutdown(self, wait=True, *, cancel_futures=False):
+        _ThreadPool.shutdowns.append(wait)
+        super().shutdown(wait=wait, cancel_futures=cancel_futures)
 
-def _thread_sweep(tmp_path, monkeypatch, worker, max_length):
-    """Point `run_sweep` at `worker` through a thread pool in place of the spawn pool, with the crate, the guard verdicts and the output directory stubbed, and each configuration's text count taken from the toy alphabet at `max_length` (`run_build_gates.config_texts`)."""
+    def kill_workers(self):
+        self.shutdown(wait=False, cancel_futures=True)
+
+
+class _Process:
+    """A stand-in for a unit's `ams-sweep` process: this process's pid, so a footprint read finds a live process, and a `kill` that only records it was asked for."""
+
+    def __init__(self) -> None:
+        self.pid = os.getpid()
+        self.killed = False
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def _process() -> subprocess.Popen:
+    """A `_Process`, typed as the process a unit reports."""
+    return cast(subprocess.Popen, _Process())
+
+
+def _thread_sweep(tmp_path, monkeypatch, worker, max_length, units, settlement=None):
+    """Point `run_sweep` at `worker` through a thread pool in place of the spawn pool for the overlay and the cosmetic configurations, and at `settlement` in place of `_settlement_unit` for each settlement unit, or when none is given at `worker` again, handed the unit's slot in `units` and the arguments a spawn worker gets once the unit has reported a `_Process` as spawned. The crate, the sweep binary, the spec dump, the facts file, the guard verdicts and the output directory are stubbed, and each configuration's text count is taken from the toy alphabet at `max_length` (`run_build_gates.config_texts`)."""
     monkeypatch.setattr(deep_sweep, "_COUNTERS", None)
     monkeypatch.setattr(deep_sweep.kernel_exec, "ensure_built", lambda: None)
     monkeypatch.setattr(deep_sweep.kernel_exec, "guard_sweep", lambda spec: {})
+    monkeypatch.setattr(deep_sweep.kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
+    monkeypatch.setattr(deep_sweep.sweep_exec, "ensure_built", lambda: None)
+    monkeypatch.setattr(
+        deep_sweep.sweep_exec, "sweep_facts", lambda path, font_path, spec, glyphs, kern_sides: path
+    )
     monkeypatch.setattr(conform, "spec_alphabet", lambda spec: TOY_ALPHABET)
     monkeypatch.setattr(deep_sweep.run_build, "OUT_DIR", tmp_path)
     monkeypatch.setattr(deep_sweep, "ProcessPoolExecutor", _ThreadPool)
     monkeypatch.setattr(deep_sweep, "_unit_worker", worker)
 
+    def through_worker(spec, facts, font_path, unit, max_length, memo_windows, child):
+        child.spawned(_process())
+        slot = units.index(unit)
+        return worker(
+            spec, font_path, unit.config, unit.last, unit.triggers, max_length, {}, {}, memo_windows, slot
+        )
 
-def test_the_sweep_reports_the_counts_its_workers_store_on_the_report_interval(tmp_path, monkeypatch):
-    """`run_sweep` driven through a thread pool in place of the spawn pool, with every unit's worker storing half its texts and then waiting until the third report or a later one shows them all. Such a report counts the stored halves, reads the footprint of every running unit by the pid its worker recorded, and dates each unit from the clock start it recorded, converted to the parent's clock. Reports come at most one to each interval of `report_every` from the start, never one per reading. Once the workers return, every unit is finished with the texts it returned, each walk's samples hold the half its slot showed, and each configuration's peak is its units' highest."""
+    monkeypatch.setattr(deep_sweep, "_settlement_unit", settlement or through_worker)
+
+
+def test_the_sweep_reports_the_counts_its_units_store_on_the_report_interval(tmp_path, monkeypatch):
+    """`run_sweep` driven through a thread pool in place of the spawn pool, with every unit storing half its texts and then waiting until the third report or a later one shows them all: the overlay's and each cosmetic configuration's worker through the arrays the pool's initializer attached, and each settlement unit through its `child`, once it has reported its process as spawned. Such a report counts the stored halves, reads the footprint of every running unit by the pid its worker or its process recorded, and dates each unit from the clock start recorded for it, converted to the parent's clock. Reports come at most one to each interval of `report_every` from the start, never one per reading. Once the units return, every unit is finished with the texts it returned, each walk's samples hold the half its slot showed, and each configuration's peak is its units' highest."""
     max_length = 3
     units = deep_sweep.sweep_units(TOY_ALPHABET, max_length)
     halves = sum(unit.texts // 2 for unit in units)
@@ -735,10 +778,19 @@ def test_the_sweep_reports_the_counts_its_workers_store_on_the_report_interval(t
         started[slot] = time.monotonic()
         store = deep_sweep._counter_writer(slot)
         assert store is not None
+        assert units[slot].overlay or units[slot].cosmetic
         assert (units[slot].config, units[slot].last) == (config, last)
         store(units[slot].texts // 2)
         release.wait(timeout=30)
         return conform.ConformanceConfigResult(config=config, sequences=units[slot].texts), 7 + slot
+
+    def settlement(spec, facts, font_path, unit, max_length, memo_windows, child):
+        slot = units.index(unit)
+        started[slot] = time.monotonic()
+        child.spawned(_process())
+        child.counted(unit.texts // 2)
+        release.wait(timeout=30)
+        return conform.ConformanceConfigResult(config=unit.config, sequences=unit.texts), 7 + slot
 
     sweeps: list[deep_sweep.SweepProgress] = []
     reports: list[tuple[float, list[str]]] = []
@@ -756,7 +808,7 @@ def test_the_sweep_reports_the_counts_its_workers_store_on_the_report_interval(t
                 release.set()
             return lines
 
-    _thread_sweep(tmp_path, monkeypatch, worker, max_length)
+    _thread_sweep(tmp_path, monkeypatch, worker, max_length, units, settlement)
     monkeypatch.setattr(deep_sweep, "SweepProgress", Recorded)
     every = 0.2
     summary, peaks = deep_sweep.run_sweep(_plan(units), max_length, len(units), report_every=every)
@@ -819,7 +871,7 @@ def test_the_units_merge_per_configuration_and_a_short_count_records_nothing(tmp
             tally.append(conform.Divergence(text, config, 0, "want", "got", f"kind-{text[-1]}"))
         return result, 1
 
-    _thread_sweep(tmp_path, monkeypatch, worker, max_length)
+    _thread_sweep(tmp_path, monkeypatch, worker, max_length, units)
     summary, _peaks = deep_sweep.run_sweep(_plan(units), max_length, len(units), report_every=60.0)
     expected = [
         f"{config} {':'.join(f'{ord(ch):04X}' for ch in text)} position 0 [kind-{text[-1]}] expected want got got"
@@ -872,7 +924,7 @@ def test_a_configuration_with_trigger_letters_must_shape_exactly_the_texts_that_
         )
         return result, 1
 
-    _thread_sweep(tmp_path, monkeypatch, worker, max_length)
+    _thread_sweep(tmp_path, monkeypatch, worker, max_length, units)
     summary, _peaks = deep_sweep.run_sweep(
         _plan(units, memo_windows=4_321), max_length, len(units), report_every=60.0
     )
@@ -894,7 +946,7 @@ def test_a_configuration_with_trigger_letters_must_shape_exactly_the_texts_that_
 
 
 def test_a_unit_that_raises_cancels_the_units_still_queued(tmp_path, monkeypatch):
-    """At width 1, when the first unit raises, `run_sweep` re-raises its error having run at most the one unit its freed slot took before the queue was cancelled, never the rest of the queue."""
+    """At width 1, when the first unit raises, `run_sweep` re-raises its error having started no other unit: the runner starts a unit only once a slot is free, and starts none after a failure."""
     max_length = 2
     units = deep_sweep.sweep_units(TOY_ALPHABET, max_length)
     ran: list[int] = []
@@ -915,10 +967,106 @@ def test_a_unit_that_raises_cancels_the_units_still_queued(tmp_path, monkeypatch
         ran.append(slot)
         raise ValueError(f"unit {slot} failed")
 
-    _thread_sweep(tmp_path, monkeypatch, worker, max_length)
+    _thread_sweep(tmp_path, monkeypatch, worker, max_length, units)
     with pytest.raises(ValueError, match="unit 0 failed"):
         deep_sweep.run_sweep(_plan(units), max_length, 1, report_every=60.0)
-    assert ran[0] == 0 and len(ran) <= 2 < len(units)
+    assert ran == [0]
+
+
+def _mixed_units() -> tuple[deep_sweep.SweepUnit, ...]:
+    """Spawn units (the overlay and a cosmetic configuration) between settlement units, which run on threads."""
+    return (
+        deep_sweep.SweepUnit("ss10", None, 1),
+        deep_sweep.SweepUnit("default", "a", 1),
+        deep_sweep.SweepUnit(conform.COSMETIC_CONFIGS[0], None, 1),
+        deep_sweep.SweepUnit("default", "b", 1),
+        deep_sweep.SweepUnit("default", "c", 1),
+        deep_sweep.SweepUnit("ss03", "a", 1),
+    )
+
+
+def test_the_runner_keeps_jobs_units_running_in_their_order_whatever_their_kind(monkeypatch):
+    """`_run_units` two at a time over spawn units and units on threads, each unit held until the test releases it: the first two start together and no third until one finishes, and then the next in slot order takes the freed slot whichever kind finished, so the width is shared by both kinds. Once the last spawn unit is done the spawn pool is shut down without waiting, so it keeps no idle worker while the settlement units run. A unit whose peak cannot be read records none, and each configuration records its units' highest peak."""
+    monkeypatch.setattr(deep_sweep, "ProcessPoolExecutor", _ThreadPool)
+    monkeypatch.setattr(_ThreadPool, "shutdowns", [])
+    units = _mixed_units()
+    started: queue.Queue[int] = queue.Queue()
+    gates = {slot: threading.Event() for slot in range(len(units))}
+    threads: dict[int, bool] = {}
+
+    def run(slot: int) -> tuple[conform.ConformanceConfigResult, int | None]:
+        started.put(slot)
+        assert gates[slot].wait(timeout=30)
+        return conform.ConformanceConfigResult(config=units[slot].config, sequences=1), (
+            None if slot == 4 else 100 + slot
+        )
+
+    def on_thread(slot: int, child: deep_sweep.UnitChild):
+        threads[slot] = True
+        child.spawned(_process())
+        return run(slot)
+
+    def task(slot: int):
+        if units[slot].overlay or units[slot].cosmetic:
+            return (run, slot)
+        return deep_sweep.OnThread(on_thread, (slot,))
+
+    outcome: dict = {}
+    runner = threading.Thread(target=lambda: outcome.update(ran=deep_sweep._run_units(units, 2, 60.0, task)))
+    runner.start()
+    assert {started.get(timeout=10), started.get(timeout=10)} == {0, 1}
+    with pytest.raises(queue.Empty):
+        started.get(timeout=0.3)
+    for freed, taken in ((1, 2), (0, 3), (3, 4)):
+        gates[freed].set()
+        assert started.get(timeout=10) == taken
+    assert _ThreadPool.shutdowns == []
+    gates[2].set()
+    assert started.get(timeout=10) == 5
+    assert _ThreadPool.shutdowns[0] is False
+    gates[4].set()
+    gates[5].set()
+    runner.join(timeout=30)
+    collected, peaks = outcome["ran"]
+    assert sorted(collected) == list(range(len(units)))
+    assert sorted(threads) == [1, 3, 4, 5]
+    assert peaks == {"ss10": 100, conform.COSMETIC_CONFIGS[0]: 102, "default": 103, "ss03": 105}
+
+
+@pytest.mark.parametrize("error", [ValueError("unit 2 failed"), KeyboardInterrupt()])
+def test_a_failing_unit_kills_the_running_processes_and_starts_no_more(monkeypatch, error):
+    """Three settlement units at once, the first two each in a real process that would sleep for a minute, and two more queued. When the third raises, an error or the KeyboardInterrupt a stop signal raises (`artifact_cycle.stop_signals`), the run re-raises it within seconds, both running processes have been killed and reaped by their units, and the queued units never start. Once the run has killed its processes, a process a unit reports after that is killed as it is reported."""
+    monkeypatch.setattr(deep_sweep, "ProcessPoolExecutor", _ThreadPool)
+    units = tuple(deep_sweep.SweepUnit("default", symbol, 1) for symbol in "abcde")
+    processes: dict[int, subprocess.Popen] = {}
+    spawned = {slot: threading.Event() for slot in range(2)}
+    began: list[int] = []
+
+    def sleeper(slot: int, child: deep_sweep.UnitChild):
+        began.append(slot)
+        if slot == 2:
+            for event in spawned.values():
+                assert event.wait(timeout=30)
+            raise error
+        process = subprocess.Popen(["sleep", "60"])
+        processes[slot] = process
+        child.spawned(process)
+        spawned[slot].set()
+        process.wait()
+        return conform.ConformanceConfigResult(config="default", sequences=1), None
+
+    clock = time.monotonic()
+    with pytest.raises(type(error)):
+        deep_sweep._run_units(units, 3, 60.0, lambda slot: deep_sweep.OnThread(sleeper, (slot,)))
+    assert time.monotonic() - clock < 20
+    assert sorted(began) == [0, 1, 2]
+    assert all(process.returncode == -signal.SIGKILL for process in processes.values())
+    assert sorted(processes) == [0, 1]
+    children = deep_sweep._Children()
+    children.kill()
+    late = _Process()
+    children.add(0, cast(subprocess.Popen, late))
+    assert late.killed
 
 
 TEA, FEE = "\ue652", "\ue658"
@@ -1021,6 +1169,9 @@ def _write_heads(root, tables: dict[str, table.DecisionTable]) -> None:
         row_delta.commit(out_dir, row_delta.Head(output, 0, 0, stamps, base, (), row_delta.MERGE_KEY))
 
 
+TARGETED_CEILINGS: list[int] = []
+
+
 def _stub_targeted(monkeypatch, summary):
     plan = deep_sweep.TargetedPlan(
         spec=_toy_spec(),
@@ -1033,21 +1184,25 @@ def _stub_targeted(monkeypatch, summary):
         units=(),
         slices=(),
         windows=0,
-        memo_windows=deep_sweep.DEEP_SWEEP_MEMO_WINDOWS,
+        memo_windows=deep_sweep.TARGETED_MEMO_WINDOWS,
     )
-    monkeypatch.setattr(deep_sweep, "plan_targeted", lambda memo_windows: plan)
+    monkeypatch.setattr(
+        deep_sweep, "plan_targeted", lambda memo_windows: TARGETED_CEILINGS.append(memo_windows) or plan
+    )
     monkeypatch.setattr(deep_sweep, "run_targeted", lambda plan, jobs, report_every: (summary, {}))
 
 
 def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_rule(
     bench, monkeypatch, capsys
 ):
-    """The targeted mode keeps its own green record and refreshes no other. Under it, a build whose only change is a rule outside the settle:bk1-la4 class leaves the mode current, while a changed bk1-la4 rule or certificate makes it due and names its configuration. A red run clears the record it contradicts. `--targeted` takes no `--max-length`."""
+    """The targeted mode keeps its own green record and refreshes no other. Under it, a build whose only change is a rule outside the settle:bk1-la4 class leaves the mode current, while a changed bk1-la4 rule or certificate makes it due and names its configuration. A red run clears the record it contradicts. `--targeted` takes no `--max-length`. Its units walk in Python, so its plan carries the Python walk's ceiling, TARGETED_MEMO_WINDOWS, not the settlement units'."""
     _write_heads(bench, _toy_tables())
     _stub_targeted(monkeypatch, {"pass": True, "divergences": 0, "sequences_by_config": {}})
+    TARGETED_CEILINGS.clear()
     assert deep_sweep.main(["--targeted", "--status"]) == 1
     assert "never-run" in capsys.readouterr().out
     assert deep_sweep.main(["--targeted"]) == 0
+    assert TARGETED_CEILINGS == [deep_sweep.TARGETED_MEMO_WINDOWS]
     assert "targeted green — recorded in targeted-sweep-green.json" in capsys.readouterr().out
     assert [outcome for outcome, _ in CHECKS] == ["green"]
     assert ac.read_green_record(bench / "deep-sweep-green.json") is None
@@ -1074,7 +1229,7 @@ def test_the_targeted_units_run_in_the_pool_and_must_shape_every_planned_text(tm
     spec = _toy_spec()
     texts = deep_sweep.targeted_texts(spec, _toy_tables())
     units, slices = deep_sweep.targeted_units(conform.spec_alphabet(spec), texts.groups, unit_texts=5)
-    plan = deep_sweep.TargetedPlan(spec, {}, texts, units, slices, 24, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
+    plan = deep_sweep.TargetedPlan(spec, {}, texts, units, slices, 24, deep_sweep.TARGETED_MEMO_WINDOWS)
     handed: list = []
     short: list[str] = []
 
@@ -1085,7 +1240,7 @@ def test_the_targeted_units_run_in_the_pool_and_must_shape_every_planned_text(tm
         shaped = len(unit_texts) - (config in short and slot == 0)
         return conform.ConformanceConfigResult(config=config, sequences=shaped, shaping_runs=shaped), 1
 
-    _thread_sweep(tmp_path, monkeypatch, worker, 8)
+    _thread_sweep(tmp_path, monkeypatch, worker, 8, units)
     monkeypatch.setattr(deep_sweep, "_texts_worker", worker)
     summary, peaks = deep_sweep.run_targeted(plan, 2, report_every=60.0)
     assert sorted(handed) == sorted(zip((unit.config for unit in units), slices))

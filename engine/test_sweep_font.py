@@ -1,4 +1,4 @@
-"""`ams-sweep sweep-font` (`engine/sweep-rs/src/sweep.rs`) against `conform._conformance_config`. Over a mini font compiled from the crate's own tables, with the kern lookup, two ligatures, the ZWNJ lock, the space and the namer dot, each unit the binary sweeps (`sweep_exec.sweep_font`) must return the result the Python sweep returns for the same unit with no settle memo, field by field and in the same order: the texts and shaping runs, the divergence counts by kind, where each kind first appears, the exemplars, and the comparison modes. It must on the font as built, where both find nothing, and on inputs perturbed to raise each divergence kind, each perturbation given to both sweeps alike: the minted names, the anchors, the kern assignment, and a font whose substitutions double a letter before a space."""
+"""`ams-sweep sweep-font` (`engine/sweep-rs/src/sweep.rs`) against `conform._conformance_config`. Over a mini font compiled from the crate's own tables, with the kern lookup, two ligatures, the ZWNJ lock, the space and the namer dot, each unit the binary sweeps (`sweep_exec.sweep_font`) must return the result the Python sweep returns for the same unit with no settle memo, field by field and in the same order: the texts and shaping runs, the divergence counts by kind, where each kind first appears, the exemplars, and the comparison modes. It must on the font as built, where both find nothing, and on inputs perturbed to raise each divergence kind, each perturbation given to both sweeps alike: the minted names, the anchors, the kern assignment, and a font whose substitutions double a letter before a space. `make conform-deep`'s runner, run over the same font with its settlement units in the binary and the overlay in a spawn process, must merge each configuration's units to the Python sweep's whole-configuration result."""
 
 import dataclasses
 import json
@@ -19,8 +19,9 @@ from engine.pipeline import (
     settle,
 )
 from engine.pipeline.model import KernBlock, KernFollower, KernRecord
+from engine.pipeline.run_build_gates import sweep_units
 from engine.pipeline.shapers import Shaper
-from engine.tools import sweep_exec
+from engine.tools import deep_sweep, sweep_exec
 
 CONFIGS = ("default", "ss03")
 KERN_RECORDS = {
@@ -241,6 +242,50 @@ class TestPerturbedInputs:
         """Without the kern assignment neither sweep checks a break's advance, and neither takes a kern off a slot across a ZWNJ, so the kerned font diverges by split in both, and by nothing else."""
         swept = _swept_alike(mini, tmp_path, mini.glyphs, None, mini.font, last=chr(0xE650))
         assert set(swept.divergences_by_kind) == {"split"}
+
+
+class TestTheDeepSweepRunner:
+    def test_the_deep_sweeps_units_merge_to_each_configurations_whole_result(self, mini, tmp_path):
+        """`make conform-deep`'s runner (`deep_sweep._run_units` over `deep_sweep.unit_tasks`), three units at a time, over every unit of `default`, every unit of ss03 shaping only the texts that name a rune ss03 renames, each a real `ams-sweep` process on a thread, and the ss10 overlay whole in a real spawn process. Each configuration's units merge to the result `conform._conformance_config` gives the whole configuration, and every configuration records a unit peak the reap or the worker read."""
+        spec = mini.spec
+        alphabet = conform.spec_alphabet(spec)
+        triggers = conform.trigger_letters(spec, conform.renamed_runes(spec, "ss03"))
+        units = tuple(
+            unit
+            for unit in sweep_units(alphabet, MAX_LENGTH, {"ss03": triggers})
+            if unit.config in ("ss10", *CONFIGS)
+        )
+        assert [unit.config for unit in units[:1]] == ["ss10"]
+        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, spec, mini.glyphs, mini.sides)
+        task = deep_sweep.unit_tasks(
+            spec,
+            mini.glyphs,
+            mini.sides,
+            units,
+            mini.font,
+            facts,
+            MAX_LENGTH,
+            mini.guard,
+            deep_sweep.DEEP_SWEEP_MEMO_WINDOWS,
+        )
+        assert not isinstance(task(0), deep_sweep.OnThread)
+        assert all(isinstance(task(slot), deep_sweep.OnThread) for slot in range(1, len(units)))
+        collected, peaks = deep_sweep._run_units(units, 3, 60.0, task)
+        for config in ("ss10", *CONFIGS):
+            merged = conform.merge_unit_results(
+                config, [collected[slot] for slot, unit in enumerate(units) if unit.config == config]
+            )
+            whole = _python(
+                mini,
+                mini.glyphs,
+                mini.sides,
+                mini.font,
+                config,
+                triggers=triggers if config == "ss03" else frozenset(),
+            )
+            _same(merged, whole)
+            assert merged.sequences == sum(unit.texts for unit in units if unit.config == config) > 0
+        assert set(peaks) == {"ss10", *CONFIGS} and all(peak > 0 for peak in peaks.values())
 
 
 class TestTheInterface:
