@@ -531,7 +531,7 @@ def store_spec():
     ids=fault_kit.alphabet_slug,
 )
 def test_the_kern_stage_resolves_over_every_rows_alphabet(store_spec, alphabet):
-    """Every control build runs the kern stage over its alphabet's tables, where a kern record can fail while the whole alphabet's build passes: a narrowed alphabet reaches only some of a rune's cells, so its sides and its records' match sets can differ from the whole alphabet's (`engine/pipeline/kern.py`'s **Errors.** paragraph). Each alphabet's tables are built by the crate from the rune store, and its kern records resolved over them as the control's build resolves them, so a rune or punctuation edit that would fail a control's kern stage fails here, in a gate that runs on such an edit; nothing else builds the kit's controls."""
+    """Every control build runs the kern stage over its alphabet's tables, whose breaks are not the whole alphabet's: a narrowed alphabet reaches only some of a rune's cells, and some breaks the whole alphabet never does, so its sides and its records' match sets can differ from the whole alphabet's, and the stage leaves every record error to the whole alphabet's build (`engine/pipeline/kern.py`'s **Matching and precedence** and **Errors.** paragraphs). Each alphabet's tables are built by the crate from the rune store, and its kern records resolved over them as the control's build resolves them, so a rune or punctuation edit that would fail a control's kern stage fails here, in a gate that runs on such an edit; nothing else builds the kit's controls."""
     spec = spec_load.narrowed(store_spec, alphabet)
     assert spec.narrowed
     tables, _digests = run_build.build_tables(spec)

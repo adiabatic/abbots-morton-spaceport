@@ -16,11 +16,11 @@
 
 **Facing pairs.** A facing pair is a leading side and a following side with at least one reachable break between their cells, in any settlement configuration, across a ZWNJ, or under the overlay. `resolve` keeps each one's configurations and its member cell pairs.
 
-**Matching and precedence** (doc/kerning-design.md §2). A record in rune R's block matches a break when the left cell is R's and fits the record's `stance`, `entry` and `bitmap`, and the right cell fits `right`: its `family` and `class` (a predicate class, or a group of the record's own rune, by the loader's resolved membership), its settled `stance`, its `exit` state and its bound drawing, and none of its `except` entries. A right-facing family is literal, so a ligature follower is named explicitly. A `right.glyph` matches the kern glyphs it names and nothing else, and a `right` without one matches no kern glyph. A record's match set is every break it matches, the breaks it reaches through an inheriting ligature included. Among the records that match a break, the one whose match set lies inside every other's decides, and values never add. Two matching records with different values whose match sets are equal, or neither of which lies inside the other, are `E-KERN-INCOMPARABLE`; two with one value never conflict, and either may be reported as the decider.
+**Matching and precedence** (doc/kerning-design.md §2). A record in rune R's block matches a break when the left cell is R's and fits the record's `stance`, `entry` and `bitmap`, and the right cell fits `right`: its `family` and `class` (a predicate class, or a group of the record's own rune, by the loader's resolved membership), its settled `stance`, its `exit` state and its bound drawing, and none of its `except` entries. A right-facing family is literal, so a ligature follower is named explicitly. A `right.glyph` matches the kern glyphs it names and nothing else, and a `right` without one matches no kern glyph. A record's match set is every break it matches, the breaks it reaches through an inheriting ligature included. Among the records that match a break, the one whose match set lies inside every other's decides, and values never add. Two matching records with different values whose match sets are equal, or neither of which lies inside the other, are `E-KERN-INCOMPARABLE`; two with one value never conflict, and either may be reported as the decider. A narrowed spec's breaks are not the whole alphabet's. It lacks some, so two records whose breaks nest over the whole alphabet can match the same breaks over a small alphabet that lacks the runes or the cells only the broader one matches. It can also reach breaks the whole alphabet never does: an alphabet that keeps two letters and leaves out their ligature settles them side by side, so its breaks can stop nesting two records, or nest them the other way round. So on a narrowed spec a record also takes precedence over another when its keys put its match set inside the other's (`_Matcher.keys_inside`). The keys compare a cell's values only with the values they name, so every cell any alphabet settles fits two records as one of the cells their keys tell apart does, and a record whose match set lies inside another's over those cells has its breaks inside or level with the other's over the whole alphabet: the narrowed spec picks the record the whole alphabet picks wherever that build kerns the break. Two records whose keys do not nest are ordered over the whole alphabet only by which cells it settles, which a narrowed spec cannot know. It orders them by its own breaks, as the whole alphabet does wherever its breaks are among the whole alphabet's, and when its breaks do not nest them either, the record listed first decides, with every other record left that gives its value. So a narrowed spec kerns a break unlike the whole alphabet only through two records whose keys do not nest, where its own breaks order them the other way round, which takes a break the whole alphabet never reaches, or do not order them and the whole alphabet's pick is not listed first.
 
 **Ligature inheritance.** A ligature stance in its `KernBlock.inherits` (the stances `outgoing.stance` maps, explicitly or by default) takes the kern records of the trailing component that name that component stance or no stance and set neither `entry` nor `bitmap`. They apply to the ligature stance's own leading cells and keep their `right`. Every record of the ligature's own block outranks every inherited one: inherited records are consulted at a break only when no own record matches it. A stance that opts out with `outgoing: {exception: …}` inherits nothing. The trailing component's own block is the one read, so a ligature does not pass on what it inherits.
 
-**Errors.** A record that matches no break is `E-KERN-UNMATCHED`, unless none of the runes its `right` can name is in the spec (`_Matcher.nameable`), or the spec is narrowed. A spec holding the whole store holds every family a record can name, so on it the first exemption covers only a record whose `class` has no member among its families, or no member at all when it names none. On a narrowed spec (`model.ResolvedSpec.narrowed`) the stage reports no record unmatched: a small alphabet can lack a cell a record names, or the letters that bring two named cells to one break, and the whole alphabet's build is the one that reports a stale record. `spec_load.load_spec` builds every spec with `narrowed` false, and a full-alphabet build runs on the spec it builds, so a full-alphabet build never takes that exemption. `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` are collected and raised together as one `KernError`. A facing pair whose member cell pairs resolve to different values is `E-KERN-NARROWER`, raised as a `KernError` of its own once those two are clear: a record that tells apart cells sharing one facing edge is narrower than a facing pair, which doc/kerning-design.md §3 rules out. A narrowed spec's sides can be coarser than the whole alphabet's, because the split reads the edges of only the cells its alphabet reaches: ·See's curled-over and normal stances share their left edge, so in an alphabet without the letters its straighter and straightest stances exit toward, ·See is one following side, and a record that names its curled-over stance, a side of the whole alphabet, gives that one side two values. So on a narrowed spec the stage first splits each side whose cells some facing pair's breaks take different values across one level further down the top-down split, as though their edges differed, and again until no facing pair's breaks differ (`_narrowed_sides`). Split down to its bound drawings, a side holds no two cells a record can tell apart, so on a narrowed spec no record is reported narrower, and the whole alphabet's build is the one that reports one. The stage raises `E-KERN-INCOMPARABLE` on a narrowed spec as on any other.
+**Errors.** A record that matches no break is `E-KERN-UNMATCHED`, unless none of the runes its `right` can name is in the spec (`_Matcher.nameable`), or the spec is narrowed. A spec holding the whole store holds every family a record can name, so on it the first exemption covers only a record whose `class` has no member among its families, or no member at all when it names none. On a narrowed spec (`model.ResolvedSpec.narrowed`) the stage reports no record unmatched: a small alphabet can lack a cell a record names, or the letters that bring two named cells to one break, and the whole alphabet's build is the one that reports a stale record. `spec_load.load_spec` builds every spec with `narrowed` false, and a full-alphabet build runs on the spec it builds, so a full-alphabet build never takes that exemption. `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` are collected and raised together as one `KernError`. A facing pair whose member cell pairs resolve to different values is `E-KERN-NARROWER`, raised as a `KernError` of its own once those two are clear: a record that tells apart cells sharing one facing edge is narrower than a facing pair, which doc/kerning-design.md §3 rules out. A narrowed spec's sides can be coarser than the whole alphabet's, because the split reads the edges of only the cells its alphabet reaches: ·See's curled-over and normal stances share their left edge, so in an alphabet without the letters its straighter and straightest stances exit toward, ·See is one following side, and a record that names its curled-over stance, a side of the whole alphabet, gives that one side two values. So on a narrowed spec the stage first splits each side whose cells some facing pair's breaks take different values across one level further down the top-down split, as though their edges differed, and again until no facing pair's breaks differ (`_narrowed_sides`). Split down to its bound drawings, a side holds no two cells a record can tell apart, so on a narrowed spec no record is reported narrower, and the whole alphabet's build is the one that reports one. Nor does a narrowed spec report two records incomparable: its precedence (**Matching and precedence**) decides every break, and the whole alphabet's build is the one that reports two records its breaks do not order. So the stage raises no `KernError` on a narrowed spec, and every record error is the whole alphabet's build to report.
 
 **`kern.tsv`** has a comment line, a column line, then one row per facing pair: the leading rune, the leading side's name, the following rune, the following side's name, `by` (0 when no record matches), the deciding record's provenance (empty when none, with ` (inherited)` after a record a ligature inherits, and comma-separated when one value comes from several records), the configurations that reach the pair (settlement configurations in table order, then the overlay), and which of the two sides is `mixed` (`leading`, `following`, both joined by a comma, or empty). Rows are sorted by the leading rune in code-point order with each ligature after its lead (`rune_order_key`), then the leading side's name, the following rune and the following side's name. The file is written only when its bytes change (`output_sink.write_output`).
 
@@ -71,6 +71,10 @@ LEADING = "leading"
 FOLLOWING = "following"
 BREAK = "break"
 INHERITED_MARK = " (inherited)"
+# A record's own-side keys, which narrow the cells it leads from.
+OWN_KEYS = ("stance", "entry", "bitmap")
+# The value `_Matcher.keys_inside` gives a cell for whatever the two records it compares leave unnamed: a family, stance, exit state, bound drawing or kern glyph neither names. Every rune, stance, height, drawing and glyph name starts with a letter, so none is named so.
+UNNAMED = "*unnamed"
 
 INK_X_OFFSET = geometry.INK_X_OFFSET
 SENIOR_TIGHTENING = 1  # engine/pipeline/font_assembly.py trims this many pixels from a Quikscript letter's computed advance (doc/kerning-design.md section 1)
@@ -527,6 +531,43 @@ class _Matcher:
             named = named & self.members(record, record.right.klass)
         return named
 
+    def keys_inside(self, narrow: KernRecord, broad: KernRecord) -> bool:
+        """Return whether `narrow`'s match set lies strictly inside `broad`'s by the two records' keys alone, over the cells the keys can tell apart, so on every alphabet: the precedence a narrowed spec reads first (the module docstring's **Matching and precedence** paragraph). The two are records of one block, so they lead from the same cells. A record's match set over those cells is the leading cells its own-side keys fit against the followers its `right` fits (`_key_cells`), and the second set holds the first exactly when each own-side key of `broad` is unset or is `narrow`'s and every follower `narrow`'s `right` fits, `broad`'s does. A ligature stance inherits a record exactly when the record sets neither `entry` nor `bitmap` and names the component stance the ligature stance maps to or none, so own-side keys that nest also nest the breaks the two records reach through a ligature."""
+        if not _own_keys_inside(narrow, broad):
+            return False
+        cells = self._key_cells((narrow, broad))
+        inner = {cell for cell in cells if self.right_fits(narrow, cell)}
+        outer = {cell for cell in cells if self.right_fits(broad, cell)}
+        return inner <= outer and (inner != outer or not _own_keys_inside(broad, narrow))
+
+    def _key_cells(self, records: Iterable[KernRecord]) -> set[CellId]:
+        """Return a following cell for each combination of the values the records' `right` and `except` entries name: each family they list or their classes hold, stance, exit state and bound drawing, with `UNNAMED` (and no exit and no bound drawing) for whatever they leave unnamed, and each kern glyph they name beside an `UNNAMED` one. A record's keys compare a follower's values with the values they name, so every follower any alphabet settles fits a record exactly as one of these cells does."""
+        families, stances = {UNNAMED}, {UNNAMED}
+        exits: set[str | None] = {None, UNNAMED}
+        bitmaps: set[str | None] = {None, UNNAMED}
+        glyphs = {UNNAMED}
+        for record in records:
+            for atom in (record.right, *record.right.except_):
+                families.update(atom.family)
+                if atom.klass is not None:
+                    families.update(self.members(record, atom.klass))
+                if atom.stance is not None:
+                    stances.add(atom.stance)
+                if atom.exit is not None:
+                    exits.add(None if atom.exit == NONE_STATE else atom.exit)
+                if atom.bitmap is not None:
+                    bitmaps.add(atom.bitmap)
+                glyphs.update(atom.glyph)
+        cells = {kern_glyph_cell(glyph) for glyph in glyphs}
+        for family, stance, exit, bitmap in itertools.product(families, stances, exits, bitmaps):
+            cells.add(CellId(family, stance, None, exit, () if bitmap is None else (f"ex-bind-{bitmap}",)))
+        return cells
+
+
+def _own_keys_inside(narrow: KernRecord, broad: KernRecord) -> bool:
+    """Return whether every leading cell `narrow`'s own-side keys fit, `broad`'s fit: each of `broad`'s is unset or is `narrow`'s."""
+    return all(getattr(broad, key) in (None, getattr(narrow, key)) for key in OWN_KEYS)
+
 
 def describe(record: KernRecord) -> str:
     """Return the record as one flow mapping in its keys' order, `by` last and `why` left out: the form the stage's errors quote and the review server's kern routes show beside a value (`engine/review/kern_routes.py`)."""
@@ -584,7 +625,7 @@ def resolve(
     glyphs: Mapping[CellId, GlyphRecord],
     ss10_copies: Mapping[str, str] | None = None,
 ) -> KernResolution:
-    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates) and the overlay's pairs of `ss10_copies`, as the module docstring says, and return the sides and facing pairs. Raises `KernError` with every `E-KERN-UNMATCHED` (none on a narrowed spec, as the module docstring's **Errors.** paragraph says) and `E-KERN-INCOMPARABLE` found, or with every `E-KERN-NARROWER` once those are clear (none on a narrowed spec, whose sides are first split where a record tells their cells apart), and `KernInternalError` when an invariant fails."""
+    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates) and the overlay's pairs of `ss10_copies`, as the module docstring says, and return the sides and facing pairs. Raises `KernError` with every `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` found, or with every `E-KERN-NARROWER` once those are clear, and none of them on a narrowed spec, whose sides are first split where a record tells their cells apart and whose precedence decides every break (the module docstring's **Errors.** paragraph); raises `KernInternalError` when an invariant fails."""
     records_by_cell = dict(glyphs)
     cells_by_label = {record.name: cell for cell, record in glyphs.items()}
     breaks = check_join_rows(tables, cells_by_label)
@@ -726,7 +767,7 @@ class _Value:
 def _resolve_breaks(
     spec: ResolvedSpec, ordered: Sequence[CellPair], breaks: Mapping[CellPair, list[str]]
 ) -> tuple[dict[CellPair, _Value], list[tuple[str, str]]]:
-    """Match every record against every break and resolve each break's value. Returns the values and the errors found, `E-KERN-INCOMPARABLE` first, each kind in a stable order, and no `E-KERN-UNMATCHED` on a narrowed spec."""
+    """Match every record against every break and resolve each break's value, by the precedence the module docstring's **Matching and precedence** paragraph gives the spec. Returns the values and the errors found, `E-KERN-INCOMPARABLE` first, each kind in a stable order, and none on a narrowed spec."""
     matcher = _Matcher(spec)
     order = {record: position for position, record in enumerate(_all_records(spec))}
     matches: dict[KernRecord, set[CellPair]] = {record: set() for record in order}
@@ -758,6 +799,17 @@ def _resolve_breaks(
             inside[key] = matches[narrow] < matches[broad]
         return inside[key]
 
+    keyed: dict[tuple[KernRecord, KernRecord], bool] = {}
+
+    def outranks(narrow: KernRecord, broad: KernRecord) -> bool:
+        """Whether `narrow` takes precedence over `broad`: its breaks lie inside `broad`'s, or, on a narrowed spec, its keys put its match set inside `broad`'s (`_Matcher.keys_inside`). Keys that nest put one record's breaks inside or level with the other's on every alphabet, so the two tests never order a pair both ways round, and no chain of them leads a record back to itself."""
+        if not spec.narrowed:
+            return lies_inside(narrow, broad)
+        key = (narrow, broad)
+        if key not in keyed:
+            keyed[key] = lies_inside(narrow, broad) or matcher.keys_inside(narrow, broad)
+        return keyed[key]
+
     incomparable: dict[tuple[KernRecord, KernRecord], str] = {}
     checked: set[tuple[KernRecord, KernRecord]] = set()
     minimal_of: dict[tuple[KernRecord, ...], tuple[KernRecord, ...]] = {}
@@ -767,7 +819,9 @@ def _resolve_breaks(
         if not candidates:
             values[pair] = _Value()
             continue
-        for first, second in itertools.combinations(sorted(candidates, key=order.__getitem__), 2):
+        key = tuple(sorted(candidates, key=order.__getitem__))
+        # A narrowed spec reports no record incomparable (the module docstring's **Errors.** paragraph).
+        for first, second in [] if spec.narrowed else itertools.combinations(key, 2):
             if (first, second) in checked:
                 continue
             checked.add((first, second))
@@ -783,11 +837,9 @@ def _resolve_breaks(
                 f"{_pair_text(spec, pair, breaks)}{' through ligature inheritance' if from_component else ''} with different values, and {how}; "
                 "narrow one so its breaks lie inside the other's, give both the same value, or remove one (doc/kerning-design.md section 2)"
             )
-        key = tuple(sorted(candidates, key=order.__getitem__))
         if key not in minimal_of:
-            minimal_of[key] = tuple(
-                record for record in key if not any(lies_inside(other, record) for other in key)
-            )
+            unranked = tuple(record for record in key if not any(outranks(other, record) for other in key))
+            minimal_of[key] = tuple(record for record in unranked if record.by == unranked[0].by)
         minimal = minimal_of[key]
         values[pair] = _Value(
             by=minimal[0].by,

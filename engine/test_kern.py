@@ -465,8 +465,8 @@ class TestUnmatched:
             for message in messages
         )
 
-    def test_a_narrowed_alphabet_still_refuses_incomparable_records(self, tmp_path):
-        """The third record names ·Tea, which the narrowed alphabet keeps, and matches no break: the narrowed spec reports the two incomparable records and not it, and the same spec unmarked reports all three."""
+    def test_a_narrowed_alphabet_leaves_incomparable_records_to_the_whole_alphabets_build(self, tmp_path):
+        """The first two records overlap at `·It | ·Tea` and neither nests in the other, by their keys or by the breaks; the third names ·Tea, which the narrowed alphabet keeps, and matches no break. The narrowed spec reports none of them and kerns the overlap with the record listed first, and the same spec unmarked reports the two incomparable records and the unmatched one."""
         spec = spec_load.narrowed(
             load(
                 tmp_path,
@@ -481,9 +481,11 @@ class TestUnmatched:
             ["qsIt", "qsNo", "qsTea"],
         )
         rows = breaks((IT, TEA_FULL), (IT, NO_LOOP), (IT, IT))
-        with pytest.raises(kern.KernError) as caught:
-            resolve(spec, rows)
-        assert [code for code, _message in caught.value.issues] == ["E-KERN-INCOMPARABLE"]
+        assert values(resolve(spec, rows)) == {
+            ("qsIt", "qsTea"): -1,
+            ("qsIt", "qsNo"): -1,
+            ("qsIt", "qsIt"): -2,
+        }
         with pytest.raises(kern.KernError) as caught:
             resolve(dataclasses.replace(spec, narrowed=False), rows)
         assert [code for code, _message in caught.value.issues] == ["E-KERN-INCOMPARABLE", "E-KERN-UNMATCHED"]
@@ -568,6 +570,175 @@ class TestNarrowedSides:
         assert values(resolve(narrow, rows)) == {
             ("qsIt[sole entry=none]", "qsTea"): 0,
             ("qsIt[sole entry=baseline]", "qsTea"): -1,
+        }
+
+
+class TestNarrowedPrecedence:
+    """A narrowed alphabet's breaks are not the whole alphabet's, so two records whose match sets nest over the whole alphabet can match the same breaks over a small one, or stop nesting, and a narrowed spec orders two records by their keys before its own breaks (`kern.py`'s **Matching and precedence** paragraph). Each test hands the whole alphabet's breaks to the spec as loaded and a small alphabet's to the same spec narrowed to ·It, ·No and ·Tea."""
+
+    SMALL = ["qsIt", "qsNo", "qsTea"]
+    DAY = cell("qsDay", "sole")
+    # ·Tea's half stance exiting at the x-height shares its left edge with the half stance exiting nowhere, so the two are one following side until a record tells them apart. It stands for a cell a small alphabet settles before a letter the whole alphabet would join into a ligature the small one leaves out, as fault-kit alphabets that keep ·Tea and ·Oy without ·Tea+Oy reach `·Tea | ·Oy` breaks the whole alphabet never does.
+    TEA_HALF_EXITING = cell("qsTea", "half", None, "x-height")
+    # Neither record's keys hold the other's: the first narrows the leading stance, the second the following one. Over the whole alphabet's breaks below, a flipped ·No meets only a half ·Tea, so the first record's breaks lie inside the second's.
+    FLIPPED_BEFORE_TEA = {"stance": "flipped", "right": {"family": "qsTea"}, "by": -1}
+    BEFORE_HALF_TEA = {"right": {"family": "qsTea", "stance": "half"}, "by": -2}
+    WHOLE_FLIPPED_ROWS = ((NO_FLIPPED, TEA_HALF), (NO_LOOP, TEA_HALF))
+    # Neither record's keys hold the other's either: the first names the half stance and the second the follower that exits nowhere. Over the whole alphabet's breaks below, every half ·Tea exits nowhere, so the first record's breaks lie inside the second's.
+    HALF_OR_UNEXITED = {
+        "qsIt": [
+            {"right": {"family": "qsTea", "stance": "half"}, "by": -2},
+            {"right": {"family": "qsTea", "exit": "none"}, "by": -1},
+        ]
+    }
+    WHOLE_HALF_ROWS = ((IT, TEA_HALF), (IT, TEA_FULL))
+
+    @pytest.mark.parametrize(
+        ("kerns", "whole_rows", "small_rows", "whole", "small"),
+        [
+            pytest.param(
+                {
+                    "qsIt": [
+                        {"right": {"family": "qsTea"}, "by": -1},
+                        {"right": {"family": "qsTea", "stance": "half"}, "by": -2},
+                    ]
+                },
+                ((IT, TEA_FULL), (IT, TEA_HALF)),
+                ((IT, TEA_HALF),),
+                {("qsIt", "qsTea[full]"): -1, ("qsIt", "qsTea[half]"): -2},
+                {("qsIt", "qsTea"): -2},
+                id="a-following-stance-the-alphabet-alone-reaches",
+            ),
+            pytest.param(
+                {
+                    "qsNo": [
+                        {"right": {"family": "qsTea"}, "by": -1},
+                        {"stance": "flipped", "right": {"family": "qsTea"}, "by": -2},
+                    ]
+                },
+                ((NO_LOOP, TEA_FULL), (NO_FLIPPED, TEA_FULL)),
+                ((NO_FLIPPED, TEA_FULL),),
+                {("qsNo[loop]", "qsTea"): -1, ("qsNo[flipped]", "qsTea"): -2},
+                {("qsNo", "qsTea"): -2},
+                id="a-leading-stance-the-alphabet-alone-reaches",
+            ),
+            pytest.param(
+                {
+                    "qsIt": [
+                        {"right": {"family": ["qsTea", "qsDay"]}, "by": -1},
+                        {"right": {"family": "qsTea"}, "by": -2},
+                    ]
+                },
+                ((IT, TEA_FULL), (IT, DAY)),
+                ((IT, TEA_FULL),),
+                {("qsIt", "qsTea"): -2, ("qsIt", "qsDay"): -1},
+                {("qsIt", "qsTea"): -2},
+                id="a-family-the-alphabet-drops",
+            ),
+            pytest.param(
+                {
+                    "qsIt": [
+                        {"right": {"family": "qsTea"}, "by": -1},
+                        {"right": {"family": "qsTea", "except": [{"stance": "half"}]}, "by": -2},
+                    ]
+                },
+                ((IT, TEA_FULL), (IT, TEA_HALF)),
+                ((IT, TEA_FULL),),
+                {("qsIt", "qsTea[full]"): -2, ("qsIt", "qsTea[half]"): -1},
+                {("qsIt", "qsTea"): -2},
+                id="a-carve-out-the-alphabet-never-reaches",
+            ),
+        ],
+    )
+    def test_records_whose_keys_nest_resolve_as_over_the_whole_alphabet_where_a_small_one_ties_them(
+        self, tmp_path, kerns, whole_rows, small_rows, whole, small
+    ):
+        """The second record's keys hold the first's, so its breaks lie inside the first's on every alphabet. Over the small alphabet's breaks the two match the same ones: the narrowed spec kerns them as the whole alphabet does, and the same spec unmarked refuses them as incomparable."""
+        spec = load(tmp_path, kerns)
+        assert values(resolve(spec, breaks(*whole_rows))) == whole
+        narrow = spec_load.narrowed(spec, self.SMALL)
+        assert values(resolve(narrow, breaks(*small_rows))) == small
+        with pytest.raises(kern.KernError, match="exactly the same breaks") as caught:
+            resolve(dataclasses.replace(narrow, narrowed=False), breaks(*small_rows))
+        assert [code for code, _message in caught.value.issues] == ["E-KERN-INCOMPARABLE"]
+
+    def test_records_a_ligature_inherits_resolve_by_their_keys_as_well(self, tmp_path):
+        """·Day+Utter's full stance takes ·Utter's two records, and the small alphabet brings it only before a half ·Tea, where the two match the same breaks: the narrowed spec kerns the inherited pair as the whole alphabet does, and the same spec unmarked refuses the two as incomparable."""
+        spec = load(
+            tmp_path,
+            {
+                "qsUtter": [
+                    {"right": {"family": "qsTea"}, "by": -1},
+                    {"right": {"family": "qsTea", "stance": "half"}, "by": -2},
+                ]
+            },
+        )
+        whole_rows = breaks((LIGATURE_FULL, TEA_FULL), (LIGATURE_FULL, TEA_HALF))
+        assert values(resolve(spec, whole_rows)) == {
+            ("qsDay_qsUtter", "qsTea[full]"): -1,
+            ("qsDay_qsUtter", "qsTea[half]"): -2,
+        }
+        narrow = spec_load.narrowed(spec, ["qsTea", "qsDay", "qsDay_qsUtter", "qsUtter"])
+        small_rows = breaks((LIGATURE_FULL, TEA_HALF))
+        resolution = resolve(narrow, small_rows)
+        assert values(resolution) == {("qsDay_qsUtter", "qsTea"): -2}
+        assert deciders(resolution)[("qsDay_qsUtter", "qsTea")] == [
+            str(spec.runes["qsUtter"].kern.records[1].provenance) + kern.INHERITED_MARK
+        ]
+        with pytest.raises(kern.KernError, match="through ligature inheritance"):
+            resolve(dataclasses.replace(narrow, narrowed=False), small_rows)
+
+    def test_records_whose_keys_do_not_nest_are_ordered_by_the_narrowed_alphabets_breaks(self, tmp_path):
+        """The small alphabet reaches the whole alphabet's breaks, so its own breaks nest the two records as the whole alphabet's do, and it kerns them alike."""
+        spec = load(tmp_path, {"qsNo": [self.FLIPPED_BEFORE_TEA, self.BEFORE_HALF_TEA]})
+        kerned = {("qsNo[loop]", "qsTea"): -2, ("qsNo[flipped]", "qsTea"): -1}
+        assert values(resolve(spec, breaks(*self.WHOLE_FLIPPED_ROWS))) == kerned
+        narrow = spec_load.narrowed(spec, self.SMALL)
+        assert values(resolve(narrow, breaks(*self.WHOLE_FLIPPED_ROWS))) == kerned
+
+    @pytest.mark.parametrize(
+        ("listed", "by"),
+        [((FLIPPED_BEFORE_TEA, BEFORE_HALF_TEA), -1), ((BEFORE_HALF_TEA, FLIPPED_BEFORE_TEA), -2)],
+        ids=["the-whole-alphabets-pick-listed-first", "the-other-listed-first"],
+    )
+    def test_records_neither_the_keys_nor_the_narrowed_breaks_nest_take_the_record_listed_first(
+        self, tmp_path, listed, by
+    ):
+        """The small alphabet never settles a loop ·No, so the two records match the same breaks there, and nothing the narrowed spec holds says which one the whole alphabet's breaks put inside the other: it reports no conflict and kerns with the record listed first, which is the whole alphabet's pick only when that one is listed first. The same spec unmarked refuses the two as incomparable."""
+        spec = load(tmp_path, {"qsNo": list(listed)})
+        assert values(resolve(spec, breaks(*self.WHOLE_FLIPPED_ROWS)))[("qsNo[flipped]", "qsTea")] == -1
+        narrow = spec_load.narrowed(spec, self.SMALL)
+        small_rows = breaks((NO_FLIPPED, TEA_HALF))
+        assert values(resolve(narrow, small_rows)) == {("qsNo", "qsTea"): by}
+        with pytest.raises(kern.KernError, match="exactly the same breaks"):
+            resolve(dataclasses.replace(narrow, narrowed=False), small_rows)
+
+    def test_records_whose_narrowed_breaks_stop_nesting_take_the_record_listed_first(self, tmp_path):
+        """The small alphabet settles a half ·Tea exiting at the x-height after ·It, which the whole alphabet never does, so neither record's breaks lie inside the other's there. The narrowed spec reports no conflict and kerns with the record listed first, here the whole alphabet's pick; the same spec unmarked refuses the two as incomparable."""
+        spec = load(tmp_path, self.HALF_OR_UNEXITED)
+        assert values(resolve(spec, breaks(*self.WHOLE_HALF_ROWS))) == {
+            ("qsIt", "qsTea[full]"): -1,
+            ("qsIt", "qsTea[half]"): -2,
+        }
+        narrow = spec_load.narrowed(spec, self.SMALL)
+        small_rows = breaks(*self.WHOLE_HALF_ROWS, (IT, self.TEA_HALF_EXITING))
+        assert values(resolve(narrow, small_rows)) == {
+            ("qsIt", "qsTea[full]"): -1,
+            ("qsIt", "qsTea[half]"): -2,
+        }
+        with pytest.raises(kern.KernError, match="neither one's breaks lie inside the other's"):
+            resolve(dataclasses.replace(narrow, narrowed=False), small_rows)
+
+    def test_a_narrowed_alphabet_that_reaches_a_break_the_whole_one_never_does_can_order_records_the_keys_leave_unordered_the_other_way(
+        self, tmp_path
+    ):
+        """The small alphabet settles a half ·Tea exiting at the x-height after ·It and never a full ·Tea, so over its breaks the second record's lie inside the first's, the reverse of the whole alphabet's order. Neither record's keys hold the other's, so nothing the narrowed spec holds tells it the whole alphabet's order: it kerns the half ·Tea that exits nowhere with the second record, as its own breaks order them, where the whole alphabet kerns it with the first."""
+        spec = load(tmp_path, self.HALF_OR_UNEXITED)
+        assert values(resolve(spec, breaks(*self.WHOLE_HALF_ROWS)))[("qsIt", "qsTea[half]")] == -2
+        narrow = spec_load.narrowed(spec, self.SMALL)
+        assert values(resolve(narrow, breaks((IT, TEA_HALF), (IT, self.TEA_HALF_EXITING)))) == {
+            ("qsIt", "qsTea[half exit=none]"): -1,
+            ("qsIt", "qsTea[half exit=x-height]"): -2,
         }
 
 
