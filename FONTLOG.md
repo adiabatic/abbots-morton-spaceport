@@ -4,6 +4,14 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.003
+
+Quikscript Senior kerns a few more spots. Mono and Junior are unchanged.
+
+- Hyphen-minus -: every letter and ligature, in every form, sits a pixel closer after it. In 17.002 only some did; the newcomers are ·Tea{,+Oy}, ·Day{,+Eat,+Utter}, ·Key, ·Gay, ·Fee, ·See+Utter, ·Zoo, ·She, ·Cheer, ·Jay{,+Utter}, ·He, ·Roe, ·Loch, ·Llan, ·Excite, ·Exam, ·It, ·Eat, ·Et, ·Eight, ·I, ·Ox, ·Oy, ·Utter, ·Out{,+Tea}, ·Owe, ·Foot, ·Ooze, and a ·See that joins ·Low, ·At, ·Out, or ·Ooze. The dashes ‐ ‑ ‒ – — are unchanged.
+- Curly quotes ‘ ’ “ ”: ·Bay and ·Day sit a pixel closer to a quote _after_ them, the first letters to kern against a mark that follows them. ·Day+Eat and ·Day+Utter don’t move.
+- A pixel closer: `·At | ·{Bay,Vie}`, `·Low | ·At`, `·Ye | ·Ox`, and `·May | ·Thaw` when the letter before ·May joins it at the x-height (`·Fee ~x~ ·May | ·Thaw`), as `·May | ·Awe` already did
+
 ### 17.002
 
 Quikscript Senior sets ·Pea, ·Bay, and ·Thaw a pixel closer to a hyphen-minus (-) in front of them, as it already did after the dashes ‐ ‑ ‒ – —.
