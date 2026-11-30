@@ -1,7 +1,10 @@
-"""`ams-sweep sweep-font` (`engine/sweep-rs/src/sweep.rs`) against `conform._conformance_config`. Over a mini font compiled from the crate's own tables, with the kern lookup, two ligatures, the ZWNJ lock, the space and the namer dot, each unit the binary sweeps (`sweep_exec.sweep_font`) must return the result the Python sweep returns for the same unit with no settle memo, field by field and in the same order: the texts and shaping runs, the divergence counts by kind, where each kind first appears, the exemplars, and the comparison modes. It must on the font as built, where both find nothing, and on inputs perturbed to raise each divergence kind, each perturbation given to both sweeps alike: the minted names, the anchors, the kern assignment, and a font whose substitutions double a letter before a space. `make conform-deep`'s runner, run over the same font with its settlement units in the binary and the overlay in a spawn process, must merge each configuration's units to the Python sweep's whole-configuration result."""
+"""`ams-sweep sweep-font` (`engine/sweep-rs/src/sweep.rs`) against `conform._conformance_config` and against the Python targeted unit (`_python_texts`). Over a mini font compiled from the crate's own tables, with the kern lookup, two ligatures, the ZWNJ lock, the space and the namer dot, each unit the binary sweeps (`sweep_exec.sweep_font`) must return the result the Python sweep returns for the same unit with no settle memo, field by field and in the same order: the texts and shaping runs, the divergence counts by kind, where each kind first appears, the exemplars, and the comparison modes. That holds for an exhaustive unit, every text up to a maximum length, and for a list of texts, as `make conform-deep ARGS='--targeted'` sweeps one. It must on the font as built, where both find nothing, and on inputs perturbed to raise each divergence kind, each perturbation given to both sweeps alike: the minted names, the anchors, the kern assignment, and a font whose substitutions double a letter before a space. `make conform-deep`'s runner, run over the same font with its settlement units in the binary and the overlay in a spawn process, must merge each configuration's units to the Python sweep's whole-configuration result, and its targeted runner each configuration's listed units to one Python walk over the configuration's texts."""
 
 import dataclasses
+import itertools
 import json
+import random
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -136,6 +139,88 @@ def _swept_alike(
     return python
 
 
+def _python_texts(
+    mini, glyphs, sides, font, config, texts, max_windows=None
+) -> conform.ConformanceConfigResult:
+    """The reference a list of texts is held to, which restates the Python targeted unit: the targeted sweep's per-text loop built from `conform._SettledWindowWalk` and the `conform.check_*` functions. It settles `texts` in order through a `conform._SettledWindowWalk` over the configuration's features with no settle memo and no promotion, whose horizon is the longest of the texts and whose windows are released before they pass `max_windows`, `conform.TEXT_CHUNK` texts to a `walk_many`. It shapes each text and gives it `conform.check_split_buffer` where it holds a splitter, then `conform.check_glyph_names`, then `conform.check_join_gaps` given a glyph inventory, then `conform.check_break_advances` given `sides`, into a `conform.DivergenceTally` over the alphabet, counting the texts after each chunk. An empty list gives an empty result."""
+    spec = mini.spec
+    result = conform.ConformanceConfigResult(config=config)
+    if not texts:
+        return result
+    shaper = Shaper(font)
+    features = conform.features_for_config(config)
+    splitters = conform.splitting_boundary_chars(spec)
+    anchors_of = (
+        conform.anchors_in_font_units({record.name: record for record in glyphs.values()}) if glyphs else None
+    )
+    divergences = conform.DivergenceTally(result, conform.spec_alphabet(spec))
+    modes: set[str] = set()
+    walker = conform._SettledWindowWalk(
+        spec,
+        features,
+        {cell: record.name for cell, record in (glyphs or {}).items()},
+        mini.guard,
+        promote=False,
+        horizon=max(map(len, texts)),
+        max_windows=max_windows,
+    )
+    for start in range(0, len(texts), conform.TEXT_CHUNK):
+        chunk = texts[start : start + conform.TEXT_CHUNK]
+        for text, (_settled, names) in zip(chunk, walker.walk_many(chunk)):
+            shaped = shaper.shape(text, features)
+            result.shaping_runs += 1
+            if splitters.intersection(text):
+                conform.check_split_buffer(
+                    text, config, features, shaper, shaped, divergences, splitters, sides
+                )
+            conform.check_glyph_names(text, config, shaped, names, divergences, modes)
+            if anchors_of is not None:
+                conform.check_join_gaps(text, config, shaper, shaped, anchors_of, divergences)
+            if sides is not None:
+                conform.check_break_advances(text, config, shaper, shaped, anchors_of, sides, divergences)
+        result.sequences += len(chunk)
+    result.modes = sorted(modes)
+    return result
+
+
+def _listed_alike(
+    mini, tmp_path, glyphs, sides, font, texts, config="default", max_windows=None
+) -> conform.ConformanceConfigResult:
+    """Sweep one list of texts in the binary and through `_python_texts` over the same inputs, hold the results equal, and return the Python one."""
+    facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font, mini.spec, glyphs, sides)
+    python = _python_texts(mini, glyphs, sides, font, config, texts, max_windows)
+    rust = sweep_exec.sweep_font(mini.spec, facts, font, config, texts=texts, max_windows=max_windows)
+    _same(rust, python)
+    return python
+
+
+ZWNJ = "‌"
+
+
+def _listed_texts(spec) -> list[str]:
+    """A list of texts such as a targeted unit holds, in no sorted order: every text of one or two symbols; every prefix of three to seven symbols of one long text, so texts share prefixes; each ligature's sequence after and before each symbol, across a ZWNJ, between spaces, and with a ZWNJ inside it; texts of three to seven symbols drawn with a fixed seed; and one text listed twice, apart."""
+    alphabet = conform.spec_alphabet(spec)
+    assert ZWNJ in alphabet and " " in alphabet
+    ligatures = [
+        "".join(chr(spec.runes[part].codepoint) for part in rune.sequence)
+        for rune in spec.runes.values()
+        if rune.sequence
+    ]
+    assert len(ligatures) == 2
+    draw = random.Random(4_096)
+    texts = ["".join(combo) for length in (1, 2) for combo in itertools.product(alphabet, repeat=length)]
+    long = "".join(draw.choice(alphabet) for _ in range(7))
+    texts += [long[:end] for end in range(3, 8)]
+    for ligature in ligatures:
+        texts += [symbol + ligature for symbol in alphabet] + [ligature + symbol for symbol in alphabet]
+        texts += [ligature + ZWNJ + ligature, " " + ligature + " ", ligature[0] + ZWNJ + ligature[1:]]
+    texts += ["".join(draw.choices(alphabet, k=draw.randint(3, 7))) for _ in range(200)]
+    texts = list(dict.fromkeys(texts))
+    draw.shuffle(texts)
+    texts.insert(len(texts) // 2, texts[3])
+    return texts
+
+
 class TestTheBuiltFont:
     def test_every_unit_of_default_sweeps_as_the_python_unit_does(self, mini, tmp_path):
         """Each unit of `default`, the texts ending in one symbol, gives the Python unit's result, under no window ceiling, a ceiling that releases now and then, and one that releases before every text. Both find no divergence on the font as built, and the units' merge is the whole configuration's result, whose texts reach both ligatures, the ZWNJ, the space and the namer dot."""
@@ -244,6 +329,128 @@ class TestPerturbedInputs:
         assert set(swept.divergences_by_kind) == {"split"}
 
 
+class TestTheTextList:
+    """`sweep-font` over a list of texts (`sweep_exec.sweep_font` with `texts`) gives the result `_python_texts` gives for the same list, on the font as built and on each perturbation `TestPerturbedInputs` gives both sweeps, with the same counts, the same first appearances in the list's order and the same exemplars, each ranked by its symbols and not by its place in the list."""
+
+    def test_a_list_sweeps_as_the_python_targeted_unit_does(self, mini, tmp_path):
+        """The mixed list of `_listed_texts`, out of sorted order, sweeps alike under no window ceiling, one that releases now and then, and one that releases before every text, and finds no divergence on the font as built; so does the same list in the order `targeted_units` sorts a unit's texts, under ss03, and its texts of at most three symbols, whose horizon is shorter."""
+        spec = mini.spec
+        texts = _listed_texts(spec)
+        assert texts != sorted(texts, key=deep_sweep._sweep_key(conform.spec_alphabet(spec)))
+        for ceiling in (None, 7, 1):
+            swept = _listed_alike(
+                mini, tmp_path, mini.glyphs, mini.sides, mini.font, texts, max_windows=ceiling
+            )
+            assert swept.sequences == swept.shaping_runs == len(texts)
+            assert swept.divergences_by_kind == {}
+        ordered = sorted(set(texts), key=deep_sweep._sweep_key(conform.spec_alphabet(spec)))
+        _listed_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.font, ordered, config="ss03")
+        short = [text for text in texts if len(text) <= 3]
+        assert len(short) < len(texts)
+        _listed_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.font, short, max_windows=5)
+
+    def test_each_perturbation_diverges_alike_over_a_list(self, mini, tmp_path):
+        """Each perturbation of `TestPerturbedInputs` raises the kinds it names over the mixed list in both sweeps, with the same counts, first appearances and exemplars: a misnamed minted name by name, an exit anchor a pixel off by a gap, every kern value zero by kern and split, no leading sides by kern side, a font that doubles a letter before a space by length and split length, and no kern assignment by split alone."""
+        spec = mini.spec
+        texts = _listed_texts(spec)
+        cell = min(
+            (cell for cell in mini.glyphs if cell.rune == "qsTea"),
+            key=lambda cell: settle.cell_label(spec, cell),
+        )
+        misnamed = dict(mini.glyphs)
+        misnamed[cell] = dataclasses.replace(misnamed[cell], name="qsTea.misnamed")
+        shifted = {
+            cell: (
+                record
+                if record.exit is None
+                else dataclasses.replace(record, exit=(record.exit[0] + 1, record.exit[1]))
+            )
+            for cell, record in mini.glyphs.items()
+        }
+        zeroed = conform.KernSides(
+            mini.sides.leading, mini.sides.following, {pair: 0 for pair in mini.sides.values}
+        )
+        unled = conform.KernSides({}, mini.sides.following, mini.sides.values)
+        for glyphs, sides, font, kinds, exact in (
+            (misnamed, mini.sides, mini.font, {"name"}, False),
+            (shifted, mini.sides, mini.font, {"gap"}, False),
+            (mini.glyphs, zeroed, mini.font, {"kern", "split"}, False),
+            (mini.glyphs, unled, mini.font, {"kern-side"}, False),
+            (mini.glyphs, mini.sides, mini.doubled, {"length", "split-length"}, False),
+            (mini.glyphs, None, mini.font, {"split"}, True),
+        ):
+            swept = _listed_alike(mini, tmp_path, glyphs, sides, font, texts, max_windows=11)
+            found = set(swept.divergences_by_kind)
+            assert (found == kinds) if exact else (kinds <= found), (kinds, found)
+            if glyphs is shifted:
+                assert len(swept.exemplars) == conform.EXEMPLAR_LIMIT
+
+    def test_progress_counts_a_lists_texts_once_it_is_swept(self, mini, tmp_path):
+        """A list shorter than a chunk reports its count once, after its last text."""
+        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, mini.spec, mini.glyphs, mini.sides)
+        texts = _listed_texts(mini.spec)
+        reported: list[int] = []
+        sweep_exec.sweep_font(mini.spec, facts, mini.font, "default", texts=texts, progress=reported.append)
+        assert reported == [len(texts)]
+
+
+class TestTheTargetedRunner:
+    def test_each_configurations_listed_units_merge_to_one_walk_over_its_texts(
+        self, mini, tmp_path, monkeypatch
+    ):
+        """`make conform-deep ARGS='--targeted'`'s runner (`deep_sweep.run_targeted`), three units at a time, over listed units of `default` and of ss03 cut by `targeted_units`, each a real `ams-sweep` process on a thread over the font as `run_targeted` finds it in the build's output directory, with every exit anchor a pixel off so every configuration diverges. Its summary, and the summary file it writes, are the ones one Python walk over each configuration's texts in sweep order gives, merged as it merges them, and each configuration with units records a unit peak the reap read."""
+        spec = mini.spec
+        alphabet = conform.spec_alphabet(spec)
+        glyphs = {
+            cell: (
+                record
+                if record.exit is None
+                else dataclasses.replace(record, exit=(record.exit[0] + 1, record.exit[1]))
+            )
+            for cell, record in mini.glyphs.items()
+        }
+        listed = list(dict.fromkeys(_listed_texts(spec)))
+        groups = {
+            "default": tuple((text,) for text in listed),
+            "ss03": tuple((text,) for text in listed[::3]),
+        }
+        units, slices = deep_sweep.targeted_units(alphabet, groups, unit_texts=60)
+        assert len(units) > 3 and {unit.config for unit in units} == {"default", "ss03"}
+        texts = deep_sweep.TargetedTexts(
+            groups=groups,
+            rules={config: 0 for config in conform.SETTLEMENT_CONFIGS},
+            guards={config: 0 for config in conform.SETTLEMENT_CONFIGS},
+        )
+        plan = deep_sweep.TargetedPlan(
+            spec, glyphs, texts, units, slices, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS, mini.sides
+        )
+        monkeypatch.setattr(deep_sweep.run_build, "OUT_DIR", tmp_path)
+        font = tmp_path / "Senior-Regular.otf"
+        shutil.copyfile(mini.font, font)
+        summary, peaks = deep_sweep.run_targeted(plan, 3, report_every=60.0)
+        key = deep_sweep._sweep_key(alphabet)
+        results = [
+            _python_texts(
+                mini,
+                glyphs,
+                mini.sides,
+                font,
+                config,
+                sorted((text for group in groups.get(config, ()) for text in group), key=key),
+            )
+            for config in conform.SETTLEMENT_CONFIGS
+        ]
+        report = conform.merge_conformance_results(font, results)
+        report.sequences = sum(result.sequences for result in results)
+        assert summary == deep_sweep._summary(report, results)
+        assert summary["divergences"] > 0 and len(summary["divergence_exemplars"]) == conform.EXEMPLAR_LIMIT
+        report.write(tmp_path / "reference.json")
+        assert json.loads((tmp_path / deep_sweep.TARGETED_SUMMARY_NAME).read_text()) == json.loads(
+            (tmp_path / "reference.json").read_text()
+        )
+        assert set(peaks) == {"default", "ss03"} and all(peak > 0 for peak in peaks.values())
+
+
 class TestTheDeepSweepRunner:
     def test_the_deep_sweeps_units_merge_to_each_configurations_whole_result(self, mini, tmp_path):
         """`make conform-deep`'s runner (`deep_sweep._run_units` over `deep_sweep.unit_tasks`), three units at a time, over every unit of `default`, every unit of ss03 shaping only the texts that name a rune ss03 renames, each a real `ams-sweep` process on a thread, and the ss10 overlay whole in a real spawn process. Each configuration's units merge to the result `conform._conformance_config` gives the whole configuration, and every configuration records a unit peak the reap or the worker read."""
@@ -304,6 +511,33 @@ class TestTheInterface:
         short.write_text(json.dumps(facts))
         with pytest.raises(sweep_exec.SweepRunError, match="the facts are another font's"):
             sweep_exec.sweep_font(mini.spec, short, mini.font, "default", 1)
+
+    def test_a_list_takes_the_place_of_the_maximum_length_the_last_symbol_and_the_triggers(
+        self, mini, tmp_path
+    ):
+        """A sweep is of every text up to a maximum length or of a list, never both or neither, and a list takes no last symbol or trigger letters."""
+        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, mini.spec, mini.glyphs, mini.sides)
+        alphabet = conform.spec_alphabet(mini.spec)
+        for asked in (
+            {"max_length": 2, "texts": [alphabet[0]]},
+            {},
+            {"texts": [alphabet[0]], "last": alphabet[0]},
+            {"texts": [alphabet[0]], "triggers": frozenset(alphabet[:1])},
+        ):
+            with pytest.raises(ValueError, match="a maximum length or a list of texts"):
+                sweep_exec.sweep_font(mini.spec, facts, mini.font, "default", **asked)
+
+    def test_a_listed_text_outside_the_alphabet_or_empty_is_refused(self, mini, tmp_path):
+        """The binary ranks a listed text over the facts' alphabet, so a code point outside it is refused, as the Python walk refuses one its registry does not hold, and so is an empty text."""
+        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, mini.spec, mini.glyphs, mini.sides)
+        alphabet = conform.spec_alphabet(mini.spec)
+        assert "A" not in alphabet
+        with pytest.raises(
+            sweep_exec.SweepRunError, match="line 2: U\\+0041 is not a symbol of the facts' alphabet"
+        ):
+            sweep_exec.sweep_font(mini.spec, facts, mini.font, "default", texts=[alphabet[0], "A"])
+        with pytest.raises(sweep_exec.SweepRunError, match="line 1 holds no code point"):
+            sweep_exec.sweep_font(mini.spec, facts, mini.font, "default", texts=[""])
 
     def test_two_cells_under_one_label_with_different_names_are_refused(self, mini, tmp_path, monkeypatch):
         """The binary finds a cell's minted name by its label, so facts in which two cells share a label under different names could not be read back, and `sweep_facts` refuses to write them."""

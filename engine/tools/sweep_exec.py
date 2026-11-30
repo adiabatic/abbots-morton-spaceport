@@ -2,7 +2,7 @@
 
 The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `run` holds it shared for the spawn only. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked.
 
-`sweep_font` runs one unit of a settlement configuration's conformance sweep in the binary and returns the `conform.ConformanceConfigResult` that `conform._conformance_config` returns for the same unit with no settle memo, and `sweep_font_reaped` returns the process's peaks beside it, which `make conform-deep` records for each of its units (`engine/tools/deep_sweep.py`). The binary reads the font only through HarfBuzz; everything else its checks read that is neither settlement nor shaping comes from the facts file `sweep_facts` writes for the font.
+`sweep_font` runs one unit of a settlement configuration's conformance sweep in the binary and returns the `conform.ConformanceConfigResult` that `conform._conformance_config` returns for the same unit with no settle memo, or for a list of texts, a targeted unit, the result the Python walk and the per-text checks give the list in its order. `sweep_font_reaped` returns the process's peaks beside it, which `make conform-deep` records for each of its units in either mode (`engine/tools/deep_sweep.py`). The binary reads the font only through HarfBuzz; everything else its checks read that is neither settlement nor shaping comes from the facts file `sweep_facts` writes for the font.
 
 The module lives under `engine/tools` because the sweep is gate-side code: a module under `engine/pipeline` is in the tables' stamp (`fingerprint.pipeline_code_paths`), conform.py in the settle memo's key too, and nothing here feeds a table.
 """
@@ -15,7 +15,7 @@ import subprocess
 import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import IO, NamedTuple
 
 from engine.pipeline import conform, kernel_exec, settle
 from engine.pipeline.labels import features_for_config
@@ -160,6 +160,11 @@ def harfbuzz_version() -> str:
     return run(["harfbuzz-version"]).decode().strip()
 
 
+def _texts_input(texts: Sequence[str]) -> bytes:
+    """The texts as the binary reads them, `shape`'s input and `sweep-font --texts=`'s: one text a line, its code points in hexadecimal separated by spaces."""
+    return "".join(" ".join(f"{ord(ch):X}" for ch in text) + "\n" for text in texts).encode()
+
+
 class ShapedSlot(NamedTuple):
     """One shaped slot as `ams-sweep shape` writes it: `Shaper.shape`'s fields less the glyph name, which is the font's glyph order at `gid`."""
 
@@ -180,8 +185,7 @@ def shape(
         arguments.append(f"--features={','.join(sorted(features))}")
     if not kern:
         arguments.append("--no-kern")
-    payload = "".join(" ".join(f"{ord(ch):X}" for ch in text) + "\n" for text in texts)
-    lines = run(arguments, payload.encode()).decode().split("\n")[:-1]
+    lines = run(arguments, _texts_input(texts)).decode().split("\n")[:-1]
     if len(lines) != len(texts):
         raise SweepRunError(f"shape returned {len(lines)} lines for {len(texts)} texts")
     return [
@@ -257,20 +261,27 @@ def sweep_font(
     facts: Path,
     font_path: Path,
     config: str,
-    max_length: int,
+    max_length: int | None = None,
     *,
+    texts: Sequence[str] | None = None,
     last: str | None = None,
     triggers: frozenset[str] = frozenset(),
     max_windows: int | None = None,
     progress: Callable[[int], None] | None = None,
 ) -> conform.ConformanceConfigResult:
-    """Sweep one unit of the settlement configuration `config` in the binary and return its result, which is what `conform._conformance_config` returns for the same arguments with no settle memo: the texts of length 1 to `max_length` over the alphabet, those ending in `last` when it is given and holding one of `triggers` when they are given, shaped over `font_path` and compared with the kernel's settlement in this process's settlement modes (`kernel_exec.settlement_flags`), the walk releasing its windows before they pass `max_windows`. `facts` is what `sweep_facts` wrote for the font. `progress`, when given, is called with the count of texts shaped so far after each chunk of `conform.TEXT_CHUNK` texts of a length, and after each length's last texts. An overlay or cosmetic configuration raises `ValueError`: the binary sweeps settlement configurations only. `sweep_font_reaped` runs it and returns the process's peaks beside the result."""
+    """Sweep one unit of the settlement configuration `config` in the binary and return its result, the texts shaped over `font_path` and compared with the kernel's settlement in this process's settlement modes (`kernel_exec.settlement_flags`), the walk releasing its windows before they pass `max_windows`. `facts` is what `sweep_facts` wrote for the font.
+
+    The unit's texts are given one of two ways. With `max_length`, they are the texts of length 1 to `max_length` over the alphabet, those ending in `last` when it is given and holding one of `triggers` when they are given, and the result is what `conform._conformance_config` returns for the same arguments with no settle memo. With `texts` in its place, a targeted unit (`engine/tools/deep_sweep.py`), they are `texts` in their order, each a string of alphabet symbols, and the walk's horizon is the longest of them; the result is what a `conform._SettledWindowWalk` with that horizon and no settle memo, the per-text checks in `_conformance_config`'s order, and a `conform.DivergenceTally` over the alphabet give the list, each divergence ranked by its text's symbols and not by its place in the list. Both or neither, or `texts` beside `last` or `triggers`, raises `ValueError`, and so does an overlay or cosmetic configuration: the binary sweeps settlement configurations only.
+
+    `progress`, when given, is called with the count of texts shaped so far after each chunk of `conform.TEXT_CHUNK` texts, of a length or of the list, and after each length's last texts or the list's. `sweep_font_reaped` runs it and returns the process's peaks beside the result.
+    """
     result, _peaks = sweep_font_reaped(
         spec,
         facts,
         font_path,
         config,
         max_length,
+        texts=texts,
         last=last,
         triggers=triggers,
         max_windows=max_windows,
@@ -284,15 +295,20 @@ def sweep_font_reaped(
     facts: Path,
     font_path: Path,
     config: str,
-    max_length: int,
+    max_length: int | None = None,
     *,
+    texts: Sequence[str] | None = None,
     last: str | None = None,
     triggers: frozenset[str] = frozenset(),
     max_windows: int | None = None,
     progress: Callable[[int], None] | None = None,
     spawned: Callable[[subprocess.Popen], None] | None = None,
 ) -> tuple[conform.ConformanceConfigResult, ReapedPeaks]:
-    """`sweep_font`, returning beside the result the `sweep-font` process's own resident peak and peak footprint (`peak_rss.reap_peaks_bytes`), either None where it cannot be read. `spawned`, when given, is called with the process as soon as it is spawned, before anything is read from it, so a caller on another thread can read its pid and kill it."""
+    """`sweep_font`, returning beside the result the `sweep-font` process's own resident peak and peak footprint (`peak_rss.reap_peaks_bytes`), either None where it cannot be read. `spawned`, when given, is called with the process as soon as it is spawned, before anything is read from it, so a caller on another thread can read its pid and kill it. A list of texts reaches the binary on its standard input."""
+    if (max_length is None) == (texts is None) or (texts is not None and (last is not None or triggers)):
+        raise ValueError(
+            "sweep-font sweeps every text up to a maximum length or a list of texts: give one of max_length and texts, and last or triggers only with max_length"
+        )
     features = features_for_config(config)
     settle_features = settlement_features(spec, features) & frozenset(spec.registry.features)
     if isolated_overlay_active(spec, features) or settle_features != features:
@@ -303,7 +319,7 @@ def sweep_font_reaped(
         str(kernel_exec._spec_dump(spec)),
         str(facts),
         str(font_path),
-        f"--max-length={max_length}",
+        f"--max-length={max_length}" if texts is None else "--texts=-",
         f"--config={config}",
     ]
     if last is not None:
@@ -319,7 +335,8 @@ def sweep_font_reaped(
     arguments.extend(kernel_exec.settlement_flags())
     if progress is not None:
         arguments.append("--progress")
-    stdout, peaks = _run_sweep(arguments, progress, spawned)
+    stdin = None if texts is None else _texts_input(texts)
+    stdout, peaks = _run_sweep(arguments, progress, spawned, stdin)
     document = json.loads(stdout)
     result = conform.ConformanceConfigResult(
         config=document["config"],
@@ -347,23 +364,43 @@ def sweep_font_reaped(
     return result, peaks
 
 
+def _feed(pipe: IO[bytes], payload: bytes) -> None:
+    """Write `payload` to a process's standard input and close it. A process that exits before reading it all, with an error or killed, closes the pipe, which is not this writer's error to report: the process's exit is."""
+    try:
+        pipe.write(payload)
+    except BrokenPipeError:
+        pass
+    finally:
+        try:
+            pipe.close()
+        except BrokenPipeError:
+            pass
+
+
 def _run_sweep(
     arguments: Sequence[str],
     progress: Callable[[int], None] | None,
     spawned: Callable[[subprocess.Popen], None] | None = None,
+    stdin: bytes | None = None,
 ) -> tuple[bytes, ReapedPeaks]:
-    """Run `sweep-font` to completion and return its stdout and its peaks, passing each progress line's count to `progress` as it arrives. `spawned` gets the process first. It waits with no time limit, since a deep unit runs for hours, and reads the peaks between the process's exit and its reap (`peak_rss.reap_peaks_bytes`), once both pipes are drained. An exception while it waits kills and reaps the process before it propagates, and both pipes are closed however it ends. Raises `SweepRunError` for a nonzero exit, with the binary's stderr in the message, and for any stderr on a clean exit other than progress lines."""
-    process = spawn(arguments, stdin=None)
+    """Run `sweep-font` to completion and return its stdout and its peaks, passing each progress line's count to `progress` as it arrives. `spawned` gets the process first. `stdin`, when given, is written to the process's standard input from a thread of its own (`_feed`), so neither side waits on the other's pipe. It waits with no time limit, since a deep unit runs for hours, and reads the peaks between the process's exit and its reap (`peak_rss.reap_peaks_bytes`), once both pipes are drained. An exception while it waits kills and reaps the process before it propagates, and every pipe is closed however it ends: standard input by its writer, or here when the writer never started. Raises `SweepRunError` for a nonzero exit, with the binary's stderr in the message, and for any stderr on a clean exit other than progress lines."""
+    process = spawn(arguments, stdin=None if stdin is None else subprocess.PIPE)
     assert process.stdout is not None and process.stderr is not None
     stdout, stderr = process.stdout, process.stderr
     taken: list[bytes] = []
     reader = threading.Thread(target=lambda: taken.append(stdout.read()), daemon=True)
+    writer = None
+    if stdin is not None:
+        assert process.stdin is not None
+        writer = threading.Thread(target=_feed, args=(process.stdin, stdin), daemon=True)
     errors: list[str] = []
     with stdout, stderr:
         try:
             if spawned is not None:
                 spawned(process)
             reader.start()
+            if writer is not None:
+                writer.start()
             for raw in stderr:
                 line = raw.decode(errors="replace").rstrip("\n")
                 count = line.removeprefix(PROGRESS_PREFIX)
@@ -372,9 +409,13 @@ def _run_sweep(
                 else:
                     errors.append(line)
             reader.join()
+            if writer is not None:
+                writer.join()
         except BaseException:
             process.kill()
             process.wait()
+            if writer is not None and writer.ident is None and process.stdin is not None:
+                process.stdin.close()
             raise
         peaks = reap_peaks_bytes(process)
         returncode = process.wait()

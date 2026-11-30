@@ -4,9 +4,9 @@
 //!
 //! - `ams-sweep shape <font> <texts> [--features=a,b,…] [--no-kern]` shapes each text of a file, or of standard input for `-`, over the font file, as `engine/pipeline/shapers.py`'s `Shaper.shape` does with uharfbuzz: the named features on, and `kern` off with `--no-kern`. A line of the input is one text, its code points in hexadecimal separated by spaces. Each output line is the text's shaped slots separated by tabs, a slot being `<glyph id>:<cluster>:<x advance>:<x offset>:<y offset>`. The engine suite holds its output equal to `Shaper.shape`'s.
 //! - `ams-sweep harfbuzz-version` writes the linked HarfBuzz's version and a newline, which the engine suite holds equal to `uharfbuzz.version_string()`.
-//! - `ams-sweep sweep-font <spec> <facts> <font> --max-length=N [--last=U+XXXX] [--features=a,b,…] [--settle-features=a,b,…] [--triggers=U+XXXX,…] [--memo-windows=N] [--config=<name>] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]` sweeps one unit of a settlement configuration ([`sweep`]): every text of length 1 through `N` over the facts' alphabet, ending in the symbol at `--last=` when it is given, and holding one of the `--triggers=` letters when they are given, shaped over the font with the `--features=` on and settled by the kernel under the `--settle-features=`. `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, and `<facts>` the facts file `sweep_exec.sweep_facts` writes for this font. `--memo-windows=` is the most windows the walk keeps before it releases its memos. The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, the flags `kernel_exec.settlement_flags` writes. `--config=` names the configuration in the result, `default` when it is not given. stdout is the unit's result as one JSON document and a newline. With `--progress`, a line `[p] shaped <count>` goes to stderr after each 65,536 texts of a length and after each length's last texts, `<count>` being every text shaped so far. With `--cache-stats`, the walk's `[c]` lines (`ams_kernel::walk::Walk::cache_stats`) go to stderr once the texts are swept: its memos, its engine's, and the process's resident size. Nothing else goes to stderr on a clean exit.
+//! - `ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+XXXX] [--triggers=U+XXXX,…] | --texts=<texts>) [--features=a,b,…] [--settle-features=a,b,…] [--memo-windows=N] [--config=<name>] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]` sweeps one unit of a settlement configuration ([`sweep`]), shaping each text over the font with the `--features=` on and settling it with the kernel under the `--settle-features=`. With `--max-length=`, the unit of the exhaustive sweep, its texts are every text of length 1 through `N` over the facts' alphabet, ending in the symbol at `--last=` when it is given, and holding one of the `--triggers=` letters when they are given. With `--texts=` in their place, a unit of the targeted sweep, they are the texts of a file, or of standard input for `-`, in its order, one a line in `shape`'s form, each code point a symbol of the facts' alphabet, and the walk's horizon is the longest of them. `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, and `<facts>` the facts file `sweep_exec.sweep_facts` writes for this font. `--memo-windows=` is the most windows the walk keeps before it releases its memos. The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, the flags `kernel_exec.settlement_flags` writes. `--config=` names the configuration in the result, `default` when it is not given. stdout is the unit's result as one JSON document and a newline. With `--progress`, a line `[p] shaped <count>` goes to stderr after each 65,536 texts of a length and after each length's last texts, or with `--texts=` after each 65,536 texts and after the last, `<count>` being every text shaped so far. With `--cache-stats`, the walk's `[c]` lines (`ams_kernel::walk::Walk::cache_stats`) go to stderr once the texts are swept: its memos, its engine's, and the process's resident size. Nothing else goes to stderr on a clean exit.
 //!
-//! A usage mistake exits 2. A file that cannot be read, a text that is not code points, facts that do not fit the spec or the font, a window the kernel refuses, and a shaping failure exit 1 with a one-line message on stderr.
+//! A usage mistake exits 2. A file that cannot be read, a text that is not code points, a listed text that is empty, names a code point outside the facts' alphabet or is too long to rank, facts that do not fit the spec or the font, a window the kernel refuses, and a shaping failure exit 1 with a one-line message on stderr.
 
 #![deny(unsafe_code)]
 
@@ -17,7 +17,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> --max-length=N [--last=U+E650] [--features=a,b] [--settle-features=a,b] [--triggers=U+E650,U+E652] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]";
+const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]";
 
 fn main() -> ExitCode {
     let Ok(arguments) = std::env::args_os()
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
             let Some(plan) = plan_sweep(rest) else {
                 return usage();
             };
-            sweep_font(&plan)
+            sweep_font(plan)
         }
         "harfbuzz-version" => {
             if !rest.is_empty() {
@@ -125,21 +125,9 @@ fn shape_texts(plan: &ShapePlan<'_>) -> Result<(), String> {
     let mut text: Vec<u32> = Vec::new();
     let mut glyphs: Vec<hb::Glyph> = Vec::new();
     let mut out = String::new();
-    for (number, line) in input.lines().enumerate() {
-        text.clear();
-        for word in line.split(' ').filter(|word| !word.is_empty()) {
-            let codepoint = u32::from_str_radix(word, 16)
-                .ok()
-                .filter(|codepoint| char::from_u32(*codepoint).is_some())
-                .ok_or_else(|| {
-                    format!(
-                        "{} line {}: {word:?} is not a code point in hexadecimal",
-                        plan.texts,
-                        number + 1
-                    )
-                })?;
-            text.push(codepoint);
-        }
+    for (number, line) in (1usize..).zip(input.lines()) {
+        sweep::read_codepoints(line, &mut text)
+            .map_err(|error| format!("{} line {number}: {error}", plan.texts))?;
         shaper.shape(&text, &features, &mut glyphs)?;
         for (at, glyph) in glyphs.iter().enumerate() {
             if at > 0 {
@@ -163,11 +151,19 @@ fn write_out(text: &str) -> Result<(), String> {
         .map_err(|error| format!("stdout: {error}"))
 }
 
-/// What `sweep-font` was asked for: the three files and the unit's plan.
+/// Where `sweep-font`'s texts come from: every text up to a length, or a list in a file, or on standard input for `-`.
+#[derive(Debug, PartialEq, Eq)]
+enum TextsFlag<'a> {
+    Lengths(sweep::Lengths),
+    List(&'a str),
+}
+
+/// What `sweep-font` was asked for: the three files, the unit's texts and the rest of its plan.
 struct SweepRequest<'a> {
     spec: &'a str,
     facts: &'a str,
     font: &'a str,
+    texts: TextsFlag<'a>,
     unit: sweep::UnitPlan<'a>,
 }
 
@@ -199,10 +195,11 @@ fn count_flag(text: &str) -> Option<usize> {
     text.parse().ok().filter(|count| *count > 0)
 }
 
-/// Reads `sweep-font`'s arguments, returning `None` on a usage error: three positionals, a required `--max-length=`, each other flag at most once, no empty list, and no flag the subcommand does not spell.
+/// Reads `sweep-font`'s arguments, returning `None` on a usage error: three positionals, either `--max-length=` or `--texts=` and never both, no `--last=` or `--triggers=` beside `--texts=`, each flag at most once, no empty list or path, and no flag the subcommand does not spell.
 fn plan_sweep(rest: &[String]) -> Option<SweepRequest<'_>> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut max_length: Option<usize> = None;
+    let mut list: Option<&str> = None;
     let mut last: Option<u32> = None;
     let mut features: Option<Vec<&str>> = None;
     let mut settle_features: Option<Vec<&str>> = None;
@@ -216,6 +213,10 @@ fn plan_sweep(rest: &[String]) -> Option<SweepRequest<'_>> {
     for argument in rest {
         if let Some(value) = argument.strip_prefix("--max-length=") {
             if max_length.replace(count_flag(value)?).is_some() {
+                return None;
+            }
+        } else if let Some(value) = argument.strip_prefix("--texts=") {
+            if value.is_empty() || list.replace(value).is_some() {
                 return None;
             }
         } else if let Some(value) = argument.strip_prefix("--last=") {
@@ -263,17 +264,24 @@ fn plan_sweep(rest: &[String]) -> Option<SweepRequest<'_>> {
     let [spec, facts, font] = positionals[..] else {
         return None;
     };
+    let texts = match (max_length, list) {
+        (Some(max_length), None) => TextsFlag::Lengths(sweep::Lengths {
+            max_length,
+            last,
+            triggers: triggers.unwrap_or_default(),
+        }),
+        (None, Some(path)) if last.is_none() && triggers.is_none() => TextsFlag::List(path),
+        _ => return None,
+    };
     Some(SweepRequest {
         spec,
         facts,
         font,
+        texts,
         unit: sweep::UnitPlan {
             config: config.unwrap_or("default"),
             features: features.unwrap_or_default(),
             settle_features: settle_features.unwrap_or_default(),
-            max_length: max_length?,
-            last,
-            triggers: triggers.unwrap_or_default(),
             memo_windows,
             simulated_prospect,
             follower_prefer_slots,
@@ -283,8 +291,8 @@ fn plan_sweep(rest: &[String]) -> Option<SweepRequest<'_>> {
     })
 }
 
-/// Sweeps one unit and writes its result.
-fn sweep_font(request: &SweepRequest<'_>) -> Result<(), String> {
+/// Sweeps one unit and writes its result. A list of texts is read once the facts are, since its code points are read as the facts' alphabet's symbols.
+fn sweep_font(request: SweepRequest<'_>) -> Result<(), String> {
     let text = read_input(request.spec)?;
     let spec = ams_kernel::parse::parse_spec(&text)
         .map_err(|error| format!("{}: {error}", request.spec))?;
@@ -292,8 +300,21 @@ fn sweep_font(request: &SweepRequest<'_>) -> Result<(), String> {
     let index = ams_kernel::index::SpecIndex::new(spec);
     let facts = sweep::Facts::read(&read_input(request.facts)?)
         .map_err(|error| format!("{}: {error}", request.facts))?;
-    let mut unit = sweep::Unit::open(&index, &facts, Path::new(request.font), &request.unit)?;
-    let result = unit.walk_unit(&request.unit)?;
+    let texts = match request.texts {
+        TextsFlag::Lengths(lengths) => sweep::UnitTexts::Lengths(lengths),
+        TextsFlag::List(path) => sweep::UnitTexts::List(
+            sweep::TextList::read(&read_input(path)?, &facts.alphabet)
+                .map_err(|error| format!("{path}: {error}"))?,
+        ),
+    };
+    let mut unit = sweep::Unit::open(
+        &index,
+        &facts,
+        Path::new(request.font),
+        &request.unit,
+        texts.horizon(),
+    )?;
+    let result = unit.walk_unit(&request.unit, &texts)?;
     write_out(&format!("{}\n", result.json(request.unit.config)))
 }
 
@@ -327,24 +348,60 @@ mod tests {
             (request.spec, request.facts, request.font),
             ("spec.json", "facts.json", "Senior.otf")
         );
-        let unit = &request.unit;
         assert_eq!(
-            (unit.max_length, unit.last, unit.memo_windows),
-            (5, Some(0xE652), Some(7))
+            request.texts,
+            TextsFlag::Lengths(sweep::Lengths {
+                max_length: 5,
+                last: Some(0xE652),
+                triggers: vec![0xE650, 0xE670],
+            })
         );
+        let unit = &request.unit;
+        assert_eq!(unit.memo_windows, Some(7));
         assert_eq!(unit.features, ["ss03", "ss05"]);
         assert_eq!(unit.settle_features, ["ss03"]);
-        assert_eq!(unit.triggers, [0xE650, 0xE670]);
         assert_eq!(unit.config, "ss03+ss05");
         assert!(unit.simulated_prospect && !unit.follower_prefer_slots);
         assert!(unit.progress && !unit.cache_stats);
         let bare_line = words(&["s", "f", "o", "--max-length=1"]);
         let bare = plan_sweep(&bare_line).expect("a bare sweep");
         assert_eq!(bare.unit.config, "default");
-        assert!(bare.unit.last.is_none() && bare.unit.triggers.is_empty());
+        assert_eq!(
+            bare.texts,
+            TextsFlag::Lengths(sweep::Lengths {
+                max_length: 1,
+                last: None,
+                triggers: Vec::new(),
+            })
+        );
     }
 
-    /// A missing depth or file, a flag given twice, an empty list, a code point in any other spelling, a zero count, and a flag the subcommand does not spell are usage errors.
+    /// A list of texts takes the place of the depth, from a file or from standard input, beside any flag but the depth, the last symbol and the triggers.
+    #[test]
+    fn a_sweep_of_a_list_names_its_texts_in_place_of_its_depth() {
+        let line = words(&[
+            "spec.json",
+            "facts.json",
+            "Senior.otf",
+            "--texts=-",
+            "--config=ss03",
+            "--memo-windows=9",
+            "--progress",
+        ]);
+        let request = plan_sweep(&line).expect("a sweep of a list");
+        assert_eq!(request.texts, TextsFlag::List("-"));
+        assert_eq!(
+            (request.unit.config, request.unit.memo_windows),
+            ("ss03", Some(9))
+        );
+        let from_file = words(&["s", "f", "o", "--texts=unit.txt"]);
+        assert_eq!(
+            plan_sweep(&from_file).expect("a list in a file").texts,
+            TextsFlag::List("unit.txt")
+        );
+    }
+
+    /// A missing depth or file, a flag given twice, an empty list or path, a code point in any other spelling, a zero count, a flag the subcommand does not spell, and a list of texts beside a depth, a last symbol or triggers are usage errors.
     #[test]
     fn a_malformed_sweep_is_refused() {
         let base = ["spec.json", "facts.json", "Senior.otf", "--max-length=3"];
@@ -362,6 +419,7 @@ mod tests {
             "--memo-windows=+3",
             "--config=",
             "--no-kern",
+            "--texts=-",
         ] {
             let mut line = words(&base);
             line.push(stray.to_owned());
@@ -370,5 +428,18 @@ mod tests {
         let mut twice = words(&base);
         twice.extend(words(&["--progress", "--progress"]));
         assert!(plan_sweep(&twice).is_none());
+        let listed = ["spec.json", "facts.json", "Senior.otf", "--texts=-"];
+        assert!(plan_sweep(&words(&listed)).is_some());
+        for stray in [
+            "--last=U+E652",
+            "--triggers=U+E650",
+            "--texts=-",
+            "--texts=other.txt",
+        ] {
+            let mut line = words(&listed);
+            line.push(stray.to_owned());
+            assert!(plan_sweep(&line).is_none(), "{stray}");
+        }
+        assert!(plan_sweep(&words(&["s", "f", "o", "--texts="])).is_none());
     }
 }

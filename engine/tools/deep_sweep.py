@@ -16,7 +16,7 @@ The total is a `[progress] <k>/<n> texts` counter line in `console`'s protocol, 
 
 A green run also refreshes gate:conform's green record, when the per-edit sweep's key did not change during the run, because a sweep at depth N covers every text the per-edit sweep at depth 4 shapes: it shapes each one in every configuration, or, in a configuration that skips it, in `default`, where the configuration shapes and settles it as `default` does. The next cycle can then skip the per-edit sweep. At or past the deep replay's maximum length it also refreshes the deep replay's record (`engine.tools.deep_replay`), because it settles every text it shapes against the tables in the font, and every text it skips settles as it does in `default`, where it is settled. Both refreshes rest on the plan-time check, so neither runs unless the check passed in every configuration. That record holds the rune digests, read before `record_key` checks that the tables on disk were built from the sources on disk, and the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`) and the tables' imported windows, read after that check and before `main` makes it again, so the stamp and the windows are read between two checks that each found the tables on disk built from the sources on disk, and the refresh is skipped when a rune changed while the sweep ran. The checks show that match at two moments, not throughout, and after the second the sweep loads the spec, builds the crate from the sources on disk, and reads the tables and the font, so a source change that lands after the runes are read can leave the record naming other sources than the build the sweep read. That gap errs toward due while the sources and tables on disk differ from what the record names, since the deep replay's status compares the record with them and reports what moved. It errs toward current when they return to what the record names before the next status, as when the change is undone and the tables rebuilt: the status can then read current for tables no walk or sweep at that depth checked under the sources the record names. `artifact_cycle.record_deep_replay_green` decides the maximum length the refreshed record holds, and the refresh line names it when it differs from the sweep's.
 
-`--targeted` runs the same per-text checks over the texts the `settle:bk1-la4` rules give instead of over every text up to a maximum length. Such a rule reads one glyph before its input and four after it (`targeted_rule`), so it can match only a run of at least six glyphs, and no text at the sweep's default maximum length reaches one. For each such rule in each settlement configuration's table (`targeted_texts`) the mode shapes its certificate, the token stream the crate built to make it fire (`table.DecisionTable.certificates`, which otherwise only the witness stage settles), and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes (`rule_contexts`), alone and after each alphabet symbol, so the backtrack letter's own left varies too. Each configuration's texts are deduplicated and cut into units of at least TARGETED_UNIT_TEXTS texts (`targeted_units`), each run by the exhaustive units' runner in a spawn process of its own, through Python's walk (`_run_units`, `_texts_worker`), which TARGETED_WINDOW_BYTES and TARGETED_MEMO_WINDOWS price and bound, and the run reports per configuration how many of these rules' certificates it shaped. It is targeted, not exhaustive: it misses a fault that appears only where these rules meet other rules in contexts the enumeration does not produce, and it places no ZWNJ where no context class names one. Its green record (`cycle_paths.TARGETED_SWEEP_GREEN`) is keyed on `targeted_lines`, and `--targeted --status` asks whether it is due (`targeted_status`). It runs on demand: the artifact cycle neither runs nor reports it, and a green targeted run refreshes no other record.
+`--targeted` runs the same per-text checks over the texts the `settle:bk1-la4` rules give instead of over every text up to a maximum length. Such a rule reads one glyph before its input and four after it (`targeted_rule`), so it can match only a run of at least six glyphs, and no text at the sweep's default maximum length reaches one. For each such rule in each settlement configuration's table (`targeted_texts`) the mode shapes its certificate, the token stream the crate built to make it fire (`table.DecisionTable.certificates`, which otherwise only the witness stage settles), and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes (`rule_contexts`), alone and after each alphabet symbol, so the backtrack letter's own left varies too. Each configuration's texts are deduplicated and cut into units of at least TARGETED_UNIT_TEXTS texts (`targeted_units`), and the exhaustive units' runner runs each as it runs a settlement unit: one `ams-sweep sweep-font` process over the unit's texts, handed to it on its standard input in sweep order, which a thread of the parent starts and waits on (`_run_units`, `_targeted_unit`), its walk's horizon the unit's longest text. The walk keeps and releases its memos as a settlement unit's does, so DEEP_SWEEP_MEMO_WINDOWS bounds a unit and `settlement_unit_bytes` prices it, and the run reports per configuration how many of these rules' certificates it shaped. It is targeted, not exhaustive: it misses a fault that appears only where these rules meet other rules in contexts the enumeration does not produce, and it places no ZWNJ where no context class names one. Its green record (`cycle_paths.TARGETED_SWEEP_GREEN`) is keyed on `targeted_lines`, and `--targeted --status` asks whether it is due (`targeted_status`). It runs on demand: the artifact cycle neither runs nor reports it, and a green targeted run refreshes no other record.
 
 Run as: uv run python -m engine.tools.deep_sweep, or through `make conform-deep`.
 """
@@ -50,7 +50,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.pipeline import conform, fingerprint, kernel_exec, run_build, table, witness
-from engine.pipeline.labels import features_for_config
 from engine.pipeline.run_build_gates import SweepUnit, config_texts, sweep_units
 from engine.pipeline.model import MARKER_TAG_SEPARATOR, ResolvedSpec
 from engine.pipeline.table import DecisionTable, Rule
@@ -93,7 +92,7 @@ TARGETED_COMMAND = "`make conform-deep ARGS='--targeted'`"
 
 STALE_TABLES = "the build artifacts are stale relative to the runes on disk — run `make artifact-cycle` (or `make review-cycle`) first, so the deep sweep never shapes a font the sources have outgrown"
 
-# The fewest texts in a targeted unit, all but each configuration's last (`targeted_units`). A unit's walk shares windows only within itself, and each unit pays for a spawn process, so larger units settle less and start fewer processes, while smaller ones leave fewer slots idle at the end. Measured on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`) on the alphabet with ·Way (44 runes), one run at a time with nothing else running, over 7,826,390 texts: 121 units of this size took 60.5 s, and 62 units of twice the size 61.9 s. Each configuration's highest unit peaked at 0.18 GB against an estimate of 0.36 GB, and the highest at twice the size at 0.21 GB against 0.51 GB, so every fleet machine runs as many units at once as it has cores. Issue #496 records the runs, and the `conform-deep-targeted` check lines in the cycle-timings journal hold the peaks.
+# The fewest texts in a targeted unit, all but each configuration's last (`targeted_units`). A unit's walk shares windows only within itself, and each unit pays for an `ams-sweep` process that reads the spec, the facts and the font before its first text, so larger units settle less and start fewer processes, while smaller ones leave fewer slots idle at the end. The size is the one issue #496 measured through Python's walk on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`), where twice the size took no less time; the `conform-deep-targeted` check lines in the cycle-timings journal hold each run's time and each configuration's highest unit peak against its price.
 TARGETED_UNIT_TEXTS = 65_536
 
 JOBS_ENV = "AMS_DEEP_SWEEP_JOBS"
@@ -113,26 +112,16 @@ RATE_WINDOW_SHARE = 0.1
 # What one settlement unit's `ams-sweep` process holds per window of its ceiling at its peak, the variable term of its price (`settlement_unit_bytes`). The walk memo is the kernel crate's hash table from a window key to its outcome (`engine/kernel-rs/src/walk.rs`), 32 bytes a window and a control byte a bucket, so 33 bytes a bucket. The table holds at most 7/8 of its buckets and doubles them when it fills, holding the old table beside the new one while it moves its windows, so a walk's peak is its last doubling's two tables. Per window held that is highest just past a doubling: 1.5 times the new table's buckets at 33 bytes each, over the 7/16 of them that the old table filled, 113.1 bytes, rounded up to the byte. A release empties the memo and keeps its table (`Walk::release`), so a walk at its ceiling holds the table that holds the ceiling and never allocates the next. Nothing else the process holds grows with the windows: the walk releases the engine's memos every `ENGINE_WINDOWS` settles (`engine/sweep-rs/src/sweep.rs`), and the settled records and their labels grow with distinct records. Every unit DEEP_SWEEP_MEMO_WINDOWS's comment measures peaks within DEEP_SWEEP_UNIT_BYTES of its last doubling's two tables at 33 bytes a bucket, so this constant holds however many windows the walk keeps; re-measure when the window key or outcome changes size or the walk's memo becomes another kind of table.
 DEEP_SWEEP_WINDOW_BYTES = 114
 
-# What one settlement unit's `ams-sweep` process holds besides its walk memo, the fixed term of its price (`settlement_unit_bytes`): the binary, the spec, the facts, the font HarfBuzz shapes with, the settled records and their labels, and the engine's memos between releases. In each run DEEP_SWEEP_MEMO_WINDOWS's comment measures, the peak less the walk memo's two tables at its last doubling (1.5 times 33 bytes a bucket of the larger) is 23.8 to 35.6 MB of footprint and 36.3 to 51.2 MB resident, the resident set the higher because it also counts the pages the binary and the font are mapped into. The constant is the highest, 51.2 MB, plus a quarter, rounded up to the tenth of a gigabyte, because a cost that is too low pushes the machine into swap.
+# What one settlement unit's `ams-sweep` process holds besides its walk memo, the fixed term of its price (`settlement_unit_bytes`): the binary, the spec, the facts, the font HarfBuzz shapes with, the settled records and their labels, and the engine's memos between releases. In each run DEEP_SWEEP_MEMO_WINDOWS's comment measures, the peak less the walk memo's two tables at its last doubling (1.5 times 33 bytes a bucket of the larger) is 23.8 to 35.6 MB of footprint and 36.3 to 51.2 MB resident, the resident set the higher because it also counts the pages the binary and the font are mapped into. The constant is the highest, 51.2 MB, plus a quarter, rounded up to the tenth of a gigabyte, because a cost that is too low pushes the machine into swap. A targeted unit also holds its list of texts, a few megabytes at TARGETED_UNIT_TEXTS texts, and in the targeted run DEEP_SWEEP_MEMO_WINDOWS's comment records each configuration's highest unit peaks whole at 30.2 to 33.3 MB of footprint, below this term alone.
 DEEP_SWEEP_UNIT_BYTES = 100_000_000
 
-# The most windows one settlement unit's walk memo holds (the binary's `--memo-windows`; `AMS_DEEP_SWEEP_MEMO_WINDOWS` states another through `sweep_memo_windows`). Before a text that could take its memos past the ceiling, the walk releases them and its engine's and continues, settling again the windows it meets after that (`engine/sweep-rs/src/sweep.rs`). It is counted in windows, not bytes, so a walk releases at the same point on every machine. The value is 7/8 of 2^23, the most windows a table of 2^23 buckets holds before it doubles, so a walk at the ceiling fills that table and never allocates the next (DEEP_SWEEP_WINDOW_BYTES). `settlement_unit_bytes` prices every settlement unit at its ceiling, 0.94 GB here, so every fleet machine (`doc/fleet.md`) sweeps as many units at once as it has cores at any maximum length and on any alphabet, which `engine/test_deep_sweep.py` checks. The next table size, 14,680,064 windows, would price a unit at 1.77 GB and narrow the 32 GiB HP desktop to 13 units, so this is the largest ceiling, and the fewest releases, at which every fleet machine sweeps on every core. The Python walks TARGETED_MEMO_WINDOWS's comment times at maximum length 6 took within 0.4% of each other capped at three ceilings, and less time capped than uncapped; no `ams-sweep` walk at maximum length 6 has been timed against its ceiling.
-# Measured on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`) on the alphabet of all 44 letters, in Low Power Mode, by running `ams-sweep sweep-font` with `--cache-stats` under `/usr/bin/time -l` over the built font and its facts, seven units at once beside an eighth sampled every 2 s, and ·Tea's unit at maximum length 5 once more alone. At maximum length 5, `default`'s units of the texts that end in ·Pea, ·Tea, ·Eat and ·Utter hold 876,261 to 876,293 windows at their end, in tables of 2^20 buckets, and peak at 96.2 to 101.6 MB resident and 76.7 to 82.4 MB of footprint; the space's unit holds 778,018 and peaks at 90.6 and 71.1 MB; and ss03's ·Utter unit, which shapes only the texts that name a rune ss03 renames, holds 165,499 in 2^18 buckets and peaks at 49.3 and 42.9 MB. So no unit at maximum length 5 comes within an eighth of the ceiling or releases, and each peaks at a ninth of its price or less. ·Tea's unit with a ceiling of 458,752 windows, 7/8 of 2^19, releases, settles 4.6% more windows (9,115,979 against 8,715,193), and peaks at 67.6 and 55.1 MB with its table at 2^19 buckets, and with a ceiling of 100,000 it settles 53.9% more and peaks at 53.0 and 33.9 MB with its table at 2^17, so the release holds the memo to the ceiling's table. `default`'s ·Utter unit at maximum length 6 keeps the windows of its length-5 texts, which no longer spell out a whole text at its horizon, and passes 3,670,016 windows among them, doubling its table to 2^23 buckets there: stopped after 482 s it had peaked at 466.4 MB resident and 450.8 MB of footprint, and in a second run, sampled every 2 s, its footprint after the doubling stays between 0.30 and 0.33 GB through its first 19,403,681 texts of 234,330,768, against the 0.94 GB price. No unit at maximum length 6 has been run to its end. The first full run at maximum length 5 through `ams-sweep`, on the same machine and alphabet at width 18 in Low Power Mode, took 2,072 s against the last Python run's 4,008 s, with every settlement configuration's highest unit at 0.070 to 0.079 GB of footprint against the 0.94 GB price; the two runs' `conform-deep` check lines in the cycle-timings journal hold both.
+# The most windows one settlement unit's walk memo holds (the binary's `--memo-windows`; `AMS_DEEP_SWEEP_MEMO_WINDOWS` states another through `sweep_memo_windows`). Before a text that could take its memos past the ceiling, the walk releases them and its engine's and continues, settling again the windows it meets after that (`engine/sweep-rs/src/sweep.rs`). It is counted in windows, not bytes, so a walk releases at the same point on every machine. The value is 7/8 of 2^23, the most windows a table of 2^23 buckets holds before it doubles, so a walk at the ceiling fills that table and never allocates the next (DEEP_SWEEP_WINDOW_BYTES). `settlement_unit_bytes` prices every settlement unit at its ceiling, 0.94 GB here, so every fleet machine (`doc/fleet.md`) sweeps as many units at once as it has cores at any maximum length and on any alphabet, which `engine/test_deep_sweep.py` checks. The next table size, 14,680,064 windows, would price a unit at 1.77 GB and narrow the 32 GiB HP desktop to 13 units, so this is the largest ceiling, and the fewest releases, at which every fleet machine sweeps on every core. Python walks of `default`'s ·Utter unit at maximum length 6 on the alphabet with ·Way (#497) took within 0.4% of each other capped at three ceilings, and less time capped than uncapped; no `ams-sweep` walk at maximum length 6 has been timed against its ceiling.
+# Measured on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`) on the alphabet of all 44 letters, in Low Power Mode, by running `ams-sweep sweep-font` with `--cache-stats` under `/usr/bin/time -l` over the built font and its facts, seven units at once beside an eighth sampled every 2 s, and ·Tea's unit at maximum length 5 once more alone. At maximum length 5, `default`'s units of the texts that end in ·Pea, ·Tea, ·Eat and ·Utter hold 876,261 to 876,293 windows at their end, in tables of 2^20 buckets, and peak at 96.2 to 101.6 MB resident and 76.7 to 82.4 MB of footprint; the space's unit holds 778,018 and peaks at 90.6 and 71.1 MB; and ss03's ·Utter unit, which shapes only the texts that name a rune ss03 renames, holds 165,499 in 2^18 buckets and peaks at 49.3 and 42.9 MB. So no unit at maximum length 5 comes within an eighth of the ceiling or releases, and each peaks at a ninth of its price or less. ·Tea's unit with a ceiling of 458,752 windows, 7/8 of 2^19, releases, settles 4.6% more windows (9,115,979 against 8,715,193), and peaks at 67.6 and 55.1 MB with its table at 2^19 buckets, and with a ceiling of 100,000 it settles 53.9% more and peaks at 53.0 and 33.9 MB with its table at 2^17, so the release holds the memo to the ceiling's table. `default`'s ·Utter unit at maximum length 6 keeps the windows of its length-5 texts, which no longer spell out a whole text at its horizon, and passes 3,670,016 windows among them, doubling its table to 2^23 buckets there: stopped after 482 s it had peaked at 466.4 MB resident and 450.8 MB of footprint, and in a second run, sampled every 2 s, its footprint after the doubling stays between 0.30 and 0.33 GB through its first 19,403,681 texts of 234,330,768, against the 0.94 GB price. No unit at maximum length 6 has been run to its end. The first full run at maximum length 5 through `ams-sweep`, on the same machine and alphabet at width 18 in Low Power Mode, took 2,072 s against the last Python run's 4,008 s, with every settlement configuration's highest unit at 0.070 to 0.079 GB of footprint against the 0.94 GB price; the two runs' `conform-deep` check lines in the cycle-timings journal hold both. The first targeted run through `ams-sweep` (`--targeted`), on the same machine and alphabet at width 18 in Low Power Mode, took 455 s against the last Python targeted run's 606 s, each beside one other single-core sweep, with every settlement configuration's highest unit at 0.030 to 0.033 GB of footprint against the 0.94 GB price; the two runs' `conform-deep-targeted` check lines hold both.
 DEEP_SWEEP_MEMO_WINDOWS = 7_340_032
 
-# What a spawn process's worker holds before its walk holds a window: its interpreter, the spec, a HarfBuzz `Shaper` over Senior-Regular.otf, the glyph names and anchors, the guard verdicts the parent passes, a chunk of `conform.TEXT_CHUNK` texts in flight, and one wave's pinned outcomes. It is all the ss10 overlay's worker holds, since the overlay walks nothing, the price of a cosmetic configuration's worker, whose walk to `conform.COSMETIC_MAX_LENGTH` keeps few windows, and a targeted unit's fixed term (`targeted_worker_bytes`). The overlay's worker peaks at 0.045 GB in #480's length-4 measurement and at 0.052 to 0.085 GB in the runs at maximum length 5 that the cycle-timings journal's `conform-deep` check lines hold, and a cosmetic configuration's at 0.146 to 0.163 GB there. TARGETED_WINDOW_BYTES's comment derives it.
+# What a spawn process's worker holds: its interpreter, the spec, a HarfBuzz `Shaper` over Senior-Regular.otf, the glyph names and anchors, the guard verdicts the parent passes, a chunk of `conform.TEXT_CHUNK` texts in flight, one wave's pinned outcomes, and the windows its walk keeps. It is all the ss10 overlay's worker holds, since the overlay walks nothing, and the price of a cosmetic configuration's worker, whose walk to `conform.COSMETIC_MAX_LENGTH` keeps few windows. The overlay's worker peaks at 0.045 GB in #480's length-4 measurement and at 0.052 to 0.085 GB in the runs at maximum length 5 that the cycle-timings journal's `conform-deep` check lines hold, and a cosmetic configuration's at 0.146 to 0.163 GB there.
+# The value is the fixed term of a line fitted to Python walks of exhaustive units, measured on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`) on the alphabet with ·Ye, reading footprint (`peak_rss.peak_footprint_bytes`) with nothing else running, by a harness that runs one unit through Python's walk (`conform.conformance_config_worker` with `last`) in a fresh spawn worker: the line through `default`'s unit of the texts that end in ·Et at maximum length 5, which holds 393,118 windows at its end and peaks at 0.234 GB, and `default`'s whole walk over the first 16 symbols of the harness's order, which holds 160,020 and peaks at 0.183 GB, has a base of 0.148 GB, and the constant is that base plus a quarter, rounded up to the tenth, because a cost that is too low pushes the machine into swap. Re-measure when the overlay's or a cosmetic configuration's worker grows, or `conform.TEXT_CHUNK` does.
 WORKER_BASE_BYTES = 200_000_000
-
-# What one targeted unit's worker holds per window at its peak, the variable term of its need (`targeted_worker_bytes`). Its walk is Python's, `conform._SettledWindowWalk`, whose `windows` dict maps a six-label key tuple to a shared outcome; it shares no settle memo, so it holds one key tuple and one dict entry for every distinct window it settles except the pinned ones (`horizon`), until its walk ends or until a wave of settles could take them past its window ceiling (TARGETED_MEMO_WINDOWS), when it empties the dict. Labels and outcomes are interned and shared, so nothing else grows with the windows. The dict doubles its tables when it passes two thirds of its slots, and for that moment it holds the old tables and the new ones together, so below the ceiling a worker's peak is that transient at the last doubling, not its size at the end of the walk. Per window held, the peak is highest when the walk ends just past a doubling.
-# Measured on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`) on the alphabet with ·Ye, reading footprint (`peak_rss.peak_footprint_bytes`) with nothing else running and swap in use unchanged, by a harness that runs one exhaustive unit through Python's walk (`conform.conformance_config_worker` with `last`) in a fresh spawn worker. At maximum length 5, `default`'s unit of the texts that end in ·Et holds 393,118 windows at its end and peaks at 0.234 GB, 0.009 GB above its end: the old tables of its doubling past 349,525 windows, so it is the worst case per window. ·Utter's unit holds 393,088 and peaks at 0.231 GB, and the space's holds 349,342 and peaks at 0.219 GB. `default`'s whole walk over the first 16 symbols of the harness's order holds 160,020 windows and peaks at 0.183 GB, and each of its units holds 23,363 to 26,804 and peaks at 0.153 to 0.167 GB.
-# The line through the highest peak, ·Et's unit at 0.234 GB over 393,118 windows, and the reduced alphabet's whole walk at 0.183 GB over 160,020 has a slope of 218.9 bytes a window over a base of 0.148 GB. ·Utter's and the space's units peak higher than the reduced walk, but ·Utter's holds nearly ·Et's window count, and the space's is too close to it to fix a slope as well as a count less than half as large. The constant is the slope plus a quarter, rounded up to ten bytes, and WORKER_BASE_BYTES is the base plus a quarter, rounded up to the tenth, because a cost that is too low pushes the machine into swap. Re-measure only when the window key or what the walk holds per window changes shape, or `conform.TEXT_CHUNK` grows.
-# The first full run at maximum length 5 through Python's walk on the same machine and alphabet (width 18, 181 units, 2,106 s, with no swapout) peaked at 0.246 to 0.250 GB in each settlement configuration's highest unit and at 0.052 GB in the overlay's worker. Its check line in the cycle-timings journal records each configuration's highest unit peak but not that unit's window count, so the run tests the constants without refitting the slope. They cover a 0.250 GB peak in any unit that holds more than 177,650 windows, about half the space's 349,342, the fewest a full-alphabet unit holds above.
-# The one-unit runs at maximum length 6 under TARGETED_MEMO_WINDOWS's comment test these constants on a far larger walk: the uncapped Python walk of `default`'s ·Utter unit on the alphabet with ·Way holds 49,436,318 windows at its end and peaks at 8.53 GB, under the 14.04 GB these constants give for that count, and the walk at the ceiling peaks at 0.91 GB against 1.77 GB.
-TARGETED_WINDOW_BYTES = 280
-
-# The most windows one targeted unit's Python walk holds (`conform._SettledWindowWalk`, `max_windows`; `AMS_DEEP_SWEEP_MEMO_WINDOWS` states another through `sweep_memo_windows`). Before a wave of settles that could take its window dict past the ceiling, the walk empties the dict and continues, settling again the windows it meets after that. It is counted in windows, not bytes, so a walk releases at the same point on every machine. The value is the most entries a Python dict of 2^23 slots holds before it doubles, so a walk at the ceiling fills that table and never allocates the next. `targeted_worker_bytes` prices a unit at the smaller of its texts' characters and the ceiling at TARGETED_WINDOW_BYTES a window, 1.77 GB at the ceiling.
-# Picked by measurement on the 18-core M5 Pro 48 GiB MacBook Pro on the alphabet with ·Way (44 runes), one run at a time with nothing else running, by a harness that runs `default`'s exhaustive unit of the texts that end in ·Utter at maximum length 6 (71,270,178 texts) through Python's walk in a fresh spawn worker; #497 records its runs. Uncapped, the walk settles 109,726,262 windows, holds 49,436,318 at its end, peaks at 8.53 GB, and takes 6,567 s. At this ceiling it releases 14 times, settles 139,664,902 windows (27.3% more), peaks at 0.91 GB, and takes 6,149 s. At the two smaller dict sizes, 2,796,202 and 1,398,101 windows, it releases 39 and 83 times, settles 54.5% and 60.3% more, peaks at 0.62 GB and 0.40 GB, and takes 6,172 s and 6,163 s. Every capped walk is faster than the uncapped one: the walk's own time outside its kernel calls falls from 2,216 s uncapped to 1,531 to 1,574 s, more than the 187 to 346 s that the repeated settles add to those calls. This ceiling settles the fewest windows of the three. All four walks settle the same stream (the harness's stream hash) and shape every text with no divergence, and none changed the swap in use. The peak at this ceiling is about half its 1.77 GB estimate, and TARGETED_WINDOW_BYTES's comment holds the uncapped walk's peak against that constant.
-TARGETED_MEMO_WINDOWS = 5_592_405
 
 
 @dataclass(frozen=True)
@@ -192,13 +181,8 @@ def triggers_clause(plan: SweepPlan) -> str:
 
 
 def settlement_unit_bytes(memo_windows: int) -> int:
-    """Return what one settlement unit's `ams-sweep` process needs at its peak when its walk releases its memos before they pass `memo_windows`: DEEP_SWEEP_UNIT_BYTES plus DEEP_SWEEP_WINDOW_BYTES for each window of the ceiling, since the walk memo never holds more."""
+    """Return what one settlement unit's `ams-sweep` process needs at its peak when its walk releases its memos before they pass `memo_windows`: DEEP_SWEEP_UNIT_BYTES plus DEEP_SWEEP_WINDOW_BYTES for each window of the ceiling, since the walk memo never holds more. A targeted unit is the same process over a list of texts and is priced the same."""
     return DEEP_SWEEP_UNIT_BYTES + memo_windows * DEEP_SWEEP_WINDOW_BYTES
-
-
-def targeted_worker_bytes(windows: int, memo_windows: int) -> int:
-    """Return what one targeted unit's worker needs at the peak of a Python walk that would hold `windows` windows at its end and releases them before they pass `memo_windows`: WORKER_BASE_BYTES plus TARGETED_WINDOW_BYTES for each window of the smaller of the two, since the walk never holds more than its ceiling."""
-    return WORKER_BASE_BYTES + min(windows, memo_windows) * TARGETED_WINDOW_BYTES
 
 
 def _fit_terms(settlement_bytes: int, units: int, ncores: int | None, overlay: bool) -> tuple[int, int, int]:
@@ -239,7 +223,7 @@ def sweep_width_derivation(
 def memory_shortfall(
     settlement_bytes: int, *, total_bytes: int | None = None, overlay: bool = True
 ) -> tuple[bool, str] | None:
-    """Return None when one settlement unit's estimate, beside the overlay's when the run has one (`overlay`), fits this machine's memory less the reserve, the budget `sweep_width` divides. Otherwise the floor at one, not the memory, set the width, and this returns whether to refuse without a stated width and the sentence that says why. The run is refused when that need exceeds the machine's total memory, which no reserve or margin in the estimate can make fit, and only warned about when it exceeds the budget alone, since the estimate runs above the measured peak (DEEP_SWEEP_MEMO_WINDOWS's and TARGETED_WINDOW_BYTES's comments) and the unit may still fit. `total_bytes` is a keyword so a test can ask about an invented machine."""
+    """Return None when one settlement unit's estimate, beside the overlay's when the run has one (`overlay`), fits this machine's memory less the reserve, the budget `sweep_width` divides. Otherwise the floor at one, not the memory, set the width, and this returns whether to refuse without a stated width and the sentence that says why. The run is refused when that need exceeds the machine's total memory, which no reserve or margin in the estimate can make fit, and only warned about when it exceeds the budget alone, since the estimate runs above the measured peak (DEEP_SWEEP_MEMO_WINDOWS's comment) and the unit may still fit. `total_bytes` is a keyword so a test can ask about an invented machine."""
     total = memory_budget.total_memory_bytes() if total_bytes is None else total_bytes
     reserve = memory_budget.os_reserve_bytes(total_bytes=total)
     need = settlement_bytes + (WORKER_BASE_BYTES if overlay else 0)
@@ -271,11 +255,11 @@ def stated_jobs() -> int | None:
         ) from None
 
 
-def sweep_memo_windows(default: int = DEEP_SWEEP_MEMO_WINDOWS) -> int:
-    """Return the most windows each unit's walk holds before it releases them: `AMS_DEEP_SWEEP_MEMO_WINDOWS` when it is set, else `default`, DEEP_SWEEP_MEMO_WINDOWS for a settlement unit's `ams-sweep` walk and TARGETED_MEMO_WINDOWS for a targeted unit's Python walk. A set value must be a bare decimal count of at least one; anything else raises, as `deep_replay.replay_memo_windows` does for its own variable. The ceiling is in windows, not bytes, so a walk releases at the same point on every machine."""
+def sweep_memo_windows() -> int:
+    """Return the most windows each `ams-sweep` unit's walk holds before it releases them, a settlement unit's or a targeted unit's: `AMS_DEEP_SWEEP_MEMO_WINDOWS` when it is set, else DEEP_SWEEP_MEMO_WINDOWS. A set value must be a bare decimal count of at least one; anything else raises, as `deep_replay.replay_memo_windows` does for its own variable. The ceiling is in windows, not bytes, so a walk releases at the same point on every machine."""
     stated = os.environ.get(MEMO_WINDOWS_ENV)
     if stated is None:
-        return default
+        return DEEP_SWEEP_MEMO_WINDOWS
     if re.fullmatch(r"[0-9]+", stated) is None or int(stated) < 1:
         raise RuntimeError(
             f"{MEMO_WINDOWS_ENV}={stated!r} is not a window ceiling: it takes a bare decimal count of windows, at least one"
@@ -688,7 +672,7 @@ def _settlement_unit(
     memo_windows: int,
     child: UnitChild,
 ) -> tuple[conform.ConformanceConfigResult, int | None]:
-    """Sweep one settlement unit in its own `ams-sweep` process (`sweep_exec.sweep_font_reaped`) over the facts file `facts`, its walk releasing its memos before they pass `memo_windows`, reporting the process and its counts through `child`, and return the result with the process's peak footprint, or its resident peak where the footprint cannot be read, as `peak_rss.peak_footprint_self_bytes` falls back for a spawn worker."""
+    """Sweep one settlement unit in its own `ams-sweep` process (`sweep_exec.sweep_font_reaped`) over the facts file `facts`, its walk releasing its memos before they pass `memo_windows`, reporting the process and its counts through `child`, and return the result with the process's peak (`_unit_peak`)."""
     result, peaks = sweep_exec.sweep_font_reaped(
         spec,
         facts,
@@ -701,7 +685,35 @@ def _settlement_unit(
         progress=child.counted,
         spawned=child.spawned,
     )
-    return result, peaks.footprint if peaks.footprint is not None else peaks.resident
+    return result, _unit_peak(peaks)
+
+
+def _targeted_unit(
+    spec: ResolvedSpec,
+    facts: Path,
+    font_path: Path,
+    config: str,
+    texts: Sequence[str],
+    memo_windows: int,
+    child: UnitChild,
+) -> tuple[conform.ConformanceConfigResult, int | None]:
+    """Sweep one targeted unit, `texts` in their order under `config`, in its own `ams-sweep` process (`sweep_exec.sweep_font_reaped` with `texts`) over the facts file `facts`, its walk's horizon the longest of the texts and its memos released before they pass `memo_windows`, reporting the process and its counts through `child`, and return the result with the process's peak (`_unit_peak`)."""
+    result, peaks = sweep_exec.sweep_font_reaped(
+        spec,
+        facts,
+        font_path,
+        config,
+        texts=texts,
+        max_windows=memo_windows,
+        progress=child.counted,
+        spawned=child.spawned,
+    )
+    return result, _unit_peak(peaks)
+
+
+def _unit_peak(peaks: peak_rss.ReapedPeaks) -> int | None:
+    """An `ams-sweep` process's peak footprint, or its resident peak where the footprint cannot be read, as `peak_rss.peak_footprint_self_bytes` falls back for a spawn worker."""
+    return peaks.footprint if peaks.footprint is not None else peaks.resident
 
 
 UnitTask = tuple | OnThread
@@ -992,7 +1004,7 @@ def targeted_units(
     groups: Mapping[str, Sequence[Sequence[str]]],
     unit_texts: int = TARGETED_UNIT_TEXTS,
 ) -> tuple[tuple[SweepUnit, ...], tuple[tuple[str, ...], ...]]:
-    """Return the targeted mode's units and each unit's texts: each settlement configuration's groups, in order, cut into units of at least `unit_texts` texts, its last unit holding the rest, so a context's variants share one walk. A unit's `last` is None, since it covers a slice of one configuration's texts rather than the texts that end in one symbol. Within a unit the texts are in sweep order, by length and then `itertools.product` rank over `alphabet`, the order `conform.DivergenceTally` ranks a unit's divergences in and `conform.merge_unit_results` merges them back in."""
+    """Return the targeted mode's units and each unit's texts: each settlement configuration's groups, in order, cut into units of at least `unit_texts` texts, its last unit holding the rest, so a context's variants share one walk. A unit's `last` is None, since it covers a slice of one configuration's texts rather than the texts that end in one symbol. Within a unit the texts are in sweep order, by length and then `itertools.product` rank over `alphabet`, the order the binary's tally ranks a unit's divergences in, as `conform.DivergenceTally` does (`engine/sweep-rs/src/sweep.rs`), and `conform.merge_unit_results` merges them back in."""
     key = _sweep_key(alphabet)
     units: list[SweepUnit] = []
     slices: list[tuple[str, ...]] = []
@@ -1015,20 +1027,19 @@ def targeted_units(
 
 @dataclass(frozen=True)
 class TargetedPlan:
-    """What the targeted mode needs before it spawns anything: the spec, the glyph inventory, the texts (`targeted_texts`), the units and each unit's texts (`targeted_units`), the most characters any unit's texts hold, which bounds the windows its walk can hold, and the window ceiling each unit's walk releases its windows at."""
+    """What the targeted mode needs before it starts anything: the spec, the glyph inventory, the texts (`targeted_texts`), the units and each unit's texts (`targeted_units`), the window ceiling each unit's walk releases its memos at (`sweep_memo_windows`), and the kern assignment every break is checked against (`build_kern_sides`)."""
 
     spec: ResolvedSpec
     glyphs: Mapping
     texts: TargetedTexts
     units: tuple[SweepUnit, ...]
     slices: tuple[tuple[str, ...], ...]
-    windows: int
     memo_windows: int
     kern_sides: conform.KernSides | None = None
 
 
 def plan_targeted(memo_windows: int) -> TargetedPlan:
-    """Load the spec, the stamped tables' heads and the glyph inventory, derive the targeted texts and cut them into units. A unit's walk asks for at most one window per letter position of its texts, so the count of its texts' characters bounds the windows it holds."""
+    """Load the spec, the stamped tables' heads and the glyph inventory, derive the targeted texts and cut them into units, each walked under the window ceiling `memo_windows`."""
     from engine.pipeline.spec_load import load_default_spec
 
     inputs = run_build.tables_inputs()
@@ -1049,91 +1060,32 @@ def plan_targeted(memo_windows: int) -> TargetedPlan:
         texts=texts,
         units=units,
         slices=slices,
-        windows=max((sum(map(len, unit_texts)) for unit_texts in slices), default=0),
         memo_windows=memo_windows,
         kern_sides=kern_sides,
     )
 
 
-def _texts_worker(
-    spec,
-    font_path: Path,
-    config: str,
-    texts: Sequence[str],
-    glyphs,
-    guard_verdicts,
-    memo_windows: int,
-    slot: int,
-    kern_sides: conform.KernSides | None = None,
-):
-    """Run one targeted unit in its own process: settle `texts` in order through a `conform._SettledWindowWalk` whose horizon is the longest of them and whose windows are released before they pass `memo_windows`, and give each the per-text checks `conform._conformance_config` gives a settlement configuration's text, `conform.check_split_buffer` where it holds a splitter, `conform.check_glyph_names`, `conform.check_join_gaps`, and, given `kern_sides`, `conform.check_break_advances`. Store the count of texts shaped in the unit's `slot` after each chunk of `conform.TEXT_CHUNK`, and return the result with the process's peak footprint. It lives here and not as a mode of `conform._conformance_config` because conform.py is in the tables' stamp and the settle memo's code closure, which an edit there invalidates."""
-    store = _counter_writer(slot)
-    shaper = conform.Shaper(Path(font_path))
-    features = features_for_config(config)
-    splitters = conform.splitting_boundary_chars(spec)
-    anchors_of = (
-        conform.anchors_in_font_units({record.name: record for record in glyphs.values()}) if glyphs else None
-    )
-    result = conform.ConformanceConfigResult(config=config)
-    divergences = conform.DivergenceTally(result, conform.spec_alphabet(spec))
-    modes: set[str] = set()
-    walker = conform._SettledWindowWalk(
-        spec,
-        features,
-        {cell: record.name for cell, record in glyphs.items()},
-        guard_verdicts,
-        promote=False,
-        horizon=max(map(len, texts)),
-        max_windows=memo_windows,
-    )
-    for start in range(0, len(texts), conform.TEXT_CHUNK):
-        chunk = texts[start : start + conform.TEXT_CHUNK]
-        for text, (_settled, names) in zip(chunk, walker.walk_many(chunk)):
-            shaped = shaper.shape(text, features)
-            result.shaping_runs += 1
-            if splitters.intersection(text):
-                conform.check_split_buffer(
-                    text, config, features, shaper, shaped, divergences, splitters, kern_sides
-                )
-            conform.check_glyph_names(text, config, shaped, names, divergences, modes)
-            if anchors_of is not None:
-                conform.check_join_gaps(text, config, shaper, shaped, anchors_of, divergences)
-            if kern_sides is not None:
-                conform.check_break_advances(
-                    text, config, shaper, shaped, anchors_of, kern_sides, divergences
-                )
-        result.sequences += len(chunk)
-        if store is not None:
-            store(result.sequences)
-    result.modes = sorted(modes)
-    return result, peak_rss.peak_footprint_self_bytes()
-
-
 def run_targeted(
     plan: TargetedPlan, jobs: int, report_every: float = REPORT_SECONDS_DEFAULT
 ) -> tuple[dict, dict[str, int]]:
-    """Shape every targeted unit of `plan`, `jobs` at a time, one spawn process per unit (`_run_units`), and return the summary, with the texts each configuration shaped beside it, and each configuration's highest unit peak. Each configuration's units merge into its result, whose sequences must be every text planned for it before anything is written, and the summary written to TARGETED_SUMMARY_NAME counts every configuration's texts."""
-    kernel_exec.ensure_built()
-    guard_verdicts = kernel_exec.guard_sweep(plan.spec)
+    """Shape every targeted unit of `plan`, `jobs` at a time, each in its own `ams-sweep` process over its list of texts on a thread of this process (`_run_units`, `_targeted_unit`), and return the summary, with the texts each configuration shaped beside it, and each configuration's highest unit peak. Before any unit starts it builds the sweep binary, writes the spec dump every unit reads (`kernel_exec._spec_dump`, which `sweep_exec.sweep_font_reaped` finds by the spec's identity), and writes the facts file for the font into a scratch directory removed when the units are done. Each configuration's units merge into its result, whose sequences must be every text planned for it before anything is written, and the summary written to TARGETED_SUMMARY_NAME counts every configuration's texts."""
+    sweep_exec.ensure_built()
+    kernel_exec._spec_dump(plan.spec)
     font_path = run_build.OUT_DIR / "Senior-Regular.otf"
     units = plan.units
-    collected, peaks = _run_units(
-        units,
-        jobs,
-        report_every,
-        lambda slot: (
-            _texts_worker,
-            plan.spec,
-            font_path,
-            units[slot].config,
-            plan.slices[slot],
-            plan.glyphs,
-            guard_verdicts,
-            plan.memo_windows,
-            slot,
-            plan.kern_sides,
-        ),
-    )
+    with tempfile.TemporaryDirectory(prefix="ams-deep-sweep-") as scratch:
+        facts = sweep_exec.sweep_facts(
+            Path(scratch) / "facts.json", font_path, plan.spec, plan.glyphs, plan.kern_sides
+        )
+        collected, peaks = _run_units(
+            units,
+            jobs,
+            report_every,
+            lambda slot: OnThread(
+                _targeted_unit,
+                (plan.spec, facts, font_path, units[slot].config, plan.slices[slot], plan.memo_windows),
+            ),
+        )
     results = []
     for config in conform.SETTLEMENT_CONFIGS:
         result = conform.merge_unit_results(
@@ -1206,8 +1158,8 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
     key = _digest_lines(lines)
     stated = args.jobs if args.jobs is not None else stated_jobs()
     report_every = report_seconds()
-    plan = plan_targeted(sweep_memo_windows(TARGETED_MEMO_WINDOWS))
-    settlement_bytes = targeted_worker_bytes(plan.windows, plan.memo_windows)
+    plan = plan_targeted(sweep_memo_windows())
+    settlement_bytes = settlement_unit_bytes(plan.memo_windows)
     derived = sweep_width(settlement_bytes, len(plan.units), overlay=False)
     jobs = max(1, min(stated, len(plan.units))) if stated is not None else derived
     source = (
@@ -1224,8 +1176,8 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
         for config in conform.SETTLEMENT_CONFIGS
     )
     print(
-        f"deep sweep: targeted at the {TARGETED_CLASS} rules, every rule's certificate and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each of the {len(conform.spec_alphabet(plan.spec))} symbols, over every settlement configuration ({counts}) at {jobs} jobs {source}, one process per unit, {len(plan.units)} units of at least {console.fmt_count(TARGETED_UNIT_TEXTS)} texts but each configuration's last; "
-        f"the heaviest unit's texts hold {plan.windows} characters, so its walk holds at most {min(plan.windows, plan.memo_windows)} windows, {peak_rss.format_gb(settlement_bytes)} GB at {TARGETED_WINDOW_BYTES} bytes each beside {peak_rss.format_gb(WORKER_BASE_BYTES)} GB; "
+        f"deep sweep: targeted at the {TARGETED_CLASS} rules, every rule's certificate and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each of the {len(conform.spec_alphabet(plan.spec))} symbols, over every settlement configuration ({counts}) at {jobs} jobs {source}, one ams-sweep process per unit, {len(plan.units)} units of at least {console.fmt_count(TARGETED_UNIT_TEXTS)} texts but each configuration's last; "
+        f"a unit's walk releases its memos before they pass {plan.memo_windows} windows, so it is priced at {peak_rss.format_gb(settlement_bytes)} GB, {DEEP_SWEEP_WINDOW_BYTES} bytes a window beside {peak_rss.format_gb(DEEP_SWEEP_UNIT_BYTES)} GB; "
         f"{sweep_width_derivation(settlement_bytes, len(plan.units), overlay=False)}; a progress report every {console.fmt_duration(report_every)}",
         flush=True,
     )

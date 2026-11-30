@@ -1,5 +1,6 @@
-"""Tests for the on-demand deep sweep's decisions, with the sweep stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at and the price per unit that width comes from, the units it splits the configurations into and how it merges them back, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the counts that follow from it, how the runner shares its width between spawn units and units on threads and kills every unit's process when one fails, the progress report's interval, estimate, and lines, how each unit's count reaches the parent's reports, and the targeted mode's texts, units, and green record. A settlement unit's sweep is `ams-sweep sweep-font`, which `engine/test_sweep_font.py` holds equal to `conform._conformance_config` and runs through this runner over a mini font; the overlay's and the cosmetic configurations' is `conform.conformance_config_worker`, which the font-facing gates already exercise; `engine/test_conform.py` checks that the units partition a configuration's texts."""
+"""Tests for the on-demand deep sweep's decisions, with the sweep stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at and the price per unit that width comes from, the units it splits the configurations into and how it merges them back, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the counts that follow from it, how the runner shares its width between spawn units and units on threads and kills every unit's process when one fails, the progress report's interval, estimate, and lines, how each unit's count reaches the parent's reports, and the targeted mode's texts, units, price, runner, and green record. A settlement unit's sweep is `ams-sweep sweep-font`, which `engine/test_sweep_font.py` holds equal to `conform._conformance_config` and runs through this runner over a mini font, and so is a targeted unit's, over its list of texts, which that file holds equal to the Python targeted unit it restates; the overlay's and the cosmetic configurations' is `conform.conformance_config_worker`, which the font-facing gates already exercise; `engine/test_conform.py` checks that the units partition a configuration's texts."""
 
+import dataclasses
 import gzip
 import json
 import multiprocessing
@@ -1173,6 +1174,7 @@ TARGETED_CEILINGS: list[int] = []
 
 
 def _stub_targeted(monkeypatch, summary):
+    """Stub the targeted mode's plan, which records the ceiling it is planned at in TARGETED_CEILINGS and carries it, and its run, which returns `summary`."""
     plan = deep_sweep.TargetedPlan(
         spec=_toy_spec(),
         glyphs={},
@@ -1183,11 +1185,13 @@ def _stub_targeted(monkeypatch, summary):
         ),
         units=(),
         slices=(),
-        windows=0,
-        memo_windows=deep_sweep.TARGETED_MEMO_WINDOWS,
+        memo_windows=deep_sweep.DEEP_SWEEP_MEMO_WINDOWS,
     )
     monkeypatch.setattr(
-        deep_sweep, "plan_targeted", lambda memo_windows: TARGETED_CEILINGS.append(memo_windows) or plan
+        deep_sweep,
+        "plan_targeted",
+        lambda memo_windows: TARGETED_CEILINGS.append(memo_windows)
+        or dataclasses.replace(plan, memo_windows=memo_windows),
     )
     monkeypatch.setattr(deep_sweep, "run_targeted", lambda plan, jobs, report_every: (summary, {}))
 
@@ -1195,14 +1199,13 @@ def _stub_targeted(monkeypatch, summary):
 def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_rule(
     bench, monkeypatch, capsys
 ):
-    """The targeted mode keeps its own green record and refreshes no other. Under it, a build whose only change is a rule outside the settle:bk1-la4 class leaves the mode current, while a changed bk1-la4 rule or certificate makes it due and names its configuration. A red run clears the record it contradicts. `--targeted` takes no `--max-length`. Its units walk in Python, so its plan carries the Python walk's ceiling, TARGETED_MEMO_WINDOWS, not the settlement units'."""
+    """The targeted mode keeps its own green record and refreshes no other. Under it, a build whose only change is a rule outside the settle:bk1-la4 class leaves the mode current, while a changed bk1-la4 rule or certificate makes it due and names its configuration. A red run clears the record it contradicts. `--targeted` takes no `--max-length`."""
     _write_heads(bench, _toy_tables())
     _stub_targeted(monkeypatch, {"pass": True, "divergences": 0, "sequences_by_config": {}})
     TARGETED_CEILINGS.clear()
     assert deep_sweep.main(["--targeted", "--status"]) == 1
     assert "never-run" in capsys.readouterr().out
     assert deep_sweep.main(["--targeted"]) == 0
-    assert TARGETED_CEILINGS == [deep_sweep.TARGETED_MEMO_WINDOWS]
     assert "targeted green — recorded in targeted-sweep-green.json" in capsys.readouterr().out
     assert [outcome for outcome, _ in CHECKS] == ["green"]
     assert ac.read_green_record(bench / "deep-sweep-green.json") is None
@@ -1224,24 +1227,51 @@ def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_
         deep_sweep.main(["--targeted", "--max-length", "6"])
 
 
-def test_the_targeted_units_run_in_the_pool_and_must_shape_every_planned_text(tmp_path, monkeypatch):
-    """`run_targeted` hands each unit's worker its configuration and its own texts and merges each configuration's units, writing its own summary and counting every configuration's texts there. A configuration whose units shaped fewer texts than were planned for it raises before the summary is written."""
+def test_a_targeted_unit_is_priced_as_a_settlement_unit_at_the_stated_ceiling(bench, monkeypatch, capsys):
+    """A targeted unit runs in the sweep binary as a settlement unit does, so its plan carries the settlement units' ceiling, DEEP_SWEEP_MEMO_WINDOWS, or the one `AMS_DEEP_SWEEP_MEMO_WINDOWS` states, and each unit is priced at it by `settlement_unit_bytes`, which the plan line and the check line's estimate for every settlement configuration both show."""
+    _write_heads(bench, _toy_tables())
+    _stub_targeted(monkeypatch, {"pass": True, "divergences": 0, "sequences_by_config": {}})
+    TARGETED_CEILINGS.clear()
+    assert deep_sweep.main(["--targeted"]) == 0
+    monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, "400")
+    assert deep_sweep.main(["--targeted"]) == 0
+    assert TARGETED_CEILINGS == [deep_sweep.DEEP_SWEEP_MEMO_WINDOWS, 400]
+    out = capsys.readouterr().out
+    for ceiling in TARGETED_CEILINGS:
+        price = deep_sweep.settlement_unit_bytes(ceiling)
+        assert (
+            f"releases its memos before they pass {ceiling} windows, so it is priced at {peak_rss.format_gb(price)} GB,"
+            in out
+        )
+    assert [kw["worker_estimate_bytes"] for _, kw in CHECKS] == [
+        {config: deep_sweep.settlement_unit_bytes(ceiling) for config in conform.SETTLEMENT_CONFIGS}
+        for ceiling in TARGETED_CEILINGS
+    ]
+
+
+def test_the_targeted_units_run_on_threads_and_must_shape_every_planned_text(tmp_path, monkeypatch):
+    """`run_targeted` runs each unit on a thread (`_targeted_unit`), handing it the spec, the facts file it wrote for the font, the font, the unit's configuration, the unit's own texts and the plan's ceiling, and merges each configuration's units, writing its own summary and counting every configuration's texts there. A configuration whose units shaped fewer texts than were planned for it raises before the summary is written."""
     spec = _toy_spec()
     texts = deep_sweep.targeted_texts(spec, _toy_tables())
     units, slices = deep_sweep.targeted_units(conform.spec_alphabet(spec), texts.groups, unit_texts=5)
-    plan = deep_sweep.TargetedPlan(spec, {}, texts, units, slices, 24, deep_sweep.TARGETED_MEMO_WINDOWS)
+    plan = deep_sweep.TargetedPlan(spec, {}, texts, units, slices, 4_321)
     handed: list = []
     short: list[str] = []
 
-    def worker(
-        spec, font_path, config, unit_texts, glyphs, guard_verdicts, memo_windows, slot, kern_sides=None
-    ):
+    def targeted(spec_, facts, font_path, config, unit_texts, memo_windows, child):
+        assert spec_ is spec and memo_windows == 4_321
+        assert facts.name == "facts.json" and font_path == tmp_path / "Senior-Regular.otf"
+        child.spawned(_process())
         handed.append((config, unit_texts))
-        shaped = len(unit_texts) - (config in short and slot == 0)
+        shaped = len(unit_texts) - (config in short and unit_texts == slices[0])
         return conform.ConformanceConfigResult(config=config, sequences=shaped, shaping_runs=shaped), 1
 
-    _thread_sweep(tmp_path, monkeypatch, worker, 8, units)
-    monkeypatch.setattr(deep_sweep, "_texts_worker", worker)
+    def no_spawn(*_args, **_kwargs):
+        raise AssertionError("the targeted mode starts no spawn process")
+
+    _thread_sweep(tmp_path, monkeypatch, no_spawn, 8, units)
+    monkeypatch.setattr(deep_sweep, "ProcessPoolExecutor", no_spawn)
+    monkeypatch.setattr(deep_sweep, "_targeted_unit", targeted)
     summary, peaks = deep_sweep.run_targeted(plan, 2, report_every=60.0)
     assert sorted(handed) == sorted(zip((unit.config for unit in units), slices))
     assert summary["pass"] and summary["sequences"] == 17

@@ -1,8 +1,8 @@
-//! One unit of the font-versus-settlement sweep: every text of one settlement configuration that ends in one alphabet symbol, shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]), as `conform._conformance_config` sweeps a unit with no settle memo. `engine/tools/sweep_exec.py`'s `sweep_font` runs it through the `sweep-font` subcommand and reads its [`UnitResult`] back as a `conform.ConformanceConfigResult`, which `conform.merge_unit_results` merges as it merges a Python unit's.
+//! One unit of the font-versus-settlement sweep: texts of one settlement configuration, each shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]). `engine/tools/sweep_exec.py`'s `sweep_font` runs it through the `sweep-font` subcommand and reads its [`UnitResult`] back as a `conform.ConformanceConfigResult`, which `conform.merge_unit_results` merges as it merges a Python unit's.
 //!
-//! The texts are `conform.sweep_texts`' ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers. Each text is settled by the shared walk with the unit's maximum length as its horizon, so a window that spells out its text is kept in no memo (`_SettledWindowWalk`'s `horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); Python releases before a wave instead, and the result does not depend on either, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
+//! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes `conform.sweep_texts`' ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers, as `conform._conformance_config` sweeps a unit with no settle memo. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`_SettledWindowWalk`'s `horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); Python releases before a wave instead, and the result does not depend on either, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
 //!
-//! The per-text checks are `conform.py`'s, written once here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, each stopping at its first divergence. A divergence is counted and kept as `conform.DivergenceTally` counts and keeps it ([`Divergences`]).
+//! The per-text checks are `conform.py`'s, written once here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, each stopping at its first divergence. A divergence is counted and kept as `conform.DivergenceTally` counts and keeps it ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
 //!
 //! Everything the checks read that is neither settlement nor shaping comes from the facts file `sweep_exec.sweep_facts` writes ([`Facts`]): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; and the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], where Python falls back to `geometry.display_name`. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, and there the fallback is reached only by a cell the font has no glyph for, which diverges by name under either spelling, only the message differing. Under an inventory that leaves out cells the font holds, the two fallbacks can disagree about whether a text diverges at all: the build names each cell's glyph with its [`cell_label`], so this sweep passes such a cell where Python's fallback fails it, unless its `display_name` happens to spell the same name.
 
@@ -832,14 +832,108 @@ impl<'w> LengthTexts<'w> {
     }
 }
 
-/// What one unit sweeps: the configuration name stamped on its result, the features HarfBuzz shapes with and the features the walk settles under, the maximum length, the last symbol's and the trigger letters' code points, the window ceiling, the engine's two mode flags, and whether progress lines and the walk's cache stats are written.
+/// Reads one line of texts input into `out`: code points in hexadecimal separated by spaces, the form `sweep_exec` writes and both `shape` and a [`TextList`] read. A word that is not a code point is an error naming it.
+pub fn read_codepoints(line: &str, out: &mut Vec<u32>) -> Result<(), String> {
+    out.clear();
+    for word in line.split(' ').filter(|word| !word.is_empty()) {
+        let codepoint = u32::from_str_radix(word, 16)
+            .ok()
+            .filter(|codepoint| char::from_u32(*codepoint).is_some())
+            .ok_or_else(|| format!("{word:?} is not a code point in hexadecimal"))?;
+        out.push(codepoint);
+    }
+    Ok(())
+}
+
+/// Whether every text of `length` symbols over an alphabet of `symbols` has a rank ([`Divergences`]) that fits in a `u128`: the largest is `symbols` to the power `length`, less one.
+pub fn rank_fits(symbols: usize, length: usize) -> bool {
+    u32::try_from(length).is_ok_and(|length| (symbols as u128).checked_pow(length).is_some())
+}
+
+/// A list of texts over the facts' alphabet in the order given, each held as its symbols' alphabet positions, as [`LengthTexts`] yields a text.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TextList {
+    positions: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+impl TextList {
+    /// Reads a list of texts, one a line as [`read_codepoints`] reads it. A line that holds no code point, a code point that is not a symbol of `alphabet`, and a text too long for its rank to fit ([`rank_fits`]) are each an error naming the line.
+    pub fn read(input: &str, alphabet: &[u32]) -> Result<Self, String> {
+        let mut list = Self::default();
+        let mut text: Vec<u32> = Vec::new();
+        for (number, line) in (1usize..).zip(input.lines()) {
+            read_codepoints(line, &mut text).map_err(|error| format!("line {number}: {error}"))?;
+            if text.is_empty() {
+                return Err(format!("line {number} holds no code point"));
+            }
+            if !rank_fits(alphabet.len(), text.len()) {
+                return Err(format!(
+                    "line {number} holds {} code points, too many to rank over {} symbols",
+                    text.len(),
+                    alphabet.len()
+                ));
+            }
+            for codepoint in &text {
+                let position = alphabet
+                    .iter()
+                    .position(|symbol| symbol == codepoint)
+                    .ok_or_else(|| {
+                        format!(
+                            "line {number}: U+{codepoint:04X} is not a symbol of the facts' alphabet"
+                        )
+                    })?;
+                list.positions.push(position);
+            }
+            list.ends.push(list.positions.len());
+        }
+        Ok(list)
+    }
+
+    /// Each text's positions, in the list's order.
+    pub fn iter(&self) -> impl Iterator<Item = &[usize]> {
+        let starts = std::iter::once(0).chain(self.ends.iter().copied());
+        starts
+            .zip(&self.ends)
+            .map(|(start, end)| &self.positions[start..*end])
+    }
+
+    /// The length of the longest text, 0 for an empty list.
+    pub fn longest(&self) -> usize {
+        self.iter().map(<[usize]>::len).max().unwrap_or(0)
+    }
+}
+
+/// The texts of an exhaustive unit, `conform.sweep_texts`' arguments by code point: every text of length 1 through `max_length`, ending in `last` when it is given and holding one of `triggers` when they are given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lengths {
+    pub max_length: usize,
+    pub last: Option<u32>,
+    pub triggers: Vec<u32>,
+}
+
+/// What texts one unit sweeps: an exhaustive unit's, length by length ([`LengthTexts`]), or a list's, in its order.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnitTexts {
+    Lengths(Lengths),
+    List(TextList),
+}
+
+impl UnitTexts {
+    /// The walk's horizon, the length of the longest text the unit sweeps: the maximum length, as `_conformance_config` takes it, or the list's longest text.
+    pub fn horizon(&self) -> usize {
+        match self {
+            Self::Lengths(lengths) => lengths.max_length,
+            Self::List(list) => list.longest(),
+        }
+    }
+}
+
+/// What one unit sweeps besides its texts: the configuration name stamped on its result, the features HarfBuzz shapes with and the features the walk settles under, the window ceiling, the engine's two mode flags, and whether progress lines and the walk's cache stats are written.
 pub struct UnitPlan<'a> {
     pub config: &'a str,
     pub features: Vec<&'a str>,
     pub settle_features: Vec<&'a str>,
-    pub max_length: usize,
-    pub last: Option<u32>,
-    pub triggers: Vec<u32>,
     pub memo_windows: Option<usize>,
     pub simulated_prospect: bool,
     pub follower_prefer_slots: bool,
@@ -861,13 +955,48 @@ pub struct Unit<'i, 'f> {
     expected_of: Vec<Option<u32>>,
 }
 
+/// What a unit's sweep carries from one text to the next: the result so far, the buffers each text reuses, the walk's settle count at the last release of the engine's memos, and the texts shaped since the last progress line.
+#[derive(Default)]
+struct Sweeping {
+    result: UnitResult,
+    text: Vec<u32>,
+    raw: Vec<RightToken>,
+    formed: Vec<RightToken>,
+    expected: Vec<u32>,
+    shaped: Vec<Glyph>,
+    engine_settles: u64,
+    chunk: u64,
+}
+
+impl Sweeping {
+    /// Counts one text shaped, writing a progress line when it completes a [`TEXT_CHUNK`] and the plan asks for them.
+    fn counted(&mut self, plan: &UnitPlan<'_>) {
+        self.chunk += 1;
+        if self.chunk == TEXT_CHUNK {
+            self.chunk = 0;
+            if plan.progress {
+                eprintln!("[p] shaped {}", self.result.sequences);
+            }
+        }
+    }
+
+    /// Writes a progress line for the texts shaped since the last one, if any, when the plan asks for them: after a length's last texts, or after a list's.
+    fn flush(&mut self, plan: &UnitPlan<'_>) {
+        if self.chunk > 0 && plan.progress {
+            eprintln!("[p] shaped {}", self.result.sequences);
+        }
+        self.chunk = 0;
+    }
+}
+
 impl<'i, 'f> Unit<'i, 'f> {
-    /// Checks the facts against the spec and the font, and builds the walk and the shaper. The font's glyph count must be the facts' glyph count, every alphabet code point must be a symbol of the spec's alphabet, and every feature the walk settles under must be one the spec mentions.
+    /// Checks the facts against the spec and the font, and builds the walk, with `horizon` as its horizon ([`UnitTexts::horizon`]), and the shaper. The font's glyph count must be the facts' glyph count, every alphabet code point must be a symbol of the spec's alphabet, and every feature the walk settles under must be one the spec mentions.
     pub fn open(
         index: &'i SpecIndex,
         facts: &'f Facts,
         font: &std::path::Path,
         plan: &UnitPlan<'_>,
+        horizon: usize,
     ) -> Result<Self, String> {
         let shaper = hb::Shaper::open(font)?;
         if shaper.glyph_count() as usize != facts.glyphs.len() {
@@ -903,7 +1032,7 @@ impl<'i, 'f> Unit<'i, 'f> {
                 ..EngineModes::default()
             },
         );
-        walk.with_horizon(plan.max_length);
+        walk.with_horizon(horizon);
         Ok(Self {
             facts,
             shaper,
@@ -940,118 +1069,54 @@ impl<'i, 'f> Unit<'i, 'f> {
         name
     }
 
-    /// Sweeps the unit's texts, length by length, writing a progress line to stderr after each [`TEXT_CHUNK`] texts of a length and after a length's last texts when the plan asks for them, and the walk's cache stats once the texts are swept when it asks for those. Before each text the walk releases its memos and its engine's when they hold any window and the text's windows could take them past the ceiling, and otherwise its engine's alone once it has settled [`ENGINE_WINDOWS`] windows since the last release of either kind.
-    pub fn walk_unit(&mut self, plan: &UnitPlan<'_>) -> Result<UnitResult, String> {
-        let symbols = self.alphabet.len();
-        let last = match plan.last {
-            Some(codepoint) => Some(
-                self.facts
-                    .alphabet
-                    .iter()
-                    .position(|symbol| *symbol == codepoint)
-                    .ok_or_else(|| {
-                        format!("U+{codepoint:04X} is not a symbol of the facts' alphabet")
-                    })?,
-            ),
-            None => None,
-        };
-        let wanted: Option<Vec<bool>> = (!plan.triggers.is_empty()).then(|| {
-            self.facts
-                .alphabet
-                .iter()
-                .map(|symbol| plan.triggers.contains(symbol))
-                .collect()
-        });
-        let mut result = UnitResult::default();
-        let mut text: Vec<u32> = Vec::new();
-        let mut raw: Vec<RightToken> = Vec::new();
-        let mut formed: Vec<RightToken> = Vec::new();
-        let mut expected: Vec<u32> = Vec::new();
-        let mut shaped: Vec<Glyph> = Vec::new();
-        let mut engine_settles: u64 = 0;
-        for length in 1..=plan.max_length {
-            let mut texts = LengthTexts::new(symbols, length, last, wanted.as_deref());
-            let mut chunk: u64 = 0;
-            while let Some(positions) = texts.next_text() {
-                text.clear();
-                text.extend(
-                    positions
+    /// Sweeps the unit's texts: an exhaustive unit's length by length, writing a progress line to stderr after each [`TEXT_CHUNK`] texts of a length and after a length's last texts, or a list's in its order, writing one after each [`TEXT_CHUNK`] texts and after its last, when the plan asks for them; and the walk's cache stats once the texts are swept when it asks for those. An exhaustive unit's last symbol must be a symbol of the facts' alphabet, and its maximum length short enough for every text's rank to fit ([`rank_fits`]), as [`TextList::read`] holds a list's texts to both.
+    pub fn walk_unit(
+        &mut self,
+        plan: &UnitPlan<'_>,
+        texts: &UnitTexts,
+    ) -> Result<UnitResult, String> {
+        let mut sweeping = Sweeping::default();
+        match texts {
+            UnitTexts::Lengths(lengths) => {
+                let symbols = self.alphabet.len();
+                if !rank_fits(symbols, lengths.max_length) {
+                    return Err(format!(
+                        "texts of length {} over {symbols} symbols are too long to rank",
+                        lengths.max_length
+                    ));
+                }
+                let last = match lengths.last {
+                    Some(codepoint) => Some(
+                        self.facts
+                            .alphabet
+                            .iter()
+                            .position(|symbol| *symbol == codepoint)
+                            .ok_or_else(|| {
+                                format!("U+{codepoint:04X} is not a symbol of the facts' alphabet")
+                            })?,
+                    ),
+                    None => None,
+                };
+                let wanted: Option<Vec<bool>> = (!lengths.triggers.is_empty()).then(|| {
+                    self.facts
+                        .alphabet
                         .iter()
-                        .map(|position| self.facts.alphabet[*position]),
-                );
-                raw.clear();
-                raw.extend(positions.iter().map(|position| self.alphabet[*position]));
-                if let Some(ceiling) = plan.memo_windows
-                    && self.walk.memo_windows() > 0
-                    && self.walk.memo_windows() + length > ceiling
-                {
-                    self.walk.release();
-                    engine_settles = self.walk.settles();
-                } else if self.walk.settles() - engine_settles >= ENGINE_WINDOWS {
-                    self.walk.release_engine();
-                    engine_settles = self.walk.settles();
-                }
-                self.walk.walk_text(&raw, &mut formed)?;
-                expected.clear();
-                for (at, token) in formed.iter().enumerate() {
-                    let settled = self.walk.stream()[at];
-                    let name = self.expected(*token, settled);
-                    expected.push(name);
-                }
-                result.sequences += 1;
-                self.shaper.shape(&text, &self.features, &mut shaped)?;
-                result.shaping_runs += 1;
-                let hidden = zwnj_slots(&text, &shaped);
-                let mut modes = std::mem::take(&mut result.modes);
-                {
-                    let mut sink = Divergences::new(&mut result, &text, positions, symbols);
-                    if text
-                        .iter()
-                        .any(|codepoint| self.facts.splitters.contains(codepoint))
-                    {
-                        let (shaper, features) = (&mut self.shaper, &self.features);
-                        check_split_buffer(
-                            &text,
-                            &shaped,
-                            &hidden,
-                            self.facts,
-                            &mut |segment, out| shaper.shape(segment, features, out),
-                            &mut sink,
-                        )?;
+                        .map(|symbol| lengths.triggers.contains(symbol))
+                        .collect()
+                });
+                for length in 1..=lengths.max_length {
+                    let mut texts = LengthTexts::new(symbols, length, last, wanted.as_deref());
+                    while let Some(positions) = texts.next_text() {
+                        self.sweep_text(plan, positions, &mut sweeping)?;
                     }
-                    check_glyph_names(
-                        &shaped,
-                        &hidden,
-                        &expected,
-                        &self.names,
-                        &mut sink,
-                        &mut modes,
-                    );
-                    if let Some(anchors) = &self.facts.anchors {
-                        check_join_gaps(&shaped, anchors, &self.facts.glyphs, &mut sink);
-                    }
-                    if let Some(kern) = &self.facts.kern {
-                        check_break_advances(
-                            &shaped,
-                            &hidden,
-                            self.facts.anchors.as_deref(),
-                            kern,
-                            self.facts,
-                            &mut sink,
-                        );
-                    }
-                }
-                result.modes = modes;
-                chunk += 1;
-                if chunk == TEXT_CHUNK {
-                    chunk = 0;
-                    if plan.progress {
-                        eprintln!("[p] shaped {}", result.sequences);
-                    }
+                    sweeping.flush(plan);
                 }
             }
-            if chunk > 0 && plan.progress {
-                eprintln!("[p] shaped {}", result.sequences);
+            UnitTexts::List(list) => {
+                for positions in list.iter() {
+                    self.sweep_text(plan, positions, &mut sweeping)?;
+                }
+                sweeping.flush(plan);
             }
         }
         if plan.cache_stats {
@@ -1059,7 +1124,91 @@ impl<'i, 'f> Unit<'i, 'f> {
                 eprintln!("{line}");
             }
         }
-        Ok(result)
+        Ok(sweeping.result)
+    }
+
+    /// Settles, shapes and checks one text, given by its symbols' alphabet positions, into `sweeping`'s result. Before the text the walk releases its memos and its engine's when they hold any window and the text's windows could take them past the ceiling, and otherwise its engine's alone once it has settled [`ENGINE_WINDOWS`] windows since the last release of either kind.
+    fn sweep_text(
+        &mut self,
+        plan: &UnitPlan<'_>,
+        positions: &[usize],
+        sweeping: &mut Sweeping,
+    ) -> Result<(), String> {
+        let symbols = self.alphabet.len();
+        sweeping.text.clear();
+        sweeping.text.extend(
+            positions
+                .iter()
+                .map(|position| self.facts.alphabet[*position]),
+        );
+        sweeping.raw.clear();
+        sweeping
+            .raw
+            .extend(positions.iter().map(|position| self.alphabet[*position]));
+        if let Some(ceiling) = plan.memo_windows
+            && self.walk.memo_windows() > 0
+            && self.walk.memo_windows() + positions.len() > ceiling
+        {
+            self.walk.release();
+            sweeping.engine_settles = self.walk.settles();
+        } else if self.walk.settles() - sweeping.engine_settles >= ENGINE_WINDOWS {
+            self.walk.release_engine();
+            sweeping.engine_settles = self.walk.settles();
+        }
+        self.walk.walk_text(&sweeping.raw, &mut sweeping.formed)?;
+        sweeping.expected.clear();
+        for (at, token) in sweeping.formed.iter().enumerate() {
+            let settled = self.walk.stream()[at];
+            let name = self.expected(*token, settled);
+            sweeping.expected.push(name);
+        }
+        let (text, shaped, result) = (&sweeping.text, &mut sweeping.shaped, &mut sweeping.result);
+        result.sequences += 1;
+        self.shaper.shape(text, &self.features, shaped)?;
+        result.shaping_runs += 1;
+        let hidden = zwnj_slots(text, shaped);
+        let mut modes = std::mem::take(&mut result.modes);
+        {
+            let mut sink = Divergences::new(result, text, positions, symbols);
+            if text
+                .iter()
+                .any(|codepoint| self.facts.splitters.contains(codepoint))
+            {
+                let (shaper, features) = (&mut self.shaper, &self.features);
+                check_split_buffer(
+                    text,
+                    shaped,
+                    &hidden,
+                    self.facts,
+                    &mut |segment, out| shaper.shape(segment, features, out),
+                    &mut sink,
+                )?;
+            }
+            check_glyph_names(
+                shaped,
+                &hidden,
+                &sweeping.expected,
+                &self.names,
+                &mut sink,
+                &mut modes,
+            );
+            if let Some(anchors) = &self.facts.anchors {
+                check_join_gaps(shaped, anchors, &self.facts.glyphs, &mut sink);
+            }
+            if let Some(kern) = &self.facts.kern {
+                check_break_advances(
+                    shaped,
+                    &hidden,
+                    self.facts.anchors.as_deref(),
+                    kern,
+                    self.facts,
+                    &mut sink,
+                );
+            }
+        }
+        result.modes = modes;
+        sweeping.counted(plan);
+        Ok(())
     }
 }
 
@@ -1166,6 +1315,68 @@ mod tests {
             vec![vec![0, 2], vec![1, 2], vec![2, 0], vec![2, 1], vec![2, 2]]
         );
         assert!(LengthTexts::new(0, 2, None, None).next_text().is_none());
+    }
+
+    /// A list reads one text a line, as each symbol's alphabet position, in the list's order and with every repeat kept, its longest text giving the horizon; a line that is not code points, that holds none, that names a code point outside the alphabet, or that is too long to rank is refused naming its line.
+    #[test]
+    fn a_text_list_reads_each_line_as_alphabet_positions() {
+        let alphabet = [0x20, 0x61, 0x62, ZWNJ];
+        let list = TextList::read("62 61 200C 20\n61\n\n", &alphabet);
+        let error = list.expect_err("a blank line holds no text");
+        assert_eq!(error, "line 3 holds no code point");
+        let list = TextList::read("62 61 200C 20\n61\n61 62\n61\n", &alphabet).expect("a list");
+        let texts: Vec<&[usize]> = list.iter().collect();
+        assert_eq!(
+            texts,
+            vec![&[2, 1, 3, 0][..], &[1][..], &[1, 2][..], &[1][..]]
+        );
+        assert_eq!(
+            UnitTexts::List(list).horizon(),
+            4,
+            "a list's horizon is its longest text"
+        );
+        let empty = TextList::read("", &alphabet).expect("an empty list");
+        assert!(empty.iter().next().is_none() && empty.longest() == 0);
+        for (input, needle) in [
+            ("61\n6x\n", "line 2: \"6x\" is not a code point"),
+            ("61 63\n", "line 1: U+0063 is not a symbol"),
+            ("D800\n", "line 1: \"D800\" is not a code point"),
+        ] {
+            let error = TextList::read(input, &alphabet).expect_err(needle);
+            assert!(error.contains(needle), "{error}");
+        }
+        let longest = ["61"; 64].join(" ");
+        let error = TextList::read(&longest, &alphabet).expect_err("4^64 is 2^128");
+        assert!(
+            error.contains("64 code points, too many to rank over 4"),
+            "{error}"
+        );
+        assert!(TextList::read(&["61"; 63].join(" "), &alphabet).is_ok());
+        assert!(rank_fits(47, 23) && !rank_fits(47, 24));
+    }
+
+    /// A listed text's divergences are ranked by its symbols read as a number over the alphabet, whatever its place in the list, so a list out of product order keeps each text's product-order rank, and each kind's first appearance is where the list first meets it.
+    #[test]
+    fn a_listed_text_is_ranked_by_its_symbols_not_its_place_in_the_list() {
+        let alphabet = [0x20, 0x61, 0x62, ZWNJ];
+        let list = TextList::read("62 61\n61\n20 62 61\n62 61\n", &alphabet).expect("a list");
+        let mut result = UnitResult::default();
+        for (positions, kind) in list.iter().zip(["gap", "name", "gap", "kern"]) {
+            let text: Vec<u32> = positions.iter().map(|at| alphabet[*at]).collect();
+            let mut sink = Divergences::new(&mut result, &text, positions, alphabet.len());
+            sink.append(kind, 0, || ("x".to_owned(), "y".to_owned()));
+        }
+        let ranks: Vec<(usize, u128)> = result
+            .exemplars
+            .iter()
+            .map(|exemplar| (exemplar.length, exemplar.rank))
+            .collect();
+        assert_eq!(ranks, vec![(2, 9), (1, 1), (3, 2 * 4 + 1), (2, 9)]);
+        assert_eq!(
+            result.first_seen,
+            vec![("gap", (2, 9, 0)), ("name", (1, 1, 0)), ("kern", (2, 9, 0))]
+        );
+        assert_eq!(result.by_kind, vec![("gap", 2), ("name", 1), ("kern", 1)]);
     }
 
     /// The tally counts every divergence, keeps the first twenty in full with their text's product-order rank, and records each kind where it first appears, with the divergence's index among its text's divergences; a kind first seen after the exemplars are full still records where.
