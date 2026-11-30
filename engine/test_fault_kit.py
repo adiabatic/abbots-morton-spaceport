@@ -1,12 +1,14 @@
-"""Tests for engine/tools/fault_kit.py: selection over a synthetic tree, the result classification, whole runs against synthetic git repos under tmp_path whose step is a stub script, the kit's tree made from a synthetic checkout, each row's alphabet against the rune store, the Manual pins and the kern stage, and the meter gate over synthetic readings."""
+"""Tests for engine/tools/fault_kit.py: selection over a synthetic tree, the result classification, whole runs against synthetic git repos under tmp_path whose step is a stub script, the kit's tree made from a synthetic checkout, each row's alphabet against the rune store, the Manual pins and the kern stage, each row's patch against the work tree's sources, and the meter gate over synthetic readings."""
 
 import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -548,6 +550,149 @@ def test_every_row_names_known_gates_and_an_existing_patch():
     for gate in manifest.gates.values():
         for module in gate.modules:
             assert fault_kit.module_files(fault_kit.ROOT, module), module
+
+
+HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _nearest_first(start: int, size: int) -> Iterator[int]:
+    """The positions of an image of `size` lines from `start` outward, the later one first at each distance, in the order `git apply` tries them."""
+    yield start
+    for step in range(1, size + 1):
+        if start + step <= size:
+            yield start + step
+        if start - step >= 0:
+            yield start - step
+
+
+def _misfits(patch_text: str, root: Path) -> list[str]:
+    """Why `patch_text` does not apply to the files under `root`, as `git apply --check` decides it with its defaults, or nothing when it applies. Each hunk's body holds the lines its header counts, and its preimage, its context and removed lines, occurs line for line in the file as the earlier hunks left it, over no line an earlier hunk wrote: at the file's start when the hunk starts at its first line, at its end when the hunk has no trailing context, and otherwise searched outward from the line its new side names, nearest first. A header that creates, deletes or renames a file is reported, so the check never passes a patch it does not read."""
+    lines = patch_text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    misfits: list[str] = []
+    images: dict[str, tuple[list[str], list[bool]] | None] = {}
+    path: str | None = None
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        if line.startswith(
+            ("--- ", "+++ ", "new file mode", "deleted file mode", "rename from", "copy from")
+        ):
+            name = line[len("--- a/") :].split("\t", 1)[0]
+            if not line.startswith(("--- a/", "+++ b/")) or (line.startswith("+++ ") and name != path):
+                misfits.append(f"{line}: not a header of a file the patch modifies in place")
+                return misfits
+            path = name
+            continue
+        header = HUNK_HEADER.match(line)
+        if header is None:
+            continue
+        old_start, old_count, new_start, new_count = (
+            int(number) if number is not None else 1 for number in header.groups()
+        )
+        kinds: list[str] = []
+        before: list[str] = []
+        after: list[str] = []
+        while len(before) < old_count or len(after) < new_count:
+            if index == len(lines):
+                misfits.append(f"corrupt patch: the hunk at {path}:{old_start} ends early")
+                return misfits
+            body = lines[index]
+            index += 1
+            if body.startswith("\\"):
+                continue
+            kind, text = body[:1] or " ", body[1:]
+            if kind not in " -+":
+                misfits.append(f"corrupt patch: {body!r} in the hunk at {path}:{old_start}")
+                return misfits
+            kinds.append(kind)
+            if kind != "+":
+                before.append(text)
+            if kind != "-":
+                after.append(text)
+        if path is None:
+            misfits.append(f"corrupt patch: the hunk at line {old_start} names no file")
+            return misfits
+        if path not in images:
+            try:
+                source = (root / path).read_text(encoding="utf-8")
+            except OSError as error:
+                images[path] = None
+                misfits.append(f"{path}: {error.strerror}")
+            else:
+                file_lines = source.split("\n")
+                if file_lines[-1] == "":
+                    file_lines.pop()
+                images[path] = (file_lines, [False] * len(file_lines))
+        held = images[path]
+        if held is None:
+            continue
+        image, written = held
+        at_start = old_start <= 1
+        at_end = kinds[-1:] != [" "]
+        found = next(
+            (
+                at
+                for at in _nearest_first(min(max(new_start - 1, 0), len(image)), len(image))
+                if (not at_start or at == 0)
+                and (not at_end or at + len(before) == len(image))
+                and image[at : at + len(before)] == before
+                and not any(written[at : at + len(before)])
+            ),
+            None,
+        )
+        if found is None:
+            images[path] = None
+            misfits.append(f"patch failed: {path}:{old_start}")
+        else:
+            image[found : found + len(before)] = after
+            written[found : found + len(before)] = [True] * len(after)
+    return misfits
+
+
+@pytest.mark.parametrize("row", fault_kit.load_manifest().rows, ids=lambda row: row.id)
+def test_every_rows_patch_applies_to_the_work_tree(row):
+    """The kit applies each row's patch to its tree, a copy of this work tree, and reports a patch that does not apply as `stale-patch`, so the fault the row stands for goes unexercised; but the kit runs only by hand. This applies each row's patch to the work tree's files as `git apply --check` does (`_misfits`), so an edit that moves the lines a patch names fails here, in a gate that runs on that edit, and the patch is re-authored in the same change (`doc/perf-check.md` § The fault kit). It reads the patch and the files it patches in this process, where a spawned `git apply` would leave the test's inputs untraced, so the contracts lane reruns it on an edit to either."""
+    assert _misfits(row.patch_file.read_text(encoding="utf-8"), fault_kit.ROOT) == []
+
+
+TWENTY_LINES = "".join(f"line {number}\n" for number in range(1, 21))
+
+
+@pytest.mark.parametrize(
+    ("line", "edit", "applies"),
+    [
+        (10, "none", True),
+        (10, "two lines above", True),
+        (10, "its context edited", False),
+        (1, "a line above", False),
+        (20, "a line below", False),
+    ],
+)
+def test_the_patch_check_decides_as_git_apply_does(tmp_path, line, edit, applies):
+    """`_misfits` stands in for `git apply --check`, so each case asks both: a hunk applies where its preimage moved, not where its context changed, and a hunk at the file's first line, or with no trailing context, only at the file's start or end."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _commit(repo, {"text.txt": TWENTY_LINES}, "start")
+    patch = _fault_patch(repo, "text.txt", TWENTY_LINES.replace(f"line {line}\n", f"line {line} changed\n"))
+    moved = {
+        "none": TWENTY_LINES,
+        "two lines above": "above\n" * 2 + TWENTY_LINES,
+        "its context edited": TWENTY_LINES.replace("line 8\n", "line eight\n"),
+        "a line above": "above\n" + TWENTY_LINES,
+        "a line below": TWENTY_LINES + "below\n",
+    }[edit]
+    (repo / "text.txt").write_text(moved)
+    (tmp_path / "row.patch").write_text(patch)
+    checked = subprocess.run(
+        ["git", "-C", str(repo), "apply", "--check", str(tmp_path / "row.patch")],
+        capture_output=True,
+        text=True,
+    )
+    assert (checked.returncode == 0, _misfits(patch, repo) == []) == (applies, applies), checked.stderr
 
 
 PARENT = os.getppid()
