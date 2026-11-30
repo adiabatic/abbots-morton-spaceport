@@ -1679,6 +1679,100 @@ class TestSettleMemoFile:
         assert fresh and restricted.fresh_windows == len(fresh)
         assert _memo_files(memo) == standing
 
+    @staticmethod
+    def _part_rows(store: conform._MemoStore) -> list[dict[conform._Window, bool]]:
+        """Each part `store` maps, base first, as the windows its rows hold, each mapped to whether the store serves it."""
+        return [
+            {
+                cast(conform._Window, window): not store.dead[part.offset + row]
+                for row, window in enumerate(
+                    zip(*(map(store.labels.__getitem__, column) for column in part.columns))
+                )
+            }
+            for part in store.parts
+        ]
+
+    def test_a_restricted_walk_over_a_base_and_its_segment_serves_its_asks_from_both_and_no_row_the_segment_names_dead(
+        self, spec, guard, tmp_path
+    ):
+        """The memo the witness stage reads after a full replay that changed some windows: a base, and the segment a full replay over the edited spec writes over it on the segment route (`_replay`), which lists the formed ·Tea+·Oy label the base never names, holds the refill's windows the base lacks or settles otherwise, and names dead every base row the refill does not settle alike, among them the ·Tea·May rows an edit to ·Tea settles otherwise. The replay records both parts under the keys it ran under, so the stale fold retires nothing and only the dead bitmap keeps those base rows from serving. A walk restricted to its texts' asks serves, from each part, exactly the asked rows that part keeps live: from the base the rows the refill settled alike, and from the segment the rows it added or settled anew, the formed ligature's among them. It serves no row the segment names dead: the replaced ·Tea·May window is served its new row from the segment, and the dropped one is settled fresh where the base's row holds the unedited outcome. It counts in `unasked_windows` the live rows of both parts outside its asks, and not the named rows outside them, and serves none of them. It settles fresh what an unrestricted walk over the memo settles fresh, returns what that walk and a walk with no memo return, and writes nothing."""
+        tea, may, oy = chr(0xE652), chr(0xE665), chr(0xE679)
+        dropped, replaced, formed = tea + may, " " + tea + may, tea + oy
+        others = [text for text in self._texts(spec, 2) if text not in (dropped, formed)]
+        third = len(others) // 3
+        edited = _tea_prefers_half_before_may(spec)
+        edited_guard = kernel_exec.guard_sweep(edited)
+        keys = {name: f"{name}@0" for name in spec.registry.families}
+        memo = self._memo(tmp_path, keys=keys)
+        seed = conform._SettledWindowWalk(spec, frozenset(), {}, guard)
+        seed.walk_many([*others[: 2 * third], dropped, replaced])
+        assert _seed(memo, seed)
+        moved = replace(memo, family_keys={**keys, "qsTea": "qsTea@1"})
+        refill = conform._SettledWindowWalk(edited, frozenset(), {}, edited_guard)
+        refill.walk_many([*others[third:], replaced, formed])
+        head = _replay(moved, edited, _held(refill).items())
+        assert len(head.segments) == 1
+        base_rows, refill_rows = _held(seed), _held(refill)
+        kept = {
+            window
+            for window, outcome in base_rows.items()
+            if window in refill_rows and refill_rows[window][0] == outcome[0]
+        }
+        named = set(base_rows) - kept
+        segment = set(refill_rows) - kept
+        store = conform._MemoStore()
+        store.load(moved, edited, None, lambda item: (item, "", ""))
+        try:
+            laid_out = self._part_rows(store)
+            assert store.label_ids["qsTea_qsOy"] >= store.parts[0].labels
+        finally:
+            store.close()
+        assert [set(rows) for rows in laid_out] == [set(base_rows), segment]
+        assert {window for window, live in laid_out[0].items() if not live} == named
+        assert all(laid_out[1].values())
+
+        texts = [dropped, replaced, formed, *others[third + third // 2 : 2 * third + third // 2]]
+        standing = _memo_files(memo)
+        restricted = conform._SettledWindowWalk(edited, frozenset(), {}, edited_guard, memo=moved)
+        asks = restricted.load_only_asked_by(texts)
+        unrestricted = conform._SettledWindowWalk(edited, frozenset(), {}, edited_guard, memo=moved)
+        reference = conform._SettledWindowWalk(edited, frozenset(), {}, edited_guard)
+        assert restricted.walk_many(texts) == unrestricted.walk_many(texts) == reference.walk_many(texts)
+        assert _memo_files(memo) == standing
+        settled = _held(reference)
+        asked = {
+            window for window in base_rows.keys() | refill_rows.keys() if (window[0], *window[2:]) in asks
+        }
+        cold = restricted._cold
+        try:
+            served = [{window for window, live in rows.items() if live} for rows in self._part_rows(cold)]
+            assert served == [kept & asked, segment & asked]
+            hits = [rows & set(restricted.windows) for rows in served]
+            assert all(hits) and any(window[0] == "qsTea_qsOy" for window in hits[1])
+            for window in served[0] | served[1]:
+                probed = cold.probe(window)
+                assert probed is not None and probed[0] == refill_rows[window][0]
+            wrong = {
+                window for window in named if window in settled and settled[window][0] != base_rows[window][0]
+            }
+            assert wrong & segment and wrong - segment and wrong <= asked
+            for window in wrong & segment:
+                probed = cold.probe(window)
+                assert probed is not None and probed[0] == refill_rows[window][0] == settled[window][0]
+            unasked = (kept | segment) - asked
+            assert kept - asked and segment - asked and named - asked
+            assert all(cold.probe(window) is None for window in unasked | (named - segment))
+            assert restricted.unasked_windows == len(unasked)
+            assert restricted.memo_windows == len(served[0]) + len(served[1])
+            assert restricted.stale_windows == 0
+            fresh = set(restricted.windows) - served[0] - served[1]
+            assert wrong - segment <= fresh
+            assert restricted.fresh_windows == len(fresh) == unrestricted.fresh_windows
+            assert unrestricted.memo_windows == len(kept | segment) and unrestricted.unasked_windows == 0
+        finally:
+            cold.close()
+            unrestricted._cold.close()
+
     def _header(self, memo) -> dict:
         """The header of `memo`'s whole file: the base of a head that lists no segment, or, with no head, the single file at `memo.path` a writer of a reference wrote."""
         head = row_delta.read_head(memo.path.parent, memo.path.name)
