@@ -11,7 +11,7 @@ use std::io::BufRead;
 use crate::artifacts::WINDOWS_FORMAT;
 use crate::fold::{NA_LABEL, Rule, first_match, open_slot, rules_by_input};
 use crate::hash::HashMap;
-use crate::replay::Labels;
+use crate::walk::Labels;
 
 /// The result of one configuration's walk: the rows it checked, how many of them it checked member by member because an emitted lookahead class contained their deep class only in part, how many leave a slot open after a letter, and how many of those took the continuation search because their deciding rule constrains the open slot or a later one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

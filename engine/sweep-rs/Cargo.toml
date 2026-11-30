@@ -9,6 +9,11 @@ build = "build.rs"
 name = "ams-sweep"
 path = "src/main.rs"
 
+[dependencies]
+# The kernel, by path, for settlement: the sweep settles each window in its own process through the walk the string replay shares (`ams_kernel::walk`).
+ams-kernel = { path = "../kernel-rs" }
+serde_json = "1"
+
 [build-dependencies]
 cc = "1"
 

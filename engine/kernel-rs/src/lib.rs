@@ -34,6 +34,7 @@ pub mod stream;
 pub mod token;
 pub(crate) mod trace_table;
 pub mod types;
+pub mod walk;
 
 /// The value of every dump's `format` key. `parse::parse_spec` rejects a dump with any other value, as `kernel_io.spec_of` does.
 pub const SPEC_FORMAT: &str = "ams-spec/1";

@@ -4384,8 +4384,8 @@ impl<'i> Engine<'i> {
         Ok(read(&trace.settled))
     }
 
-    /// [`Engine::with_settled`] for a letter window not worth a memo entry: a hit is returned the same way, delta replayed, and a miss settles the window without recording it, and without the eliminations, notes and ranking only a whole trace carries ([`TraceKept::SettledOnly`]). The miss opens no capture of its own, so its firings go straight into the enclosing capture, which expands them to the pointers a recorded miss's delta would have added, and every window evaluated beneath it is memoized as usual. The caller is [`Engine::prospect`]'s probe path, whose doc comment has the measurement that justifies skipping the entry.
-    fn with_settled_unrecorded<T>(
+    /// [`Engine::with_settled`] for a letter window not worth a memo entry: a hit is returned the same way, delta replayed, and a miss settles the window without recording it, and without the eliminations, notes and ranking only a whole trace carries ([`TraceKept::SettledOnly`]). The miss opens no capture of its own, so its firings go straight into the enclosing capture, which expands them to the pointers a recorded miss's delta would have added, and every window evaluated beneath it is memoized as usual. Its callers are [`Engine::prospect`]'s probe path, whose doc comment has the measurement that justifies skipping the entry, and the settled-window walk's windows that spell out their whole text, which no other text asks for ([`crate::walk::Walk::pins`]).
+    pub(crate) fn with_settled_unrecorded<T>(
         &mut self,
         left: &LeftContext,
         token: RightToken,

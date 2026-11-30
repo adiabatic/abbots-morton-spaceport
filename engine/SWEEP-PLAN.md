@@ -4,7 +4,11 @@ The conformance sweep, the deep sweep and the targeted sweep shape every text wi
 
 ## What exists
 
-`ams-sweep` links HarfBuzz and shapes: `ams-sweep shape` gives the slots `Shaper.shape` gives, and `ams-sweep harfbuzz-version` the version uharfbuzz bundles, both held by `engine/test_compile_font.py` over the engine suite's mini font. `engine/tools/harfbuzz_source.py` fetches the source, `engine/tools/sweep_exec.py` builds and runs the binary, and `make sweep-check` and `.github/workflows/sweep.yml` gate the crate. The binary does not yet link the kernel, and every sweep still runs `conform._conformance_config`.
+`ams-sweep` links HarfBuzz and the kernel crate. `ams-sweep shape` gives the slots `Shaper.shape` gives, and `ams-sweep harfbuzz-version` the version uharfbuzz bundles, both held by `engine/test_compile_font.py` over the engine suite's mini font. `engine/tools/harfbuzz_source.py` fetches the source, `engine/tools/sweep_exec.py` builds and runs the binary, and `make sweep-check` and `.github/workflows/sweep.yml` gate the crate, the workflow on a change to the kernel crate too.
+
+`ams-sweep sweep-font` sweeps one unit of a settlement configuration with no memo file (`engine/sweep-rs/src/sweep.rs`), and `sweep_exec.sweep_font` runs it over the facts `sweep_exec.sweep_facts` writes and returns its `ConformanceConfigResult`. It settles each text through the kernel's settled-window walk (`engine/kernel-rs/src/walk.rs`), which the string replay holds too, with the unit's maximum length as the walk's horizon, and releases the walk's memos and its engine's before a text that could take them past the unit's window ceiling. It shapes each text and runs `conform.py`'s split-buffer, name, join and break checks on it in `_conformance_config`'s order. `engine/test_sweep_font.py` holds its result equal to `conform._conformance_config`'s, unit by unit, over a mini font compiled from the crate's tables, on the font as built and on inputs perturbed to raise each divergence kind.
+
+Every sweep still runs `conform._conformance_config`. Where the glyph inventory leaves out a cell the font holds, the binary expects the cell's `cell_label` where Python expects its `geometry.display_name`, and the two can disagree about whether a text diverges; no sweep meets this, because each passes the build's whole inventory.
 
 ## Why
 
@@ -45,7 +49,7 @@ The gate checks the shaper that applications run, so the crate links HarfBuzz it
 
 ### What crosses the process boundary
 
-Python hands the binary facts about the font that it already computes, in one JSON file a run (`sweep_exec.sweep_facts`, gate-side like the binary: `conform.py` is in the settle memo's key): the glyph order, and by glyph id the expected-name normalization, the `hmtx` advance, the entry and exit anchors in font units, the outline class the split-buffer check compares, and the kern sides, with the kern values by side pair; and by settled cell the glyph name the build minted for it. The binary reads the font file only through HarfBuzz.
+Python hands the binary facts about the font that it already computes, in one JSON file a run (`sweep_exec.sweep_facts`, gate-side like the binary: `conform.py` is in the settle memo's key): the glyph order, and by glyph id the `hmtx` advance, the entry and exit anchors in font units, and the outline class the split-buffer check compares; the kern sides by glyph name, with the kern values by side pair; the boundary glyph names and the splitter and alphabet code points; and by settled cell, under its `cell_label`, the glyph name the build minted for it. The binary normalizes the names as `conform.normalize_expected` and `normalize_actual` do, and reads the font file only through HarfBuzz.
 
 The `sweep-font` subcommand takes the spec dump, the facts file, the font, a configuration's features, the maximum length, and a unit's last symbol, trigger letters and window ceiling. It writes a `ConformanceConfigResult` as JSON: the texts, the shaping runs, the divergence counts by kind, each kind's first-seen rank, the first exemplars, and the comparison modes. It writes its count of texts shaped to stderr as a counter line after each chunk, which the Python worker copies into its slot of the progress array.
 
@@ -59,17 +63,16 @@ The settled-window walk comes out of `Replay` into a type of the kernel library 
 
 ## Phases
 
-1. **A settlement unit.** The shared walk in the kernel, the kernel as a dependency of the sweep crate (and `engine/kernel-rs/**` among `sweep.yml`'s paths), `sweep_exec.sweep_facts`, `sweep.rs` and `sweep-font` for a settlement configuration with no memo file. The equivalence test above.
-2. **The deep sweep.** `deep_sweep._unit_worker` runs `sweep-font` for a settlement unit. Re-measure a unit's peak and revise `settlement_worker_bytes`' constants and the docstring that argues them. Time a whole `make conform-deep`.
-3. **The targeted sweep.** `sweep-font` takes a list of texts in place of a last symbol, and `deep_sweep._texts_worker` runs it.
-4. **The per-edit sweep.** The walk reads and returns the shared settle memo's rows, so `run_build_gates`' pooled units run `sweep-font`. The overlay and cosmetic configurations move in the same phase, and then the Python per-text loop and checks are deleted, with the tests that patch them rewritten against the crate.
+1. **The deep sweep.** `deep_sweep._unit_worker` runs `sweep-font` for a settlement unit. Re-measure a unit's peak and revise `settlement_worker_bytes`' constants and the docstring that argues them. Time a whole `make conform-deep`.
+2. **The targeted sweep.** `sweep-font` takes a list of texts in place of a last symbol, and `deep_sweep._texts_worker` runs it.
+3. **The per-edit sweep.** The walk reads and returns the shared settle memo's rows, so `run_build_gates`' pooled units run `sweep-font`. The overlay and cosmetic configurations move in the same phase, and then the Python per-text loop and checks are deleted, with the tests that patch them rewritten against the crate.
 
 Each phase lands green by itself, and the sweep's results on the built font do not change in any of them.
 
 ## Verification
 
 - `make sweep-check` for the sweep crate, `make kernel-gate` for the kernel, `make test-engine` for the pipeline, `make test` for the rest; one gate at a time.
-- After phase 2, `make conform-deep` green with the summary's `sequences`, `sequences_by_config` and `shaping_runs` equal to the last Python run's `deep_sweep_summary.json`.
+- After the deep sweep's phase, `make conform-deep` green with the summary's `sequences`, `sequences_by_config` and `shaping_runs` equal to the last Python run's `deep_sweep_summary.json`.
 - The fault kit's rows that the conformance sweep catches (`doc/engine-design.md` §10) still fail the sweep.
 
 ## Open

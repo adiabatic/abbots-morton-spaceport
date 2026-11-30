@@ -118,7 +118,7 @@ kernel-gate: kernel-check
 sweep-build:
 	uv run python -m engine.tools.sweep_exec
 
-# The sweep binary's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite. The crate's build script compiles HarfBuzz, so the source is fetched first. Run it around any change under engine/sweep-rs; no cycle gate runs the crate's own tests.
+# The sweep binary's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite. The crate's build script compiles HarfBuzz, so the source is fetched first. Run it around any change under engine/sweep-rs, and around a change to the kernel's settled-window walk (engine/kernel-rs/src/walk.rs), which the crate links; no cycle gate runs the crate's own tests.
 sweep-check:
 	uv run python -m engine.tools.harfbuzz_source
 	cargo fmt --check --manifest-path engine/sweep-rs/Cargo.toml

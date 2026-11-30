@@ -1,18 +1,32 @@
-"""Build and run `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, which shapes with HarfBuzz at the version uharfbuzz bundles. Its `main.rs` lists the subcommands and what each reads and writes; this module is the Python side of each.
+"""Build and run `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, which shapes with HarfBuzz at the version uharfbuzz bundles and settles with the kernel crate it links. Its `main.rs` lists the subcommands and what each reads and writes; this module is the Python side of each.
 
 The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `run` holds it shared for the spawn only. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked.
 
-The module lives under `engine/tools` because the sweep is gate-side code: a module under `engine/pipeline` is in the tables' stamp (`fingerprint.pipeline_code_paths`), and nothing here feeds a table.
+`sweep_font` runs one unit of a settlement configuration's conformance sweep in the binary and returns the `conform.ConformanceConfigResult` that `conform._conformance_config` returns for the same unit with no settle memo. The binary reads the font only through HarfBuzz; everything else its checks read that is neither settlement nor shaping comes from the facts file `sweep_facts` writes for the font.
+
+The module lives under `engine/tools` because the sweep is gate-side code: a module under `engine/pipeline` is in the tables' stamp (`fingerprint.pipeline_code_paths`), conform.py in the settle memo's key too, and nothing here feeds a table.
 """
 
 from __future__ import annotations
 
 import fcntl
+import json
 import subprocess
-from collections.abc import Collection, Sequence
+import threading
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from engine.pipeline import conform, kernel_exec, settle
+from engine.pipeline.labels import features_for_config
+from engine.pipeline.model import (
+    CellId,
+    GlyphRecord,
+    ResolvedSpec,
+    isolated_overlay_active,
+    settlement_features,
+)
+from engine.pipeline.shapers import Shaper
 from engine.tools import harfbuzz_source
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -173,6 +187,158 @@ def shape(
         [ShapedSlot(*(int(field) for field in slot.split(":"))) for slot in line.split("\t") if slot]
         for line in lines
     ]
+
+
+# The `format` of a facts file, which `sweep.rs`'s `FACTS_FORMAT` reads.
+FACTS_FORMAT = "ams-sweep-facts/1"
+# What `sweep-font --progress` writes before its count of texts shaped so far.
+PROGRESS_PREFIX = "[p] shaped "
+
+
+def sweep_facts(
+    path: Path,
+    font_path: Path,
+    spec: ResolvedSpec,
+    glyphs: Mapping[CellId, GlyphRecord] | None,
+    kern_sides: conform.KernSides | None,
+) -> Path:
+    """Write the facts file `sweep-font` reads for `font_path` at `path` and return `path`. It holds what `conform._conformance_config`'s checks read that is neither settlement nor shaping, as `conform.conformance_config_worker` builds it from the same arguments: the font's glyph order (`getGlyphOrder`, so a glyph id is its index), and by glyph its `hmtx` advance (`Shaper.advance`), an outline class that two glyphs share exactly when `Shaper.outline_signature` is equal, and its entry and exit anchors in font units (`conform.anchors_in_font_units` over `glyphs`, or no anchors at all without them, so the sweep checks no join); the kern assignment (`kern_sides`, or none, so the sweep checks no kerned advance), by glyph name; `labels.BOUNDARY_GLYPH_NAMES`; the splitter code points (`conform.splitting_boundary_chars`); the alphabet's code points in order (`labels.spec_alphabet`); and the glyph name minted for each settled cell (`glyphs`), keyed by `settle.cell_label`, which the kernel spells alike. A cell whose name is empty is left out, as `_SettledWindowWalk._outcome` falls back past it. Two cells under one label with different names raise `ValueError`, since the binary could not tell them apart."""
+    shaper = Shaper(Path(font_path))
+    order = shaper.tt.getGlyphOrder()
+    classes: dict[tuple, int] = {}
+    outlines = [classes.setdefault(shaper.outline_signature(name), len(classes)) for name in order]
+    anchors = None
+    if glyphs:
+        anchors_of = conform.anchors_in_font_units({record.name: record for record in glyphs.values()})
+        anchors = []
+        for name in order:
+            found = anchors_of(name) or {}
+            anchors.append([found.get("entry"), found.get("exit")])
+    kern = None
+    if kern_sides is not None:
+        kern = {
+            "leading": dict(kern_sides.leading),
+            "following": dict(kern_sides.following),
+            "values": [[lead, follow, value] for (lead, follow), value in kern_sides.values.items()],
+        }
+    cells: dict[str, str] = {}
+    for cell, record in (glyphs or {}).items():
+        if not record.name:
+            continue
+        label = settle.cell_label(spec, cell)
+        if cells.setdefault(label, record.name) != record.name:
+            raise ValueError(
+                f"two cells share the label {label} under the names {cells[label]} and {record.name}"
+            )
+    facts = {
+        "format": FACTS_FORMAT,
+        "glyphs": order,
+        "advances": [shaper.advance(name) for name in order],
+        "outlines": outlines,
+        "anchors": anchors,
+        "kern": kern,
+        "boundary_glyphs": sorted(conform.BOUNDARY_GLYPH_NAMES),
+        "splitters": sorted(ord(ch) for ch in conform.splitting_boundary_chars(spec)),
+        "alphabet": [ord(ch) for ch in conform.spec_alphabet(spec)],
+        "cells": sorted(cells.items()),
+    }
+    path = Path(path)
+    path.write_text(json.dumps(facts, separators=(",", ":")) + "\n")
+    return path
+
+
+def _codepoint(ch: str) -> str:
+    return f"U+{ord(ch):04X}"
+
+
+def sweep_font(
+    spec: ResolvedSpec,
+    facts: Path,
+    font_path: Path,
+    config: str,
+    max_length: int,
+    *,
+    last: str | None = None,
+    triggers: frozenset[str] = frozenset(),
+    max_windows: int | None = None,
+    progress: Callable[[int], None] | None = None,
+) -> conform.ConformanceConfigResult:
+    """Sweep one unit of the settlement configuration `config` in the binary and return its result, which is what `conform._conformance_config` returns for the same arguments with no settle memo: the texts of length 1 to `max_length` over the alphabet, those ending in `last` when it is given and holding one of `triggers` when they are given, shaped over `font_path` and compared with the kernel's settlement in this process's settlement modes (`kernel_exec.settlement_flags`), the walk releasing its windows before they pass `max_windows`. `facts` is what `sweep_facts` wrote for the font. `progress`, when given, is called with the count of texts shaped so far after each chunk of `conform.TEXT_CHUNK` texts of a length, and after each length's last texts. An overlay or cosmetic configuration raises `ValueError`: the binary sweeps settlement configurations only."""
+    features = features_for_config(config)
+    settle_features = settlement_features(spec, features) & frozenset(spec.registry.features)
+    if isolated_overlay_active(spec, features) or settle_features != features:
+        raise ValueError(f"{config} is not a settlement configuration, and sweep-font sweeps only those")
+    ensure_built()
+    arguments = [
+        "sweep-font",
+        str(kernel_exec._spec_dump(spec)),
+        str(facts),
+        str(font_path),
+        f"--max-length={max_length}",
+        f"--config={config}",
+    ]
+    if last is not None:
+        arguments.append(f"--last={_codepoint(last)}")
+    if features:
+        arguments.append(f"--features={','.join(sorted(features))}")
+    if settle_features:
+        arguments.append(f"--settle-features={','.join(sorted(settle_features))}")
+    if triggers:
+        arguments.append(f"--triggers={','.join(_codepoint(ch) for ch in sorted(triggers))}")
+    if max_windows is not None:
+        arguments.append(f"--memo-windows={max_windows}")
+    arguments.extend(kernel_exec.settlement_flags())
+    if progress is not None:
+        arguments.append("--progress")
+    document = json.loads(_run_sweep(arguments, progress))
+    return conform.ConformanceConfigResult(
+        config=document["config"],
+        sequences=document["sequences"],
+        shaping_runs=document["shaping_runs"],
+        divergences_by_kind=dict(document["divergences_by_kind"]),
+        exemplars=[
+            conform.DivergenceExemplar(
+                conform.Divergence(
+                    exemplar["text"],
+                    document["config"],
+                    exemplar["position"],
+                    exemplar["expected"],
+                    exemplar["got"],
+                    exemplar["kind"],
+                ),
+                exemplar["length"],
+                exemplar["rank"],
+            )
+            for exemplar in document["exemplars"]
+        ],
+        first_seen={kind: tuple(seen) for kind, seen in document["first_seen"].items()},
+        modes=list(document["modes"]),
+    )
+
+
+def _run_sweep(arguments: Sequence[str], progress: Callable[[int], None] | None) -> bytes:
+    """Run `sweep-font` to completion and return its stdout, passing each progress line's count to `progress` as it arrives. It waits with no time limit, since a deep unit runs for hours. Raises `SweepRunError` for a nonzero exit, with the binary's stderr in the message, and for any stderr on a clean exit other than progress lines."""
+    process = spawn(arguments, stdin=None)
+    assert process.stdout is not None and process.stderr is not None
+    stdout = process.stdout
+    taken: list[bytes] = []
+    reader = threading.Thread(target=lambda: taken.append(stdout.read()), daemon=True)
+    reader.start()
+    errors: list[str] = []
+    for raw in process.stderr:
+        line = raw.decode(errors="replace").rstrip("\n")
+        count = line.removeprefix(PROGRESS_PREFIX)
+        if progress is not None and count != line and count.isdigit():
+            progress(int(count))
+        else:
+            errors.append(line)
+    returncode = process.wait()
+    reader.join()
+    if returncode != 0:
+        raise SweepRunError(f"the sweep binary exited {returncode} on {arguments[0]}: {chr(10).join(errors)}")
+    if errors:
+        raise SweepRunError(f"the sweep binary wrote to stderr on a clean exit: {chr(10).join(errors)}")
+    return taken[0] if taken else b""
 
 
 def main() -> None:

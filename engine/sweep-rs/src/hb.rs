@@ -150,6 +150,7 @@ impl Features {
 pub struct Shaper {
     font: *mut HbFont,
     buffer: *mut HbBuffer,
+    glyph_count: u32,
 }
 
 impl Shaper {
@@ -175,7 +176,11 @@ impl Shaper {
         // SAFETY: `hb_buffer_create` never returns null; an allocation failure gives the inert empty buffer, which `shape` reports through `hb_buffer_allocation_successful`.
         let buffer = unsafe { hb_buffer_create() };
         // Built before the glyph count is checked, so that a refused font is released by `Drop`.
-        let shaper = Self { font, buffer };
+        let shaper = Self {
+            font,
+            buffer,
+            glyph_count,
+        };
         if glyph_count == 0 {
             return Err(format!(
                 "{}: HarfBuzz finds no glyphs in the file",
@@ -183,6 +188,11 @@ impl Shaper {
             ));
         }
         Ok(shaper)
+    }
+
+    /// How many glyphs the font's face holds, which is the length of its glyph order.
+    pub fn glyph_count(&self) -> u32 {
+        self.glyph_count
     }
 
     /// Shapes `text`, a run of code points, with `features`, and leaves the shaped slots in `out` in buffer order, replacing what it held.

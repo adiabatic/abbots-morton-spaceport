@@ -1,0 +1,1433 @@
+//! One unit of the font-versus-settlement sweep: every text of one settlement configuration that ends in one alphabet symbol, shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]), as `conform._conformance_config` sweeps a unit with no settle memo. `engine/tools/sweep_exec.py`'s `sweep_font` runs it through the `sweep-font` subcommand and reads its [`UnitResult`] back as a `conform.ConformanceConfigResult`, which `conform.merge_unit_results` merges as it merges a Python unit's.
+//!
+//! The texts are `conform.sweep_texts`' ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers. Each text is settled by the shared walk with the unit's maximum length as its horizon, so a window that spells out its text is kept in no memo (`_SettledWindowWalk`'s `horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); Python releases before a wave instead, and the result does not depend on either, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
+//!
+//! The per-text checks are `conform.py`'s, written once here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, each stopping at its first divergence. A divergence is counted and kept as `conform.DivergenceTally` counts and keeps it ([`Divergences`]).
+//!
+//! Everything the checks read that is neither settlement nor shaping comes from the facts file `sweep_exec.sweep_facts` writes ([`Facts`]): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; and the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], where Python falls back to `geometry.display_name`. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, and there the fallback is reached only by a cell the font has no glyph for, which diverges by name under either spelling, only the message differing. Under an inventory that leaves out cells the font holds, the two fallbacks can disagree about whether a text diverges at all: the build names each cell's glyph with its [`cell_label`], so this sweep passes such a cell where Python's fallback fails it, unless its `display_name` happens to spell the same name.
+
+use std::collections::BTreeSet;
+
+use ams_kernel::emit::json_string;
+use ams_kernel::engine::EngineModes;
+use ams_kernel::hash::HashMap;
+use ams_kernel::index::SpecIndex;
+use ams_kernel::model::Sym;
+use ams_kernel::replay::symbol_at;
+use ams_kernel::types::{RightToken, SettledId, TokenKind, cell_label};
+use ams_kernel::walk::Walk;
+
+use crate::hb::{self, Glyph};
+
+/// The `format` value of a facts file, which `sweep_exec.FACTS_FORMAT` writes.
+pub const FACTS_FORMAT: &str = "ams-sweep-facts/1";
+
+/// How many texts of one length are shaped between progress lines, `conform.TEXT_CHUNK`.
+pub const TEXT_CHUNK: u64 = 65_536;
+
+/// How many divergences a result keeps in full, `conform.EXEMPLAR_LIMIT`.
+pub const EXEMPLAR_LIMIT: usize = 20;
+
+/// How many windows the walk settles between releases of its engine's memos ([`ams_kernel::walk::Walk::release_engine`]), `kernel_exec.SETTLE_WINDOW_BATCH`, the most a Python unit's `settle-cases` process settles before it exits. The windows a pinned window settles beneath it, its follower's prospect and candidates, enter the engine's memos though the pinned window itself enters none, so without the release the engine would keep some of nearly every text's. Measured on a length-4 unit of `default` (U+E652's), the release lowers the peak resident size from 63 MB to 27 MB and leaves the wall time where it was. The walk memo, which every later text reads, is kept.
+pub const ENGINE_WINDOWS: u64 = 16_384;
+
+/// `conform.ZWNJ`, the one splitter whose slots the checks hide.
+const ZWNJ: u32 = 0x200C;
+
+/// `conform.ZWNJ_SENTINEL`, the name a ZWNJ slot is compared under on both sides.
+const ZWNJ_SENTINEL: &str = "<zwnj>";
+
+/// The names `conform.normalize_expected` turns into the sentinel.
+const ZWNJ_NAMES: [&str; 3] = ["uni200C", "zwnj", "\u{200c}"];
+
+/// The comparison mode `conform.check_glyph_names` records when the two streams match once their ZWNJ slots are dropped.
+const ZWNJ_DROPPED: &str = "settlement omits ZWNJ slots; comparing with ZWNJ slots dropped";
+
+/// One glyph's entry and exit anchors in font units, `conform.anchors_in_font_units`' dict.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Anchors {
+    pub entry: Option<(i64, i64)>,
+    pub exit: Option<(i64, i64)>,
+}
+
+/// The kern assignment by glyph id, `conform.KernSides`: each glyph's leading and following side, and the value of each facing pair in font units.
+#[derive(Debug, Default)]
+pub struct Kern {
+    pub leading: Vec<Option<u32>>,
+    pub following: Vec<Option<u32>>,
+    pub values: HashMap<(u32, u32), i64>,
+}
+
+impl Kern {
+    /// `KernSides.value`: the kern between two glyphs, or `None` when their sides are not a facing pair.
+    fn value(&self, left: u32, right: u32) -> Option<i64> {
+        let lead = self.leading[left as usize]?;
+        let follow = self.following[right as usize]?;
+        self.values.get(&(lead, follow)).copied()
+    }
+}
+
+/// What a facts file holds, by glyph id where it is a glyph's.
+#[derive(Debug, Default)]
+pub struct Facts {
+    pub glyphs: Vec<String>,
+    pub advances: Vec<i64>,
+    pub outlines: Vec<u32>,
+    /// Each glyph's anchors, or `None` for a sweep with no glyph inventory, which checks no join.
+    pub anchors: Option<Vec<Anchors>>,
+    /// The kern assignment, or `None` for a sweep that checks no kerned advance.
+    pub kern: Option<Kern>,
+    /// Whether each glyph is one of `labels.BOUNDARY_GLYPH_NAMES`.
+    pub boundary: Vec<bool>,
+    pub splitters: Vec<u32>,
+    pub alphabet: Vec<u32>,
+    /// The glyph name the build minted for each settled cell, by the cell's [`cell_label`].
+    pub cells: HashMap<String, String>,
+}
+
+fn field<'v>(
+    document: &'v serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<&'v serde_json::Value, String> {
+    document
+        .get(key)
+        .ok_or_else(|| format!("the facts have no {key:?}"))
+}
+
+fn array<'v>(
+    value: &'v serde_json::Value,
+    what: &str,
+) -> Result<&'v Vec<serde_json::Value>, String> {
+    value
+        .as_array()
+        .ok_or_else(|| format!("the facts' {what} is not a list"))
+}
+
+fn integer(value: &serde_json::Value, what: &str) -> Result<i64, String> {
+    value
+        .as_i64()
+        .ok_or_else(|| format!("the facts' {what} holds {value}, which is not an integer"))
+}
+
+fn text<'v>(value: &'v serde_json::Value, what: &str) -> Result<&'v str, String> {
+    value
+        .as_str()
+        .ok_or_else(|| format!("the facts' {what} holds {value}, which is not a string"))
+}
+
+fn codepoints(value: &serde_json::Value, what: &str) -> Result<Vec<u32>, String> {
+    array(value, what)?
+        .iter()
+        .map(|item| {
+            u32::try_from(integer(item, what)?)
+                .ok()
+                .filter(|codepoint| char::from_u32(*codepoint).is_some())
+                .ok_or_else(|| format!("the facts' {what} holds {item}, which is not a code point"))
+        })
+        .collect()
+}
+
+fn point(value: &serde_json::Value, what: &str) -> Result<Option<(i64, i64)>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    match array(value, what)?.as_slice() {
+        [x, y] => Ok(Some((integer(x, what)?, integer(y, what)?))),
+        _ => Err(format!(
+            "the facts' {what} holds {value}, which is not an [x, y] point"
+        )),
+    }
+}
+
+impl Facts {
+    /// Reads a facts file's text. A file in another format, a field missing or of the wrong shape, a per-glyph list whose length is not the glyph count, a glyph name given twice, and a cell label given twice are each an error.
+    pub fn read(source: &str) -> Result<Self, String> {
+        let value: serde_json::Value = serde_json::from_str(source)
+            .map_err(|error| format!("the facts are not JSON: {error}"))?;
+        let document = value.as_object().ok_or("the facts are not a JSON object")?;
+        let format = text(field(document, "format")?, "format")?;
+        if format != FACTS_FORMAT {
+            return Err(format!("the facts are {format:?}, not {FACTS_FORMAT:?}"));
+        }
+        let glyphs: Vec<String> = array(field(document, "glyphs")?, "glyphs")?
+            .iter()
+            .map(|name| text(name, "glyphs").map(str::to_owned))
+            .collect::<Result<_, _>>()?;
+        let mut gids: HashMap<&str, u32> = HashMap::default();
+        for (gid, name) in (0u32..).zip(&glyphs) {
+            if gids.insert(name.as_str(), gid).is_some() {
+                return Err(format!("the facts name the glyph {name:?} twice"));
+            }
+        }
+        let per_glyph = |key: &str| -> Result<&Vec<serde_json::Value>, String> {
+            let list = array(field(document, key)?, key)?;
+            if list.len() != glyphs.len() {
+                return Err(format!(
+                    "the facts' {key} hold {} entries for {} glyphs",
+                    list.len(),
+                    glyphs.len()
+                ));
+            }
+            Ok(list)
+        };
+        let advances = per_glyph("advances")?
+            .iter()
+            .map(|advance| integer(advance, "advances"))
+            .collect::<Result<_, _>>()?;
+        let outlines = per_glyph("outlines")?
+            .iter()
+            .map(|class| {
+                u32::try_from(integer(class, "outlines")?)
+                    .map_err(|_| format!("the facts' outlines hold {class}, which is no class id"))
+            })
+            .collect::<Result<_, _>>()?;
+        let anchors = if field(document, "anchors")?.is_null() {
+            None
+        } else {
+            Some(
+                per_glyph("anchors")?
+                    .iter()
+                    .map(|pair| match array(pair, "anchors")?.as_slice() {
+                        [entry, exit] => Ok(Anchors {
+                            entry: point(entry, "anchors")?,
+                            exit: point(exit, "anchors")?,
+                        }),
+                        _ => Err(format!(
+                            "the facts' anchors hold {pair}, which is not an [entry, exit] pair"
+                        )),
+                    })
+                    .collect::<Result<_, String>>()?,
+            )
+        };
+        let kern = match field(document, "kern")? {
+            serde_json::Value::Null => None,
+            serde_json::Value::Object(kern) => Some(read_kern(kern, &gids, glyphs.len())?),
+            other => return Err(format!("the facts' kern is {other}, not an object or null")),
+        };
+        let mut boundary = vec![false; glyphs.len()];
+        for name in array(field(document, "boundary_glyphs")?, "boundary_glyphs")? {
+            if let Some(gid) = gids.get(text(name, "boundary_glyphs")?) {
+                boundary[*gid as usize] = true;
+            }
+        }
+        let mut cells: HashMap<String, String> = HashMap::default();
+        for pair in array(field(document, "cells")?, "cells")? {
+            let [label, name] = array(pair, "cells")?.as_slice() else {
+                return Err(format!(
+                    "the facts' cells hold {pair}, which is not a [label, name] pair"
+                ));
+            };
+            let label = text(label, "cells")?;
+            if cells
+                .insert(label.to_owned(), text(name, "cells")?.to_owned())
+                .is_some()
+            {
+                return Err(format!("the facts name the cell {label:?} twice"));
+            }
+        }
+        Ok(Self {
+            advances,
+            outlines,
+            anchors,
+            kern,
+            boundary,
+            splitters: codepoints(field(document, "splitters")?, "splitters")?,
+            alphabet: codepoints(field(document, "alphabet")?, "alphabet")?,
+            cells,
+            glyphs,
+        })
+    }
+}
+
+/// The kern assignment by glyph id. A side given to a glyph the font does not hold is left out, since no shaped slot can name it.
+fn read_kern(
+    kern: &serde_json::Map<String, serde_json::Value>,
+    gids: &HashMap<&str, u32>,
+    glyphs: usize,
+) -> Result<Kern, String> {
+    let mut sides: HashMap<String, u32> = HashMap::default();
+    let mut side_of = |name: &str| -> u32 {
+        let next = u32::try_from(sides.len()).expect("fewer sides than glyphs");
+        *sides.entry(name.to_owned()).or_insert(next)
+    };
+    let assigned =
+        |key: &str, side_of: &mut dyn FnMut(&str) -> u32| -> Result<Vec<Option<u32>>, String> {
+            let what = format!("kern {key}");
+            let map = field(kern, key)?
+                .as_object()
+                .ok_or_else(|| format!("the facts' {what} is not an object"))?;
+            let mut out = vec![None; glyphs];
+            for (name, side) in map {
+                let side = side_of(text(side, &what)?);
+                if let Some(gid) = gids.get(name.as_str()) {
+                    out[*gid as usize] = Some(side);
+                }
+            }
+            Ok(out)
+        };
+    let leading = assigned("leading", &mut side_of)?;
+    let following = assigned("following", &mut side_of)?;
+    let mut values: HashMap<(u32, u32), i64> = HashMap::default();
+    for entry in array(field(kern, "values")?, "kern values")? {
+        let [lead, follow, value] = array(entry, "kern values")?.as_slice() else {
+            return Err(format!(
+                "the facts' kern values hold {entry}, which is not a [lead, follow, value] triple"
+            ));
+        };
+        values.insert(
+            (
+                side_of(text(lead, "kern values")?),
+                side_of(text(follow, "kern values")?),
+            ),
+            integer(value, "kern values")?,
+        );
+    }
+    Ok(Kern {
+        leading,
+        following,
+        values,
+    })
+}
+
+/// The id a missing name and the ZWNJ sentinel share.
+pub const SENTINEL: u32 = u32::MAX;
+
+/// Every glyph name a comparison can hold, each spelled once: the font's glyph order first, so a glyph id is its own name's id, then each other name an expected stream needs, and the ZWNJ sentinel as [`SENTINEL`]. Two names are equal exactly when their ids are.
+pub struct Names {
+    texts: Vec<String>,
+    ids: HashMap<String, u32>,
+    /// The id `periodcentered.lowered`'s slots compare under, `periodcentered`'s, when the font holds it.
+    lowered: Option<(u32, u32)>,
+}
+
+impl Names {
+    pub fn new(glyphs: &[String]) -> Self {
+        let mut names = Self {
+            texts: Vec::with_capacity(glyphs.len()),
+            ids: HashMap::default(),
+            lowered: None,
+        };
+        for glyph in glyphs {
+            names.intern(glyph);
+        }
+        if let Some(&lowered) = names.ids.get("periodcentered.lowered") {
+            let plain = names.intern("periodcentered");
+            names.lowered = Some((lowered, plain));
+        }
+        names
+    }
+
+    fn intern(&mut self, text: &str) -> u32 {
+        if let Some(&id) = self.ids.get(text) {
+            return id;
+        }
+        let id = u32::try_from(self.texts.len()).expect("fewer names than ids");
+        self.texts.push(text.to_owned());
+        self.ids.insert(text.to_owned(), id);
+        id
+    }
+
+    /// An expected name's id after `conform.normalize_expected`: the sentinel for a ZWNJ name.
+    pub fn expected(&mut self, text: &str) -> u32 {
+        if ZWNJ_NAMES.contains(&text) {
+            return SENTINEL;
+        }
+        self.intern(text)
+    }
+
+    /// A shaped glyph's id after `conform.normalize_actual`, away from a ZWNJ slot: `periodcentered.lowered` compares as `periodcentered`.
+    fn actual(&self, gid: u32) -> u32 {
+        match self.lowered {
+            Some((lowered, plain)) if lowered == gid => plain,
+            _ => gid,
+        }
+    }
+
+    pub fn text(&self, id: u32) -> &str {
+        if id == SENTINEL {
+            ZWNJ_SENTINEL
+        } else {
+            &self.texts[id as usize]
+        }
+    }
+}
+
+/// One kept divergence, `conform.DivergenceExemplar` with its `conform.Divergence`, less the configuration, which the result carries once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exemplar {
+    pub text: String,
+    pub position: i64,
+    pub expected: String,
+    pub got: String,
+    pub kind: &'static str,
+    pub length: usize,
+    pub rank: u128,
+}
+
+/// One unit's result, `conform.ConformanceConfigResult` with no notes and no memo reach: the texts walked and shaped, the divergences counted by kind in the order each kind first appears, where each kind first appears, the first [`EXEMPLAR_LIMIT`] divergences, and the comparison modes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnitResult {
+    pub sequences: u64,
+    pub shaping_runs: u64,
+    pub by_kind: Vec<(&'static str, u64)>,
+    pub first_seen: Vec<(&'static str, (usize, u128, usize))>,
+    pub exemplars: Vec<Exemplar>,
+    pub modes: BTreeSet<&'static str>,
+}
+
+impl UnitResult {
+    /// The result as the JSON document `sweep_exec.sweep_font` reads: the counts, `divergences_by_kind` and `first_seen` as objects in first-seen order, each exemplar's divergence fields beside its length and rank, and the modes sorted.
+    pub fn json(&self, config: &str) -> String {
+        let by_kind: Vec<String> = self
+            .by_kind
+            .iter()
+            .map(|(kind, count)| format!("{}:{count}", json_string(kind)))
+            .collect();
+        let first_seen: Vec<String> = self
+            .first_seen
+            .iter()
+            .map(|(kind, (length, rank, within))| {
+                format!("{}:[{length},{rank},{within}]", json_string(kind))
+            })
+            .collect();
+        let exemplars: Vec<String> = self
+            .exemplars
+            .iter()
+            .map(|exemplar| {
+                format!(
+                    "{{\"text\":{},\"position\":{},\"expected\":{},\"got\":{},\"kind\":{},\"length\":{},\"rank\":{}}}",
+                    json_string(&exemplar.text),
+                    exemplar.position,
+                    json_string(&exemplar.expected),
+                    json_string(&exemplar.got),
+                    json_string(exemplar.kind),
+                    exemplar.length,
+                    exemplar.rank
+                )
+            })
+            .collect();
+        let modes: Vec<String> = self.modes.iter().map(|mode| json_string(mode)).collect();
+        format!(
+            "{{\"config\":{},\"sequences\":{},\"shaping_runs\":{},\"divergences_by_kind\":{{{}}},\"first_seen\":{{{}}},\"exemplars\":[{}],\"modes\":[{}]}}",
+            json_string(config),
+            self.sequences,
+            self.shaping_runs,
+            by_kind.join(","),
+            first_seen.join(","),
+            exemplars.join(","),
+            modes.join(",")
+        )
+    }
+}
+
+/// The sink the checks record one text's divergences into, `conform.DivergenceTally` over one text: every divergence is counted by kind, and while fewer than [`EXEMPLAR_LIMIT`] are kept it is kept in full, ranked by its text's place in `itertools.product` order over the alphabet. The first divergence of each kind also records where it appears, as the text's length, its rank, and its index among the text's divergences.
+pub struct Divergences<'r> {
+    result: &'r mut UnitResult,
+    text: &'r [u32],
+    positions: &'r [usize],
+    symbols: usize,
+    within: usize,
+}
+
+impl<'r> Divergences<'r> {
+    /// The sink for one text, given by its code points and by its symbols' alphabet positions over an alphabet of `symbols` symbols.
+    pub fn new(
+        result: &'r mut UnitResult,
+        text: &'r [u32],
+        positions: &'r [usize],
+        symbols: usize,
+    ) -> Self {
+        Self {
+            result,
+            text,
+            positions,
+            symbols,
+            within: 0,
+        }
+    }
+
+    /// `DivergenceTally._rank`: the text's symbols read as a number in base `symbols`.
+    fn rank(&self) -> u128 {
+        self.positions.iter().fold(0u128, |rank, position| {
+            rank * self.symbols as u128 + *position as u128
+        })
+    }
+
+    /// Records one divergence of `kind` at `position`. `detail` gives its expected and got strings, and is called only for a divergence kept in full.
+    pub fn append(
+        &mut self,
+        kind: &'static str,
+        position: i64,
+        detail: impl FnOnce() -> (String, String),
+    ) {
+        let within = self.within;
+        self.within += 1;
+        let result = &mut *self.result;
+        let fresh_kind = match result.by_kind.iter_mut().find(|(seen, _)| *seen == kind) {
+            Some((_, count)) => {
+                *count += 1;
+                false
+            }
+            None => {
+                result.by_kind.push((kind, 1));
+                true
+            }
+        };
+        let keep = result.exemplars.len() < EXEMPLAR_LIMIT;
+        if !(fresh_kind || keep) {
+            return;
+        }
+        let rank = self.rank();
+        let result = &mut *self.result;
+        if fresh_kind {
+            result
+                .first_seen
+                .push((kind, (self.text.len(), rank, within)));
+        }
+        if keep {
+            let (expected, got) = detail();
+            result.exemplars.push(Exemplar {
+                text: self
+                    .text
+                    .iter()
+                    .map(|codepoint| char::from_u32(*codepoint).expect("a text is code points"))
+                    .collect(),
+                position,
+                expected,
+                got,
+                kind,
+                length: self.text.len(),
+                rank,
+            });
+        }
+    }
+}
+
+/// `conform.zwnj_slots`: which slots came from a ZWNJ in the text, all of them false when the text holds none.
+pub fn zwnj_slots(text: &[u32], shaped: &[Glyph]) -> Vec<bool> {
+    let any = text.contains(&ZWNJ);
+    shaped
+        .iter()
+        .map(|glyph| any && text.get(glyph.cluster as usize) == Some(&ZWNJ))
+        .collect()
+}
+
+/// `conform._next_slot`: the first slot after `index` that is not hidden.
+fn next_slot(index: usize, hidden: &[bool]) -> Option<usize> {
+    (index + 1..hidden.len()).find(|following| !hidden[*following])
+}
+
+/// `conform._kern_after`: the kern the font adds to slot `index`'s advance before the slot `following`, 0 at the end of the run or beside a boundary glyph that has no side on that face, and `None` when the two glyphs have no facing pair.
+fn kern_after(
+    shaped: &[Glyph],
+    index: usize,
+    following: Option<usize>,
+    kern: &Kern,
+    boundary: &[bool],
+) -> Option<i64> {
+    let Some(following) = following else {
+        return Some(0);
+    };
+    let left = shaped[index].id;
+    let right = shaped[following].id;
+    let (left_boundary, right_boundary) = (boundary[left as usize], boundary[right as usize]);
+    if left_boundary && kern.leading[left as usize].is_none() {
+        return Some(0);
+    }
+    if right_boundary && kern.following[right as usize].is_none() {
+        return Some(0);
+    }
+    if left_boundary && right_boundary {
+        return Some(0);
+    }
+    kern.value(left, right)
+}
+
+/// `conform.check_glyph_names`: the shaped names against the expected ones, both normalized, with the ZWNJ slots dropped from both when only they differ in count.
+pub fn check_glyph_names(
+    shaped: &[Glyph],
+    hidden: &[bool],
+    expected: &[u32],
+    names: &Names,
+    sink: &mut Divergences<'_>,
+    modes: &mut BTreeSet<&'static str>,
+) {
+    let actual: Vec<u32> = shaped
+        .iter()
+        .zip(hidden)
+        .map(|(glyph, hidden)| {
+            if *hidden {
+                SENTINEL
+            } else {
+                names.actual(glyph.id)
+            }
+        })
+        .collect();
+    let dropped: (Vec<u32>, Vec<u32>);
+    let (actual, expected) = if actual.len() == expected.len() {
+        (actual.as_slice(), expected)
+    } else {
+        let without = |names: &[u32]| -> Vec<u32> {
+            names
+                .iter()
+                .copied()
+                .filter(|name| *name != SENTINEL)
+                .collect()
+        };
+        dropped = (without(&actual), without(expected));
+        if dropped.0.len() != dropped.1.len() {
+            sink.append("length", -1, || {
+                (
+                    format!("{} glyphs", expected.len()),
+                    format!("{} glyphs", actual.len()),
+                )
+            });
+            return;
+        }
+        modes.insert(ZWNJ_DROPPED);
+        (dropped.0.as_slice(), dropped.1.as_slice())
+    };
+    for (index, (want, got)) in (0i64..).zip(expected.iter().zip(actual)) {
+        if want != got {
+            sink.append("name", index, || {
+                (names.text(*want).to_owned(), names.text(*got).to_owned())
+            });
+            return;
+        }
+    }
+}
+
+/// `conform.check_join_gaps`: at every pair whose exit and entry anchors meet at one height, the two points must meet.
+pub fn check_join_gaps(
+    shaped: &[Glyph],
+    anchors: &[Anchors],
+    glyphs: &[String],
+    sink: &mut Divergences<'_>,
+) {
+    let mut pen: i64 = 0;
+    let mut origins: Vec<(i64, i64)> = Vec::with_capacity(shaped.len());
+    for glyph in shaped {
+        origins.push((pen + i64::from(glyph.x_offset), i64::from(glyph.y_offset)));
+        pen += i64::from(glyph.x_advance);
+    }
+    for index in 0..shaped.len().saturating_sub(1) {
+        let (left, right) = (shaped[index], shaped[index + 1]);
+        let (Some(exit), Some(entry)) = (
+            anchors[left.id as usize].exit,
+            anchors[right.id as usize].entry,
+        ) else {
+            continue;
+        };
+        let exit_point = (origins[index].0 + exit.0, origins[index].1 + exit.1);
+        let entry_point = (
+            origins[index + 1].0 + entry.0,
+            origins[index + 1].1 + entry.1,
+        );
+        if exit_point.1 == entry_point.1 && exit_point.0 != entry_point.0 {
+            sink.append("gap", index as i64, || {
+                (
+                    format!(
+                        "gap 0 at junction (exit ({}, {}))",
+                        exit_point.0, exit_point.1
+                    ),
+                    format!(
+                        "entry ({}, {}) ({} -> {})",
+                        entry_point.0,
+                        entry_point.1,
+                        glyphs[left.id as usize],
+                        glyphs[right.id as usize]
+                    ),
+                )
+            });
+            return;
+        }
+    }
+}
+
+/// `conform.check_break_advances`: every slot that does not exit into a join, ZWNJ slots skipped, must advance by its `hmtx` advance plus the kern before the slot after it, and the two glyphs at a break must be a facing pair of the kern assignment.
+pub fn check_break_advances(
+    shaped: &[Glyph],
+    hidden: &[bool],
+    anchors: Option<&[Anchors]>,
+    kern: &Kern,
+    facts: &Facts,
+    sink: &mut Divergences<'_>,
+) {
+    for (index, glyph) in shaped.iter().enumerate() {
+        if hidden[index] {
+            continue;
+        }
+        let following = next_slot(index, hidden);
+        if let (Some(following), Some(anchors)) = (following, anchors)
+            && let (Some(exit), Some(entry)) = (
+                anchors[glyph.id as usize].exit,
+                anchors[shaped[following].id as usize].entry,
+            )
+            && exit.1 == entry.1
+        {
+            continue;
+        }
+        let name = &facts.glyphs[glyph.id as usize];
+        let Some(kerned) = kern_after(shaped, index, following, kern, &facts.boundary) else {
+            let following = following.expect("a pair with no facing sides has a second glyph");
+            sink.append("kern-side", index as i64, || {
+                (
+                    format!(
+                        "a facing pair in kern-classes.json for {name} | {}",
+                        facts.glyphs[shaped[following].id as usize]
+                    ),
+                    "no facing pair of their sides".to_owned(),
+                )
+            });
+            return;
+        };
+        let want = facts.advances[glyph.id as usize] + kerned;
+        let got = i64::from(glyph.x_advance) - i64::from(glyph.x_offset);
+        if got != want {
+            sink.append("kern", index as i64, || {
+                (
+                    format!("advance {want} ({name}: hmtx plus kern {kerned})"),
+                    format!("advance {got}"),
+                )
+            });
+            return;
+        }
+    }
+}
+
+/// `conform.check_split_buffer`: the shaped buffer with its splitter slots dropped must match its splitter-separated segments shaped alone (`shape` shapes one segment), slot by slot on outline class, advance and offsets, with the kern a slot carries across one or more ZWNJ slots taken off its advance. `shape` failing is an error.
+pub fn check_split_buffer(
+    text: &[u32],
+    shaped: &[Glyph],
+    hidden: &[bool],
+    facts: &Facts,
+    shape: &mut ShapeSegment<'_>,
+    sink: &mut Divergences<'_>,
+) -> Result<(), String> {
+    let kept: Vec<usize> = (0..shaped.len())
+        .filter(|index| {
+            !text
+                .get(shaped[*index].cluster as usize)
+                .is_some_and(|codepoint| facts.splitters.contains(codepoint))
+        })
+        .collect();
+    let mut crossing: HashMap<usize, i64> = HashMap::default();
+    if let Some(kern) = &facts.kern {
+        for index in &kept {
+            if let Some(following) = next_slot(*index, hidden)
+                && following > index + 1
+            {
+                crossing.insert(
+                    *index,
+                    kern_after(shaped, *index, Some(following), kern, &facts.boundary).unwrap_or(0),
+                );
+            }
+        }
+    }
+    let mut split: Vec<Glyph> = Vec::new();
+    let mut segment_glyphs: Vec<Glyph> = Vec::new();
+    for segment in text
+        .split(|codepoint| facts.splitters.contains(codepoint))
+        .filter(|segment| !segment.is_empty())
+    {
+        shape(segment, &mut segment_glyphs)?;
+        split.extend_from_slice(&segment_glyphs);
+    }
+    if kept.len() != split.len() {
+        sink.append("split-length", -1, || {
+            (
+                format!("{} glyphs (split)", split.len()),
+                format!("{} glyphs (full)", kept.len()),
+            )
+        });
+        return Ok(());
+    }
+    let signature = |glyph: &Glyph, kern: i64| {
+        (
+            facts.outlines[glyph.id as usize],
+            i64::from(glyph.x_advance) - kern,
+            glyph.x_offset,
+            glyph.y_offset,
+        )
+    };
+    for (position, (index, split_glyph)) in (0i64..).zip(kept.iter().zip(&split)) {
+        let full_glyph = &shaped[*index];
+        if signature(full_glyph, crossing.get(index).copied().unwrap_or(0))
+            != signature(split_glyph, 0)
+        {
+            sink.append("split", position, || {
+                (
+                    format!("{} (split halves)", facts.glyphs[split_glyph.id as usize]),
+                    format!("{} (full)", facts.glyphs[full_glyph.id as usize]),
+                )
+            });
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// The texts of one length in `conform.sweep_texts` order: `itertools.product` over the alphabet's positions, the last position fixed at `last` when one is given, each text yielded as its symbols' positions, less the texts that hold no wanted position when `wanted` is given.
+pub struct LengthTexts<'w> {
+    symbols: usize,
+    free: usize,
+    positions: Vec<usize>,
+    wanted: Option<&'w [bool]>,
+    started: bool,
+    done: bool,
+}
+
+impl<'w> LengthTexts<'w> {
+    pub fn new(
+        symbols: usize,
+        length: usize,
+        last: Option<usize>,
+        wanted: Option<&'w [bool]>,
+    ) -> Self {
+        let mut positions = vec![0; length];
+        let free = match last {
+            Some(last) if length > 0 => {
+                positions[length - 1] = last;
+                length - 1
+            }
+            _ => length,
+        };
+        Self {
+            symbols,
+            free,
+            positions,
+            wanted,
+            started: false,
+            done: symbols == 0 || length == 0,
+        }
+    }
+
+    /// The next text's positions, or `None` once the length's texts are all yielded.
+    pub fn next_text(&mut self) -> Option<&[usize]> {
+        while !self.done {
+            if self.started {
+                let mut advanced = false;
+                for slot in (0..self.free).rev() {
+                    self.positions[slot] += 1;
+                    if self.positions[slot] < self.symbols {
+                        advanced = true;
+                        break;
+                    }
+                    self.positions[slot] = 0;
+                }
+                if !advanced {
+                    self.done = true;
+                    return None;
+                }
+            }
+            self.started = true;
+            let named = self
+                .wanted
+                .is_none_or(|wanted| self.positions.iter().any(|position| wanted[*position]));
+            if named {
+                return Some(&self.positions);
+            }
+        }
+        None
+    }
+}
+
+/// What one unit sweeps: the configuration name stamped on its result, the features HarfBuzz shapes with and the features the walk settles under, the maximum length, the last symbol's and the trigger letters' code points, the window ceiling, the engine's two mode flags, and whether progress lines and the walk's cache stats are written.
+pub struct UnitPlan<'a> {
+    pub config: &'a str,
+    pub features: Vec<&'a str>,
+    pub settle_features: Vec<&'a str>,
+    pub max_length: usize,
+    pub last: Option<u32>,
+    pub triggers: Vec<u32>,
+    pub memo_windows: Option<usize>,
+    pub simulated_prospect: bool,
+    pub follower_prefer_slots: bool,
+    pub progress: bool,
+    pub cache_stats: bool,
+}
+
+/// What the split-buffer check shapes one segment with: the code points in, the slots out.
+pub type ShapeSegment<'s> = dyn FnMut(&[u32], &mut Vec<Glyph>) -> Result<(), String> + 's;
+
+/// One unit's sweep: the shaper, the walk, the names, and the expected name of each settled record the walk has handed out.
+pub struct Unit<'i, 'f> {
+    facts: &'f Facts,
+    shaper: hb::Shaper,
+    features: hb::Features,
+    walk: Walk<'i>,
+    names: Names,
+    alphabet: Vec<RightToken>,
+    expected_of: Vec<Option<u32>>,
+}
+
+impl<'i, 'f> Unit<'i, 'f> {
+    /// Checks the facts against the spec and the font, and builds the walk and the shaper. The font's glyph count must be the facts' glyph count, every alphabet code point must be a symbol of the spec's alphabet, and every feature the walk settles under must be one the spec mentions.
+    pub fn open(
+        index: &'i SpecIndex,
+        facts: &'f Facts,
+        font: &std::path::Path,
+        plan: &UnitPlan<'_>,
+    ) -> Result<Self, String> {
+        let shaper = hb::Shaper::open(font)?;
+        if shaper.glyph_count() as usize != facts.glyphs.len() {
+            return Err(format!(
+                "{}: the font has {} glyphs and the facts name {}; the facts are another font's",
+                font.display(),
+                shaper.glyph_count(),
+                facts.glyphs.len()
+            ));
+        }
+        let alphabet = facts
+            .alphabet
+            .iter()
+            .map(|codepoint| {
+                symbol_at(index, i64::from(*codepoint))
+                    .map_err(|error| format!("the facts' alphabet: {error}"))
+            })
+            .collect::<Result<Vec<RightToken>, String>>()?;
+        let mut settle_features: Vec<Sym> = Vec::with_capacity(plan.settle_features.len());
+        for name in &plan.settle_features {
+            settle_features.push(
+                index
+                    .sym_of(name)
+                    .ok_or_else(|| format!("{name} is a feature the spec never mentions"))?,
+            );
+        }
+        let mut walk = Walk::new(
+            index,
+            settle_features,
+            EngineModes {
+                simulated_prospect: plan.simulated_prospect,
+                follower_prefer_slots: plan.follower_prefer_slots,
+                ..EngineModes::default()
+            },
+        );
+        walk.with_horizon(plan.max_length);
+        Ok(Self {
+            facts,
+            shaper,
+            features: hb::Features::new(&plan.features, &[])?,
+            walk,
+            names: Names::new(&facts.glyphs),
+            alphabet,
+            expected_of: Vec::new(),
+        })
+    }
+
+    /// The expected name of one formed token of the last text walked: a boundary's own label, or a settled letter's minted name, else its cell label.
+    fn expected(&mut self, token: RightToken, settled: Option<SettledId>) -> u32 {
+        let Some(id) = settled else {
+            return match token.kind() {
+                TokenKind::Space => self.names.expected("space"),
+                TokenKind::Zwnj => self.names.expected("uni200C"),
+                TokenKind::NamerDot => self.names.expected("periodcentered"),
+                kind => unreachable!("a formed text holds no {} token", kind.as_str()),
+            };
+        };
+        if let Some(Some(name)) = self.expected_of.get(id.index()) {
+            return *name;
+        }
+        let label = cell_label(self.walk.index(), &self.walk.settled(id).cell);
+        let name = match self.facts.cells.get(&label) {
+            Some(minted) => self.names.expected(minted),
+            None => self.names.expected(&label),
+        };
+        if self.expected_of.len() <= id.index() {
+            self.expected_of.resize(id.index() + 1, None);
+        }
+        self.expected_of[id.index()] = Some(name);
+        name
+    }
+
+    /// Sweeps the unit's texts, length by length, writing a progress line to stderr after each [`TEXT_CHUNK`] texts of a length and after a length's last texts when the plan asks for them, and the walk's cache stats once the texts are swept when it asks for those. Before each text the walk releases its memos and its engine's when they hold any window and the text's windows could take them past the ceiling, and otherwise its engine's alone once it has settled [`ENGINE_WINDOWS`] windows since the last release of either kind.
+    pub fn walk_unit(&mut self, plan: &UnitPlan<'_>) -> Result<UnitResult, String> {
+        let symbols = self.alphabet.len();
+        let last = match plan.last {
+            Some(codepoint) => Some(
+                self.facts
+                    .alphabet
+                    .iter()
+                    .position(|symbol| *symbol == codepoint)
+                    .ok_or_else(|| {
+                        format!("U+{codepoint:04X} is not a symbol of the facts' alphabet")
+                    })?,
+            ),
+            None => None,
+        };
+        let wanted: Option<Vec<bool>> = (!plan.triggers.is_empty()).then(|| {
+            self.facts
+                .alphabet
+                .iter()
+                .map(|symbol| plan.triggers.contains(symbol))
+                .collect()
+        });
+        let mut result = UnitResult::default();
+        let mut text: Vec<u32> = Vec::new();
+        let mut raw: Vec<RightToken> = Vec::new();
+        let mut formed: Vec<RightToken> = Vec::new();
+        let mut expected: Vec<u32> = Vec::new();
+        let mut shaped: Vec<Glyph> = Vec::new();
+        let mut engine_settles: u64 = 0;
+        for length in 1..=plan.max_length {
+            let mut texts = LengthTexts::new(symbols, length, last, wanted.as_deref());
+            let mut chunk: u64 = 0;
+            while let Some(positions) = texts.next_text() {
+                text.clear();
+                text.extend(
+                    positions
+                        .iter()
+                        .map(|position| self.facts.alphabet[*position]),
+                );
+                raw.clear();
+                raw.extend(positions.iter().map(|position| self.alphabet[*position]));
+                if let Some(ceiling) = plan.memo_windows
+                    && self.walk.memo_windows() > 0
+                    && self.walk.memo_windows() + length > ceiling
+                {
+                    self.walk.release();
+                    engine_settles = self.walk.settles();
+                } else if self.walk.settles() - engine_settles >= ENGINE_WINDOWS {
+                    self.walk.release_engine();
+                    engine_settles = self.walk.settles();
+                }
+                self.walk.walk_text(&raw, &mut formed)?;
+                expected.clear();
+                for (at, token) in formed.iter().enumerate() {
+                    let settled = self.walk.stream()[at];
+                    let name = self.expected(*token, settled);
+                    expected.push(name);
+                }
+                result.sequences += 1;
+                self.shaper.shape(&text, &self.features, &mut shaped)?;
+                result.shaping_runs += 1;
+                let hidden = zwnj_slots(&text, &shaped);
+                let mut modes = std::mem::take(&mut result.modes);
+                {
+                    let mut sink = Divergences::new(&mut result, &text, positions, symbols);
+                    if text
+                        .iter()
+                        .any(|codepoint| self.facts.splitters.contains(codepoint))
+                    {
+                        let (shaper, features) = (&mut self.shaper, &self.features);
+                        check_split_buffer(
+                            &text,
+                            &shaped,
+                            &hidden,
+                            self.facts,
+                            &mut |segment, out| shaper.shape(segment, features, out),
+                            &mut sink,
+                        )?;
+                    }
+                    check_glyph_names(
+                        &shaped,
+                        &hidden,
+                        &expected,
+                        &self.names,
+                        &mut sink,
+                        &mut modes,
+                    );
+                    if let Some(anchors) = &self.facts.anchors {
+                        check_join_gaps(&shaped, anchors, &self.facts.glyphs, &mut sink);
+                    }
+                    if let Some(kern) = &self.facts.kern {
+                        check_break_advances(
+                            &shaped,
+                            &hidden,
+                            self.facts.anchors.as_deref(),
+                            kern,
+                            self.facts,
+                            &mut sink,
+                        );
+                    }
+                }
+                result.modes = modes;
+                chunk += 1;
+                if chunk == TEXT_CHUNK {
+                    chunk = 0;
+                    if plan.progress {
+                        eprintln!("[p] shaped {}", result.sequences);
+                    }
+                }
+            }
+            if chunk > 0 && plan.progress {
+                eprintln!("[p] shaped {}", result.sequences);
+            }
+        }
+        if plan.cache_stats {
+            for line in self.walk.cache_stats(plan.config) {
+                eprintln!("{line}");
+            }
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slot(id: u32, cluster: u32, x_advance: i32, x_offset: i32) -> Glyph {
+        Glyph {
+            id,
+            cluster,
+            x_advance,
+            x_offset,
+            y_offset: 0,
+        }
+    }
+
+    /// Glyphs 0 `space`, 1 `uni200C`, 2 `a`, 3 `b`, 4 `periodcentered.lowered`, 5 `periodcentered`, with advances 100, 0, 300, 400, 200, 200; `a` exits and `b` enters at height 0, `a`'s exit 300 to the right of its origin and `b`'s entry at its own origin; and a kern assignment in which `a` leads into `b` by -50 and `b` into `a` by 0, `a` follows nothing, and `b` leads nothing past `b`.
+    fn facts() -> Facts {
+        let glyphs: Vec<String> = [
+            "space",
+            "uni200C",
+            "a",
+            "b",
+            "periodcentered.lowered",
+            "periodcentered",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let mut anchors = vec![Anchors::default(); glyphs.len()];
+        anchors[2].exit = Some((300, 0));
+        anchors[3].entry = Some((0, 0));
+        let mut values: HashMap<(u32, u32), i64> = HashMap::default();
+        values.insert((0, 1), -50);
+        values.insert((2, 3), 0);
+        let kern = Kern {
+            leading: vec![None, None, Some(0), Some(2), None, None],
+            following: vec![None, None, Some(3), Some(1), None, None],
+            values,
+        };
+        Facts {
+            advances: vec![100, 0, 300, 400, 200, 200],
+            outlines: vec![0, 1, 2, 3, 4, 4],
+            anchors: Some(anchors),
+            kern: Some(kern),
+            boundary: vec![true, true, false, false, true, true],
+            splitters: vec![0x20, ZWNJ],
+            alphabet: vec![0x20, 0x61, 0x62, ZWNJ],
+            cells: HashMap::default(),
+            glyphs,
+        }
+    }
+
+    fn sink_for<'r>(
+        result: &'r mut UnitResult,
+        text: &'r [u32],
+        positions: &'r [usize],
+    ) -> Divergences<'r> {
+        Divergences::new(result, text, positions, 4)
+    }
+
+    /// `sweep_texts`: with a last symbol, the texts of a length run over the other positions in product order, the rightmost fastest, and end in the symbol; without one every position runs; with wanted positions, only the texts holding one are yielded, and every text is when the last symbol is wanted.
+    #[test]
+    fn the_texts_of_a_length_come_in_product_order() {
+        let collect = |length: usize, last: Option<usize>, wanted: Option<&[bool]>| {
+            let mut texts = LengthTexts::new(3, length, last, wanted);
+            let mut out: Vec<Vec<usize>> = Vec::new();
+            while let Some(positions) = texts.next_text() {
+                out.push(positions.to_vec());
+            }
+            assert!(texts.next_text().is_none(), "the texts stay finished");
+            out
+        };
+        assert_eq!(collect(1, Some(2), None), vec![vec![2]]);
+        assert_eq!(collect(1, None, None), vec![vec![0], vec![1], vec![2]]);
+        assert_eq!(
+            collect(3, Some(1), None),
+            vec![
+                vec![0, 0, 1],
+                vec![0, 1, 1],
+                vec![0, 2, 1],
+                vec![1, 0, 1],
+                vec![1, 1, 1],
+                vec![1, 2, 1],
+                vec![2, 0, 1],
+                vec![2, 1, 1],
+                vec![2, 2, 1],
+            ]
+        );
+        let wanted = [false, false, true];
+        assert_eq!(
+            collect(3, Some(0), Some(&wanted)),
+            vec![
+                vec![0, 2, 0],
+                vec![1, 2, 0],
+                vec![2, 0, 0],
+                vec![2, 1, 0],
+                vec![2, 2, 0],
+            ]
+        );
+        assert_eq!(collect(2, Some(2), Some(&wanted)).len(), 3);
+        assert_eq!(
+            collect(2, None, Some(&wanted)),
+            vec![vec![0, 2], vec![1, 2], vec![2, 0], vec![2, 1], vec![2, 2]]
+        );
+        assert!(LengthTexts::new(0, 2, None, None).next_text().is_none());
+    }
+
+    /// The tally counts every divergence, keeps the first twenty in full with their text's product-order rank, and records each kind where it first appears, with the divergence's index among its text's divergences; a kind first seen after the exemplars are full still records where.
+    #[test]
+    fn the_tally_keeps_twenty_and_records_where_each_kind_first_appears() {
+        let mut result = UnitResult::default();
+        let text = [0x61, 0x62, 0x20];
+        let positions = [1, 2, 0];
+        for _ in 0..25 {
+            let mut sink = sink_for(&mut result, &text, &positions);
+            sink.append("name", 0, || ("x".to_owned(), "y".to_owned()));
+        }
+        let mut sink = sink_for(&mut result, &text, &positions);
+        sink.append("gap", 2, || {
+            unreachable!("a divergence past the exemplars is not spelled")
+        });
+        sink.append("kern", 1, || unreachable!("nor is this one"));
+        assert_eq!(result.by_kind, vec![("name", 25), ("gap", 1), ("kern", 1)]);
+        assert_eq!(result.exemplars.len(), EXEMPLAR_LIMIT);
+        let rank = 4 * 4 + 2 * 4;
+        assert_eq!(
+            result.first_seen,
+            vec![
+                ("name", (3, rank, 0)),
+                ("gap", (3, rank, 0)),
+                ("kern", (3, rank, 1))
+            ]
+        );
+        assert_eq!(
+            result.exemplars[0],
+            Exemplar {
+                text: "ab ".to_owned(),
+                position: 0,
+                expected: "x".to_owned(),
+                got: "y".to_owned(),
+                kind: "name",
+                length: 3,
+                rank,
+            }
+        );
+        assert_eq!(
+            result.json("default"),
+            format!(
+                "{{\"config\":\"default\",\"sequences\":0,\"shaping_runs\":0,\"divergences_by_kind\":{{\"name\":25,\"gap\":1,\"kern\":1}},\"first_seen\":{{\"name\":[3,{rank},0],\"gap\":[3,{rank},0],\"kern\":[3,{rank},1]}},\"exemplars\":[{}],\"modes\":[]}}",
+                vec![format!("{{\"text\":\"ab \",\"position\":0,\"expected\":\"x\",\"got\":\"y\",\"kind\":\"name\",\"length\":3,\"rank\":{rank}}}"); EXEMPLAR_LIMIT].join(",")
+            )
+        );
+    }
+
+    /// The names comparison: a ZWNJ slot and an expected ZWNJ name compare as the sentinel, `periodcentered.lowered` as `periodcentered`, a count that differs only by ZWNJ slots compares with them dropped and records the mode, any other count difference is a length divergence, and the first differing name is a name divergence at its index.
+    #[test]
+    fn the_names_compare_after_normalization() {
+        let facts = facts();
+        let mut names = Names::new(&facts.glyphs);
+        let text = [0x61, ZWNJ, 0xB7];
+        let shaped = [slot(2, 0, 300, 0), slot(0, 1, 0, 0), slot(4, 2, 200, 0)];
+        let hidden = zwnj_slots(&text, &shaped);
+        assert_eq!(hidden, vec![false, true, false]);
+        let a = names.expected("a");
+        let zwnj = names.expected("uni200C");
+        let dot = names.expected("periodcentered");
+        assert_eq!(zwnj, SENTINEL);
+        let check = |expected: &[u32]| {
+            let mut result = UnitResult::default();
+            let mut modes = BTreeSet::new();
+            let positions = [1, 3, 0];
+            let mut sink = sink_for(&mut result, &text, &positions);
+            check_glyph_names(&shaped, &hidden, expected, &names, &mut sink, &mut modes);
+            (result, modes)
+        };
+        let (clean, modes) = check(&[a, zwnj, dot]);
+        assert!(clean.by_kind.is_empty() && modes.is_empty());
+        let (dropped, modes) = check(&[a, dot]);
+        assert!(dropped.by_kind.is_empty());
+        assert_eq!(modes.into_iter().collect::<Vec<_>>(), vec![ZWNJ_DROPPED]);
+        let (short, _) = check(&[a]);
+        assert_eq!(
+            (short.exemplars[0].kind, short.exemplars[0].position),
+            ("length", -1)
+        );
+        assert_eq!(
+            (&*short.exemplars[0].expected, &*short.exemplars[0].got),
+            ("1 glyphs", "3 glyphs")
+        );
+        let b = names
+            .texts
+            .iter()
+            .position(|text| text == "b")
+            .expect("b is a glyph") as u32;
+        let (named, _) = check(&[a, b, dot]);
+        assert_eq!(named.by_kind, vec![("name", 1)]);
+        assert_eq!(
+            (
+                named.exemplars[0].position,
+                &*named.exemplars[0].expected,
+                &*named.exemplars[0].got
+            ),
+            (1, "b", "<zwnj>")
+        );
+    }
+
+    /// A join whose exit and entry meet at one height must meet at one point; a gap names both points and both glyphs, and a pair at two heights is no join.
+    #[test]
+    fn a_join_gap_names_both_points() {
+        let facts = facts();
+        let anchors = facts.anchors.as_ref().expect("the fixture has anchors");
+        let text = [0x61, 0x62];
+        let positions = [1, 2];
+        let gap = |advance: i32| {
+            let mut result = UnitResult::default();
+            let mut sink = sink_for(&mut result, &text, &positions);
+            check_join_gaps(
+                &[slot(2, 0, advance, 0), slot(3, 1, 400, 0)],
+                anchors,
+                &facts.glyphs,
+                &mut sink,
+            );
+            result
+        };
+        assert!(gap(300).by_kind.is_empty());
+        let wide = gap(350);
+        assert_eq!(wide.by_kind, vec![("gap", 1)]);
+        assert_eq!(
+            (&*wide.exemplars[0].expected, &*wide.exemplars[0].got),
+            (
+                "gap 0 at junction (exit (300, 0))",
+                "entry (350, 0) (a -> b)"
+            )
+        );
+    }
+
+    /// A break's advance is the glyph's `hmtx` advance plus the kern before the next glyph that is not a ZWNJ slot; a join is skipped; a pair whose sides are no facing pair is a kern-side divergence, and a wrong advance a kern divergence; a boundary glyph with no side kerns by nothing.
+    #[test]
+    fn a_break_advances_by_its_kern() {
+        let facts = facts();
+        let kern = facts.kern.as_ref().expect("the fixture kerns");
+        let check = |text: &[u32], shaped: &[Glyph], anchors: Option<&[Anchors]>| {
+            let mut result = UnitResult::default();
+            let positions = vec![0; text.len()];
+            let hidden = zwnj_slots(text, shaped);
+            let mut sink = sink_for(&mut result, text, &positions);
+            check_break_advances(shaped, &hidden, anchors, kern, &facts, &mut sink);
+            result
+        };
+        let anchors = facts.anchors.as_deref();
+        let joined = [slot(2, 0, 300, 0), slot(3, 1, 400, 0)];
+        assert!(check(&[0x61, 0x62], &joined, anchors).by_kind.is_empty());
+        let unjoined = check(&[0x61, 0x62], &joined, None);
+        assert_eq!(unjoined.by_kind, vec![("kern", 1)]);
+        assert_eq!(
+            (
+                &*unjoined.exemplars[0].expected,
+                &*unjoined.exemplars[0].got
+            ),
+            ("advance 250 (a: hmtx plus kern -50)", "advance 300")
+        );
+        let across = [slot(2, 0, 250, 0), slot(1, 1, 0, 0), slot(3, 2, 400, 0)];
+        assert!(check(&[0x61, ZWNJ, 0x62], &across, None).by_kind.is_empty());
+        let sideless = check(
+            &[0x62, 0x62],
+            &[slot(3, 0, 400, 0), slot(3, 1, 400, 0)],
+            None,
+        );
+        assert_eq!(sideless.by_kind, vec![("kern-side", 1)]);
+        assert_eq!(
+            (
+                &*sideless.exemplars[0].expected,
+                &*sideless.exemplars[0].got
+            ),
+            (
+                "a facing pair in kern-classes.json for b | b",
+                "no facing pair of their sides"
+            )
+        );
+        let spaced = [slot(2, 0, 300, 0), slot(0, 1, 100, 0)];
+        assert!(check(&[0x61, 0x20], &spaced, None).by_kind.is_empty());
+    }
+
+    /// The split-buffer check drops the splitter slots, shapes each segment alone, and compares slot by slot with the kern across a ZWNJ taken off; a different count is a split-length divergence and a different slot a split divergence naming both glyphs.
+    #[test]
+    fn a_split_buffer_matches_its_segments() {
+        let facts = facts();
+        let text = [0x61, ZWNJ, 0x62];
+        let positions = [1, 3, 2];
+        let full = [slot(2, 0, 250, 0), slot(1, 1, 0, 0), slot(3, 2, 400, 0)];
+        let hidden = zwnj_slots(&text, &full);
+        let check = |segments: &[&[Glyph]]| {
+            let mut result = UnitResult::default();
+            let mut sink = sink_for(&mut result, &text, &positions);
+            let mut asked: Vec<Vec<u32>> = Vec::new();
+            let mut next = segments.iter();
+            check_split_buffer(
+                &text,
+                &full,
+                &hidden,
+                &facts,
+                &mut |segment, out| {
+                    asked.push(segment.to_vec());
+                    out.clear();
+                    out.extend_from_slice(next.next().expect("one shape a segment"));
+                    Ok(())
+                },
+                &mut sink,
+            )
+            .expect("the stand-in shaper shapes");
+            assert_eq!(asked, vec![vec![0x61], vec![0x62]]);
+            result
+        };
+        assert!(
+            check(&[&[slot(2, 0, 300, 0)], &[slot(3, 0, 400, 0)]])
+                .by_kind
+                .is_empty()
+        );
+        let moved = check(&[&[slot(2, 0, 300, 0)], &[slot(3, 0, 400, 50)]]);
+        assert_eq!(moved.by_kind, vec![("split", 1)]);
+        assert_eq!(
+            (
+                moved.exemplars[0].position,
+                &*moved.exemplars[0].expected,
+                &*moved.exemplars[0].got
+            ),
+            (1, "b (split halves)", "b (full)")
+        );
+        let short = check(&[&[slot(2, 0, 300, 0)], &[]]);
+        assert_eq!(short.by_kind, vec![("split-length", 1)]);
+        assert_eq!(
+            (&*short.exemplars[0].expected, &*short.exemplars[0].got),
+            ("1 glyphs (split)", "2 glyphs (full)")
+        );
+    }
+
+    /// A facts file reads into its per-glyph tables, and one whose per-glyph list is short, which names a glyph twice, or which is in another format is refused with a message naming what is wrong.
+    #[test]
+    fn a_facts_file_reads_and_a_malformed_one_is_refused() {
+        let good = r#"{"format":"ams-sweep-facts/1","glyphs":["space","a","b"],"advances":[100,300,400],"outlines":[0,1,1],"anchors":[[null,null],[null,[300,0]],[[0,0],null]],"kern":{"leading":{"a":"L","zzz":"L"},"following":{"b":"F"},"values":[["L","F",-50]]},"boundary_glyphs":["space","periodcentered"],"splitters":[32,8204],"alphabet":[32,97,98],"cells":[["qsA.half","a"]]}"#;
+        let facts = Facts::read(good).expect("the facts read");
+        assert_eq!(facts.advances, vec![100, 300, 400]);
+        assert_eq!(facts.boundary, vec![true, false, false]);
+        let anchors = facts.anchors.as_ref().expect("anchors");
+        assert_eq!(anchors[1].exit, Some((300, 0)));
+        assert_eq!(anchors[2].entry, Some((0, 0)));
+        let kern = facts.kern.as_ref().expect("kern");
+        assert_eq!(kern.value(1, 2), Some(-50));
+        assert_eq!(kern.value(2, 1), None);
+        assert_eq!(facts.cells.get("qsA.half").map(String::as_str), Some("a"));
+        for (broken, needle) in [
+            (
+                good.replace("[100,300,400]", "[100,300]"),
+                "advances hold 2 entries for 3 glyphs",
+            ),
+            (
+                good.replace(r#"["space","a","b"]"#, r#"["space","a","a"]"#),
+                "the glyph \"a\" twice",
+            ),
+            (
+                good.replace("ams-sweep-facts/1", "ams-sweep-facts/0"),
+                "not \"ams-sweep-facts/1\"",
+            ),
+            (good.replace(r#""kern":{"#, r#""kerning":{"#), "no \"kern\""),
+        ] {
+            let error = Facts::read(&broken).expect_err(needle);
+            assert!(error.contains(needle), "{error}");
+        }
+    }
+}

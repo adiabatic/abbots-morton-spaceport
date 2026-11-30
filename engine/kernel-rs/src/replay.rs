@@ -1,12 +1,10 @@
-//! The string replay behind the `replay-strings` subcommand. It walks every text up to the sweep's maximum length window by window, applies the folded rules first-match with each settled left fed forward, and checks each window's rule outcome against this engine's settlement of the same window. It restates `conform._SettledWindowWalk` and `witness._first_matching_rule` over the persisted rules instead of the compiled font. After read-back and the fold's partition assertion, the one data-dependent property left to check is completeness: a live raw window that the fixpoint left at `#NA` or never reached gets a wildcard or default rule in the font, and this walk compares that rule's result with the engine's.
+//! The string replay behind the `replay-strings` subcommand. It walks every text up to the sweep's maximum length window by window through the settled-window walk ([`crate::walk`]), applies the folded rules first-match with each settled left fed forward, and checks each window's rule outcome against this engine's settlement of the same window. It restates `conform._SettledWindowWalk` and `witness._first_matching_rule` over the persisted rules instead of the compiled font. After read-back and the fold's partition assertion, the one data-dependent property left to check is completeness: a live raw window that the fixpoint left at `#NA` or never reached gets a wildcard or default rule in the font, and this walk compares that rule's result with the engine's.
 //!
-//! The walk reads a window as the conformance sweep's `conform._window_rights` does. The right slots are the raw labels of the formed token stream, out to the fourth slot. The first slot past the end is `#EDGE`, and every slot after a boundary, the edge, or `#NA` is `#NA`, because no record reads past a boundary. The engine receives the raw tokens themselves, padded with the edge, as `_SettledWindowWalk._rights` passes them. The left slot is the settled cell's label. The fixpoint's partition premise is that each such label names one left state, and `fixpoint`'s `partition_error` fails the build when it does not.
-//!
-//! Ligatures form first, greedy and longest-first over the modeled sequences, and a match is skipped when the section 5.7 guard blocks it over the two raw tokens after it. This restates `settle.form_ligatures` over [`GuardState`], so the walk settles the token stream the emitted formation lookup produces.
+//! The walk forms ligatures and keys each window as [`crate::walk`] describes, the conformance sweep's way. A rule's input slot reads the formed token's raw label, or after a ZWNJ the ZWNJ lock's locked name, and its other five slots read the window's key.
 //!
 //! The walk's memo is also the build's settle memo. A walk asked for it keeps a row store ([`RowStore`]): one row a distinct window, filed when the walk first settles the window, keyed on the input rune, the settled left, and the four raw rights, beside the settled record. That is the key `conform._SettledWindowWalk` uses, in this crate's labels. The input is its `right_token_label`, or after a ZWNJ the ZWNJ lock's locked name. The rights are raw labels. The left is a boundary label where the reach stops and otherwise an index into the record table, because `cell_label` and `geometry.display_name` are two formats of one function of the cell and the Python side converts an index to its own label. The marker renaming also happens on the Python side (`conform.read_replay_memo`, over `model.raw_rename_map`), so the crate never needs a configuration's marker names and the memo holds only raw labels and record indexes. After a passing walk, [`Replay::write_window_memo`] writes the store at the path it is given, uncompressed like every file this crate writes. On a full replay `kernel_exec.replay_memo_walk` names a pipe the process inherits as that path, read by the configuration's absorb worker as the rows arrive (`run_build.replay_and_absorb`), so the memo never reaches the disk; a reader that closes the pipe early ends the write and not the walk.
 //!
-//! The walk is partitioned by last symbol. With no last symbol given, each symbol of the alphabet in turn is a unit: the texts ending in it, lengths 1 through the maximum, in the order a walk narrowed to that symbol walks them. Within a unit each window key is settled once and every later occurrence is a memo lookup, and after each unit the walk releases its memo and its engine's memos, so it holds one unit's memos at a time. A window whose key can recur in a text ending in another symbol stays in a side memo that the unit releases leave alone, so no window is settled twice and a walk's window count is its count of distinct windows. The key alone decides that at the window's first settle ([`Replay::crosses`]): a window crosses units when a boundary in its rights, or four letters there, leave room for another raw token within the maximum length, a superset of the windows that do cross. When the text set sets a ceiling, the walk also clears its memos, the side memo with them, before any text that could exceed it. A window met again after a ceiling release is settled again with the same result, because every memo here is a pure cache and a left label names one left state. A walk can write its memo only if it never released it under a ceiling. A miss costs one engine call in the same process, with no batched round trip and no shaper, which is why walking every text is affordable here and not in Python. The cost still grows with the number of distinct raw windows, which is the alphabet size to the power of the maximum length, so each build walks to the conformance sweep's maximum length (`run_build.REPLAY_MAX_LENGTH`) and deeper walks belong to the periodic sweep. Under the window locality rule in `doc/engine-design.md` §10, a rune edit needs only the texts naming an edited family or a rune whose records read one, so `run_build` passes those families and the walk skips every other text. A walk can also be narrowed to the texts ending in one alphabet symbol ([`TextSet::last`]), one unit with no unit release, which is how the deep replay (`engine/tools/deep_replay.py`) runs in units of one configuration and one last symbol.
+//! The walk is partitioned by last symbol. With no last symbol given, each symbol of the alphabet in turn is a unit: the texts ending in it, lengths 1 through the maximum, in the order a walk narrowed to that symbol walks them. Within a unit each window key is settled once and every later occurrence is a memo lookup, and after each unit the walk releases its memo and its engine's memos, so it holds one unit's memos at a time. A window whose key can recur in a text ending in another symbol stays in a side memo that the unit releases leave alone, so no window is settled twice and a walk's window count is its count of distinct windows. The key alone decides that at the window's first settle ([`crate::walk::Walk::crosses`]): a window crosses units when a boundary in its rights, or four letters there, leave room for another raw token within the maximum length, a superset of the windows that do cross. When the text set sets a ceiling, the walk also clears its memos, the side memo with them, before any text that could exceed it. A window met again after a ceiling release is settled again with the same result, because every memo here is a pure cache and a left label names one left state. A walk can write its memo only if it never released it under a ceiling. A miss costs one engine call in the same process, with no batched round trip and no shaper, which is why walking every text is affordable here and not in Python. The cost still grows with the number of distinct raw windows, which is the alphabet size to the power of the maximum length, so each build walks to the conformance sweep's maximum length (`run_build.REPLAY_MAX_LENGTH`) and deeper walks belong to the periodic sweep. Under the window locality rule in `doc/engine-design.md` §10, a rune edit needs only the texts naming an edited family or a rune whose records read one, so `run_build` passes those families and the walk skips every other text. A walk can also be narrowed to the texts ending in one alphabet symbol ([`TextSet::last`]), one unit with no unit release, which is how the deep replay (`engine/tools/deep_replay.py`) runs in units of one configuration and one last symbol.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -14,17 +12,14 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::emit::json_string;
-use crate::engine::{CacheSize, Engine, EngineModes, Slots};
-use crate::fixpoint::{EDGE_LABEL, locked_glyph_name, resident_kb, right_token_label};
-use crate::fold::{NA_LABEL, Rule};
-use crate::guard::GuardState;
+use crate::engine::{CacheSize, EngineModes};
+use crate::fixpoint::resident_kb;
+use crate::fold::Rule;
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::model::Sym;
-use crate::types::{
-    EDGE, LeftContext, RightToken, Settled, SettledId, SettledPool, TokenKind, ZWNJ, cell_label,
-    settled_json,
-};
+use crate::types::{RightToken, SettledId, TokenKind, settled_json};
+use crate::walk::{Labels, Walk, WindowKey, spell_text, spell_window};
 
 /// One configuration's walk totals: the texts walked, the window settles made and checked, and the texts the family filter left out. `windows` counts each distinct window once, unit releases and the side memo notwithstanding, on a walk that never releases its memos under a ceiling, and again each time a window is met after a ceiling release.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -153,149 +148,6 @@ fn wanted_positions(index: &SpecIndex, alphabet: &[RightToken], families: &[Sym]
     wanted
 }
 
-/// The modeled ligature sequences in `settle.form_ligatures`' order, longest first with ties in declaration order, grouped by first rune so a position reads only the sequences its own rune can start.
-struct Formation<'i> {
-    by_lead: HashMap<Sym, Vec<(Vec<Sym>, Sym)>>,
-    guard: GuardState<'i>,
-}
-
-impl<'i> Formation<'i> {
-    fn new(index: &'i SpecIndex) -> Self {
-        let mut sequences: Vec<(Vec<Sym>, Sym)> = index
-            .runes()
-            .iter()
-            .filter_map(|(name, rune)| {
-                rune.sequence
-                    .as_ref()
-                    .map(|sequence| (sequence.clone(), *name))
-            })
-            .collect();
-        sequences.sort_by_key(|(sequence, _)| std::cmp::Reverse(sequence.len()));
-        let mut by_lead: HashMap<Sym, Vec<(Vec<Sym>, Sym)>> = HashMap::default();
-        for (sequence, name) in sequences {
-            by_lead
-                .entry(sequence[0])
-                .or_default()
-                .push((sequence, name));
-        }
-        Self {
-            by_lead,
-            guard: GuardState::new(index),
-        }
-    }
-
-    /// Ligature formation (GSUB lookup type 4) over one raw token run, greedy left to right and longest sequence first. A match is skipped when the guard blocks it over the two raw tokens after it.
-    fn form(&mut self, tokens: &[RightToken], formed: &mut Vec<RightToken>) -> Result<(), String> {
-        formed.clear();
-        let mut at = 0;
-        while at < tokens.len() {
-            let mut matched: Option<(Sym, usize)> = None;
-            if let Some(lead) = tokens[at].rune()
-                && let Some(candidates) = self.by_lead.get(&lead)
-            {
-                for (sequence, name) in candidates {
-                    let end = at + sequence.len();
-                    if end > tokens.len()
-                        || !sequence
-                            .iter()
-                            .zip(&tokens[at..end])
-                            .all(|(part, token)| token.rune() == Some(*part))
-                    {
-                        continue;
-                    }
-                    let right1 = tokens.get(end).copied().unwrap_or(EDGE);
-                    let right2 = tokens.get(end + 1).copied().unwrap_or(EDGE);
-                    if self
-                        .guard
-                        .formation_blocked(*name, right1, right2)
-                        .map_err(|error| error.to_string())?
-                    {
-                        continue;
-                    }
-                    matched = Some((*name, sequence.len()));
-                    break;
-                }
-            }
-            match matched {
-                Some((name, width)) => {
-                    formed.push(
-                        self.guard
-                            .index()
-                            .letter(name)
-                            .expect("a ligature is a modeled rune"),
-                    );
-                    at += width;
-                }
-                None => {
-                    formed.push(tokens[at]);
-                    at += 1;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-/// The label pool a walk keys its windows and rules through: each label text once, its id, and whether it is one of the five labels that end a window's reach. The shipped-order walk (`shipped_order.rs`) uses the same pool.
-pub(crate) struct Labels {
-    ids: HashMap<Rc<str>, u32>,
-    texts: Vec<Rc<str>>,
-    boundaryish: Vec<bool>,
-    edge: u32,
-    na: u32,
-}
-
-impl Labels {
-    pub(crate) fn new() -> Self {
-        let mut labels = Self {
-            ids: HashMap::default(),
-            texts: Vec::new(),
-            boundaryish: Vec::new(),
-            edge: 0,
-            na: 0,
-        };
-        labels.edge = labels.intern(EDGE_LABEL);
-        labels.na = labels.intern(NA_LABEL);
-        for boundary in ["space", "uni200C", "periodcentered"] {
-            labels.intern(boundary);
-        }
-        for id in 0..labels.texts.len() {
-            labels.boundaryish[id] = true;
-        }
-        labels
-    }
-
-    pub(crate) fn intern(&mut self, text: &str) -> u32 {
-        if let Some(&id) = self.ids.get(text) {
-            return id;
-        }
-        let id = u32::try_from(self.texts.len())
-            .expect("a walk spells far fewer than four billion labels");
-        let shared: Rc<str> = Rc::from(text);
-        self.ids.insert(Rc::clone(&shared), id);
-        self.texts.push(shared);
-        self.boundaryish.push(false);
-        id
-    }
-
-    pub(crate) fn text(&self, id: u32) -> &str {
-        &self.texts[id as usize]
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.texts.len()
-    }
-
-    fn capacity(&self) -> usize {
-        self.ids.capacity()
-    }
-
-    /// Whether a slot holding this label ends the window's reach, so that every later slot is `#NA` (`conform._window_rights`). True for a boundary, the edge, and `#NA`.
-    fn stops_reach(&self, id: u32) -> bool {
-        self.boundaryish[id as usize]
-    }
-}
-
 /// One rule as the walk matches it: the backtrack and four lookahead slots as sorted id lists, `None` for an unconstrained slot, and the outcome's id.
 struct IndexedRule {
     slots: [Option<Vec<u32>>; 5],
@@ -366,16 +218,6 @@ const ROW_IDS: usize = 7;
 
 /// The bytes one narrow row store chunk takes. macOS's allocator keeps a freed block of up to 2.0 MB resident in the process and returns one of 2.2 MB or more to the system (`var/keep/ram-inventory/v2/skeptic-wa/medium_threshold_probe.py`), so a chunk this size, and a widened one at twice it, goes back to the system as soon as the writer frees it.
 const ROW_CHUNK_BYTES: usize = 4 << 20;
-
-/// One memoized window: the input rune, the settled left's label, and the four right labels, `#NA` after a boundary or the edge.
-type WindowKey = (Sym, u32, [u32; 4]);
-
-/// A memoized window's result: the id of the settled record and the label the next window's left slot reads.
-#[derive(Clone, Copy)]
-struct Outcome {
-    id: crate::types::SettledId,
-    label: u32,
-}
 
 /// What became of a window memo [`Replay::write_window_memo`] wrote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -524,22 +366,10 @@ impl RowStore {
 
 /// One configuration's walk over its text set, with the disagreements it has found.
 pub struct Replay<'i> {
-    index: &'i SpecIndex,
-    engine: Engine<'i>,
-    formation: Formation<'i>,
-    labels: Labels,
+    walk: Walk<'i>,
     rules: RuleIndex,
-    memo: HashMap<WindowKey, Outcome>,
-    /// The windows a later unit can meet again ([`Replay::crosses`]), kept through the unit releases.
-    side: HashMap<WindowKey, Outcome>,
-    /// The maximum length of a walk taken by unit, which [`Replay::crosses`] reads, or `None` while every window stays in `memo`.
-    partition: Option<usize>,
     /// For a walk that writes its memo ([`Replay::keep_rows`]), every window it has settled, one row each.
     rows: Option<RowStore>,
-    pool: SettledPool,
-    id_labels: Vec<u32>,
-    input_labels: HashMap<Sym, u32>,
-    locked_labels: HashMap<Sym, u32>,
     disagreements: Vec<String>,
     /// Every window a disagreement has been named for, so a window met again after a ceiling release is not named twice.
     disagreed: HashSet<WindowKey>,
@@ -552,37 +382,19 @@ pub struct Replay<'i> {
 }
 
 impl<'i> Replay<'i> {
-    /// A walk over `rules` under the mode set `modes` names, for the features one configuration resolved to. The engine keeps its trace memo, because the text set reaches the same windows many times, and a memo hit replays the window's fired delta, so a warm engine returns what a cold one would. It keeps no ranking, because the walk reads only the settled record.
+    /// A walk over `rules` under the mode set `modes` names, for the features one configuration resolved to. The walk's engine keeps its trace memo and no ranking ([`Walk::new`]).
     pub fn new(
         index: &'i SpecIndex,
         features: Vec<Sym>,
         modes: EngineModes,
         rules: &[Rule],
     ) -> Self {
-        let mut labels = Labels::new();
-        let rules = RuleIndex::new(&mut labels, rules);
+        let mut walk = Walk::new(index, features, modes);
+        let rules = RuleIndex::new(&mut walk.labels, rules);
         Self {
-            index,
-            engine: Engine::with_modes(
-                index,
-                features,
-                EngineModes {
-                    trace_memo: true,
-                    explain_ranking: false,
-                    ..modes
-                },
-            ),
-            formation: Formation::new(index),
-            labels,
+            walk,
             rules,
-            memo: HashMap::default(),
-            side: HashMap::default(),
-            partition: None,
             rows: None,
-            pool: SettledPool::default(),
-            id_labels: Vec::new(),
-            input_labels: HashMap::default(),
-            locked_labels: HashMap::default(),
             disagreements: Vec::new(),
             disagreed: HashSet::default(),
             releases: 0,
@@ -606,25 +418,26 @@ impl<'i> Replay<'i> {
         let Some((config, mut lines)) = self.cache_stats.take() else {
             return Vec::new();
         };
-        let walk = [
-            CacheSize::of("walk_memo", self.memo.len(), self.memo.capacity()),
-            CacheSize::of("side_memo", self.side.len(), self.side.capacity()),
-            CacheSize::of("walk_pool", self.pool.len(), self.pool.capacity()),
+        let walk = &self.walk;
+        let tables = [
+            CacheSize::of("walk_memo", walk.memo.len(), walk.memo.capacity()),
+            CacheSize::of("side_memo", walk.side.len(), walk.side.capacity()),
+            CacheSize::of("walk_pool", walk.pool.len(), walk.pool.capacity()),
             CacheSize::of(
                 "walk_id_labels",
-                self.id_labels.len(),
-                self.id_labels.capacity(),
+                walk.id_labels.len(),
+                walk.id_labels.capacity(),
             ),
-            CacheSize::of("walk_labels", self.labels.len(), self.labels.capacity()),
+            CacheSize::of("walk_labels", walk.labels.len(), walk.labels.capacity()),
             CacheSize::of(
                 "walk_input_labels",
-                self.input_labels.len(),
-                self.input_labels.capacity(),
+                walk.input_labels.len(),
+                walk.input_labels.capacity(),
             ),
             CacheSize::of(
                 "walk_locked_labels",
-                self.locked_labels.len(),
-                self.locked_labels.capacity(),
+                walk.locked_labels.len(),
+                walk.locked_labels.capacity(),
             ),
             CacheSize::of(
                 "walk_disagreed",
@@ -632,13 +445,13 @@ impl<'i> Replay<'i> {
                 self.disagreed.capacity(),
             ),
         ];
-        let engine = self.engine.cache_stats();
-        for size in walk.iter().chain(&engine) {
+        let engine = walk.engine.cache_stats();
+        for size in tables.iter().chain(&engine) {
             lines.push(size.line(&config));
         }
         lines.push(format!(
             "[c] {config} elimination_text bytes={}",
-            self.engine.elimination_text_bytes()
+            walk.engine.elimination_text_bytes()
         ));
         lines.push(format!("[c] {config} releases count={}", self.releases));
         lines.push(format!("[c] {config} units count={}", self.units));
@@ -673,9 +486,10 @@ impl<'i> Replay<'i> {
         if let Some((config, lines)) = self.cache_stats.as_mut() {
             let stage = format!("{config} {qualifier}");
             lines.push(
-                CacheSize::of("walk_memo", self.memo.len(), self.memo.capacity()).line(&stage),
+                CacheSize::of("walk_memo", self.walk.memo.len(), self.walk.memo.capacity())
+                    .line(&stage),
             );
-            for size in self.engine.cache_stats() {
+            for size in self.walk.engine.cache_stats() {
                 lines.push(size.line(&stage));
             }
             lines.push(format!(
@@ -683,11 +497,7 @@ impl<'i> Replay<'i> {
                 resident_kb()
             ));
         }
-        self.memo.clear();
-        if side {
-            self.side.clear();
-        }
-        self.engine.release_memos();
+        self.walk.clear_memos(side);
         if let Some((config, lines)) = self.cache_stats.as_mut() {
             lines.push(format!(
                 "[c] {config} {qualifier} resident_after_release kb={}",
@@ -698,13 +508,13 @@ impl<'i> Replay<'i> {
 
     /// Walks and checks every text of `text_set`, a unit a last symbol when it names none, under its memo ceiling if it has one. A disagreement between the rules and the engine is an error that names the texts it was found in. A window the engine returns an error for is also an error, as it is in the conformance sweep. The walk stops early once it has named `NAMED_DISAGREEMENTS` disagreements.
     pub fn walk_texts(&mut self, text_set: TextSet<'_>) -> Result<Report, String> {
-        let alphabet = alphabet(self.index)?;
+        let alphabet = alphabet(self.walk.index)?;
         if alphabet.is_empty() {
             return Err("the spec models no letter with a code point and no boundary token, so there is nothing to walk".to_owned());
         }
         let wanted = text_set
             .families
-            .map(|families| wanted_positions(self.index, &alphabet, families));
+            .map(|families| wanted_positions(self.walk.index, &alphabet, families));
         let units: Vec<usize> = match text_set.last {
             Some(symbol) => vec![
                 alphabet
@@ -714,7 +524,7 @@ impl<'i> Replay<'i> {
             ],
             None => (0..alphabet.len()).collect(),
         };
-        self.partition = text_set.last.is_none().then_some(text_set.max_length);
+        self.walk.partition = text_set.last.is_none().then_some(text_set.max_length);
         let mut report = Report::default();
         let mut positions: Vec<usize> = Vec::new();
         let mut raw: Vec<RightToken> = Vec::new();
@@ -731,8 +541,8 @@ impl<'i> Replay<'i> {
                         .is_none_or(|wanted| positions.iter().any(|position| wanted[*position]));
                     if named {
                         if let Some(ceiling) = text_set.memo_windows
-                            && !(self.memo.is_empty() && self.side.is_empty())
-                            && self.memo.len() + self.side.len() + length > ceiling
+                            && self.walk.memo_windows() > 0
+                            && self.walk.memo_windows() + length > ceiling
                         {
                             self.release();
                         }
@@ -759,7 +569,7 @@ impl<'i> Replay<'i> {
                     }
                 }
             }
-            if self.partition.is_some() {
+            if self.walk.partition.is_some() {
                 self.release_unit();
             }
         }
@@ -770,190 +580,53 @@ impl<'i> Replay<'i> {
         }
     }
 
-    /// Forms one text's ligatures, then settles it left to right through the memos. Each memo miss is checked against the rules when it is settled, filed in the row store when the walk keeps one, and kept in the side memo when it crosses units ([`Replay::crosses`]) and in the walk memo otherwise. A disagreeing window is named only the first time it is met.
+    /// Forms one text's ligatures, then settles it left to right through the walk's memos ([`Walk::walk_text_with`]). Each memo miss is checked against the rules when it is settled and filed in the row store when the walk keeps one. A disagreeing window is named only the first time it is met.
     pub fn walk_text(
         &mut self,
         raw: &[RightToken],
         formed: &mut Vec<RightToken>,
         report: &mut Report,
     ) -> Result<(), String> {
-        self.formation.form(raw, formed)?;
+        let Self {
+            walk,
+            rules,
+            rows,
+            disagreements,
+            disagreed,
+            ..
+        } = self;
+        let index = walk.index;
         report.texts += 1;
-        let mut labels: Vec<u32> = Vec::with_capacity(formed.len());
-        for token in formed.iter() {
-            labels.push(self.token_label(*token));
-        }
-        let mut previous: Option<Outcome> = None;
-        for (at, token) in formed.iter().enumerate() {
-            let Some(rune) = token.rune() else {
-                previous = None;
-                continue;
-            };
-            let left_label = match at {
-                0 => self.labels.edge,
-                _ => match previous {
-                    Some(outcome) => outcome.label,
-                    None => labels[at - 1],
-                },
-            };
-            let rights = self.window_rights(&labels, at);
-            let key = (rune, left_label, rights);
-            let crosses = self.crosses(left_label, &rights);
-            let held = if crosses {
-                self.side.get(&key)
-            } else {
-                self.memo.get(&key)
-            };
-            let outcome = match held.copied() {
-                Some(outcome) => outcome,
-                None => {
-                    let left = match at {
-                        0 => LeftContext::boundary(TokenKind::Edge),
-                        _ => match previous {
-                            Some(outcome) => {
-                                LeftContext::letter(self.index, self.pool.get(outcome.id).clone())
-                            }
-                            None => LeftContext::boundary(formed[at - 1].kind()),
-                        },
-                    };
-                    let slots = Slots::new(
-                        formed.get(at + 1).copied().unwrap_or(EDGE),
-                        formed.get(at + 2).copied().unwrap_or(EDGE),
-                        formed.get(at + 3).copied().unwrap_or(EDGE),
-                        formed.get(at + 4).copied().unwrap_or(EDGE),
-                    );
-                    let settled = self
-                        .engine
-                        .with_settled(&left, *token, slots, Settled::clone)
-                        .map_err(|error| {
-                            format!(
-                                "the engine refused the window {} reached at position {at} of {}: {error}",
-                                self.spell_window(rune, left_label, rights),
-                                spell_text(self.index, raw)
-                            )
-                        })?;
-                    let outcome = self.intern(&settled);
-                    report.windows += 1;
-                    let input = if at > 0 && formed[at - 1] == ZWNJ {
-                        self.locked_label(rune, labels[at])
-                    } else {
-                        labels[at]
-                    };
-                    let predicted = self.rules.predict(
-                        input,
-                        [left_label, rights[0], rights[1], rights[2], rights[3]],
-                    );
-                    if predicted != outcome.label && self.disagreed.insert(key) {
-                        self.disagreements.push(format!(
-                            "{} at position {at} of {}: settlement says {}, rules say {}",
-                            self.spell_window(rune, left_label, rights),
-                            spell_text(self.index, raw),
-                            self.labels.text(outcome.label),
-                            self.labels.text(predicted)
-                        ));
-                    }
-                    if let Some(rows) = self.rows.as_mut() {
-                        rows.push(
-                            [
-                                input,
-                                left_label,
-                                rights[0],
-                                rights[1],
-                                rights[2],
-                                rights[3],
-                                u32::try_from(outcome.id.index()).expect("an id is a u32"),
-                            ],
-                            self.labels.stops_reach(left_label),
-                        );
-                    }
-                    if crosses {
-                        self.side.insert(key, outcome);
-                    } else {
-                        self.memo.insert(key, outcome);
-                    }
-                    outcome
-                }
-            };
-            previous = Some(outcome);
-        }
-        Ok(())
-    }
-
-    /// Whether a window's key can recur in a text ending in another symbol, so that the window belongs in the side memo, decided from the key alone and the maximum length of a walk taken by unit. The window's text holds at least the left's raw token (none at the edge), the input's, and each right's up to and including the first that stops the reach, or all four when none does, counting each as one raw token. When a boundary or four letters end the rights and that count leaves room for another raw token, the text can go on past the window to any last symbol; a right that is the edge ends the text inside the window, so its last symbol is the key's. Counting a formed ligature as one raw token makes this a superset of the windows that cross, which costs only side-memo entries, while a window it missed would be settled again in a later unit. A walk not taken by unit keeps every window in its walk memo.
-    fn crosses(&self, left: u32, rights: &[u32; 4]) -> bool {
-        let Some(max_length) = self.partition else {
-            return false;
-        };
-        let mut tokens = usize::from(left != self.labels.edge) + 1;
-        for right in rights {
-            tokens += 1;
-            if self.labels.stops_reach(*right) {
-                if *right == self.labels.edge {
-                    return false;
-                }
-                break;
+        walk.walk_text_with(raw, formed, |labels, fresh| {
+            report.windows += 1;
+            let [right1, right2, right3, right4] = fresh.rights;
+            let predicted =
+                rules.predict(fresh.input, [fresh.left, right1, right2, right3, right4]);
+            if predicted != fresh.outcome.label && disagreed.insert(fresh.key) {
+                disagreements.push(format!(
+                    "{} at position {} of {}: settlement says {}, rules say {}",
+                    spell_window(index, labels, fresh.rune, fresh.left, fresh.rights),
+                    fresh.at,
+                    spell_text(index, raw),
+                    labels.text(fresh.outcome.label),
+                    labels.text(predicted)
+                ));
             }
-        }
-        tokens < max_length
-    }
-
-    fn token_label(&mut self, token: RightToken) -> u32 {
-        if let Some(rune) = token.rune()
-            && let Some(&label) = self.input_labels.get(&rune)
-        {
-            return label;
-        }
-        let label = self.labels.intern(&right_token_label(self.index, token));
-        if let Some(rune) = token.rune() {
-            self.input_labels.insert(rune, label);
-        }
-        label
-    }
-
-    /// The label an input has immediately after a ZWNJ: the locked copy's label for an entry-bearing rune, which is the label the enumeration keys its rows under (`fixpoint`'s locked input), and the raw label for a rune the ZWNJ lock never replaces. This is the `.noentry` rename in `labels.formed_labels`, applied to the input slot only, because every right slot after a ZWNJ is `#NA`, so a letter after a ZWNJ never appears in one.
-    fn locked_label(&mut self, rune: Sym, raw: u32) -> u32 {
-        if !self.index.is_entry_bearing(rune) {
-            return raw;
-        }
-        if let Some(&label) = self.locked_labels.get(&rune) {
-            return label;
-        }
-        let label = self
-            .labels
-            .intern(&locked_glyph_name(self.index.resolve(rune)));
-        self.locked_labels.insert(rune, label);
-        label
-    }
-
-    /// `conform._window_rights`: the four raw slots past `at`, `#EDGE` past the end of the stream and `#NA` from the first slot after a boundary on.
-    fn window_rights(&self, labels: &[u32], at: usize) -> [u32; 4] {
-        let mut rights = [self.labels.na; 4];
-        let mut reach = true;
-        for (slot, right) in rights.iter_mut().enumerate() {
-            if !reach {
-                break;
+            if let Some(rows) = rows.as_mut() {
+                rows.push(
+                    [
+                        fresh.input,
+                        fresh.left,
+                        right1,
+                        right2,
+                        right3,
+                        right4,
+                        u32::try_from(fresh.outcome.id.index()).expect("an id is a u32"),
+                    ],
+                    labels.stops_reach(fresh.left),
+                );
             }
-            let label = labels
-                .get(at + 1 + slot)
-                .copied()
-                .unwrap_or(self.labels.edge);
-            *right = label;
-            reach = !self.labels.stops_reach(label);
-        }
-        rights
-    }
-
-    /// The id and label of one settled record. The label is interned with the record, the first time the record is seen.
-    fn intern(&mut self, settled: &Settled) -> Outcome {
-        let id = self.pool.intern(settled);
-        if id.index() == self.id_labels.len() {
-            let label = self.labels.intern(&cell_label(self.index, &settled.cell));
-            self.id_labels.push(label);
-        }
-        Outcome {
-            id,
-            label: self.id_labels[id.index()],
-        }
+        })
     }
 
     /// Writes the row store to `path` for the Python side to absorb, and says whether its reader took every row. The file has:
@@ -1023,11 +696,12 @@ impl<'i> Replay<'i> {
         config: &str,
         max_length: usize,
     ) -> std::io::Result<()> {
+        let walk = &self.walk;
         let mut id_of_label: HashMap<u32, usize> = HashMap::default();
-        for (id, label) in self.id_labels.iter().enumerate() {
+        for (id, label) in walk.id_labels.iter().enumerate() {
             id_of_label.entry(*label).or_insert(id);
         }
-        let mut compact: Vec<u32> = vec![u32::MAX; self.labels.len()];
+        let mut compact: Vec<u32> = vec![u32::MAX; walk.labels.len()];
         let mut table: Vec<u32> = Vec::new();
         for (label, slot) in (0u32..).zip(compact.iter_mut()) {
             if store.references(label) {
@@ -1036,7 +710,7 @@ impl<'i> Replay<'i> {
             }
         }
         let labels = table.len();
-        let records = self.pool.len();
+        let records = walk.pool.len();
         let rows = store.rows();
         let wide = labels + records > usize::from(u16::MAX) + 1;
         let width: usize = if wide { 4 } else { 2 };
@@ -1047,13 +721,13 @@ impl<'i> Replay<'i> {
             json_string(config)
         )?;
         for id in &table {
-            writeln!(out, "{}", self.labels.text(*id))?;
+            writeln!(out, "{}", walk.labels.text(*id))?;
         }
         for id in 0..records {
             writeln!(
                 out,
                 "{}",
-                settled_json(self.index, self.pool.get(SettledId::at(id)))
+                settled_json(walk.index, walk.pool.get(SettledId::at(id)))
             )?;
         }
         let label_count = u32::try_from(labels).expect("fewer labels than ids");
@@ -1073,13 +747,13 @@ impl<'i> Replay<'i> {
         while let Some(chunk) = store.take_chunk() {
             for at in 0..chunk.ids() / ROW_IDS {
                 let [input, left, right1, right2, right3, right4, record] = chunk.row(at);
-                let left_column = if self.labels.stops_reach(left) {
+                let left_column = if walk.labels.stops_reach(left) {
                     compact[left as usize]
                 } else {
                     let id = id_of_label.get(&left).copied().ok_or_else(|| {
                         std::io::Error::other(format!(
                             "the settled left {} names no interned record",
-                            self.labels.text(left)
+                            walk.labels.text(left)
                         ))
                     })?;
                     label_count + u32::try_from(id).expect("an id is a u32")
@@ -1102,18 +776,6 @@ impl<'i> Replay<'i> {
         out.flush()
     }
 
-    fn spell_window(&self, rune: Sym, left: u32, rights: [u32; 4]) -> String {
-        format!(
-            "({}, {}, {}, {}, {}, {})",
-            self.index.resolve(rune),
-            self.labels.text(left),
-            self.labels.text(rights[0]),
-            self.labels.text(rights[1]),
-            self.labels.text(rights[2]),
-            self.labels.text(rights[3])
-        )
-    }
-
     fn error_message(&self) -> String {
         format!(
             "{} first-match-wins replay disagreement(s) over the swept texts: {}",
@@ -1123,25 +785,14 @@ impl<'i> Replay<'i> {
     }
 }
 
-/// One raw text as error messages write it: its tokens joined by spaces, a letter by its rune name and a boundary by its kind.
-fn spell_text(index: &SpecIndex, raw: &[RightToken]) -> String {
-    let words: Vec<String> = raw
-        .iter()
-        .map(|token| match token.rune() {
-            Some(rune) => index.resolve(rune).to_owned(),
-            None => token.kind().as_str().to_owned(),
-        })
-        .collect();
-    words.join(" ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixpoint::EDGE_LABEL;
     use crate::fixpoint::{EnumerationModes, enumerate_transitions};
     use crate::fold::fold_product;
     use crate::index::fixtures;
-    use crate::types::SPACE;
+    use crate::types::{SPACE, Settled, ZWNJ, cell_label};
 
     fn folded_rules(index: &SpecIndex) -> Vec<Rule> {
         let product = enumerate_transitions(index, &[], EnumerationModes::default())
@@ -1195,7 +846,7 @@ mod tests {
         })
         .expect("the table is complete");
         assert_eq!(walk.units, 0);
-        let sizes = walk.engine.cache_stats();
+        let sizes = walk.walk.engine.cache_stats();
         let row = |name: &str| {
             sizes
                 .iter()
@@ -1205,7 +856,7 @@ mod tests {
         };
         assert!(row("trace_cache") > 0);
         assert_eq!(row("trace_rankings"), 0);
-        assert_eq!(walk.engine.elimination_text_bytes(), 0);
+        assert_eq!(walk.walk.engine.elimination_text_bytes(), 0);
     }
 
     /// A rule whose outcome disagrees with settlement is found, and the error names the text and the window. The first rule is perturbed because every table's first rule is the first match for some window. Its outcome is renamed to a label no cell has, so it cannot equal the settled outcome.
@@ -1244,8 +895,8 @@ mod tests {
 
     /// The records a walk interned, in id order.
     fn interned(walk: &Replay<'_>) -> Vec<Settled> {
-        (0..walk.pool.len())
-            .map(|id| walk.pool.get(SettledId::at(id)).clone())
+        (0..walk.walk.pool.len())
+            .map(|id| walk.walk.pool.get(SettledId::at(id)).clone())
             .collect()
     }
 
@@ -1268,20 +919,20 @@ mod tests {
 
     /// A memo key as the row store files it: the input's raw label, or its locked one after the ZWNJ.
     fn spelled_key(walk: &Replay<'_>, (rune, left, rights): &WindowKey) -> Spelled {
-        let raw = walk.input_labels[rune];
-        let input = if walk.labels.text(*left) == "uni200C" {
-            walk.locked_labels.get(rune).copied().unwrap_or(raw)
+        let raw = walk.walk.input_labels[rune];
+        let input = if walk.walk.labels.text(*left) == "uni200C" {
+            walk.walk.locked_labels.get(rune).copied().unwrap_or(raw)
         } else {
             raw
         };
-        let text = |label: u32| walk.labels.text(label).to_owned();
+        let text = |label: u32| walk.walk.labels.text(label).to_owned();
         (text(input), text(*left), rights.map(text))
     }
 
     /// Every window `walk`'s row store holds, spelled, with the record filed beside it, asserting that no window is filed twice.
     fn filed_windows(walk: &Replay<'_>) -> HashMap<Spelled, Settled> {
         let store = walk.rows.as_ref().expect("the walk kept rows");
-        let text = |label: u32| walk.labels.text(label).to_owned();
+        let text = |label: u32| walk.walk.labels.text(label).to_owned();
         let mut filed: HashMap<Spelled, Settled> = HashMap::default();
         for chunk in &store.chunks {
             for at in 0..chunk.ids() / ROW_IDS {
@@ -1291,7 +942,7 @@ mod tests {
                     text(row[1]),
                     [text(row[2]), text(row[3]), text(row[4]), text(row[5])],
                 );
-                let record = walk.pool.get(SettledId::at(row[6] as usize)).clone();
+                let record = walk.walk.pool.get(SettledId::at(row[6] as usize)).clone();
                 assert!(
                     filed.insert(key.clone(), record).is_none(),
                     "{key:?} is filed twice"
@@ -1303,14 +954,14 @@ mod tests {
 
     /// Every window in `walk`'s memo and side memo has the record `filed` holds for it, under that record's cell label.
     fn memo_agrees(walk: &Replay<'_>, filed: &HashMap<Spelled, Settled>, at: &str) {
-        for (key, outcome) in walk.memo.iter().chain(&walk.side) {
+        for (key, outcome) in walk.walk.memo.iter().chain(&walk.walk.side) {
             let expected = filed
                 .get(&spelled_key(walk, key))
                 .unwrap_or_else(|| panic!("{at}: a window the uncapped walk never filed"));
-            assert_eq!(walk.pool.get(outcome.id), expected, "{at}");
+            assert_eq!(walk.walk.pool.get(outcome.id), expected, "{at}");
             assert_eq!(
-                walk.labels.text(outcome.label),
-                cell_label(walk.index, &expected.cell),
+                walk.walk.labels.text(outcome.label),
+                cell_label(walk.walk.index, &expected.cell),
                 "{at}"
             );
         }
@@ -1341,12 +992,12 @@ mod tests {
         let (every, every_report) = capped(&index, &rules, text_set, 1);
         assert!(every.releases > 0);
         assert!(every_report.windows > whole.windows);
-        assert!(every.memo.len() + every.side.len() <= max_length);
+        assert!(every.walk.memo.len() + every.walk.side.len() <= max_length);
 
         let (some, some_report) = capped(&index, &rules, text_set, 7);
         assert!(some.releases > 0);
         assert!(some_report.windows > whole.windows);
-        assert!(some.memo.len() + some.side.len() <= 7);
+        assert!(some.walk.memo.len() + some.walk.side.len() <= 7);
 
         let units = alphabet(&index).expect("the fixture has an alphabet").len();
         let half = windows / units / 2;
@@ -1383,9 +1034,9 @@ mod tests {
             assert_eq!(report.texts, whole.texts, "{at}");
             assert_eq!(report.skipped, whole.skipped, "{at}");
             assert_eq!(interned(walk), interned(&uncapped), "{at}");
-            assert_eq!(walk.id_labels, uncapped.id_labels, "{at}");
-            assert_eq!(walk.labels.texts, uncapped.labels.texts, "{at}");
-            assert_eq!(walk.input_labels, uncapped.input_labels, "{at}");
+            assert_eq!(walk.walk.id_labels, uncapped.walk.id_labels, "{at}");
+            assert_eq!(walk.walk.labels.texts, uncapped.walk.labels.texts, "{at}");
+            assert_eq!(walk.walk.input_labels, uncapped.walk.input_labels, "{at}");
             memo_agrees(walk, &filed, &at);
         }
 
@@ -1427,10 +1078,13 @@ mod tests {
             }
             assert_eq!(report.texts, settled.texts, "{at}");
             assert_eq!(report.windows, settled.windows, "{at}");
-            assert_eq!(report.windows as usize, reference.memo.len(), "{at}");
+            assert_eq!(report.windows as usize, reference.walk.memo.len(), "{at}");
             assert_eq!(walk.units as usize, tokens.len(), "{at}");
             assert_eq!(walk.releases, 0, "{at}");
-            assert!(!walk.side.is_empty() && walk.memo.is_empty(), "{at}");
+            assert!(
+                !walk.walk.side.is_empty() && walk.walk.memo.is_empty(),
+                "{at}"
+            );
             assert_eq!(filed_windows(&walk), filed_windows(&reference), "{at}");
         }
     }
@@ -1749,7 +1403,7 @@ mod tests {
         assert_eq!(filed.head["max_length"], 3);
         assert_eq!(filed.rows.len() as u64, report.windows);
         assert_eq!(filed.head["rows"], filed.rows.len());
-        assert_eq!(filed.records.len(), walk.pool.len());
+        assert_eq!(filed.records.len(), walk.walk.pool.len());
         let labels = filed.labels.len() as u32;
         let records = filed.records.len() as u32;
         assert!(labels > 0 && records > 0);
@@ -1917,10 +1571,10 @@ mod tests {
                     serde_json::from_str(&filed.records[id]).expect("a record line is JSON");
                 let record = crate::cases::parse_settled_json(&index, &value)
                     .expect("a record line reads back as a settled record");
-                assert_eq!(&record, walk.pool.get(SettledId::at(id)));
+                assert_eq!(&record, walk.walk.pool.get(SettledId::at(id)));
                 assert_eq!(
                     cell_label(&index, &record.cell),
-                    walk.labels.text(walk.id_labels[id])
+                    walk.walk.labels.text(walk.walk.id_labels[id])
                 );
                 interned += 1;
             }
@@ -1929,7 +1583,7 @@ mod tests {
         for (id, line) in filed.records.iter().enumerate() {
             let value: serde_json::Value = serde_json::from_str(line).expect("JSON");
             let record = crate::cases::parse_settled_json(&index, &value).expect("reads back");
-            assert_eq!(&record, walk.pool.get(SettledId::at(id)));
+            assert_eq!(&record, walk.walk.pool.get(SettledId::at(id)));
         }
     }
 
@@ -2023,27 +1677,5 @@ mod tests {
             Filed::Whole
         );
         assert!(taken.starts_with(format!("# {MEMO_FORMAT}\t").as_bytes()));
-    }
-
-    /// `_window_rights`: a boundary at the first slot makes every deeper one `#NA`, the edge does the same, and a letter run reads all four.
-    #[test]
-    fn the_right_slots_stop_reaching_past_a_boundary_or_the_edge() {
-        let index = fixtures::mini();
-        let rules = folded_rules(&index);
-        let mut walk = replay(&index, &rules);
-        let pea = walk.token_label(fixtures::letter(&index, "qsPea"));
-        let space = walk.token_label(SPACE);
-        let na = walk.labels.na;
-        let edge = walk.labels.edge;
-        assert_eq!(
-            walk.window_rights(&[pea, space, pea, pea, pea], 0),
-            [space, na, na, na]
-        );
-        assert_eq!(walk.window_rights(&[pea, pea], 0), [pea, edge, na, na]);
-        assert_eq!(
-            walk.window_rights(&[pea, pea, pea, pea, pea, pea], 0),
-            [pea, pea, pea, pea]
-        );
-        assert_eq!(walk.window_rights(&[pea], 0), [edge, na, na, na]);
     }
 }

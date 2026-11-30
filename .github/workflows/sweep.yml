@@ -7,12 +7,14 @@ on:
       - master
     paths:
       - 'engine/sweep-rs/**'
+      - 'engine/kernel-rs/**'
       - 'engine/tools/harfbuzz_source.py'
       - 'uv.lock'
       - '.github/workflows/sweep.yml'
   pull_request:
     paths:
       - 'engine/sweep-rs/**'
+      - 'engine/kernel-rs/**'
       - 'engine/tools/harfbuzz_source.py'
       - 'uv.lock'
       - '.github/workflows/sweep.yml'
