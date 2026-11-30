@@ -507,6 +507,70 @@ class TestUnmatched:
         assert values(resolve(spec, breaks((IT, TEA_FULL)))) == {("qsIt", "qsTea"): 0}
 
 
+class TestNarrowedSides:
+    """A narrowed alphabet reaches only some of a rune's cells, so its sides can be coarser than the whole alphabet's, and the stage splits a side a record tells apart (`kern.py`'s **Errors.** paragraph)."""
+
+    # ·Tea's half stance exiting at the x-height has the left edge of the half stance exiting nowhere, and only its padded copy's differs, so the record names a side of an alphabet that settles the padded copy and tells apart the cells of one side of an alphabet that does not.
+    HALF_EXITING = {"qsIt": [{"right": {"family": "qsTea", "stance": "half", "exit": "x-height"}, "by": -1}]}
+    TEA_HALF_EXITING = cell("qsTea", "half", None, "x-height")
+    TEA_HALF_PADDED = cell("qsTea", "half", None, "x-height", "ex-bind-padded-left-1")
+
+    def test_the_whole_alphabet_kerns_the_side_a_stance_and_exit_name(self, tmp_path):
+        spec = load(tmp_path, self.HALF_EXITING)
+        rows = breaks(
+            *((IT, one) for one in (TEA_FULL, TEA_HALF, self.TEA_HALF_EXITING, self.TEA_HALF_PADDED))
+        )
+        assert values(resolve(spec, rows)) == {
+            ("qsIt", "qsTea[full]"): 0,
+            ("qsIt", "qsTea[half exit=none]"): 0,
+            ("qsIt", "qsTea[half exit=x-height]"): -1,
+            ("qsIt", "qsTea[half exit=x-height bitmap=padded-left-1]"): -1,
+        }
+
+    @pytest.mark.parametrize(
+        ("followers", "sides"),
+        [
+            ((TEA_FULL, TEA_HALF, TEA_HALF_EXITING), {"qsTea[full]": 0}),
+            ((TEA_HALF, TEA_HALF_EXITING), {}),
+        ],
+        ids=["the-stance", "the-rune"],
+    )
+    def test_a_narrowed_alphabet_splits_a_side_a_record_tells_apart_where_the_whole_alphabet_would_refuse(
+        self, tmp_path, followers, sides
+    ):
+        """Without the padded copy, ·Tea's two half cells share one side, the half stance's beside the full one's, or the rune's when no full ·Tea is reached. The narrowed spec splits that side, and only it, down to the exit states the record names, and kerns them as the whole alphabet does; the same spec unmarked refuses the record as narrower than the side."""
+        spec = spec_load.narrowed(load(tmp_path, self.HALF_EXITING), ["qsIt", "qsNo", "qsTea"])
+        rows = breaks(*((IT, one) for one in followers))
+        assert values(resolve(spec, rows)) == {
+            ("qsIt", "qsTea[half exit=none]"): 0,
+            ("qsIt", "qsTea[half exit=x-height]"): -1,
+            **{("qsIt", side): by for side, by in sides.items()},
+        }
+        with pytest.raises(kern.KernError, match="never narrower") as caught:
+            resolve(dataclasses.replace(spec, narrowed=False), rows)
+        assert [code for code, _message in caught.value.issues] == ["E-KERN-NARROWER"]
+
+    def test_a_narrowed_alphabet_splits_no_side_that_no_record_tells_apart(self, tmp_path):
+        spec = spec_load.narrowed(load(tmp_path), ["qsIt", "qsNo", "qsTea"])
+        assert values(resolve(spec, breaks((IT, TEA_HALF), (IT, self.TEA_HALF_EXITING)))) == {
+            ("qsIt", "qsTea"): 0
+        }
+
+    def test_a_narrowed_alphabet_leaves_a_record_narrower_than_a_whole_alphabet_side_to_that_build(
+        self, tmp_path
+    ):
+        """The record tells apart two leading cells of ·It that share one edge, as no alphabet's sides do: the whole alphabet refuses it, and a narrowed spec splits the leading side down to the entry states and reports nothing."""
+        spec = load(tmp_path, {"qsIt": [{"entry": "baseline", "right": {"family": "qsTea"}, "by": -1}]})
+        rows = breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL))
+        with pytest.raises(kern.KernError, match="never narrower"):
+            resolve(spec, rows)
+        narrow = spec_load.narrowed(spec, ["qsIt", "qsNo", "qsTea"])
+        assert values(resolve(narrow, rows)) == {
+            ("qsIt[sole entry=none]", "qsTea"): 0,
+            ("qsIt[sole entry=baseline]", "qsTea"): -1,
+        }
+
+
 class TestLigatureInheritance:
     UTTER_KERN = [
         {"right": {"family": "qsIt"}, "by": -1},

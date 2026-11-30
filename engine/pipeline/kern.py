@@ -10,7 +10,7 @@
 
 - The kern glyphs (`ResolvedSpec.kern_glyphs`, doc/kerning-design.md section 9): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. `glyph_breaks` gives each its breaks with the letters: the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells. A mark's own records live in its `KernGlyph.kern`, a rune's record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
 
-**Sides** (doc/kerning-design.md §3). A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its advance edge; a following cell's is, for each such row, the x of its leftmost ink, left bearing included (`leading_edge`, `following_edge`). `refine_sides` splits one rune's cells on one side top down, so every side is named by the record grammar: when every cell has one edge, the rune is one side; otherwise each stance whose cells share an edge is a side; otherwise each far-side state of the stance (the entry state for a leading cell, the exit state for a following cell, a height or `none`) whose cells share an edge is a side; otherwise each bound drawing of that state (the drawing the cell's last `bind` adjustment names, a `padded-left-N` copy among them, or none) is a side. A side whose cells still differ after the last split differs only in an extension, contraction or trim amount, which no record can name, and is flagged `mixed`.
+**Sides** (doc/kerning-design.md §3). A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its advance edge; a following cell's is, for each such row, the x of its leftmost ink, left bearing included (`leading_edge`, `following_edge`). `refine_sides` splits one rune's cells on one side top down, so every side is named by the record grammar: when every cell has one edge, the rune is one side; otherwise each stance whose cells share an edge is a side; otherwise each far-side state of the stance (the entry state for a leading cell, the exit state for a following cell, a height or `none`) whose cells share an edge is a side; otherwise each bound drawing of that state (the drawing the cell's last `bind` adjustment names, a `padded-left-N` copy among them, or none) is a side. A side whose cells still differ after the last split differs only in an extension, contraction or trim amount, which no record can name, and is flagged `mixed`. On a narrowed spec a rune's cells are also split where a record tells them apart (**Errors.**).
 
 **Side names** spell the keys a record would use, in brackets after the rune: `qsNo` for the rune as a whole, `qsNo[flipped]` for a stance, `qsGay[sole entry=baseline]` or `qsGay[sole exit=none]` for a state of a stance on the leading or the following side, and `qsTea[half exit=x-height bitmap=padded-left-1]` for a bound drawing. A side split off at the last level with no bound drawing keeps its state's name, so `qsOut_qsTea[sole entry=baseline]` beside `qsOut_qsTea[sole entry=baseline bitmap=low-bend]` is the state's cells less the bound ones.
 
@@ -20,7 +20,7 @@
 
 **Ligature inheritance.** A ligature stance in its `KernBlock.inherits` (the stances `outgoing.stance` maps, explicitly or by default) takes the kern records of the trailing component that name that component stance or no stance and set neither `entry` nor `bitmap`. They apply to the ligature stance's own leading cells and keep their `right`. Every record of the ligature's own block outranks every inherited one: inherited records are consulted at a break only when no own record matches it. A stance that opts out with `outgoing: {exception: …}` inherits nothing. The trailing component's own block is the one read, so a ligature does not pass on what it inherits.
 
-**Errors.** A record that matches no break is `E-KERN-UNMATCHED`, unless none of the runes its `right` can name is in the spec (`_Matcher.nameable`), or the spec is narrowed. A spec holding the whole store holds every family a record can name, so on it the first exemption covers only a record whose `class` has no member among its families, or no member at all when it names none. On a narrowed spec (`model.ResolvedSpec.narrowed`) the stage reports no record unmatched: a small alphabet can lack a cell a record names, or the letters that bring two named cells to one break, and the whole alphabet's build is the one that reports a stale record. `spec_load.load_spec` builds every spec with `narrowed` false, and a full-alphabet build runs on the spec it builds, so a full-alphabet build never takes that exemption. `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` are collected and raised together as one `KernError`. A facing pair whose member cell pairs resolve to different values is `E-KERN-NARROWER`, raised as a `KernError` of its own once those two are clear: a record that tells apart cells sharing one facing edge is narrower than a facing pair, which doc/kerning-design.md §3 rules out. The stage raises `E-KERN-INCOMPARABLE` and `E-KERN-NARROWER` on a narrowed spec as on any other.
+**Errors.** A record that matches no break is `E-KERN-UNMATCHED`, unless none of the runes its `right` can name is in the spec (`_Matcher.nameable`), or the spec is narrowed. A spec holding the whole store holds every family a record can name, so on it the first exemption covers only a record whose `class` has no member among its families, or no member at all when it names none. On a narrowed spec (`model.ResolvedSpec.narrowed`) the stage reports no record unmatched: a small alphabet can lack a cell a record names, or the letters that bring two named cells to one break, and the whole alphabet's build is the one that reports a stale record. `spec_load.load_spec` builds every spec with `narrowed` false, and a full-alphabet build runs on the spec it builds, so a full-alphabet build never takes that exemption. `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` are collected and raised together as one `KernError`. A facing pair whose member cell pairs resolve to different values is `E-KERN-NARROWER`, raised as a `KernError` of its own once those two are clear: a record that tells apart cells sharing one facing edge is narrower than a facing pair, which doc/kerning-design.md §3 rules out. A narrowed spec's sides can be coarser than the whole alphabet's, because the split reads the edges of only the cells its alphabet reaches: ·See's curled-over and normal stances share their left edge, so in an alphabet without the letters its straighter and straightest stances exit toward, ·See is one following side, and a record that names its curled-over stance, a side of the whole alphabet, gives that one side two values. So on a narrowed spec the stage first splits each side whose cells some facing pair's breaks take different values across one level further down the top-down split, as though their edges differed, and again until no facing pair's breaks differ (`_narrowed_sides`). Split down to its bound drawings, a side holds no two cells a record can tell apart, so on a narrowed spec no record is reported narrower, and the whole alphabet's build is the one that reports one. The stage raises `E-KERN-INCOMPARABLE` on a narrowed spec as on any other.
 
 **`kern.tsv`** has a comment line, a column line, then one row per facing pair: the leading rune, the leading side's name, the following rune, the following side's name, `by` (0 when no record matches), the deciding record's provenance (empty when none, with ` (inherited)` after a record a ligature inherits, and comma-separated when one value comes from several records), the configurations that reach the pair (settlement configurations in table order, then the overlay), and which of the two sides is `mixed` (`leading`, `following`, both joined by a comma, or empty). Rows are sorted by the leading rune in code-point order with each ligature after its lead (`rune_order_key`), then the leading side's name, the following rune and the following side's name. The file is written only when its bytes change (`output_sink.write_output`).
 
@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import itertools
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,6 +77,8 @@ SENIOR_TIGHTENING = 1  # engine/pipeline/font_assembly.py trims this many pixels
 
 Edge = tuple[tuple[int, int], ...]
 CellPair = tuple[CellId, CellId]
+# A group of one rune's cells on one face, named by the keys `refine_sides` splits it out by: `()` for the rune whole, `(stance,)` for a stance, `(stance, state)` for a far-side state of one.
+Group = tuple[str | None, ...]
 
 
 class KernError(Exception):
@@ -224,22 +226,27 @@ def _grouped(cells: Iterable[CellId], key: Callable[[CellId], str | None]) -> di
     return groups
 
 
-def refine_sides(rune: str, facing: str, edges: Mapping[CellId, Edge]) -> dict[CellId, Side]:
-    """Split one rune's cells on one side (`edges` maps each to its facing edge) into sides, top down as the module docstring says, and return each cell's side."""
+def refine_sides(
+    rune: str, facing: str, edges: Mapping[CellId, Edge], split: Collection[Group] = ()
+) -> dict[CellId, Side]:
+    """Split one rune's cells on one side (`edges` maps each to its facing edge) into sides, top down as the module docstring says, and return each cell's side. A group `split` names is split on whatever its edges say, as a group whose cells differ in edge is; only a narrowed spec's sides are split past their edges (`_narrowed_sides`)."""
     cells = sorted(edges, key=_cell_key)
 
     def uniform(group: list[CellId]) -> bool:
         return len({edges[cell] for cell in group}) == 1
 
-    if uniform(cells):
+    def stops(group: list[CellId], keys: Group) -> bool:
+        return keys not in split and uniform(group)
+
+    if stops(cells, ()):
         return {cell: Side(rune, facing) for cell in cells}
     sides: dict[CellId, Side] = {}
     for stance, stance_cells in _grouped(cells, lambda cell: cell.stance).items():
-        if uniform(stance_cells):
+        if stops(stance_cells, (stance,)):
             sides.update({cell: Side(rune, facing, stance) for cell in stance_cells})
             continue
         for state, state_cells in _grouped(stance_cells, lambda cell: far_state(cell, facing)).items():
-            if uniform(state_cells):
+            if stops(state_cells, (stance, state)):
                 sides.update({cell: Side(rune, facing, stance, state) for cell in state_cells})
                 continue
             for bitmap, leaf in _grouped(state_cells, bound_drawing).items():
@@ -577,7 +584,7 @@ def resolve(
     glyphs: Mapping[CellId, GlyphRecord],
     ss10_copies: Mapping[str, str] | None = None,
 ) -> KernResolution:
-    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates) and the overlay's pairs of `ss10_copies`, as the module docstring says, and return the sides and facing pairs. Raises `KernError` with every `E-KERN-UNMATCHED` (none on a narrowed spec, as the module docstring's **Errors.** paragraph says) and `E-KERN-INCOMPARABLE` found, or with every `E-KERN-NARROWER` once those are clear, and `KernInternalError` when an invariant fails."""
+    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates) and the overlay's pairs of `ss10_copies`, as the module docstring says, and return the sides and facing pairs. Raises `KernError` with every `E-KERN-UNMATCHED` (none on a narrowed spec, as the module docstring's **Errors.** paragraph says) and `E-KERN-INCOMPARABLE` found, or with every `E-KERN-NARROWER` once those are clear (none on a narrowed spec, whose sides are first split where a record tells their cells apart), and `KernInternalError` when an invariant fails."""
     records_by_cell = dict(glyphs)
     cells_by_label = {record.name: cell for cell, record in glyphs.items()}
     breaks = check_join_rows(tables, cells_by_label)
@@ -604,6 +611,8 @@ def resolve(
     values, issues = _resolve_breaks(spec, ordered, breaks)
     if issues:
         raise KernError(issues)
+    if spec.narrowed:
+        leading, following = _narrowed_sides(breaks, records_by_cell, ordered, values, (leading, following))
     config_order = list(dict.fromkeys([*tables, *overlay_configs(spec)]))
     return KernResolution(
         leading=leading,
@@ -621,8 +630,12 @@ def resolve(
 
 
 def _sides(
-    breaks: Mapping[CellPair, list[str]], records: Mapping[CellId, GlyphRecord]
+    breaks: Mapping[CellPair, list[str]],
+    records: Mapping[CellId, GlyphRecord],
+    split: Mapping[tuple[str, str], Collection[Group]] | None = None,
 ) -> tuple[dict[CellId, Side], dict[CellId, Side]]:
+    """Return each cell's leading side and following side, each rune's cells on each face split by `refine_sides`, past their edges in the groups `split` lists for the face and the rune."""
+    split = split or {}
     leading_edges: dict[str, dict[CellId, Edge]] = {}
     following_edges: dict[str, dict[CellId, Edge]] = {}
     # A cell meets many breaks, so each cell's edge is measured once.
@@ -636,10 +649,72 @@ def _sides(
     leading: dict[CellId, Side] = {}
     following: dict[CellId, Side] = {}
     for rune, edges in leading_edges.items():
-        leading.update(refine_sides(rune, LEADING, edges))
+        leading.update(refine_sides(rune, LEADING, edges, split.get((LEADING, rune), ())))
     for rune, edges in following_edges.items():
-        following.update(refine_sides(rune, FOLLOWING, edges))
+        following.update(refine_sides(rune, FOLLOWING, edges, split.get((FOLLOWING, rune), ())))
     return leading, following
+
+
+def _members(
+    ordered: Sequence[CellPair], leading: Mapping[CellId, Side], following: Mapping[CellId, Side]
+) -> dict[tuple[Side, Side], list[CellPair]]:
+    """Group the breaks into facing pairs: each leading side and following side with the breaks between their cells, in `ordered`'s order."""
+    grouped: dict[tuple[Side, Side], list[CellPair]] = {}
+    for pair in ordered:
+        grouped.setdefault((leading[pair[0]], following[pair[1]]), []).append(pair)
+    return grouped
+
+
+def _told_apart(members: Sequence[CellPair], values: Mapping[CellPair, _Value]) -> tuple[str, ...]:
+    """Return the faces whose cells a facing pair's member breaks take different values across: `FOLLOWING` when one leading cell meets two following cells at two values, `LEADING` when one following cell meets two leading cells so, and both when the values differ only between breaks that share no cell."""
+    by_left: dict[CellId, set[int]] = {}
+    by_right: dict[CellId, set[int]] = {}
+    for pair in members:
+        by_left.setdefault(pair[0], set()).add(values[pair].by)
+        by_right.setdefault(pair[1], set()).add(values[pair].by)
+    faces = tuple(
+        face
+        for face, found in ((LEADING, by_right), (FOLLOWING, by_left))
+        if any(len(seen) > 1 for seen in found.values())
+    )
+    return faces or (LEADING, FOLLOWING)
+
+
+def _narrowed_sides(
+    breaks: Mapping[CellPair, list[str]],
+    records: Mapping[CellId, GlyphRecord],
+    ordered: Sequence[CellPair],
+    values: Mapping[CellPair, _Value],
+    sides: tuple[dict[CellId, Side], dict[CellId, Side]],
+) -> tuple[dict[CellId, Side], dict[CellId, Side]]:
+    """Split a narrowed spec's sides past their edges where a record tells their cells apart, as the module docstring's **Errors.** paragraph says, and return the sides. Each round splits one level further down every side whose cells a facing pair's member breaks take different values across (`_told_apart`), and the rounds end when none does or every such side is split down to its bound drawings. A kern glyph is one cell, and its side is never split."""
+    split: dict[tuple[str, str], set[Group]] = {}
+    leading, following = sides
+    while True:
+        grew = False
+        for members in _members(ordered, leading, following).values():
+            if len({values[pair].by for pair in members}) < 2:
+                continue
+            for face in _told_apart(members, values):
+                cell = members[0][0] if face == LEADING else members[0][1]
+                side = (leading if face == LEADING else following)[cell]
+                group = _group(side)
+                if group is None or is_kern_glyph_cell(cell):
+                    continue
+                groups = split.setdefault((face, side.rune), set())
+                if group not in groups:
+                    groups.add(group)
+                    grew = True
+        if not grew:
+            return leading, following
+        leading, following = _sides(breaks, records, split)
+
+
+def _group(side: Side) -> Group | None:
+    """Return the group of cells `side` holds, as `refine_sides` names one, or None for a side split down to a bound drawing, which no split goes past. A side of the last level that no bound drawing names reads as its state's group, which its edges already split, so listing it splits nothing; no record tells such a side's cells apart."""
+    if side.bitmap is not None:
+        return None
+    return tuple(key for key in (side.stance, side.state) if key is not None)
 
 
 @dataclass
@@ -795,12 +870,9 @@ def _facing_pairs(
 ) -> tuple[FacingPair, ...]:
     """Group the breaks into facing pairs, raise `E-KERN-NARROWER` for each one whose member breaks resolve to different values, and return them in `kern.tsv` order, each with its configurations in `config_order`."""
     position = {config: index for index, config in enumerate(config_order)}
-    grouped: dict[tuple[Side, Side], list[CellPair]] = {}
-    for pair in ordered:
-        grouped.setdefault((leading[pair[0]], following[pair[1]]), []).append(pair)
     pairs = []
     narrower: list[tuple[str, str]] = []
-    for (lead, follow), members in grouped.items():
+    for (lead, follow), members in _members(ordered, leading, following).items():
         found = {values[pair].by for pair in members}
         if len(found) > 1:
             shown = "; ".join(

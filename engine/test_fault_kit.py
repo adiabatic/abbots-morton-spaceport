@@ -1,4 +1,4 @@
-"""Tests for engine/tools/fault_kit.py: selection over a synthetic tree, the result classification, whole runs against synthetic git repos under tmp_path whose step is a stub script, the kit's tree made from a synthetic checkout, each row's alphabet against the rune store and the Manual pins, and the meter gate over synthetic readings."""
+"""Tests for engine/tools/fault_kit.py: selection over a synthetic tree, the result classification, whole runs against synthetic git repos under tmp_path whose step is a stub script, the kit's tree made from a synthetic checkout, each row's alphabet against the rune store, the Manual pins and the kern stage, and the meter gate over synthetic readings."""
 
 import contextlib
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import manual_pins, spec_load
+from engine.pipeline import kern, manual_pins, run_build, spec_load
 from engine.review import store_lock
 from engine.review.landing import clone_tree
 from engine.tools import fault_kit, write_meter
@@ -514,6 +514,28 @@ def test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_liga
         alphabet = manual_pins.spec_codepoints(narrowed)
         assert any(not manual_pins.missing_letters(pin, alphabet) for pin in pins), row.id
         assert any(rune.sequence for rune in narrowed.runes.values()), row.id
+
+
+@pytest.fixture(scope="module")
+def store_spec():
+    return spec_load.load_spec(
+        spec_load.DEFAULT_RUNES_DIR, spec_load.DEFAULT_REGISTRY_PATH, spec_load.DEFAULT_SCHEMA_DIR
+    )
+
+
+@pytest.mark.parametrize(
+    "alphabet",
+    sorted({row.alphabet for row in fault_kit.load_manifest().rows}),
+    ids=fault_kit.alphabet_slug,
+)
+def test_the_kern_stage_resolves_over_every_rows_alphabet(store_spec, alphabet):
+    """Every control build runs the kern stage over its alphabet's tables, where a kern record can fail while the whole alphabet's build passes: a narrowed alphabet reaches only some of a rune's cells, so its sides and its records' match sets can differ from the whole alphabet's (`engine/pipeline/kern.py`'s **Errors.** paragraph). Each alphabet's tables are built by the crate from the rune store, and its kern records resolved over them as the control's build resolves them, so a rune or punctuation edit that would fail a control's kern stage fails here, in a gate that runs on such an edit; nothing else builds the kit's controls."""
+    spec = spec_load.narrowed(store_spec, alphabet)
+    assert spec.narrowed
+    tables, _digests = run_build.build_tables(spec)
+    _bare, _copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    resolution = kern.resolve(spec, tables, run_build.mint_cell_glyphs(spec, tables), ss10_copies)
+    assert resolution.pairs
 
 
 def test_every_row_names_known_gates_and_an_existing_patch():
