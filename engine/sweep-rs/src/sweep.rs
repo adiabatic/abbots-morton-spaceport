@@ -1,10 +1,12 @@
-//! One unit of the font-versus-settlement sweep: texts of one settlement configuration, each shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]). `engine/tools/sweep_exec.py`'s `sweep_font` runs it through the `sweep-font` subcommand and reads its [`UnitResult`] back as a `conform.ConformanceConfigResult`, which `conform.merge_unit_results` merges as it merges a Python unit's.
+//! One unit of the font-versus-settlement sweep: texts of one acceptance configuration, each shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]). `engine/tools/sweep_exec.py`'s `sweep_font` runs it through the `sweep-font` subcommand and reads its [`UnitResult`] back as a `conform.ConformanceConfigResult`, which `conform.merge_unit_results` merges as it merges a Python unit's.
+//!
+//! A unit is one of three kinds ([`Kind`]), which [`Facts::kind`] decides from the unit's features as `conform._conformance_config` decides it. A settlement configuration's unit expects the walk's names. A cosmetic configuration's, whose features hold a cosmetic set that its settlement features leave out, settles under its settlement features and expects the walk's names with each redrawn cell's name replaced by its cosmetic copy's (`model.cosmetic_renames`), and every check runs on it as on a settlement configuration's. The isolated overlay's settles nothing: each text's expected names are its symbols' overlay labels (`shapers.isolated_overlay_labels`), one a symbol, and it gets the split-buffer, name and isolated-position checks alone ([`Unit::walk_unit`]). `sweep_exec.sweep_font` gives a cosmetic configuration's unit `conform.COSMETIC_MAX_LENGTH` and the overlay's `conform.OVERLAY_MAX_LENGTH` as their maximum lengths, as `_conformance_config` does whatever maximum length it is asked for, so the binary reads neither constant.
 //!
 //! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes `conform.sweep_texts`' ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers, as `conform._conformance_config` sweeps a unit with no settle memo. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`_SettledWindowWalk`'s `horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); Python releases before a wave instead, and the result does not depend on either, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
 //!
-//! The per-text checks are `conform.py`'s, written once here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, each stopping at its first divergence. A divergence is counted and kept as `conform.DivergenceTally` counts and keeps it ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
+//! The per-text checks are `conform.py`'s, written once here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last two, each stopping at its first divergence. A divergence is counted and kept as `conform.DivergenceTally` counts and keeps it ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
 //!
-//! Everything the checks read that is neither settlement nor shaping comes from the facts file `sweep_exec.sweep_facts` writes ([`Facts`]): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; and the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], where Python falls back to `geometry.display_name`. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, and there the fallback is reached only by a cell the font has no glyph for, which diverges by name under either spelling, only the message differing. Under an inventory that leaves out cells the font holds, the two fallbacks can disagree about whether a text diverges at all: the build names each cell's glyph with its [`cell_label`], so this sweep passes such a cell where Python's fallback fails it, unless its `display_name` happens to spell the same name.
+//! Everything the checks read that is neither settlement nor shaping comes from the facts file `sweep_exec.sweep_facts` writes ([`Facts`]): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]; the overlay's features and each symbol's overlay label; and each cosmetic configuration's features and renames. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], where Python falls back to `geometry.display_name`. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, and there the fallback is reached only by a cell the font has no glyph for, which diverges by name under either spelling, only the message differing. Under an inventory that leaves out cells the font holds, the two fallbacks can disagree about whether a text diverges at all: the build names each cell's glyph with its [`cell_label`], so this sweep passes such a cell where Python's fallback fails it, unless its `display_name` happens to spell the same name.
 
 use std::collections::BTreeSet;
 
@@ -20,7 +22,7 @@ use ams_kernel::walk::Walk;
 use crate::hb::{self, Glyph};
 
 /// The `format` value of a facts file, which `sweep_exec.FACTS_FORMAT` writes.
-pub const FACTS_FORMAT: &str = "ams-sweep-facts/1";
+pub const FACTS_FORMAT: &str = "ams-sweep-facts/2";
 
 /// How many texts of one length are shaped between progress lines, `conform.TEXT_CHUNK`.
 pub const TEXT_CHUNK: u64 = 65_536;
@@ -67,6 +69,20 @@ impl Kern {
     }
 }
 
+/// The isolated overlay's facts: the features the registry marks `overlay: isolated` (`model.isolated_overlay_active`), and the glyph name each alphabet symbol renders as under them, in the alphabet's order (`shapers.isolated_overlay_labels` over `shapers.isolated_overlay_tokens`).
+#[derive(Debug, Default)]
+pub struct Overlay {
+    pub features: Vec<String>,
+    pub labels: Vec<String>,
+}
+
+/// One cosmetic configuration's facts: its features, and the map from the name of each cell glyph a cosmetic set among them redraws to its cosmetic copy's name (`model.cosmetic_renames`).
+#[derive(Debug, Default)]
+pub struct Cosmetic {
+    pub features: BTreeSet<String>,
+    pub renames: HashMap<String, String>,
+}
+
 /// What a facts file holds, by glyph id where it is a glyph's.
 #[derive(Debug, Default)]
 pub struct Facts {
@@ -83,6 +99,21 @@ pub struct Facts {
     pub alphabet: Vec<u32>,
     /// The glyph name the build minted for each settled cell, by the cell's [`cell_label`].
     pub cells: HashMap<String, String>,
+    /// The isolated overlay, or `None` for a spec that registers no `overlay: isolated` feature.
+    pub overlay: Option<Overlay>,
+    /// Each cosmetic configuration's renames.
+    pub cosmetic: Vec<Cosmetic>,
+}
+
+/// What one unit sweeps, which `conform._conformance_config` decides from the configuration's features: a settlement configuration's texts, a cosmetic configuration's, or the isolated overlay's ([`Facts::kind`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Kind<'f> {
+    /// Each text's expected names are the walk's, and every check runs.
+    Settlement,
+    /// Each text's expected names are the walk's with the cosmetic copies' names in place of the cells they copy, and every check runs.
+    Cosmetic(&'f HashMap<String, String>),
+    /// Nothing settles: each text's expected names are its symbols' overlay labels, by alphabet position, and only the split-buffer, name and isolated-position checks run.
+    Overlay(&'f [String]),
 }
 
 fn field<'v>(
@@ -127,6 +158,13 @@ fn codepoints(value: &serde_json::Value, what: &str) -> Result<Vec<u32>, String>
         .collect()
 }
 
+fn strings(value: &serde_json::Value, what: &str) -> Result<Vec<String>, String> {
+    array(value, what)?
+        .iter()
+        .map(|item| text(item, what).map(str::to_owned))
+        .collect()
+}
+
 fn point(value: &serde_json::Value, what: &str) -> Result<Option<(i64, i64)>, String> {
     if value.is_null() {
         return Ok(None);
@@ -140,7 +178,7 @@ fn point(value: &serde_json::Value, what: &str) -> Result<Option<(i64, i64)>, St
 }
 
 impl Facts {
-    /// Reads a facts file's text. A file in another format, a field missing or of the wrong shape, a per-glyph list whose length is not the glyph count, a glyph name given twice, and a cell label given twice are each an error.
+    /// Reads a facts file's text. A file in another format, a field missing or of the wrong shape, a per-glyph list whose length is not the glyph count, a glyph name given twice, a cell label given twice, overlay labels that are not one a symbol of the alphabet, a cosmetic configuration's features given twice, and a glyph name a cosmetic configuration renames twice are each an error.
     pub fn read(source: &str) -> Result<Self, String> {
         let value: serde_json::Value = serde_json::from_str(source)
             .map_err(|error| format!("the facts are not JSON: {error}"))?;
@@ -225,6 +263,63 @@ impl Facts {
                 return Err(format!("the facts name the cell {label:?} twice"));
             }
         }
+        let alphabet = codepoints(field(document, "alphabet")?, "alphabet")?;
+        let overlay = match field(document, "overlay")? {
+            serde_json::Value::Null => None,
+            serde_json::Value::Object(overlay) => {
+                let labels = strings(field(overlay, "labels")?, "overlay labels")?;
+                if labels.len() != alphabet.len() {
+                    return Err(format!(
+                        "the facts' overlay labels hold {} entries for {} symbols",
+                        labels.len(),
+                        alphabet.len()
+                    ));
+                }
+                Some(Overlay {
+                    features: strings(field(overlay, "features")?, "overlay features")?,
+                    labels,
+                })
+            }
+            other => {
+                return Err(format!(
+                    "the facts' overlay is {other}, not an object or null"
+                ));
+            }
+        };
+        let mut cosmetic: Vec<Cosmetic> = Vec::new();
+        for entry in array(field(document, "cosmetic")?, "cosmetic")? {
+            let [features, pairs] = array(entry, "cosmetic")?.as_slice() else {
+                return Err(format!(
+                    "the facts' cosmetic holds {entry}, which is not a [features, renames] pair"
+                ));
+            };
+            let features: BTreeSet<String> = strings(features, "cosmetic features")?
+                .into_iter()
+                .collect();
+            if cosmetic.iter().any(|known| known.features == features) {
+                return Err(format!(
+                    "the facts give the cosmetic features {features:?} twice"
+                ));
+            }
+            let mut renames: HashMap<String, String> = HashMap::default();
+            for pair in array(pairs, "cosmetic renames")? {
+                let [from, to] = array(pair, "cosmetic renames")?.as_slice() else {
+                    return Err(format!(
+                        "the facts' cosmetic renames hold {pair}, which is not a [name, copy] pair"
+                    ));
+                };
+                let from = text(from, "cosmetic renames")?;
+                if renames
+                    .insert(from.to_owned(), text(to, "cosmetic renames")?.to_owned())
+                    .is_some()
+                {
+                    return Err(format!(
+                        "the facts rename the glyph {from:?} twice under {features:?}"
+                    ));
+                }
+            }
+            cosmetic.push(Cosmetic { features, renames });
+        }
         Ok(Self {
             advances,
             outlines,
@@ -232,10 +327,58 @@ impl Facts {
             kern,
             boundary,
             splitters: codepoints(field(document, "splitters")?, "splitters")?,
-            alphabet: codepoints(field(document, "alphabet")?, "alphabet")?,
+            alphabet,
             cells,
             glyphs,
+            overlay,
+            cosmetic,
         })
+    }
+
+    /// What `plan` sweeps over `texts`, as `conform._conformance_config` decides it. A unit whose features hold one of the overlay's is the isolated overlay's, which settles nothing and sweeps every text up to its maximum length, so it takes no list of texts, no trigger letters, no settlement features and no window ceiling. Otherwise a unit whose features differ from its settlement features is a cosmetic configuration's, swept whole up to its maximum length, so it takes no list of texts, no last symbol and no trigger letters, and its renames are the facts' for its features. Every other unit is a settlement configuration's. A unit that takes what its kind refuses, and a cosmetic unit whose features the facts give no renames for, are each an error.
+    pub fn kind(&self, plan: &UnitPlan<'_>, texts: &UnitTexts) -> Result<Kind<'_>, String> {
+        let (listed, last, triggers) = match texts {
+            UnitTexts::Lengths(lengths) => {
+                (false, lengths.last.is_some(), !lengths.triggers.is_empty())
+            }
+            UnitTexts::List(_) => (true, false, false),
+        };
+        if let Some(overlay) = &self.overlay
+            && plan
+                .features
+                .iter()
+                .any(|feature| overlay.features.iter().any(|named| named == feature))
+        {
+            if listed || triggers || !plan.settle_features.is_empty() || plan.memo_windows.is_some()
+            {
+                return Err("an overlay unit settles nothing and sweeps every text up to its maximum length: it takes no --texts=, --triggers=, --settle-features= or --memo-windows=".to_owned());
+            }
+            return Ok(Kind::Overlay(&overlay.labels));
+        }
+        let features: BTreeSet<&str> = plan.features.iter().copied().collect();
+        let settled: BTreeSet<&str> = plan.settle_features.iter().copied().collect();
+        if features == settled {
+            return Ok(Kind::Settlement);
+        }
+        if listed || last || triggers {
+            return Err("a cosmetic configuration's unit, whose --features= differ from its --settle-features=, is swept whole up to its maximum length: it takes no --texts=, --last= or --triggers=".to_owned());
+        }
+        self.cosmetic
+            .iter()
+            .find(|known| {
+                known
+                    .features
+                    .iter()
+                    .map(String::as_str)
+                    .eq(features.iter().copied())
+            })
+            .map(|known| Kind::Cosmetic(&known.renames))
+            .ok_or_else(|| {
+                format!(
+                    "the facts give no cosmetic renames for the features {}",
+                    plan.features.join(",")
+                )
+            })
     }
 }
 
@@ -695,6 +838,55 @@ pub fn check_break_advances(
     }
 }
 
+/// `conform.check_isolated_positions`: under the overlay every slot must sit at zero offset with its `hmtx` advance plus the kern before the next slot that is not a ZWNJ slot, and a ZWNJ slot with zero advance; given the kern assignment, two glyphs whose sides are no facing pair are a kern-side divergence.
+pub fn check_isolated_positions(
+    shaped: &[Glyph],
+    hidden: &[bool],
+    facts: &Facts,
+    sink: &mut Divergences<'_>,
+) {
+    for (index, glyph) in shaped.iter().enumerate() {
+        let name = &facts.glyphs[glyph.id as usize];
+        let mut kerned = 0;
+        if let Some(kern) = &facts.kern
+            && !hidden[index]
+        {
+            let following = next_slot(index, hidden);
+            let Some(found) = kern_after(shaped, index, following, kern, &facts.boundary) else {
+                let following = following.expect("a pair with no facing sides has a second glyph");
+                sink.append("kern-side", index as i64, || {
+                    (
+                        format!(
+                            "a facing pair in kern-classes.json for {name} | {}",
+                            facts.glyphs[shaped[following].id as usize]
+                        ),
+                        "no facing pair of their sides".to_owned(),
+                    )
+                });
+                return;
+            };
+            kerned = found;
+        }
+        let want = if hidden[index] {
+            0
+        } else {
+            facts.advances[glyph.id as usize] + kerned
+        };
+        if (glyph.x_offset, glyph.y_offset, i64::from(glyph.x_advance)) != (0, 0, want) {
+            sink.append("overlay-position", index as i64, || {
+                (
+                    format!("offset (0, 0) advance {want} ({name})"),
+                    format!(
+                        "offset ({}, {}) advance {}",
+                        glyph.x_offset, glyph.y_offset, glyph.x_advance
+                    ),
+                )
+            });
+            return;
+        }
+    }
+}
+
 /// `conform.check_split_buffer`: the shaped buffer with its splitter slots dropped must match its splitter-separated segments shaped alone (`shape` shapes one segment), slot by slot on outline class, advance and offsets, with the kern a slot carries across one or more ZWNJ slots taken off its advance. `shape` failing is an error.
 pub fn check_split_buffer(
     text: &[u32],
@@ -944,7 +1136,7 @@ pub struct UnitPlan<'a> {
 /// What the split-buffer check shapes one segment with: the code points in, the slots out.
 pub type ShapeSegment<'s> = dyn FnMut(&[u32], &mut Vec<Glyph>) -> Result<(), String> + 's;
 
-/// One unit's sweep: the shaper, the walk, the names, and the expected name of each settled record the walk has handed out.
+/// One unit's sweep: the shaper, the walk, the names, the expected name of each settled record the walk has handed out, and what the unit's kind adds ([`Kind`]): a cosmetic configuration's renames, or the overlay's label of each alphabet symbol by alphabet position.
 pub struct Unit<'i, 'f> {
     facts: &'f Facts,
     shaper: hb::Shaper,
@@ -953,6 +1145,8 @@ pub struct Unit<'i, 'f> {
     names: Names,
     alphabet: Vec<RightToken>,
     expected_of: Vec<Option<u32>>,
+    renames: Option<&'f HashMap<String, String>>,
+    overlay: Option<Vec<u32>>,
 }
 
 /// What a unit's sweep carries from one text to the next: the result so far, the buffers each text reuses, the walk's settle count at the last release of the engine's memos, and the texts shaped since the last progress line.
@@ -990,12 +1184,13 @@ impl Sweeping {
 }
 
 impl<'i, 'f> Unit<'i, 'f> {
-    /// Checks the facts against the spec and the font, and builds the walk, with `horizon` as its horizon ([`UnitTexts::horizon`]), and the shaper. The font's glyph count must be the facts' glyph count, every alphabet code point must be a symbol of the spec's alphabet, and every feature the walk settles under must be one the spec mentions.
+    /// Checks the facts against the spec and the font, and builds the walk, with `horizon` as its horizon ([`UnitTexts::horizon`]), and the shaper, for a unit of `kind` ([`Facts::kind`]). The font's glyph count must be the facts' glyph count, every alphabet code point must be a symbol of the spec's alphabet, and every feature the walk settles under must be one the spec mentions. An overlay unit builds the walk too and never walks it.
     pub fn open(
         index: &'i SpecIndex,
         facts: &'f Facts,
         font: &std::path::Path,
         plan: &UnitPlan<'_>,
+        kind: Kind<'f>,
         horizon: usize,
     ) -> Result<Self, String> {
         let shaper = hb::Shaper::open(font)?;
@@ -1033,24 +1228,44 @@ impl<'i, 'f> Unit<'i, 'f> {
             },
         );
         walk.with_horizon(horizon);
+        let mut names = Names::new(&facts.glyphs);
+        let (renames, overlay) = match kind {
+            Kind::Settlement => (None, None),
+            Kind::Cosmetic(renames) => (Some(renames), None),
+            Kind::Overlay(labels) => (
+                None,
+                Some(labels.iter().map(|label| names.expected(label)).collect()),
+            ),
+        };
         Ok(Self {
             facts,
             shaper,
             features: hb::Features::new(&plan.features, &[])?,
             walk,
-            names: Names::new(&facts.glyphs),
+            names,
             alphabet,
             expected_of: Vec::new(),
+            renames,
+            overlay,
         })
     }
 
-    /// The expected name of one formed token of the last text walked: a boundary's own label, or a settled letter's minted name, else its cell label.
+    /// The id of one expected name of the walk's, after the unit's cosmetic renames, which `_conformance_config` applies to the walk's names before `conform.normalize_expected` reads them.
+    fn named(&mut self, text: &str) -> u32 {
+        let renames = self.renames;
+        let renamed = renames
+            .and_then(|renames| renames.get(text))
+            .map_or(text, String::as_str);
+        self.names.expected(renamed)
+    }
+
+    /// The expected name of one formed token of the last text walked: a boundary's own label, or a settled letter's minted name, else its cell label, each renamed by the unit's cosmetic renames.
     fn expected(&mut self, token: RightToken, settled: Option<SettledId>) -> u32 {
         let Some(id) = settled else {
             return match token.kind() {
-                TokenKind::Space => self.names.expected("space"),
-                TokenKind::Zwnj => self.names.expected("uni200C"),
-                TokenKind::NamerDot => self.names.expected("periodcentered"),
+                TokenKind::Space => self.named("space"),
+                TokenKind::Zwnj => self.named("uni200C"),
+                TokenKind::NamerDot => self.named("periodcentered"),
                 kind => unreachable!("a formed text holds no {} token", kind.as_str()),
             };
         };
@@ -1058,9 +1273,10 @@ impl<'i, 'f> Unit<'i, 'f> {
             return *name;
         }
         let label = cell_label(self.walk.index(), &self.walk.settled(id).cell);
-        let name = match self.facts.cells.get(&label) {
-            Some(minted) => self.names.expected(minted),
-            None => self.names.expected(&label),
+        let facts = self.facts;
+        let name = match facts.cells.get(&label) {
+            Some(minted) => self.named(minted),
+            None => self.named(&label),
         };
         if self.expected_of.len() <= id.index() {
             self.expected_of.resize(id.index() + 1, None);
@@ -1069,7 +1285,7 @@ impl<'i, 'f> Unit<'i, 'f> {
         name
     }
 
-    /// Sweeps the unit's texts: an exhaustive unit's length by length, writing a progress line to stderr after each [`TEXT_CHUNK`] texts of a length and after a length's last texts, or a list's in its order, writing one after each [`TEXT_CHUNK`] texts and after its last, when the plan asks for them; and the walk's cache stats once the texts are swept when it asks for those. An exhaustive unit's last symbol must be a symbol of the facts' alphabet, and its maximum length short enough for every text's rank to fit ([`rank_fits`]), as [`TextList::read`] holds a list's texts to both.
+    /// Sweeps the unit's texts: an exhaustive unit's length by length, writing a progress line to stderr after each [`TEXT_CHUNK`] texts of a length and after a length's last texts, or the overlay's after each length alone, as `_conformance_config` reports the overlay, or a list's in its order, writing one after each [`TEXT_CHUNK`] texts and after its last, when the plan asks for them; and the walk's cache stats once the texts are swept when it asks for those. An exhaustive unit's last symbol must be a symbol of the facts' alphabet, and its maximum length short enough for every text's rank to fit ([`rank_fits`]), as [`TextList::read`] holds a list's texts to both.
     pub fn walk_unit(
         &mut self,
         plan: &UnitPlan<'_>,
@@ -1106,6 +1322,15 @@ impl<'i, 'f> Unit<'i, 'f> {
                 });
                 for length in 1..=lengths.max_length {
                     let mut texts = LengthTexts::new(symbols, length, last, wanted.as_deref());
+                    if self.overlay.is_some() {
+                        while let Some(positions) = texts.next_text() {
+                            self.sweep_overlay_text(positions, &mut sweeping)?;
+                        }
+                        if plan.progress {
+                            eprintln!("[p] shaped {}", sweeping.result.sequences);
+                        }
+                        continue;
+                    }
                     while let Some(positions) = texts.next_text() {
                         self.sweep_text(plan, positions, &mut sweeping)?;
                     }
@@ -1210,6 +1435,60 @@ impl<'i, 'f> Unit<'i, 'f> {
         sweeping.counted(plan);
         Ok(())
     }
+
+    /// Shapes and checks one text of the overlay's, given by its symbols' alphabet positions, into `sweeping`'s result, as `_conformance_config`'s overlay branch does: its expected names are its symbols' overlay labels, and it gets the split-buffer check when it holds a splitter, then the name check, then the isolated-position check. Nothing settles.
+    fn sweep_overlay_text(
+        &mut self,
+        positions: &[usize],
+        sweeping: &mut Sweeping,
+    ) -> Result<(), String> {
+        let symbols = self.alphabet.len();
+        let labels = self.overlay.as_deref().expect("an overlay unit has labels");
+        sweeping.text.clear();
+        sweeping.text.extend(
+            positions
+                .iter()
+                .map(|position| self.facts.alphabet[*position]),
+        );
+        sweeping.expected.clear();
+        sweeping
+            .expected
+            .extend(positions.iter().map(|position| labels[*position]));
+        let (text, shaped, result) = (&sweeping.text, &mut sweeping.shaped, &mut sweeping.result);
+        result.sequences += 1;
+        self.shaper.shape(text, &self.features, shaped)?;
+        result.shaping_runs += 1;
+        let hidden = zwnj_slots(text, shaped);
+        let mut modes = std::mem::take(&mut result.modes);
+        {
+            let mut sink = Divergences::new(result, text, positions, symbols);
+            if text
+                .iter()
+                .any(|codepoint| self.facts.splitters.contains(codepoint))
+            {
+                let (shaper, features) = (&mut self.shaper, &self.features);
+                check_split_buffer(
+                    text,
+                    shaped,
+                    &hidden,
+                    self.facts,
+                    &mut |segment, out| shaper.shape(segment, features, out),
+                    &mut sink,
+                )?;
+            }
+            check_glyph_names(
+                shaped,
+                &hidden,
+                &sweeping.expected,
+                &self.names,
+                &mut sink,
+                &mut modes,
+            );
+            check_isolated_positions(shaped, &hidden, self.facts, &mut sink);
+        }
+        result.modes = modes;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1259,6 +1538,8 @@ mod tests {
             alphabet: vec![0x20, 0x61, 0x62, ZWNJ],
             cells: HashMap::default(),
             glyphs,
+            overlay: None,
+            cosmetic: Vec::new(),
         }
     }
 
@@ -1608,10 +1889,10 @@ mod tests {
         );
     }
 
-    /// A facts file reads into its per-glyph tables, and one whose per-glyph list is short, which names a glyph twice, or which is in another format is refused with a message naming what is wrong.
+    /// A facts file reads into its per-glyph tables, its overlay and its cosmetic renames, and one whose per-glyph list is short, which names a glyph twice, which is in another format, whose overlay labels are not one a symbol, or which gives one configuration's cosmetic features twice is refused with a message naming what is wrong.
     #[test]
     fn a_facts_file_reads_and_a_malformed_one_is_refused() {
-        let good = r#"{"format":"ams-sweep-facts/1","glyphs":["space","a","b"],"advances":[100,300,400],"outlines":[0,1,1],"anchors":[[null,null],[null,[300,0]],[[0,0],null]],"kern":{"leading":{"a":"L","zzz":"L"},"following":{"b":"F"},"values":[["L","F",-50]]},"boundary_glyphs":["space","periodcentered"],"splitters":[32,8204],"alphabet":[32,97,98],"cells":[["qsA.half","a"]]}"#;
+        let good = r#"{"format":"ams-sweep-facts/2","glyphs":["space","a","b"],"advances":[100,300,400],"outlines":[0,1,1],"anchors":[[null,null],[null,[300,0]],[[0,0],null]],"kern":{"leading":{"a":"L","zzz":"L"},"following":{"b":"F"},"values":[["L","F",-50]]},"boundary_glyphs":["space","periodcentered"],"splitters":[32,8204],"alphabet":[32,97,98],"cells":[["qsA.half","a"]],"overlay":{"features":["ss10"],"labels":["space","a.ss10","b.ss10"]},"cosmetic":[[["ss06"],[["a","a.ss06"]]],[["ss07","ss06"],[]]]}"#;
         let facts = Facts::read(good).expect("the facts read");
         assert_eq!(facts.advances, vec![100, 300, 400]);
         assert_eq!(facts.boundary, vec![true, false, false]);
@@ -1622,6 +1903,37 @@ mod tests {
         assert_eq!(kern.value(1, 2), Some(-50));
         assert_eq!(kern.value(2, 1), None);
         assert_eq!(facts.cells.get("qsA.half").map(String::as_str), Some("a"));
+        let overlay = facts.overlay.as_ref().expect("an overlay");
+        assert_eq!(
+            (&overlay.features[..], &overlay.labels[..]),
+            (
+                &["ss10".to_owned()][..],
+                &["space", "a.ss10", "b.ss10"].map(str::to_owned)[..]
+            )
+        );
+        assert_eq!(facts.cosmetic.len(), 2);
+        assert_eq!(
+            facts.cosmetic[0].renames.get("a").map(String::as_str),
+            Some("a.ss06")
+        );
+        assert_eq!(
+            facts.cosmetic[1].features,
+            ["ss06", "ss07"]
+                .map(str::to_owned)
+                .into_iter()
+                .collect::<BTreeSet<String>>()
+        );
+        let bare = good
+            .replace(
+                r#"{"features":["ss10"],"labels":["space","a.ss10","b.ss10"]}"#,
+                "null",
+            )
+            .replace(
+                r#"[[["ss06"],[["a","a.ss06"]]],[["ss07","ss06"],[]]]"#,
+                "[]",
+            );
+        let bare = Facts::read(&bare).expect("facts with no overlay and no cosmetic set");
+        assert!(bare.overlay.is_none() && bare.cosmetic.is_empty());
         for (broken, needle) in [
             (
                 good.replace("[100,300,400]", "[100,300]"),
@@ -1632,13 +1944,194 @@ mod tests {
                 "the glyph \"a\" twice",
             ),
             (
-                good.replace("ams-sweep-facts/1", "ams-sweep-facts/0"),
-                "not \"ams-sweep-facts/1\"",
+                good.replace("ams-sweep-facts/2", "ams-sweep-facts/1"),
+                "not \"ams-sweep-facts/2\"",
             ),
             (good.replace(r#""kern":{"#, r#""kerning":{"#), "no \"kern\""),
+            (
+                good.replace(r#","b.ss10"]"#, "]"),
+                "overlay labels hold 2 entries for 3 symbols",
+            ),
+            (
+                good.replace(r#"["ss07","ss06"]"#, r#"["ss06"]"#),
+                "the cosmetic features {\"ss06\"} twice",
+            ),
+            (
+                good.replace(r#","cosmetic":"#, r#","cosmetics":"#),
+                "no \"cosmetic\"",
+            ),
         ] {
             let error = Facts::read(&broken).expect_err(needle);
             assert!(error.contains(needle), "{error}");
         }
+    }
+
+    fn plan<'a>(
+        features: &[&'a str],
+        settle_features: &[&'a str],
+        memo_windows: Option<usize>,
+    ) -> UnitPlan<'a> {
+        UnitPlan {
+            config: "c",
+            features: features.to_vec(),
+            settle_features: settle_features.to_vec(),
+            memo_windows,
+            simulated_prospect: true,
+            follower_prefer_slots: true,
+            progress: false,
+            cache_stats: false,
+        }
+    }
+
+    fn lengths(last: Option<u32>, triggers: &[u32]) -> UnitTexts {
+        UnitTexts::Lengths(Lengths {
+            max_length: 2,
+            last,
+            triggers: triggers.to_vec(),
+        })
+    }
+
+    /// A unit whose features hold an overlay feature is the overlay's, whatever else they hold, and refuses a list, trigger letters, settlement features and a window ceiling, though not a last symbol; a unit whose features differ from its settlement features is a cosmetic configuration's, with the renames the facts give for exactly its features, and refuses a list, a last symbol and trigger letters; any other unit is a settlement configuration's and takes all of them.
+    #[test]
+    fn the_facts_decide_a_units_kind_from_its_features() {
+        let mut facts = facts();
+        facts.overlay = Some(Overlay {
+            features: vec!["ss10".to_owned()],
+            labels: ["space", "a.ss10", "b.ss10", "uni200C"]
+                .map(str::to_owned)
+                .to_vec(),
+        });
+        let mut renames: HashMap<String, String> = HashMap::default();
+        renames.insert("a".to_owned(), "a.ss06".to_owned());
+        facts.cosmetic.push(Cosmetic {
+            features: ["ss07", "ss06"].map(str::to_owned).into_iter().collect(),
+            renames,
+        });
+        let list = UnitTexts::List(TextList::default());
+        let overlay = Kind::Overlay(&facts.overlay.as_ref().expect("an overlay").labels);
+        assert_eq!(
+            facts.kind(&plan(&["ss10"], &[], None), &lengths(Some(0x61), &[])),
+            Ok(overlay)
+        );
+        assert!(matches!(
+            facts.kind(&plan(&["ss06", "ss10"], &[], None), &lengths(None, &[])),
+            Ok(Kind::Overlay(_))
+        ));
+        for (refused, texts) in [
+            (plan(&["ss10"], &[], None), &list),
+            (plan(&["ss10"], &[], None), &lengths(None, &[0x61])),
+            (plan(&["ss10"], &["ss10"], None), &lengths(None, &[])),
+            (plan(&["ss10"], &[], Some(9)), &lengths(None, &[])),
+        ] {
+            let error = facts.kind(&refused, texts).expect_err("refused");
+            assert!(
+                error.starts_with("an overlay unit settles nothing"),
+                "{error}"
+            );
+        }
+        let cosmetic = facts.kind(
+            &plan(&["ss06", "ss07"], &["ss07"], Some(9)),
+            &lengths(None, &[]),
+        );
+        let Ok(Kind::Cosmetic(found)) = cosmetic else {
+            panic!("a cosmetic unit: {cosmetic:?}");
+        };
+        assert_eq!(found.get("a").map(String::as_str), Some("a.ss06"));
+        for texts in [&list, &lengths(Some(0x61), &[]), &lengths(None, &[0x61])] {
+            let error = facts
+                .kind(&plan(&["ss06", "ss07"], &["ss07"], None), texts)
+                .expect_err("refused");
+            assert!(
+                error.starts_with("a cosmetic configuration's unit"),
+                "{error}"
+            );
+        }
+        assert_eq!(
+            facts.kind(&plan(&["ss06"], &[], None), &lengths(None, &[])),
+            Err("the facts give no cosmetic renames for the features ss06".to_owned())
+        );
+        for texts in [&list, &lengths(Some(0x61), &[0x62])] {
+            assert_eq!(
+                facts.kind(&plan(&["ss07", "ss03"], &["ss03", "ss07"], Some(9)), texts),
+                Ok(Kind::Settlement)
+            );
+        }
+        facts.overlay = None;
+        assert_eq!(
+            facts.kind(&plan(&["ss10"], &["ss10"], None), &list),
+            Ok(Kind::Settlement)
+        );
+    }
+
+    /// Under the overlay each slot sits at zero offset with its `hmtx` advance plus its kern, a ZWNJ slot at zero advance; a slot anywhere else, or at another advance, is an overlay-position divergence naming the glyph, and given the kern assignment a pair with no facing sides is a kern-side divergence first.
+    #[test]
+    fn an_overlay_slot_sits_at_its_advance_plus_its_kern() {
+        let mut facts = facts();
+        let check = |facts: &Facts, text: &[u32], shaped: &[Glyph]| {
+            let mut result = UnitResult::default();
+            let positions = vec![0; text.len()];
+            let hidden = zwnj_slots(text, shaped);
+            let mut sink = sink_for(&mut result, text, &positions);
+            check_isolated_positions(shaped, &hidden, facts, &mut sink);
+            result
+        };
+        let kerned = [slot(2, 0, 250, 0), slot(1, 1, 0, 0), slot(3, 2, 400, 0)];
+        assert!(
+            check(&facts, &[0x61, ZWNJ, 0x62], &kerned)
+                .by_kind
+                .is_empty()
+        );
+        let unkerned = check(
+            &facts,
+            &[0x61, 0x62],
+            &[slot(2, 0, 300, 0), slot(3, 1, 400, 0)],
+        );
+        assert_eq!(unkerned.by_kind, vec![("overlay-position", 1)]);
+        assert_eq!(
+            (
+                unkerned.exemplars[0].position,
+                &*unkerned.exemplars[0].expected,
+                &*unkerned.exemplars[0].got
+            ),
+            (
+                0,
+                "offset (0, 0) advance 250 (a)",
+                "offset (0, 0) advance 300"
+            )
+        );
+        let lifted = [
+            slot(2, 0, 250, 0),
+            Glyph {
+                y_offset: 7,
+                ..slot(3, 1, 400, 0)
+            },
+        ];
+        let moved = check(&facts, &[0x61, 0x62], &lifted);
+        assert_eq!(
+            (moved.exemplars[0].position, &*moved.exemplars[0].got),
+            (1, "offset (0, 7) advance 400")
+        );
+        let wide_zwnj = [slot(2, 0, 250, 0), slot(1, 1, 5, 0), slot(3, 2, 400, 0)];
+        let zwnj = check(&facts, &[0x61, ZWNJ, 0x62], &wide_zwnj);
+        assert_eq!(
+            (&*zwnj.exemplars[0].expected, zwnj.exemplars[0].position),
+            ("offset (0, 0) advance 0 (uni200C)", 1)
+        );
+        let sideless = check(
+            &facts,
+            &[0x62, 0x62],
+            &[slot(3, 0, 400, 0), slot(3, 1, 400, 0)],
+        );
+        assert_eq!(sideless.by_kind, vec![("kern-side", 1)]);
+        facts.kern = None;
+        assert!(
+            check(
+                &facts,
+                &[0x61, 0x62],
+                &[slot(2, 0, 300, 0), slot(3, 1, 400, 0)]
+            )
+            .by_kind
+            .is_empty()
+        );
     }
 }
