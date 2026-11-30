@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import conform, defects, emit_gpos, fingerprint, kern, kern_inventory, spec_load
+from engine.pipeline import defects, emit_gpos, fingerprint, kern, kern_inventory, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.settle import cell_label
@@ -490,31 +490,6 @@ class TestThePlanAndTheGates:
         assert [defect.signature for defect in touching.errors] == [
             "contact:quotedblleft:qsTea.full:overlap:kern-3"
         ]
-
-    def test_the_sweep_reads_the_namer_dot_s_kern_once_it_has_a_side(self):
-        sides = conform.KernSides(
-            leading={"qsIt.sole": "qsIt", "periodcentered": "periodcentered"},
-            following={"qsIt.sole": "qsIt", "periodcentered": "periodcentered"},
-            values={("qsIt", "periodcentered"): -50, ("periodcentered", "qsIt"): 0},
-        )
-        shaped = [{"name": "qsIt.sole"}, {"name": "periodcentered"}, {"name": "qsIt.sole"}, {"name": "space"}]
-        assert conform._kern_after(shaped, 0, 1, sides) == -50
-        assert conform._kern_after(shaped, 1, 2, sides) == 0
-        assert conform._kern_after(shaped, 2, 3, sides) == 0, "a space has no side"
-        lowered = [{"name": "qsIt.sole"}, {"name": "periodcentered.lowered"}]
-        assert (
-            conform._kern_after(lowered, 0, 1, sides) == 0
-        ), "a dot glyph the stage gave no side is a boundary"
-        letters_only = conform.KernSides(
-            leading={"qsIt.sole": "qsIt"}, following={"qsIt.sole": "qsIt"}, values={}
-        )
-        assert conform._kern_after(shaped, 0, 1, letters_only) == 0
-        missing = conform.KernSides(
-            leading={"qsIt.sole": "qsIt"}, following={"periodcentered": "periodcentered"}, values={}
-        )
-        assert (
-            conform._kern_after(shaped, 0, 1, missing) is None
-        ), "a dot with a side and no facing pair is a missed break"
 
 
 class TestTheKeys:

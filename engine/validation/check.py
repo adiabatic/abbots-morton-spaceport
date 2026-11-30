@@ -349,7 +349,7 @@ def _check_break_isolation(
 ) -> str | None:
     """Return why a letter beside a non-join shapes differently when the run is split there, or None.
 
-    A non-join is a "break" between two Quikscript letter tokens, or a "maybe" between two whose junction is a break. The run is reshaped with a buffer boundary at every non-join, so no contextual lookup can read across one, and the glyphs of each letter beside a non-join must have the same outlines and position records (offsets and advance) as in the whole run, though their names may differ. Both shapings turn `kern` off: a kern pair is the space the font puts between the two letters at the break, which no split can reproduce, and the conformance sweep checks every break's kern (`conform.check_break_advances`). A ZWNJ is no equivalent reference, since the font locks the letter after one.
+    A non-join is a "break" between two Quikscript letter tokens, or a "maybe" between two whose junction is a break. The run is reshaped with a buffer boundary at every non-join, so no contextual lookup can read across one, and the glyphs of each letter beside a non-join must have the same outlines and position records (offsets and advance) as in the whole run, though their names may differ. Both shapings turn `kern` off: a kern pair is the space the font puts between the two letters at the break, which no split can reproduce, and the conformance sweep checks every break's kern (`engine/sweep-rs/src/sweep.rs`'s `check_break_advances`). A ZWNJ is no equivalent reference, since the font locks the letter after one.
     """
 
     def is_letter(token: ExpectToken) -> bool:

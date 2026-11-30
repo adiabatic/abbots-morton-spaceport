@@ -331,6 +331,8 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/lock_digest.py": "uv.lock's line of the run_build key, which the routes never compute",
     "engine/tools/memory_budget.py": "pool widths",
     "engine/tools/peak_rss.py": "memory telemetry",
+    "engine/tools/sweep_exec.py": "the sweep binary's driver, which run_build_gates' conformance sweep runs and the routes never call",
+    "engine/tools/sweep_runner.py": "the HarfBuzz sweeps' unit runner, which run_build_gates' conformance sweep runs and the routes never call",
 }
 
 

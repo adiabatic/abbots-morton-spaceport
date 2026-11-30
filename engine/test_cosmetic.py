@@ -21,6 +21,7 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_spec
+from engine.tools import sweep_exec
 
 REGISTRY = textwrap.dedent("""\
     heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
@@ -238,20 +239,13 @@ class TestTheEmittedFont:
         report = readback.verify_font(built.font_path, plan, built.cursive)
         assert any(line.startswith("cosmetic ss06") for line in report["divergences"]), report["divergences"]
 
-    def test_the_sweep_shapes_the_cosmetic_configuration_as_default_with_the_copies(self, built):
+    def test_the_sweep_shapes_the_cosmetic_configuration_as_default_with_the_copies(self, built, tmp_path):
+        """The sweep binary shapes ss06 whole to `conform.COSMETIC_MAX_LENGTH`, settling it as `default` does and expecting the copies, and finds nothing."""
         spec = built.spec
-        glyph_names = {cell: record.name for cell, record in built.cell_glyphs.items()}
-        result = conform._conformance_config(
-            conform.Shaper(built.font_path),
-            spec,
-            "ss06",
-            conform.spec_alphabet(spec),
-            conform.splitting_boundary_chars(spec),
-            glyph_names,
-            None,
-            conform.SWEEP_MAX_LENGTH,
-            kernel_exec.guard_sweep(spec),
+        facts = sweep_exec.sweep_facts(
+            tmp_path / "facts.json", built.font_path, spec, built.cell_glyphs, None
         )
+        result = sweep_exec.sweep_font(spec, facts, built.font_path, "ss06", conform.SWEEP_MAX_LENGTH)
         assert result.divergences_by_kind == {}
         alphabet = len(conform.spec_alphabet(spec))
         assert result.sequences == sum(
@@ -259,8 +253,8 @@ class TestTheEmittedFont:
         )
 
     def test_the_sweep_catches_a_font_whose_cosmetic_lookup_is_missing(self, built, tmp_path):
+        """A font compiled without the cosmetic lookup shapes the bare cell where the sweep expects the copy, a name divergence."""
         spec = built.spec
-        glyph_names = {cell: record.name for cell, record in built.cell_glyphs.items()}
         plain = dataclasses.replace(
             spec, runes={name: dataclasses.replace(rune, cosmetic=()) for name, rune in spec.runes.items()}
         )
@@ -275,17 +269,8 @@ class TestTheEmittedFont:
             gsub.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=plain),
             tmp_path / "SeniorPlain.otf",
         )
-        result = conform._conformance_config(
-            conform.Shaper(font_path),
-            spec,
-            "ss06",
-            conform.spec_alphabet(spec),
-            conform.splitting_boundary_chars(spec),
-            glyph_names,
-            None,
-            conform.SWEEP_MAX_LENGTH,
-            kernel_exec.guard_sweep(spec),
-        )
+        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font_path, spec, built.cell_glyphs, None)
+        result = sweep_exec.sweep_font(spec, facts, font_path, "ss06", conform.SWEEP_MAX_LENGTH)
         assert result.divergences_by_kind.get("name", 0) > 0
 
 

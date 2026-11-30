@@ -12,8 +12,6 @@ import json
 import os
 import warnings
 from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 
 import pytest
 import yaml
@@ -855,10 +853,8 @@ class TestTheClassesDocument:
         assert sides.value("qsIt.sole", "qsNo.loop") == 0
         assert sides.value("qsIt.sole", "qsTea.full") is None
 
-    def test_a_break_missing_from_the_stage_s_list_is_a_kern_side_divergence_though_both_glyphs_have_sides(
-        self, tmp_path
-    ):
-        """The stage is handed `·No ·It` and `·It ·No` but not `·It ·It`, so ·It has a leading side and a following side, each from another break, and the two never face. HarfBuzz shaping `·It ·It` reaches that break, which the conformance sweep reports as `kern-side` instead of reading it as an unkerned facing pair."""
+    def test_a_break_missing_from_the_stage_s_list_leaves_two_sides_that_never_face(self, tmp_path):
+        """The stage is handed `·No ·It` and `·It ·No` but not `·It ·It`, so ·It has a leading side and a following side, each from another break, and the two never face: the assignment gives the pair no value, so HarfBuzz shaping `·It ·It` reaches a break the conformance sweep reports as `kern-side` (`engine/sweep-rs/src/sweep.rs`'s `check_break_advances`) instead of reading it as an unkerned facing pair, while `·It ·No` is a facing pair with no kern."""
         spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
         rows = breaks((NO_LOOP, IT), (IT, NO_LOOP))
         cells = realized(spec, {IT, NO_LOOP})
@@ -866,18 +862,4 @@ class TestTheClassesDocument:
         sides = conform.load_kern_sides(tmp_path / kern.KERN_CLASSES_JSON)
         assert "qsIt.sole" in sides.leading and "qsIt.sole" in sides.following
         assert sides.value("qsIt.sole", "qsIt.sole") is None
-
-        advances = {"qsIt.sole": 100, "qsNo.loop": 250}
-        shaper = cast(conform.Shaper, SimpleNamespace(advance=advances.__getitem__))
-
-        def slot(name: str, index: int) -> dict:
-            return {"name": name, "cluster": index, "x_advance": advances[name], "x_offset": 0, "y_offset": 0}
-
-        divergences: list = []
-        shaped = [slot("qsIt.sole", 0), slot("qsIt.sole", 1)]
-        conform.check_break_advances("\ue670\ue670", "default", shaper, shaped, None, sides, divergences)
-        assert [divergence.kind for divergence in divergences] == ["kern-side"]
-        kept: list = []
-        unkerned = [slot("qsIt.sole", 0), slot("qsNo.loop", 1)]
-        conform.check_break_advances("\ue670\ue666", "default", shaper, unkerned, None, sides, kept)
-        assert kept == []
+        assert sides.value("qsIt.sole", "qsNo.loop") == 0

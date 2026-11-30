@@ -7,7 +7,7 @@ gates:
   witness: {modules: [engine.pipeline.witness], crate: true, files: [engine/pipeline/run_build.py]}
   shipped-order: {modules: [engine.pipeline.kernel_exec], crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py]}
   read-back: {modules: [engine.pipeline.readback], crate: false, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py]}
-  conform: {modules: [engine.pipeline.conform], crate: true, files: [engine/pipeline/run_build_gates.py]}
+  conform: {modules: [engine.pipeline.conform, engine.tools.sweep_runner], crate: true, files: [engine/pipeline/run_build_gates.py, engine/sweep-rs/Cargo.toml, engine/sweep-rs/Cargo.lock, engine/sweep-rs/build.rs, engine/sweep-rs/src/hb.rs, engine/sweep-rs/src/main.rs, engine/sweep-rs/src/sweep.rs]}
   deep-replay: {modules: [engine.tools.deep_replay], crate: true, files: []}
 rows:
   - id: "01"

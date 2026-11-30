@@ -6,11 +6,11 @@ The per-edit sweep's split-buffer check (every text split at a boundary shapes t
 
 Each settlement configuration other than `default` differs from it only through the few runes its features rename (`conform.renamed_runes`; the plan line names them). So the sweep shapes `default` over every text and each other configuration only over the texts that name one of those runes (`sweep_triggers`), when a plan-time check passes for it: every policy record gated on one of its features restricts a slot of its window to a rune that feature renames (`conform.unconfined_feature_records`). A text that names none of those runes then reaches the font's settlement lookup with the glyphs `default` gives it, since the stylistic sets' lookups rename only those runes and the settlement lookup is the same in every configuration, and settles as it does under `default`, since no record or unlock row that reads the configuration's features fires on any of its windows. Its comparison is `default`'s, which this sweep makes. A configuration that fails the check, or renames nothing, is swept over every text, and the plan line names which texts each configuration shapes and any records that failed the check. The per-edit sweep stays exhaustive in every configuration.
 
-The sweep runs in units (`run_sweep`, `sweep_units`): the ss10 overlay whole, each cosmetic configuration whole at `conform.COSMETIC_MAX_LENGTH`, and each settlement configuration once per alphabet symbol, over the texts that end in that symbol and, in a configuration that skips texts, contain one of its trigger letters. Every unit is one `ams-sweep sweep-font` process (`engine/sweep-rs/`, `sweep_exec.sweep_font_reaped`), which a thread of the parent starts and waits on (`_exhaustive_unit`), so the sweep starts no Python worker process. A settlement unit's process settles each text through the kernel crate's settled-window walk and shapes it with the HarfBuzz it links; a cosmetic configuration's does the same under its settlement features and expects the cosmetic copies' names, and the overlay's settles nothing (`engine/sweep-rs/src/sweep.rs` has the three kinds), each as `conform._conformance_config` sweeps it. Before any unit starts, the parent builds the binary (`sweep_exec.ensure_built`) and writes the spec dump and the facts file every unit reads (`kernel_exec._spec_dump`, `sweep_exec.sweep_facts`), the facts in a scratch directory it removes when the run ends. `_run_units` keeps `jobs` units running at once, whatever their kind, and starts them in `plan.units` order, with the settlement units largest first, which matters only where trigger letters make them differ in size (`sweep_units` says why). When a unit raises, the units still queued never start and every `ams-sweep` process still running is killed before the error reaches the caller. A stop signal (SIGINT, SIGTERM or SIGHUP, `artifact_cycle.stop_signals`) kills them the same way, and the run then exits with 128 plus the signal's number, recording nothing. A settlement unit's walk shares no memo file and keeps every distinct window it settles except the pinned ones (the walk's horizon, `engine/kernel-rs/src/walk.rs`) until its last text, or until its next text could take its memos past the window ceiling below. Every window whose right slots reach its text's end names the unit's symbol, so a unit keeps all of that reuse while it holds the window; a window whose right slots stop at a boundary before the text's end does not, so each unit whose texts reach it settles it again. The results merge per configuration (`conform.merge_unit_results`) and then across configurations in `conform.ACCEPTANCE_CONFIGS` order, and each configuration's summed sequences must equal every text of length 1 to its maximum length, or in a configuration that skips texts every such text that contains one of its trigger letters (`config_texts`), before the summary is written, so the summary and its exemplars are the ones a single walk per configuration gives, whatever the width and the order in which units finish.
+The sweep runs in units (`run_sweep`, `sweep_units`): the ss10 overlay whole, each cosmetic configuration whole at `conform.COSMETIC_MAX_LENGTH`, and each settlement configuration once per alphabet symbol, over the texts that end in that symbol and, in a configuration that skips texts, contain one of its trigger letters. Every unit is one `ams-sweep sweep-font` process (`engine/sweep-rs/`, `sweep_exec.sweep_font_reaped`), which a thread of the parent starts and waits on (`sweep_runner.exhaustive_unit`), so the sweep starts no Python worker process. A settlement unit's process settles each text through the kernel crate's settled-window walk and shapes it with the HarfBuzz it links; a cosmetic configuration's does the same under its settlement features and expects the cosmetic copies' names, and the overlay's settles nothing (`engine/sweep-rs/src/sweep.rs` has the three kinds). Before any unit starts, the parent builds the binary (`sweep_exec.ensure_built`) and writes the spec dump and the facts file every unit reads (`kernel_exec._spec_dump`, `sweep_exec.sweep_facts`), the facts in a scratch directory it removes when the run ends. The runner gate:conform's per-edit sweep shares (`sweep_runner.run_units`, through `_run_units`) keeps `jobs` units running at once, whatever their kind, and starts them in `plan.units` order, with the settlement units largest first, which matters only where trigger letters make them differ in size (`sweep_units` says why). When a unit raises, the units still queued never start and every `ams-sweep` process still running is killed before the error reaches the caller. A stop signal (SIGINT, SIGTERM or SIGHUP, `artifact_cycle.stop_signals`) kills them the same way, and the run then exits with 128 plus the signal's number, recording nothing. A settlement unit's walk shares no memo file and keeps every distinct window it settles except the pinned ones (the walk's horizon, `engine/kernel-rs/src/walk.rs`) until its last text, or until its next text could take its memos past the window ceiling below. Every window whose right slots reach its text's end names the unit's symbol, so a unit keeps all of that reuse while it holds the window; a window whose right slots stop at a boundary before the text's end does not, so each unit whose texts reach it settles it again. The results merge per configuration (`conform.merge_unit_results`) and then across configurations in `conform.ACCEPTANCE_CONFIGS` order, and each configuration's summed sequences must equal every text of length 1 to its maximum length, or in a configuration that skips texts every such text that contains one of its trigger letters (`config_texts`), before the summary is written, so the summary and its exemplars are the ones a single walk per configuration gives, whatever the width and the order in which units finish.
 
 A settlement unit holds its walk memo beside a fixed amount (DEEP_SWEEP_UNIT_BYTES): the spec, the facts, the font HarfBuzz shapes with, the settled records and the engine's memos, which the walk releases every `ENGINE_WINDOWS` settles (`engine/sweep-rs/src/sweep.rs`), so they do not grow with the texts. The walk memo grows through the walk until it would pass the window ceiling (`sweep_memo_windows`: DEEP_SWEEP_MEMO_WINDOWS unless `AMS_DEEP_SWEEP_MEMO_WINDOWS` states another). Before a text that could take it past the ceiling, the walk releases its memos and its engine's and continues, settling again any window it meets after that, and the release keeps the walk memo's table, so the memo never grows past the table that holds the ceiling. That table doubles when it fills and holds the old table beside the new one while it moves its windows, so a unit's footprint peaks at its last doubling, which DEEP_SWEEP_WINDOW_BYTES prices at its most per window. The width is fixed before anything is started, from the price of a settlement unit at its ceiling (`settlement_unit_bytes`), which no unit's walk passes at any maximum length or on any alphabet, so neither moves the price or the width; at maximum length 5 no walk reaches the ceiling, and DEEP_SWEEP_MEMO_WINDOWS's comment holds each measured unit against its price. `sweep_width` fits that many units into the machine's memory, capped at the cores and the unit count, so every fleet machine sweeps as many units at once as it has cores, which `engine/test_deep_sweep.py` checks. The overlay's and a cosmetic configuration's process holds what DEEP_SWEEP_WHOLE_UNIT_BYTES prices, since neither walks far, which is no more than any settlement unit's price, so the slots they take first are priced as settlement units' and the width is counted in settlement units alone. When even one settlement unit does not fit, which only a ceiling stated far above DEEP_SWEEP_MEMO_WINDOWS can cause on a fleet machine, `memory_shortfall` says so before anything is started: a warning when it exceeds the memory less the reserve, and a refusal without a stated width when it exceeds the machine's memory in all. The parent holds the spec and the glyph inventory, well inside the reserve, as the per-edit sweep's controller does. Each unit's peak footprint is recorded, read between its process's exit and its reap (`peak_rss.reap_peaks_bytes`), the resident peak where the footprint cannot be read, and the run's check line in the cycle-timings journal records each configuration's highest unit peak beside its estimate, so a real run can be held against the estimate.
 
-While the units run, the parent prints a progress report every 20 minutes (`REPORT_SECONDS_DEFAULT`; `AMS_DEEP_SWEEP_REPORT_SECONDS` sets another interval for a debugging run). Each unit has a slot in three lists the parent's threads share, its count of texts shaped, the pid of its process and the clock time that process started. An `ams-sweep` process writes a `[p] shaped <count>` line to stderr after each chunk of `conform.TEXT_CHUNK` texts and after each length's last texts, the overlay's after each length alone, and the thread that waits on it stores each count in the unit's slot, having stored the process's start and pid as it spawned it. One slot has one writer and the parent's loop only reads, so no lock is taken, and a unit pays one store per chunk. A unit's process prints nothing else. The parent reads the slots every `SAMPLE_SECONDS`, and each report states, in total and then per configuration over the configuration's units, the texts shaped out of the texts to shape (`SweepUnit.texts`, counted before any unit starts), the time elapsed, the rate since the last report, the estimated finish, and the footprint of every running unit's process (`peak_rss.footprint_bytes`) with the machine's swap in use (`peak_rss.swap_used_bytes`). `SweepProgress` says how the estimate is computed.
+While the units run, the parent prints a progress report every 20 minutes (`REPORT_SECONDS_DEFAULT`; `AMS_DEEP_SWEEP_REPORT_SECONDS` sets another interval for a debugging run). Each unit has a slot in three lists the parent's threads share, its count of texts shaped, the pid of its process and the clock time that process started. An `ams-sweep` process writes a `[p] shaped <count>` line to stderr after each chunk of the binary's `TEXT_CHUNK` texts and after each length's last texts, the overlay's after each length alone, and the thread that waits on it stores each count in the unit's slot, having stored the process's start and pid as it spawned it. One slot has one writer and the parent's loop only reads, so no lock is taken, and a unit pays one store per chunk. A unit's process prints nothing else. The parent reads the slots every `sweep_runner.SAMPLE_SECONDS` (`_Reports`), and each report states, in total and then per configuration over the configuration's units, the texts shaped out of the texts to shape (`SweepUnit.texts`, counted before any unit starts), the time elapsed, the rate since the last report, the estimated finish, and the footprint of every running unit's process (`peak_rss.footprint_bytes`) with the machine's swap in use (`peak_rss.swap_used_bytes`). `SweepProgress` says how the estimate is computed.
 
 The total is a `[progress] <k>/<n> texts` counter line in `console`'s protocol, and the rest of the report rides on the same line: `console.parse_line` reads the counter's two bare counts and takes everything after them as the unit, which the artifact cycle's console reprints verbatim after the counts, which it formats with `console.fmt_count`. The two counts stay bare because the parser reads only digits there; every other count and duration in the report goes through `fmt_count` and `fmt_duration`. Each configuration gets a `deep sweep[<config>]: ` line after it, which sums its units and counts the ones running and finished. It is not a protocol line, so the cycle's console logs it without surfacing it, as it does the per-configuration peak lines at the end, while `tail -f` shows every line. Making them counter lines too would not show them: the console keeps only the latest counter of a burst and surfaces it a heartbeat later.
 
@@ -31,14 +31,11 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
 import tempfile
-import threading
 import time
 from collections import deque
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
@@ -51,7 +48,7 @@ from engine.pipeline import conform, fingerprint, kernel_exec, run_build, table,
 from engine.pipeline.run_build_gates import SweepUnit, config_texts, sweep_units
 from engine.pipeline.model import MARKER_TAG_SEPARATOR, ResolvedSpec
 from engine.pipeline.table import DecisionTable, Rule
-from engine.tools import console, cycle_paths, memory_budget, peak_rss, sweep_exec
+from engine.tools import console, cycle_paths, memory_budget, peak_rss, sweep_exec, sweep_runner
 from engine.tools.artifact_cycle import (
     CONFORM_MAX_LENGTH_DEFAULT,
     DEEP_REPLAY_MAX_LENGTH_DEFAULT,
@@ -100,9 +97,6 @@ REPORT_ENV = "AMS_DEEP_SWEEP_REPORT_SECONDS"
 MEMO_WINDOWS_ENV = "AMS_DEEP_SWEEP_MEMO_WINDOWS"
 
 REPORT_SECONDS_DEFAULT = 20 * 60.0
-
-# How often the parent reads the units' counters between reports. A count is dated to the first reading that shows it, so it is late by at most this much, against walks that run for hours and chunks that take seconds. A unit's start is the clock time recorded for its process as it started, so a unit that finishes between two readings, as the ss10 overlay does, still has its duration.
-SAMPLE_SECONDS = 5.0
 
 # The share of a configuration's texts that the rate its estimate uses spans (`smoothed_rate`). A walk's rate changes as it moves through the alphabet: it takes the letters in order in the first position, one after another across its longest texts, and the letters' rules cost different amounts to settle and shape. A tenth of the texts spans several first letters, so one costly letter moves the rate little, while the rate still trails the walk by only a twentieth of it, half the window.
 RATE_WINDOW_SHARE = 0.1
@@ -552,74 +546,6 @@ def build_kern_sides() -> conform.KernSides:
         ) from None
 
 
-@dataclass(frozen=True)
-class UnitChild:
-    """What a unit reports through: `spawned` takes the unit's process as soon as it is spawned, storing the process's start and pid in the unit's slot and registering it to be killed when the run fails or is stopped, and `counted` stores each count of texts shaped in the slot."""
-
-    spawned: Callable[[subprocess.Popen], None]
-    counted: Callable[[int], None]
-
-
-@dataclass(frozen=True)
-class OnThread:
-    """A unit as a thread of the parent runs it: `fn(*args, child)` runs the unit's own process, reporting through `child` (`UnitChild`), and returns its result and its peak footprint, or None where neither its footprint nor its resident peak can be read."""
-
-    fn: Callable[..., tuple[conform.ConformanceConfigResult, int | None]]
-    args: tuple
-
-
-class _Children:
-    """The processes the units on the parent's threads have spawned and not yet finished with, by slot, so a failure or a stop can kill every one (`kill`). Once it has killed them, a process spawned after that is killed as it is registered, so a unit whose thread started before the failure cannot leave one running."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._live: dict[int, subprocess.Popen] = {}
-        self._killed = False
-
-    def add(self, slot: int, process: subprocess.Popen) -> None:
-        with self._lock:
-            if not self._killed:
-                self._live[slot] = process
-                return
-        process.kill()
-
-    def remove(self, slot: int) -> None:
-        with self._lock:
-            self._live.pop(slot, None)
-
-    def kill(self) -> None:
-        with self._lock:
-            self._killed = True
-            live = list(self._live.values())
-        for process in live:
-            process.kill()
-
-
-def _exhaustive_unit(
-    spec: ResolvedSpec,
-    facts: Path,
-    font_path: Path,
-    unit: SweepUnit,
-    max_length: int,
-    memo_windows: int,
-    child: UnitChild,
-) -> tuple[conform.ConformanceConfigResult, int | None]:
-    """Sweep one unit of the exhaustive mode in its own `ams-sweep` process (`sweep_exec.sweep_font_reaped`) over the facts file `facts`: a settlement unit, or the overlay or a cosmetic configuration whole at its own maximum length, which `sweep_font_reaped` gives it in place of `max_length`. Its walk releases its memos before they pass `memo_windows`, and it reports the process and its counts through `child`; return the result with the process's peak (`_unit_peak`)."""
-    result, peaks = sweep_exec.sweep_font_reaped(
-        spec,
-        facts,
-        font_path,
-        unit.config,
-        max_length,
-        last=unit.last,
-        triggers=unit.triggers,
-        max_windows=memo_windows,
-        progress=child.counted,
-        spawned=child.spawned,
-    )
-    return result, _unit_peak(peaks)
-
-
 def _targeted_unit(
     spec: ResolvedSpec,
     facts: Path,
@@ -627,9 +553,9 @@ def _targeted_unit(
     config: str,
     texts: Sequence[str],
     memo_windows: int,
-    child: UnitChild,
+    child: sweep_runner.UnitChild,
 ) -> tuple[conform.ConformanceConfigResult, int | None]:
-    """Sweep one targeted unit, `texts` in their order under `config`, in its own `ams-sweep` process (`sweep_exec.sweep_font_reaped` with `texts`) over the facts file `facts`, its walk's horizon the longest of the texts and its memos released before they pass `memo_windows`, reporting the process and its counts through `child`, and return the result with the process's peak (`_unit_peak`)."""
+    """Sweep one targeted unit, `texts` in their order under `config`, in its own `ams-sweep` process (`sweep_exec.sweep_font_reaped` with `texts`) over the facts file `facts`, its walk's horizon the longest of the texts and its memos released before they pass `memo_windows`, reporting the process and its counts through `child`, and return the result with the process's peak (`sweep_runner.unit_peak`)."""
     result, peaks = sweep_exec.sweep_font_reaped(
         spec,
         facts,
@@ -640,12 +566,7 @@ def _targeted_unit(
         progress=child.counted,
         spawned=child.spawned,
     )
-    return result, _unit_peak(peaks)
-
-
-def _unit_peak(peaks: peak_rss.ReapedPeaks) -> int | None:
-    """An `ams-sweep` process's peak footprint, or its resident peak where the footprint cannot be read."""
-    return peaks.footprint if peaks.footprint is not None else peaks.resident
+    return result, sweep_runner.unit_peak(peaks)
 
 
 def unit_tasks(
@@ -655,82 +576,50 @@ def unit_tasks(
     facts: Path,
     max_length: int,
     memo_windows: int,
-) -> Callable[[int], OnThread]:
-    """Return the function that gives `_run_units` the task of the unit in each slot: every unit of the exhaustive mode, of any kind, runs in its own `ams-sweep` process on a thread (`_exhaustive_unit` over `facts`)."""
-    return lambda slot: OnThread(
-        _exhaustive_unit, (spec, facts, font_path, units[slot], max_length, memo_windows)
+) -> Callable[[int], sweep_runner.OnThread]:
+    """Return the function that gives `_run_units` the task of the unit in each slot: every unit of the exhaustive mode, of any kind, runs in its own `ams-sweep` process on a thread (`sweep_runner.exhaustive_unit` over `facts`), its walk releasing its memos before they pass `memo_windows`."""
+    return lambda slot: sweep_runner.OnThread(
+        sweep_runner.exhaustive_unit, (spec, facts, font_path, units[slot], max_length, memo_windows)
     )
 
 
+class _Reports:
+    """The progress report as `sweep_runner.run_units` drives it (its `Monitor`): the units' walks in a `SweepProgress`, started as the runner starts, fed each reading of the units' slots and each finish, and a report printed at each `report_every` seconds from the start that a reading reaches while a unit runs or waits, with the footprint of every running unit's process (`peak_rss.footprint_bytes`) and the machine's swap in use (`peak_rss.swap_used_bytes`)."""
+
+    def __init__(self, units: Sequence[SweepUnit], jobs: int, report_every: float) -> None:
+        self.progress = SweepProgress(units, jobs, time.monotonic())
+        self._every = report_every
+        self._next = self.progress.started + report_every
+
+    def due(self, now: float) -> float:
+        return self._next - now
+
+    def observe(self, slot: int, done: int, now: float, began: float | None) -> None:
+        self.progress.observe(slot, done, now, began)
+
+    def finish(self, slot: int, now: float, done: int, began: float | None) -> None:
+        self.progress.finish(slot, now, done, began)
+
+    def tick(self, now: float, wall: float, pids: Mapping[int, int]) -> None:
+        if now < self._next:
+            return
+        footprints = {
+            slot: peak_rss.footprint_bytes(pid) for slot, pid in pids.items() if self.progress.running(slot)
+        }
+        for line in self.progress.report(now, wall, footprints, peak_rss.swap_used_bytes()):
+            console.say(line)
+        while self._next <= now:
+            self._next += self._every
+
+
 def _run_units(
-    units: Sequence[SweepUnit], jobs: int, report_every: float, task: Callable[[int], OnThread]
+    units: Sequence[SweepUnit],
+    jobs: int,
+    report_every: float,
+    task: Callable[[int], sweep_runner.OnThread],
 ) -> tuple[dict[int, conform.ConformanceConfigResult], dict[str, int]]:
-    """Run every unit, `jobs` at a time whatever their kind, starting them in `units` order, and return each slot's result and each configuration's highest unit peak. `task(slot)` gives the unit in `slot`, which runs on a thread of this process that starts and waits on the unit's own process and returns its result and its peak. A progress report is printed every `report_every` seconds while any unit runs or waits, as the module docstring describes. When a unit raises, or a KeyboardInterrupt arrives, which a stop signal raises (`artifact_cycle.stop_signals`), the units still queued never start and every process the threads started is killed before the error reaches the caller."""
-    collected: dict[int, conform.ConformanceConfigResult] = {}
-    peaks: dict[str, int] = {}
-    tasks = [task(slot) for slot in range(len(units))]
-    shaped = [0] * len(units)
-    pids = [0] * len(units)
-    began = [0.0] * len(units)
-    children = _Children()
-
-    def child(slot: int) -> UnitChild:
-        def spawned(process: subprocess.Popen) -> None:
-            began[slot] = time.time()
-            pids[slot] = process.pid
-            children.add(slot, process)
-
-        def counted(count: int) -> None:
-            shaped[slot] = count
-
-        return UnitChild(spawned, counted)
-
-    def on_thread(unit_task: OnThread, slot: int) -> tuple[conform.ConformanceConfigResult, int | None]:
-        try:
-            return unit_task.fn(*unit_task.args, child(slot))
-        finally:
-            children.remove(slot)
-
-    progress = SweepProgress(units, jobs, time.monotonic())
-    next_report = progress.started + report_every
-    queued = deque(range(len(units)))
-    running: dict[Future, int] = {}
-    with ThreadPoolExecutor(max_workers=jobs, thread_name_prefix="deep-sweep-unit") as threads:
-        try:
-            while queued or running:
-                while queued and len(running) < jobs:
-                    slot = queued.popleft()
-                    running[threads.submit(on_thread, tasks[slot], slot)] = slot
-                timeout = max(0.0, min(SAMPLE_SECONDS, next_report - time.monotonic()))
-                finished, _ = wait(running, timeout=timeout, return_when=FIRST_COMPLETED)
-                now = time.monotonic()
-                wall = time.time()
-                starts = [now - max(0.0, wall - start) if start > 0 else None for start in began]
-                for slot in range(len(units)):
-                    if pids[slot]:
-                        progress.observe(slot, shaped[slot], now, starts[slot])
-                for future in finished:
-                    slot = running.pop(future)
-                    result, peak = future.result()
-                    collected[slot] = result
-                    if peak is not None:
-                        peaks[result.config] = max(peaks.get(result.config, 0), peak)
-                    progress.finish(slot, now, result.sequences, starts[slot])
-                    console.progress(len(collected), len(units), "units")
-                if (queued or running) and now >= next_report:
-                    footprints = {
-                        slot: peak_rss.footprint_bytes(pids[slot])
-                        for slot in range(len(units))
-                        if progress.running(slot)
-                    }
-                    for line in progress.report(now, wall, footprints, peak_rss.swap_used_bytes()):
-                        console.say(line)
-                    while next_report <= now:
-                        next_report += report_every
-        except BaseException:
-            children.kill()
-            raise
-    return collected, peaks
+    """Run every unit through the runner the per-edit sweep shares (`sweep_runner.run_units`), `jobs` at a time whatever their kind, starting them in `units` order, with a progress report every `report_every` seconds while any unit runs or waits (`_Reports`), as the module docstring describes, and return each slot's result and each configuration's highest unit peak."""
+    return sweep_runner.run_units(len(units), jobs, task, _Reports(units, jobs, report_every))
 
 
 def _summary(report: conform.ConformReport, results: Sequence[conform.ConformanceConfigResult]) -> dict:
@@ -868,7 +757,7 @@ def targeted_units(
     groups: Mapping[str, Sequence[Sequence[str]]],
     unit_texts: int = TARGETED_UNIT_TEXTS,
 ) -> tuple[tuple[SweepUnit, ...], tuple[tuple[str, ...], ...]]:
-    """Return the targeted mode's units and each unit's texts: each settlement configuration's groups, in order, cut into units of at least `unit_texts` texts, its last unit holding the rest, so a context's variants share one walk. A unit's `last` is None, since it covers a slice of one configuration's texts rather than the texts that end in one symbol. Within a unit the texts are in sweep order, by length and then `itertools.product` rank over `alphabet`, the order the binary's tally ranks a unit's divergences in, as `conform.DivergenceTally` does (`engine/sweep-rs/src/sweep.rs`), and `conform.merge_unit_results` merges them back in."""
+    """Return the targeted mode's units and each unit's texts: each settlement configuration's groups, in order, cut into units of at least `unit_texts` texts, its last unit holding the rest, so a context's variants share one walk. A unit's `last` is None, since it covers a slice of one configuration's texts rather than the texts that end in one symbol. Within a unit the texts are in sweep order, by length and then `itertools.product` rank over `alphabet`, the order the binary's tally ranks a unit's divergences in (`engine/sweep-rs/src/sweep.rs`'s `Divergences`), and `conform.merge_unit_results` merges them back in."""
     key = _sweep_key(alphabet)
     units: list[SweepUnit] = []
     slices: list[tuple[str, ...]] = []
@@ -945,7 +834,7 @@ def run_targeted(
             units,
             jobs,
             report_every,
-            lambda slot: OnThread(
+            lambda slot: sweep_runner.OnThread(
                 _targeted_unit,
                 (plan.spec, facts, font_path, units[slot].config, plan.slices[slot], plan.memo_windows),
             ),

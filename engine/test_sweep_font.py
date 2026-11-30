@@ -1,4 +1,4 @@
-"""`ams-sweep sweep-font` (`engine/sweep-rs/src/sweep.rs`) against `conform._conformance_config` and against the Python targeted unit (`_python_texts`). Over a mini font compiled from the crate's own tables, with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, each unit the binary sweeps (`sweep_exec.sweep_font`) must return the result the Python sweep returns for the same unit with no settle memo, field by field and in the same order: the texts and shaping runs, the divergence counts by kind, where each kind first appears, the exemplars, and the comparison modes. That holds for an exhaustive unit of a settlement configuration, every text up to a maximum length, for the ss10 overlay and each cosmetic configuration swept whole, and for a list of texts, as `make conform-deep ARGS='--targeted'` sweeps one. It must on the font as built, where both find nothing, and on inputs perturbed to raise each divergence kind, each perturbation given to both sweeps alike: the minted names, the anchors, the kern assignment, a font whose substitutions double a letter before a space, a font that swaps one ss10 copy for another before a space, and the cosmetic renames. `make conform-deep`'s runner, run over the same font with a unit of every kind in the binary and no Python worker process, must merge each configuration's units to the Python sweep's whole-configuration result, and its targeted runner each configuration's listed units to one Python walk over the configuration's texts."""
+"""`ams-sweep sweep-font` (`engine/sweep-rs/src/sweep.rs`), the conformance sweep's only per-text loop, over a mini font compiled from the crate's own tables, with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set. Each unit the binary sweeps (`sweep_exec.sweep_font`) must return the result stated here: the texts and shaping runs, the divergence counts by kind in the order each kind first appears, where each kind first appears, the first exemplars, and the comparison modes. That holds for an exhaustive unit of a settlement configuration, every text up to a maximum length, for the ss10 overlay and each cosmetic configuration swept whole, and for a list of texts, as `make conform-deep ARGS='--targeted'` sweeps one. On the font as built nothing diverges, and inputs perturbed to raise each divergence kind raise exactly the kinds and counts stated: the minted names, the anchors, the kern assignment, a font whose substitutions double a letter before a space, a font that swaps one ss10 copy for another before a space, and the cosmetic renames. The runner gate:conform and `make conform-deep` share (`engine/tools/sweep_runner.py`), run over the same font with a unit of every kind in the binary and no Python worker process, must merge each configuration's units to the result one binary sweep of the whole configuration gives, and the targeted runner each configuration's listed units to one sweep of its texts in sweep order."""
 
 import dataclasses
 import itertools
@@ -33,7 +33,7 @@ from engine.pipeline.model import (
 )
 from engine.pipeline.run_build_gates import sweep_units
 from engine.pipeline.shapers import Shaper
-from engine.tools import deep_sweep, sweep_exec
+from engine.tools import deep_sweep, sweep_exec, sweep_runner
 
 CONFIGS = ("default", "ss03")
 # The settlement configurations whose tables the mini font is compiled from: `CONFIGS`, and ss07, which ss06+ss07 settles as.
@@ -166,103 +166,6 @@ def mini(tmp_path_factory):
     )
 
 
-def _python(mini, glyphs, sides, font, config, **unit) -> conform.ConformanceConfigResult:
-    spec = mini.spec
-    return conform._conformance_config(
-        Shaper(font),
-        spec,
-        config,
-        conform.spec_alphabet(spec),
-        conform.splitting_boundary_chars(spec),
-        {cell: record.name for cell, record in (glyphs or {}).items()},
-        (
-            conform.anchors_in_font_units({record.name: record for record in glyphs.values()})
-            if glyphs
-            else None
-        ),
-        unit.pop("max_length", MAX_LENGTH),
-        mini.guard,
-        kern_sides=sides,
-        **unit,
-    )
-
-
-def _rust(mini, facts, font, config, **unit) -> conform.ConformanceConfigResult:
-    return sweep_exec.sweep_font(mini.spec, facts, font, config, unit.pop("max_length", MAX_LENGTH), **unit)
-
-
-def _same(rust: conform.ConformanceConfigResult, python: conform.ConformanceConfigResult) -> None:
-    """The two results are equal field by field, and their kinds come in the same order."""
-    assert rust == python
-    assert list(rust.divergences_by_kind) == list(python.divergences_by_kind)
-    assert list(rust.first_seen) == list(python.first_seen)
-
-
-def _swept_alike(
-    mini, tmp_path, glyphs, sides, font, config="default", **unit
-) -> conform.ConformanceConfigResult:
-    """Sweep one unit both ways over the same inputs, hold the results equal, and return the Python one."""
-    facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font, mini.spec, glyphs, sides)
-    python = _python(mini, glyphs, sides, font, config, **dict(unit))
-    _same(_rust(mini, facts, font, config, **dict(unit)), python)
-    return python
-
-
-def _python_texts(
-    mini, glyphs, sides, font, config, texts, max_windows=None
-) -> conform.ConformanceConfigResult:
-    """The reference a list of texts is held to, which restates the Python targeted unit: the targeted sweep's per-text loop built from `conform._SettledWindowWalk` and the `conform.check_*` functions. It settles `texts` in order through a `conform._SettledWindowWalk` over the configuration's features with no settle memo and no promotion, whose horizon is the longest of the texts and whose windows are released before they pass `max_windows`, `conform.TEXT_CHUNK` texts to a `walk_many`. It shapes each text and gives it `conform.check_split_buffer` where it holds a splitter, then `conform.check_glyph_names`, then `conform.check_join_gaps` given a glyph inventory, then `conform.check_break_advances` given `sides`, into a `conform.DivergenceTally` over the alphabet, counting the texts after each chunk. An empty list gives an empty result."""
-    spec = mini.spec
-    result = conform.ConformanceConfigResult(config=config)
-    if not texts:
-        return result
-    shaper = Shaper(font)
-    features = conform.features_for_config(config)
-    splitters = conform.splitting_boundary_chars(spec)
-    anchors_of = (
-        conform.anchors_in_font_units({record.name: record for record in glyphs.values()}) if glyphs else None
-    )
-    divergences = conform.DivergenceTally(result, conform.spec_alphabet(spec))
-    modes: set[str] = set()
-    walker = conform._SettledWindowWalk(
-        spec,
-        features,
-        {cell: record.name for cell, record in (glyphs or {}).items()},
-        mini.guard,
-        promote=False,
-        horizon=max(map(len, texts)),
-        max_windows=max_windows,
-    )
-    for start in range(0, len(texts), conform.TEXT_CHUNK):
-        chunk = texts[start : start + conform.TEXT_CHUNK]
-        for text, (_settled, names) in zip(chunk, walker.walk_many(chunk)):
-            shaped = shaper.shape(text, features)
-            result.shaping_runs += 1
-            if splitters.intersection(text):
-                conform.check_split_buffer(
-                    text, config, features, shaper, shaped, divergences, splitters, sides
-                )
-            conform.check_glyph_names(text, config, shaped, names, divergences, modes)
-            if anchors_of is not None:
-                conform.check_join_gaps(text, config, shaper, shaped, anchors_of, divergences)
-            if sides is not None:
-                conform.check_break_advances(text, config, shaper, shaped, anchors_of, sides, divergences)
-        result.sequences += len(chunk)
-    result.modes = sorted(modes)
-    return result
-
-
-def _listed_alike(
-    mini, tmp_path, glyphs, sides, font, texts, config="default", max_windows=None
-) -> conform.ConformanceConfigResult:
-    """Sweep one list of texts in the binary and through `_python_texts` over the same inputs, hold the results equal, and return the Python one."""
-    facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font, mini.spec, glyphs, sides)
-    python = _python_texts(mini, glyphs, sides, font, config, texts, max_windows)
-    rust = sweep_exec.sweep_font(mini.spec, facts, font, config, texts=texts, max_windows=max_windows)
-    _same(rust, python)
-    return python
-
-
 ZWNJ = "‌"
 
 
@@ -290,59 +193,6 @@ def _listed_texts(spec) -> list[str]:
     return texts
 
 
-class TestTheBuiltFont:
-    def test_every_unit_of_default_sweeps_as_the_python_unit_does(self, mini, tmp_path):
-        """Each unit of `default`, the texts ending in one symbol, gives the Python unit's result, under no window ceiling, a ceiling that releases now and then, and one that releases before every text. Both find no divergence on the font as built, and the units' merge is the whole configuration's result, whose texts reach both ligatures, the ZWNJ, the space and the namer dot."""
-        spec = mini.spec
-        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, spec, mini.glyphs, mini.sides)
-        alphabet = conform.spec_alphabet(spec)
-        units = []
-        for position, last in enumerate(alphabet):
-            ceiling = (None, 7, 1)[position % 3]
-            python = _python(
-                mini, mini.glyphs, mini.sides, mini.font, "default", last=last, max_windows=ceiling
-            )
-            rust = _rust(mini, facts, mini.font, "default", last=last, max_windows=ceiling)
-            _same(rust, python)
-            assert rust.sequences == sum(len(alphabet) ** (length - 1) for length in range(1, MAX_LENGTH + 1))
-            assert rust.divergences_by_kind == {}
-            units.append(rust)
-        whole = _python(mini, mini.glyphs, mini.sides, mini.font, "default")
-        _same(_rust(mini, facts, mini.font, "default"), whole)
-        _same(conform.merge_unit_results("default", units), whole)
-        assert (
-            whole.sequences
-            == whole.shaping_runs
-            == sum(len(alphabet) ** length for length in range(1, MAX_LENGTH + 1))
-        )
-
-    def test_a_unit_with_trigger_letters_and_a_deeper_unit_sweep_alike(self, mini, tmp_path):
-        """A unit of ss03 that shapes only the texts holding a letter ss03 renames, and a unit of `default` one letter deeper, sweep alike."""
-        spec = mini.spec
-        triggers = conform.trigger_letters(spec, conform.renamed_runes(spec, "ss03"))
-        assert triggers
-        alphabet = conform.spec_alphabet(spec)
-        for last in (alphabet[0], sorted(triggers)[0]):
-            swept = _swept_alike(
-                mini, tmp_path, mini.glyphs, mini.sides, mini.font, "ss03", last=last, triggers=triggers
-            )
-            assert 0 < swept.sequences
-        deeper = _swept_alike(
-            mini, tmp_path, mini.glyphs, mini.sides, mini.font, last=alphabet[3], max_length=4, max_windows=50
-        )
-        assert deeper.sequences == sum(len(alphabet) ** length for length in range(4))
-
-    def test_progress_counts_the_texts_shaped_after_each_length(self, mini, tmp_path):
-        """The binary reports its count of texts shaped where the Python unit does: after each length's texts, none of the mini font's lengths filling a chunk."""
-        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, mini.spec, mini.glyphs, mini.sides)
-        last = conform.spec_alphabet(mini.spec)[5]
-        reported: list[int] = []
-        expected: list[int] = []
-        _rust(mini, facts, mini.font, "default", last=last, progress=reported.append)
-        _python(mini, mini.glyphs, mini.sides, mini.font, "default", last=last, progress=expected.append)
-        assert reported == expected == [1, 13, 157]
-
-
 def _sizes(mini) -> tuple[int, ...]:
     """The count of the mini alphabet's texts of each length from 1 to `MAX_LENGTH`."""
     size = len(conform.spec_alphabet(mini.spec))
@@ -361,11 +211,144 @@ def _shifted(glyphs):
     }
 
 
-class TestTheWholeConfigurations:
-    """The ss10 overlay and each cosmetic configuration, which `sweep-font` sweeps whole, give the result `conform._conformance_config` gives, field by field and in the same order: on the font as built, where both find nothing, on each perturbation of `TestPerturbedInputs`, given to both sweeps alike, and on the two perturbations that only they meet, a font that swaps one ss10 copy for another after every lookup and a wrong cosmetic rename."""
+def _rust(mini, facts, font, config, **unit) -> conform.ConformanceConfigResult:
+    return sweep_exec.sweep_font(mini.spec, facts, font, config, unit.pop("max_length", MAX_LENGTH), **unit)
 
-    def test_each_sweeps_as_the_python_sweep_does_on_the_font_as_built(self, mini, tmp_path):
-        """The overlay shapes every text of one and two symbols, and each cosmetic configuration every text of one to three, whatever maximum length either is given, and neither finds a divergence; ss06 redraws a stance the cosmetic configurations' texts reach. So do the overlay's texts that end in one symbol, which `_conformance_config` takes too, and a cosmetic configuration under a window ceiling that releases before every few texts."""
+
+def _swept(mini, tmp_path, glyphs, sides, font, config="default", **unit) -> conform.ConformanceConfigResult:
+    """Sweep one unit in the binary over facts written for `font`, `glyphs` and `sides`."""
+    facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font, mini.spec, glyphs, sides)
+    return _rust(mini, facts, font, config, **unit)
+
+
+def _listed(
+    mini, tmp_path, glyphs, sides, font, texts, config="default", max_windows=None
+) -> conform.ConformanceConfigResult:
+    """Sweep one list of texts in the binary over facts written for `font`, `glyphs` and `sides`."""
+    facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font, mini.spec, glyphs, sides)
+    return sweep_exec.sweep_font(mini.spec, facts, font, config, texts=texts, max_windows=max_windows)
+
+
+def _hex(text: str) -> str:
+    return ":".join(f"{ord(ch):04X}" for ch in text)
+
+
+def _kinds(result: conform.ConformanceConfigResult) -> list[tuple[str, int]]:
+    """The divergence counts by kind, in the order each kind first appears."""
+    return list(result.divergences_by_kind.items())
+
+
+def _seen(result: conform.ConformanceConfigResult) -> list[tuple[str, tuple[int, int, int]]]:
+    """Where each kind first appears, in that order: its text's length, its rank in `itertools.product` order over the alphabet, and the divergence's index among its text's divergences."""
+    return list(result.first_seen.items())
+
+
+def _exemplar(result: conform.ConformanceConfigResult, index: int) -> tuple[str, int, str, str, str]:
+    """The kept divergence at `index`: its text as code points, its position, what was expected, what was shaped, and its kind."""
+    divergence = result.exemplars[index].divergence
+    return (_hex(divergence.text), divergence.position, divergence.expected, divergence.got, divergence.kind)
+
+
+def _clean(result: conform.ConformanceConfigResult, texts: int) -> None:
+    """`result` shaped `texts` texts once each and found nothing."""
+    assert result.sequences == result.shaping_runs == texts
+    assert (result.divergences_by_kind, result.first_seen, result.exemplars, result.modes) == ({}, {}, [], [])
+
+
+def _misnamed(mini):
+    """The inventory with the first `qsTea` cell by label minted as `qsTea.misnamed`, a name the font does not hold."""
+    cell = min(
+        (cell for cell in mini.glyphs if cell.rune == "qsTea"),
+        key=lambda cell: settle.cell_label(mini.spec, cell),
+    )
+    misnamed = dict(mini.glyphs)
+    misnamed[cell] = dataclasses.replace(misnamed[cell], name="qsTea.misnamed")
+    return misnamed
+
+
+def _zeroed(mini) -> conform.KernSides:
+    """The kern assignment with every value zero."""
+    return conform.KernSides(
+        mini.sides.leading, mini.sides.following, {pair: 0 for pair in mini.sides.values}
+    )
+
+
+def _unled(mini) -> conform.KernSides:
+    """The kern assignment with no leading sides."""
+    return conform.KernSides({}, mini.sides.following, mini.sides.values)
+
+
+# The misnamed `qsTea` cell's divergence on the one-letter text ·Tea, and the first gap of a shifted exit anchor, which `default` and each cosmetic configuration raise alike.
+TEA_MISNAMED = ("E652", 0, "qsTea.misnamed", "qsTea.full", "name")
+PEA_PEA_GAP = (
+    "E650:E650",
+    0,
+    "gap 0 at junction (exit (300, 300))",
+    "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+    "gap",
+)
+IT_PEA_UNKERNED = ("E670:E650", 0, "advance 100 (qsIt.sole: hmtx plus kern 0)", "advance 50", "kern")
+PEA_TEA_SIDELESS = (
+    "E650:E652",
+    0,
+    "a facing pair in kern-classes.json for qsPea.full | qsTea.full",
+    "no facing pair of their sides",
+    "kern-side",
+)
+PEA_SPACE_SPLIT_LENGTH = ("E650:0020", -1, "1 glyphs (split)", "2 glyphs (full)", "split-length")
+PEA_SPACE_LENGTH = ("E650:0020", -1, "2 glyphs", "3 glyphs", "length")
+
+
+class TestTheBuiltFont:
+    def test_every_unit_of_default_shapes_its_texts_and_finds_nothing(self, mini, tmp_path):
+        """Each unit of `default`, the texts ending in one symbol, shapes its 1 + 12 + 144 texts once each and finds no divergence, under no window ceiling, a ceiling that releases now and then, and one that releases before every text. The units' merge is the whole configuration's result, every text of one to three symbols, whose texts reach both ligatures, the ZWNJ, the space and the namer dot."""
+        spec = mini.spec
+        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, spec, mini.glyphs, mini.sides)
+        alphabet = conform.spec_alphabet(spec)
+        assert len(alphabet) == 12
+        units = []
+        for position, last in enumerate(alphabet):
+            ceiling = (None, 7, 1)[position % 3]
+            unit = _rust(mini, facts, mini.font, "default", last=last, max_windows=ceiling)
+            _clean(unit, 1 + 12 + 144)
+            units.append(unit)
+        whole = _rust(mini, facts, mini.font, "default")
+        _clean(whole, 12 + 144 + 1728)
+        assert conform.merge_unit_results("default", units) == whole
+
+    def test_a_unit_with_trigger_letters_and_a_deeper_unit_find_nothing(self, mini, tmp_path):
+        """ss03 renames ·Tea alone, so its unit of the texts ending in the space shapes only the 1 + 23 texts that hold a ·Tea, and its unit of the texts ending in ·Tea every one of its 157. A unit of `default` one letter deeper, under a window ceiling, shapes the 1 + 12 + 144 + 1728 texts that end in ·Pea. None diverges."""
+        spec = mini.spec
+        triggers = conform.trigger_letters(spec, conform.renamed_runes(spec, "ss03"))
+        assert triggers == frozenset("")
+        space, tea = " ", ""
+        _clean(
+            _swept(mini, tmp_path, mini.glyphs, mini.sides, mini.font, "ss03", last=space, triggers=triggers),
+            24,
+        )
+        _clean(
+            _swept(mini, tmp_path, mini.glyphs, mini.sides, mini.font, "ss03", last=tea, triggers=triggers),
+            157,
+        )
+        deeper = _swept(
+            mini, tmp_path, mini.glyphs, mini.sides, mini.font, last="", max_length=4, max_windows=50
+        )
+        _clean(deeper, 1 + 12 + 144 + 1728)
+
+    def test_progress_counts_the_texts_shaped_after_each_length(self, mini, tmp_path):
+        """The binary reports its count of texts shaped after each length's texts, none of the mini font's lengths filling a chunk."""
+        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, mini.spec, mini.glyphs, mini.sides)
+        last = conform.spec_alphabet(mini.spec)[5]
+        reported: list[int] = []
+        _rust(mini, facts, mini.font, "default", last=last, progress=reported.append)
+        assert reported == [1, 13, 157]
+
+
+class TestTheWholeConfigurations:
+    """The ss10 overlay and each cosmetic configuration, which `sweep-font` sweeps whole: on the font as built, where nothing diverges, on each perturbation of `TestPerturbedInputs`, and on the two perturbations that only they meet, a font that swaps one ss10 copy for another before a space and a wrong cosmetic rename."""
+
+    def test_each_shapes_its_texts_and_finds_nothing_on_the_font_as_built(self, mini, tmp_path):
+        """The overlay shapes every text of one and two symbols, and each cosmetic configuration every text of one to three, whatever maximum length either is given, and neither finds a divergence; ss06 redraws a stance the cosmetic configurations' texts reach. So do the overlay's texts that end in one symbol, and a cosmetic configuration under a window ceiling that releases before every few texts."""
         alphabet = conform.spec_alphabet(mini.spec)
         sizes = _sizes(mini)
         facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, mini.spec, mini.glyphs, mini.sides)
@@ -376,181 +359,260 @@ class TestTheWholeConfigurations:
         for config in WHOLE_CONFIGS:
             longest = conform.OVERLAY_MAX_LENGTH if config == "ss10" else conform.COSMETIC_MAX_LENGTH
             for max_length in (MAX_LENGTH, MAX_LENGTH + 2):
-                swept = _swept_alike(
-                    mini, tmp_path, mini.glyphs, mini.sides, mini.font, config, max_length=max_length
-                )
-                assert swept.divergences_by_kind == {}
-                assert swept.sequences == swept.shaping_runs == sum(sizes[:longest])
-        unit = _swept_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.font, "ss10", last=alphabet[4])
-        assert unit.sequences == 1 + len(alphabet)
+                _clean(_rust(mini, facts, mini.font, config, max_length=max_length), sum(sizes[:longest]))
+        _clean(_rust(mini, facts, mini.font, "ss10", last=alphabet[4]), 1 + len(alphabet))
         for config in conform.COSMETIC_CONFIGS:
-            _swept_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.font, config, max_windows=7)
+            _clean(_rust(mini, facts, mini.font, config, max_windows=7), sum(sizes))
 
     def test_progress_counts_the_overlay_after_each_length_and_a_cosmetic_configuration_as_a_settlement_one(
         self, mini, tmp_path
     ):
-        """The binary reports its count of texts shaped where `_conformance_config` does: the overlay after each of its lengths, and a cosmetic configuration after each chunk and each length's last texts, none of the mini font's lengths filling a chunk."""
+        """The binary reports its count of texts shaped for the overlay after each of its lengths, and for a cosmetic configuration after each chunk and each length's last texts, none of the mini font's lengths filling a chunk."""
         facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, mini.spec, mini.glyphs, mini.sides)
-        sizes = _sizes(mini)
-        for config, lengths in (("ss10", conform.OVERLAY_MAX_LENGTH), ("ss06", conform.COSMETIC_MAX_LENGTH)):
+        for config, expected in (("ss10", [12, 156]), ("ss06", [12, 156, 1884])):
             reported: list[int] = []
-            expected: list[int] = []
             _rust(mini, facts, mini.font, config, progress=reported.append)
-            _python(mini, mini.glyphs, mini.sides, mini.font, config, progress=expected.append)
-            assert reported == expected == [sum(sizes[:length]) for length in range(1, lengths + 1)]
+            assert reported == expected
 
-    def test_each_perturbation_diverges_alike(self, mini, tmp_path):
-        """Every kern value zero raises an overlay position under the overlay, whose texts of two symbols put no ZWNJ between letters, and a kern and a split in a cosmetic configuration; no leading sides a kern side in both; a font that doubles a letter before a space a length and a split length in both; a font that swaps one ss10 copy for another before a space a name and a split under the overlay alone. A misnamed minted name raises a name, and an exit anchor a pixel off a gap, in a cosmetic configuration alone, since the overlay reads no glyph inventory."""
-        spec = mini.spec
-        cell = min(
-            (cell for cell in mini.glyphs if cell.rune == "qsTea"),
-            key=lambda cell: settle.cell_label(spec, cell),
-        )
-        misnamed = dict(mini.glyphs)
-        misnamed[cell] = dataclasses.replace(misnamed[cell], name="qsTea.misnamed")
-        zeroed = conform.KernSides(
-            mini.sides.leading, mini.sides.following, {pair: 0 for pair in mini.sides.values}
-        )
-        unled = conform.KernSides({}, mini.sides.following, mini.sides.values)
-        for config in WHOLE_CONFIGS:
-            overlay = config in conform.OVERLAY_CONFIGS
-            for glyphs, sides, font, kinds in (
-                (mini.glyphs, zeroed, mini.font, {"overlay-position"} if overlay else {"kern", "split"}),
-                (mini.glyphs, unled, mini.font, {"kern-side"}),
-                (mini.glyphs, mini.sides, mini.doubled, {"length", "split-length"}),
-                (mini.glyphs, mini.sides, mini.swapped, {"name", "split"} if overlay else set()),
-                (misnamed, mini.sides, mini.font, set() if overlay else {"name"}),
-                (_shifted(mini.glyphs), mini.sides, mini.font, set() if overlay else {"gap"}),
-            ):
-                swept = _swept_alike(mini, tmp_path, glyphs, sides, font, config)
-                found = set(swept.divergences_by_kind)
-                assert (kinds <= found) if kinds else not found, (config, kinds, found)
+    def test_each_perturbation_raises_its_kinds_under_the_overlay(self, mini, tmp_path):
+        """Under the overlay, whose texts of two symbols put no ZWNJ between letters: every kern value zero moves ·Pea's copy before ·Day's by its missing kern; no leading sides leave every pair of copies without a facing pair; a font that doubles a letter before a space raises a split length and a length on every letter before a space; a font that swaps ·Pea's copy for ·Tea's before a space raises a split and a name on ·Pea and the space. The overlay reads no glyph inventory, so a misnamed minted name and an exit anchor a pixel off raise nothing."""
 
-    def test_a_wrong_cosmetic_rename_diverges_by_name_alike(self, mini, tmp_path, monkeypatch):
-        """With every cosmetic copy's name spelled wrong in the renames both sweeps read (`model.cosmetic_renames`, which `conform._conformance_config` and `sweep_exec.sweep_facts` each call), each cosmetic configuration diverges by name and by nothing else, expecting the wrong name where the font shapes the copy."""
-        right = conform.cosmetic_renames
+        def sweep(glyphs, sides, font):
+            return _swept(mini, tmp_path, glyphs, sides, font, "ss10")
+
+        zeroed = sweep(mini.glyphs, _zeroed(mini), mini.font)
+        assert _kinds(zeroed) == [("overlay-position", 4)]
+        assert _seen(zeroed) == [("overlay-position", (2, 41, 0))]
+        assert _exemplar(zeroed, 0) == (
+            "E650:E653",
+            0,
+            "offset (0, 0) advance 250 (qsPea.ss10)",
+            "offset (0, 0) advance 200",
+            "overlay-position",
+        )
+        unled = sweep(mini.glyphs, _unled(mini), mini.font)
+        assert _kinds(unled) == [("kern-side", 81)] and _seen(unled) == [("kern-side", (2, 39, 0))]
+        assert _exemplar(unled, 0) == (
+            "E650:E650",
+            0,
+            "a facing pair in kern-classes.json for qsPea.ss10 | qsPea.ss10",
+            "no facing pair of their sides",
+            "kern-side",
+        )
+        doubled = sweep(mini.glyphs, mini.sides, mini.doubled)
+        assert _kinds(doubled) == [("split-length", 9), ("length", 9)]
+        assert _seen(doubled) == [("split-length", (2, 36, 0)), ("length", (2, 36, 1))]
+        assert [_exemplar(doubled, index) for index in (0, 1)] == [PEA_SPACE_SPLIT_LENGTH, PEA_SPACE_LENGTH]
+        swapped = sweep(mini.glyphs, mini.sides, mini.swapped)
+        assert _kinds(swapped) == [("split", 1), ("name", 1)]
+        assert _seen(swapped) == [("split", (2, 36, 0)), ("name", (2, 36, 1))]
+        assert [_exemplar(swapped, index) for index in (0, 1)] == [
+            ("E650:0020", 0, "qsPea.ss10 (split halves)", "qsTea.ss10 (full)", "split"),
+            ("E650:0020", 0, "qsPea.ss10", "qsTea.ss10", "name"),
+        ]
+        for glyphs in (_misnamed(mini), _shifted(mini.glyphs)):
+            _clean(sweep(glyphs, mini.sides, mini.font), 156)
+
+    def test_each_perturbation_raises_its_kinds_in_each_cosmetic_configuration(self, mini, tmp_path):
+        """Each cosmetic configuration diverges under each perturbation exactly as `default` does over the same texts (`TestPerturbedInputs`): every kern value zero by kern and split, no leading sides by kern side and split, a font that doubles a letter before a space by split length, length and kern side, a misnamed minted name by name, and an exit anchor a pixel off by gap. A font that swaps an ss10 copy changes nothing outside the overlay."""
+        for config in conform.COSMETIC_CONFIGS:
+
+            def sweep(glyphs, sides, font, config=config):
+                return _swept(mini, tmp_path, glyphs, sides, font, config)
+
+            zeroed = sweep(mini.glyphs, _zeroed(mini), mini.font)
+            assert _kinds(zeroed) == [("kern", 29), ("split", 4)]
+            assert _seen(zeroed) == [("kern", (2, 111, 0)), ("split", (3, 461, 0))]
+            assert _exemplar(zeroed, 0) == IT_PEA_UNKERNED
+            unled = sweep(mini.glyphs, _unled(mini), mini.font)
+            assert _kinds(unled) == [("kern-side", 788), ("split", 4)]
+            assert _exemplar(unled, 0) == PEA_TEA_SIDELESS
+            doubled = sweep(mini.glyphs, mini.sides, mini.doubled)
+            assert _kinds(doubled) == [("split-length", 234), ("length", 234), ("kern-side", 50)]
+            assert _seen(doubled) == [
+                ("split-length", (2, 36, 0)),
+                ("length", (2, 36, 1)),
+                ("kern-side", (3, 468, 2)),
+            ]
+            _clean(sweep(mini.glyphs, mini.sides, mini.swapped), 1884)
+            misnamed = sweep(_misnamed(mini), mini.sides, mini.font)
+            assert _kinds(misnamed) == [("name", 182)] and _seen(misnamed) == [("name", (1, 4, 0))]
+            assert _exemplar(misnamed, 0) == TEA_MISNAMED
+            shifted = sweep(_shifted(mini.glyphs), mini.sides, mini.font)
+            assert _kinds(shifted) == [("gap", 990)] and _exemplar(shifted, 0) == PEA_PEA_GAP
+
+    def test_a_wrong_cosmetic_rename_diverges_by_name(self, mini, tmp_path, monkeypatch):
+        """With every cosmetic copy's name spelled wrong in the renames the facts carry (`model.cosmetic_renames`, which `sweep_exec.sweep_facts` calls), each cosmetic configuration diverges by name and by nothing else, expecting the wrong name where the font shapes the copy."""
+        right = sweep_exec.cosmetic_renames
 
         def wrong(spec, features, glyph_names):
             return {name: f"{copy}.wrong" for name, copy in right(spec, features, glyph_names).items()}
 
-        monkeypatch.setattr(conform, "cosmetic_renames", wrong)
         monkeypatch.setattr(sweep_exec, "cosmetic_renames", wrong)
         for config in conform.COSMETIC_CONFIGS:
-            swept = _swept_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.font, config)
-            assert set(swept.divergences_by_kind) == {"name"}
+            swept = _swept(mini, tmp_path, mini.glyphs, mini.sides, mini.font, config)
+            assert [kind for kind, _count in _kinds(swept)] == ["name"]
             assert all(exemplar.divergence.expected.endswith(".wrong") for exemplar in swept.exemplars)
 
 
 class TestPerturbedInputs:
-    """Each perturbation goes to both sweeps, and each raises the divergence kinds it names in both, with the same counts, the same first appearances and the same exemplars."""
+    """Each perturbation raises the divergence kinds it names in `default`, with the counts, first appearances and exemplars stated."""
 
     def test_a_minted_name_that_is_not_the_fonts_diverges_by_name(self, mini, tmp_path):
-        spec = mini.spec
-        cell = min(
-            (cell for cell in mini.glyphs if cell.rune == "qsTea"),
-            key=lambda cell: settle.cell_label(spec, cell),
-        )
-        glyphs = dict(mini.glyphs)
-        glyphs[cell] = dataclasses.replace(glyphs[cell], name="qsTea.misnamed")
-        swept = _swept_alike(mini, tmp_path, glyphs, mini.sides, mini.font)
-        assert "name" in swept.divergences_by_kind
-        assert any(exemplar.divergence.expected == "qsTea.misnamed" for exemplar in swept.exemplars)
+        swept = _swept(mini, tmp_path, _misnamed(mini), mini.sides, mini.font)
+        assert _kinds(swept) == [("name", 182)] and _seen(swept) == [("name", (1, 4, 0))]
+        assert [_exemplar(swept, index) for index in (0, 1)] == [
+            TEA_MISNAMED,
+            ("0020:E652", 1, "qsTea.misnamed", "qsTea.full", "name"),
+        ]
 
     def test_an_exit_anchor_a_pixel_off_diverges_by_a_gap(self, mini, tmp_path):
-        glyphs = {
-            cell: (
-                record
-                if record.exit is None
-                else dataclasses.replace(record, exit=(record.exit[0] + 1, record.exit[1]))
-            )
-            for cell, record in mini.glyphs.items()
-        }
-        swept = _swept_alike(mini, tmp_path, glyphs, mini.sides, mini.font)
-        assert "gap" in swept.divergences_by_kind
+        swept = _swept(mini, tmp_path, _shifted(mini.glyphs), mini.sides, mini.font)
+        assert _kinds(swept) == [("gap", 990)] and _seen(swept) == [("gap", (2, 39, 0))]
         assert len(swept.exemplars) == conform.EXEMPLAR_LIMIT
+        assert [_exemplar(swept, index) for index in (0, 1)] == [
+            PEA_PEA_GAP,
+            (
+                "E650:E653",
+                0,
+                "gap 0 at junction (exit (300, 0))",
+                "entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+                "gap",
+            ),
+        ]
 
     def test_a_kern_assignment_with_every_value_zero_diverges_by_kern_and_split(self, mini, tmp_path):
-        sides = conform.KernSides(
-            mini.sides.leading, mini.sides.following, {pair: 0 for pair in mini.sides.values}
-        )
-        for last in (None, chr(0xE650)):
-            swept = _swept_alike(mini, tmp_path, mini.glyphs, sides, mini.font, last=last)
-            assert {"kern", "split"} <= set(swept.divergences_by_kind)
+        """Over every text, and over the texts ending in ·Pea, the only split being ·It ZWNJ ·Pea, whose ·It carries the kern before the ·Pea past the ZWNJ."""
+        whole = _swept(mini, tmp_path, mini.glyphs, _zeroed(mini), mini.font)
+        assert _kinds(whole) == [("kern", 29), ("split", 4)]
+        assert _seen(whole) == [("kern", (2, 111, 0)), ("split", (3, 461, 0))]
+        assert [_exemplar(whole, index) for index in (0, 1)] == [
+            IT_PEA_UNKERNED,
+            ("0020:E670:E650", 1, "advance 100 (qsIt.sole: hmtx plus kern 0)", "advance 50", "kern"),
+        ]
+        unit = _swept(mini, tmp_path, mini.glyphs, _zeroed(mini), mini.font, last="")
+        assert _kinds(unit) == [("kern", 15), ("split", 1)]
+        assert _seen(unit) == [("kern", (2, 111, 0)), ("split", (3, 1323, 0))]
+        assert len(unit.exemplars) == 16
 
     def test_a_kern_assignment_with_no_leading_sides_diverges_by_kern_side(self, mini, tmp_path):
-        sides = conform.KernSides({}, mini.sides.following, mini.sides.values)
-        swept = _swept_alike(mini, tmp_path, mini.glyphs, sides, mini.font)
-        assert "kern-side" in swept.divergences_by_kind
+        swept = _swept(mini, tmp_path, mini.glyphs, _unled(mini), mini.font)
+        assert _kinds(swept) == [("kern-side", 788), ("split", 4)]
+        assert _seen(swept) == [("kern-side", (2, 40, 0)), ("split", (3, 461, 0))]
+        assert _exemplar(swept, 0) == PEA_TEA_SIDELESS
 
     def test_a_font_that_doubles_a_letter_before_a_space_diverges_by_length_and_split_length(
         self, mini, tmp_path
     ):
-        swept = _swept_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.doubled)
-        assert {"length", "split-length"} <= set(swept.divergences_by_kind)
-        unit = _swept_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.doubled, last=" ", max_windows=3)
-        assert {"length", "split-length"} <= set(unit.divergences_by_kind)
+        """Over every text, and over the texts ending in the space under a window ceiling."""
+        swept = _swept(mini, tmp_path, mini.glyphs, mini.sides, mini.doubled)
+        assert _kinds(swept) == [("split-length", 234), ("length", 234), ("kern-side", 50)]
+        assert _seen(swept) == [
+            ("split-length", (2, 36, 0)),
+            ("length", (2, 36, 1)),
+            ("kern-side", (3, 468, 2)),
+        ]
+        assert [_exemplar(swept, index) for index in (0, 1)] == [PEA_SPACE_SPLIT_LENGTH, PEA_SPACE_LENGTH]
+        unit = _swept(mini, tmp_path, mini.glyphs, mini.sides, mini.doubled, last=" ", max_windows=3)
+        assert _kinds(unit) == [("split-length", 135), ("length", 135), ("kern-side", 50)]
+        assert _seen(unit) == _seen(swept)
 
     def test_no_kern_assignment_checks_no_kerned_advance(self, mini, tmp_path):
-        """Without the kern assignment neither sweep checks a break's advance, and neither takes a kern off a slot across a ZWNJ, so the kerned font diverges by split in both, and by nothing else."""
-        swept = _swept_alike(mini, tmp_path, mini.glyphs, None, mini.font, last=chr(0xE650))
-        assert set(swept.divergences_by_kind) == {"split"}
+        """Without the kern assignment the binary checks no break's advance and takes no kern off a slot across a ZWNJ, so the kerned font diverges by split on ·It ZWNJ ·Pea, and by nothing else."""
+        swept = _swept(mini, tmp_path, mini.glyphs, None, mini.font, last="")
+        assert _kinds(swept) == [("split", 1)] and _seen(swept) == [("split", (3, 1323, 0))]
+        assert swept.exemplars and _exemplar(swept, 0) == (
+            "E670:200C:E650",
+            0,
+            "qsIt.sole (split halves)",
+            "qsIt.sole (full)",
+            "split",
+        )
 
 
 class TestTheTextList:
-    """`sweep-font` over a list of texts (`sweep_exec.sweep_font` with `texts`) gives the result `_python_texts` gives for the same list, on the font as built and on each perturbation `TestPerturbedInputs` gives both sweeps, with the same counts, the same first appearances in the list's order and the same exemplars, each ranked by its symbols and not by its place in the list."""
+    """`sweep-font` over a list of texts (`sweep_exec.sweep_font` with `texts`), on the font as built and on each perturbation `TestPerturbedInputs` gives, with the counts and first appearances in the list's order and the exemplars in the list's order, each ranked by its symbols and not by its place in the list."""
 
-    def test_a_list_sweeps_as_the_python_targeted_unit_does(self, mini, tmp_path):
-        """The mixed list of `_listed_texts`, out of sorted order, sweeps alike under no window ceiling, one that releases now and then, and one that releases before every text, and finds no divergence on the font as built; so does the same list in the order `targeted_units` sorts a unit's texts, under ss03, and its texts of at most three symbols, whose horizon is shorter."""
+    def test_a_list_shapes_each_text_and_finds_nothing(self, mini, tmp_path):
+        """The mixed list of `_listed_texts`, out of sorted order, shapes each of its texts once, its repeat included, and finds no divergence on the font as built, under no window ceiling, one that releases now and then, and one that releases before every text; so do the same texts once each in the order `targeted_units` sorts a unit's texts, under ss03, and its texts of at most three symbols, whose horizon is shorter."""
         spec = mini.spec
         texts = _listed_texts(spec)
+        assert len(texts) == 416 and len(set(texts)) == 415
         assert texts != sorted(texts, key=deep_sweep._sweep_key(conform.spec_alphabet(spec)))
         for ceiling in (None, 7, 1):
-            swept = _listed_alike(
-                mini, tmp_path, mini.glyphs, mini.sides, mini.font, texts, max_windows=ceiling
+            _clean(
+                _listed(mini, tmp_path, mini.glyphs, mini.sides, mini.font, texts, max_windows=ceiling), 416
             )
-            assert swept.sequences == swept.shaping_runs == len(texts)
-            assert swept.divergences_by_kind == {}
         ordered = sorted(set(texts), key=deep_sweep._sweep_key(conform.spec_alphabet(spec)))
-        _listed_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.font, ordered, config="ss03")
+        _clean(_listed(mini, tmp_path, mini.glyphs, mini.sides, mini.font, ordered, config="ss03"), 415)
         short = [text for text in texts if len(text) <= 3]
-        assert len(short) < len(texts)
-        _listed_alike(mini, tmp_path, mini.glyphs, mini.sides, mini.font, short, max_windows=5)
+        assert len(short) == 249
+        _clean(_listed(mini, tmp_path, mini.glyphs, mini.sides, mini.font, short, max_windows=5), 249)
 
-    def test_each_perturbation_diverges_alike_over_a_list(self, mini, tmp_path):
-        """Each perturbation of `TestPerturbedInputs` raises the kinds it names over the mixed list in both sweeps, with the same counts, first appearances and exemplars: a misnamed minted name by name, an exit anchor a pixel off by a gap, every kern value zero by kern and split, no leading sides by kern side, a font that doubles a letter before a space by length and split length, and no kern assignment by split alone."""
-        spec = mini.spec
-        texts = _listed_texts(spec)
-        cell = min(
-            (cell for cell in mini.glyphs if cell.rune == "qsTea"),
-            key=lambda cell: settle.cell_label(spec, cell),
+    def test_each_perturbation_raises_its_kinds_over_a_list(self, mini, tmp_path):
+        """Each perturbation of `TestPerturbedInputs` over the mixed list under a window ceiling: a kind's first appearance is ranked by its text's symbols, so a list whose first divergence of a kind falls on a long text records that text's rank, and its first exemplar is the list's first divergence."""
+        texts = _listed_texts(mini.spec)
+
+        def sweep(glyphs, sides, font):
+            result = _listed(mini, tmp_path, glyphs, sides, font, texts, max_windows=11)
+            assert result.sequences == result.shaping_runs == 416
+            return result
+
+        misnamed = sweep(_misnamed(mini), mini.sides, mini.font)
+        assert _kinds(misnamed) == [("name", 39)] and _seen(misnamed) == [("name", (2, 112, 0))]
+        assert _exemplar(misnamed, 0) == ("E670:E652", 1, "qsTea.misnamed", "qsTea.full", "name")
+        shifted = sweep(_shifted(mini.glyphs), mini.sides, mini.font)
+        assert _kinds(shifted) == [("gap", 240)] and _seen(shifted) == [("gap", (3, 860, 0))]
+        assert len(shifted.exemplars) == conform.EXEMPLAR_LIMIT
+        assert _exemplar(shifted, 0) == (
+            "E653:E67A:E667",
+            1,
+            "gap 0 at junction (exit (600, 0))",
+            "entry (550, 0) (qsUtter.alternate.ex-y0 -> qsLow.sole.en-y0)",
+            "gap",
         )
-        misnamed = dict(mini.glyphs)
-        misnamed[cell] = dataclasses.replace(misnamed[cell], name="qsTea.misnamed")
-        shifted = {
-            cell: (
-                record
-                if record.exit is None
-                else dataclasses.replace(record, exit=(record.exit[0] + 1, record.exit[1]))
-            )
-            for cell, record in mini.glyphs.items()
-        }
-        zeroed = conform.KernSides(
-            mini.sides.leading, mini.sides.following, {pair: 0 for pair in mini.sides.values}
+        zeroed = sweep(mini.glyphs, _zeroed(mini), mini.font)
+        assert _kinds(zeroed) == [("split", 2), ("kern", 7)]
+        assert _seen(zeroed) == [("split", (6, 1166798, 0)), ("kern", (6, 1166798, 1))]
+        assert len(zeroed.exemplars) == 9
+        split_tea = (
+            "E652:E667:E650:200C:E670:200C",
+            2,
+            "qsPea.full (split halves)",
+            "qsPea.full (full)",
+            "split",
         )
-        unled = conform.KernSides({}, mini.sides.following, mini.sides.values)
-        for glyphs, sides, font, kinds, exact in (
-            (misnamed, mini.sides, mini.font, {"name"}, False),
-            (shifted, mini.sides, mini.font, {"gap"}, False),
-            (mini.glyphs, zeroed, mini.font, {"kern", "split"}, False),
-            (mini.glyphs, unled, mini.font, {"kern-side"}, False),
-            (mini.glyphs, mini.sides, mini.doubled, {"length", "split-length"}, False),
-            (mini.glyphs, None, mini.font, {"split"}, True),
-        ):
-            swept = _listed_alike(mini, tmp_path, glyphs, sides, font, texts, max_windows=11)
-            found = set(swept.divergences_by_kind)
-            assert (found == kinds) if exact else (kinds <= found), (kinds, found)
-            if glyphs is shifted:
-                assert len(swept.exemplars) == conform.EXEMPLAR_LIMIT
+        assert _exemplar(zeroed, 0) == split_tea
+        unled = sweep(mini.glyphs, _unled(mini), mini.font)
+        assert _kinds(unled) == [("kern-side", 183), ("split", 2)]
+        assert _seen(unled) == [("kern-side", (3, 1354, 0)), ("split", (6, 1166798, 0))]
+        assert _exemplar(unled, 0) == (
+            "E670:E652:E679",
+            0,
+            "a facing pair in kern-classes.json for qsIt.sole | qsTea_qsOy.sole",
+            "no facing pair of their sides",
+            "kern-side",
+        )
+        doubled = sweep(mini.glyphs, mini.sides, mini.doubled)
+        assert _kinds(doubled) == [("split-length", 61), ("length", 61), ("kern-side", 22)]
+        assert _seen(doubled) == [
+            ("split-length", (5, 115786, 0)),
+            ("length", (5, 115786, 1)),
+            ("kern-side", (5, 115786, 2)),
+        ]
+        assert _exemplar(doubled, 0) == (
+            "E653:E665:0020:0020:E679",
+            -1,
+            "3 glyphs (split)",
+            "4 glyphs (full)",
+            "split-length",
+        )
+        blind = sweep(mini.glyphs, None, mini.font)
+        assert _kinds(blind) == [("split", 2)] and _seen(blind) == [("split", (6, 1166798, 0))]
+        assert [_exemplar(blind, index) for index in (0, 1)] == [
+            split_tea,
+            ("E650:200C:E653:0020:E665", 0, "qsPea.full (split halves)", "qsPea.full (full)", "split"),
+        ]
 
     def test_progress_counts_a_lists_texts_once_it_is_swept(self, mini, tmp_path):
         """A list shorter than a chunk reports its count once, after its last text."""
@@ -562,27 +624,20 @@ class TestTheTextList:
 
 
 class TestTheTargetedRunner:
-    def test_each_configurations_listed_units_merge_to_one_walk_over_its_texts(
+    def test_each_configurations_listed_units_merge_to_one_sweep_of_its_texts(
         self, mini, tmp_path, monkeypatch
     ):
-        """`make conform-deep ARGS='--targeted'`'s runner (`deep_sweep.run_targeted`), three units at a time, over listed units of `default` and of ss03 cut by `targeted_units`, each a real `ams-sweep` process on a thread over the font as `run_targeted` finds it in the build's output directory, with every exit anchor a pixel off so every configuration diverges. Its summary, and the summary file it writes, are the ones one Python walk over each configuration's texts in sweep order gives, merged as it merges them, and each configuration with units records a unit peak the reap read."""
+        """`make conform-deep ARGS='--targeted'`'s runner (`deep_sweep.run_targeted`), three units at a time, over listed units of `default` and of ss03 cut by `targeted_units`, each a real `ams-sweep` process on a thread over the font as `run_targeted` finds it in the build's output directory, with every exit anchor a pixel off so every configuration diverges. Its summary, and the summary file it writes, are the ones one binary sweep of each configuration's texts in sweep order gives, merged as it merges them: 415 texts of `default` and 139 of ss03, 320 gaps among them, the first of them ·Pea·Pea's. Each configuration with units records a unit peak the reap read."""
         spec = mini.spec
         alphabet = conform.spec_alphabet(spec)
-        glyphs = {
-            cell: (
-                record
-                if record.exit is None
-                else dataclasses.replace(record, exit=(record.exit[0] + 1, record.exit[1]))
-            )
-            for cell, record in mini.glyphs.items()
-        }
+        glyphs = _shifted(mini.glyphs)
         listed = list(dict.fromkeys(_listed_texts(spec)))
         groups = {
             "default": tuple((text,) for text in listed),
             "ss03": tuple((text,) for text in listed[::3]),
         }
         units, slices = deep_sweep.targeted_units(alphabet, groups, unit_texts=60)
-        assert len(units) > 3 and {unit.config for unit in units} == {"default", "ss03"}
+        assert len(units) == 10 and {unit.config for unit in units} == {"default", "ss03"}
         texts = deep_sweep.TargetedTexts(
             groups=groups,
             rules={config: 0 for config in conform.SETTLEMENT_CONFIGS},
@@ -597,24 +652,32 @@ class TestTheTargetedRunner:
         summary, peaks = deep_sweep.run_targeted(plan, 3, report_every=60.0)
         key = deep_sweep._sweep_key(alphabet)
         results = [
-            _python_texts(
+            _listed(
                 mini,
+                tmp_path,
                 glyphs,
                 mini.sides,
                 font,
-                config,
                 sorted((text for group in groups.get(config, ()) for text in group), key=key),
+                config=config,
             )
             for config in conform.SETTLEMENT_CONFIGS
         ]
         report = conform.merge_conformance_results(font, results)
         report.sequences = sum(result.sequences for result in results)
         assert summary == deep_sweep._summary(report, results)
-        assert summary["divergences"] > 0 and len(summary["divergence_exemplars"]) == conform.EXEMPLAR_LIMIT
-        report.write(tmp_path / "reference.json")
-        assert json.loads((tmp_path / deep_sweep.TARGETED_SUMMARY_NAME).read_text()) == json.loads(
-            (tmp_path / "reference.json").read_text()
+        assert (summary["sequences"], summary["shaping_runs"], summary["divergences"]) == (554, 554, 320)
+        assert summary["sequences_by_config"] == {
+            "default": 415,
+            "ss03": 139,
+            **dict.fromkeys(("ss04", "ss05", "ss03+ss05", "ss07"), 0),
+        }
+        assert len(summary["divergence_exemplars"]) == conform.EXEMPLAR_LIMIT
+        assert summary["divergence_exemplars"][0] == (
+            "default E650:E650 position 0 [gap] expected gap 0 at junction (exit (300, 300)) got entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)"
         )
+        written = json.loads((tmp_path / deep_sweep.TARGETED_SUMMARY_NAME).read_text())
+        assert written["divergences_by_kind"] == {"gap": 320} and not written["pass"]
         assert set(peaks) == {"default", "ss03"} and all(peak > 0 for peak in peaks.values())
 
 
@@ -622,7 +685,7 @@ class TestTheDeepSweepRunner:
     def test_the_deep_sweeps_units_merge_to_each_configurations_whole_result(
         self, mini, tmp_path, monkeypatch
     ):
-        """`make conform-deep`'s runner (`deep_sweep._run_units` over `deep_sweep.unit_tasks`), three units at a time, over a unit of every kind, each a real `ams-sweep` process on a thread: the ss10 overlay whole, each cosmetic configuration whole, every unit of `default`, and every unit of ss03 shaping only the texts that name a rune ss03 renames. Not one Python worker process starts. Each configuration's units merge to the result `conform._conformance_config` gives the whole configuration, and every configuration records a unit peak the reap read."""
+        """`make conform-deep`'s runner (`deep_sweep._run_units` over `deep_sweep.unit_tasks`, through `sweep_runner.run_units`), three units at a time, over a unit of every kind, each a real `ams-sweep` process on a thread: the ss10 overlay whole, each cosmetic configuration whole, every unit of `default`, and every unit of ss03 shaping only the 421 texts that name ·Tea, the rune ss03 renames. Not one Python worker process starts. Each configuration's units merge to the result one binary sweep of the whole configuration gives, which finds nothing on the font as built, and every configuration records a unit peak the reap read."""
         spec = mini.spec
         alphabet = conform.spec_alphabet(spec)
         triggers = conform.trigger_letters(spec, conform.renamed_runes(spec, "ss03"))
@@ -635,33 +698,30 @@ class TestTheDeepSweepRunner:
         task = deep_sweep.unit_tasks(
             spec, units, mini.font, facts, MAX_LENGTH, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS
         )
-        assert all(isinstance(task(slot), deep_sweep.OnThread) for slot in range(len(units)))
+        assert all(isinstance(task(slot), sweep_runner.OnThread) for slot in range(len(units)))
 
         def no_worker(_process):
             raise AssertionError("the deep sweep started a Python worker process")
 
         monkeypatch.setattr(multiprocessing.process.BaseProcess, "start", no_worker)
         collected, peaks = deep_sweep._run_units(units, 3, 60.0, task)
+        texts = {"ss10": 156, "ss06": 1884, "ss06+ss07": 1884, "default": 1884, "ss03": 421}
         for config in configs:
             merged = conform.merge_unit_results(
                 config, [collected[slot] for slot, unit in enumerate(units) if unit.config == config]
             )
-            whole = _python(
-                mini,
-                mini.glyphs,
-                mini.sides,
-                mini.font,
-                config,
-                triggers=triggers if config == "ss03" else frozenset(),
+            whole = _rust(
+                mini, facts, mini.font, config, triggers=triggers if config == "ss03" else frozenset()
             )
-            _same(merged, whole)
-            assert merged.sequences == sum(unit.texts for unit in units if unit.config == config) > 0
+            assert merged == whole
+            _clean(merged, texts[config])
+            assert merged.sequences == sum(unit.texts for unit in units if unit.config == config)
         assert set(peaks) == set(configs) and all(peak > 0 for peak in peaks.values())
 
 
 class TestTheInterface:
     def test_a_whole_configuration_refuses_what_its_sweep_cannot_take(self, mini, tmp_path):
-        """`sweep_exec.sweep_font` refuses a list of texts or trigger letters for the overlay, and a list, a last symbol or trigger letters for a cosmetic configuration, which `_conformance_config` asserts against. The binary refuses them itself, exiting with a message that says so: an overlay unit given a settlement feature or a window ceiling, and a unit whose features differ from its settlement features where the facts give no cosmetic renames for those features."""
+        """`sweep_exec.sweep_font` refuses a list of texts or trigger letters for the overlay, and a list, a last symbol or trigger letters for a cosmetic configuration, which sweep every text to their own maximum length. The binary refuses them itself, exiting with a message that says so: an overlay unit given a settlement feature or a window ceiling, and a unit whose features differ from its settlement features where the facts give no cosmetic renames for those features."""
         facts = sweep_exec.sweep_facts(tmp_path / "facts.json", mini.font, mini.spec, mini.glyphs, mini.sides)
         alphabet = conform.spec_alphabet(mini.spec)
         first = frozenset(alphabet[:1])

@@ -24,6 +24,7 @@ from engine.pipeline import (
     witness,
 )
 from engine.pipeline.table import Rule
+from engine.test_conform import _held, _replay, _seed
 
 CONFIGS = ("default", "ss03")
 
@@ -103,7 +104,7 @@ def test_a_certificate_the_registry_refuses_is_reported_against_its_rule_under_a
     pile = sorted({witness._token_text(spec, tokens) for tokens in decision.certificates})
     seed = conform._SettledWindowWalk(spec, frozenset(), {}, guard, memo=memo)
     seed.walk_many(pile)
-    assert seed.save_memo()
+    assert _seed(memo, seed)
     index = 0
     refused = witness._token_text(spec, decision.certificates[index])
     original = conform._SettledWindowWalk._state
@@ -114,9 +115,7 @@ def test_a_certificate_the_registry_refuses_is_reported_against_its_rule_under_a
         return original(walk, text)
 
     monkeypatch.setattr(conform._SettledWindowWalk, "_state", refusing)
-    report = witness.check_rule_certificates(
-        spec, frozenset(), decision, guard, memo=dataclasses.replace(memo, read_only=True)
-    )
+    report = witness.check_rule_certificates(spec, frozenset(), decision, guard, memo=memo)
     assert not report.passed
     assert len(report.failures) == 1
     assert (
@@ -182,7 +181,10 @@ def test_the_witness_stage_writes_a_summary_and_no_settle_memo_byte(spec, tables
             spec, conform.features_for_config("default"), {}, guard, memo=seeded
         )
         seed.walk_many(pile)
-        assert seed.save_memo()
+        if windows:
+            _replay(seeded, spec, _held(seed).items())
+        else:
+            assert _seed(seeded, seed)
         windows |= set(seed.windows)
     head = row_delta.read_head(seeded.path.parent, seeded.path.name)
     assert head is not None and len(head.segments) == 1
@@ -234,7 +236,7 @@ def test_the_stage_in_a_process_of_its_own_writes_what_it_writes_in_process(
     assert [config for config, _decision, _memo in submissions] == list(tables)
     for config, decision, memo in submissions:
         assert decision is tables[config][0]
-        assert memo == dataclasses.replace(memos[config], read_only=True)
+        assert memo == memos[config]
 
 
 def _memo_rows(memo, spec) -> set[tuple[str, ...]]:
@@ -252,7 +254,7 @@ def _ask_of(window) -> tuple[str, ...]:
 
 
 def test_the_stage_loads_only_the_windows_its_certificates_can_ask(spec, tables, guard, tmp_path):
-    """The file is seeded the way the conformance sweep seeds it: every mini-alphabet string up to length 2, walked and saved whole, which holds more windows than the certificates ask. The stage serves exactly the rows whose five settlement-independent slots are among its asks, and witnesses every rule, and afterwards each file holds the bytes it was seeded with. It settles fresh exactly the windows an unrestricted walk over the same file and texts settles, which shows the ask set covers everything the walk asks: a row the load dropped and the walk then needed would be settled again and counted fresh."""
+    """The file is seeded as a full replay over every mini-alphabet string up to length 2 writes it, whole, which holds more windows than the certificates ask. The stage serves exactly the rows whose five settlement-independent slots are among its asks, and witnesses every rule, and afterwards each file holds the bytes it was seeded with. It settles fresh exactly the windows an unrestricted walk over the same file and texts settles, which shows the ask set covers everything the walk asks: a row the load dropped and the walk then needed would be settled again and counted fresh."""
     inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
     memos = conform.settle_memo_files(tmp_path, spec, inputs)
     alphabet = sorted(conform.spec_alphabet(spec))
@@ -263,7 +265,7 @@ def test_the_stage_loads_only_the_windows_its_certificates_can_ask(spec, tables,
         features = conform.features_for_config(config)
         seed = conform._SettledWindowWalk(spec, features, {}, guard, memo=memos[config])
         seed.walk_many(texts)
-        assert seed.save_memo()
+        assert _seed(memos[config], seed)
         seeded[config] = _memo_rows(memos[config], spec)
         assert seeded[config] == set(seed.windows)
         standing[config] = _memo_files(memos[config])
@@ -294,13 +296,11 @@ def test_a_restricted_walk_settles_a_text_outside_its_asks_fresh_and_alike(spec,
     memo = conform.SettleMemoFile(tmp_path / "settle-memo-default.bin", "stamp")
     seed = conform._SettledWindowWalk(spec, frozenset(), {}, guard, memo=memo)
     seed.walk_many([outside])
-    assert seed.save_memo()
+    assert _seed(memo, seed)
     unrestricted = conform._SettledWindowWalk(spec, frozenset(), {}, guard, memo=memo)
     expected = unrestricted.walk(outside)
     assert unrestricted.memo_windows == len(seed.windows) and unrestricted.fresh_windows == 0
-    restricted = conform._SettledWindowWalk(
-        spec, frozenset(), {}, guard, memo=dataclasses.replace(memo, read_only=True)
-    )
+    restricted = conform._SettledWindowWalk(spec, frozenset(), {}, guard, memo=memo)
     asks = restricted.load_only_asked_by([inside])
     assert asks and not any(_ask_of(window) in asks for window in seed.windows)
     assert restricted.walk(outside) == expected

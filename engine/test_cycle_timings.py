@@ -197,17 +197,6 @@ def test_parse_inner_timings_reads_the_replay_scope():
     ]
 
 
-def test_parse_inner_timings_reads_what_the_conform_fan_in_held():
-    """gate:conform's `conform_fan_in` line ends with the most its units' settle memo segments held in shared memory at once, which no footprint token can carry, kept as a float. A value its reader rejects is left out."""
-    text = "\n".join(
-        ["[t] conform_fan_in 0.3s memo_held_gb=0.05", "[t] conform_fan_in 1.0s memo_held_gb=most"]
-    )
-    assert ct.parse_inner_timings(text) == [
-        {"label": "conform_fan_in", "elapsed_s": 0.3, "memo_held_gb": 0.05},
-        {"label": "conform_fan_in", "elapsed_s": 1.0},
-    ]
-
-
 def test_parse_inner_timings_ignores_lines_without_seconds():
     assert ct.parse_inner_timings("[t] build_tables[default] done") == []
     assert ct.parse_inner_timings("plain noise\nnot a [t] line 3.0s") == []

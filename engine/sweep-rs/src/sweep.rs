@@ -1,12 +1,12 @@
-//! One unit of the font-versus-settlement sweep: texts of one acceptance configuration, each shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]). `engine/tools/sweep_exec.py`'s `sweep_font` runs it through the `sweep-font` subcommand and reads its [`UnitResult`] back as a `conform.ConformanceConfigResult`, which `conform.merge_unit_results` merges as it merges a Python unit's.
+//! One unit of the font-versus-settlement sweep: texts of one acceptance configuration, each shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]). `engine/tools/sweep_exec.py`'s `sweep_font` runs it through the `sweep-font` subcommand and reads its [`UnitResult`] back as a `conform.ConformanceConfigResult`, which `conform.merge_unit_results` merges with its configuration's other units'.
 //!
-//! A unit is one of three kinds ([`Kind`]), which [`Facts::kind`] decides from the unit's features as `conform._conformance_config` decides it. A settlement configuration's unit expects the walk's names. A cosmetic configuration's, whose features hold a cosmetic set that its settlement features leave out, settles under its settlement features and expects the walk's names with each redrawn cell's name replaced by its cosmetic copy's (`model.cosmetic_renames`), and every check runs on it as on a settlement configuration's. The isolated overlay's settles nothing: each text's expected names are its symbols' overlay labels (`shapers.isolated_overlay_labels`), one a symbol, and it gets the split-buffer, name and isolated-position checks alone ([`Unit::walk_unit`]). `sweep_exec.sweep_font` gives a cosmetic configuration's unit `conform.COSMETIC_MAX_LENGTH` and the overlay's `conform.OVERLAY_MAX_LENGTH` as their maximum lengths, as `_conformance_config` does whatever maximum length it is asked for, so the binary reads neither constant.
+//! A unit is one of three kinds ([`Kind`]), which [`Facts::kind`] decides from the unit's features. A settlement configuration's unit expects the walk's names. A cosmetic configuration's, whose features hold a cosmetic set that its settlement features leave out, settles under its settlement features and expects the walk's names with each redrawn cell's name replaced by its cosmetic copy's (`model.cosmetic_renames`), and every check runs on it as on a settlement configuration's. The isolated overlay's settles nothing: each text's expected names are its symbols' overlay labels (`shapers.isolated_overlay_labels`), one a symbol, and it gets the split-buffer, name and isolated-position checks alone ([`Unit::walk_unit`]). `sweep_exec.sweep_font` gives a cosmetic configuration's unit `conform.COSMETIC_MAX_LENGTH` and the overlay's `conform.OVERLAY_MAX_LENGTH` as their maximum lengths, whatever maximum length it is asked for, so the binary reads neither constant.
 //!
-//! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes `conform.sweep_texts`' ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers, as `conform._conformance_config` sweeps a unit with no settle memo. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`_SettledWindowWalk`'s `horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); Python releases before a wave instead, and the result does not depend on either, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
+//! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes `conform.sweep_texts`' ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`ams_kernel::walk::Walk::with_horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); The result does not depend on where the walk releases, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
 //!
-//! The per-text checks are `conform.py`'s, written once here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last two, each stopping at its first divergence. A divergence is counted and kept as `conform.DivergenceTally` counts and keeps it ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
+//! The per-text checks are the sweeps' only ones, here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last two, each stopping at its first divergence. A divergence is counted by kind, and the first [`EXEMPLAR_LIMIT`] kept in full ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
 //!
-//! Everything the checks read that is neither settlement nor shaping comes from the facts file `sweep_exec.sweep_facts` writes ([`Facts`]): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]; the overlay's features and each symbol's overlay label; and each cosmetic configuration's features and renames. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], where Python falls back to `geometry.display_name`. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, and there the fallback is reached only by a cell the font has no glyph for, which diverges by name under either spelling, only the message differing. Under an inventory that leaves out cells the font holds, the two fallbacks can disagree about whether a text diverges at all: the build names each cell's glyph with its [`cell_label`], so this sweep passes such a cell where Python's fallback fails it, unless its `display_name` happens to spell the same name.
+//! Everything the checks read that is neither settlement nor shaping comes from the facts file `sweep_exec.sweep_facts` writes ([`Facts`]): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]; the overlay's features and each symbol's overlay label; and each cosmetic configuration's features and renames. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], the name the build gives such a cell's glyph. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, so there the fallback is reached only by a cell the font has no glyph for, which diverges by name.
 
 use std::collections::BTreeSet;
 
@@ -24,25 +24,25 @@ use crate::hb::{self, Glyph};
 /// The `format` value of a facts file, which `sweep_exec.FACTS_FORMAT` writes.
 pub const FACTS_FORMAT: &str = "ams-sweep-facts/2";
 
-/// How many texts of one length are shaped between progress lines, `conform.TEXT_CHUNK`.
+/// How many texts of one length, or of a list, are shaped between progress lines (`--progress`).
 pub const TEXT_CHUNK: u64 = 65_536;
 
-/// How many divergences a result keeps in full, `conform.EXEMPLAR_LIMIT`.
+/// How many divergences a result keeps in full, `conform.EXEMPLAR_LIMIT`, the count the merges keep.
 pub const EXEMPLAR_LIMIT: usize = 20;
 
-/// How many windows the walk settles between releases of its engine's memos ([`ams_kernel::walk::Walk::release_engine`]), `kernel_exec.SETTLE_WINDOW_BATCH`, the most a Python unit's `settle-cases` process settles before it exits. The windows a pinned window settles beneath it, its follower's prospect and candidates, enter the engine's memos though the pinned window itself enters none, so without the release the engine would keep some of nearly every text's. Measured on a length-4 unit of `default` (U+E652's), the release lowers the peak resident size from 63 MB to 27 MB and leaves the wall time where it was. The walk memo, which every later text reads, is kept.
+/// How many windows the walk settles between releases of its engine's memos ([`ams_kernel::walk::Walk::release_engine`]), `kernel_exec.SETTLE_WINDOW_BATCH`, the most a `settle-cases` process settles for a Python walk before it exits. The windows a pinned window settles beneath it, its follower's prospect and candidates, enter the engine's memos though the pinned window itself enters none, so without the release the engine would keep some of nearly every text's. Measured on a length-4 unit of `default` (U+E652's), the release lowers the peak resident size from 63 MB to 27 MB and leaves the wall time where it was. The walk memo, which every later text reads, is kept.
 pub const ENGINE_WINDOWS: u64 = 16_384;
 
-/// `conform.ZWNJ`, the one splitter whose slots the checks hide.
+/// ZWNJ, the one splitter whose slots the checks hide.
 const ZWNJ: u32 = 0x200C;
 
-/// `conform.ZWNJ_SENTINEL`, the name a ZWNJ slot is compared under on both sides.
+/// The name a ZWNJ slot is compared under on both sides, `conform.ZWNJ_SENTINEL`.
 const ZWNJ_SENTINEL: &str = "<zwnj>";
 
-/// The names `conform.normalize_expected` turns into the sentinel.
+/// The expected names that compare as the sentinel, as `conform.normalize_expected` turns them into it.
 const ZWNJ_NAMES: [&str; 3] = ["uni200C", "zwnj", "\u{200c}"];
 
-/// The comparison mode `conform.check_glyph_names` records when the two streams match once their ZWNJ slots are dropped.
+/// The comparison mode [`check_glyph_names`] records when the two streams match once their ZWNJ slots are dropped.
 const ZWNJ_DROPPED: &str = "settlement omits ZWNJ slots; comparing with ZWNJ slots dropped";
 
 /// One glyph's entry and exit anchors in font units, `conform.anchors_in_font_units`' dict.
@@ -105,7 +105,7 @@ pub struct Facts {
     pub cosmetic: Vec<Cosmetic>,
 }
 
-/// What one unit sweeps, which `conform._conformance_config` decides from the configuration's features: a settlement configuration's texts, a cosmetic configuration's, or the isolated overlay's ([`Facts::kind`]).
+/// What one unit sweeps, which the configuration's features decide: a settlement configuration's texts, a cosmetic configuration's, or the isolated overlay's ([`Facts::kind`]).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Kind<'f> {
     /// Each text's expected names are the walk's, and every check runs.
@@ -335,7 +335,7 @@ impl Facts {
         })
     }
 
-    /// What `plan` sweeps over `texts`, as `conform._conformance_config` decides it. A unit whose features hold one of the overlay's is the isolated overlay's, which settles nothing and sweeps every text up to its maximum length, so it takes no list of texts, no trigger letters, no settlement features and no window ceiling. Otherwise a unit whose features differ from its settlement features is a cosmetic configuration's, swept whole up to its maximum length, so it takes no list of texts, no last symbol and no trigger letters, and its renames are the facts' for its features. Every other unit is a settlement configuration's. A unit that takes what its kind refuses, and a cosmetic unit whose features the facts give no renames for, are each an error.
+    /// What `plan` sweeps over `texts`. A unit whose features hold one of the overlay's is the isolated overlay's, which settles nothing and sweeps every text up to its maximum length, so it takes no list of texts, no trigger letters, no settlement features and no window ceiling. Otherwise a unit whose features differ from its settlement features is a cosmetic configuration's, swept whole up to its maximum length, so it takes no list of texts, no last symbol and no trigger letters, and its renames are the facts' for its features. Every other unit is a settlement configuration's. A unit that takes what its kind refuses, and a cosmetic unit whose features the facts give no renames for, are each an error.
     pub fn kind(&self, plan: &UnitPlan<'_>, texts: &UnitTexts) -> Result<Kind<'_>, String> {
         let (listed, last, triggers) = match texts {
             UnitTexts::Lengths(lengths) => {
@@ -478,7 +478,7 @@ impl Names {
         self.intern(text)
     }
 
-    /// A shaped glyph's id after `conform.normalize_actual`, away from a ZWNJ slot: `periodcentered.lowered` compares as `periodcentered`.
+    /// A shaped glyph's id as it is compared, away from a ZWNJ slot: `periodcentered.lowered` compares as `periodcentered`.
     fn actual(&self, gid: u32) -> u32 {
         match self.lowered {
             Some((lowered, plain)) if lowered == gid => plain,
@@ -507,7 +507,7 @@ pub struct Exemplar {
     pub rank: u128,
 }
 
-/// One unit's result, `conform.ConformanceConfigResult` with no notes and no memo reach: the texts walked and shaped, the divergences counted by kind in the order each kind first appears, where each kind first appears, the first [`EXEMPLAR_LIMIT`] divergences, and the comparison modes.
+/// One unit's result, `conform.ConformanceConfigResult` with no notes: the texts walked and shaped, the divergences counted by kind in the order each kind first appears, where each kind first appears, the first [`EXEMPLAR_LIMIT`] divergences, and the comparison modes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnitResult {
     pub sequences: u64,
@@ -563,7 +563,7 @@ impl UnitResult {
     }
 }
 
-/// The sink the checks record one text's divergences into, `conform.DivergenceTally` over one text: every divergence is counted by kind, and while fewer than [`EXEMPLAR_LIMIT`] are kept it is kept in full, ranked by its text's place in `itertools.product` order over the alphabet. The first divergence of each kind also records where it appears, as the text's length, its rank, and its index among the text's divergences.
+/// The sink the checks record one text's divergences into: every divergence is counted by kind, and while fewer than [`EXEMPLAR_LIMIT`] are kept it is kept in full, ranked by its text's place in `itertools.product` order over the alphabet. The first divergence of each kind also records where it appears, as the text's length, its rank, and its index among the text's divergences.
 pub struct Divergences<'r> {
     result: &'r mut UnitResult,
     text: &'r [u32],
@@ -589,7 +589,7 @@ impl<'r> Divergences<'r> {
         }
     }
 
-    /// `DivergenceTally._rank`: the text's symbols read as a number in base `symbols`.
+    /// The text's rank: its symbols read as a number in base `symbols`.
     fn rank(&self) -> u128 {
         self.positions.iter().fold(0u128, |rank, position| {
             rank * self.symbols as u128 + *position as u128
@@ -646,7 +646,7 @@ impl<'r> Divergences<'r> {
     }
 }
 
-/// `conform.zwnj_slots`: which slots came from a ZWNJ in the text, all of them false when the text holds none.
+/// Which slots came from a ZWNJ in the text, all of them false when the text holds none.
 pub fn zwnj_slots(text: &[u32], shaped: &[Glyph]) -> Vec<bool> {
     let any = text.contains(&ZWNJ);
     shaped
@@ -655,12 +655,12 @@ pub fn zwnj_slots(text: &[u32], shaped: &[Glyph]) -> Vec<bool> {
         .collect()
 }
 
-/// `conform._next_slot`: the first slot after `index` that is not hidden.
+/// The first slot after `index` that is not hidden: the glyph a GPOS lookup reads after slot `index`, or none at the end of the run.
 fn next_slot(index: usize, hidden: &[bool]) -> Option<usize> {
     (index + 1..hidden.len()).find(|following| !hidden[*following])
 }
 
-/// `conform._kern_after`: the kern the font adds to slot `index`'s advance before the slot `following`, 0 at the end of the run or beside a boundary glyph that has no side on that face, and `None` when the two glyphs have no facing pair.
+/// The kern the font adds to slot `index`'s advance before the slot `following`, 0 at the end of the run or beside a boundary glyph that has no side on that face, and `None` when the two glyphs have no facing pair.
 fn kern_after(
     shaped: &[Glyph],
     index: usize,
@@ -686,7 +686,7 @@ fn kern_after(
     kern.value(left, right)
 }
 
-/// `conform.check_glyph_names`: the shaped names against the expected ones, both normalized, with the ZWNJ slots dropped from both when only they differ in count.
+/// The shaped names against the expected ones, both normalized, with the ZWNJ slots dropped from both when only they differ in count.
 pub fn check_glyph_names(
     shaped: &[Glyph],
     hidden: &[bool],
@@ -740,7 +740,7 @@ pub fn check_glyph_names(
     }
 }
 
-/// `conform.check_join_gaps`: at every pair whose exit and entry anchors meet at one height, the two points must meet.
+/// At every pair whose exit and entry anchors meet at one height, the two points must meet (`gap`).
 pub fn check_join_gaps(
     shaped: &[Glyph],
     anchors: &[Anchors],
@@ -787,7 +787,7 @@ pub fn check_join_gaps(
     }
 }
 
-/// `conform.check_break_advances`: every slot that does not exit into a join, ZWNJ slots skipped, must advance by its `hmtx` advance plus the kern before the slot after it, and the two glyphs at a break must be a facing pair of the kern assignment.
+/// Every slot that does not exit into a join, ZWNJ slots skipped, must advance by its `hmtx` advance plus the kern before the slot after it, and the two glyphs at a break must be a facing pair of the kern assignment.
 pub fn check_break_advances(
     shaped: &[Glyph],
     hidden: &[bool],
@@ -838,7 +838,7 @@ pub fn check_break_advances(
     }
 }
 
-/// `conform.check_isolated_positions`: under the overlay every slot must sit at zero offset with its `hmtx` advance plus the kern before the next slot that is not a ZWNJ slot, and a ZWNJ slot with zero advance; given the kern assignment, two glyphs whose sides are no facing pair are a kern-side divergence.
+/// Under the overlay every slot must sit at zero offset with its `hmtx` advance plus the kern before the next slot that is not a ZWNJ slot, and a ZWNJ slot with zero advance; given the kern assignment, two glyphs whose sides are no facing pair are a kern-side divergence.
 pub fn check_isolated_positions(
     shaped: &[Glyph],
     hidden: &[bool],
@@ -887,7 +887,7 @@ pub fn check_isolated_positions(
     }
 }
 
-/// `conform.check_split_buffer`: the shaped buffer with its splitter slots dropped must match its splitter-separated segments shaped alone (`shape` shapes one segment), slot by slot on outline class, advance and offsets, with the kern a slot carries across one or more ZWNJ slots taken off its advance. `shape` failing is an error.
+/// The shaped buffer with its splitter slots dropped must match its splitter-separated segments shaped alone (`shape` shapes one segment), slot by slot on outline class, advance and offsets, with the kern a slot carries across one or more ZWNJ slots taken off its advance. `shape` failing is an error.
 pub fn check_split_buffer(
     text: &[u32],
     shaped: &[Glyph],
@@ -1112,7 +1112,7 @@ pub enum UnitTexts {
 }
 
 impl UnitTexts {
-    /// The walk's horizon, the length of the longest text the unit sweeps: the maximum length, as `_conformance_config` takes it, or the list's longest text.
+    /// The walk's horizon, the length of the longest text the unit sweeps: the maximum length, or the list's longest text.
     pub fn horizon(&self) -> usize {
         match self {
             Self::Lengths(lengths) => lengths.max_length,
@@ -1250,7 +1250,7 @@ impl<'i, 'f> Unit<'i, 'f> {
         })
     }
 
-    /// The id of one expected name of the walk's, after the unit's cosmetic renames, which `_conformance_config` applies to the walk's names before `conform.normalize_expected` reads them.
+    /// The id of one expected name of the walk's, after the unit's cosmetic renames, which apply to the walk's names before they are normalized as [`Names::expected`] normalizes them.
     fn named(&mut self, text: &str) -> u32 {
         let renames = self.renames;
         let renamed = renames
@@ -1285,7 +1285,7 @@ impl<'i, 'f> Unit<'i, 'f> {
         name
     }
 
-    /// Sweeps the unit's texts: an exhaustive unit's length by length, writing a progress line to stderr after each [`TEXT_CHUNK`] texts of a length and after a length's last texts, or the overlay's after each length alone, as `_conformance_config` reports the overlay, or a list's in its order, writing one after each [`TEXT_CHUNK`] texts and after its last, when the plan asks for them; and the walk's cache stats once the texts are swept when it asks for those. An exhaustive unit's last symbol must be a symbol of the facts' alphabet, and its maximum length short enough for every text's rank to fit ([`rank_fits`]), as [`TextList::read`] holds a list's texts to both.
+    /// Sweeps the unit's texts: an exhaustive unit's length by length, writing a progress line to stderr after each [`TEXT_CHUNK`] texts of a length and after a length's last texts, or the overlay's after each length alone, or a list's in its order, writing one after each [`TEXT_CHUNK`] texts and after its last, when the plan asks for them; and the walk's cache stats once the texts are swept when it asks for those. An exhaustive unit's last symbol must be a symbol of the facts' alphabet, and its maximum length short enough for every text's rank to fit ([`rank_fits`]), as [`TextList::read`] holds a list's texts to both.
     pub fn walk_unit(
         &mut self,
         plan: &UnitPlan<'_>,
@@ -1436,7 +1436,7 @@ impl<'i, 'f> Unit<'i, 'f> {
         Ok(())
     }
 
-    /// Shapes and checks one text of the overlay's, given by its symbols' alphabet positions, into `sweeping`'s result, as `_conformance_config`'s overlay branch does: its expected names are its symbols' overlay labels, and it gets the split-buffer check when it holds a splitter, then the name check, then the isolated-position check. Nothing settles.
+    /// Shapes and checks one text of the overlay's, given by its symbols' alphabet positions, into `sweeping`'s result: its expected names are its symbols' overlay labels, and it gets the split-buffer check when it holds a splitter, then the name check, then the isolated-position check. Nothing settles.
     fn sweep_overlay_text(
         &mut self,
         positions: &[usize],
@@ -1836,7 +1836,119 @@ mod tests {
         assert!(check(&[0x61, 0x20], &spaced, None).by_kind.is_empty());
     }
 
-    /// The split-buffer check drops the splitter slots, shapes each segment alone, and compares slot by slot with the kern across a ZWNJ taken off; a different count is a split-length divergence and a different slot a split divergence naming both glyphs.
+    /// Every break the kern assignment reaches: a facing pair whose kern is 0 advances by its `hmtx` advance alone; the kern across a ZWNJ is checked as at any other break; a space ends the kern, so the letter before it advances by its `hmtx` advance; a ZWNJ at the end of the run leaves the slot before it unkerned; and a letter the assignment gives no side on its face is a kern-side divergence.
+    #[test]
+    fn every_break_advances_by_its_hmtx_advance_plus_its_kern() {
+        let facts = facts();
+        let kern = facts.kern.as_ref().expect("the fixture kerns");
+        let kinds = |kern: &Kern, text: &[u32], shaped: &[Glyph]| {
+            let mut result = UnitResult::default();
+            let positions = vec![0; text.len()];
+            let hidden = zwnj_slots(text, shaped);
+            let mut sink = sink_for(&mut result, text, &positions);
+            check_break_advances(shaped, &hidden, None, kern, &facts, &mut sink);
+            result.by_kind
+        };
+        let unkerned = [0x62, 0x61];
+        assert!(kinds(kern, &unkerned, &[slot(3, 0, 400, 0), slot(2, 1, 300, 0)]).is_empty());
+        assert_eq!(
+            kinds(kern, &unkerned, &[slot(3, 0, 350, 0), slot(2, 1, 300, 0)]),
+            vec![("kern", 1)]
+        );
+        let across = [0x61, ZWNJ, 0x62];
+        assert_eq!(
+            kinds(
+                kern,
+                &across,
+                &[slot(2, 0, 300, 0), slot(1, 1, 0, 0), slot(3, 2, 400, 0)]
+            ),
+            vec![("kern", 1)]
+        );
+        let spaced = [0x61, 0x20, 0x62];
+        assert!(
+            kinds(
+                kern,
+                &spaced,
+                &[slot(2, 0, 300, 0), slot(0, 1, 100, 0), slot(3, 2, 400, 0)]
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            kinds(
+                kern,
+                &spaced,
+                &[slot(2, 0, 250, 0), slot(0, 1, 100, 0), slot(3, 2, 400, 0)]
+            ),
+            vec![("kern", 1)]
+        );
+        assert!(kinds(kern, &[0x61, ZWNJ], &[slot(2, 0, 300, 0), slot(1, 1, 0, 0)]).is_empty());
+        let mut sideless = Kern {
+            leading: kern.leading.clone(),
+            following: kern.following.clone(),
+            values: kern.values.clone(),
+        };
+        sideless.leading[3] = None;
+        assert_eq!(
+            kinds(
+                &sideless,
+                &unkerned,
+                &[slot(3, 0, 400, 0), slot(2, 1, 300, 0)]
+            ),
+            vec![("kern-side", 1)]
+        );
+    }
+
+    /// The namer dot is a boundary glyph that the assignment can give sides, as it gives a registry kern glyph: with a side it kerns against a letter like any other glyph, and a letter and the dot with sides that are no facing pair are a missed break; without one, as `periodcentered.lowered` has none, it ends the kern, and so does a dot beside a letter when the assignment gives sides to letters alone.
+    #[test]
+    fn the_namer_dot_kerns_once_it_has_a_side() {
+        let facts = facts();
+        let mut kern = Kern {
+            leading: vec![None, None, Some(0), None, None, Some(4)],
+            following: vec![None, None, Some(3), None, None, Some(5)],
+            values: HashMap::default(),
+        };
+        kern.values.insert((0, 5), -50);
+        kern.values.insert((4, 3), 0);
+        let dotted = [slot(2, 0, 250, 0), slot(5, 1, 200, 0), slot(2, 2, 300, 0)];
+        assert_eq!(
+            kern_after(&dotted, 0, Some(1), &kern, &facts.boundary),
+            Some(-50)
+        );
+        assert_eq!(
+            kern_after(&dotted, 1, Some(2), &kern, &facts.boundary),
+            Some(0)
+        );
+        let space = [slot(2, 0, 300, 0), slot(0, 1, 100, 0)];
+        assert_eq!(
+            kern_after(&space, 0, Some(1), &kern, &facts.boundary),
+            Some(0)
+        );
+        let lowered = [slot(2, 0, 300, 0), slot(4, 1, 200, 0)];
+        assert_eq!(
+            kern_after(&lowered, 0, Some(1), &kern, &facts.boundary),
+            Some(0)
+        );
+        let letters_only = Kern {
+            leading: vec![None, None, Some(0), None, None, None],
+            following: vec![None, None, Some(3), None, None, None],
+            values: HashMap::default(),
+        };
+        assert_eq!(
+            kern_after(&dotted, 0, Some(1), &letters_only, &facts.boundary),
+            Some(0)
+        );
+        let missing = Kern {
+            leading: vec![None, None, Some(0), None, None, None],
+            following: vec![None, None, None, None, None, Some(5)],
+            values: HashMap::default(),
+        };
+        assert_eq!(
+            kern_after(&dotted, 0, Some(1), &missing, &facts.boundary),
+            None
+        );
+    }
+
+    /// The split-buffer check drops the splitter slots, shapes each segment alone, and compares slot by slot with the kern across a ZWNJ taken off; a different count is a split-length divergence and a different slot a split divergence naming both glyphs. Without the kern assignment no kern is taken off, so the same buffer is a split divergence.
     #[test]
     fn a_split_buffer_matches_its_segments() {
         let facts = facts();
@@ -1886,6 +1998,32 @@ mod tests {
         assert_eq!(
             (&*short.exemplars[0].expected, &*short.exemplars[0].got),
             ("1 glyphs (split)", "2 glyphs (full)")
+        );
+        let mut blind = super::tests::facts();
+        blind.kern = None;
+        let mut result = UnitResult::default();
+        {
+            let mut sink = sink_for(&mut result, &text, &positions);
+            let halves = [[slot(2, 0, 300, 0)], [slot(3, 0, 400, 0)]];
+            let mut segments = halves.iter();
+            check_split_buffer(
+                &text,
+                &full,
+                &hidden,
+                &blind,
+                &mut |_segment, out| {
+                    out.clear();
+                    out.extend_from_slice(segments.next().expect("one shape a segment"));
+                    Ok(())
+                },
+                &mut sink,
+            )
+            .expect("the stand-in shaper shapes");
+        }
+        assert_eq!(
+            result.by_kind,
+            vec![("split", 1)],
+            "without the kern assignment the kern across the ZWNJ stays on the slot before it"
         );
     }
 

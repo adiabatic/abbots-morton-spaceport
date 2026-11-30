@@ -100,12 +100,11 @@ def font_data_lines(repo_root: Path) -> list[str]:
     return sorted(lines)
 
 
-# The code of `pipeline_code_paths` that the table build and the font compile never run, as repo-relative paths: the gates that check the tables and font a build has written. These are the pin gate (manual_pins.py) and the engine/validation modules it checks the pins through (the grammar, expect.py; the corpus collector, corpus.py; the checker, check.py; classify.py and shaping.py), run_build's gate half (run_build_gates.py), and the shared memory segments the conformance sweep's pool hands its bytes home in (shared_segments.py). They stay in `pipeline_code_paths`, and `table_code_paths` leaves them out, so an edit to one re-runs the gates over the tables on disk instead of forcing a full build. A module of this kind that is missing from the set is hashed into the tables' stamp, so every edit to it forces a full build. engine/test_build_code_closure.py fails if the build reaches any module listed here.
+# The code of `pipeline_code_paths` that the table build and the font compile never run, as repo-relative paths: the gates that check the tables and font a build has written. These are the pin gate (manual_pins.py) and the engine/validation modules it checks the pins through (the grammar, expect.py; the corpus collector, corpus.py; the checker, check.py; classify.py and shaping.py), and run_build's gate half (run_build_gates.py). They stay in `pipeline_code_paths`, and `table_code_paths` leaves them out, so an edit to one re-runs the gates over the tables on disk instead of forcing a full build. A module of this kind that is missing from the set is hashed into the tables' stamp, so every edit to it forces a full build. engine/test_build_code_closure.py fails if the build reaches any module listed here.
 GATE_SIDE_CODE_MODULES = frozenset(
     {
         "engine/pipeline/manual_pins.py",
         "engine/pipeline/run_build_gates.py",
-        "engine/pipeline/shared_segments.py",
         "engine/validation/check.py",
         "engine/validation/classify.py",
         "engine/validation/corpus.py",

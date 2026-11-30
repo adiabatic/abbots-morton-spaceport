@@ -1,4 +1,4 @@
-"""The shaper the compiled font is read through: `Shaper`, HarfBuzz over the font, which the conformance sweep shapes every text through with the font's `kern` feature on, and the kern inventory with it off (`kern=False`). Beside it, `isolated_overlay_labels` over `isolated_overlay_tokens` is the overlay configuration's output computed without shaping, which the conformance sweep expects under ss10."""
+"""The shaper the compiled font is read through: `Shaper`, HarfBuzz over the font through uharfbuzz, which the kern inventory shapes with the font's `kern` feature off (`kern=False`), and whose advances and outline signatures the sweep binary's facts carry (`sweep_exec.sweep_facts`); the binary links the HarfBuzz of the same version (`engine/sweep-rs/src/hb.rs`), and `engine/test_compile_font.py` holds its shaping equal to this one's. Beside it, `isolated_overlay_labels` over `isolated_overlay_tokens` is the overlay configuration's output computed without shaping, which the facts carry for the conformance sweep to expect under ss10."""
 
 from __future__ import annotations
 

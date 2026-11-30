@@ -1,6 +1,6 @@
 """The driver's gate half, the code the table build and the font compile never run: the gates that check the tables and the Senior-Regular.otf a build has written under engine/out/build, and the command line `uv run python -m engine.pipeline.run_build` hands to `main`.
 
-It holds the Manual-pin gate (`run_manual_pin_gate`), the conformance sweep, serial or pooled (`run_font_conformance`), the units the pooled sweep, `make conform-deep` and the deep replay run in (`sweep_units`), the `--gates-only` rerun (`run_gates_only`), the check line and green settlement each invocation leaves when it finishes, stops at a gate, refuses or, as a bare run or a `--gates-only` pass, raises (`_record_cli_check`, `_settle_green`, `_exit_red` for a refusal or a stop before the build gate is evaluated, and `_recording_failure` for an exception raised past the run's own handlers; a child of the artifact cycle prints its check line for the cycle instead), and the Stage A record a build or a `--gates-only` pass deletes immediately before its first write under engine/out/build and writes back only once its gates pass (`_retract_stage_a`, `_settle_stage_a`). `main` parses the command line and runs `--gates-only` and `--conform-only` itself. A bare run goes to `run_build.full_run`, which builds the tables and the font and then calls these gates.
+It holds the Manual-pin gate (`run_manual_pin_gate`), the conformance sweep (`run_font_conformance`, whose units are `ams-sweep` processes that `engine/tools/sweep_runner.py` runs), the units that sweep, `make conform-deep` and the deep replay run in (`sweep_units`), the `--gates-only` rerun (`run_gates_only`), the check line and green settlement each invocation leaves when it finishes, stops at a gate, refuses or, as a bare run or a `--gates-only` pass, raises (`_record_cli_check`, `_settle_green`, `_exit_red` for a refusal or a stop before the build gate is evaluated, and `_recording_failure` for an exception raised past the run's own handlers; a child of the artifact cycle prints its check line for the cycle instead), and the Stage A record a build or a `--gates-only` pass deletes immediately before its first write under engine/out/build and writes back only once its gates pass (`_retract_stage_a`, `_settle_stage_a`). `main` parses the command line and runs `--gates-only` and `--conform-only` itself. A bare run goes to `run_build.full_run`, which builds the tables and the font and then calls these gates.
 
 `fingerprint.GATE_SIDE_CODE_MODULES` names this module, so it is in `pipeline_code_paths` and the run_build skip key but not in the tables' stamp (`fingerprint.table_code_paths`): an edit here re-runs the gates over the tables and font on disk instead of forcing a full build, and engine/test_build_code_closure.py checks that the build never reaches it. It reaches the build's own helpers through the `run_build` module object at call time rather than importing their names, so a test that patches one on `run_build` patches what this module calls. The `out_dir` defaults and `load_default_spec` are bound when this module is imported, so a test patches those on this module or passes `out_dir`. `run_build.full_run` loads the spec through `run_build.load_default_spec`, so a test that drives the full run patches that binding instead.
 """
@@ -10,16 +10,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
-import shutil
 import sys
+import tempfile
 import time
-import zlib
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from contextlib import closing, contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator, Mapping, NoReturn, Sequence, cast
+from typing import Callable, Iterator, Mapping, NoReturn, Sequence
 
 from engine.pipeline import (
     conform,
@@ -29,14 +26,11 @@ from engine.pipeline import (
     manual_pins,
     output_sink,
     run_build,
-    shared_segments,
 )
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
-from engine.pipeline.settle import FormationGuard
 from engine.pipeline.spec_load import load_default_spec
-from engine.pipeline.table import DecisionTable
-from engine.tools import console
+from engine.tools import console, sweep_exec, sweep_runner
 from engine.tools.cycle_timings import (
     CYCLE_RUN_ENV,
     REFUSED_STATUS,
@@ -46,13 +40,7 @@ from engine.tools.cycle_timings import (
     record_pool,
 )
 from engine.tools.memory_budget import describe_fit
-from engine.tools.peak_rss import (
-    format_gb,
-    peak_footprint_self_bytes,
-    peak_rss_self_bytes,
-    process_peak_rss_bytes,
-    rss_token,
-)
+from engine.tools.peak_rss import peak_rss_self_bytes, process_peak_rss_bytes, rss_token
 
 
 def run_font_conformance(
@@ -61,46 +49,24 @@ def run_font_conformance(
     jobs: int = 1,
     summary_name: str = "conform_summary.json",
 ) -> dict:
-    """Run the exhaustive font-versus-settlement sweep: the per-edit sweep at `max_length` 4 over every settlement configuration, the overlay configuration at `conform.OVERLAY_MAX_LENGTH` whatever `max_length` is, and a hand run past `conform.SWEEP_MAX_LENGTH` through `--conform-max-length`. `make conform-deep` does not call it: `engine/tools/deep_sweep.py` runs its own pool. The tables under `out_dir` are read only for the glyph inventory `run_build.mint_cell_glyphs` needs to name settled cells and read their anchors, and `kern-classes.json` beside the font for the kern assignment every shaped break is checked against (`load_build_kern_sides`). The sweep itself takes no table, because it checks HarfBuzz's behavior against the kernel's, and read-back has already checked that the font holds the rules the build planned. A stamp mismatch stops with an error instead of rebuilding: the enumeration costs a whole kernel fan-out, and an inventory built here could describe runes that have since changed. The split-buffer check runs as part of this sweep, on every text that contains a splitter.
+    """Run the exhaustive font-versus-settlement sweep: the per-edit sweep at `max_length` 4 over every settlement configuration, the overlay configuration at `conform.OVERLAY_MAX_LENGTH` and each cosmetic configuration at `conform.COSMETIC_MAX_LENGTH` whatever `max_length` is, and a hand run past `conform.SWEEP_MAX_LENGTH` through `--conform-max-length`. `make conform-deep` does not call it: `engine/tools/deep_sweep.py` plans its own units, the same runner under them. The tables under `out_dir` are read only for the glyph inventory `run_build.mint_cell_glyphs` needs to name settled cells and read their anchors, and `kern-classes.json` beside the font for the kern assignment every shaped break is checked against (`load_build_kern_sides`). The sweep itself takes no table, because it checks HarfBuzz's behavior against the kernel's, and read-back has already checked that the font holds the rules the build planned. A stamp mismatch stops with an error instead of rebuilding: the enumeration costs a whole kernel fan-out, and an inventory built here could describe runes that have since changed. The split-buffer check runs as part of this sweep, on every text that contains a splitter.
 
-    Above `jobs` 1 the sweep runs in units (`_pooled_conformance`): the ss10 overlay whole and each settlement configuration once per symbol of the alphabet (`sweep_units`), one spawn process each. The serial path sweeps each configuration whole inside `conform.run_conformance`, and both write the same summary. The pooled path computes the `doc/engine-design.md` §5.7 formation-guard verdicts (`kernel_exec.guard_sweep`) once for the whole run and passes them with each submission. A spawned worker inherits nothing, so each would otherwise build the crate and sweep the spec itself.
-
-    At the per-edit maximum length, each settlement configuration's walks share its settle memo with the string replay that fills it and the witness stage that reads it, through a memo under `out_dir` keyed per family (`conform.settle_memo_files`, from `run_build.settle_memo_inputs` taken before the spec loads), a base and segments under a head. The replay fills it, each later phase loads it and writes a segment of what it added, and a rune edit invalidates only the entries whose windows name an edited family. This sweep also prunes the rows no text reaches, naming them in its segment's dead bitmaps: the serial path in its walk's save, the pooled path in the parent over the units' reaches (`_pooled_conformance`). A deeper sweep shares nothing: its memo is a multiple of the conformance sweep's, and a file that size would cost the next conformance-sweep workers more to decode than they save.
-
-    A pooled conformance sweep at `conform.SWEEP_MAX_LENGTH` writes one `conform-sweep` pool record (`cycle_timings.record_pool`), which `make job-costs` reports: one observation per configuration, its units' highest peak footprint (`_conformance_unit`), and one per settle-memo absorb that ran, labeled `<config> absorb`. The serial path starts no pool, and a hand sweep past `conform.SWEEP_MAX_LENGTH` has a different unit peak, so neither records one.
+    The sweep runs in units (`_sweep`): the ss10 overlay whole, each cosmetic configuration whole, and each settlement configuration once per symbol of the alphabet (`sweep_units`), `jobs` at a time, each one `ams-sweep sweep-font` process (`engine/sweep-rs/src/sweep.rs` holds the per-text checks). At `jobs` 1 the same runner runs them one at a time, and the summary is the same at any width.
     """
     inputs = run_build.tables_inputs()
-    memo_inputs = run_build.settle_memo_inputs()
     spec = load_default_spec()
     start = time.perf_counter()
     serialized = run_build.serialized_tables(out_dir, inputs)
     if serialized is None:
         raise SystemExit(
-            f"the stamped window enumerations under {out_dir} are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; the sweep no longer rebuilds the fixpoint in process"
+            f"the stamped window enumerations under {out_dir} are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; the sweep reads the tables a build left and builds none itself"
         )
-    decisions: Mapping[str, DecisionTable | tuple[DecisionTable, ...]] = serialized
     print(f"[t] load_tables {time.perf_counter() - start:.1f}s", flush=True)
     kern_sides = load_build_kern_sides(out_dir)
-    cell_glyphs = run_build.mint_cell_glyphs(spec, decisions)
-    settle_memos = (
-        conform.settle_memo_files(out_dir, spec, memo_inputs)
-        if max_length == conform.SWEEP_MAX_LENGTH
-        else {}
-    )
-    if jobs > 1:
-        report = _pooled_conformance(spec, out_dir, max_length, jobs, cell_glyphs, settle_memos, kern_sides)
-        report.write(out_dir / summary_name)
-    else:
-        report = conform.run_conformance(
-            out_dir / "Senior-Regular.otf",
-            spec,
-            glyphs=cell_glyphs,
-            max_length=max_length,
-            out_dir=out_dir,
-            summary_name=summary_name,
-            settle_memos=settle_memos,
-            kern_sides=kern_sides,
-        )
+    cell_glyphs = run_build.mint_cell_glyphs(spec, serialized)
+    del serialized
+    report = _sweep(spec, out_dir, max_length, jobs, cell_glyphs, kern_sides)
+    report.write(out_dir / summary_name)
     summary = {
         "sequences": report.sequences,
         "shaping_runs": report.shaping_runs,
@@ -152,7 +118,7 @@ def manual_pin_gate_failure(summary: Mapping) -> str | None:
 
 @dataclass(frozen=True)
 class SweepUnit:
-    """One process's share of a pooled conformance sweep (`run_font_conformance` and `make conform-deep`'s `deep_sweep.run_sweep`), or of the deep replay, which walks the settlement units (`deep_replay.walk_units`): a configuration, the symbol its texts end in or None for a configuration swept whole, the count of texts it shapes, which is the `sequences` its worker returns, and its trigger letters: when there are any, the unit shapes only the texts that contain one (`conform.sweep_texts`), which only the deep sweep asks for."""
+    """One process's share of a conformance sweep (`run_font_conformance` and `make conform-deep`'s `deep_sweep.run_sweep`), or of the deep replay, which walks the settlement units (`deep_replay.walk_units`): a configuration, the symbol its texts end in or None for a configuration swept whole, the count of texts it shapes, which is the `sequences` its process returns, and its trigger letters: when there are any, the unit shapes only the texts that contain one (`conform.sweep_texts`), which only the deep sweep asks for."""
 
     config: str
     last: str | None
@@ -225,348 +191,54 @@ def config_texts(
     return counts
 
 
-def _conformance_unit(
-    spec: ResolvedSpec,
-    font_path: Path,
-    config: str,
-    last: str | None,
-    max_length: int,
-    glyphs: Mapping[CellId, GlyphRecord] | None,
-    guard_verdicts: FormationGuard | None,
-    settle_memo: conform.SettleMemoFile | None,
-    memo_to: str | None = None,
-    spec_path: Path | None = None,
-    kern_sides: conform.KernSides | None = None,
-) -> tuple[conform.ConformanceConfigResult, int, shared_segments.Shipped | None]:
-    """Run one unit of the pooled conformance sweep in a pool worker (`conform.conformance_config_worker` with `last`) and return the result, its peak footprint (`peak_rss.peak_footprint_self_bytes`), so the parent can write the `conform-sweep` pool record, and the segment that holds the unit's fresh settle memo windows. The unit ships those windows (`conform.MemoReach.fresh`) into the POSIX shared memory segment `memo_to` names (`shared_segments.ship`), the parent hands the segment to its configuration's absorb, and the result's reach keeps only their counts, so no block reaches the parent on a pickled message. `spec_path` names the parent's dump of `spec`, which the unit's settle calls read (`kernel_exec.adopt_spec_dump`), so it writes no `spec.json`. The pool runs one unit per process, so the reading is this unit's own. It is a footprint rather than a resident peak because every settlement unit of a configuration maps the same settle memo parts, whose clean pages the page cache holds once however many units touch them, while each unit's resident peak counts them again. The peak is returned in a tuple instead of as a field on the result because conform.py is in `settle_memo_keys.SETTLE_MEMO_CODE_PATHS`, and an edit there would invalidate every settle memo and row store."""
-    if spec_path is not None:
-        kernel_exec.adopt_spec_dump(spec, spec_path)
-    result = conform.conformance_config_worker(
-        spec,
-        font_path,
-        config,
-        max_length,
-        glyphs,
-        guard_verdicts,
-        settle_memo,
-        last=last,
-        kern_sides=kern_sides,
-    )
-    shipped: shared_segments.Shipped | None = None
-    reach = result.memo_reach
-    if reach is not None and reach.fresh is not None:
-        fresh = reach.fresh
-        result.memo_reach = replace(reach, fresh=replace(fresh, blocks=()))
-        del reach
-        if memo_to is not None:
-            blocks = cast(list[bytes], list(fresh.blocks))
-            del fresh
-            shipped = shared_segments.ship(blocks, memo_to)
-    return result, peak_footprint_self_bytes(), shipped
-
-
-def _absorb_memo(
-    memo: conform.SettleMemoFile,
-    spec: ResolvedSpec,
-    parts: Sequence[tuple[shared_segments.Shipped | None, conform.FreshMemo]],
-    sweep: conform.SweepPrune | None = None,
-    route: conform.SettleMemoRoute | None = None,
-) -> tuple[conform.MemoAbsorb, float, int]:
-    """Absorb one configuration's fresh settle memo windows into its memo (`conform.absorb_settle_memo`) in a fresh pool process, on the route the parent planned before it submitted any absorb (`conform.plan_settle_memos`): the conformance sweep's units' in unit-slot order with the units' prune (`sweep`). The absorb writes its part, a segment or a base, under its final name and commits its configuration's head itself, one writer a configuration at a time, and refuses to write once the memo on disk is not the one its route was planned against. Each part is the shared memory segment a unit shipped its blocks in, and its counts; this maps every one at once and unlinks its name (`shared_segments.Mapped`), hands the absorb the mapped pieces, and closes each mapping once the absorb has read it, or as this returns. Return what the absorb did, its seconds, and this process's peak footprint (`peak_rss.peak_footprint_self_bytes`), which goes into the pool record as `<config> absorb`: the pool runs one task a process, so the reading is the absorb's own. The absorb calls no crate."""
-    started = time.perf_counter()
-    mapped: list[shared_segments.Mapped] = []
-    try:
-        fresh: list[conform.FreshMemo] = []
-        for shipped, counts in parts:
-            if shipped is None:
-                fresh.append(counts)
-                continue
-            segment = shared_segments.Mapped(shipped)
-            mapped.append(segment)
-            fresh.append(replace(counts, blocks=segment.pieces, release=segment.close))
-        absorbed = conform.absorb_settle_memo(memo, spec, fresh, sweep, route=route)
-    finally:
-        for segment in mapped:
-            segment.close()
-    return absorbed, time.perf_counter() - started, peak_footprint_self_bytes()
-
-
-class _PlannedRoutes:
-    """The settle memo routes one fan-out's absorbs take, planned on a thread of its own as the fan-out starts (`conform.plan_settle_memos`), so that reading every configuration's head and hashing its parts overlaps the first units instead of holding them back. The first absorb's submission waits for the plan, and every absorb then gets its configuration's route, decided, its fold claim among them, before any absorb writes. `[t] settle_memo_plan` (`conform.SettleMemoPlan.report`) prints once, when the first absorb's submission takes the plan or, for a fan-out that submits none, when `close` does, which waits for the plan."""
-
-    def __init__(self, memos: Mapping[str, conform.SettleMemoFile]) -> None:
-        self._planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="settle-memo-plan")
-        self._future = self._planner.submit(conform.plan_settle_memos, memos) if memos else None
-        self._plan: conform.SettleMemoPlan | None = None
-
-    def _taken(self) -> conform.SettleMemoPlan:
-        if self._plan is None:
-            assert self._future is not None
-            self._plan = self._future.result()
-            self._plan.report()
-        return self._plan
-
-    def route(self, config: str) -> conform.SettleMemoRoute:
-        return self._taken().routes[config]
-
-    def close(self) -> None:
-        try:
-            if self._future is not None:
-                self._taken()
-        finally:
-            self._planner.shutdown(wait=True)
-
-
-def _shipped_bytes(shipped: shared_segments.Shipped | None) -> int:
-    return 0 if shipped is None else sum(shipped.lengths)
-
-
-@dataclass
-class _MemoFold:
-    """One settlement configuration's settle-memo use across its conformance-sweep units, folded in the parent as each unit finishes: the version of the memo the first unit mapped (`conform._MemoStore.identity`), the union of every unit's reached rows as one integer (each flag byte is zero or one, so OR-ing the little-endian integers ORs the flags), the fresh windows each unit shipped, by unit slot, and their summed memo seconds. `agree` turns False when a unit mapped another version of the file than the first, and then nothing is pruned. `retired` turns True when a unit's probe found the file corrupt, and then the absorb drops every row of the file rather than the unreached ones (`conform.SweepPrune`'s `discard`). `shipped` counts the bytes of the units' segments that wait for the absorb."""
-
-    identity: tuple | None = None
-    rows: int = 0
-    live: int = 0
-    loaded: int = 0
-    stale: int = 0
-    reached: int = 0
-    parts: dict[int, tuple[shared_segments.Shipped | None, conform.FreshMemo]] = field(default_factory=dict)
-    seconds: float = 0.0
-    units: int = 0
-    agree: bool = True
-    retired: bool = False
-    shipped: int = 0
-
-    def add(self, reach: conform.MemoReach, slot: int, shipped: shared_segments.Shipped | None) -> None:
-        """Fold in the reach of the unit in `slot`, whose fresh windows, if it settled any, wait in `shipped`."""
-        if not self.units:
-            self.identity, self.rows, self.live = reach.identity, reach.rows, reach.live
-            self.loaded, self.stale = reach.loaded, reach.stale
-        elif (reach.identity, reach.rows) != (self.identity, self.rows):
-            self.agree = False
-        self.units += 1
-        self.retired = self.retired or reach.retired
-        if self.agree:
-            self.reached |= int.from_bytes(zlib.decompress(reach.reached), "little")
-        if reach.fresh is not None:
-            self.parts[slot] = (shipped, reach.fresh)
-            self.shipped += _shipped_bytes(shipped)
-        self.seconds += reach.seconds
-
-    @property
-    def pruned(self) -> int:
-        """The live rows no unit reached, or zero when the units disagree about the file or a unit retired it."""
-        return self.live - self.reached.bit_count() if self.agree and not self.retired else 0
-
-    def prune(self) -> conform.SweepPrune:
-        """What the absorb takes from the units: the version they mapped, their reached rows, whether they agree, and whether one retired the file."""
-        return conform.SweepPrune(
-            self.identity,
-            zlib.compress(self.reached.to_bytes(self.rows, "little"), 1),
-            self.agree,
-            self.retired,
-        )
-
-
-SWEEP_SCRATCH_PREFIX = "conform-memo."
-
-
-def _sweep_scratch(out_dir: Path) -> Path:
-    return Path(out_dir) / f"{SWEEP_SCRATCH_PREFIX}{os.getpid()}"
-
-
-def _sweep_segment_names(token: str, units: int) -> list[str]:
-    return [f"conform-{token}-{slot}" for slot in range(units)]
-
-
-def discard_sweep_scratch(out_dir: Path) -> None:
-    """Unlink the shared memory segments a dead pooled conformance sweep over `out_dir` named for its units, from the token and unit count its `_SweepSegments` recorded, and delete its scratch directory. A SIGKILL of the sweep's whole process group kills its resource tracker too and skips every exit, and macOS lists no POSIX shared memory, so those names are the only way to find what it left. A directory whose pid is still running belongs to another sweep and is kept, and nothing here raises."""
-    with suppress(OSError):
-        for path in Path(out_dir).glob(f"{SWEEP_SCRATCH_PREFIX}*"):
-            if shared_segments.owner_is_running(path.name.rpartition(".")[2]):
-                continue
-            try:
-                token, count = (path / shared_segments.SEGMENT_RECORD).read_text().split()
-                names = _sweep_segment_names(token, int(count))
-            except OSError, ValueError:
-                names = []
-            for name in names:
-                with suppress(OSError, ValueError):
-                    shared_segments.unlink_if_made(name, track=False)
-            shutil.rmtree(path, ignore_errors=True)
-
-
-class _SweepSegments:
-    """The names of the POSIX shared memory segments the pooled conformance sweep's units ship their fresh settle memo windows in, one a unit slot (`name`), under a random token of this sweep's own. As it enters it unlinks what a dead sweep over the same `out_dir` left (`discard_sweep_scratch`) and records its token and unit count in a scratch directory of its own under `out_dir` (`shared_segments.SEGMENT_RECORD`). As it exits, normally or not, it unlinks every name still there, a segment a unit made whose configuration's absorb never mapped it, and deletes the record, so a sweep that fails or is interrupted while this block unwinds leaves no segment behind, and one SIGKILLed with its process group leaves them to the next sweep's entry."""
-
-    def __init__(self, out_dir: Path, units: int) -> None:
-        self._out_dir = Path(out_dir)
-        self._scratch = _sweep_scratch(out_dir)
-        self._token = secrets.token_hex(6)
-        self._names = _sweep_segment_names(self._token, units)
-
-    def __enter__(self) -> "_SweepSegments":
-        discard_sweep_scratch(self._out_dir)
-        self._scratch.mkdir(parents=True, exist_ok=True)
-        (self._scratch / shared_segments.SEGMENT_RECORD).write_text(f"{self._token} {len(self._names)}\n")
-        return self
-
-    def __exit__(self, *exception: object) -> None:
-        for name in self._names:
-            with suppress(OSError, ValueError):
-                shared_segments.unlink_if_made(name)
-        shutil.rmtree(self._scratch, ignore_errors=True)
-
-    def name(self, slot: int) -> str:
-        return self._names[slot]
-
-
-def _pooled_conformance(
+def _sweep(
     spec: ResolvedSpec,
     out_dir: Path,
     max_length: int,
     jobs: int,
     glyphs: Mapping[CellId, GlyphRecord],
-    settle_memos: Mapping[str, conform.SettleMemoFile],
-    kern_sides: conform.KernSides | None = None,
+    kern_sides: conform.KernSides,
 ) -> conform.ConformReport:
-    """Sweep every unit of `sweep_units` at `max_length`, `jobs` at a time, one spawn process per unit (`run_build._spawn_pool` with `max_tasks_per_child=1`), and return the merged report; `run_font_conformance` writes it.
+    """Sweep every unit of `sweep_units` at `max_length`, `jobs` at a time and no more than there are units, through `sweep_runner.run_units`, and return the merged report; `run_font_conformance` writes it.
 
-    The units are submitted in unit order and only as slots free, so at most `jobs` tasks are submitted and not yet finished at once, and an absorb submitted as a configuration completes takes the next slot a unit frees rather than waiting behind every unit still to run. Each unit reads the parent's spec dump (`kernel_exec._spec_dump`, `kernel_exec.adopt_spec_dump`). A settlement unit whose configuration has a settle memo maps the shared memo, every part its head lists, ships the windows it settled fresh into the shared memory segment the parent names for its slot (`_SweepSegments`, `_conformance_unit`), and returns its reach with their counts. As each unit finishes, the parent folds its reach into its configuration's `_MemoFold` and drops the unit's flags, so the parent holds one integer the size of the memo's row count per configuration however many units there are. Each configuration's settle memo route is planned on a thread as the sweep starts, before any absorb is submitted (`_PlannedRoutes`, `conform.plan_settle_memos`, printed as `[t] settle_memo_plan`), and each absorb gets its configuration's route.
+    Every unit is one `ams-sweep sweep-font` process on a thread of this process (`sweep_runner.exhaustive_unit`), the per-edit sweep's as the deep sweep's (`engine/tools/deep_sweep.py`), so the sweep starts no Python worker process. Before any unit starts, this builds the binary (`sweep_exec.ensure_built`) and writes the spec dump and the facts file every unit reads (`kernel_exec._spec_dump`, `sweep_exec.sweep_facts`), the facts in a scratch directory it removes when the units are done. A settlement unit's walk settles in its own process with `max_length` as its horizon and shares no memo file with the build: it keeps every window it settles but the ones that spell out a whole text (`engine/kernel-rs/src/walk.rs`) until its last text, which at the per-edit maximum length holds tens of megabytes. When a unit raises, the units still queued never start and every running process is killed before the error propagates.
 
-    As soon as all of a configuration's units have finished, its units merge into its result (`conform.merge_unit_results`, in unit-slot order), whose sequences must be every text of its lengths (`config_texts`), or this raises before that configuration's memo is written, so no memo is ever pruned from a partial set of units. Then, if its units shipped fresh windows, left a live row unreached, or found a part corrupt, its absorb is submitted to a fresh process (`_absorb_memo`), with the units' shared memory segments in unit-slot order, so the part it writes, a segment or on a fold a base, does not depend on the order the units finished in; a configuration with neither (a current memo) gets no task and its memo is not touched. When a unit raises or a configuration's count falls short, the tasks still queued are cancelled, the error propagates once the units and absorbs already running have finished, and a configuration absorbed before then holds only rows its own finished, checked units settled. `[t] conform_fan_in` follows the last task with the seconds the parent spent folding units and submitting absorbs and, as `memo_held_gb`, the most bytes its units' segments held at once while they waited for their absorbs, from a unit's landing until its configuration's absorb finished. One `[t] settle_memo` line per settlement configuration follows (`conform.settle_memo_line`), with the units' loaded and stale counts, the absorb's fresh and pruned counts, the units' memo seconds plus the absorb's, and the absorb's path, row counts and what it wrote when it laid a part out (`conform.MemoAbsorb.tokens`). The configurations then merge in `conform.ACCEPTANCE_CONFIGS` order, so the report is the serial sweep's at any width and in any finishing order. At `conform.SWEEP_MAX_LENGTH` this writes the `conform-sweep` pool record.
+    Once every unit has returned, each configuration's units merge into its result (`conform.merge_unit_results`, in unit-slot order), whose sequences must be every text of its lengths (`config_texts`), or this raises before anything is written, and the configurations merge in `conform.ACCEPTANCE_CONFIGS` order, so the report is the same at any width and in any finishing order. At `conform.SWEEP_MAX_LENGTH` this writes the `conform-sweep` pool record (`cycle_timings.record_pool`): one observation per configuration, its units' highest peak footprint as each process's reap reads it (`sweep_runner.unit_peak`), beside this process's resident peak as the controller's.
     """
     font_path = out_dir / "Senior-Regular.otf"
     units = sweep_units(conform.spec_alphabet(spec), max_length)
-    kernel_exec.ensure_built()
-    guard_verdicts = kernel_exec.guard_sweep(spec)
-    spec_path = kernel_exec._spec_dump(spec)
+    width = max(1, min(jobs, len(units)))
     expected = config_texts(spec, max_length)
-    remaining = {config: 0 for config in conform.ACCEPTANCE_CONFIGS}
-    for unit in units:
-        remaining[unit.config] += 1
-    collected: dict[int, conform.ConformanceConfigResult] = {}
-    merged: dict[str, conform.ConformanceConfigResult] = {}
-    worker_peaks: dict[str, int] = {}
-    folds = {config: _MemoFold() for config in settle_memos}
-    absorbed: dict[str, tuple[conform.MemoAbsorb, float]] = {}
-    width = min(jobs, len(units))
-    held = held_peak = 0
-    folding = 0.0
-    routes = _PlannedRoutes(settle_memos)
-    with _SweepSegments(out_dir, len(units)) as segments, closing(routes):
-        with run_build._spawn_pool(jobs, len(units), max_tasks_per_child=1) as pool:
-            queued = iter(enumerate(units))
-            running: dict[Future, tuple[str, int]] = {}
-
-            def top_up() -> None:
-                while len(running) < width:
-                    entry = next(queued, None)
-                    if entry is None:
-                        return
-                    slot, unit = entry
-                    memo = settle_memos.get(unit.config)
-                    future = pool.submit(
-                        _conformance_unit,
-                        spec,
-                        font_path,
-                        unit.config,
-                        unit.last,
-                        max_length,
-                        glyphs,
-                        guard_verdicts,
-                        None if memo is None else replace(memo, returns_fresh=True),
-                        None if memo is None else segments.name(slot),
-                        spec_path,
-                        kern_sides,
-                    )
-                    running[future] = (unit.config, slot)
-
-            try:
-                top_up()
-                while running:
-                    done, _pending = wait(running, return_when=FIRST_COMPLETED)
-                    for future in done:
-                        config, slot = running.pop(future)
-                        if slot < 0:
-                            absorb, seconds, peak = future.result()
-                            absorbed[config] = (absorb, seconds)
-                            worker_peaks[f"{config} absorb"] = peak
-                            held -= folds[config].shipped
-                            continue
-                        result, peak, shipped = future.result()
-                        started = time.perf_counter()
-                        worker_peaks[config] = max(worker_peaks.get(config, 0), peak)
-                        if result.memo_reach is not None:
-                            folds[config].add(result.memo_reach, slot, shipped)
-                            held += _shipped_bytes(shipped)
-                            held_peak = max(held_peak, held)
-                            result.memo_reach = None
-                        collected[slot] = result
-                        remaining[config] -= 1
-                        console.progress(len(collected), len(units), "units")
-                        if not remaining[config]:
-                            whole = conform.merge_unit_results(
-                                config,
-                                [collected[at] for at, unit in enumerate(units) if unit.config == config],
-                            )
-                            if whole.sequences != expected[config]:
-                                raise RuntimeError(
-                                    f"conformance sweep[{config}]: its units shaped {whole.sequences} texts, not the {expected[config]} of every length it sweeps"
-                                )
-                            merged[config] = whole
-                            fold = folds.get(config)
-                            if fold is not None and (fold.parts or fold.pruned or fold.retired):
-                                absorb_future = pool.submit(
-                                    _absorb_memo,
-                                    settle_memos[config],
-                                    spec,
-                                    [fold.parts[at] for at in sorted(fold.parts)],
-                                    fold.prune(),
-                                    routes.route(config),
-                                )
-                                running[absorb_future] = (config, -1)
-                        folding += time.perf_counter() - started
-                    top_up()
-            except BaseException:
-                pool.shutdown(wait=True, cancel_futures=True)
-                raise
-    console.timing("conform_fan_in", folding, f"memo_held_gb={format_gb(held_peak)}")
-    for config in conform.SETTLEMENT_CONFIGS:
-        fold = folds.get(config)
-        if fold is None:
-            continue
-        if not fold.agree:
-            console.warn(
-                f"settle memo: {settle_memos[config].path} was mapped at more than one version by {config}'s units; nothing is pruned this sweep"
-            )
-        absorb, seconds = absorbed.get(config, (None, 0.0))
-        print(
-            conform.settle_memo_line(
-                config,
-                fold.seconds + seconds,
-                fold.loaded,
-                fold.stale,
-                0 if absorb is None else absorb.fresh,
-                0 if absorb is None else absorb.pruned,
-                absorb is not None and absorb.written,
-                absorb,
+    sweep_exec.ensure_built()
+    kernel_exec._spec_dump(spec)
+    with tempfile.TemporaryDirectory(prefix="ams-conform-") as scratch:
+        facts = sweep_exec.sweep_facts(Path(scratch) / "facts.json", font_path, spec, glyphs, kern_sides)
+        collected, peaks = sweep_runner.run_units(
+            len(units),
+            width,
+            lambda slot: sweep_runner.OnThread(
+                sweep_runner.exhaustive_unit, (spec, facts, font_path, units[slot], max_length, None)
             ),
-            file=sys.stderr,
-            flush=True,
         )
+    results = []
+    for config in conform.ACCEPTANCE_CONFIGS:
+        result = conform.merge_unit_results(
+            config, [collected[slot] for slot, unit in enumerate(units) if unit.config == config]
+        )
+        if result.sequences != expected[config]:
+            raise RuntimeError(
+                f"conformance sweep[{config}]: its units shaped {result.sequences} texts, not the {expected[config]} of every length it sweeps"
+            )
+        results.append(result)
     if max_length == conform.SWEEP_MAX_LENGTH:
         record_pool(
             "conform-sweep",
             width=width,
-            worker_peaks=worker_peaks,
+            worker_peaks=peaks,
             controller_peak_bytes=peak_rss_self_bytes(),
             worker_reading="footprint",
         )
-    return conform.merge_conformance_results(
-        font_path, [merged[config] for config in conform.ACCEPTANCE_CONFIGS]
-    )
+    return conform.merge_conformance_results(font_path, results)
 
 
 def _record_cli_check(result: CheckResult, started: float) -> None:
@@ -805,7 +477,7 @@ def main(argv: list[str] | None = None) -> None:
         "--jobs",
         type=int,
         default=None,
-        help=f"worker budget for --conform-only: the conformance sweep runs this many of its units at once, one process each (the ss10 overlay whole and each settlement configuration once per final symbol), and no more than there are units. The default is a budget the artifact cycle derives from the machine rather than a checked-in width, the conformance sweep's own `conform_job_budget()` with the build lane idle, since a hand sweep shares the machine with no corpus build and no make-test pool — on this machine {conform_job_derivation(skip_gates=True, skip_corpus=True)}. `--jobs 1` is serial. The table build's own width is --kernel-threads.",
+        help=f"worker budget for --conform-only: the conformance sweep runs this many of its units at once, one `ams-sweep` process each (the ss10 overlay and each cosmetic configuration whole, and each settlement configuration once per final symbol), and no more than there are units. The default is a budget the artifact cycle derives from the machine rather than a checked-in width, the conformance sweep's own `conform_job_budget()` with the build lane idle, since a hand sweep shares the machine with no corpus build and no make-test pool — on this machine {conform_job_derivation(skip_gates=True, skip_corpus=True)}. `--jobs 1` runs one unit at a time. The table build's own width is --kernel-threads.",
     )
     parser.add_argument(
         "--conform-only",

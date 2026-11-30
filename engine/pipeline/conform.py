@@ -1,22 +1,22 @@
-"""Conformance gates (`doc/engine-design.md` §14.2): HarfBuzz against the settlement function, and the settle memo the build's walks share.
+"""The conformance sweep's shared vocabulary (`doc/engine-design.md` §10 and §14.2), and the settle memo the build's walks share.
 
-`run_conformance` runs the conformance sweep. For each settlement configuration it shapes every text of length 1 to the maximum length (`SWEEP_MAX_LENGTH`, 4 by default) over the alphabet and compares the result with settlement: glyph names (`check_glyph_names`), split-buffer equivalence (`check_split_buffer`), zero gaps at joins (`check_join_gaps`), and the advance at every other slot (`check_break_advances`), which must be the glyph's `hmtx` advance plus the kern the build compiled for it and the glyph after it, read from `kern-classes.json` (`KernSides`). This comparison allows no exception, so any divergence is a compiler defect. `Shaper` (engine/pipeline/shapers.py) shapes at the MONOTONE_CHARACTERS cluster level and reads glyph names through TTFont, because HarfBuzz's name API truncates them.
+The conformance sweep shapes every text up to a maximum length with HarfBuzz and compares the result with the kernel's settlement of the same text. Its per-text loop and its checks are the sweep binary's (`engine/sweep-rs/src/sweep.rs`), one `ams-sweep` process a unit, which `run_build_gates.run_font_conformance` and `engine/tools/deep_sweep.py` run through `engine/tools/sweep_runner.py`. The comparison allows no exception, so any divergence is a compiler defect. This module holds what the Python side of every sweep shares: the configurations the font is accepted under and the length each is swept to (`SETTLEMENT_CONFIGS`, `OVERLAY_CONFIGS`, `COSMETIC_CONFIGS`, `SWEEP_MAX_LENGTH`, `OVERLAY_MAX_LENGTH`, `COSMETIC_MAX_LENGTH`), a unit's texts (`sweep_texts`) and the letters a configuration's texts must hold for the deep sweep to shape them (`renamed_runes`, `trigger_letters`, `unconfined_feature_records`), the kern assignment every shaped break is checked against (`KernSides`, `load_kern_sides`), the anchors and splitters the binary's facts file carries (`anchors_in_font_units`, `splitting_boundary_chars`), and the result a unit returns and the merges of units and configurations into the summary (`ConformanceConfigResult`, `merge_unit_results`, `merge_conformance_results`, `ConformReport`).
 
 The isolated-overlay configuration (ss10, `OVERLAY_CONFIGS`) has no settlement to compare against. Read-back checks on every build that the ss10 input substitution covers every letter cmap glyph and that no copy appears in any formation sequence, marker line, ZWNJ lock class, or settlement input. So under ss10 every letter renders as its copy at its `hmtx` advance plus its kern, and nothing forms or attaches. The conformance sweep checks this at `OVERLAY_MAX_LENGTH`: single letters show that each letter maps to its copy, and pairs show that no pair forms or joins, and that each moves by exactly its kern.
 
-A cosmetic configuration (ss06 and ss06+ss07, `COSMETIC_CONFIGS`) settles as its settlement configuration does and redraws each unjoined cell of a stance with a `cosmetic:` record after every settlement lookup. The sweep walks it to `COSMETIC_MAX_LENGTH` with no memo, settling under its settlement features (`model.settlement_features`) and expecting those names with the cosmetic copies substituted (`model.cosmetic_renames`). Read-back checks that each cosmetic lookup is registered under its set alone, runs after every other lookup, and substitutes only anchorless cell glyphs by same-advance anchorless copies, and spec_load keeps every cosmetic set out of the conditions and unlocks, so the short sweep covers every text.
+A cosmetic configuration (ss06 and ss06+ss07, `COSMETIC_CONFIGS`) settles as its settlement configuration does and redraws each unjoined cell of a stance with a `cosmetic:` record after every settlement lookup. The sweep walks it whole to `COSMETIC_MAX_LENGTH`, settling under its settlement features (`model.settlement_features`) and expecting those names with the cosmetic copies substituted (`model.cosmetic_renames`). Read-back checks that each cosmetic lookup is registered under its set alone, runs after every other lookup, and substitutes only anchorless cell glyphs by same-advance anchorless copies, and spec_load keeps every cosmetic set out of the conditions and unlocks, so the short sweep covers every text.
 
-**Kerning.** At a break the kern lookup adds the stage's value to the first glyph's advance, across a ZWNJ as at any other break, and a space or the namer dot between two letters leaves the two unkerned. The namer dot is itself a kern glyph when the registry lists it (`model.ScriptRegistry.kern_glyphs`), and then a letter and the dot beside it are a break like any other, checked against the same assignment; the sweep's texts hold no other kern glyph. HarfBuzz's cursive attachment sets an attached glyph's offset and advance from its entry anchor without changing their difference, so at every slot that does not exit into a join, `x_advance − x_offset` is the glyph's `hmtx` advance plus that kern (`check_break_advances`). A shaped break between two letters whose sides are no facing pair in the stage's assignment is a divergence of its own (`kern-side`): the stage missed a break HarfBuzz reaches, even when each glyph has its sides from other breaks. A text split at a ZWNJ equals its segments shaped alone once the kern across the split is added to the slot before it (`check_split_buffer`). These checks read the assignment the font was compiled from, `kern-classes.json` beside it (`load_kern_sides`); read-back has already checked that the font's kern lookup gives exactly that assignment.
+**Kerning.** At a break the kern lookup adds the stage's value to the first glyph's advance, across a ZWNJ as at any other break, and a space or the namer dot between two letters leaves the two unkerned. The namer dot is itself a kern glyph when the registry lists it (`model.ScriptRegistry.kern_glyphs`), and then a letter and the dot beside it are a break like any other, checked against the same assignment; the sweep's texts hold no other kern glyph. HarfBuzz's cursive attachment sets an attached glyph's offset and advance from its entry anchor without changing their difference, so at every slot that does not exit into a join, `x_advance − x_offset` is the glyph's `hmtx` advance plus that kern (`sweep.rs`'s `check_break_advances`). A shaped break between two letters whose sides are no facing pair in the stage's assignment is a divergence of its own (`kern-side`): the stage missed a break HarfBuzz reaches, even when each glyph has its sides from other breaks. A text split at a ZWNJ equals its segments shaped alone once the kern across the split is added to the slot before it (`check_split_buffer`). These checks read the assignment the font was compiled from, `kern-classes.json` beside it (`load_kern_sides`, which the facts file carries); read-back has already checked that the font's kern lookup gives exactly that assignment.
 
-The conformance sweep does not check rule coverage; other stages do. Read-back (engine/pipeline/readback.py) checks that the compiled font holds every emitted rule at its planned position. The crate's fold fails the table build on any rule that no replayed row first-matches (`fold::assert_outcome_partition`). The witness stage (`witness.check_rule_certificates`, run by `run_build` over the certificates the crate writes beside the rules) settles a string that fires each rule. The crate's `replay-strings` subcommand (`engine/kernel-rs/src/replay.rs`, `run_build.run_replay_strings`) checks enumeration completeness: whether each live raw window a string reaches is one the fixpoint enumerated with its slot restrictions satisfied, or one it left at `#NA` or never reached, which the font handles with a wildcard or default rule. It replays `_SettledWindowWalk` and `witness._first_matching_rule` over the persisted rules at `run_build.REPLAY_MAX_LENGTH` on every build, over every text after a code or structure change and, after a rune edit, over the texts naming an edited rune or a rune whose records read one (`run_build.replay_families`).
+The conformance sweep does not check rule coverage; other stages do. Read-back (engine/pipeline/readback.py) checks that the compiled font holds every emitted rule at its planned position. The crate's fold fails the table build on any rule that no replayed row first-matches (`fold::assert_outcome_partition`). The witness stage (`witness.check_rule_certificates`, run by `run_build` over the certificates the crate writes beside the rules) settles a string that fires each rule. The crate's `replay-strings` subcommand (`engine/kernel-rs/src/replay.rs`, `run_build.run_replay_strings`) checks enumeration completeness: whether each live raw window a string reaches is one the fixpoint enumerated with its slot restrictions satisfied, or one it left at `#NA` or never reached, which the font handles with a wildcard or default rule. It replays the settled-window walk and the first-matching rule over the persisted rules at `run_build.REPLAY_MAX_LENGTH` on every build, over every text after a code or structure change and, after a rune edit, over the texts naming an edited rune or a rune whose records read one (`run_build.replay_families`).
 
 What only the conformance sweep checks is what needs the real binary: HarfBuzz's application semantics (lookup interaction across features, backtrack reading settled glyphs across subtable breaks, default-ignorable skipping, class matching, Extension indirection) and whether the 6-slot window abstraction is sufficient. Certificates cannot test the second, because they are built from that abstraction. `make conform-deep` (engine/tools/deep_sweep.py) runs the same sweep, split-buffer check included, at maximum length 5 or more on demand, less the texts a configuration other than `default` settles and shapes as `default` does. It becomes due when `emit_gsub.behavior_classes`, the font-compilation code, or the uharfbuzz version changes, so a rune edit that adds no new rule shape does not make it due. Read-back's boundary-glyphs stage checks the ZWNJ glyph's zero advance and empty outline once per build, so the conformance sweep does not check them per shaped slot.
 
-Settlement goes through `_SettledWindowWalk`'s per-configuration window memo: the crate settles each distinct raw window once, in a batch, and every recurrence is a lookup. The string replay, the witness stage and the conformance sweep share the memo through one output per configuration under engine/out/build, `settle-memo-<config>.bin` (`SettleMemoFile`), keyed per family (engine/pipeline/settle_memo_keys.py). The output is held in `row_delta`'s segment format with the probe merge: a head lists a base, a whole file in the layout `_write_settle_memo` states, and up to `row_delta.SEGMENT_CAP` segments past it before a fold, each writer step's own (`_settle_memo_segment`): its rows in the same layout, its Bloom filter and dead bitmaps naming the earlier rows it drops, and the head records the stamp and family keys each part was settled under. A reader maps every part the head lists (`_MemoStore`); its materialized form, every part's live rows re-serialized as one file, is the file a whole-file writer gives (`materialize_settle_memo`). The string replay fills the memo on every full replay (`read_replay_memo`, from the window memo the `replay-strings` subcommand writes into a pipe it inherits), comparing its refill with the standing content and writing a segment of what differs, or the head alone (`compare_replay`); the conformance sweep's absorb writes a segment of its fresh windows (`absorb_settle_memo`). Each writer's route, a segment or a whole base, is decided before any writer of its step writes (`plan_settle_memos`). So a window is settled once per configuration until a rune it names changes, a cold pass does its settling in the replay instead of in the sweep, and a pass writes the rows it changes.
+The settle memo is one output per settlement configuration under engine/out/build, `settle-memo-<config>.bin` (`SettleMemoFile`), keyed per family (engine/pipeline/settle_memo_keys.py): the windows the string replay settled, which the witness stage reads through `_SettledWindowWalk`, whose crate settles each distinct raw window it lacks once, in a batch, so every recurrence is a lookup. The output is held in `row_delta`'s segment format with the probe merge: a head lists a base, a whole file in the layout `_write_settle_memo` states, and up to `row_delta.SEGMENT_CAP` segments past it before a fold, each writer step's own (`_settle_memo_segment`): its rows in the same layout, its Bloom filter and dead bitmaps naming the earlier rows it drops, and the head records the stamp and family keys each part was settled under. A reader maps every part the head lists (`_MemoStore`). The string replay is the memo's one writer: every full replay (`read_replay_memo`, from the window memo the `replay-strings` subcommand writes into a pipe it inherits) compares its refill with the standing content and writes a segment of what differs, the head alone, or the refill whole as a base (`compare_replay`), the route decided before any writer of its step writes (`plan_settle_memos`), so after it the memo serves exactly the windows its texts reach. A narrowed replay writes nothing, and a row naming a family edited since serves nothing until the next full replay, since a reader drops it at load. The conformance sweep shares no memo: each of its units settles in its own process.
 
 `_SettledWindowWalk` is the entry point `settle_memo_keys.SETTLE_MEMO_CODE_PATHS` is derived from: every module it reaches is in the memo's stamp.
 
-The crate does all settlement, through `kernel_exec`. `_SettledWindowWalk` sends waves of distinct raw windows to `kernel_exec.settle_windows`. The certificate check (`witness.check_rule_certificates`) and the conformance sweep each call `kernel_exec.guard_sweep` once and pass its verdicts to every formation call below them. Nothing here re-derives a settled cell.
+The crate does all settlement, through `kernel_exec`. `_SettledWindowWalk` sends waves of distinct raw windows to `kernel_exec.settle_windows`. The certificate check (`witness.check_rule_certificates`) calls `kernel_exec.guard_sweep` once and passes its verdicts to every formation call below it. Nothing here re-derives a settled cell.
 """
 
 from __future__ import annotations
@@ -33,14 +33,13 @@ import pickle
 import struct
 import sys
 import time
-import zlib
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import IO, Callable, Iterable, Iterator, Literal, Mapping, Protocol, Sequence, cast
+from typing import IO, Callable, Iterable, Iterator, Literal, Mapping, Sequence, cast
 
 from engine.pipeline import (
     geometry,
@@ -50,6 +49,8 @@ from engine.pipeline import (
     settle,
     settle_memo_keys,
 )
+
+# `BOUNDARY_GLYPH_NAMES` and `spec_alphabet` are re-exported: the sweeps' callers read them as `conform.BOUNDARY_GLYPH_NAMES` and `conform.spec_alphabet`.
 from engine.pipeline.labels import (
     BOUNDARY_GLYPH_NAMES,
     _BOUNDARY_KIND_LABELS,
@@ -62,12 +63,8 @@ from engine.pipeline.model import (
     GlyphRecord,
     ResolvedSpec,
     Settled,
-    cosmetic_renames,
-    isolated_overlay_active,
     raw_rename_map,
-    settlement_features,
 )
-from engine.pipeline.shapers import Shaper, isolated_overlay_labels, isolated_overlay_tokens
 from engine.tools import console
 
 ZWNJ = "\u200c"
@@ -80,8 +77,6 @@ OVERLAY_CONFIGS = ("ss10",)
 COSMETIC_CONFIGS = ("ss06", "ss06+ss07")
 # Every configuration the font is accepted under: what the conformance sweep shapes and the Manual pins replay against.
 ACCEPTANCE_CONFIGS = SETTLEMENT_CONFIGS + OVERLAY_CONFIGS + COSMETIC_CONFIGS
-# How many texts of one length the conformance sweep walks at a time. Each length's texts are streamed instead of listed, because at maximum length 5 the length-5 texts number in the millions, while one chunk's walk states cost tens of megabytes at any maximum length.
-TEXT_CHUNK = 65536
 SWEEP_MAX_LENGTH = 4
 # The overlay sweep's length, whatever the conformance sweep's maximum length. Single letters show that each cmap glyph maps to its copy, and pairs show that no pair forms, joins, or moves. Together with read-back's isolation check, that covers every text.
 OVERLAY_MAX_LENGTH = 2
@@ -91,7 +86,7 @@ COSMETIC_MAX_LENGTH = 3
 EXEMPLAR_LIMIT = 20
 SETTLE_MEMO_FORMAT = "ams-settle-memo/4"
 SETTLE_MEMO_SEGMENT_FORMAT = "ams-settle-memo-segment/1"
-# Windows per block when a walk encodes its memo entries, for a whole-file save or for the fresh windows it hands back (`FreshMemo`). Each fresh block is compressed on its own, so a walk encodes its fresh windows, and an absorb decodes them, this many at a time instead of holding them twice.
+# Windows per block when memo entries are encoded as a file's tables and columns (`_memo_blocks`), so the key tuples of a whole memo are never held beside their columns.
 SETTLE_MEMO_BLOCK = 65536
 # Rows per block when the replay's streaming absorb reads the crate's window memo (`read_replay_memo`): 0.46 MB of a narrow memo and 0.92 MB of a wide one, so each block and its remapped copies stay under a megabyte, the size of block the spawn worker's allocator reuses from one block to the next.
 REPLAY_MEMO_BLOCK_ROWS = 1 << 15
@@ -117,12 +112,6 @@ class Divergence:
     expected: str
     got: str
     kind: str
-
-
-class DivergenceSink(Protocol):
-    """What the check functions record a divergence into: a list, or a `DivergenceTally`."""
-
-    def append(self, divergence: Divergence, /) -> None: ...
 
 
 @dataclass
@@ -165,16 +154,6 @@ class ConformReport:
         output_sink.write_output(path, json.dumps(summary, indent=2) + "\n", keep_if_equal=True)
 
 
-def zwnj_slots(text: str, shaped: list[dict]) -> set[int]:
-    if ZWNJ not in text:
-        return set()
-    return {
-        index
-        for index, glyph in enumerate(shaped)
-        if glyph["cluster"] < len(text) and text[glyph["cluster"]] == ZWNJ
-    }
-
-
 def splitting_boundary_chars(spec: ResolvedSpec) -> frozenset[str]:
     """The characters of every boundary token with `splits_runs` set in the registry: space and ZWNJ. The namer dot does not split runs."""
     return frozenset(
@@ -182,40 +161,8 @@ def splitting_boundary_chars(spec: ResolvedSpec) -> frozenset[str]:
     )
 
 
-def normalize_actual(text: str, shaped: list[dict]) -> list[str]:
-    slots = zwnj_slots(text, shaped)
-    return [
-        (
-            ZWNJ_SENTINEL
-            if index in slots
-            else ("periodcentered" if glyph["name"] == "periodcentered.lowered" else glyph["name"])
-        )
-        for index, glyph in enumerate(shaped)
-    ]
-
-
 def normalize_expected(names: list[str]) -> list[str]:
     return [ZWNJ_SENTINEL if name in ("uni200C", "zwnj", ZWNJ) else name for name in names]
-
-
-def check_glyph_names(text, config, shaped, expected, divergences: DivergenceSink, modes) -> None:
-    actual = normalize_actual(text, shaped)
-    expected = normalize_expected(expected)
-    if len(actual) != len(expected):
-        actual_dropped = [name for name in actual if name != ZWNJ_SENTINEL]
-        expected_dropped = [name for name in expected if name != ZWNJ_SENTINEL]
-        if len(actual_dropped) == len(expected_dropped):
-            modes.add("settlement omits ZWNJ slots; comparing with ZWNJ slots dropped")
-            actual, expected = actual_dropped, expected_dropped
-        else:
-            divergences.append(
-                Divergence(text, config, -1, f"{len(expected)} glyphs", f"{len(actual)} glyphs", "length")
-            )
-            return
-    for index, (want, got) in enumerate(zip(expected, actual)):
-        if want != got:
-            divergences.append(Divergence(text, config, index, want, got, "name"))
-            return
 
 
 KERN_CLASSES_JSON = "kern-classes.json"
@@ -253,190 +200,6 @@ def load_kern_sides(path: Path) -> KernSides:
     )
 
 
-def _next_slot(shaped: list[dict], index: int, hidden: set[int]) -> int | None:
-    """The first slot after `index` that is not a ZWNJ slot, the glyph a GPOS lookup reads after slot `index`, or None at the end of the run."""
-    for following in range(index + 1, len(shaped)):
-        if following not in hidden:
-            return following
-    return None
-
-
-def _kern_after(shaped: list[dict], index: int, following: int | None, kern_sides: KernSides) -> int | None:
-    """The kern the font adds to slot `index`'s advance: the stage's value for it and the slot after it (`following`, ZWNJ slots skipped), 0 when there is none or either is a boundary glyph the stage gives no side on that face, as it gives a space none and the namer dot one only as a kern glyph, and None when the two glyphs have no facing pair in `kern_sides`."""
-    if following is None:
-        return 0
-    left, right = shaped[index]["name"], shaped[following]["name"]
-    if left in BOUNDARY_GLYPH_NAMES and left not in kern_sides.leading:
-        return 0
-    if right in BOUNDARY_GLYPH_NAMES and right not in kern_sides.following:
-        return 0
-    if left in BOUNDARY_GLYPH_NAMES and right in BOUNDARY_GLYPH_NAMES:
-        return 0
-    return kern_sides.value(left, right)
-
-
-def check_break_advances(
-    text,
-    config,
-    shaper: Shaper,
-    shaped,
-    anchors_of: Callable[[str], dict | None] | None,
-    kern_sides: KernSides,
-    divergences: DivergenceSink,
-) -> None:
-    """Check every slot that does not exit into a join: its `x_advance − x_offset` must be its `hmtx` advance plus the kern the stage gives it and the glyph after it, ZWNJ slots skipped (the module docstring says why the difference). A break between two letters whose sides are no facing pair in `kern_sides` is a `kern-side` divergence, whether or not each glyph has sides from other breaks; a wrong advance is a `kern` divergence. A slot whose exit anchor meets the next glyph's entry anchor at one height is a join, which `check_join_gaps` checks."""
-    hidden = zwnj_slots(text, shaped)
-    last = len(shaped) - 1
-    for index, glyph in enumerate(shaped):
-        if index in hidden:
-            continue
-        if hidden:
-            following = _next_slot(shaped, index, hidden)
-        else:
-            following = index + 1 if index < last else None
-        if following is not None and anchors_of is not None:
-            exit_anchor = (anchors_of(glyph["name"]) or {}).get("exit")
-            entry_anchor = (anchors_of(shaped[following]["name"]) or {}).get("entry")
-            if exit_anchor is not None and entry_anchor is not None and exit_anchor[1] == entry_anchor[1]:
-                continue
-        kerned = _kern_after(shaped, index, following, kern_sides)
-        if kerned is None:
-            assert following is not None
-            divergences.append(
-                Divergence(
-                    text,
-                    config,
-                    index,
-                    f"a facing pair in kern-classes.json for {glyph['name']} | {shaped[following]['name']}",
-                    "no facing pair of their sides",
-                    "kern-side",
-                )
-            )
-            return
-        want = shaper.advance(glyph["name"]) + kerned
-        got = glyph["x_advance"] - glyph["x_offset"]
-        if got != want:
-            divergences.append(
-                Divergence(
-                    text,
-                    config,
-                    index,
-                    f"advance {want} ({glyph['name']}: hmtx plus kern {kerned})",
-                    f"advance {got}",
-                    "kern",
-                )
-            )
-            return
-
-
-def _slot_signature(shaper: Shaper, glyph: dict, kern: int = 0) -> tuple:
-    return (
-        shaper.outline_signature(glyph["name"]),
-        glyph["x_advance"] - kern,
-        glyph["x_offset"],
-        glyph["y_offset"],
-    )
-
-
-def check_split_buffer(
-    text,
-    config,
-    features,
-    shaper: Shaper,
-    shaped,
-    divergences: DivergenceSink,
-    splitters: frozenset[str] = frozenset({ZWNJ}),
-    kern_sides: KernSides | None = None,
-) -> None:
-    """Check that the shaped buffer, with its splitter slots dropped, matches its splitter-separated segments shaped alone. Slots are compared on outline, advance, and offsets, not names, because the locked copies have the same bitmaps as the bare runes. The kern lookup reads across a ZWNJ, so a slot whose next glyph lies past one or more ZWNJ slots in the whole buffer carries the kern for that pair (`kern_sides`), which its segment shaped alone cannot; it is compared with that kern taken off. Across a space the pair is the letter and the space, which no kern reaches."""
-    slots = {
-        index
-        for index, glyph in enumerate(shaped)
-        if glyph["cluster"] < len(text) and text[glyph["cluster"]] in splitters
-    }
-    hidden = zwnj_slots(text, shaped)
-    kept = [index for index in range(len(shaped)) if index not in slots]
-    crossing: dict[int, int] = {}
-    if kern_sides is not None:
-        for index in kept:
-            following = _next_slot(shaped, index, hidden)
-            if following is not None and following > index + 1:
-                crossing[index] = _kern_after(shaped, index, following, kern_sides) or 0
-    full = [shaped[index] for index in kept]
-    segments, current = [], []
-    for ch in text:
-        if ch in splitters:
-            if current:
-                segments.append("".join(current))
-                current = []
-        else:
-            current.append(ch)
-    if current:
-        segments.append("".join(current))
-    split: list[dict] = []
-    for segment in segments:
-        split.extend(shaper.shape(segment, features))
-    if len(full) != len(split):
-        divergences.append(
-            Divergence(
-                text, config, -1, f"{len(split)} glyphs (split)", f"{len(full)} glyphs (full)", "split-length"
-            )
-        )
-        return
-    for index, (full_glyph, split_glyph) in enumerate(zip(full, split)):
-        if _slot_signature(shaper, full_glyph, crossing.get(kept[index], 0)) != _slot_signature(
-            shaper, split_glyph
-        ):
-            divergences.append(
-                Divergence(
-                    text,
-                    config,
-                    index,
-                    f"{split_glyph['name']} (split halves)",
-                    f"{full_glyph['name']} (full)",
-                    "split",
-                )
-            )
-            return
-
-
-def check_join_gaps(
-    text,
-    config,
-    shaper: Shaper,
-    shaped,
-    anchors_of: Callable[[str], dict | None],
-    divergences: DivergenceSink,
-) -> None:
-    pen = 0
-    origins = []
-    for glyph in shaped:
-        origins.append((pen + glyph["x_offset"], glyph["y_offset"]))
-        pen += glyph["x_advance"]
-    for index in range(len(shaped) - 1):
-        left, right = shaped[index], shaped[index + 1]
-        left_anchors = anchors_of(left["name"]) or {}
-        right_anchors = anchors_of(right["name"]) or {}
-        exit_anchor = left_anchors.get("exit")
-        entry_anchor = right_anchors.get("entry")
-        if exit_anchor is None or entry_anchor is None:
-            continue
-        exit_point = (origins[index][0] + exit_anchor[0], origins[index][1] + exit_anchor[1])
-        entry_point = (origins[index + 1][0] + entry_anchor[0], origins[index + 1][1] + entry_anchor[1])
-        if exit_point[1] == entry_point[1] and exit_point[0] != entry_point[0]:
-            divergences.append(
-                Divergence(
-                    text,
-                    config,
-                    index,
-                    f"gap 0 at junction (exit {exit_point})",
-                    f"entry {entry_point} ({left['name']} -> {right['name']})",
-                    "gap",
-                )
-            )
-            return
-
-
 def anchors_in_font_units(glyphs_by_name: Mapping[str, GlyphRecord]) -> Callable[[str], dict | None]:
     """Return the lookup from a glyph name to its entry and exit anchors in font units, or None for a glyph the inventory does not hold. The lookup converts each glyph once and hands every caller the same dict, so a caller must not change it."""
     pixel = geometry.PIXEL
@@ -460,46 +223,6 @@ def anchors_in_font_units(glyphs_by_name: Mapping[str, GlyphRecord]) -> Callable
             return anchors
 
     return lookup
-
-
-def check_isolated_positions(
-    text, config, shaper: Shaper, shaped, divergences: DivergenceSink, kern_sides: KernSides | None = None
-) -> None:
-    """Check that every shaped slot sits at zero offset with its glyph's `hmtx` advance plus its kern (`kern_sides`: the stage's value for it and the next glyph, ZWNJ slots skipped), as it must when nothing attaches under the overlay. A ZWNJ slot, which HarfBuzz shows as the space glyph at zero advance, must have zero advance. A pair of copies with no facing pair in `kern_sides` is a `kern-side` divergence. Read-back shows that no cursive lookup covers a copy and the kern lookup is the only other GPOS lookup, so with `kern` off each slot sits at its `hmtx` advance."""
-    hidden = zwnj_slots(text, shaped)
-    for index, glyph in enumerate(shaped):
-        kerned = 0
-        if kern_sides is not None and index not in hidden:
-            following = _next_slot(shaped, index, hidden)
-            found = _kern_after(shaped, index, following, kern_sides)
-            if found is None:
-                assert following is not None
-                divergences.append(
-                    Divergence(
-                        text,
-                        config,
-                        index,
-                        f"a facing pair in kern-classes.json for {glyph['name']} | {shaped[following]['name']}",
-                        "no facing pair of their sides",
-                        "kern-side",
-                    )
-                )
-                return
-            kerned = found
-        want = (0, 0, 0 if index in hidden else shaper.advance(glyph["name"]) + kerned)
-        got = (glyph["x_offset"], glyph["y_offset"], glyph["x_advance"])
-        if got != want:
-            divergences.append(
-                Divergence(
-                    text,
-                    config,
-                    index,
-                    f"offset (0, 0) advance {want[2]} ({glyph['name']})",
-                    f"offset ({got[0]}, {got[1]}) advance {got[2]}",
-                    "overlay-position",
-                )
-            )
-            return
 
 
 def raw_labels(
@@ -629,31 +352,17 @@ def _memo_slots(columns: Sequence[Iterable[int]], slots: int) -> Iterator[int]:
     return map(operator.rshift, map(mask.__and__, total), itertools.repeat(shift))
 
 
-def _memo_index(
-    columns: Sequence[_MemoColumn],
-    values: _MemoColumn,
-    index: array | None = None,
-    indexed: int = 0,
-    distinct: int | None = None,
-) -> tuple[array, bytearray | None]:
-    """Build the open-addressed index over `columns` and return it with a keep mask. The index has the smallest power-of-two slot count at least 2N, each slot holding row + 1 or 0 for empty, probed linearly from `_memo_slots`. N is the row count, or `distinct` when the caller passes it: the count of distinct keys among the rows, from a caller that knows which of its rows repeat a key (`_SettledWindowWalk.save_memo`), so the index is sized for the rows it keeps. A row whose key an earlier row already holds gives that row its value and is dropped, as a later dict entry replaces an earlier one in place. The mask is None when every key is distinct, and otherwise flags the rows to keep.
-
-    `index` and `indexed` pass an index that already holds the first `indexed` rows at these row numbers (a standing file's index, when no row ahead of the new ones changed). Only the later rows are then inserted, provided the index stays at most half full with N rows; otherwise it is rebuilt.
-    """
+def _memo_index(columns: Sequence[_MemoColumn], values: _MemoColumn) -> tuple[array, bytearray | None]:
+    """Build the open-addressed index over `columns` and return it with a keep mask. The index has the smallest power-of-two slot count at least 2N for N rows, each slot holding row + 1 or 0 for empty, probed linearly from `_memo_slots`. A row whose key an earlier row already holds gives that row its value and is dropped, as a later dict entry replaces an earlier one in place. The mask is None when every key is distinct, and otherwise flags the rows to keep."""
     rows = len(values)
-    keys = rows if distinct is None else distinct
-    if index is None or len(index) < 2 * keys:
-        slots = 1 << (2 * keys - 1).bit_length() if keys else 0
-        index = array("I", [0]) * slots
-        indexed = 0
-    slots = len(index)
+    slots = 1 << (2 * rows - 1).bit_length() if rows else 0
+    index = array("I", [0]) * slots
     keep: bytearray | None = None
     if not rows:
         return index, keep
     mask = slots - 1
     c0, c1, c2, c3, c4, c5 = columns
-    fresh = [column[indexed:] for column in columns] if indexed else columns
-    for row, slot in enumerate(_memo_slots(fresh, slots), start=indexed):
+    for row, slot in enumerate(_memo_slots(columns, slots)):
         while True:
             other = index[slot]
             if not other:
@@ -686,19 +395,6 @@ def _memo_column(view: memoryview, start: int, length: int, typecode: _MemoTypec
     copied.frombytes(section)
     copied.byteswap()
     return copied
-
-
-def _memo_copy(column: array, source: Sequence[int]) -> bool:
-    """Append all of `source`, a column as `_memo_column` returns it, to `column` in one C-level copy and return True. Return False and leave `column` unchanged when the typecodes differ."""
-    if isinstance(source, memoryview):
-        if source.format != column.typecode:
-            return False
-        column.frombytes(source.cast("B"))
-        return True
-    if not isinstance(source, array) or source.typecode != column.typecode:
-        return False
-    column.extend(source)
-    return True
 
 
 def _memo_view(column: _MemoColumn | bytes) -> memoryview:
@@ -841,38 +537,20 @@ def settle_memo_source(memo: SettleMemoFile) -> tuple:
     return _memo_source(head)
 
 
-def settle_memo_identity(memo: SettleMemoFile) -> tuple | None:
-    """The identity a store that loads the memo at `memo.path` now takes (`_MemoStore.identity`), read from its head file's status without loading it, or None when there is no head or it does not read."""
-    try:
-        head, status = _open_memo_head(memo.path.parent, memo.path.name)
-    except row_delta.HeadError, OSError:
-        return None
-    if head is None:
-        return None
-    assert status is not None
-    return (
-        "head",
-        status.st_dev,
-        status.st_ino,
-        head.content,
-        tuple((part.name, part.size) for part in head.parts),
-    )
-
-
 class _MemoStore:
     """One configuration's settle memo, mapped read-only: the part of a walk's memo loaded from disk. The memo is a head and the parts it lists, a base and its segments (`row_delta`'s segment format with the probe merge).
 
     `load` reads the head, opens and maps every part it lists with each part's size checked against the head, and keeps the mappings and their file objects until `close`. It reads the parts' tables into Python: `labels` (every part's label table in part order, interned: a segment lists only the labels no earlier part lists, so the ids of every part index this one table), `label_ids` (its inverse), and `outcomes` (each part's outcomes in part order, each passed through the walk's `_outcome`, so they are the same objects `windows` holds; an outcome whose cell the spec cannot name, for which `_outcome`'s `geometry.display_name` raises `LookupError`, as it does for a cell of a rune or an anchor height the spec does not hold, is held as a placeholder, its settled item with two empty names, which no writer reads past the settled item). Each part's six id columns, value column and probe index, and each segment's Bloom filter, are `memoryview.cast` slices over its mapping, so they cost the worker no heap. They are pages of the parts, held once per machine in the page cache however many walks map them, and the kernel can evict them under memory pressure.
 
-    Two byte arrays belong to each walk, a byte a row over every part's rows in part order, base first. `dead` flags every row this walk does not serve: every row of a part that records another stamp than `memo.stamp` (the part serves nothing), a row naming a family whose key changed since its part was settled (`settle_memo_keys.StaleMask` at label grain over the keys its part records, computed over its six columns with C-level maps and one reduce), a row whose outcome is a placeholder (one C-level map over each part's value column, made only when the tables hold a placeholder), a row a later segment's dead bitmap names, or, for a walk restricted by `load_only_asked_by`, a row whose five settlement-independent slots are outside its asks. `reached` flags every row a probe has returned. `live` counts the rows `dead` does not flag, `stale` the rows the stale fold flags that no dead bitmap names, `loaded` the live rows plus the stale ones (the `loaded=` of the `[t] settle_memo` line), `unasked` the rows the restriction dropped, and `buried` the rows of the parts that serve under `memo.stamp` that a dead bitmap names. A load with `every_stamp` (the full replay's compare) flags only the rows a dead bitmap names.
+    One byte array belongs to each walk, a byte a row over every part's rows in part order, base first. `dead` flags every row this walk does not serve: every row of a part that records another stamp than `memo.stamp` (the part serves nothing), a row naming a family whose key changed since its part was settled (`settle_memo_keys.StaleMask` at label grain over the keys its part records, computed over its six columns with C-level maps and one reduce), a row whose outcome is a placeholder (one C-level map over each part's value column, made only when the tables hold a placeholder), a row a later segment's dead bitmap names, or, for a walk restricted by `load_only_asked_by`, a row whose five settlement-independent slots are outside its asks. `live` counts the rows `dead` does not flag, `stale` the rows the stale fold flags that no dead bitmap names, `loaded` the live rows plus the stale ones (a walk's `memo_windows`), `unasked` the rows the restriction dropped, and `foreign` the rows of the parts under another stamp and the rows holding a placeholder. A load with `every_stamp` (the full replay's compare) flags only the rows a dead bitmap names.
 
-    A probe maps the window's six labels through `label_ids`, and a label the tables lack is a miss before any hashing. It hashes the six ids once as every writer did: each id times its slot's odd 64-bit constant in `_MEMO_MIX`, summed modulo 2^64. It then tests the segments newest first, each through its Bloom filter (the test `row_delta.bloom_contains` makes, keyed on that sum) and then its index, shifted right by 64 - k for its 2^k slots with linear probing from there, and then the base through its index, and returns the first live row it finds, marked reached. The hash is written out so the file does not depend on Python's tuple hash, and `_memo_slots` and `_memo_hashes` are the writers' vectorized forms of it. It sums per-column products so that the ids never have to share one word: six ids at the `H` columns' 16-bit width need 96 bits, a multiply-shift over a 64-bit word that drops two of them clusters badly on the live ids, and the sum keeps chains near one probe at the writer's half-full sizing. Each part's keys are distinct (every writer keeps one row a key in a part), so a probe stops a part at the first row whose ids match, and a dead row there sends it on to the next older part.
+    A probe maps the window's six labels through `label_ids`, and a label the tables lack is a miss before any hashing. It hashes the six ids once as every writer did: each id times its slot's odd 64-bit constant in `_MEMO_MIX`, summed modulo 2^64. It then tests the segments newest first, each through its Bloom filter (the test `row_delta.bloom_contains` makes, keyed on that sum) and then its index, shifted right by 64 - k for its 2^k slots with linear probing from there, and then the base through its index, and returns the first live row it finds. The hash is written out so the file does not depend on Python's tuple hash, and `_memo_slots` and `_memo_hashes` are the writers' vectorized forms of it. It sums per-column products so that the ids never have to share one word: six ids at the `H` columns' 16-bit width need 96 bits, a multiply-shift over a 64-bit word that drops two of them clusters badly on the live ids, and the sum keeps chains near one probe at the writer's half-full sizing. Each part's keys are distinct (every writer keeps one row a key in a part), so a probe stops a part at the first row whose ids match, and a dead row there sends it on to the next older part.
 
-    A window more than one live row holds, which only an absorb's fresh row restating a live standing row's window leaves (each segment's header counts such rows, `shadows`), is served by its newest row; the older ones are shadowed (`_shadows`, computed only when a segment counts any). `len`, `items` and `selector` read the memo as its materialized form does, one row a window: `len` counts the windows, `items` yields each at the position of its oldest live row with the outcome of its newest, and a shadowed row is chosen with the window it restates.
+    A window more than one live row holds is served by its newest row; the older ones are shadowed (`_shadows`). Such rows are found only in a segment whose header counts rows that restate a live earlier row's window (`shadows`), which no writer of the replay's lays out, since a full replay's segment names every standing row its refill replaces, so `_shadows` costs nothing on a memo the replay wrote. `len` and `items` read the memo one row a window: `len` counts the windows, and `items` yields each at the position of its oldest live row with the outcome of its newest.
 
     The load reads every part's header and tables, and reads the columns only for the stale fold, the ask restriction, or, when the tables hold a placeholder, the value column of every part not already all dead, one pass each. It does not scan for corruption. A valid index is at least half empty, so every chain reaches a row or an empty slot within N + 1 reads for a part of N rows, the last read of a miss landing on the empty slot. An id past a table or a chain longer than N + 1 reads occurs only in a corrupt part, and the probe that meets it retires every row (`_retire`), so the walk settles everything it asks from then on.
 
-    `items` yields the live rows as (window, outcome) pairs in part order: all of them, only the reached ones, or only the unreached ones. `selector` makes the same choice as one flag per row, which `carry_into` uses to copy rows into a new file straight from the columns without building a key tuple per row. `close` drops the views and the mappings. A walk whose memo another writer replaced reads the old inodes until then, because a mapping outlives the directory entry it was opened through, and a writer deletes a generation only once the head that replaced it is in place. A mapping that an `items` iterator still reads stays open until that iterator is released.
+    `items` yields the live rows as (window, outcome) pairs in part order. `close` drops the views and the mappings. A walk whose memo another writer replaced reads the old inodes until then, because a mapping outlives the directory entry it was opened through, and a writer deletes a generation only once the head that replaced it is in place. A mapping that an `items` iterator still reads stays open until that iterator is released.
     """
 
     def __init__(self) -> None:
@@ -881,7 +559,6 @@ class _MemoStore:
         self.outcomes: list[_Outcome] = []
         self.parts: list[_MemoPart] = []
         self.dead = bytearray()
-        self.reached = bytearray()
         self.live = 0
         self.loaded = 0
         self.stale = 0
@@ -889,11 +566,8 @@ class _MemoStore:
         self.retired = False
         self.refused = False
         self.foreign = 0
-        self.buried = 0
         self.head: row_delta.Head | None = None
         self.source: tuple | None = None
-        self._identity: tuple | None = None
-        self._stale_rows: bytearray | None = None
         self._order: list[_MemoPart] = []
         self._shadow: dict[int, int] | None = None
         self._mappings: list[mmap.mmap] = []
@@ -909,7 +583,7 @@ class _MemoStore:
         *,
         every_stamp: bool = False,
     ) -> None:
-        """Map the memo at `memo.path` and keep what a walk keyed with `memo` may serve: the head and every part it lists. A memo with no head loads nothing, silently, and a part under another stamp, or whose moved family the registry cannot place, is mapped and serves nothing. An outcome `outcome_of` cannot name, raising `LookupError` as the walk's `_outcome` does for a cell of a rune or an anchor height the spec does not hold, loads as a placeholder (the class docstring), and every row holding it serves nothing, counted with the rows of such parts in `foreign`, and the memo still loads and serves its other rows. An absorb's fold carries the outcome tables whole, so a memo can list such an outcome long after its last row is gone. A memo that cannot be read (a head that does not parse, a part missing or not the size its head records, a part short or torn, a header or table that will not unpickle, a layout that runs past the end of its part, a segment or dead bitmap naming another generation or another part's row count) loads nothing and prints a warning. The memo only saves time, so the walk then settles everything itself. An id past a table or an index chain longer than the row count is left for the probe that reaches it, which retires every row, so the load need not scan every page. A part whose recorded family keys differ from `memo.family_keys` serves every row except those naming a changed family, counted in `stale`. A load restricted to `asks` drops the rows outside them, counted in `unasked`. `every_stamp` reads every row no dead bitmap names, whatever stamp or keys its part records. `source` is the version of the memo it read (`_memo_source`), whether it loaded it or refused it, so a writer tells a memo that changed after its plan from one that does not load (`SettleMemoRoute.loaded`)."""
+        """Map the memo at `memo.path` and keep what a walk keyed with `memo` may serve: the head and every part it lists. A memo with no head loads nothing, silently, and a part under another stamp, or whose moved family the registry cannot place, is mapped and serves nothing. An outcome `outcome_of` cannot name, raising `LookupError` as the walk's `_outcome` does for a cell of a rune or an anchor height the spec does not hold, loads as a placeholder (the class docstring), and every row holding it serves nothing, counted with the rows of such parts in `foreign`, and the memo still loads and serves its other rows. A segment's tables follow every earlier part's, so a memo can list such an outcome long after its last row is gone. A memo that cannot be read (a head that does not parse, a part missing or not the size its head records, a part short or torn, a header or table that will not unpickle, a layout that runs past the end of its part, a segment or dead bitmap naming another generation or another part's row count) loads nothing and prints a warning. The memo only saves time, so the walk then settles everything itself. An id past a table or an index chain longer than the row count is left for the probe that reaches it, which retires every row, so the load need not scan every page. A part whose recorded family keys differ from `memo.family_keys` serves every row except those naming a changed family, counted in `stale`. A load restricted to `asks` drops the rows outside them, counted in `unasked`. `every_stamp` reads every row no dead bitmap names, whatever stamp or keys its part records. `source` is the version of the memo it read (`_memo_source`), whether it loaded it or refused it, so a writer tells a memo that changed after its plan from one that does not load (`SettleMemoRoute.loaded`)."""
         assert not self.parts and not self.refused, "the store is already loaded"
         directory, output = memo.path.parent, memo.path.name
         try:
@@ -932,14 +606,6 @@ class _MemoStore:
                 if os.fstat(handle.fileno()).st_size != part.size:
                     raise ValueError(f"{part.name} is not the {part.size} bytes its head records")
             self._map_parts(memo, spec, asks, outcome_of, head, self._handles, every_stamp)
-            assert status is not None
-            self._identity = (
-                "head",
-                status.st_dev,
-                status.st_ino,
-                head.content,
-                tuple((part.name, part.size) for part in head.parts),
-            )
             self.head = head
             self.source = _memo_source(head)
             self._path = memo.path
@@ -1044,8 +710,7 @@ class _MemoStore:
                 unnamed.add(outcome_id)
         total = sum(part.rows for part in parts)
         dead = bytearray(total)
-        stale_rows: bytearray | None = None
-        stale = foreign = buried = 0
+        stale = foreign = 0
         for number, (part, (stamp, keys)) in enumerate(zip(parts, stamps)):
             span = slice(part.offset, part.offset + part.rows)
             flags = (
@@ -1056,7 +721,6 @@ class _MemoStore:
             if every_stamp:
                 if flags is not None:
                     dead[span] = flags
-                    buried += flags.count(1)
                 continue
             if stamp != memo.stamp or not isinstance(keys, dict):
                 dead[span] = b"\x01" * part.rows
@@ -1067,8 +731,6 @@ class _MemoStore:
                 dead[span] = b"\x01" * part.rows
                 foreign += part.rows
                 continue
-            if flags is not None:
-                buried += flags.count(1)
             folded = flags
             if mask.moved and part.rows:
                 bits = [mask.bit_of(_label_family(label)) for label in interned[: part.labels]]
@@ -1082,12 +744,7 @@ class _MemoStore:
                     folded = bytes(map(operator.or_, moved, flags))
                 else:
                     folded = moved
-                count = moved.count(1)
-                if count:
-                    stale += count
-                    if stale_rows is None:
-                        stale_rows = bytearray(total)
-                    stale_rows[span] = moved
+                stale += moved.count(1)
             if folded is not None:
                 dead[span] = folded
         if unnamed:
@@ -1128,14 +785,11 @@ class _MemoStore:
         self.outcomes = outcomes
         self.parts = parts
         self.dead = dead
-        self.reached = bytearray(total)
         self.live = total - dead.count(1)
         self.stale = stale
         self.loaded = self.live + stale
         self.unasked = unasked
         self.foreign = foreign
-        self.buried = buried
-        self._stale_rows = stale_rows
         self._order = [part for part in reversed(parts) if part.live]
 
     @staticmethod
@@ -1168,10 +822,6 @@ class _MemoStore:
                 raise ValueError(f"segment {number} holds a dead bitmap over a part it does not follow")
         return bitmaps
 
-    def identity(self) -> tuple | None:
-        """Which version of the memo this store maps, or None when it maps nothing: the head file's device and inode, its content generation and the parts it lists with their sizes. A store a probe retired still maps its parts and keeps its identity; `retired` says it found a part corrupt. Two stores with the same identity mapped the same version of the memo, so their `reached` flags index the same rows (`absorb_settle_memo`'s `SweepPrune`)."""
-        return self._identity
-
     @property
     def columns(self) -> Sequence[Sequence[int]]:
         """The six id columns of a memo of one part, as views over its mapping; none for a memo of no part. A memo of several has no one column (`chosen`)."""
@@ -1188,37 +838,6 @@ class _MemoStore:
         """The probe index of a memo of one part, whose row numbers are the store's; none for a memo of several."""
         return self.parts[0].index if len(self.parts) == 1 else array("I")
 
-    def chosen(self, selector: Sequence[int], rows: int) -> tuple[list[memoryview], memoryview]:
-        """The six id columns and the value column of the `rows` rows `selector` flags, a flag a row over every part's rows in part order, copied in that order into anonymous memory at the tables' typecodes `_ABSORB_BLOCK_ROWS` rows at a time: the rows a fold's absorb carries over a memo of several parts (`_absorb`), 14 bytes a row at `H` ids, where a memo of one part reads its mapped columns in place."""
-        typecode, value_typecode = _memo_typecode(len(self.labels)), _memo_typecode(len(self.outcomes))
-        columns = [_zeroed_column(typecode, rows) for _ in range(6)]
-        values = _zeroed_column(value_typecode, rows)
-        at = 0
-        for part in self.parts:
-            for start in range(0, part.rows, _ABSORB_BLOCK_ROWS):
-                stop = min(start + _ABSORB_BLOCK_ROWS, part.rows)
-                flags = selector[part.offset + start : part.offset + stop]
-                count = flags.count(1)
-                if not count:
-                    continue
-                for target, source in zip([*columns, values], [*part.columns, part.values]):
-                    target[at : at + count] = array(
-                        target.format, itertools.compress(source[start:stop], flags)
-                    )
-                at += count
-        return columns, values
-
-    def index_copy(self) -> array:
-        """A heap copy of the probe index of a memo of one part, for a writer that keeps every row of this store at its row number (`_write_settle_memo`'s `standing`)."""
-        assert len(self.parts) <= 1, "only a memo of one part has one index"
-        index = array("I")
-        source = self.index
-        if isinstance(source, memoryview):
-            index.frombytes(source.cast("B"))
-        else:
-            index.extend(source)
-        return index
-
     def _unmap(self) -> None:
         self.parts = []
         self._order = []
@@ -1233,17 +852,14 @@ class _MemoStore:
     def close(self) -> None:
         """Drop the views and the mappings, so the old inodes are released once nothing reads them. Closing a store that was never loaded, or is already closed, does nothing. If an `items` iterator still holds a view, `mmap.close` raises `BufferError`, which is ignored, and the mapping is freed when that iterator is."""
         self.dead = bytearray()
-        self.reached = bytearray()
         self.live = 0
-        self._stale_rows = None
         self._shadow = None
         self._unmap()
 
     def _retire(self, problem: str) -> None:
-        """Mark every row dead and warn, after a probe finds a part corrupt. From then on every probe is a miss, `selector` chooses nothing, and the walk settles everything it asks, as it would if the memo had never loaded."""
+        """Mark every row dead and warn, after a probe finds a part corrupt. From then on every probe is a miss, `items` yields nothing, and the walk settles everything it asks, as it would if the memo had never loaded."""
         rows = len(self.dead)
         self.dead = bytearray(b"\x01") * rows
-        self.reached = bytearray(rows)
         self.live = 0
         self.retired = True
         self._order = []
@@ -1309,7 +925,7 @@ class _MemoStore:
         return part.values[row - part.offset]
 
     def probe(self, window: _Window) -> _Outcome | None:
-        """The outcome the store holds for `window`, marking its row reached, or None. A label the tables lack is a miss before any hashing, a part whose filter rules the key out is skipped, and a dead row sends the probe on to the next older part. A valid index holds one occupied slot per row and at least as many empty ones, so a run of occupied slots is at most the part's row count N long and the chain ends within N + 1 reads. A chain longer than that, a slot naming a row past the columns, or a value past the outcome table retires the store."""
+        """The outcome the store holds for `window`, or None. A label the tables lack is a miss before any hashing, a part whose filter rules the key out is skipped, and a dead row sends the probe on to the next older part. A valid index holds one occupied slot per row and at least as many empty ones, so a run of occupied slots is at most the part's row count N long and the chain ends within N + 1 reads. A chain longer than that, a slot naming a row past the columns, or a value past the outcome table retires the store."""
         if not self.live:
             return None
         try:
@@ -1324,14 +940,12 @@ class _MemoStore:
                 row = self._chain(part, key, total & _MEMO_WORD)
                 if row < 0 or self.dead[part.offset + row]:
                     return None
-                self.reached[part.offset + row] = 1
                 return self.outcomes[part.values[row]]
             found = self._locate(key, self.dead)
             if found is None:
                 return None
             row, part = found
             outcome = self.outcomes[part.values[row - part.offset]]
-            self.reached[row] = 1
             return outcome
         except IndexError:
             self._retire("an id past its tables")
@@ -1369,61 +983,9 @@ class _MemoStore:
     def __len__(self) -> int:
         return self.live - len(self._shadows())
 
-    def reached_count(self) -> int:
-        return self.reached.count(1)
-
-    def standing(self) -> int:
-        """The rows of the memo's standing content under `memo`'s stamp, its stale ones included: every row less those of a part under another stamp, or whose moved family the registry cannot place, which load as no memo, less those holding an outcome the load's `outcome_of` cannot name, which serve nothing (`load`), and less those an earlier segment's dead bitmap names (`buried`), which an earlier absorb already dropped, so an absorb's `standing - carried` counts the rows it drops itself."""
-        return len(self.dead) - self.foreign - self.buried
-
-    def stale_rows(self) -> bytearray | None:
-        """A flag a row on the rows the stale fold flags that no dead bitmap names yet, which an absorb names in its segment's dead bitmaps, or None when there are none."""
-        return None if self.retired else self._stale_rows
-
-    def selector(self, reached: bool | None = None) -> bytearray:
-        """One flag per row, set on the live rows (`reached=None`), the reached rows (True), or the live unreached rows (False). A reached row is never dead, because a probe returns a miss on a dead row before marking it. A shadowed row is chosen with its window: as reached when the row that shadows it is."""
-        shadows = self._shadows()
-        if reached is None:
-            return bytearray(map(operator.not_, self.dead))
-        if reached:
-            flags = bytearray(self.reached)
-            for row, winner in shadows.items():
-                flags[row] = self.reached[winner]
-            return flags
-        flags = bytearray(map(operator.not_, map(operator.or_, self.reached, self.dead)))
-        for row, winner in shadows.items():
-            flags[row] = not self.reached[winner]
-        return flags
-
-    def shadowed_in(self, flags: Sequence[int]) -> int:
-        """How many shadowed rows `flags` chooses: rows a carry over these flags adds that the writer's index then merges onto an earlier row of their window."""
-        return sum(1 for row in self._shadows() if flags[row])
-
-    def carry_into(
-        self,
-        labels: list[str],
-        outcomes: list[Settled],
-        columns: Sequence[array],
-        values: array,
-        reached: bool | None = None,
-    ) -> None:
-        """Append the rows `selector(reached)` chooses to `columns` and `values` in part order, straight from the mapped columns without a key tuple per row. This store's tables are appended to `labels` and `outcomes`, and every id is shifted past what those tables held before. Copying every row of a part into empty tables and columns of the part's own typecodes is one C-level copy per column (`_memo_copy`). Any other copy shifts and filters the ids element by element. The ids are copied unchecked, so a corrupt id reaches the new file and is found there by the probe that reaches it. `_write_settle_memo` merges the labels the two tables share, and a shadowed row onto the earlier row of its window."""
-        base_labels, base_outcomes = len(labels), len(outcomes)
-        labels.extend(self.labels)
-        outcomes.extend(outcome[0] for outcome in self.outcomes)
-        carried = self.selector(reached)
-        for part in self.parts:
-            flags = carried[part.offset : part.offset + part.rows]
-            whole = not base_labels and not base_outcomes and flags.count(0) == 0
-            for column, source in zip(columns, part.columns):
-                if not (whole and _memo_copy(column, source)):
-                    column.extend(map(base_labels.__add__, itertools.compress(source, flags)))
-            if not (whole and _memo_copy(values, part.values)):
-                values.extend(map(base_outcomes.__add__, itertools.compress(part.values, flags)))
-
-    def items(self, reached: bool | None = None) -> Iterator[tuple[_Window, _Outcome]]:
-        """The windows `selector(reached)` chooses, as (window, outcome) pairs in part order, one a window: a window several live rows hold comes at its oldest row with its newest row's outcome. The rows are chosen before their ids are read, so a corrupt id in a row nothing serves is never looked up."""
-        flags = self.selector(reached)
+    def items(self) -> Iterator[tuple[_Window, _Outcome]]:
+        """The windows the live rows hold, as (window, outcome) pairs in part order, one a window: a window several live rows hold comes at its oldest row with its newest row's outcome. The rows are chosen before their ids are read, so a corrupt id in a row nothing serves is never looked up."""
+        flags = bytearray(map(operator.not_, self.dead))
         serving: dict[int, int] = {}
         shadows = self._shadows()
         if shadows:
@@ -1461,72 +1023,14 @@ class _NotThisFormat(ValueError):
 
 @dataclass(frozen=True)
 class SettleMemoFile:
-    """Where one configuration's settle memo lives between phases, and the keys a walk must match to read it. `path` names the output, `settle-memo-<config>.bin`: its head, `<path>.head`, its base, `<path>.<gen>.base`, and its segments, `<path>.<gen>.<n>.delta`, beside it (`row_delta`'s naming). The string replay fills the memo on every full replay from the crate's window memo (`read_replay_memo`, `compare_replay`). The conformance sweep maps it, settles only what it lacks, and writes a segment of what it added. The witness stage maps it, settles what it lacks, and writes nothing (`read_only`).
+    """Where one configuration's settle memo lives between phases, and the keys a walk must match to read it. `path` names the output, `settle-memo-<config>.bin`: its head, `<path>.head`, its base, `<path>.<gen>.base`, and its segments, `<path>.<gen>.<n>.delta`, beside it (`row_delta`'s naming). The string replay fills the memo on every full replay from the crate's window memo (`read_replay_memo`, `compare_replay`), and is its one writer. The witness stage maps it through `_SettledWindowWalk`, restricted to the rows its certificates can ask for (`_SettledWindowWalk.load_only_asked_by`), settles what it lacks, and keeps what it settles in its own `windows` for the rest of its run.
 
     `stamp` is the memo's stamp (`settle_memo_keys.settle_memo_stamp`: the walk's code closure, the non-rune data, the resolved spec structure, the capability features, the engine's settlement flags, and the configuration). `family_keys` holds the per-family rune keys (`settle_memo_keys.settle_family_keys`). The two keys follow the window locality rule (`doc/engine-design.md` §10): a window's settlement depends only on the rune files its six slots name (a formed ligature label names its rune directly, and every ligature rune whose components all appear among the slots counts too). Each part records the stamp and family keys it was settled under, so a part under another stamp serves nothing, and a part under this stamp serves every row that names no family whose key changed since that part was settled, and drops the rest.
-
-    `returns_fresh` says a walk keyed with this memo may not write it. Such a walk still reads the memo, but `save_memo` encodes only the windows it settled fresh, in memory (`FreshMemo`, on `_SettledWindowWalk.fresh_memo`), and its caller hands them to `absorb_settle_memo`, which writes them as a segment of the memo. Every settlement unit of the pooled conformance sweep returns them for the same reason, beside which rows it reached, so the parent can prune what no unit reached (`MemoReach`).
-
-    `read_only` says a walk keyed with this memo only reads it. Such a walk maps and serves the memo as any walk does, keeps what it settles in its own `windows` for the rest of its run, and writes neither a part nor anything a part is made from: `save_memo` writes nothing and returns False. The witness stage's walk is of this kind. A walk that restricts its load to the rows its texts can ask for (`_SettledWindowWalk.load_only_asked_by`) never writes or prunes the memo, since a row the load skipped looks like a window no text reaches; it is the witness stage's alone, and that stage writes no settle memo byte, so a restricted walk admits only a read-only memo, not one that returns a part. After a full replay the windows the stage settles fresh are certificate windows that no sweep text reaches, which the sweep's prune would remove from the memo, so the stage keeps them only for its own run; on a narrowed pass some of them are windows naming an edited family that the sweep also reaches and writes itself. A memo is never both `returns_fresh` and `read_only`.
     """
 
     path: Path
     stamp: str
     family_keys: Mapping[str, str] = field(default_factory=dict)
-    returns_fresh: bool = False
-    read_only: bool = False
-
-    def __post_init__(self) -> None:
-        assert not (self.returns_fresh and self.read_only), "a read-only memo returns no fresh windows"
-
-
-@dataclass(frozen=True)
-class FreshMemo:
-    """The windows a walk keyed with `SettleMemoFile.returns_fresh` settled fresh, as it hands them to `absorb_settle_memo`. `blocks` holds two zlib streams for each of `_memo_blocks`' blocks, compressed one block at a time at level 1: its head, a pickle of the labels and settled records its rows are the first to name and of its row count, and then its rows, the six key columns and the value column, each `array("I")` in native byte order, end to end. A block's ids index every label and record its part's blocks have named so far, so a part's blocks read in order. `rows`, `labels` and `records` count what the blocks hold in all and travel beside them when the blocks are shipped, so a part's size is known without reading a block; the absorb reads every block head itself and takes its tables and typecodes from them.
-
-    A walk holds its part's blocks as bytes. A pool worker ships them into a POSIX shared memory segment and returns the counts with `blocks` empty, and the absorb's worker maps the segment and hands the absorb the mapped pieces as `blocks`, with `release`, which closes the mapping, called once the absorb has read the last of them (`run_build_gates._absorb_memo`). A part with no rows, every fresh window of which the crate refused, has no blocks and still counts as a part, so its configuration's file is rewritten as it is when any part arrives.
-    """
-
-    blocks: Sequence[bytes | memoryview]
-    rows: int
-    labels: int
-    records: int
-    release: Callable[[], None] | None = field(default=None, compare=False, repr=False)
-
-
-@dataclass(frozen=True)
-class MemoReach:
-    """What one settlement unit of the pooled conformance sweep did with its configuration's settle memo, returned to the parent on its result (`ConformanceConfigResult.memo_reach`) so the parent can prune the memo once every unit has finished (`absorb_settle_memo` with a `SweepPrune`).
-
-    `identity` is the mapped memo's `_MemoStore.identity`, which covers its head's inode and content generation and the parts it lists, or None when the walk mapped nothing (the memo absent or unreadable). `retired` says a probe found a part corrupt and retired the store, which zeroed its `reached` flags. `rows` counts the mapped memo's rows over every part, dead ones included, `live` the windows the walk could serve, and `loaded` and `stale` are the walk's `memo_windows` and `stale_windows`. `reached` is the store's `reached` flags, one byte per row of every part in part order, zlib-compressed: a unit reaches only the rows its own texts ask for, so the flags compress well. A reached row is never dead (`_MemoStore.selector`). `fresh` holds the windows the unit settled fresh (`FreshMemo`), or None when it settled none; the pool worker ships them to the parent's absorb in shared memory and returns the reach without them (`run_build_gates._conformance_unit`). `seconds` is its `memo_seconds`.
-    """
-
-    identity: tuple | None
-    retired: bool
-    rows: int
-    live: int
-    loaded: int
-    stale: int
-    reached: bytes
-    fresh: FreshMemo | None
-    seconds: float
-
-
-def settle_memo_line(
-    config: str,
-    seconds: float,
-    loaded: int,
-    stale: int,
-    fresh: int,
-    pruned: int,
-    written: bool,
-    absorbed: MemoAbsorb | None = None,
-) -> str:
-    """The `[t] settle_memo` line a phase prints about one configuration's use of its settle memo: the serial conformance sweep through `_SettledWindowWalk.memo_line`, and the pooled conformance sweep's parent once per configuration over its units (`run_build_gates.run_font_conformance`). Neither restricts its load, so the line has no `unasked=`; the witness stage reports `unasked_windows` on its own `[t] rule_witnesses[<config>]` line. The pooled sweep's parent passes its configuration's absorb as `absorbed` when one laid a part out, and the line then ends with the absorb's path, row counts and what it wrote (`MemoAbsorb.tokens`, less the `fresh=` the line already holds)."""
-    line = f"[t] settle_memo {config} {seconds:.2f}s loaded={loaded} stale={stale} fresh={fresh} pruned={pruned} written={'yes' if written else 'no'}"
-    if absorbed is not None and absorbed.index is not None:
-        line += " " + absorbed.tokens(fresh=False)
-    return line
 
 
 def settle_memo_files(
@@ -1609,20 +1113,12 @@ def _memo_tables(labels: Sequence[str], outcomes: Sequence[Settled]) -> _MemoTab
 
 
 @dataclass(frozen=True)
-class _MemoPieces:
-    """A section of a settle memo file laid out a piece at a time instead of held whole: `nbytes` is its length, and `pieces`, each time it is called, yields its columns or views in order. `absorb_settle_memo` lays a column out this way when it copies the standing rows straight from the mapping, widened or filtered a block at a time, ahead of the fresh rows, and its values and index when it patches or renumbers them a block at a time."""
-
-    nbytes: int
-    pieces: Callable[[], Iterator[_MemoColumn]]
-
-
-@dataclass(frozen=True)
 class FinishedSettleMemo:
-    """A settle memo part finished in memory and not yet written, a whole file or a segment: its header and table pickles and its sections, the six id columns, the value column and the probe index, in `_write_settle_memo`'s layout, and for a segment its Bloom filter and dead bitmaps after them (`_settle_memo_segment`), with the row count the header states. A section is a column, a `_MemoPieces` or bytes. `pieces` yields its bytes in file order with the padding between sections, each section a view over its column or over each of its pieces, so writing or hashing it copies no column. `SettleMemoRoute.write` writes it as a part, `stage` writes a whole file beside the path it will replace (`_put_settle_memo`), and `digest` hashes it."""
+    """A settle memo part finished in memory and not yet written, a whole file or a segment: its header and table pickles and its sections, the six id columns, the value column and the probe index, in `_write_settle_memo`'s layout, and for a segment its Bloom filter and dead bitmaps after them (`_settle_memo_segment`), with the row count the header states. A section is a column or bytes. `pieces` yields its bytes in file order with the padding between sections, each section a view over its column, so writing or hashing it copies no column. `SettleMemoRoute.write` writes it as a part, `stage` writes a whole file beside the path it will replace (`_put_settle_memo`), and `digest` hashes it."""
 
     header: bytes
     tables: bytes
-    sections: tuple[_MemoColumn | _MemoPieces | bytes, ...]
+    sections: tuple[_MemoColumn | bytes, ...]
     rows: int
 
     def pieces(self) -> Iterator[bytes | memoryview]:
@@ -1632,21 +1128,9 @@ class FinishedSettleMemo:
         yield self.tables
         yield bytes(-len(self.tables) % 8)
         for section in self.sections:
-            if isinstance(section, _MemoPieces):
-                length = 0
-                for piece in section.pieces():
-                    view = _memo_view(piece)
-                    length += view.nbytes
-                    yield view
-                if length != section.nbytes:
-                    raise ValueError(
-                        f"a section laid out {length} bytes where its header counts {section.nbytes}"
-                    )
-            else:
-                view = _memo_view(section)
-                length = view.nbytes
-                yield view
-            yield bytes(-length % 8)
+            view = _memo_view(section)
+            yield view
+            yield bytes(-view.nbytes % 8)
 
     def stage(self, path: Path) -> Path:
         """Write the file to `<path>.<pid>.tmp` beside `path`, the name `_write_settle_memo` stages under, and return that path. An error removes what it wrote and propagates."""
@@ -1696,16 +1180,10 @@ def _settle_memo_head(
 
 
 def _finish_settle_memo(
-    memo: SettleMemoFile,
-    tables: _MemoTables,
-    columns: Sequence[_MemoColumn],
-    values: _MemoColumn,
-    index: array | None = None,
-    indexed: int = 0,
-    distinct: int | None = None,
+    memo: SettleMemoFile, tables: _MemoTables, columns: Sequence[_MemoColumn], values: _MemoColumn
 ) -> FinishedSettleMemo:
-    """Index `columns` and `values`, already in `tables`' id space and typecodes, and lay them out as a file under `memo`'s stamp and family keys: `_memo_index` builds the index and merges a repeated key onto its first row with the later row's value, the merged rows are dropped and the index renumbered, and the header and tables are pickled. `index` and `indexed` pass a standing file's index, and `distinct` the count of distinct keys among the rows, as `_memo_index` takes them."""
-    index, keep = _memo_index(columns, values, index, indexed, distinct)
+    """Index `columns` and `values`, already in `tables`' id space and typecodes, and lay them out as a file under `memo`'s stamp and family keys: `_memo_index` builds the index and merges a repeated key onto its first row with the later row's value, the merged rows are dropped and the index renumbered, and the header and tables are pickled."""
+    index, keep = _memo_index(columns, values)
     if keep is not None:
         columns = [array(tables.typecode, itertools.compress(column, keep)) for column in columns]
         values = array(tables.value_typecode, itertools.compress(values, keep))
@@ -1722,8 +1200,6 @@ def _settled_memo(
     outcomes: Sequence[Settled],
     columns: Sequence[array],
     values: array,
-    standing: tuple[array, int, int, int] | None = None,
-    distinct: int | None = None,
 ) -> FinishedSettleMemo:
     """`_write_settle_memo`'s file, finished in memory and not yet written."""
     tables = _memo_tables(labels, outcomes)
@@ -1733,17 +1209,7 @@ def _settled_memo(
     else:
         folded = [column if column.typecode == typecode else array(typecode, column) for column in columns]
     folded_values = array(tables.value_typecode, map(tables.canon_outcomes.__getitem__, values))
-    reused: array | None = None
-    indexed = 0
-    if standing is not None:
-        reused, indexed, standing_labels, standing_outcomes = standing
-        if (
-            indexed > len(folded_values)
-            or tables.canon[:standing_labels] != list(range(standing_labels))
-            or tables.canon_outcomes[:standing_outcomes] != list(range(standing_outcomes))
-        ):
-            reused, indexed = None, 0
-    return _finish_settle_memo(memo, tables, folded, folded_values, reused, indexed, distinct)
+    return _finish_settle_memo(memo, tables, folded, folded_values)
 
 
 def _put_settle_memo(finished: FinishedSettleMemo, path: Path) -> bool:
@@ -1766,24 +1232,19 @@ def _write_settle_memo(
     columns: Sequence[array],
     values: array,
     path: Path | None = None,
-    standing: tuple[array, int, int, int] | None = None,
-    distinct: int | None = None,
 ) -> bool:
-    """Write a settle memo whole, as a single file at `path`, in the layout `_MemoStore` maps, and return whether it was written. This, `read_replay_memo`'s streaming absorb and `absorb_settle_memo`'s whole-file absorb (`_absorb`) are the writers of that layout, which a base is and a segment repeats before its filter and dead bitmaps (`_settle_memo_segment`), and all three lay it out through `_settle_memo_head` and `FinishedSettleMemo`. The pipeline writes a base through a route (`SettleMemoRoute.write`), and so does a test that seeds a standing memo (`_write_settle_memo_base`). No reader maps the single file this writes: `absorb_replay_memo` writes one for a test that compares its bytes with the streaming absorb's.
+    """Write a settle memo whole, as a single file at `path`, in the layout `_MemoStore` maps, and return whether it was written. This and `read_replay_memo`'s streaming absorb are the writers of that layout, which a base is and a segment repeats before its filter and dead bitmaps (`_settle_memo_segment`), and both lay it out through `_settle_memo_head` and `FinishedSettleMemo`. The pipeline writes a base through a route (`SettleMemoRoute.write`), and so does a test that seeds a standing memo (`_write_settle_memo_base`). No reader maps the single file this writes: `absorb_replay_memo` writes one for a test that compares its bytes with the streaming absorb's.
 
     The layout is: an eight-byte little-endian length, then the header pickle (the format, `memo.stamp`, `memo.family_keys`, the row count `rows`, the table sizes `labels` and `outcomes`, the index size `slots`, the column typecodes `typecode` and `value_typecode`, and the byte length `tables` of the next pickle), then the label and outcome tables as one pickle, then the six id columns, the value column, and the probe index as fixed-width little-endian arrays. Every section starts on an eight-byte boundary.
 
-    `labels` and `outcomes` are the tables that the caller's `columns` and `values` index, and they may contain repeats. Each repeated label is merged onto its first id and each repeated outcome onto its first equal, and the columns are remapped to match, so the file's tables list each entry once (`_memo_tables`). An id column uses `H` while its table fits in sixteen bits and `I` otherwise. `_memo_index` then builds the index and merges a repeated key onto its first row, with the later entry's outcome, so the file holds one row per window. `distinct`, from a caller that knows how many of its rows repeat a window, is the count of distinct windows among them, so the index is sized for the rows the file keeps and not for every row passed (`_memo_index`).
+    `labels` and `outcomes` are the tables that the caller's `columns` and `values` index, and they may contain repeats. Each repeated label is merged onto its first id and each repeated outcome onto its first equal, and the columns are remapped to match, so the file's tables list each entry once (`_memo_tables`). An id column uses `H` while its table fits in sixteen bits and `I` otherwise. `_memo_index` then builds the index and merges a repeated key onto its first row, with the later entry's outcome, so the file holds one row per window.
 
-    With `H` columns a window costs 12 key bytes, 2 value bytes, and 4 bytes per index slot over the index's 2N to 4N slots: 22 to 30 bytes uncompressed on disk, depending on where the row count falls below its power of two. The `[t] settle_memo` lines count the windows, and `du` on `engine/out/build/settle-memo-*.bin.*` reports the sizes of each configuration's head and parts; both grow with the alphabet. While writing, the heap holds the caller's columns, the remapped copies, and the index at once, roughly the file's size plus the columns'. The serial conformance sweep's save holds that much once per configuration on a base route (`_SettledWindowWalk._save_whole`); on the segment route it writes a segment of the windows it settled fresh instead, and holds what `_settle_memo_segment` lays out over those windows alone. On a base route, a save whose walk left a whole-text hit in the store (`promote_pinned` off) holds more: its columns also carry a copy of each row the walk copied into `windows` (`_SettledWindowWalk.save_memo`), and merging those copies away adds a keep flag a row, compacted copies of the columns, a renumbering of 4 bytes a row, and a renumbered copy of the index beside the first (`_finish_settle_memo`). `absorb_settle_memo` copies the standing rows straight from the mapping and holds only the fresh rows and the index, and the replay's streaming absorb holds the remapped columns alone, since it remaps each block of rows as it arrives (`read_replay_memo`).
-
-    `standing` is a standing file's index with its row, label, and outcome counts. It says that the first rows of `columns`, up to that row count, are that file's live rows in its own id space with none dropped before them. The index is then copied and only the later rows are inserted. The writer checks that its merges leave those ids unchanged and that the index has room, and builds a new index otherwise. No pipeline caller passes it: the carry-and-append absorb that `engine/test_conform.py` proves `absorb_settle_memo`'s bytes against passes it, laying its file out through `_settled_memo`.
+    With `H` columns a window costs 12 key bytes, 2 value bytes, and 4 bytes per index slot over the index's 2N to 4N slots: 22 to 30 bytes uncompressed on disk, depending on where the row count falls below its power of two. `du` on `engine/out/build/settle-memo-*.bin.*` reports the sizes of each configuration's head and parts, which grow with the alphabet. While writing, the heap holds the caller's columns, the remapped copies, and the index at once, roughly the file's size plus the columns'. The replay's streaming absorb holds the remapped columns alone, since it remaps each block of rows as it arrives (`read_replay_memo`).
 
     The file is written to `<path>.<pid>.tmp` (`FinishedSettleMemo.stage`), each section as one write of a view over its array, and moved into place with `os.replace` (`_put_settle_memo`), so the file at `path` is never partial. `path` defaults to `memo.path`. If the filesystem refuses the write, this prints a warning and returns False.
     """
     return _put_settle_memo(
-        _settled_memo(memo, labels, outcomes, columns, values, standing, distinct),
-        memo.path if path is None else Path(path),
+        _settled_memo(memo, labels, outcomes, columns, values), memo.path if path is None else Path(path)
     )
 
 
@@ -1959,7 +1420,7 @@ def _write_settle_memo_base(
     columns: Sequence[array],
     values: array,
 ) -> bool:
-    """Write a settle memo whole, laid out as `_write_settle_memo` lays it out, as generation 0's base of `memo` under a head of its own, as the `first` route writes and commits a base (`SettleMemoRoute.put`), and return whether it was written. The commit deletes every part of an earlier head that the new head does not list (`row_delta.commit`). A test seeds a standing memo through this, for a walk, a plan or an absorb to find."""
+    """Write a settle memo whole, laid out as `_write_settle_memo` lays it out, as generation 0's base of `memo` under a head of its own, as the `first` route writes and commits a base (`SettleMemoRoute.put`), and return whether it was written. The commit deletes every part of an earlier head that the new head does not list (`row_delta.commit`). A test seeds a standing memo through this, for a walk, a plan or a replay's compare to find."""
     route = SettleMemoRoute(memo.path.name, memo.path.parent, BASE_ROUTE, "first")
     return route.put(memo, _settled_memo(memo, labels, outcomes, columns, values)) is not None
 
@@ -2045,7 +1506,7 @@ class SettleMemoPlan:
 
 
 def plan_settle_memos(memos: Mapping[str, SettleMemoFile]) -> SettleMemoPlan:
-    """Decide each configuration's settle memo route for one writer step before any of its writers writes (`SettleMemoRoute`), each configuration's head read and its parts hashed on a thread of its own, since the hashes release the interpreter lock. Then the pass's fold is claimed (`row_delta.claim_fold`) among the configurations whose fold is due, the one with the most segments first and then in `memos`' order: the one that holds it folds, and so does any at its overrun (`row_delta.fold_forced`), and the rest write a segment and wait. The full replay plans in `run_build.replay_and_absorb` and the conformance sweep in `run_build_gates.run_font_conformance`, each before it hands any absorb its route, and the serial save and an absorb handed no route in their own processes (`_SettledWindowWalk.save_memo`, `absorb_settle_memo`); each caller prints `[t] settle_memo_plan` once it has its plan (`SettleMemoPlan.report`), whether or not a writer then writes."""
+    """Decide each configuration's settle memo route for one writer step before any of its writers writes (`SettleMemoRoute`), each configuration's head read and its parts hashed on a thread of its own, since the hashes release the interpreter lock. Then the pass's fold is claimed (`row_delta.claim_fold`) among the configurations whose fold is due, the one with the most segments first and then in `memos`' order: the one that holds it folds, and so does any at its overrun (`row_delta.fold_forced`), and the rest write a segment and wait. The full replay plans in `run_build.replay_and_absorb`, before it hands any absorb its route, and prints `[t] settle_memo_plan` once it has its plan (`SettleMemoPlan.report`), whether or not a writer then writes."""
     started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=max(1, len(memos)), thread_name_prefix="settle-memo-plan") as pool:
         routes = dict(zip(memos, pool.map(_plan_route, memos.values())))
@@ -2086,10 +1547,8 @@ def _settle_memo_segment(
     columns: Sequence[_MemoColumn],
     values: _MemoColumn,
     named: bytearray | None,
-    *,
-    restating: bool = False,
 ) -> _Segment:
-    """Lay out one segment of `route`'s memo over `store`, the parts `route.head` lists as mapped, from `columns` and `values` in the id space and typecodes of `tables`, every earlier part's tables with this segment's appended, and with a dead bitmap for each part some row of which `named` flags, a flag a store row. The rows are indexed as `_memo_index` indexes a file, a later row's outcome merging onto the first row of its window, and the merged rows dropped; with `restating`, for a writer whose rows can restate a live earlier row's window (an absorb's fresh rows, settled by walks that may have loaded another version of the memo), each kept row whose window a live earlier row holds that `named` leaves live is counted in the header as one it restates (`shadows`), so a reader looks for the rows it shadows only in such a segment; a walk's own fresh windows and a replay's compared rows restate none. The Bloom filter is keyed on each row's 64-bit hash (`_memo_hashes`), hashed and set `_ABSORB_BLOCK_ROWS` rows at a time, so it holds the packed filter, 10 bits a row, and one block's hashes. Layout: a whole file's sections in its order (`_write_settle_memo`), then the filter, then each dead bitmap, each section on an eight-byte boundary, through `_settle_memo_segment_head` and `FinishedSettleMemo`."""
+    """Lay out one segment of `route`'s memo over `store`, the parts `route.head` lists as mapped, from `columns` and `values` in the id space and typecodes of `tables`, every earlier part's tables with this segment's appended, and with a dead bitmap for each part some row of which `named` flags, a flag a store row. The rows are indexed as `_memo_index` indexes a file, a later row's outcome merging onto the first row of its window, and the merged rows dropped. A replay's compared rows restate no live earlier row's window, since `compare_replay` names every standing row its refill replaces, so the header counts no row it restates (`shadows`). The Bloom filter is keyed on each row's 64-bit hash (`_memo_hashes`), hashed and set `_ABSORB_BLOCK_ROWS` rows at a time, so it holds the packed filter, 10 bits a row, and one block's hashes. Layout: a whole file's sections in its order (`_write_settle_memo`), then the filter, then each dead bitmap, each section on an eight-byte boundary, through `_settle_memo_segment_head` and `FinishedSettleMemo`."""
     index, keep = _memo_index(columns, values)
     rows = len(values)
     if keep is not None:
@@ -2100,15 +1559,6 @@ def _settle_memo_segment(
         index = array("I", map(renumber.__getitem__, index))
     kept = len(values)
     shadows = 0
-    if restating and store.live and kept:
-        dead = store.dead if named is None else bytes(map(operator.or_, store.dead, named))
-        known = len(store.labels)
-        try:
-            for key in zip(*columns):
-                if max(key) < known and store._locate(key, dead) is not None:
-                    shadows += 1
-        except IndexError, _ChainPastRows:
-            shadows = kept
     bitmaps: list[bytes] = []
     entries: list[dict] = []
     head = route.head
@@ -2139,18 +1589,8 @@ def _segment_tables(store: _MemoStore, labels: Sequence[str], outcomes: Sequence
     return _memo_tables([*store.labels, *labels], [*(outcome[0] for outcome in store.outcomes), *outcomes])
 
 
-def _remapped_columns(
-    tables: _MemoTables, store: _MemoStore, columns: Sequence[Sequence[int]], values: Sequence[int]
-) -> tuple[list[array], array]:
-    """Columns and values in the id space of their own tables, which `tables` merged after `store`'s (`_segment_tables`), moved into `tables`' id space and typecodes."""
-    label_canon = tables.canon[len(store.labels) :]
-    outcome_canon = tables.canon_outcomes[len(store.outcomes) :]
-    return (
-        [array(tables.typecode, map(label_canon.__getitem__, column)) for column in columns],
-        array(tables.value_typecode, map(outcome_canon.__getitem__, values)),
-    )
-
-
+# Rows a piece when a full replay's absorb compares, copies or hashes a column a block at a time (`compare_replay`, `_refill_rows`, `_settle_memo_segment`): a quarter of a megabyte of `I` ids, so each piece stays well under the size of block the spawn worker's allocator reuses from one block to the next.
+_ABSORB_BLOCK_ROWS = 1 << 16
 _SettleMemoBlock = tuple[list[str], list[Settled], list[array], array]
 
 
@@ -2198,737 +1638,6 @@ def _memo_columns(
             column.extend(block)
         values.extend(block_values)
     return labels, outcomes, columns, values
-
-
-def _fresh_memo(items: Iterable[tuple[_Window, _Outcome]]) -> FreshMemo:
-    """A walk's fresh windows as the part it hands its absorb (`FreshMemo`): each of `_memo_blocks`' blocks as its head and its rows, compressed one block at a time."""
-    blocks: list[bytes] = []
-    rows = labels = records = 0
-    for new_labels, new_items, columns, values in _memo_blocks(items):
-        count = len(values)
-        blocks.append(zlib.compress(pickle.dumps((new_labels, new_items, count), protocol=5), 1))
-        packer = zlib.compressobj(1)
-        packed = [packer.compress(column) for column in (*columns, values)]
-        packed.append(packer.flush())
-        blocks.append(b"".join(packed))
-        rows += count
-        labels += len(new_labels)
-        records += len(new_items)
-    return FreshMemo(blocks, rows, labels, records)
-
-
-# Rows a piece when `absorb_settle_memo` copies, widens, filters, patches or renumbers a section a block at a time: a quarter of a megabyte of `I` ids, so each piece stays well under the size of block the spawn worker's allocator reuses from one block to the next.
-_ABSORB_BLOCK_ROWS = 1 << 16
-_FRESH_MEMO_ERRORS = (
-    zlib.error,
-    pickle.UnpicklingError,
-    EOFError,
-    ValueError,
-    TypeError,
-    IndexError,
-    OverflowError,
-)
-
-
-@dataclass(frozen=True)
-class SweepPrune:
-    """What the pooled conformance sweep's parent tells its configuration's absorb about the units' use of the memo (`absorb_settle_memo`): `identity`, the memo version every unit mapped (`_MemoStore.identity`); `reached`, the zlib-compressed union of the units' `MemoReach.reached` flags, one byte per row of every part in part order; `prune`, False when the units disagree about the version they mapped; and `discard`, True when a unit's probe retired its store (`MemoReach.retired`)."""
-
-    identity: tuple | None
-    reached: bytes
-    prune: bool
-    discard: bool
-
-
-@dataclass(frozen=True)
-class MemoAbsorb:
-    """What `absorb_settle_memo` did with one configuration's memo. `written` says whether it wrote a part, `carried` counts the standing rows it kept, `pruned` the windows the sweep's prune or discard dropped, and `fresh` the rows its part added once each window that an earlier row of the part holds merged onto that row, or the rows the parts held when nothing was written. `standing` counts the standing memo's rows, stale ones included and those an earlier segment's dead bitmap names left out (`_MemoStore.standing`; 0 when it loaded nothing), `parts` the rows the parts held, `patched` the rows that restated a window an earlier row holds, standing or fresh, and gave it their outcome instead of a row of their own (on the segment route a fresh row restating a live standing row's window keeps its row in the segment and wins by the probe's order, and is counted here too), `index` how its index was built: the standing index copied and extended (`reused`) or built anew over every row (`rebuilt`) for a whole file, or the segment's own (`segment`), None when nothing was laid out, and `slots` its slot count. `wrote` is what it wrote (`segment` or `base`, empty for nothing), `reason` a base's reason, `overrun` its route's (`SettleMemoRoute.forced`), `rows_written` the rows its part holds, `named` the standing rows its dead bitmaps name, `part_bytes` its part's bytes on disk, and `segments` the segments the head it committed lists."""
-
-    written: bool
-    carried: int
-    pruned: int
-    fresh: int
-    standing: int = 0
-    parts: int = 0
-    patched: int = 0
-    index: str | None = None
-    slots: int = 0
-    wrote: str = ""
-    reason: str = ""
-    overrun: bool = False
-    rows_written: int = 0
-    named: int = 0
-    part_bytes: int = 0
-    segments: int = 0
-
-    @property
-    def dropped(self) -> int:
-        """The standing rows this absorb drops, those it does not carry: the stale ones, and those the sweep's prune or discard dropped. On the segment route they are the rows its dead bitmaps name (`named`), except after a retirement, whose bitmaps name every row of every part."""
-        return self.standing - self.carried
-
-    def tokens(self, fresh: bool = True) -> str:
-        """The path and counts a `[t]` line reports: `index=`, then the standing, kept, fresh (left out with `fresh` False, for a line that already has one), patched and dropped rows, then what it wrote: `wrote=`, a base's `reason=`, `overrun=true` where it holds, the rows its part holds, the standing rows its dead bitmaps name, its part's bytes and the segments its head lists."""
-        counts = [("standing", self.standing), ("kept", self.carried)]
-        if fresh:
-            counts.append(("fresh", self.fresh))
-        counts += [("patched", self.patched), ("dropped", self.dropped)]
-        tokens = [f"index={self.index}", *(f"{name}={count}" for name, count in counts)]
-        if self.wrote:
-            tokens.append(f"wrote={self.wrote}")
-            if self.reason:
-                tokens.append(f"reason={self.reason}")
-            if self.overrun:
-                tokens.append("overrun=true")
-            tokens += [
-                f"rows_written={self.rows_written}",
-                f"named={self.named}",
-                f"part_bytes={self.part_bytes}",
-                f"segments={self.segments}",
-            ]
-        return " ".join(tokens)
-
-
-def absorb_settle_memo(
-    memo: SettleMemoFile,
-    spec: ResolvedSpec,
-    parts: Sequence[FreshMemo],
-    sweep: SweepPrune | None = None,
-    emit: Callable[[FinishedSettleMemo], bool] | None = None,
-    route: SettleMemoRoute | None = None,
-) -> MemoAbsorb:
-    """Merge `parts`, the fresh windows of the walks that may not write the shared memo (`SettleMemoFile.returns_fresh`: the pooled conformance sweep's units in unit-slot order), into one configuration's settle memo, and return what it did (`MemoAbsorb`). This is the one absorb of fresh windows: `run_build_gates.run_font_conformance` runs it in a fresh pool process a configuration, with the route its parent planned (`plan_settle_memos`); with no `route` it plans its own. It refuses to write, warning and writing nothing, once the memo on disk is not the one its route was planned against (`SettleMemoRoute.current`, `SettleMemoRoute.loaded`); when its load refuses the memo the plan passed, it writes a base from the parts alone, as on the `unusable` route; and a part or head the filesystem refuses is a warning (`SettleMemoRoute.put`).
-
-    On the segment route it maps the memo read-only and unrestricted (`_MemoStore.load`), so a part under another stamp contributes nothing and a row naming a family whose key changed since its part was settled is dead, and writes one segment (`_absorb_segment`): the parts' fresh rows, and dead bitmaps naming exactly the standing rows a whole-file absorb drops, the rows stale under the current keys, the rows the sweep's prune drops and every live row after a retirement. With `sweep`, the pooled conformance sweep's parent says which rows its units reached: together the units walk every text of the configuration, so a window none of them reached is one no text produces any more, and its rows are dropped, as the serial sweep's `save_memo(prune=True)` drops them. When the memo on disk is not the version the units mapped, or its row count differs from the flags', the flags index another version's rows, so this warns and keeps every live row, as it does when `sweep.prune` is False; rows are never lost, only the prune waits for the next sweep. `sweep.discard`, after a unit's probe retired its store, drops every live row under the same version check and keeps only the parts, as the serial sweep's pruning save does after a retirement. With no part and nothing dropped it writes nothing, so the memo's files and their modification times stand. The head it commits keeps each earlier part's recorded stamp and keys and records the segment under the current ones.
-
-    On a base route it writes a whole file as the next generation's base (`_absorb`): from the parts alone with no standing file (`first`, `unusable`, the latter counted as `rewritten whole`), or, for a `fold`, the materialized form of every part with this absorb's changes, over the standing memo's live rows in part order (`_MemoStore.chosen` copies the rows it carries, and only those, out of the parts). `emit`, for a test that hashes the part instead, takes the finished part in place of the write, and nothing is committed.
-    """
-    if route is None:
-        plan = plan_settle_memos({memo.path.name: memo})
-        plan.report()
-        route = plan.routes[memo.path.name]
-    released: set[int] = set()
-
-    def release(part: FreshMemo) -> None:
-        if id(part) not in released:
-            released.add(id(part))
-            if part.release is not None:
-                part.release()
-
-    store = _MemoStore()
-    try:
-        if not route.current(memo):
-            return MemoAbsorb(False, 0, 0, 0)
-        if route.route == SEGMENT_ROUTE or route.reason == "fold":
-            store.load(memo, spec, None, lambda item: (item, "", ""))
-            taken = route.loaded(memo, store)
-            if isinstance(taken, str):
-                print(f"[warn] {taken}", file=sys.stderr, flush=True)
-                return MemoAbsorb(False, 0, 0, 0)
-            if store.refused:
-                store.close()
-                store = _MemoStore()
-            route = taken
-        if route.route == SEGMENT_ROUTE:
-            return _absorb_segment(memo, store, route, parts, sweep, emit, release)
-        return _absorb_base(memo, store, route, parts, sweep, emit, release)
-    finally:
-        store.close()
-        for part in parts:
-            release(part)
-
-
-def _absorb_base(
-    memo: SettleMemoFile,
-    store: _MemoStore,
-    route: SettleMemoRoute,
-    parts: Sequence[FreshMemo],
-    sweep: SweepPrune | None,
-    emit: Callable[[FinishedSettleMemo], bool] | None,
-    release: Callable[[FreshMemo], None],
-) -> MemoAbsorb:
-    """`absorb_settle_memo` on a base route: the whole file `_absorb` lays out, written as the route's base and committed (`SettleMemoRoute.put`), or handed to `emit`."""
-    done: dict[str, object] = {}
-
-    def put(finished: FinishedSettleMemo) -> bool:
-        if emit is not None:
-            done["rows"] = finished.rows
-            return emit(finished)
-        written = route.put(memo, finished)
-        if written is None:
-            return False
-        done["part"], done["head"] = written
-        return True
-
-    absorbed = _absorb(memo, store, parts, sweep, put, release)
-    if not absorbed.written:
-        return absorbed
-    part = cast(row_delta.Part | None, done.get("part"))
-    head = cast(row_delta.Head | None, done.get("head"))
-    return replace(
-        absorbed,
-        wrote="base",
-        reason=route.reason,
-        overrun=route.forced,
-        rows_written=part.rows if part is not None else cast(int, done.get("rows", 0)),
-        part_bytes=part.size if part is not None else 0,
-        segments=0 if head is None else len(head.segments),
-    )
-
-
-def materialize_settle_memo(
-    memo: SettleMemoFile, spec: ResolvedSpec, emit: Callable[[FinishedSettleMemo], bool]
-) -> bool:
-    """Lay out the materialized form of the memo at `memo.path` and hand it to `emit`, returning what `emit` returns, or False when there is no memo: `_write_settle_memo` under `memo`'s stamp and family keys over every part's live rows in part order, base first, with every part's tables concatenated, a window a later part repeats merging onto its first row with the later part's outcome, and the index sized from the rows passed, as `_write_settle_memo` sizes it. It is the whole-file absorb (`_absorb`) with nothing to add and its index built anew, so the fold, which is that absorb over every part with its changes, writes it as the next generation's base, and the tests compare it with the file the carry-and-append absorb writes. The file's pieces read the mapped parts, so `emit` must consume them before this returns."""
-    store = _MemoStore()
-    try:
-        store.load(memo, spec, None, lambda item: (item, "", ""))
-        if store.source is None or store.refused:
-            return False
-        return _absorb(memo, store, (), None, emit, lambda part: None, force=True).written
-    finally:
-        store.close()
-
-
-def _sweep_drops(memo: SettleMemoFile, store: _MemoStore, sweep: SweepPrune | None) -> int:
-    """Mark the rows `sweep` keeps as reached in `store` and return the live windows that drops (`absorb_settle_memo`)."""
-    if sweep is None or not sweep.prune:
-        return 0
-    flags = zlib.decompress(sweep.reached)
-    if store.identity() != sweep.identity or len(flags) != len(store.reached):
-        print(
-            f"[warn] settle memo: {memo.path} changed after the conformance sweep's units mapped it; every live row is kept and the prune waits for the next sweep",
-            file=sys.stderr,
-            flush=True,
-        )
-        return 0
-    if sweep.discard:
-        return len(store)
-    store.reached[:] = flags
-    return len(store) - store.reached_count()
-
-
-def _absorb_segment(
-    memo: SettleMemoFile,
-    store: _MemoStore,
-    route: SettleMemoRoute,
-    parts: Sequence[FreshMemo],
-    sweep: SweepPrune | None,
-    emit: Callable[[FinishedSettleMemo], bool] | None,
-    release: Callable[[FreshMemo], None],
-) -> MemoAbsorb:
-    """`absorb_settle_memo` on the segment route. It reads every part's block heads first, before any row, merges the tables after the standing memo's (`_FreshRows`), so it knows the segment's typecodes, and decodes the fresh rows once into that id space, a block at a time, calling each part's `release` once its last block is read; a block that will not decode warns and ends its part there. The dead bitmaps name the stale rows no earlier dead bitmap names (`_MemoStore.stale_rows`), the windows the sweep's prune drops (`_MemoStore.selector(False)`: each unreached window's rows, its shadowed ones with it), or every live row after a retirement. Then the segment is laid out (`_settle_memo_segment`), written under its final name and committed (`SettleMemoRoute.put`). It holds the standing memo's `dead` and `reached` flags and the names, 3 bytes a standing row, the fresh rows at 14 bytes a row (`H` columns), the segment's index at 4 bytes a slot, its filter at 10 bits a row, and each part's compressed blocks until they are read; the mapped standing pages are the page cache's."""
-    standing = store.standing()
-    pruned = _sweep_drops(memo, store, sweep)
-    if not parts and not pruned:
-        return MemoAbsorb(False, 0, 0, 0, standing=standing)
-    rows = len(store.dead)
-    if store.retired or (pruned and sweep is not None and sweep.discard):
-        named = bytearray(b"\x01") * rows if store.retired else bytearray(map(operator.not_, store.dead))
-    elif pruned:
-        named = store.selector(False)
-    else:
-        named = bytearray(rows)
-    stale = store.stale_rows()
-    if stale is not None:
-        named = bytearray(map(operator.or_, named, stale))
-    fresh = _FreshRows(memo, store, parts, release)
-    columns = [column[: fresh.rows] for column in fresh.columns]
-    values = fresh.values[: fresh.rows]
-    segment = _settle_memo_segment(route, store, fresh.tables, columns, values, named, restating=True)
-    carried = sum(map(operator.gt, map(operator.not_, store.dead), named))
-    counts = MemoAbsorb(
-        False,
-        carried,
-        pruned,
-        fresh.rows,
-        standing=standing,
-        parts=fresh.rows,
-        patched=segment.merged + segment.shadows,
-        index="segment",
-        slots=segment.slots,
-    )
-    if not segment.rows and not segment.named:
-        return counts
-    if emit is not None:
-        return replace(
-            counts,
-            written=emit(segment.finished),
-            fresh=segment.rows,
-            wrote="segment",
-            rows_written=segment.rows,
-            named=segment.named,
-        )
-    written = route.put(memo, segment.finished)
-    if written is None:
-        return counts
-    part, head = written
-    return replace(
-        counts,
-        written=True,
-        fresh=segment.rows,
-        wrote="segment",
-        rows_written=segment.rows,
-        named=segment.named,
-        part_bytes=part.size,
-        segments=len(head.segments),
-    )
-
-
-def _kept_rows(selector: bytearray, kept: int) -> memoryview:
-    """The standing row number of each row `selector` keeps, in order, `I` ids in anonymous memory filled a block at a time."""
-    rows = _zeroed_column("I", kept)
-    at = 0
-    for start in range(0, len(selector), _ABSORB_BLOCK_ROWS):
-        block = array(
-            "I",
-            itertools.compress(
-                range(start, start + _ABSORB_BLOCK_ROWS), selector[start : start + _ABSORB_BLOCK_ROWS]
-            ),
-        )
-        rows[at : at + len(block)] = block
-        at += len(block)
-    return rows
-
-
-class _FreshRows:
-    """The parts' rows as `absorb_settle_memo` decodes them: each part's block heads (`heads`), the tables merged over the standing file's and every part's (`tables`), and the six key columns and the value column in those tables' id space and typecodes (`columns`, `values`), `rows` long."""
-
-    def __init__(
-        self,
-        memo: SettleMemoFile,
-        store: _MemoStore,
-        parts: Sequence[FreshMemo],
-        release: Callable[[FreshMemo], None],
-    ) -> None:
-        self._memo = memo
-        self._labels = store.labels
-        self._items = [outcome[0] for outcome in store.outcomes]
-        self._parts = parts
-        self._release = release
-        self.heads = [self._read_heads(part) for part in parts]
-        self.tables = self._merge()
-        total = sum(count for heads in self.heads for _labels, _items, count in heads)
-        self.columns = [_zeroed_column(self.tables.typecode, total) for _ in range(6)]
-        self.values = _zeroed_column(self.tables.value_typecode, total)
-        self.rows = 0
-        self._decode()
-
-    def _warn(self, rows: int, error: object) -> None:
-        print(
-            f"[warn] settle memo: a part for {self._memo.path} stopped reading after {rows} windows ({error}); the rest are settled again",
-            file=sys.stderr,
-            flush=True,
-        )
-
-    def _read_heads(self, part: FreshMemo) -> list[tuple[list[str], list[Settled], int]]:
-        heads: list[tuple[list[str], list[Settled], int]] = []
-        blocks = part.blocks
-        rows = 0
-        for at in range(0, len(blocks), 2):
-            try:
-                if at + 1 >= len(blocks):
-                    raise ValueError("a block's head with no rows behind it")
-                new_labels, new_items, count = pickle.loads(zlib.decompress(blocks[at]))
-                if (
-                    not isinstance(new_labels, list)
-                    or not isinstance(new_items, list)
-                    or not isinstance(count, int)
-                    or count < 0
-                ):
-                    raise ValueError("a malformed block head")
-            except _FRESH_MEMO_ERRORS as error:
-                self._warn(rows, f"{error}" or type(error).__name__)
-                break
-            heads.append((new_labels, new_items, count))
-            rows += count
-        return heads
-
-    def _merge(self) -> _MemoTables:
-        labels = list(self._labels)
-        items = list(self._items)
-        for heads in self.heads:
-            for new_labels, new_items, _count in heads:
-                labels.extend(new_labels)
-                items.extend(new_items)
-        return _memo_tables(labels, items)
-
-    def _decode(self) -> None:
-        label_base, item_base = len(self._labels), len(self._items)
-        for part, heads in zip(self._parts, self.heads):
-            part_labels = sum(len(new_labels) for new_labels, _items, _count in heads)
-            part_items = sum(len(new_items) for _labels, new_items, _count in heads)
-            canon = self.tables.canon[label_base : label_base + part_labels]
-            canon_outcomes = self.tables.canon_outcomes[item_base : item_base + part_items]
-            started = self.rows
-            for block, (_labels, _items, count) in enumerate(heads):
-                try:
-                    self._decode_block(part.blocks[2 * block + 1], count, canon, canon_outcomes)
-                except _FRESH_MEMO_ERRORS as error:
-                    self._warn(self.rows - started, f"{error}" or type(error).__name__)
-                    del heads[block:]
-                    self._remerge()
-                    part_labels = sum(len(new_labels) for new_labels, _items, _count in heads)
-                    part_items = sum(len(new_items) for _labels, new_items, _count in heads)
-                    break
-                self.rows += count
-            label_base += part_labels
-            item_base += part_items
-            self._release(part)
-
-    def _decode_block(
-        self, piece: bytes | memoryview, count: int, canon: Sequence[int], canon_outcomes: Sequence[int]
-    ) -> None:
-        raw = zlib.decompress(piece)
-        width = array("I").itemsize
-        if len(raw) != 7 * count * width:
-            raise ValueError(f"a block of {len(raw)} row bytes where its head counts {count} rows")
-        flat = memoryview(raw).cast("I")
-        at = self.rows
-        typecode, value_typecode = self.tables.typecode, self.tables.value_typecode
-        for slot, column in enumerate(self.columns):
-            column[at : at + count] = array(
-                typecode, map(canon.__getitem__, flat[slot * count : (slot + 1) * count])
-            )
-        self.values[at : at + count] = array(
-            value_typecode, map(canon_outcomes.__getitem__, flat[6 * count :])
-        )
-
-    def _remerge(self) -> None:
-        """Merge the tables again after a part ended early, and move the rows decoded so far into the new typecodes when the merge narrowed them. A row decoded so far names only labels and records listed before the part's dropped blocks, whose ids the merge leaves as they were."""
-        before = self.tables
-        self.tables = self._merge()
-        total = sum(count for heads in self.heads for _labels, _items, count in heads)
-        if self.tables.typecode != before.typecode:
-            self.columns = [_moved(column, self.tables.typecode, self.rows, total) for column in self.columns]
-        if self.tables.value_typecode != before.value_typecode:
-            self.values = _moved(self.values, self.tables.value_typecode, self.rows, total)
-
-
-def _moved(column: memoryview, typecode: _MemoTypecode, rows: int, total: int) -> memoryview:
-    moved = _zeroed_column(typecode, total)
-    for start in range(0, rows, _ABSORB_BLOCK_ROWS):
-        stop = min(start + _ABSORB_BLOCK_ROWS, rows)
-        moved[start:stop] = array(typecode, column[start:stop])
-    return moved
-
-
-@dataclass
-class _Merged:
-    """The rows `absorb_settle_memo`'s index merged onto an earlier row: `first`, the row number before merging of the first one, `keep`, a flag a row from `first` on, cleared for each merged row, and the patches to standing outcomes, each an earlier standing row and the outcome it takes, in the order they were made."""
-
-    rows: int
-    first: int | None = None
-    keep: bytearray = field(default_factory=bytearray)
-    patch_rows: memoryview | None = None
-    patch_values: memoryview | None = None
-    patches: int = 0
-    merged: int = 0
-
-    def drop(self, row: int) -> None:
-        if self.first is None:
-            self.first = row
-            self.keep = bytearray(b"\x01") * (self.rows - row)
-        self.keep[row - self.first] = 0
-        self.merged += 1
-
-    def patch(self, row: int, value: int) -> None:
-        if self.patch_rows is None or self.patch_values is None:
-            self.patch_rows = _zeroed_column("I", self.rows)
-            self.patch_values = _zeroed_column("I", self.rows)
-        self.patch_rows[self.patches] = row
-        self.patch_values[self.patches] = value
-        self.patches += 1
-
-    def kept(self, block: Sequence[int], typecode: _MemoTypecode, start: int) -> Sequence[int]:
-        """`block`, the rows from `start` in the order before merging, without its merged rows."""
-        first = self.first
-        if first is None or start + len(block) <= first:
-            return block
-        lead = max(first - start, 0)
-        flags = self.keep[start + lead - first : start + len(block) - first]
-        return array(typecode, itertools.chain(block[:lead], itertools.compress(block[lead:], flags)))
-
-
-def _absorb(
-    memo: SettleMemoFile,
-    store: _MemoStore,
-    parts: Sequence[FreshMemo],
-    sweep: SweepPrune | None,
-    emit: Callable[[FinishedSettleMemo], bool],
-    release: Callable[[FreshMemo], None],
-    *,
-    force: bool = False,
-) -> MemoAbsorb:
-    """The whole-file absorb: `store`'s live rows in part order, less what `sweep` drops, with `parts`' fresh rows after them, laid out as one file and handed to `emit` (`absorb_settle_memo` states the algorithm). With no part and nothing dropped it lays out nothing, unless `force` asks for the file anyway, as the materialized form does (`materialize_settle_memo`)."""
-    rows_before = len(store.dead)
-    standing = store.standing()
-    pruned = _sweep_drops(memo, store, sweep)
-    if not parts and not pruned and not force:
-        return MemoAbsorb(False, 0, 0, 0, standing=standing)
-    selector = store.selector(True if pruned else None)
-    carried = selector.count(1)
-    kept: Sequence[int] | None = None
-    if len(store.parts) > 1:
-        standing_columns, standing_values = store.chosen(selector, carried)
-    else:
-        standing_columns, standing_values = store.columns or [array("I")] * 6, store.values
-        if carried != rows_before:
-            kept = _kept_rows(selector, carried)
-    del selector
-    fresh = _FreshRows(memo, store, parts, release)
-    tables = fresh.tables
-    outcomes = len(store.outcomes)
-    value_canon = (
-        None
-        if tables.canon_outcomes[:outcomes] == list(range(outcomes))
-        else tables.canon_outcomes[:outcomes]
-    )
-    rows = carried + fresh.rows
-    reuse = not force and not pruned and kept is None and value_canon is None and len(store.index) >= 2 * rows
-    slots = len(store.index) if reuse else (1 << (2 * rows - 1).bit_length() if rows else 0)
-    index = _zeroed_column("I", slots)
-    if reuse and slots:
-        index[:] = cast(_MemoColumn, store.index)
-    merged = _Merged(rows)
-    fresh_columns = [column[: fresh.rows] for column in fresh.columns]
-    fresh_values = fresh.values[: fresh.rows]
-    _absorb_index(
-        index,
-        standing_columns,
-        standing_values,
-        kept,
-        carried,
-        fresh_columns,
-        fresh_values,
-        value_canon,
-        merged,
-        reuse,
-    )
-    final = rows - merged.merged
-    header, pickled = _settle_memo_head(memo, tables, final, slots)
-    typecode, value_typecode = tables.typecode, tables.value_typecode
-    key_width, value_width = array(typecode).itemsize, array(value_typecode).itemsize
-    sections: list[_MemoColumn | _MemoPieces] = [
-        _MemoPieces(
-            final * key_width,
-            functools.partial(_column_pieces, standing_column, kept, carried, fresh_column, typecode, merged),
-        )
-        for standing_column, fresh_column in zip(standing_columns, fresh_columns)
-    ]
-    sections.append(
-        _MemoPieces(
-            final * value_width,
-            functools.partial(
-                _value_pieces,
-                standing_values,
-                kept,
-                carried,
-                fresh_values,
-                value_typecode,
-                value_canon,
-                merged,
-            ),
-        )
-    )
-    sections.append(
-        index
-        if merged.first is None
-        else _MemoPieces(slots * 4, functools.partial(_index_pieces, index, merged))
-    )
-    finished = FinishedSettleMemo(header, pickled, tuple(sections), final)
-    written = emit(finished)
-    return MemoAbsorb(
-        written,
-        carried,
-        pruned,
-        final - carried if written else fresh.rows,
-        standing=standing,
-        parts=fresh.rows,
-        patched=merged.merged,
-        index="reused" if reuse else "rebuilt",
-        slots=slots,
-    )
-
-
-def _absorb_index(
-    index: memoryview,
-    standing: Sequence[Sequence[int]],
-    standing_values: Sequence[int],
-    kept: Sequence[int] | None,
-    carried: int,
-    fresh: Sequence[Sequence[int]],
-    fresh_values: memoryview,
-    value_canon: Sequence[int] | None,
-    merged: _Merged,
-    reused: bool,
-) -> None:
-    """Insert the rows into `index` as `_memo_index` inserts them: the kept standing rows first, unless `reused` says `index` already holds them at their row numbers, and then the fresh rows, each probed linearly from its `_memo_slots` slot. A row whose key an earlier row holds takes no slot; its outcome patches that row's (`_Merged`)."""
-    slots = len(index)
-    mask = slots - 1
-    s0, s1, s2, s3, s4, s5 = standing
-    f0, f1, f2, f3, f4, f5 = fresh
-    if not reused and carried:
-        sources = standing if kept is None else [map(column.__getitem__, kept) for column in standing]
-        for row, slot in enumerate(_memo_slots(sources, slots)):
-            while True:
-                other = index[slot]
-                if not other:
-                    index[slot] = row + 1
-                    break
-                other -= 1
-                at = other if kept is None else kept[other]
-                here = row if kept is None else kept[row]
-                if (
-                    s0[at] == s0[here]
-                    and s1[at] == s1[here]
-                    and s2[at] == s2[here]
-                    and s3[at] == s3[here]
-                    and s4[at] == s4[here]
-                    and s5[at] == s5[here]
-                ):
-                    value = standing_values[here]
-                    if value_canon is not None and value < len(value_canon):
-                        value = value_canon[value]
-                    merged.patch(other, value)
-                    merged.drop(row)
-                    break
-                slot = (slot + 1) & mask
-    for offset, slot in enumerate(_memo_slots(fresh, slots)):
-        row = carried + offset
-        while True:
-            other = index[slot]
-            if not other:
-                index[slot] = row + 1
-                break
-            other -= 1
-            if other < carried:
-                at = other if kept is None else kept[other]
-                if (
-                    s0[at] == f0[offset]
-                    and s1[at] == f1[offset]
-                    and s2[at] == f2[offset]
-                    and s3[at] == f3[offset]
-                    and s4[at] == f4[offset]
-                    and s5[at] == f5[offset]
-                ):
-                    merged.patch(other, fresh_values[offset])
-                    merged.drop(row)
-                    break
-            else:
-                at = other - carried
-                if (
-                    f0[at] == f0[offset]
-                    and f1[at] == f1[offset]
-                    and f2[at] == f2[offset]
-                    and f3[at] == f3[offset]
-                    and f4[at] == f4[offset]
-                    and f5[at] == f5[offset]
-                ):
-                    fresh_values[at] = fresh_values[offset]
-                    merged.drop(row)
-                    break
-            slot = (slot + 1) & mask
-
-
-def _typecode_of(column: Sequence[int]) -> str:
-    return column.format if isinstance(column, memoryview) else cast(array, column).typecode
-
-
-def _column_pieces(
-    standing: Sequence[int],
-    kept: Sequence[int] | None,
-    carried: int,
-    fresh: Sequence[int],
-    typecode: _MemoTypecode,
-    merged: _Merged,
-) -> Iterator[_MemoColumn]:
-    """One key column's section: the standing column's kept rows straight from the mapping, whole where no row of it is dropped, merged or widened, and otherwise a block at a time; then the fresh rows' column, whole up to the first merged row and filtered a block at a time from there."""
-    standing_whole = (
-        kept is None
-        and (merged.first is None or merged.first >= carried)
-        and _typecode_of(standing) == typecode
-    )
-    if standing_whole:
-        if carried:
-            yield cast(_MemoColumn, standing[:carried])
-    else:
-        for start in range(0, carried, _ABSORB_BLOCK_ROWS):
-            stop = min(start + _ABSORB_BLOCK_ROWS, carried)
-            if kept is None:
-                block = array(typecode, standing[start:stop])
-            else:
-                block = array(typecode, map(standing.__getitem__, kept[start:stop]))
-            yield cast(_MemoColumn, merged.kept(block, typecode, start))
-    yield from _fresh_pieces(fresh, carried, typecode, merged)
-
-
-def _fresh_pieces(
-    fresh: Sequence[int], carried: int, typecode: _MemoTypecode, merged: _Merged
-) -> Iterator[_MemoColumn]:
-    first = merged.first
-    rows = len(fresh)
-    lead = rows if first is None else max(min(first - carried, rows), 0)
-    if lead:
-        yield cast(_MemoColumn, fresh[:lead])
-    for start in range(lead, rows, _ABSORB_BLOCK_ROWS):
-        stop = min(start + _ABSORB_BLOCK_ROWS, rows)
-        yield cast(_MemoColumn, merged.kept(fresh[start:stop], typecode, carried + start))
-
-
-def _value_pieces(
-    standing: Sequence[int],
-    kept: Sequence[int] | None,
-    carried: int,
-    fresh: Sequence[int],
-    typecode: _MemoTypecode,
-    value_canon: Sequence[int] | None,
-    merged: _Merged,
-) -> Iterator[_MemoColumn]:
-    """The value column's section: the standing outcomes as `_column_pieces` lays a key column out, with each patch applied in the order it was made, so a later patch to a row wins, and the fresh outcomes, already patched in place."""
-    patches = merged.patches
-    rows, values = merged.patch_rows, merged.patch_values
-    order = sorted(range(patches), key=cast(memoryview, rows).__getitem__) if patches else []
-    if not patches and value_canon is None:
-        yield from _column_pieces(standing, kept, carried, fresh, typecode, merged)
-        return
-    at = 0
-    for start in range(0, carried, _ABSORB_BLOCK_ROWS):
-        stop = min(start + _ABSORB_BLOCK_ROWS, carried)
-        source = standing[start:stop] if kept is None else map(standing.__getitem__, kept[start:stop])
-        if value_canon is not None:
-            source = (value_canon[value] if value < len(value_canon) else value for value in source)
-        block = array(typecode, source)
-        while at < len(order) and cast(memoryview, rows)[order[at]] < stop:
-            block[cast(memoryview, rows)[order[at]] - start] = cast(memoryview, values)[order[at]]
-            at += 1
-        yield cast(_MemoColumn, merged.kept(block, typecode, start))
-    yield from _fresh_pieces(fresh, carried, typecode, merged)
-
-
-def _index_pieces(index: memoryview, merged: _Merged) -> Iterator[_MemoColumn]:
-    """The index renumbered past the merged rows a block at a time: a slot naming a row before the first merged one keeps it, and one naming a later row takes that row's place among the rows kept (`_Merged.keep` counted up to it)."""
-    first = cast(int, merged.first)
-    counts = _zeroed_column("I", len(merged.keep) + 1)
-    total = 0
-    for start in range(0, len(merged.keep), _ABSORB_BLOCK_ROWS):
-        block = array(
-            "I", itertools.accumulate(merged.keep[start : start + _ABSORB_BLOCK_ROWS], initial=total)
-        )
-        counts[start : start + len(block)] = block
-        total = block[-1]
-    for start in range(0, len(index), _ABSORB_BLOCK_ROWS):
-        block = index[start : start + _ABSORB_BLOCK_ROWS]
-        yield array(
-            "I",
-            map(
-                operator.add,
-                map(min, block, itertools.repeat(first)),
-                map(
-                    counts.__getitem__,
-                    map(operator.sub, map(max, block, itertools.repeat(first)), itertools.repeat(first)),
-                ),
-            ),
-        )
 
 
 def _ambiguous_ids(spelling: Sequence[str], used: Iterable[int]) -> set[int]:
@@ -3281,6 +1990,10 @@ def _probe_refill(
     return taken, named
 
 
+def _typecode_of(column: Sequence[int]) -> str:
+    return column.format if isinstance(column, memoryview) else cast(array, column).typecode
+
+
 def _same_column(mine: Sequence[int], theirs: Sequence[int], id_map: Sequence[int], rows: int) -> bool:
     """Whether `mine`, a refill column of `rows` rows, maps through `id_map` onto `theirs`, a standing part's column, row for row: one C-level compare of the two views, which copies nothing, where `id_map` is the identity and the typecodes agree, and otherwise `_ABSORB_BLOCK_ROWS` rows at a time, so it holds one block's moved ids. A map with an id the standing tables lack (-1) answers False, and the caller compares row by row."""
     if min(id_map, default=0) < 0:
@@ -3354,17 +2067,11 @@ def _refill_rows(
 class _SettledWindowWalk:
     """The memoized settlement walk one configuration runs over its texts. A left-to-right pass computes each letter slot's raw window key (the slots `witness._matched_windows` reads, with the left taken from the stream settled so far) and looks it up in `windows`, a window -> (Settled, glyph name, left label) memo. Only a miss reaches the crate.
 
-    The memo only saves time. It records no coverage, and the sweep's result is the same whether every window misses or every window hits. It is sound because every memoized outcome depends only on the window as keyed: the left label is the settled cell's display name (`geometry.display_name`, injective over every CellId field), and the right slots are exactly the raw tokens a case line carries. The key never reads the glyph inventory, so a walk with minted names and a walk without them build the same keys and differ only in the names they return, which is what lets the witness stage and the conformance sweep share one memo file. Because the key holds all the raw right slots, the walk needs no liveness check; blanking the deep slots where the table's relevance filters show nothing reads them costs more in probes than it saves. Interned labels and shared outcome tuples limit the memo's cost to its key tuples. The walk-equivalence sweeps in engine/test_conform.py test all of this.
+    The memo only saves time. It records no coverage, and a walk's result is the same whether every window misses or every window hits. It is sound because every memoized outcome depends only on the window as keyed: the left label is the settled cell's display name (`geometry.display_name`, injective over every CellId field), and the right slots are exactly the raw tokens a case line carries. The key never reads the glyph inventory, so a walk with minted names and a walk without them build the same keys and differ only in the names they return, which is what lets the witness stage read the memo the string replay fills. Because the key holds all the raw right slots, the walk needs no liveness check; blanking the deep slots where the table's relevance filters show nothing reads them costs more in probes than it saves. Interned labels and shared outcome tuples limit the memo's cost to its key tuples. The walk-equivalence sweeps in engine/test_conform.py test all of this. `windows` has no size bound: it keeps every window the walk settles.
 
-    Without `horizon`, `windows` has no size bound: it keeps every window the walk settles. A walk with no memo file and no dedupe audit may name `horizon`, the length in characters of its longest text, and then `windows` keeps every window except the pinned ones. A window is pinned when its right slots reach the text's last token, the slot after that token is `#EDGE` or the text is at the horizon, and its index is 0, or 1 with the text at the horizon (`_is_pinned`; positions count tokens after ligature formation). Its key then spells out its whole text, because the left slot is the edge, a boundary, or a display name that names the letter before. The conformance sweep walks each text once, so only the state that asked for a pinned window reaches it, and a text walked again would settle its pinned windows again. A pinned outcome goes into `_pinned`, which `_advance` reads after `windows` and the cold store, and `_run` clears it once the wave's states have advanced.
+    `memo` names the settle memo this walk reads. The string replay fills it on a full replay (`read_replay_memo`, `compare_replay`), and a walk maps it and settles what it lacks without writing it. It is mapped on the first wave that would otherwise reach the crate, so a walk that settles nothing never opens it. `_write_settle_memo` describes a part's layout, `_settle_memo_segment` a segment's, and `_MemoStore` how a walk maps the parts: the tables go on the heap, and the columns, indexes and filters stay pages of the mappings, shared in the page cache by every walk that maps them. An entry whose window names a family whose key changed since its part was settled is dropped at load (`settle_memo_keys.StaleMask` at label grain, including the ligature clause). Loaded entries stay in `_cold`, the `_MemoStore` over the mapping, and a hit is also copied into `windows`, so the witness stage, which prefills its texts and then walks each one again, runs the store's probe once per window and a dict lookup after that.
 
-    A horizon walk may also name `max_windows`, a ceiling on `windows`. Before a wave whose settles could take `windows` past it, `_run` empties `windows` and counts a release in `releases`, and the walk continues, settling again any window it meets after that. Each state carries its own settled stream, so a release costs only the settles of windows met again, counted in `fresh_windows` with the rest. The ceiling is counted in windows, not bytes, so a release happens at the same point on every machine. It also caps `batch`, so one wave never settles more than the ceiling. A ceiling at the most entries a dict holds before it doubles keeps `windows` in one table, so the walk's peak has a bound that does not depend on how many texts it walks.
-
-    `memo` names the settle memo this walk shares with the other walks over the same texts. The string replay fills it on a full replay (`read_replay_memo`, `compare_replay`), the conformance sweep maps it and settles what it lacks, and the witness stage maps it and settles what it lacks without writing it (`SettleMemoFile.read_only`). It is mapped on the first wave that would otherwise reach the crate, so a walk that settles nothing never opens it. `save_memo` writes to it only when this walk settled a window the memo lacked, or pruned one. `_write_settle_memo` describes a part's layout, `_settle_memo_segment` a segment's, and `_MemoStore` how a walk maps the parts: the tables go on the heap, and the columns, indexes and filters stay pages of the mappings, shared in the page cache by every walk that maps them. An entry whose window names a family whose key changed since its part was settled is dropped at load (`settle_memo_keys.StaleMask` at label grain, including the ligature clause).
-
-    Loaded entries stay in `_cold`, the `_MemoStore` over the mapping, which marks each row it returns as reached. With `promote` (a constructor keyword, on by default) a hit is also copied into `windows`, so the witness stage, which prefills its texts and then walks each one again, runs the store's probe once per window and a dict lookup after that. With `promote_pinned` off (a constructor keyword also on by default), a hit whose window spells out its whole text (`_is_pinned`) stays in the store, because that text alone reads it, so a copy would cost its key tuple and save no later probe. A text walked again probes the store again and hits, so nothing settles again. Every other hit is copied, and every window the walk settles fresh still goes into `windows`. `promoted_hits` counts the hits copied and `kept_hits` the hits left in the store. The conformance sweep runs with `promote=False` and serves every window from the columns: it reaches nearly every loaded window, so promoted copies would cost the key tuples the columns exist to avoid. `save_memo(prune=True)` keeps only the reached rows. The conformance sweep walks every text every pass, so an entry it never reached is a window no text produces any more (its left slot named a settlement an edit has since changed), and keeping it would grow the memo with every rune edit. The serial sweep prunes in its own save, a segment whose dead bitmaps name the windows it never reached. The pooled sweep's units each walk a share of the texts, so none of them may prune: each returns its fresh windows and its `reached` flags (`memo_reach`), and the parent prunes through `absorb_settle_memo` over the union of those flags. A walk that does not prune saves a segment of the windows it settled fresh; on a fold, a whole file of `windows` in the order the walk met them and then every other live row in part order, and when its walk left a hit in the store it carries every live row, and `_memo_index` merges the carried copy of each row the walk copied into `windows` onto that entry, so the file still holds one row per window, with the same windows and outcomes, and an index of the same slot count, as a walk that copies every hit would write.
-
-    A walk over a set of texts fixed before it runs can restrict the load to the windows those texts can ask for (`load_only_asked_by`). Only a window's left slot depends on settlement, so the other five slots of every window the texts reach can be computed in advance. A file row outside that set is marked dead at load, counted in `unasked_windows`, and never served. Such a walk cannot tell a dropped row from a window no text reaches, so it never prunes and never writes the shared memo. It is the witness stage's alone, and that stage writes no settle memo byte, so its memo is `read_only`: it serves the rows the load kept, keeps what it settles in `windows` for the rest of its run, and writes nothing.
+    A walk over a set of texts fixed before it runs can restrict the load to the windows those texts can ask for (`load_only_asked_by`). Only a window's left slot depends on settlement, so the other five slots of every window the texts reach can be computed in advance. A file row outside that set is marked dead at load, counted in `unasked_windows`, and never served. The witness stage's walk restricts its load: it serves the rows the load kept, and keeps what it settles in `windows` for the rest of its run.
 
     Batching is what makes the crate affordable here. `settle-cases` settles independent windows, but a text's next left is the previous window's outcome, so `_run` advances all its texts in waves. Each state runs forward to its first memo miss, each distinct missed key contributes one case line (a key two states reach in the same wave is asked once), and one `kernel_exec.settle_windows` call settles up to `batch` of them before every state advances again. A wave collects at most `batch` new keys and leaves the rest for the next wave, so a caller's chunk size bounds its own memory use and not the call's. `walk` runs the same loop over a single text, so each miss there costs a whole kernel spawn for one window. `single_settles` counts those, so a caller that forgot to `prefill` can see the cost.
 
@@ -3384,32 +2091,16 @@ class _SettledWindowWalk:
         audit_dedupe: bool = False,
         on_error: str = "raise",
         memo: SettleMemoFile | None = None,
-        promote: bool = True,
-        promote_pinned: bool = True,
-        horizon: int | None = None,
-        max_windows: int | None = None,
     ):
-        assert horizon is None or (
-            memo is None and not audit_dedupe
-        ), "a horizon walk has no memo file and no dedupe audit"
-        assert max_windows is None or (
-            horizon is not None and max_windows >= 1
-        ), "a window ceiling is for a horizon walk, and holds at least one window"
         self.spec = spec
         self.features = features
         self.glyph_names = glyph_names
         self.guard_verdicts = guard_verdicts
-        self.batch = max(1, batch if max_windows is None else min(batch, max_windows))
+        self.batch = max(1, batch)
         self.audit_dedupe = audit_dedupe
         self.on_error = on_error
         self.memo = memo
-        self._promote = promote
-        self._promote_pinned = promote_pinned
-        self.horizon = horizon
-        self.max_windows = max_windows
-        self.releases = 0
         self.windows: dict[_Window, _Outcome | _RefusedWindow] = {}
-        self._pinned: dict[_Window, _Outcome | _RefusedWindow] = {}
         self._cold = _MemoStore()
         self.single_settles = 0
         self.audit_extra_rows = 0
@@ -3417,21 +2108,15 @@ class _SettledWindowWalk:
         self.memo_windows = 0
         self.stale_windows = 0
         self.unasked_windows = 0
-        self.pruned_windows = 0
         self.fresh_windows = 0
-        self.promoted_hits = 0
-        self.kept_hits = 0
         self.memo_seconds = 0.0
         self._memo_loaded = False
         self._asks: set[_Ask] | None = None
-        self._refused = 0
         self._outcomes: dict[Settled, _Outcome] = {}
         self._char_tokens: dict[str, settle.RightToken] = {}
         self._lead_runes = frozenset(rune.sequence[0] for rune in spec.runes.values() if rune.sequence)
         self._lead_chars: set[str] = set()
         self._labels: tuple[dict[settle.RightToken, str], dict[settle.RightToken, str]] = ({}, {})
-        self._fresh: list[_Window] = []
-        self.fresh_memo: FreshMemo | None = None
         self._settle_calls = 0
         self._audit_seen: set[tuple[settle.LeftContext, settle.RightToken, tuple[settle.RightToken, ...]]] = (
             set()
@@ -3454,9 +2139,8 @@ class _SettledWindowWalk:
         self._run(texts, collect=False)
 
     def load_only_asked_by(self, texts: Sequence[str]) -> set[_Ask]:
-        """Restrict the memo load to the windows `texts` can ask for, and return that ask set. It holds, for every letter position of every text, the window's input and right slots (`_Ask`, the five settlement-independent slots of a `_Window`), computed through the same `_state` and `_window_rights` path `_window` uses. So it covers everything `prefill` and `walk` over these texts can reach: the left slot is the only one settlement decides, and a boundary position never reaches the memo. A row outside the set is dropped at load (`_load_memo`). A dropped row then looks the same as a window no text reaches, so a restricted walk never prunes or writes the memo. Only the witness stage restricts its load, and it writes no settle memo byte, so the memo must be `read_only` (`save_memo` writes nothing for it): one that returns its fresh windows or writes the memo is refused. Call this before the first wave loads the memo."""
+        """Restrict the memo load to the windows `texts` can ask for, and return that ask set. It holds, for every letter position of every text, the window's input and right slots (`_Ask`, the five settlement-independent slots of a `_Window`), computed through the same `_state` and `_window_rights` path `_window` uses. So it covers everything `prefill` and `walk` over these texts can reach: the left slot is the only one settlement decides, and a boundary position never reaches the memo. A row outside the set is dropped at load (`_load_memo`). Call this before the first wave loads the memo."""
         assert not self._memo_loaded, "the memo is already loaded"
-        assert self.memo is None or self.memo.read_only, "a restricted walk's memo is read-only"
         asks: set[_Ask] = set()
         for text in texts:
             state = self._state(text)
@@ -3469,7 +2153,6 @@ class _SettledWindowWalk:
 
     def _state(self, text: str) -> _WalkState:
         """Return the state a walk of `text` starts from: its raw tokens (`settle.tokens_from_codepoints`), formed (`settle.form_ligatures`), and their labels (`formed_labels`). A walk meets each character and each token in many texts, so it asks those functions about a character once and about a token once on each side of a ZWNJ, and forms only a text that holds a rune some ligature starts with, since no other text can form one."""
-        assert self.horizon is None or len(text) <= self.horizon, (text, self.horizon)
         spec = self.spec
         char_tokens = self._char_tokens
         try:
@@ -3547,17 +2230,11 @@ class _SettledWindowWalk:
                 store = self._cold
                 if store.live:
                     outcome = store.probe(window)
-                    if outcome is not None and self._promote:
-                        if self._promote_pinned or not self._is_pinned(window, state):
-                            self.windows[window] = outcome
-                            self.promoted_hits += 1
-                        else:
-                            self.kept_hits += 1
+                    if outcome is not None:
+                        self.windows[window] = outcome
                 if outcome is None:
-                    outcome = self._pinned.get(window)
-                    if outcome is None:
-                        state.window = window
-                        return True
+                    state.window = window
+                    return True
             if isinstance(outcome, _RefusedWindow):
                 if tolerant:
                     return False
@@ -3569,27 +2246,12 @@ class _SettledWindowWalk:
 
     def _record(self, window: _Window, item: Settled | None, state: _WalkState) -> None:
         self.fresh_windows += 1
-        if self.memo is not None and not self.memo.read_only:
-            self._fresh.append(window)
-        store = self._pinned if self.horizon is not None and self._is_pinned(window, state) else self.windows
         if item is None:
-            self._refused += 1
-            store[window] = _RefusedWindow(
+            self.windows[window] = _RefusedWindow(
                 f"the kernel refused the window {window!r}, reached in {state.text!r}"
             )
             return
-        store[window] = self._outcome(item)
-
-    def _is_pinned(self, window: _Window, state: _WalkState) -> bool:
-        """Whether `window`, which `state` asked for at its current position, spells out the whole text: its right slots reach the text's last token, the slot after that token is `#EDGE` or the text is at the horizon, and it sits at index 0, or at index 1 of a text at the horizon. Positions count tokens after ligature formation, and the horizon counts characters. A horizon walk asks it of each window it settles fresh, and a walk built with `promote_pinned=False` of each store hit. A walk with no horizon has no text at the horizon, so for it the test holds only at index 0, for a text of at most four tokens with no boundary inside it, when the slot after the last token is `#EDGE`."""
-        index, labels = state.index, state.labels
-        last = len(labels) - 1
-        at_horizon = len(state.text) == self.horizon
-        if index > 1 or (index == 1 and not at_horizon) or last > index + 4:
-            return False
-        if not _WINDOW_BOUNDARIES.isdisjoint(labels[index + 1 : last]):
-            return False
-        return at_horizon or (last < index + 4 and window[2 + last - index] == _EDGE_LABEL)
+        self.windows[window] = self._outcome(item)
 
     def _outcome(self, item: Settled) -> _Outcome:
         """The shared memo value for `item` in this walk: the settled item, the name this walk's inventory gives it, and the display name every walk uses as the next window's left slot."""
@@ -3615,155 +2277,6 @@ class _SettledWindowWalk:
             self.stale_windows = store.stale
             self.unasked_windows = store.unasked
             self.memo_seconds += time.perf_counter() - started
-
-    def save_memo(self, prune: bool = False) -> bool:
-        """Write to the memo when this walk settled a window the memo lacked or pruned a row, and return True when a part was written. The save plans its own route in its own process (`plan_settle_memos`), refuses to write, warning, once the memo on disk is not the version this walk loaded (`SettleMemoRoute.loaded`), writes a base of this walk's windows alone, as on the `unusable` route, when this walk's load refused the memo the plan passed, writes its part under its final name and commits the head (`SettleMemoRoute.put`), and then closes this walk's mapping. Refusals are not written, so a later walk that reaches one of those windows asks the crate again.
-
-        On the segment route it writes one segment (`_save_segment`): the windows this walk settled fresh, in the order it settled them, with dead bitmaps naming the rows stale under the walk's keys that no earlier dead bitmap names and, with `prune`, the windows it never reached, the whole save's rows and the segment's being the same windows and outcomes. A whole file is written only on a base route (`_save_whole`), as the next generation's base: `windows`, less its refusals, and then, on a fold, the loaded rows `windows` may lack. A walk that copied every hit into `windows` carries only the live rows it never reached, in part order. A walk that promotes nothing (`promote=False`), or left a hit whose window spells out its whole text in the store (`kept_hits`, under `promote_pinned=False`), carries every live row in part order, and `_memo_index` merges the carried copy of each row `windows` already holds onto that entry, so the file holds one row per window either way. Only the order differs, and a load does not depend on order. The carried copies are exactly the rows the walk copied into `windows` (`promoted_hits`) while its store still serves rows (a store a probe retired, or an earlier save closed, carries nothing), and the shadowed rows carried with them (`_MemoStore.shadowed_in`), so the writer sizes the index from the rows less those copies, and the file's index has the slot count a walk that copies every hit would write.
-
-        `prune` drops the loaded entries this walk never reached, counted in `pruned_windows`. It is only correct for a walk over every text, which is the serial conformance sweep's; a pooled sweep's unit walks a share of them and leaves the prune to `absorb_settle_memo`. On a fold a pruning walk carries only the reached rows, and only when `windows` may lack one. Rows are copied into the new file straight from the mapped columns, with their ids shifted past the fresh windows' labels, without a key tuple per row.
-
-        A walk whose memo is `returns_fresh` writes nothing: it encodes the windows it settled fresh, in the order it settled them and less its refusals, as `fresh_memo` (`FreshMemo`), returns True when it settled any, and leaves the shared memo to its caller's `absorb_settle_memo`. It keeps its mapping open for `memo_reach`.
-
-        A walk whose memo is `read_only` writes nothing and encodes nothing, and returns False whatever it settled. A walk that restricted its load (`load_only_asked_by`) is always of this kind and never prunes, because a row its load dropped looks the same as a window it never reached.
-        """
-        if prune:
-            assert self._asks is None, "a restricted walk never prunes"
-        if self.memo is None or self.memo.read_only:
-            return False
-        if self.memo.returns_fresh:
-            if not self.fresh_windows:
-                return False
-            started = time.perf_counter()
-            fresh = (
-                (window, outcome)
-                for window in self._fresh
-                if not isinstance(outcome := self.windows[window], _RefusedWindow)
-            )
-            try:
-                self.fresh_memo = _fresh_memo(fresh)
-                self._fresh = []
-                return True
-            finally:
-                self.memo_seconds += time.perf_counter() - started
-        store = self._cold
-        if prune:
-            self.pruned_windows = len(store) - store.reached_count()
-        if not self.fresh_windows and not (prune and self.pruned_windows):
-            return False
-        started = time.perf_counter()
-        memo = self.memo
-        plan = plan_settle_memos({memo.path.name: memo})
-        plan.report()
-        route = plan.routes[memo.path.name]
-        try:
-            if not route.current(memo):
-                return False
-            if route.route == SEGMENT_ROUTE or route.reason == "fold":
-                taken = route.loaded(memo, store)
-                if isinstance(taken, str):
-                    print(f"[warn] {taken}", file=sys.stderr, flush=True)
-                    return False
-                route = taken
-            if route.route == SEGMENT_ROUTE:
-                return self._save_segment(route, prune)
-            return self._save_whole(route, prune)
-        finally:
-            store.close()
-            self.memo_seconds += time.perf_counter() - started
-
-    def _settled_items(self, windows: Iterable[_Window] | None = None) -> Iterable[tuple[_Window, _Outcome]]:
-        """`windows` (every window of `windows` when None) with their outcomes, less the refusals."""
-        if windows is None:
-            entries = self.windows.items()
-            if not self._refused:
-                return cast(Iterable[tuple[_Window, _Outcome]], entries)
-            return (
-                (window, outcome) for window, outcome in entries if not isinstance(outcome, _RefusedWindow)
-            )
-        return (
-            (window, outcome)
-            for window in windows
-            if not isinstance(outcome := self.windows[window], _RefusedWindow)
-        )
-
-    def _save_segment(self, route: SettleMemoRoute, prune: bool) -> bool:
-        """`save_memo` on the segment route: one segment of the windows this walk settled fresh, in the order it settled them, with dead bitmaps naming the rows stale under the current keys that no earlier dead bitmap names and the windows the prune drops with `prune` (`_MemoStore.selector(False)`), written and committed (`SettleMemoRoute.put`). After a retirement the dead bitmaps name every row and the segment holds all of `windows`, what a whole save after a retirement holds."""
-        assert self.memo is not None
-        store = self._cold
-        labels, outcomes, columns, values = _memo_columns(
-            self._settled_items(None if store.retired else self._fresh)
-        )
-        tables = _segment_tables(store, labels, outcomes)
-        moved, moved_values = _remapped_columns(tables, store, columns, values)
-        if store.retired:
-            named = bytearray(b"\x01") * len(store.dead)
-        else:
-            named = store.selector(False) if prune else bytearray(len(store.dead))
-            stale = store.stale_rows()
-            if stale is not None:
-                named = bytearray(map(operator.or_, named, stale))
-        segment = _settle_memo_segment(route, store, tables, moved, moved_values, named)
-        if not segment.rows and not segment.named:
-            return False
-        return route.put(self.memo, segment.finished) is not None
-
-    def _save_whole(self, route: SettleMemoRoute, prune: bool) -> bool:
-        """`save_memo` on a base route: the whole file as the next generation's base, `windows` less its refusals and then, on a fold, the loaded rows `windows` may lack, written and committed (`SettleMemoRoute.put`). On `first` and `unusable` nothing is carried, as with no standing file."""
-        assert self.memo is not None
-        store = self._cold
-        labels, outcomes, columns, values = _memo_columns(self._settled_items())
-        holds_every_reached = self._promote and not self.kept_hits
-        carry = route.reason == "fold"
-        shadowed = 0
-        if carry:
-            if prune:
-                if not holds_every_reached:
-                    shadowed = store.shadowed_in(store.selector(True))
-                    store.carry_into(labels, outcomes, columns, values, reached=True)
-            else:
-                chosen = False if holds_every_reached else None
-                shadowed = store.shadowed_in(store.selector(chosen))
-                store.carry_into(labels, outcomes, columns, values, reached=chosen)
-        copies = self.promoted_hits if carry and store.live and not holds_every_reached else 0
-        finished = _settled_memo(
-            self.memo, labels, outcomes, columns, values, distinct=len(values) - copies - shadowed
-        )
-        return route.put(self.memo, finished) is not None
-
-    def memo_line(self, config: str, written: bool) -> str | None:
-        """This walk's `[t] settle_memo` line (`settle_memo_line`), or None for a walk with no memo."""
-        if self.memo is None:
-            return None
-        return settle_memo_line(
-            config,
-            self.memo_seconds,
-            self.memo_windows,
-            self.stale_windows,
-            self.fresh_windows,
-            self.pruned_windows,
-            written,
-        )
-
-    def memo_reach(self) -> MemoReach | None:
-        """What this walk did with its memo, for a unit of the pooled conformance sweep, which returns its fresh windows (`save_memo`, `fresh_memo`) and leaves the prune to the parent (`MemoReach`, `absorb_settle_memo`), or None for a walk with no memo. It then closes the mapping, which `save_memo` leaves open for a walk that returns its fresh windows."""
-        if self.memo is None:
-            return None
-        store = self._cold
-        try:
-            return MemoReach(
-                identity=store.identity(),
-                retired=store.retired,
-                rows=len(store.reached),
-                live=len(store),
-                loaded=self.memo_windows,
-                stale=self.stale_windows,
-                reached=zlib.compress(bytes(store.reached), 1),
-                fresh=self.fresh_memo,
-                seconds=self.memo_seconds,
-            )
-        finally:
-            store.close()
 
     def _settle(self, cases: list[str]) -> list[Settled | None]:
         self._settle_calls += 1
@@ -3822,13 +2335,9 @@ class _SettledWindowWalk:
                 )
                 if self.audit_dedupe:
                     self._audit_seen.add((state.left, state.tokens[state.index], self._rights(state)))
-            if self.max_windows is not None and len(self.windows) + len(keys) > self.max_windows:
-                self.windows.clear()
-                self.releases += 1
             for window, asker, item in zip(keys, reached_in, self._settle(cases)):
                 self._record(window, item, asker)
             pending = [state for state in pending if self._advance(state, tolerant)]
-            self._pinned.clear()
             if self._audit_pending:
                 self._drain_audit()
         if self._audit_pending:
@@ -3858,48 +2367,6 @@ class WitnessReport:
         return not self.failures and len(self.witnessed) == self.rules
 
 
-def run_conformance(
-    font_path: Path,
-    spec: ResolvedSpec,
-    configs: Iterable[str] = ACCEPTANCE_CONFIGS,
-    glyphs: Mapping[CellId, GlyphRecord] | None = None,
-    max_length: int = 4,
-    out_dir: Path | None = None,
-    summary_name: str = "conform_summary.json",
-    settle_memos: Mapping[str, SettleMemoFile] | None = None,
-    kern_sides: KernSides | None = None,
-) -> ConformReport:
-    """Run the conformance sweep serially: one shared Shaper, each configuration in turn through `_conformance_config`, and the results merged by `merge_conformance_results`. The parallel form is `run_build_gates.run_font_conformance`, which submits `conformance_config_worker` once per unit of each configuration (the ss10 overlay whole, and each settlement configuration once per final symbol) and prunes the memo in the parent. The sweep reads no decision table: it shapes the font and settles the same texts through the kernel, and read-back checks that the font holds the planned rules. `summary_name` is the file written under `out_dir`, so a caller can keep its report apart from the per-edit sweep's. `settle_memos` names each configuration's shared settle memo file, and a configuration without one settles every window itself. `kern_sides` is the build's kern assignment (`load_kern_sides`); without it the sweep checks no kerned advance."""
-    shaper = Shaper(Path(font_path))
-    alphabet = spec_alphabet(spec)
-    splitters = splitting_boundary_chars(spec)
-    glyph_names = {cell: record.name for cell, record in (glyphs or {}).items()}
-    glyphs_by_name = {record.name: record for record in (glyphs or {}).values()}
-    anchors_of = anchors_in_font_units(glyphs_by_name) if glyphs else None
-    guard_verdicts = kernel_exec.guard_sweep(spec)
-
-    results = [
-        _conformance_config(
-            shaper,
-            spec,
-            config,
-            alphabet,
-            splitters,
-            glyph_names,
-            anchors_of,
-            max_length,
-            guard_verdicts,
-            settle_memo=(settle_memos or {}).get(config),
-            kern_sides=kern_sides,
-        )
-        for config in configs
-    ]
-    report = merge_conformance_results(Path(font_path), results)
-    if out_dir is not None:
-        report.write(Path(out_dir) / summary_name)
-    return report
-
-
 @dataclass
 class ConformanceConfigResult:
     config: str
@@ -3910,43 +2377,6 @@ class ConformanceConfigResult:
     first_seen: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     modes: list[str] = field(default_factory=list)
-    memo_reach: MemoReach | None = None
-
-
-class DivergenceTally:
-    """The sink `_conformance_config` hands the checks. It counts every divergence by kind into `result`, in the order each kind first appears, and keeps the first `EXEMPLAR_LIMIT` in full as `DivergenceExemplar`s ranked over `alphabet`, so a red sweep's result stays the same size however many texts diverge. It also records in `result.first_seen` where each kind first appears, as the text's length, its product-order rank, and the divergence's index among its text's divergences, so results that split one configuration's texts between them can be merged back into the kind order of a single walk over them."""
-
-    def __init__(self, result: ConformanceConfigResult, alphabet: Sequence[str]):
-        self.result = result
-        self._index = {symbol: position for position, symbol in enumerate(alphabet)}
-        self._text: str | None = None
-        self._within = 0
-
-    def _rank(self, text: str) -> int:
-        rank = 0
-        for symbol in text:
-            rank = rank * len(self._index) + self._index[symbol]
-        return rank
-
-    def append(self, divergence: Divergence, /) -> None:
-        text = divergence.text
-        if text == self._text:
-            self._within += 1
-        else:
-            self._text = text
-            self._within = 0
-        result = self.result
-        by_kind = result.divergences_by_kind
-        fresh_kind = divergence.kind not in by_kind
-        by_kind[divergence.kind] = by_kind.get(divergence.kind, 0) + 1
-        keep = len(result.exemplars) < EXEMPLAR_LIMIT
-        if not (fresh_kind or keep):
-            return
-        rank = self._rank(text)
-        if fresh_kind:
-            result.first_seen[divergence.kind] = (len(text), rank, self._within)
-        if keep:
-            result.exemplars.append(DivergenceExemplar(divergence, len(text), rank))
 
 
 def sweep_texts(
@@ -4009,162 +2439,8 @@ def unconfined_feature_records(spec: ResolvedSpec, config: str) -> tuple[str, ..
     return tuple(unconfined)
 
 
-def _conformance_config(
-    shaper: Shaper,
-    spec: ResolvedSpec,
-    config: str,
-    alphabet: tuple[str, ...],
-    splitters: frozenset[str],
-    glyph_names: Mapping[CellId, str],
-    anchors_of: Callable[[str], dict | None] | None,
-    max_length: int,
-    guard_verdicts: settle.FormationGuard | None = None,
-    settle_memo: SettleMemoFile | None = None,
-    progress: Callable[[int], None] | None = None,
-    last: str | None = None,
-    triggers: frozenset[str] = frozenset(),
-    max_windows: int | None = None,
-    kern_sides: KernSides | None = None,
-) -> ConformanceConfigResult:
-    """One configuration's conformance-sweep run: every string of length 1 to `max_length` over the alphabet, shaped with the font and compared with the settled stream, plus the split-buffer and zero-gap checks, and, given `kern_sides`, the advance at every slot that does not exit into a join (`check_break_advances`). Configurations share nothing, so both the serial `run_conformance` and the process-pool worker call this.
-
-    With `last`, the run sweeps one unit of the configuration: only the texts that end in `last` (`sweep_texts`), in the same order. The units of every symbol in the alphabet partition the configuration's texts, and `merge_unit_results` merges their results into this function's result without `last`. A unit's `settle_memo`, when it has one, is `returns_fresh`: the unit prints no `[t] settle_memo` line and returns its use of the memo, with the windows it settled fresh, as `result.memo_reach` (`_SettledWindowWalk.memo_reach`), from which the parent prunes the memo and writes every unit's fresh windows into one segment of it once every unit of the configuration has finished (`absorb_settle_memo`). A unit that pruned the shared memo would drop every row its share of the texts never reached, so a memo that is not `returns_fresh` fails the unit's assertion.
-
-    With `triggers`, a settlement configuration's run shapes only the texts that contain one of its characters (`sweep_texts`), in the same order, which is how the deep sweep skips the texts a configuration settles and shapes as `default` does (`engine/tools/deep_sweep.py`). Such a run shares no settle memo, since a memo pruned of every window its texts did not reach would lose the windows of the texts it skipped, and the assertion refuses one.
-
-    An overlay configuration is swept to `OVERLAY_MAX_LENGTH` instead, whatever `max_length` is. Its expected names are `isolated_overlay_labels` over the raw tokens, it uses no walk and no memo, and every slot must sit at zero offset with its `hmtx` advance (`check_isolated_positions`). The split-buffer check runs there too.
-
-    A cosmetic configuration (`COSMETIC_CONFIGS`) is swept whole to `COSMETIC_MAX_LENGTH`, whatever `max_length` is, with no memo, `last` or `triggers`. Its walk settles under the configuration's settlement features, which leave out any feature the spec's registry does not know, as a pinned spec that predates a cosmetic set does not, and its expected names take the cosmetic copies (`model.cosmetic_renames`); every check of a settlement configuration runs on it.
-
-    Settlement goes through `_SettledWindowWalk`'s memo, which only saves time. `settle_memo` shares that memo with the other walks over the same texts: it is loaded on the first miss, and a run without `last` writes a segment of it at the end if this sweep settled anything the memo lacked, naming every entry no text reached in its dead bitmaps. This sweep walks every text, so it is the only walk that can tell which windows still exist. Without `settle_memo`, the walk takes `horizon=max_length` and does not memoize pinned windows, and `max_windows`, when given, is its ceiling on the windows it holds (`_SettledWindowWalk`), which the deep sweep sets so that a unit's memory has a bound that does not depend on the alphabet. Each length's texts go through the walk `TEXT_CHUNK` at a time, because at larger maximum lengths a length has millions of texts and only the current chunk needs to be in memory. The split-buffer check runs only on texts that contain a splitter, since a text without one is its own single segment.
-
-    `progress`, when given, is called with the count of texts shaped so far after each chunk, and after each length for an overlay configuration, so a caller can report a long sweep's progress from another process without the sweep printing anything or paying for a call per text.
-    """
-    assert (
-        last is None or settle_memo is None or settle_memo.returns_fresh
-    ), "a unit sweep returns its fresh windows"
-    assert not triggers or settle_memo is None, "a sweep that skips texts shares no settle memo"
-    assert max_windows is None or settle_memo is None, "a window ceiling is for a walk with no settle memo"
-    features = features_for_config(config)
-    settle_features = settlement_features(spec, features) & frozenset(spec.registry.features)
-    cosmetic = cosmetic_renames(spec, features, glyph_names) if settle_features != features else {}
-    if settle_features != features:
-        assert (
-            settle_memo is None and last is None and not triggers
-        ), "a cosmetic configuration is swept whole, with no settle memo"
-        max_length = COSMETIC_MAX_LENGTH
-    result = ConformanceConfigResult(config=config)
-    divergences = DivergenceTally(result, alphabet)
-    modes: set[str] = set()
-    if isolated_overlay_active(spec, features):
-        for length in range(1, OVERLAY_MAX_LENGTH + 1):
-            for text in sweep_texts(alphabet, length, last):
-                result.sequences += 1
-                shaped = shaper.shape(text, features)
-                result.shaping_runs += 1
-                if set(text) & splitters:
-                    check_split_buffer(
-                        text, config, features, shaper, shaped, divergences, splitters, kern_sides
-                    )
-                expected = isolated_overlay_labels(spec, isolated_overlay_tokens(spec, text))
-                check_glyph_names(text, config, shaped, expected, divergences, modes)
-                check_isolated_positions(text, config, shaper, shaped, divergences, kern_sides)
-            if progress is not None:
-                progress(result.sequences)
-        result.modes = sorted(modes)
-        return result
-
-    if guard_verdicts is None:
-        guard_verdicts = kernel_exec.guard_sweep(spec)
-    walker = _SettledWindowWalk(
-        spec,
-        settle_features,
-        glyph_names,
-        guard_verdicts,
-        memo=settle_memo,
-        promote=False,
-        horizon=max_length if settle_memo is None else None,
-        max_windows=max_windows,
-    )
-
-    def sweep_text(text: str, names: list[str]) -> None:
-        shaped = shaper.shape(text, features)
-        result.shaping_runs += 1
-        if set(text) & splitters:
-            check_split_buffer(text, config, features, shaper, shaped, divergences, splitters, kern_sides)
-        check_glyph_names(text, config, shaped, names, divergences, modes)
-        if anchors_of is not None:
-            check_join_gaps(text, config, shaper, shaped, anchors_of, divergences)
-        if kern_sides is not None:
-            check_break_advances(text, config, shaper, shaped, anchors_of, kern_sides, divergences)
-
-    for length in range(1, max_length + 1):
-        stream = sweep_texts(alphabet, length, last, triggers)
-        while True:
-            chunk = list(itertools.islice(stream, TEXT_CHUNK))
-            if not chunk:
-                break
-            result.sequences += len(chunk)
-            for text, (_settled, names) in zip(chunk, walker.walk_many(chunk)):
-                sweep_text(text, [cosmetic.get(name, name) for name in names] if cosmetic else names)
-            if progress is not None:
-                progress(result.sequences)
-
-    if last is not None and settle_memo is not None:
-        walker.save_memo()
-        result.memo_reach = walker.memo_reach()
-    else:
-        memo_line = walker.memo_line(config, walker.save_memo(prune=True))
-        if memo_line is not None:
-            print(memo_line, file=sys.stderr, flush=True)
-    result.modes = sorted(modes)
-    return result
-
-
-def conformance_config_worker(
-    spec: ResolvedSpec,
-    font_path: Path,
-    config: str,
-    max_length: int = 4,
-    glyphs: Mapping[CellId, GlyphRecord] | None = None,
-    guard_verdicts: settle.FormationGuard | None = None,
-    settle_memo: SettleMemoFile | None = None,
-    progress: Callable[[int], None] | None = None,
-    last: str | None = None,
-    triggers: frozenset[str] = frozenset(),
-    max_windows: int | None = None,
-    kern_sides: KernSides | None = None,
-) -> ConformanceConfigResult:
-    """One configuration's conformance-sweep run in its own process, building what it needs from the spec and the font. That includes the section 5.7 guard verdicts when the caller passes none (a fifth of a second against a sweep that runs for a minute); an overlay configuration forms nothing and skips them. `settle_memo` is only a path and keys, so the worker reads and writes the memo itself, or, for a unit (`last`), reads it and returns its fresh windows on its result's reach. `progress`, `last`, `triggers`, `max_windows` and `kern_sides` are `_conformance_config`'s."""
-    shaper = Shaper(Path(font_path))
-    alphabet = spec_alphabet(spec)
-    splitters = splitting_boundary_chars(spec)
-    glyph_names = {cell: record.name for cell, record in (glyphs or {}).items()}
-    glyphs_by_name = {record.name: record for record in (glyphs or {}).values()}
-    anchors_of = anchors_in_font_units(glyphs_by_name) if glyphs else None
-    if guard_verdicts is None and not isolated_overlay_active(spec, features_for_config(config)):
-        guard_verdicts = kernel_exec.guard_sweep(spec)
-    return _conformance_config(
-        shaper,
-        spec,
-        config,
-        alphabet,
-        splitters,
-        glyph_names,
-        anchors_of,
-        max_length,
-        guard_verdicts,
-        settle_memo=settle_memo,
-        progress=progress,
-        last=last,
-        triggers=triggers,
-        max_windows=max_windows,
-        kern_sides=kern_sides,
-    )
-
-
 def merge_unit_results(config: str, results: Iterable[ConformanceConfigResult]) -> ConformanceConfigResult:
-    """Merge the results of `config`'s units (`_conformance_config` with `last`), which split its texts between them, into the result one run over all of those texts returns. Sequences and shaping runs are summed. Divergence counts are summed by kind, in the order of each kind's earliest `first_seen`, which is the order a single run meets them. The exemplars are ordered by their text's length, then its product-order rank, then the order the checks found them, which is the order a single run records them, and the first `EXEMPLAR_LIMIT` are kept: each unit keeps its own first `EXEMPLAR_LIMIT`, so no divergence among the first `EXEMPLAR_LIMIT` overall is missing. Notes are concatenated in the caller's order and the comparison modes merged, so the result does not depend on which unit finished first when the caller passes them in a fixed order. The merged result carries no `memo_reach`: the caller reads each unit's before merging."""
+    """Merge the results of `config`'s units, each the texts of one last symbol or a slice of a targeted run's texts, which split its texts between them, into the result one run over all of those texts returns. Sequences and shaping runs are summed. Divergence counts are summed by kind, in the order of each kind's earliest `first_seen`, which is the order a single run meets them. The exemplars are ordered by their text's length, then its product-order rank, then the order the checks found them, which is the order a single run records them, and the first `EXEMPLAR_LIMIT` are kept: each unit keeps its own first `EXEMPLAR_LIMIT`, so no divergence among the first `EXEMPLAR_LIMIT` overall is missing. Notes are concatenated in the caller's order and the comparison modes merged, so the result does not depend on which unit finished first when the caller passes them in a fixed order."""
     merged = ConformanceConfigResult(config=config)
     counts: dict[str, int] = {}
     first_seen: dict[str, tuple[int, int, int]] = {}

@@ -2313,7 +2313,7 @@ class TestTheReplayStage:
         monkeypatch.setattr(
             run_build,
             "_spawn_pool",
-            lambda jobs, units, *, max_tasks_per_child=None, initializer=None, initargs=(): ThreadPoolExecutor(
+            lambda jobs, units, *, initializer=None, initargs=(): ThreadPoolExecutor(
                 max_workers=units, initializer=initializer, initargs=initargs
             ),
         )

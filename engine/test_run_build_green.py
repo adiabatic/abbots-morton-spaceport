@@ -1,16 +1,10 @@
-"""Tests for the green records and check lines run_build writes, plus its exit handling and the conformance sweep's fan-in. An interactive run_build, `--conform-only`, and `--gates-only` record the same green files the artifact cycle skips on, so a fix verified by hand is not verified again by the next cycle, and each records its result as a check line in the timings journal. The results come from artifact_cycle's evaluators (`evaluate_run_build_gate`, `evaluate_conform_gate`). `--gates-only` records run_build's green only when a prior green exists and every input that moved since it is gate-side (`artifact_cycle.gates_only_rerun`), so the next cycle can skip run_build after a contact allow-list bless."""
+"""Tests for the green records and check lines run_build writes, plus its exit handling and the conformance sweep's units. An interactive run_build, `--conform-only`, and `--gates-only` record the same green files the artifact cycle skips on, so a fix verified by hand is not verified again by the next cycle, and each records its result as a check line in the timings journal. The results come from artifact_cycle's evaluators (`evaluate_run_build_gate`, `evaluate_conform_gate`). `--gates-only` records run_build's green only when a prior green exists and every input that moved since it is gate-side (`artifact_cycle.gates_only_rerun`), so the next cycle can skip run_build after a contact allow-list bless."""
 
 import json
+import multiprocessing.process
 import os
-import pickle
-import subprocess
-import sys
 import time
-import zlib
-from concurrent.futures import Future, ThreadPoolExecutor
-from multiprocessing import shared_memory
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -20,15 +14,13 @@ from engine.pipeline import (
     fingerprint,
     fixtures,
     glyph_facts,
-    row_delta,
     run_build,
     run_build_gates,
-    shared_segments,
 )
 from engine.tools import artifact_cycle as ac
 from engine.tools import calibrate_budgets as cb
 from engine.tools import console
-from engine.tools import cycle_paths, green_record
+from engine.tools import cycle_paths, green_record, sweep_runner
 from engine.tools import cycle_timings as ct
 
 LONG_AGO_NS = 1_000_000_000
@@ -637,57 +629,29 @@ def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypat
     assert handed == [max(1, conform_jobs), 1, 4]
 
 
-class _InlinePool:
-    """A stand-in for the spawn pool that runs each task when it is submitted and returns a finished future of its outcome, so the conformance sweep's units and absorbs run without a process per task and without a build to sweep. `submitted` lists each task's function in the order it was submitted."""
-
-    def __init__(self):
-        self.submitted: list = []
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exception):
-        return False
-
-    def submit(self, function, *args, **kwargs):
-        self.submitted.append(function)
-        future: Future = Future()
-        try:
-            future.set_result(function(*args, **kwargs))
-        except BaseException as error:
-            future.set_exception(error)
-        return future
-
-    def shutdown(self, wait=True, cancel_futures=False):
-        pass
+def test_a_spawn_pool_is_never_wider_than_the_tasks_it_is_given():
+    """A width can be any number, so `_spawn_pool` caps the pool at one process per task the caller submits, and a smaller number narrows it."""
+    wide = run_build._spawn_pool(64, 5)
+    try:
+        assert wide._max_workers == 5  # pyright: ignore[reportAttributeAccessIssue]
+    finally:
+        wide.shutdown(wait=False)
+    narrow = run_build._spawn_pool(2, 15)
+    try:
+        assert narrow._max_workers == 2  # pyright: ignore[reportAttributeAccessIssue]
+    finally:
+        narrow.shutdown(wait=False)
 
 
-class TestConformFanIn:
-    """The conformance sweep's fan-in runs one unit per process (the ss10 overlay and each cosmetic configuration whole, and each settlement configuration once per final symbol), writes its units' peak memory as a `conform-sweep` pool record, writes none for a serial or deeper sweep, prunes and absorbs each settlement configuration's memo in the parent, and writes the same report as the serial conformance sweep at any width. Only the sweep is stubbed (`conform._conformance_config`, which the serial path and every worker call), over a three-symbol alphabet, so the real unit worker, `run_conformance`, and both merges run in every mode."""
+class TestTheConformanceSweep:
+    """The per-edit conformance sweep runs every unit (the ss10 overlay and each cosmetic configuration whole, and each settlement configuration once per final symbol) as one `ams-sweep` process on a thread of its own through the runner the deep sweep shares (`sweep_runner.run_units`), writes its units' peaks as a `conform-sweep` pool record, writes none for a deeper sweep, and writes the same report at any width and whatever order its units finish in. The unit's process is stubbed (`sweep_runner.exhaustive_unit`), over a three-symbol alphabet, with no binary, spec, tables or facts, so the real runner and both merges run."""
 
     ALPHABET = ("a", "b", "c")
-    ROWS = 4
 
-    @staticmethod
-    def _swept(
-        shaper,
-        spec,
-        config,
-        alphabet,
-        splitters,
-        glyph_names,
-        anchors_of,
-        max_length,
-        guard_verdicts=None,
-        settle_memo=None,
-        progress=None,
-        last=None,
-        triggers=frozenset(),
-        max_windows=None,
-        kern_sides=None,
-    ):
-        """A deterministic sweep that shapes nothing: every text of the configuration's lengths that ends in `last` (every text without it) is a sequence costing the configuration's own count of shaping runs, and every text ending in the configuration's own symbol diverges, so a merge that misordered the units or the configurations would write a different report. The per-edit sweep shapes every text in every configuration, so no unit gets trigger letters, and its walks share a settle memo, so none gets a window ceiling."""
-        assert not triggers and max_windows is None
+    def _swept(self, unit, max_length) -> conform.ConformanceConfigResult:
+        """A deterministic unit that shapes nothing: every text of its configuration's lengths that ends in its symbol (every text of a configuration swept whole) is a sequence costing the configuration's own count of shaping runs, and every such text ending in the configuration's own symbol diverges, so a merge that misordered the units or the configurations would write a different report. The per-edit sweep shapes every text in every configuration, so no unit gets trigger letters."""
+        assert not unit.triggers
+        config = unit.config
         index = conform.ACCEPTANCE_CONFIGS.index(config)
         top = (
             conform.OVERLAY_MAX_LENGTH
@@ -695,138 +659,91 @@ class TestConformFanIn:
             else conform.COSMETIC_MAX_LENGTH if config in conform.COSMETIC_CONFIGS else max_length
         )
         result = conform.ConformanceConfigResult(config=config)
-        tally = conform.DivergenceTally(result, alphabet)
+        rank = {symbol: position for position, symbol in enumerate(self.ALPHABET)}
         for length in range(1, top + 1):
-            for text in conform.sweep_texts(alphabet, length, last):
+            for text in conform.sweep_texts(self.ALPHABET, length, unit.last):
                 result.sequences += 1
                 result.shaping_runs += 1 + index
-                if text[-1] == alphabet[index % len(alphabet)]:
-                    tally.append(
-                        conform.Divergence(
-                            text=text,
-                            config=config,
-                            position=index,
-                            expected="qsPea",
-                            got="qsPea.alt",
-                            kind=f"kind-{config}",
-                        )
-                    )
+                if text[-1] != self.ALPHABET[index % len(self.ALPHABET)]:
+                    continue
+                kind = f"kind-{config}"
+                result.divergences_by_kind[kind] = result.divergences_by_kind.get(kind, 0) + 1
+                order = 0
+                for symbol in text:
+                    order = order * len(self.ALPHABET) + rank[symbol]
+                result.first_seen.setdefault(kind, (length, order, 0))
+                if len(result.exemplars) < conform.EXEMPLAR_LIMIT:
+                    divergence = conform.Divergence(text, config, index, "qsPea", "qsPea.alt", kind)
+                    result.exemplars.append(conform.DivergenceExemplar(divergence, length, order))
         result.modes = [f"mode-{index % 2}"]
         return result
 
-    def _pool(self, monkeypatch):
-        """Stubs out every process and build input in the fan-out: an inline pool, the crate and the parent's spec dump, no spec, no tables, no memo, and a three-symbol alphabet, plus fakes for what the worker and `run_conformance` build before the sweep, since the spec is None."""
-        monkeypatch.setattr(
-            run_build, "_spawn_pool", lambda jobs, units, max_tasks_per_child=None: _InlinePool()
-        )
-        monkeypatch.setattr(run_build.kernel_exec, "ensure_built", lambda: None)
-        monkeypatch.setattr(run_build.kernel_exec, "guard_sweep", lambda spec: {})
-        monkeypatch.setattr(run_build.kernel_exec, "_spec_dump", lambda spec: Path("parent-spec.json"))
+    def _sweep(self, monkeypatch, tmp_path, unit=None) -> tuple[list[tuple], list[str]]:
+        """Stub out the binary and every build input: no spec, no tables, no kern assignment, a three-symbol alphabet, a spec dump and facts file never written, and each unit's process replaced by `unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child)`, `_swept`'s result and a peak of 7 by default. No Python worker process may start. Return the list each unit's arguments are appended to and the list each build of the binary is."""
         monkeypatch.setattr(run_build, "tables_inputs", lambda: None)
-        monkeypatch.setattr(run_build, "settle_memo_inputs", lambda: None)
         monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: None)
         monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: {})
         monkeypatch.setattr(run_build, "mint_cell_glyphs", lambda spec, decisions: {})
         monkeypatch.setattr(run_build_gates, "load_build_kern_sides", lambda out_dir: None)
-        monkeypatch.setattr(conform, "settle_memo_files", lambda out_dir, spec, inputs: {})
-        monkeypatch.setattr(conform, "Shaper", lambda font_path: object())
         monkeypatch.setattr(conform, "spec_alphabet", lambda spec: self.ALPHABET)
-        monkeypatch.setattr(conform, "splitting_boundary_chars", lambda spec: frozenset())
-        monkeypatch.setattr(conform, "_conformance_config", self._swept)
+        built: list[str] = []
+        monkeypatch.setattr(run_build_gates.sweep_exec, "ensure_built", lambda: built.append("built"))
+        monkeypatch.setattr(run_build_gates.kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
+        monkeypatch.setattr(
+            run_build_gates.sweep_exec, "sweep_facts", lambda path, font_path, spec, glyphs, kern_sides: path
+        )
+        handed: list[tuple] = []
 
-    def _memos(
-        self, monkeypatch, tmp_path, reached, parts=(), lose=None, other=None, retired=None
-    ) -> dict[str, list]:
-        """Give every settlement configuration a memo and every settlement unit a reach over one file version of `ROWS` rows: `reached[config][symbol]` names the rows that unit reached (every row between a configuration's units by default), a unit named in `parts` as `(config, symbol)` settled one window fresh, the unit named by `lose` shapes one text too few, the unit named by `other` mapped another version of the file, and the unit named by `retired` retired its store and reached nothing. The absorb task is stubbed to record the counts of the fresh windows it was handed and the prune, and to prune what the mask leaves unreached; the returned mapping collects them by configuration."""
-        memos = {
-            config: conform.SettleMemoFile(tmp_path / f"settle-memo-{config}.bin", "stamp")
-            for config in conform.SETTLEMENT_CONFIGS
-        }
-        monkeypatch.setattr(conform, "settle_memo_files", lambda out_dir, spec, inputs: memos)
-        spread = {"a": (0, 1), "b": (2,), "c": (3,)}
+        def stand_in(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
+            handed.append((facts, font_path, sweep_unit, max_length, memo_windows))
+            if unit is not None:
+                return unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child)
+            return self._swept(sweep_unit, max_length), 7
 
-        def swept(*args, settle_memo=None, last=None, **kwargs):
-            result = self._swept(*args, settle_memo=settle_memo, last=last, **kwargs)
-            if (result.config, last) == lose:
-                result.sequences -= 1
-            if settle_memo is not None:
-                assert settle_memo.returns_fresh and last is not None
-                unit = (result.config, last)
-                rows = () if unit == retired else reached.get(result.config, spread)[last]
-                flags = bytes(int(row in rows) for row in range(self.ROWS))
-                result.memo_reach = conform.MemoReach(
-                    identity=(5, 6, 7, 8) if unit == other else (1, 2, 3, 4),
-                    retired=unit == retired,
-                    rows=self.ROWS,
-                    live=self.ROWS,
-                    loaded=self.ROWS,
-                    stale=0,
-                    reached=zlib.compress(flags, 1),
-                    fresh=conform.FreshMemo([b"head", b"rows"], 1, 6, 1) if unit in parts else None,
-                    seconds=0.25,
-                )
-            return result
+        def no_worker(_process):
+            raise AssertionError("the conformance sweep started a Python worker process")
 
-        monkeypatch.setattr(conform, "_conformance_config", swept)
-        absorbed: dict[str, list] = {}
+        monkeypatch.setattr(sweep_runner, "exhaustive_unit", stand_in)
+        monkeypatch.setattr(multiprocessing.process.BaseProcess, "start", no_worker)
+        return handed, built
 
-        def absorb(memo, spec, parts, sweep, route=None):
-            assert route is not None and route.output == memo.path.name
-            flags = zlib.decompress(sweep.reached)
-            absorbed[memo.path.stem.removeprefix("settle-memo-")] = [
-                [counts for _shipped, counts in parts],
-                sweep.identity,
-                flags,
-                sweep.prune,
-                sweep.discard,
-            ]
-            pruned = self.ROWS if sweep.discard else self.ROWS - flags.count(1) if sweep.prune else 0
-            kept = self.ROWS - pruned
-            return (
-                conform.MemoAbsorb(
-                    True, kept, pruned, len(parts), standing=self.ROWS, parts=len(parts), index="rebuilt"
-                ),
-                0.0,
-                1,
-            )
-
-        monkeypatch.setattr(run_build_gates, "_absorb_memo", absorb)
-        return absorbed
-
-    def test_a_spawn_pool_is_never_wider_than_the_tasks_it_is_given(self):
-        """A hand `--jobs` can be any number, so `_spawn_pool` caps the pool at one process per task the caller submits besides its absorbs, the conformance sweep's units. A smaller number narrows the pool. The conformance sweep's pool runs one task per process, so the keyword passes through, and it defaults to reuse, which the string replay's pool takes."""
-        units = len(run_build_gates.sweep_units(("a", "b", "c"), conform.SWEEP_MAX_LENGTH))
-        wide = run_build._spawn_pool(64, units, max_tasks_per_child=1)
-        try:
-            assert wide._max_workers == units  # pyright: ignore[reportAttributeAccessIssue]
-            assert wide._max_tasks_per_child == 1  # pyright: ignore[reportAttributeAccessIssue]
-        finally:
-            wide.shutdown(wait=False)
-        narrow = run_build._spawn_pool(2, 15)
-        try:
-            assert narrow._max_workers == 2  # pyright: ignore[reportAttributeAccessIssue]
-            assert narrow._max_tasks_per_child is None  # pyright: ignore[reportAttributeAccessIssue]
-        finally:
-            narrow.shutdown(wait=False)
-
-    def test_a_pooled_sweep_files_one_conform_sweep_pool_record(self, monkeypatch, tmp_path):
-        """A pooled conformance sweep writes one record, at the pool's width capped at the unit count, with one observation per acceptance configuration, under a unit name listed in `calibrate_budgets.UNITS`; a record under an unlisted name would be ignored, as if the conformance sweep had never run pooled on this machine. The inline pool runs each unit at submission in unit order and the futures resolve in reverse, and each configuration's highest reading belongs to its middle unit, which resolves neither first nor last: a fan-in that recorded a unit's peak under another configuration, or kept its first or last reading rather than its highest, would fail. The controller's own reading goes in its own field."""
-        self._pool(monkeypatch)
-        assert "conform-sweep" in {name for unit in cb.UNITS for name in unit.pool_units}
+    def test_every_unit_is_an_ams_sweep_process_of_the_per_edit_length(self, monkeypatch, tmp_path):
+        """Every unit is handed the facts file written for the run, the font beside the tables, the unit, the maximum length and no window ceiling, since its walk keeps every window its texts reach but the pinned ones until its last text; the binary is built once, and the sweep's summary is written beside the font."""
+        handed, built = self._sweep(monkeypatch, tmp_path)
+        summary = run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=3)
         units = run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH)
-        monkeypatch.setattr(run_build_gates, "peak_rss_self_bytes", lambda: 10**9)
-        readings = [0] * len(units)
+        assert len(handed) == len(units) and {
+            sweep_unit for _facts, _font, sweep_unit, _length, _windows in handed
+        } == set(units)
+        assert built == ["built"]
+        assert {(facts.name, font, length, windows) for facts, font, _unit, length, windows in handed} == {
+            ("facts.json", tmp_path / "Senior-Regular.otf", conform.SWEEP_MAX_LENGTH, None)
+        }
+        assert not summary["pass"] and (tmp_path / "conform_summary.json").is_file()
+
+    def test_a_sweep_files_one_conform_sweep_pool_record_at_any_width(self, monkeypatch, tmp_path):
+        """A conformance sweep at the per-edit maximum length writes one record, at its width capped at the unit count, with one observation per acceptance configuration, its units' highest peak, under a unit name listed in `calibrate_budgets.UNITS`; a record under an unlisted name would be ignored. Each configuration's highest reading belongs to its middle unit, and the units finish in no fixed order, so a fan-in that recorded a unit's peak under another configuration, or kept its first or last reading rather than its highest, would fail. A unit whose peak could not be read records none. The controller's own reading goes in its own field. Width 1 runs the same units one at a time and writes a record too."""
+        units = run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH)
+        readings: dict[int, int | None] = {}
         for rank, config in enumerate(conform.ACCEPTANCE_CONFIGS, start=1):
             slots = [slot for slot, unit in enumerate(units) if unit.config == config]
             for index, slot in enumerate(slots):
                 readings[slot] = 10 * rank + (2 if index == len(slots) // 2 else 1)
-        for jobs in (6, len(units) + 5):
-            monkeypatch.setattr(run_build_gates, "peak_footprint_self_bytes", iter(readings).__next__)
+        unread = next(slot for slot, unit in enumerate(units) if unit.config == "default")
+        readings[unread] = None
+
+        def unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
+            slot = units.index(sweep_unit)
+            time.sleep(0.001 * (len(units) - slot))
+            return self._swept(sweep_unit, max_length), readings[slot]
+
+        self._sweep(monkeypatch, tmp_path, unit)
+        assert "conform-sweep" in {name for entry in cb.UNITS for name in entry.pool_units}
+        monkeypatch.setattr(run_build_gates, "peak_rss_self_bytes", lambda: 10**9)
+        for jobs in (1, 6, len(units) + 5):
             before = len(ct.load_pool_records(ct.JOURNAL))
             run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=jobs)
-            records = ct.load_pool_records(ct.JOURNAL)[before:]
-            assert len(records) == 1
-            (record,) = records
+            (record,) = ct.load_pool_records(ct.JOURNAL)[before:]
             assert record["unit"] == "conform-sweep"
             assert record["width"] == min(jobs, len(units))
             assert record["worker_peak_rss_bytes"] == {
@@ -835,21 +752,27 @@ class TestConformFanIn:
             assert record["controller_peak_rss_bytes"] == 10**9
             assert record["worker_reading"] == "footprint"
 
-    def test_a_serial_or_deep_sweep_files_no_pool_record(self, monkeypatch, tmp_path):
-        """The serial conformance sweep starts no pool to measure. A deeper sweep's unit holds its maximum length's windows in memory, a different load from a per-edit unit's, so it must not be recorded as a conformance-sweep unit."""
-        self._pool(monkeypatch)
-        run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=1)
+    def test_a_deeper_sweep_files_no_pool_record(self, monkeypatch, tmp_path):
+        """A deeper sweep's unit holds more windows than a per-edit unit's, a different load, so it must not be recorded as a conformance-sweep unit."""
+        self._sweep(monkeypatch, tmp_path)
         run_build_gates.run_font_conformance(
             out_dir=tmp_path, max_length=conform.SWEEP_MAX_LENGTH + 1, jobs=6
         )
         assert ct.load_pool_records(ct.JOURNAL) == []
 
-    def test_the_sweep_writes_the_same_summary_at_every_width(self, monkeypatch, tmp_path):
-        """Width 1 runs `conform.run_conformance`, one whole walk per configuration, and wider widths run the pooled fan-in over the units, whose futures resolve here in reverse. The report is byte-identical at every width, up to one process per unit, so changing the conformance sweep's width does not change its report."""
-        self._pool(monkeypatch)
-        units = len(run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH))
+    def test_the_sweep_writes_the_same_summary_at_every_width_and_in_any_finishing_order(
+        self, monkeypatch, tmp_path
+    ):
+        """The units finish in reverse slot order where the width lets them, and the report is byte-identical at every width, one at a time included, up to one process per unit, since each configuration's units merge in slot order and the configurations in `conform.ACCEPTANCE_CONFIGS` order."""
+        units = run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH)
+
+        def unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
+            time.sleep(0.002 * (len(units) - units.index(sweep_unit)))
+            return self._swept(sweep_unit, max_length), 7
+
+        self._sweep(monkeypatch, tmp_path, unit)
         written = {}
-        for jobs in (1, 2, 6, units):
+        for jobs in (1, 2, 6, len(units)):
             run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=jobs)
             written[jobs] = (tmp_path / "conform_summary.json").read_bytes()
         assert len(set(written.values())) == 1
@@ -857,236 +780,43 @@ class TestConformFanIn:
         assert list(summary["divergences_by_kind"]) == [
             f"kind-{config}" for config in conform.ACCEPTANCE_CONFIGS
         ]
+        assert summary["notes"] == ["mode-0", "mode-1"]
 
-    def test_the_parent_absorbs_only_what_its_units_left_to_absorb(self, monkeypatch, tmp_path, capsys):
-        """Each settlement configuration's units reach rows of one file version and return what they settled fresh; the parent ORs the reaches and submits an absorb only for a configuration whose units settled a window fresh (`ss03`) or left a live row unreached (`ss04`, whose units reach two of its four rows). The others hold a current memo, get no task, and print `fresh=0 pruned=0 written=no`. The parent prints one `[t] settle_memo` line per settlement configuration in configuration order, an absorbed one ending with the absorb's path and row counts, and each absorb's peak joins the pool record as `<config> absorb`."""
-        self._pool(monkeypatch)
-        absorbed = self._memos(
-            monkeypatch,
-            tmp_path,
-            {"ss04": {"a": (0,), "b": (0, 1), "c": (1,)}},
-            parts=[("ss03", "b")],
-        )
-        run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=6)
-        assert set(absorbed) == {"ss03", "ss04"}
-        (part,), identity, flags, prune, discard = absorbed["ss03"]
-        assert part == conform.FreshMemo((), 1, 6, 1) and identity == (1, 2, 3, 4) and prune and not discard
-        assert flags == b"\x01" * self.ROWS
-        assert absorbed["ss04"][0] == [] and absorbed["ss04"][2] == b"\x01\x01\x00\x00"
-        lines = [line for line in capsys.readouterr().err.splitlines() if line.startswith("[t] settle_memo ")]
-        assert [line.split()[2] for line in lines] == list(conform.SETTLEMENT_CONFIGS)
-        tails = {line.split()[2]: line.split(" ", 4)[4] for line in lines}
-        assert tails["ss03"] == (
-            "loaded=4 stale=0 fresh=1 pruned=0 written=yes index=rebuilt standing=4 kept=4 patched=0 dropped=0"
-        )
-        assert tails["ss04"] == (
-            "loaded=4 stale=0 fresh=0 pruned=2 written=yes index=rebuilt standing=4 kept=2 patched=0 dropped=2"
-        )
-        for config in ("default", "ss05", "ss03+ss05"):
-            assert tails[config] == "loaded=4 stale=0 fresh=0 pruned=0 written=no"
-        (record,) = ct.load_pool_records(ct.JOURNAL)
-        assert {name for name in record["worker_peak_rss_bytes"] if name.endswith(" absorb")} == {
-            "ss03 absorb",
-            "ss04 absorb",
-        }
-
-    def test_units_that_mapped_two_versions_of_the_file_prune_nothing(self, monkeypatch, tmp_path, capsys):
-        """When one of `ss03`'s units mapped another version of the file than the others, their flags index two row sets, so the parent warns and its absorb keeps every row (`prune=False`) while still merging the unit's fresh windows, even though every other unit's reach leaves rows unreached. A configuration whose units agree, reach every row, and settled nothing fresh still gets no absorb."""
-        self._pool(monkeypatch)
-        absorbed = self._memos(
-            monkeypatch,
-            tmp_path,
-            {"ss03": {"a": (0,), "b": (0,), "c": (1,)}},
-            parts=[("ss03", "c")],
-            other=("ss03", "c"),
-        )
-        run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=6)
-        assert set(absorbed) == {"ss03"}
-        (part,), _identity, _flags, prune, discard = absorbed["ss03"]
-        assert part == conform.FreshMemo((), 1, 6, 1) and not prune and not discard
-        out, err = capsys.readouterr()
-        assert "settle-memo-ss03.bin was mapped at more than one version by ss03's units" in out + err
-        tails = {
-            line.split()[2]: line.split(" ", 4)[4]
-            for line in err.splitlines()
-            if line.startswith("[t] settle_memo ")
-        }
-        assert tails["ss03"] == (
-            "loaded=4 stale=0 fresh=1 pruned=0 written=yes index=rebuilt standing=4 kept=4 patched=0 dropped=0"
-        )
-
-    def test_a_unit_that_retired_its_store_makes_the_absorb_discard_the_file(self, monkeypatch, tmp_path):
-        """A unit whose probe found the file corrupt retired its store and reached nothing. Its configuration gets an absorb even with no fresh window, and the absorb is told to discard the file's rows rather than carry them into the rewrite."""
-        self._pool(monkeypatch)
-        absorbed = self._memos(monkeypatch, tmp_path, {}, retired=("ss05", "a"))
-        run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=6)
-        assert set(absorbed) == {"ss05"}
-        parts, identity, _flags, _prune, discard = absorbed["ss05"]
-        assert parts == [] and identity == (1, 2, 3, 4) and discard
-
-    def test_a_unit_that_raises_cancels_the_units_still_queued_and_absorbs_nothing(
-        self, monkeypatch, tmp_path
-    ):
-        """When the first unit raises, the sweep re-raises its error once the unit already running has finished, having submitted no more than the pool's width and cancelled what was still queued. No absorb is submitted, so no memo is pruned from a partial set of units, and no summary is written."""
-        self._pool(monkeypatch)
-        absorbed = self._memos(monkeypatch, tmp_path, {})
-        monkeypatch.setattr(
-            run_build,
-            "_spawn_pool",
-            lambda jobs, units, max_tasks_per_child=None: ThreadPoolExecutor(max_workers=1),
-        )
+    def test_a_unit_that_raises_starts_no_more_and_writes_nothing(self, monkeypatch, tmp_path):
+        """At width 2, when the first unit raises, the sweep re-raises its error having started no more than the width's units, and writes no summary."""
         ran: list[str] = []
 
-        def unit(
-            spec,
-            font_path,
-            config,
-            last,
-            max_length,
-            glyphs,
-            guard_verdicts,
-            settle_memo,
-            memo_to,
-            spec_path,
-            kern_sides=None,
-        ):
-            ran.append(config)
-            if config in conform.OVERLAY_CONFIGS:
+        def unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
+            ran.append(sweep_unit.config)
+            if sweep_unit.config in conform.OVERLAY_CONFIGS:
                 raise ValueError("the overlay failed")
             time.sleep(0.2)
-            return conform.ConformanceConfigResult(config=config), 1, None
+            return conform.ConformanceConfigResult(config=sweep_unit.config), 1
 
-        monkeypatch.setattr(run_build_gates, "_conformance_unit", unit)
+        self._sweep(monkeypatch, tmp_path, unit)
         with pytest.raises(ValueError, match="the overlay failed"):
             run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=2)
         assert ran[0] in conform.OVERLAY_CONFIGS
         assert len(ran) <= 2 < len(run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH))
-        assert absorbed == {}
         assert not (tmp_path / "conform_summary.json").exists()
 
-    def test_a_short_count_raises_before_its_configuration_is_absorbed(self, monkeypatch, tmp_path):
-        """A configuration whose units shaped fewer texts than every text of its lengths raises before the summary is written and before its own absorb is submitted, so neither a green nor a memo pruned from a partial walk can follow from it. A configuration whose units all finished and checked before it (`default`) has been absorbed already, from its own units alone, and the segment each unit shipped its fresh windows in is unlinked whether or not an absorb mapped it."""
-        self._pool(monkeypatch)
-        absorbed = self._memos(
-            monkeypatch, tmp_path, {}, parts=[("default", "a"), ("ss04", "a")], lose=("ss04", "c")
-        )
-        names: list[str] = []
-        shipping = shared_segments.ship
+    def test_a_short_count_raises_before_the_summary_is_written(self, monkeypatch, tmp_path):
+        """A configuration whose units shaped fewer texts than every text of its lengths raises, naming it, before the summary is written, so no green can follow from it."""
 
-        def ship(pieces, name):
-            names.append(name)
-            return shipping(pieces, name)
+        def unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
+            result = self._swept(sweep_unit, max_length)
+            if (sweep_unit.config, sweep_unit.last) == ("ss04", "c"):
+                result.sequences -= 1
+            return result, 1
 
-        monkeypatch.setattr(shared_segments, "ship", ship)
+        self._sweep(monkeypatch, tmp_path, unit)
         expected = sum(len(self.ALPHABET) ** length for length in range(1, conform.SWEEP_MAX_LENGTH + 1))
         with pytest.raises(
             RuntimeError,
             match=rf"conformance sweep\[ss04\]: its units shaped {expected - 1} texts, not the {expected}",
         ):
             run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=6)
-        assert set(absorbed) == {"default"}
         assert not (tmp_path / "conform_summary.json").exists()
-        assert len(names) == 2
-        for name in names:
-            with pytest.raises(FileNotFoundError):
-                shared_memory.SharedMemory(name, track=False)
-        assert not list(tmp_path.glob(f"{run_build_gates.SWEEP_SCRATCH_PREFIX}*"))
-
-    def test_the_sweeps_file_is_the_same_whatever_order_its_units_finish_in(
-        self, monkeypatch, tmp_path, capsys
-    ):
-        """Every unit of `default` restates one window with an outcome of its own, so the outcome the file keeps is the last unit's its absorb reads. The parent hands the absorb its units' fresh windows in unit-slot order, so whether the units finish in slot order or the reverse, the file, its first base, comes out byte for byte as the absorb writes it from the units in slot order. Each unit reads the parent's spec dump and runs in a process of its own, and the parent reports the most its units' segments held at once on its `[t] conform_fan_in` line."""
-        self._pool(monkeypatch)
-        memo = conform.SettleMemoFile(tmp_path / "settle-memo-default.bin", "stamp")
-        monkeypatch.setattr(conform, "settle_memo_files", lambda out_dir, spec, inputs: {"default": memo})
-        edge = ("#EDGE",) * 4
-
-        def fresh(symbol):
-            outcome = cast(conform._Outcome, (f"settled-{symbol}", "", ""))
-            windows = [
-                cast(conform._Window, ("shared", "#EDGE", *edge)),
-                cast(conform._Window, (f"qs{symbol}", "#EDGE", *edge)),
-            ]
-            return conform._fresh_memo([(window, outcome) for window in windows])
-
-        def swept(*args, settle_memo=None, last=None, **kwargs):
-            result = self._swept(*args, settle_memo=settle_memo, last=last, **kwargs)
-            if settle_memo is not None:
-                result.memo_reach = conform.MemoReach(
-                    None, False, 0, 0, 0, 0, zlib.compress(b"", 1), fresh(last), 0.0
-                )
-            return result
-
-        monkeypatch.setattr(conform, "_conformance_config", swept)
-        adopted: list[Path] = []
-        monkeypatch.setattr(run_build.kernel_exec, "adopt_spec_dump", lambda spec, path: adopted.append(path))
-        widths: list = []
-
-        def pool(jobs, units, max_tasks_per_child=None):
-            widths.append(max_tasks_per_child)
-            return _InlinePool()
-
-        monkeypatch.setattr(run_build, "_spawn_pool", pool)
-        written = {}
-        for name, order in (
-            ("slot", lambda futures: futures),
-            ("reverse", lambda futures: list(reversed(futures))),
-        ):
-            monkeypatch.setattr(
-                run_build_gates,
-                "wait",
-                lambda futures, return_when, order=order: (order(list(futures)), set()),
-            )
-            run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=4)
-            head = row_delta.read_head(tmp_path, memo.path.name)
-            assert head is not None and not head.segments
-            written[name] = (tmp_path / head.base.name).read_bytes()
-            for path in tmp_path.glob(f"{memo.path.name}*"):
-                path.unlink()
-        reference = tmp_path / "reference.bin"
-        conform.absorb_settle_memo(
-            memo,
-            None,  # pyright: ignore[reportArgumentType]
-            [fresh(symbol) for symbol in self.ALPHABET],
-            emit=lambda finished: conform._put_settle_memo(finished, reference),
-        )
-        assert written["slot"] == written["reverse"] == reference.read_bytes()
-        units = run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH)
-        assert adopted == [Path("parent-spec.json")] * 2 * len(units)
-        assert widths == [1, 1]
-        fan_in = [
-            entry
-            for entry in ct.parse_inner_timings(capsys.readouterr().out)
-            if entry["label"] == "conform_fan_in"
-        ]
-        assert len(fan_in) == 2 and all(entry["memo_held_gb"] >= 0 for entry in fan_in)
-
-    def test_a_dead_sweeps_segments_are_unlinked_by_the_next_sweep(self, tmp_path):
-        """A SIGKILL of a pooled conformance sweep's whole process group skips every exit, so the segments its units shipped and no absorb mapped stay in the kernel. The next sweep over the same out directory unlinks them by the names the dead sweep recorded under it, and keeps a running sweep's record."""
-        finished = subprocess.Popen([sys.executable, "-c", ""])
-        finished.wait()
-        dead = tmp_path / f"{run_build_gates.SWEEP_SCRATCH_PREFIX}{finished.pid}"
-        dead.mkdir()
-        (dead / shared_segments.SEGMENT_RECORD).write_text("0123456789ab 3\n")
-        left = run_build_gates._sweep_segment_names("0123456789ab", 3)[1]
-        shared_memory.SharedMemory(left, create=True, size=8, track=False).close()
-        live = tmp_path / f"{run_build_gates.SWEEP_SCRATCH_PREFIX}{os.getppid()}"
-        live.mkdir()
-        with run_build_gates._SweepSegments(tmp_path, 2) as segments:
-            assert len({segments.name(0), segments.name(1)}) == 2
-            assert not dead.exists() and live.is_dir()
-            assert run_build_gates._sweep_scratch(tmp_path).is_dir()
-            with pytest.raises(FileNotFoundError):
-                shared_memory.SharedMemory(left, track=False)
-            shared_memory.SharedMemory(segments.name(1), create=True, size=8, track=False).close()
-        with pytest.raises(FileNotFoundError):
-            shared_memory.SharedMemory(segments.name(1), track=False)
-        assert not run_build_gates._sweep_scratch(tmp_path).exists()
-
-    def test_the_unit_worker_and_the_absorb_pickle_for_spawn(self):
-        """The inline pool never pickles what it runs, but a spawn pool pickles every submission by module and name, so a nested wrapper would pass every other test here and fail only on the first real pooled conformance sweep."""
-        for task in (run_build_gates._conformance_unit, run_build_gates._absorb_memo):
-            assert pickle.loads(pickle.dumps(task)) is task
 
 
 class TestGatesOnly:

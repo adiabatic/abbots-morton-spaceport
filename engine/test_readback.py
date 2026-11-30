@@ -21,7 +21,9 @@ from engine.pipeline import (
     run_build,
 )
 from engine.pipeline.model import KernBlock, KernFollower, KernRecord, VariationSelector
+from engine.pipeline.shapers import Shaper
 from engine.tools import cycle_timings as ct
+from engine.tools import sweep_exec
 
 CONFIGS = ("default", "ss03")
 
@@ -48,22 +50,13 @@ def built(tmp_path_factory):
 
 
 class TestOverlayCase:
-    """The conformance sweep's overlay case on the real mini font. Under ss10, HarfBuzz shapes every text up to `OVERLAY_MAX_LENGTH` as per-letter copies at zero offset with their `hmtx` advances, with nothing formed and nothing attached."""
+    """The conformance sweep's overlay case on the real mini font, swept by the sweep binary (`sweep_exec.sweep_font`). Under ss10, HarfBuzz shapes every text up to `OVERLAY_MAX_LENGTH` as per-letter copies at zero offset with their `hmtx` advances, with nothing formed and nothing attached."""
 
-    def test_the_overlay_case_passes_on_the_mini_font(self, built):
+    def test_the_overlay_case_passes_on_the_mini_font(self, built, tmp_path):
         spec = fixtures.mini_spec()
         font_path, _plan, _cursive, _copies = built
-        result = conform._conformance_config(
-            conform.Shaper(font_path),
-            spec,
-            "ss10",
-            conform.spec_alphabet(spec),
-            conform.splitting_boundary_chars(spec),
-            {},
-            None,
-            conform.SWEEP_MAX_LENGTH,
-            None,
-        )
+        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font_path, spec, None, None)
+        result = sweep_exec.sweep_font(spec, facts, font_path, "ss10", conform.SWEEP_MAX_LENGTH)
         assert result.divergences_by_kind == {}
         assert result.exemplars == []
         alphabet = len(conform.spec_alphabet(spec))
@@ -901,7 +894,7 @@ class TestTheKernLookup:
         assert any(line.startswith("kern (one-zwnj)") for line in report["divergences"])
 
     def test_harfbuzz_kerns_a_break_once_adjacent_across_one_zwnj_and_under_ss10(self, kerned):
-        shaper = conform.Shaper(kerned.fonts["kerned"])
+        shaper = Shaper(kerned.fonts["kerned"])
         none = frozenset()
         plain = shaper.shape(IT + PEA, none, kern=False)[0]["x_advance"]
         assert shaper.shape(IT + PEA, none)[0]["x_advance"] == plain - 50
@@ -913,23 +906,14 @@ class TestTheKernLookup:
         assert shaper.shape(IT + PEA, ss10)[0]["x_advance"] == copy - 50
         assert shaper.shape(IT + ZWNJ + PEA, ss10)[0]["x_advance"] == copy - 50
 
-    def test_the_sweep_checks_every_break_against_the_compiled_assignment(self, kerned):
+    def test_the_sweep_checks_every_break_against_the_compiled_assignment(self, kerned, tmp_path):
+        """The sweep binary over the kerned font finds nothing under the assignment the font was compiled from, and diverges by kern and split with every value zero, and by kern side with no leading sides or with one facing pair dropped."""
         spec = kerned.spec
-        glyphs = kerned.cell_glyphs
+        font = kerned.fonts["kerned"]
 
         def sweep(sides):
-            return conform._conformance_config(
-                conform.Shaper(kerned.fonts["kerned"]),
-                spec,
-                "default",
-                conform.spec_alphabet(spec),
-                conform.splitting_boundary_chars(spec),
-                {cell: record.name for cell, record in glyphs.items()},
-                conform.anchors_in_font_units({record.name: record for record in glyphs.values()}),
-                3,
-                None,
-                kern_sides=sides,
-            )
+            facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font, spec, kerned.cell_glyphs, sides)
+            return sweep_exec.sweep_font(spec, facts, font, "default", 3)
 
         assert sweep(kerned.sides).divergences_by_kind == {}
         unkerned = conform.KernSides(
@@ -1067,7 +1051,7 @@ class TestTheFullFont:
 
     def test_the_namer_dot_keeps_its_height_after_a_latin_letter_or_digit(self, full):
         """At a word start a `·` before a Short letter is lowered; after a Latin letter or digit it is a mid-word middot and keeps its height, as in the shipped font. A ZWNJ after the dot still keeps it from lowering."""
-        shaper = conform.Shaper(full.font)
+        shaper = Shaper(full.font)
         none = frozenset()
         it = chr(0xE670)
 

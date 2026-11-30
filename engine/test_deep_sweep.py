@@ -1,11 +1,9 @@
-"""Tests for the on-demand deep sweep's decisions, with the sweep stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at and the price per unit that width comes from, the units it splits the configurations into and how it merges them back, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the counts that follow from it, how the runner shares its width between units of every kind and kills every unit's process when one fails, the progress report's interval, estimate, and lines, how each unit's count reaches the parent's reports, and the targeted mode's texts, units, price, runner, and green record. Every unit's sweep is `ams-sweep sweep-font`, the overlay's and the cosmetic configurations' as well as each settlement unit's, which `engine/test_sweep_font.py` holds equal to `conform._conformance_config` and runs through this runner over a mini font, and so is a targeted unit's, over its list of texts, which that file holds equal to the Python targeted unit it restates; `engine/test_conform.py` checks that the units partition a configuration's texts."""
+"""Tests for the on-demand deep sweep's decisions, with the sweep stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at and the price per unit that width comes from, the units it splits the configurations into and how it merges them back, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the counts that follow from it, the progress report's interval, estimate, and lines, how each unit's count reaches the parent's reports, and the targeted mode's texts, units, price, runner, and green record. Every unit's sweep is `ams-sweep sweep-font`, the overlay's and the cosmetic configurations' as well as each settlement unit's and each targeted unit's, which `engine/test_sweep_font.py` states the results of and runs through this runner over a mini font, merging each configuration's units to the result one sweep of the whole configuration gives; the runner the per-edit sweep shares, its width, its order and its teardown when a unit fails, is `engine/test_sweep_runner.py`'s."""
 
 import dataclasses
 import gzip
 import json
 import os
-import queue
-import signal
 import subprocess
 import threading
 import time
@@ -16,7 +14,7 @@ import pytest
 from engine.pipeline import conform, model, row_delta, table
 from engine.pipeline.model import ResolvedSpec
 from engine.tools import artifact_cycle as ac
-from engine.tools import console, cycle_paths, deep_sweep, memory_budget, peak_rss
+from engine.tools import console, cycle_paths, deep_sweep, memory_budget, peak_rss, sweep_runner
 
 MACHINE_48_GIB = 51_539_607_552
 MACHINE_HP_DESKTOP = 32_700_000_000
@@ -690,8 +688,21 @@ def _process() -> subprocess.Popen:
     return cast(subprocess.Popen, _Process())
 
 
+def _diverge(result: conform.ConformanceConfigResult, divergence: conform.Divergence) -> None:
+    """Record `divergence`, its text's first, into `result` as a unit's tally does: counted by kind, each kind's first appearance at its text's length and its `itertools.product` rank over `TOY_ALPHABET`, and kept in full while fewer than `conform.EXEMPLAR_LIMIT` are."""
+    text = divergence.text
+    rank = 0
+    for symbol in text:
+        rank = rank * len(TOY_ALPHABET) + TOY_ALPHABET.index(symbol)
+    kinds = result.divergences_by_kind
+    kinds[divergence.kind] = kinds.get(divergence.kind, 0) + 1
+    result.first_seen.setdefault(divergence.kind, (len(text), rank, 0))
+    if len(result.exemplars) < conform.EXEMPLAR_LIMIT:
+        result.exemplars.append(conform.DivergenceExemplar(divergence, len(text), rank))
+
+
 def _thread_sweep(tmp_path, monkeypatch, swept):
-    """Point `run_sweep` at `swept` in place of `_exhaustive_unit` for every unit, whatever its kind, handed what `_exhaustive_unit` is: the spec, the facts file, the font, the unit, the maximum length, the plan's window ceiling and the unit's `child`. The sweep binary, the spec dump, the facts file and the output directory are stubbed, and each configuration's text count is taken from the toy alphabet at the maximum length (`run_build_gates.config_texts`)."""
+    """Point `run_sweep` at `swept` in place of `sweep_runner.exhaustive_unit` for every unit, whatever its kind, handed what `sweep_runner.exhaustive_unit` is: the spec, the facts file, the font, the unit, the maximum length, the plan's window ceiling and the unit's `child`. The sweep binary, the spec dump, the facts file and the output directory are stubbed, and each configuration's text count is taken from the toy alphabet at the maximum length (`run_build_gates.config_texts`)."""
     monkeypatch.setattr(deep_sweep.sweep_exec, "ensure_built", lambda: None)
     monkeypatch.setattr(deep_sweep.kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
     monkeypatch.setattr(
@@ -699,7 +710,7 @@ def _thread_sweep(tmp_path, monkeypatch, swept):
     )
     monkeypatch.setattr(conform, "spec_alphabet", lambda spec: TOY_ALPHABET)
     monkeypatch.setattr(deep_sweep.run_build, "OUT_DIR", tmp_path)
-    monkeypatch.setattr(deep_sweep, "_exhaustive_unit", swept)
+    monkeypatch.setattr(sweep_runner, "exhaustive_unit", swept)
 
 
 def test_the_sweep_reports_the_counts_its_units_store_on_the_report_interval(tmp_path, monkeypatch):
@@ -783,7 +794,6 @@ def test_the_units_merge_per_configuration_and_a_short_count_records_nothing(tmp
             time.sleep(0.01 * (len(TOY_ALPHABET) - ranks[unit.last]))
         config = unit.config
         result = conform.ConformanceConfigResult(config=config)
-        tally = conform.DivergenceTally(result, TOY_ALPHABET)
         lengths = range(1, _longest(config, max_length) + 1)
         for text in (
             text for length in lengths for text in conform.sweep_texts(TOY_ALPHABET, length, unit.last)
@@ -791,7 +801,7 @@ def test_the_units_merge_per_configuration_and_a_short_count_records_nothing(tmp
             result.sequences += 1
             if config in lost and text == "aa":
                 result.sequences -= 1
-            tally.append(conform.Divergence(text, config, 0, "want", "got", f"kind-{text[-1]}"))
+            _diverge(result, conform.Divergence(text, config, 0, "want", "got", f"kind-{text[-1]}"))
         return result, 1
 
     _thread_sweep(tmp_path, monkeypatch, swept)
@@ -871,88 +881,6 @@ def test_a_unit_that_raises_cancels_the_units_still_queued(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="unit 0 failed"):
         deep_sweep.run_sweep(_plan(units), max_length, 1, report_every=60.0)
     assert ran == [0]
-
-
-def _mixed_units() -> tuple[deep_sweep.SweepUnit, ...]:
-    """The overlay and a cosmetic configuration between settlement units."""
-    return (
-        deep_sweep.SweepUnit("ss10", None, 1),
-        deep_sweep.SweepUnit("default", "a", 1),
-        deep_sweep.SweepUnit(conform.COSMETIC_CONFIGS[0], None, 1),
-        deep_sweep.SweepUnit("default", "b", 1),
-        deep_sweep.SweepUnit("default", "c", 1),
-        deep_sweep.SweepUnit("ss03", "a", 1),
-    )
-
-
-def test_the_runner_keeps_jobs_units_running_in_their_order_whatever_their_kind():
-    """`_run_units` two at a time over units of every kind, the overlay and a cosmetic configuration among settlement units, each on a thread of its own and held until the test releases it: the first two start together and no third until one finishes, and then the next in slot order takes the freed slot whichever kind finished, so every kind shares the width. A unit whose peak cannot be read records none, and each configuration records its units' highest peak."""
-    units = _mixed_units()
-    started: queue.Queue[int] = queue.Queue()
-    gates = {slot: threading.Event() for slot in range(len(units))}
-
-    def on_thread(slot: int, child: deep_sweep.UnitChild):
-        child.spawned(_process())
-        started.put(slot)
-        assert gates[slot].wait(timeout=30)
-        return conform.ConformanceConfigResult(config=units[slot].config, sequences=1), (
-            None if slot == 4 else 100 + slot
-        )
-
-    outcome: dict = {}
-    runner = threading.Thread(
-        target=lambda: outcome.update(
-            ran=deep_sweep._run_units(units, 2, 60.0, lambda slot: deep_sweep.OnThread(on_thread, (slot,)))
-        )
-    )
-    runner.start()
-    assert {started.get(timeout=10), started.get(timeout=10)} == {0, 1}
-    with pytest.raises(queue.Empty):
-        started.get(timeout=0.3)
-    for freed, taken in ((1, 2), (0, 3), (3, 4), (2, 5)):
-        gates[freed].set()
-        assert started.get(timeout=10) == taken
-    gates[4].set()
-    gates[5].set()
-    runner.join(timeout=30)
-    collected, peaks = outcome["ran"]
-    assert sorted(collected) == list(range(len(units)))
-    assert peaks == {"ss10": 100, conform.COSMETIC_CONFIGS[0]: 102, "default": 103, "ss03": 105}
-
-
-@pytest.mark.parametrize("error", [ValueError("unit 2 failed"), KeyboardInterrupt()])
-def test_a_failing_unit_kills_the_running_processes_and_starts_no_more(error):
-    """Three units at once, the first two each in a real process that would sleep for a minute, and two more queued. When the third raises, an error or the KeyboardInterrupt a stop signal raises (`artifact_cycle.stop_signals`), the run re-raises it within seconds, both running processes have been killed and reaped by their units, and the queued units never start. Once the run has killed its processes, a process a unit reports after that is killed as it is reported."""
-    units = tuple(deep_sweep.SweepUnit("default", symbol, 1) for symbol in "abcde")
-    processes: dict[int, subprocess.Popen] = {}
-    spawned = {slot: threading.Event() for slot in range(2)}
-    began: list[int] = []
-
-    def sleeper(slot: int, child: deep_sweep.UnitChild):
-        began.append(slot)
-        if slot == 2:
-            for event in spawned.values():
-                assert event.wait(timeout=30)
-            raise error
-        process = subprocess.Popen(["sleep", "60"])
-        processes[slot] = process
-        child.spawned(process)
-        spawned[slot].set()
-        process.wait()
-        return conform.ConformanceConfigResult(config="default", sequences=1), None
-
-    clock = time.monotonic()
-    with pytest.raises(type(error)):
-        deep_sweep._run_units(units, 3, 60.0, lambda slot: deep_sweep.OnThread(sleeper, (slot,)))
-    assert time.monotonic() - clock < 20
-    assert sorted(began) == [0, 1, 2]
-    assert all(process.returncode == -signal.SIGKILL for process in processes.values())
-    assert sorted(processes) == [0, 1]
-    children = deep_sweep._Children()
-    children.kill()
-    late = _Process()
-    children.add(0, cast(subprocess.Popen, late))
-    assert late.killed
 
 
 TEA, FEE = "\ue652", "\ue658"
