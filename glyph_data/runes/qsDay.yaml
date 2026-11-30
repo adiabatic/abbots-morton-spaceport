@@ -194,3 +194,11 @@ kern:
 - {right: {family: qsAwe}, by: -3}
 - {right: {family: qsOx}, by: -3}
 - {right: {family: qsFoot}, by: -1}
+- {stance: full, right: {glyph: quoteleft}, by: -1}
+- {stance: half, right: {glyph: quoteleft}, by: -1}
+- {stance: full, right: {glyph: quoteright}, by: -1}
+- {stance: half, right: {glyph: quoteright}, by: -1}
+- {stance: full, right: {glyph: quotedblleft}, by: -1}
+- {stance: half, right: {glyph: quotedblleft}, by: -1}
+- {stance: full, right: {glyph: quotedblright}, by: -1}
+- {stance: half, right: {glyph: quotedblright}, by: -1}

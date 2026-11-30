@@ -74,3 +74,7 @@ kern:
 - {right: {family: qsOx}, by: -1}
 - {right: {family: qsOy}, by: -1}
 - {right: {family: qsFoot}, by: -1}
+- {right: {glyph: quoteleft}, by: -1}
+- {right: {glyph: quoteright}, by: -1}
+- {right: {glyph: quotedblleft}, by: -1}
+- {right: {glyph: quotedblright}, by: -1}

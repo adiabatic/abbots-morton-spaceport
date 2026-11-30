@@ -250,5 +250,7 @@ kern:
 - {right: {family: qsIt}, by: -1}
 - {right: {family: qsEt}, by: -1}
 - {right: {family: qsEight}, by: -1}
+- {stance: climbing-loop, right: {family: qsOx}, by: -1}
+- {stance: loop, right: {family: qsOx}, by: -1}
 - {right: {family: qsOy}, by: -2}
 - {right: {family: qsFoot}, by: -1}
