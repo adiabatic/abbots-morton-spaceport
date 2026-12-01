@@ -183,7 +183,7 @@ kern_groups:
     kern:
     - {right: {class: runes}, by: -1}
   dashes:
-    glyphs: [uni2010, uni2011, uni2012, endash, emdash]
+    glyphs: [hyphen, uni2010, uni2011, uni2012, endash, emdash]
     kern:
     - {right: {family: qsPea}, by: -2}
 ```

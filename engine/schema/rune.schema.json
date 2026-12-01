@@ -528,7 +528,7 @@
       "required": ["kern"],
       "oneOf": [{"required": ["glyphs"]}, {"required": ["except"]}],
       "properties": {
-        "glyphs": {"description": "The marks this group holds, each one of the registry's `kern_glyphs`.\n\nExample: `[uni2010, uni2011, uni2012, endash, emdash]`.", "type": "array", "items": {"$ref": "#/$defs/glyphName"}, "minItems": 1},
+        "glyphs": {"description": "The marks this group holds, each one of the registry's `kern_glyphs`.\n\nExample: `[hyphen, uni2010, uni2011, uni2012, endash, emdash]`.", "type": "array", "items": {"$ref": "#/$defs/glyphName"}, "minItems": 1},
         "except": {"description": "Written instead of `glyphs`: the group holds every one of the registry's `kern_glyphs` but these.\n\nExample: `[qsAngleParenLeft, qsAngleParenRight]`, for every mark the font draws at its full advance.", "type": "array", "items": {"$ref": "#/$defs/glyphName"}, "minItems": 1},
         "kern": {"$ref": "#/$defs/glyphKernBlock"}
       }
