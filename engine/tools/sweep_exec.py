@@ -161,9 +161,18 @@ def harfbuzz_version() -> str:
     return run(["harfbuzz-version"]).decode().strip()
 
 
+class _Spellings(dict[int, str]):
+    """Each code point's spelling in `_texts_input`'s form, its hexadecimal digits and a space, made the first time `str.translate` asks for it."""
+
+    def __missing__(self, codepoint: int) -> str:
+        spelling = self[codepoint] = f"{codepoint:X} "
+        return spelling
+
+
 def _texts_input(texts: Sequence[str]) -> bytes:
-    """The texts as the binary reads them, `shape`'s input and `sweep-font --texts=`'s: one text a line, its code points in hexadecimal separated by spaces."""
-    return "".join(" ".join(f"{ord(ch):X}" for ch in text) + "\n" for text in texts).encode()
+    """The texts as the binary reads them, `shape`'s input and `sweep-font --texts=`'s: one text a line, its code points in hexadecimal separated by spaces. One `str.translate` spells a text, its last space giving way to the newline, in about a third of the time formatting each code point takes; a targeted unit's thread spells the unit's texts before it starts the unit's process (`sweep_font_reaped`), holding the interpreter's lock while it does."""
+    spellings = _Spellings()
+    return "".join(text.translate(spellings)[:-1] + "\n" for text in texts).encode()
 
 
 class ShapedSlot(NamedTuple):
