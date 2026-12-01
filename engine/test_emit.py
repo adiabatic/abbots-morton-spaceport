@@ -405,10 +405,13 @@ class TestEmitGsub:
             "sub periodcentered' @qs_namer_short_followers by periodcentered.lowered;"
         )
         assert "@qs_namer_midword" not in fea
+        assert (
+            "uni200C periodcentered'" not in lookup_body
+        )  # without a mid-word row, nothing reads a ZWNJ before the dot
         assert plan.namer_midword == frozenset()
 
     def test_the_namer_dot_keeps_its_height_after_a_midword_glyph(self, spec, glyphs):
-        """After a Latin letter or digit a `·` is a mid-word middot, so the namer-dot stage ignores it there before a Short letter, between the ZWNJ guard and the lowering row, as the old font does. The plan records the class, so read-back checks the row, and the deep sweep's key gains a token for the backtrack shape."""
+        """After a Latin letter or digit a `·` is a mid-word middot, so the namer-dot stage ignores it there before a Short letter, between the ZWNJ guard and the lowering row, as the old font does. A ZWNJ ends the word, and HarfBuzz reads the mid-word row's backtrack through one, so a lowering row that names the ZWNJ comes between the guard and the mid-word row. The plan records the class, so read-back checks the rows, and the deep sweep's key gains a token for each backtrack shape."""
         plan = emit_gsub.emit_gsub(
             spec,
             {frozenset(): FakeDecision(_rules(spec, glyphs))},
@@ -418,14 +421,16 @@ class TestEmitGsub:
         fea = plan.fea_text
         assert "@qs_namer_midword = [a zero];" in fea
         lookup_body = fea.split("lookup qs_namer_dot_word_start {")[1].split("}")[0]
-        midword = "ignore sub @qs_namer_midword periodcentered' @qs_namer_short_followers;"
-        assert (
-            lookup_body.index("ignore sub periodcentered' uni200C;")
-            < lookup_body.index(midword)
-            < lookup_body.index("sub periodcentered' @qs_namer_short_followers by periodcentered.lowered;")
-        )
+        rows = [line.strip() for line in lookup_body.strip().splitlines()]
+        assert rows == [
+            "ignore sub periodcentered' uni200C;",
+            "sub uni200C periodcentered' @qs_namer_short_followers by periodcentered.lowered;",
+            "ignore sub @qs_namer_midword periodcentered' @qs_namer_short_followers;",
+            "sub periodcentered' @qs_namer_short_followers by periodcentered.lowered;",
+        ]
         assert plan.namer_midword == frozenset({"a", "zero"})
-        assert "namer-dot:midword-backtrack" in emit_gsub.behavior_classes(plan)
+        tokens = emit_gsub.behavior_classes(plan)
+        assert "namer-dot:midword-backtrack" in tokens and "namer-dot:zwnj-in-backtrack" in tokens
 
 
 class TestBehaviorClasses:

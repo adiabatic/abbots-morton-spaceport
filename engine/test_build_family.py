@@ -132,7 +132,9 @@ class TestJuniorsFeatures:
         assert f"[{' '.join(followers)}]" in fea
         assert "qsOwe.sole.ss06" in followers and "qsNo.flipped" in followers
         assert "[a zero]" in fea
-        assert "ignore sub @namer_midword periodcentered' @namer_short_followers;" in fea
+        after_zwnj = "sub uni200C periodcentered' @namer_short_followers by periodcentered.lowered;"
+        midword = "ignore sub @namer_midword periodcentered' @namer_short_followers;"
+        assert fea.index("ignore sub periodcentered' uni200C;") < fea.index(after_zwnj) < fea.index(midword)
 
 
 def test_mono_and_junior_build_from_a_root_that_holds_only_their_inputs(tmp_path):

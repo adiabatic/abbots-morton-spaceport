@@ -13,6 +13,7 @@ NO = ""  # ·No (Short)
 IT = ""  # ·It (Short)
 PEA = ""  # ·Pea (Tall)
 BAY = ""  # ·Bay (Deep)
+ZWNJ = "\u200c"
 
 LOWERED = "periodcentered.lowered"
 PLAIN = "periodcentered"
@@ -71,6 +72,21 @@ def test_midword_middot_stays_plain(variant: str, prefix: str) -> None:
 @pytest.mark.parametrize("text", [DOT + NO, " " + DOT + NO, "(" + DOT + NO, "‌" + DOT + NO])
 def test_namer_dot_lowers_at_word_start(variant: str, text: str) -> None:
     # The start of a run, and a position after a space, punctuation, or ZWNJ, all count as a word start.
+    assert _shape(variant, text).count(LOWERED) == 1
+
+
+@pytest.mark.parametrize("variant", _PROPORTIONAL)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" + ZWNJ + DOT + NO,
+        "1" + ZWNJ + DOT + NO,
+        "a" + ZWNJ + ZWNJ + DOT + NO,
+        "a" + ZWNJ + "\u2060" + DOT + NO,
+    ],
+)
+def test_namer_dot_lowers_after_a_zwnj_that_follows_an_orthodox_letter(variant: str, text: str) -> None:
+    # A ZWNJ ends the word, so a dot after one is at a word start even when an orthodox letter or digit comes before the ZWNJ, and still when another default-ignorable comes between the ZWNJ and the dot. HarfBuzz reads a rule's context through a ZWNJ unless the rule names it, so the mid-word row alone would see the letter.
     assert _shape(variant, text).count(LOWERED) == 1
 
 

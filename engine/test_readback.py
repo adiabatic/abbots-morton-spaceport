@@ -1025,7 +1025,7 @@ def _feature_lookups(font, table, tag):
 
 
 class TestTheFullFont:
-    """Read-back over a font that carries the Latin features the plan does not own (`readback._check_foreign`), the namer dot's mid-word row, a variation sequence, and Bold."""
+    """Read-back over a font that carries the Latin features the plan does not own (`readback._check_foreign`), the namer dot's mid-word row and the lowering row after a ZWNJ that comes with it, a variation sequence, and Bold."""
 
     def test_a_clean_full_build_verifies_and_records_the_foreign_lookups(self, full):
         report = _full_report(full)
@@ -1038,7 +1038,7 @@ class TestTheFullFont:
             and foreign["mark"] > 0
             and foreign["gpos_lookups"] >= foreign["kern"] + foreign["mark"]
         )
-        assert checked["namer_rows"] == 3
+        assert checked["namer_rows"] == 4
         assert checked["kern"]["pairs"] == len(full.kern.relation()) > 0
         assert checked["variation_sequences"] == {"sequences": 1, "glyphs": 1}
         assert checked["bold"]["overstruck"] > 0
@@ -1069,12 +1069,35 @@ class TestTheFullFont:
         assert dot("\u00e9\u00b7" + it) == ["periodcentered"]
         assert dot("\u00b7\u200c" + it) == ["periodcentered"]
 
+    def test_the_namer_dot_lowers_after_a_zwnj_that_follows_a_latin_letter(self, full):
+        """A ZWNJ ends the word, so a `\u00b7` after one is at a word start and lowers before a Short letter even when a Latin letter comes before the ZWNJ, as it does after a space. HarfBuzz skips default-ignorables in a backtrack unless the rule names them, so the mid-word row alone would read the `l` through the ZWNJ. The ZWNJ still counts when another default-ignorable HarfBuzz skips comes between it and the dot, a joiner alone ends no word, and a ZWNJ after the dot still keeps it from lowering."""
+        shaper = Shaper(full.font)
+        none = frozenset()
+        it = chr(0xE670)
+
+        def dot(text):
+            return [
+                glyph["name"]
+                for glyph in shaper.shape(text, none)
+                if glyph["name"].startswith("periodcentered")
+            ]
+
+        assert dot("l\u200c\u00b7" + it) == ["periodcentered.lowered"]
+        assert dot("l \u00b7" + it) == ["periodcentered.lowered"]
+        assert dot("3\u200c\u00b7" + it) == ["periodcentered.lowered"]
+        assert dot("l\u200c\u200c\u00b7" + it) == ["periodcentered.lowered"]
+        assert dot("l\u200c\u2060\u00b7" + it) == ["periodcentered.lowered"]
+        assert dot("l\u200d\u00b7" + it) == ["periodcentered"]
+        assert dot("l\u2060\u00b7" + it) == ["periodcentered"]
+        assert dot("l\u200c\u00b7\u200c" + it) == ["periodcentered"]
+        assert dot("l\u200c\u00b7l") == ["periodcentered"]
+
     def test_a_dropped_midword_row_is_a_divergence(self, full):
         plan = dataclasses.replace(full.plan, namer_midword=frozenset())
         report = readback.verify_font(
             full.font, plan, full.cursive, kern=full.kern, variation_sequences=full.variation.sequences
         )
-        assert _named(report, "namer dot: 3 rows, expected the guard row, and the lowering row")
+        assert _named(report, "namer dot: 4 rows, expected the guard row, and the lowering row")
 
     def test_a_foreign_lookup_that_substitutes_a_rune_glyph(self, full, tmp_path):
         def mutate(font):

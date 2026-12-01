@@ -10,7 +10,7 @@ It checks each cosmetic set's lookup (`_check_cosmetic`, `_check_cosmetic_regist
 
 It checks the `kern` feature against the kern plan (`_check_kern`): the feature holds no lookup after the `curs` lookups when the plan has no rule and the plan's one lookup there otherwise; that lookup's adjacent rules and its one-ZWNJ rules each give exactly the plan's (first glyph, second glyph) to value relation through their value lookups; and no glyph the lookup adjusts has an exit anchor, and no glyph it reads after one has an entry anchor, so the lookup cannot move a join.
 
-The full font also carries features the rune pipeline does not plan, from glyph_data/ (`compile_font`): GSUB's `ccmp`, and GPOS's `mark` and the Latin lookups of `kern` (`FOREIGN_GSUB_FEATURES`, `FOREIGN_GPOS_FEATURES`). They are allowed beside the planned ones, which must still be exactly as planned and in definition order, and `_check_foreign` holds them apart from the runes: each table's lookups split cleanly into those the planned features reach and those the foreign ones reach, with every foreign lookup defined first, as `compile_font` writes them; no foreign lookup substitutes a rune-owned glyph (`rune_owned`: every `qs` glyph, the boundary glyphs and the namer dot pair); and none positions a pair of two rune-owned glyphs, though one may move a rune glyph before a non-rune glyph, as the Latin rule that kerns every glyph before `j` does. The foreign lookup counts are recorded under `checked["foreign_lookups"]`. The namer dot's mid-word row (`emit_gsub`'s `namer_midword`) is checked with the namer-dot stage. The variation sequences are checked against the glyphs `run_build.mint_variation_glyphs` minted (`_check_variation_glyphs`): the cmap format 14 is exactly theirs, and no settlement class, outcome or other stage of the plan names one and no cursive lookup anchors one. Bold, when the build writes one, is checked against Regular (`verify_bold`): byte-identical layout tables and the same `usMaxContext`, cmap, glyph order and advances, and every outline Regular's widened by the overstrike, so every check above holds for Bold too.
+The full font also carries features the rune pipeline does not plan, from glyph_data/ (`compile_font`): GSUB's `ccmp`, and GPOS's `mark` and the Latin lookups of `kern` (`FOREIGN_GSUB_FEATURES`, `FOREIGN_GPOS_FEATURES`). They are allowed beside the planned ones, which must still be exactly as planned and in definition order, and `_check_foreign` holds them apart from the runes: each table's lookups split cleanly into those the planned features reach and those the foreign ones reach, with every foreign lookup defined first, as `compile_font` writes them; no foreign lookup substitutes a rune-owned glyph (`rune_owned`: every `qs` glyph, the boundary glyphs and the namer dot pair); and none positions a pair of two rune-owned glyphs, though one may move a rune glyph before a non-rune glyph, as the Latin rule that kerns every glyph before `j` does. The foreign lookup counts are recorded under `checked["foreign_lookups"]`. The namer dot's mid-word row (`emit_gsub`'s `namer_midword`) and the lowering row after a ZWNJ that comes with it are checked with the namer-dot stage. The variation sequences are checked against the glyphs `run_build.mint_variation_glyphs` minted (`_check_variation_glyphs`): the cmap format 14 is exactly theirs, and no settlement class, outcome or other stage of the plan names one and no cursive lookup anchors one. Bold, when the build writes one, is checked against Regular (`verify_bold`): byte-identical layout tables and the same `usMaxContext`, cmap, glyph order and advances, and every outline Regular's widened by the overstrike, so every check above holds for Bold too.
 
 The stage is a structural comparison with the plan only. It does not simulate shaping: it does not apply lookups to a buffer, compose stages, or decide which of two competing rules wins. It checks `pack_gsub`'s repack on the written bytes by decompiling the settlement lookup through `pack_gsub.per_glyph_sequences` and reassembling each input glyph's ordered rules into the plan's (`_reassemble`). The packer refines every rule into disjoint pieces over its family's atoms (`pack_gsub._refine`), so a plan rule is matched to a run of consecutive font rules with its outcome that lie inside it, miss each other, together cover it, and hold `uni200C` wherever it does short of the farthest slot on a side, since HarfBuzz skips a ZWNJ that a context slot does not hold. Pieces that overlap, that leave part of the plan rule uncovered, that sit out of order, or that drop such a `uni200C` are divergences. The reassembly never calls the packer's refinement, which would then be checking itself. Ordered rules are compared per input glyph for settlement and per lead glyph for formation, because first-match-wins only orders rules that share an input glyph, and feaLib may regroup the others. feaLib compiles each chained-context ruleset in whichever of the three formats is smallest, so the guarded formation is format 1 in a small font and format 3 in the shipped one, and the packed settlement lookup arrives as format 2, with a format-3 subtable for any rule the packer keeps whole, beside any format-2 subtable feaLib wrote itself.
 
@@ -855,50 +855,75 @@ def _check_settle(
 def _check_namer_dot(
     plan: GsubPlan, lookup: Any, lookups: list[Any], all_glyphs: frozenset[str], divergences: list[str]
 ) -> int:
-    """Check the namer-dot lookup: the ZWNJ guard row that keeps the dot from lowering across a word boundary, then, when the plan has mid-word glyphs, the row that keeps a dot after one of them (`plan.namer_midword`) at its height before a Short letter, then the row that lowers it before a Short letter."""
+    """Check the namer-dot lookup: the ZWNJ guard row that keeps the dot from lowering across a word boundary; then, when the plan has mid-word glyphs, the row that lowers a dot after a ZWNJ before a Short letter and the row that keeps a dot after one of them (`plan.namer_midword`) at its height before a Short letter; then the row that lowers it before a Short letter."""
     stage = "namer dot"
     assert plan.namer_dot_stage is not None
     dot, lowered, followers = plan.namer_dot_stage
     rows, problems = _chain_rows(lookup, all_glyphs)
     for problem in problems:
         divergences.append(f"{stage}: {problem}")
-    expected_rows = 3 if plan.namer_midword else 2
+    expected_rows = 4 if plan.namer_midword else 2
     if len(rows) != expected_rows:
         divergences.append(
-            f"{stage}: {len(rows)} rows, expected the guard row, {'the mid-word row, ' if plan.namer_midword else ''}and the lowering row"
+            f"{stage}: {len(rows)} rows, expected the guard row, {'the lowering row after a ZWNJ, the mid-word row, ' if plan.namer_midword else ''}and the lowering row"
         )
         return len(rows)
-    guard, *midword, lower = rows
+    guard, *word_start, lower = rows
     if guard.input != (frozenset({dot}),) or guard.lookahead != (frozenset({"uni200C"}),) or guard.records:
         divergences.append(
             f"{stage}: the guard row is {_slots_text(guard.input)} before {_slots_text(guard.lookahead)} with substitutions {list(guard.records)}, expected [{{{dot}}}] before [{{uni200C}}] with none"
         )
-    for row in midword:
+    if word_start:
+        after_zwnj, midword = word_start
+        _check_namer_lowering_row(
+            stage,
+            "the lowering row after a ZWNJ",
+            after_zwnj,
+            (frozenset({"uni200C"}),),
+            plan,
+            lookups,
+            divergences,
+        )
         if (
-            row.backtrack != (plan.namer_midword,)
-            or row.input != (frozenset({dot}),)
-            or row.lookahead != (followers,)
-            or row.records
+            midword.backtrack != (plan.namer_midword,)
+            or midword.input != (frozenset({dot}),)
+            or midword.lookahead != (followers,)
+            or midword.records
         ):
             divergences.append(
-                f"{stage}: the mid-word row is {len(row.backtrack[0]) if row.backtrack else 0} backtrack glyphs and {_slots_text(row.input)} before a {len(row.lookahead[0]) if row.lookahead else 0}-glyph class with substitutions {list(row.records)}, expected the plan's {len(plan.namer_midword)} mid-word glyphs and [{{{dot}}}] before the plan's {len(followers)} followers with none"
+                f"{stage}: the mid-word row is {len(midword.backtrack[0]) if midword.backtrack else 0} backtrack glyphs and {_slots_text(midword.input)} before a {len(midword.lookahead[0]) if midword.lookahead else 0}-glyph class with substitutions {list(midword.records)}, expected the plan's {len(plan.namer_midword)} mid-word glyphs and [{{{dot}}}] before the plan's {len(followers)} followers with none"
             )
-    if lower.input != (frozenset({dot}),) or lower.lookahead != (followers,):
+    _check_namer_lowering_row(stage, "the lowering row", lower, (), plan, lookups, divergences)
+    return len(rows)
+
+
+def _check_namer_lowering_row(
+    stage: str,
+    label: str,
+    row: _ChainRow,
+    backtrack: tuple[frozenset[str], ...],
+    plan: GsubPlan,
+    lookups: list[Any],
+    divergences: list[str],
+) -> None:
+    """Check one of the namer-dot rows that lower the dot: `backtrack` before the dot before the plan's followers, with one substitution at the dot that maps it to its lowered glyph."""
+    assert plan.namer_dot_stage is not None
+    dot, lowered, followers = plan.namer_dot_stage
+    if row.backtrack != backtrack or row.input != (frozenset({dot}),) or row.lookahead != (followers,):
         divergences.append(
-            f"{stage}: the lowering row is {_slots_text(lower.input)} before a {len(lower.lookahead[0]) if lower.lookahead else 0}-glyph follower class, expected [{{{dot}}}] before the plan's {len(followers)} followers"
+            f"{stage}: {label} is {_slots_text(row.backtrack)} then {_slots_text(row.input)} before a {len(row.lookahead[0]) if row.lookahead else 0}-glyph follower class, expected {_slots_text(backtrack)} then [{{{dot}}}] before the plan's {len(followers)} followers"
         )
-    if len(lower.records) != 1 or lower.records[0][0] != 0:
+    if len(row.records) != 1 or row.records[0][0] != 0:
         divergences.append(
-            f"{stage}: the lowering row carries substitutions {list(lower.records)}, expected one at sequence index 0"
+            f"{stage}: {label} carries substitutions {list(row.records)}, expected one at sequence index 0"
         )
-        return len(rows)
-    inner = _lookup_at(lookups, lower.records[0][1])
+        return
+    inner = _lookup_at(lookups, row.records[0][1])
     mapping = None if inner is None else _single_mapping(inner)
     if mapping != {dot: lowered}:
         divergences.append(
-            f"{stage}: the lowering row resolves through lookup {lower.records[0][1]} with mapping {mapping}, expected {{{dot!r}: {lowered!r}}}"
+            f"{stage}: {label} resolves through lookup {row.records[0][1]} with mapping {mapping}, expected {{{dot!r}: {lowered!r}}}"
         )
-    return len(rows)
 
 
 def _anchor_pair(anchor: Any) -> Anchor:

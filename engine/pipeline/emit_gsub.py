@@ -8,14 +8,14 @@ Lookups are defined in the order they must apply, because definition order fixes
 4. The ZWNJ lock: `sub uni200C @qs_entry_capable' by @qs_entry_locked`.
 5. The settlement rows' outcome lookups, registered in no feature and referenced by name from those rows. Each is a single substitution, and lookup k holds each input glyph's k-th distinct outcome, for the input glyphs whose rows name that many, so there are as many as the most outcomes any input glyph has (`_settle_outcome_lookups`). feaLib resolves `lookup NAME` through a dict, while an inline `by` makes it rescan every rule since the last `subtable;` for a compatible inner lookup, which is quadratic in the rows per family.
 6. One settlement lookup, `qs_settle`, of chained-context rows of the form `sub <backtrack> X' lookup NAME <lookahead>;`, with a `subtable;` break between input families and positive rules only. It is marked `useExtension` so that its per-rule format-3 subtables sit behind 32-bit Extension offsets. Without it, the depth-4 rules push the uint16 subtable-offset headroom below `readback.SUBTABLE_OFFSET_HEADROOM_FLOOR`.
-7. The namer-dot calt, after settlement: the dot is lowered before a Short letter, except before a ZWNJ and after a mid-word glyph. It is emitted here because `engine/pipeline/font_assembly.py`'s own namer-dot calt emits nothing for Senior: `compile_font` passes no context sets, so there is no `shorts` set. Its follower class includes the ss10 copies of the Short letters, so the dot still lowers under ss10. The mid-word glyphs (`namer_midword`, the Latin letters and digits `compile_font.FontSources.midword_glyphs` names) are the exception: after one, a `·` is a mid-word middot, as in Catalan `l·l`, and keeps its height. A font without Latin glyphs has no mid-word row. `namer_dot_lookup` writes the lookup and its classes, and `build_family` writes Junior's namer dot through it.
+7. The namer-dot calt, after settlement: the dot is lowered before a Short letter, except before a ZWNJ and after a mid-word glyph. It is emitted here because `engine/pipeline/font_assembly.py`'s own namer-dot calt emits nothing for Senior: `compile_font` passes no context sets, so there is no `shorts` set. Its follower class includes the ss10 copies of the Short letters, so the dot still lowers under ss10. The mid-word glyphs (`namer_midword`, the Latin letters and digits `compile_font.FontSources.midword_glyphs` names) are the exception: after one, a `·` is a mid-word middot, as in Catalan `l·l`, and keeps its height. A ZWNJ between the two ends the word, and the dot after it lowers. HarfBuzz reads the mid-word row's backtrack through a ZWNJ, so a lowering row that names the ZWNJ comes ahead of the mid-word row. A font without Latin glyphs has neither row. `namer_dot_lookup` writes the lookup and its classes, and `build_family` writes Junior's namer dot through it.
 8. One single-substitution lookup per cosmetic set (`model.cosmetic_features`), `qs_<set>_cosmetic`, registered under that set alone: each unjoined cell glyph a `cosmetic:` record redraws to its cosmetic copy (`run_build.mint_cosmetic_glyphs`). It comes last, so every settlement row and the namer dot have read the cell glyph before it is redrawn, and the set changes no join.
 
 The rules are read by duck typing against `table.Rule`: `input_glyph`, `backtrack`, `look1` to `look4` (tuples of glyph labels or None), `outcome`, `joint`, and `provenance`. `look3` and `look4` are read with `getattr`, so tables without them still work. A live `look3` compiles to a third lookahead class after `look2`, the raw third slot a depth-3 record reads, and a live `look4` to a fourth. The rule lists of all configurations in `tables_by_config` are folded into one by exact-duplicate union, after each configuration's raw labels are renamed to its marker copies (`model.raw_rename_map`). Two rules with the same window key and different outcomes raise EmitError.
 
-Before returning, `emit_gsub` asserts that no locked copy or ZWNJ lock output appears in a raw lookahead class, that every glyph a rule names is in the planned glyph set, that the only `ignore sub` rows are the namer-dot guard and the generated late-formation guard rows, and that every emitted row and every table rule are matched to each other (`_assert_fold_sources`).
+Before returning, `emit_gsub` asserts that no locked copy or ZWNJ lock output appears in a raw lookahead class, that every glyph a rule names is in the planned glyph set, that the only `ignore sub` rows are the namer-dot lookup's ZWNJ guard and mid-word row and the generated late-formation guard rows, and that every emitted row and every table rule are matched to each other (`_assert_fold_sources`).
 
-Besides the FEA text, the plan holds a structured copy of every stage: the ss10 input map, the guarded formation rows and plain ligatures, the per-feature marker substitutions, the settlement rows, the namer-dot row pair, the calt lookup order, and the cosmetic substitutions. Each structured row is recorded where its FEA line is appended, so the two are always in the same order. `engine/pipeline/readback.py` checks the compiled font against this copy, and `behavior_classes` summarizes the HarfBuzz-facing shapes in it for the deep sweep. Nothing is parsed back out of the FEA text.
+Besides the FEA text, the plan holds a structured copy of every stage: the ss10 input map, the guarded formation rows and plain ligatures, the per-feature marker substitutions, the settlement rows, the namer-dot stage and its mid-word class, the calt lookup order, and the cosmetic substitutions. Each structured row is recorded where its FEA line is appended, so the two are always in the same order. `engine/pipeline/readback.py` checks the compiled font against this copy, and `behavior_classes` summarizes the HarfBuzz-facing shapes in it for the deep sweep. Nothing is parsed back out of the FEA text.
 """
 
 from __future__ import annotations
@@ -176,6 +176,7 @@ def behavior_classes(plan: GsubPlan) -> tuple[str, ...]:
         tokens.add("namer-dot")
         if plan.namer_midword:
             tokens.add("namer-dot:midword-backtrack")
+            tokens.add("namer-dot:zwnj-in-backtrack")
     for name in plan.calt_stages:
         if name not in _CALT_STAGE_NAMES:
             raise EmitError(
@@ -794,7 +795,7 @@ def namer_dot_lookup(
     midword: Iterable[str] = (),
     prefix: str = "qs_",
 ) -> NamerDotLookup:
-    """The lookup that lowers the namer dot before a follower (stage 7), with its classes, its names starting with `prefix`: it keeps the dot's height before a ZWNJ and after a mid-word glyph. `emit_gsub` writes Senior's through it and `build_family` Junior's, so the two fonts share the rule shape."""
+    """The lookup that lowers the namer dot before a follower (stage 7), with its classes, its names starting with `prefix`: it keeps the dot's height before a ZWNJ and after a mid-word glyph, and lowers a dot after a ZWNJ even when a mid-word glyph comes before the ZWNJ. Its rows are the ZWNJ guard, then, with mid-word glyphs, the lowering row after a ZWNJ and the mid-word row, then the lowering row. `emit_gsub` writes Senior's through it and `build_family` Junior's, so the two fonts share the rule shape."""
     followers_class = f"@{prefix}namer_short_followers"
     lines = [f"{followers_class} = [{' '.join(sorted(set(followers)))}];"]
     body = [
@@ -807,6 +808,8 @@ def namer_dot_lookup(
         midword_class = f"@{prefix}namer_midword"
         lines.append(f"{midword_class} = [{' '.join(names)}];")
         midword_ignore = f"ignore sub {midword_class} {dot_glyph}' {followers_class};"
+        # A dot after a ZWNJ is at a word start, but HarfBuzz reads the mid-word row's backtrack through the ZWNJ (and through any other default-ignorable), so a row that names the ZWNJ lowers the dot first. It follows the guard, so a dot between two ZWNJs keeps its height.
+        body.append(f"    sub uni200C {dot_glyph}' {followers_class} by {lowered_glyph};")
         body.append(f"    {midword_ignore}")
     body.append(f"    sub {dot_glyph}' {followers_class} by {lowered_glyph};")
     name = f"{prefix}namer_dot_word_start"
