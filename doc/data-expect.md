@@ -85,7 +85,7 @@ When `|` separates two Quikscript letter tokens, or `?` separates a pair that do
 
 So there is no need to write `.!half`, `.!alt`, and so on beside a `|` to assert that one glyph was not chosen because of the other. The checker checks this for letter-to-letter pairs only. Boundary tokens such as `◊space`, `◊ZWNJ`, and escaped punctuation are excluded, because they exist to influence the shape of their neighbors.
 
-`|` keeps this meaning even where the engine does not meet it. Settlement reads past a break, so a letter can settle to another shape beside a break than it takes alone, and a pin that writes `|` there fails as written instead of being reread. Such a pin is pending until the author rules on it ([Pending pins](#pending-pins)), or writes `|?|` (the next section) once the author accepts the change, as the Manual's `·Key |?| ·Utter.alt ~b~ ·May` does.
+`|` keeps this meaning even where the engine does not meet it. Settlement's lookahead reads past a break, so a letter can settle to another shape before a break than it takes alone, and a pin that writes `|` there fails as written instead of being reread. Such a pin is pending until the author rules on it ([Pending pins](#pending-pins)), or writes `|?|` (the next section) once the author accepts the change, as the Manual's `·Utter ~x~ ·May |?| ·Thaw` does.
 
 ### When the font legitimately leaks across a non-join: `|?|`
 
@@ -102,7 +102,7 @@ An element's `data-stylistic-set` (`"03"`, or several separated by spaces) turns
 A pin the engine disagrees with, pending the author's ruling, keeps the author's text and carries `data-expect-pending` with a short reason:
 
 ```html
-<span data-expect="·Key | ·Utter.alt ~b~ ·May" data-expect-pending="settlement reads across the break: ·Utter takes another shape after ·Key than alone">…</span>
+<span data-expect="·Utter ~x~ ·May | ·Thaw" data-expect-pending="settlement reads across the break: ·May takes another shape beside ·Thaw than alone">…</span>
 ```
 
 The suite reports a pending pin that fails as an expected failure, and fails a pending pin that passes, so the attribute cannot outlive the disagreement it records. The build's pin gate counts pending pins in its summary (`manual_pins_summary.json`) and does not fail on them. The attribute on each is the list of pins awaiting a ruling, and `WHATNEXT.md` points at them while any remains.
