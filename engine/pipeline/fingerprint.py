@@ -137,12 +137,13 @@ REVIEW_NON_BUILD_MODULES = frozenset(
         "landing.py",
         "kern_routes.py",
         "kern_writer.py",
+        "window_diff.py",
     }
 )
 
 
 def review_code_paths(repo_root: Path) -> list[Path]:
-    """Return engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale. serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py moves a pass's corpus into place and carries the store onto it. accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, and accept_sweep.py runs the accept's four-letter sweep and writes its record, which the build reads through sweep_record.py. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
+    """Return engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale. serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py moves a pass's corpus into place and carries the store onto it. accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, accept_sweep.py runs the accept's sweep and writes its record, which the build reads through sweep_record.py, and window_diff.py is the window diff that sweep runs first. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
     return sorted(
         path
         for path in (Path(repo_root) / "engine" / "review").glob("*.py")

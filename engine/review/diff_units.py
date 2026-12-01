@@ -9,9 +9,9 @@ A settlement row is a class-compressed rule over hundreds of windows, and one jo
 - A glyph unit is one glyph both fonts have that draws differently (`GlyphChange`, `glyph_changes`): its decomposed outline, its advance and left sidebearing, or its cursive anchors (`fingerprint.glyph_facts`, the anchors without the lookup each sits in). A bitmap, anchor or advance edit leaves the settlement and join tables as they were, so only this bucket shows it. A glyph only one font has is the row diff's business: a stance rename shows there as removed and added rows whose drawings match, which the ink check approves. The glyphs outside Quikscript count too, a Latin glyph's edit being as visible as a letter's.
 - A kern unit is one facing pair whose kern value moved (`KernChange`, `kern_changes`), from the snapshot's `kern.tsv` against the new build's by (leading side, following side), where a pair one table lacks has no value. It is drawn with kerning on (`Unit.kerning`, the fragment's `kerning`) and takes no verdict: the kerning view (`#view=kern`) is where kern values are authored and judged.
 
-Finding the texts, one configuration at a time (`UnitFinder.add_config`): a letter whose rows changed there (by its spelling, so a `.noentry` input is its letter, `spelling`) takes as candidates the certificates of its old rules (from the snapshot) and of its new rules (from the new windows head), and every text of at most three letters, boundary tokens among them, that holds it (the input sweep, `sweep_texts`, at `SWEEP_CONTEXT` letters of context), beside the texts the accept's four-letter sweep found under the configuration, when its record applies (`extra_texts`, `engine/review/sweep_record.py`). Each candidate is shaped in both fonts with kern off under the configuration, shortest first, and every position where the glyph that starts a cluster differs gives a substitution (`substitutions`), whichever letter is there. A join row takes the shortest text whose runs hold its two cells side by side in the font of each side the row exists on, from the shaped candidates, the kerning inventory's texts, the shortest candidate prefix that settles its left cell followed by its right letter and one more token or none (`UnitFinder._extended_texts`), and a bounded search: the two letters with a letter, a ZWNJ, a space, a namer dot or nothing on each side (`pair_texts`). A row no text is found for is a unit with no text.
+Finding the texts, one configuration at a time (`UnitFinder.add_config`): a letter whose rows changed there (by its spelling, so a `.noentry` input is its letter, `spelling`) takes as candidates the certificates of its old rules (from the snapshot) and of its new rules (from the new windows head), and every text of at most three letters, boundary tokens among them, that holds it (the input sweep, `sweep_texts`, at `SWEEP_CONTEXT` letters of context), beside the texts the accept's sweep found under the configuration, when its record applies (`extra_texts`, `engine/review/sweep_record.py`). Each candidate is shaped in both fonts with kern off under the configuration, shortest first, and every position where the glyph that starts a cluster differs gives a substitution (`substitutions`), whichever letter is there. A join row takes the shortest text whose runs hold its two cells side by side in the font of each side the row exists on, from the shaped candidates, the kerning inventory's texts, the shortest candidate prefix that settles its left cell followed by its right letter and one more token or none (`UnitFinder._extended_texts`), and a bounded search: the two letters with a letter, a ZWNJ, a space, a namer dot or nothing on each side (`pair_texts`). A row no text is found for is a unit with no text.
 
-The accept's sweep (`engine/review/accept_sweep.py`) runs one task a configuration and changed letter (`sweep_finds`): the letter's certificates and every text of at most four letters that holds it (`ACCEPT_SWEEP_CONTEXT`), shaped as above, keeping each cell change only a text longer than the corpus build's reach shows and the shortest such text, and the shortest longer text whose ink differs with every glyph name alike. The merge (`merge_sweep_finds`) keeps, by configuration, what no task's corpus-build candidates show, so a record with finds names changes the corpus does not show. A change that only a context longer than four letters shows can still be missed; diffing the window rows themselves is the sound fix.
+The accept's sweep (`engine/review/accept_sweep.py`) runs one task a configuration and changed letter (`sweep_finds`): the letter's corpus-build candidates, its certificates and every text of at most three letters that holds it, and the witnesses the accept's window diff made for its cell changes (`engine/review/window_diff.py`), which can be of any length, shaped as above, keeping each cell change only a witness shows and the shortest witness that shows it, and the shortest witness whose ink differs with every glyph name alike. The merge (`merge_sweep_finds`) keeps, by configuration, what no task's corpus-build candidates show, so a record with finds names changes the corpus does not show.
 
 A glyph unit's text (`glyph_units`) is the shortest certificate, of either table, whose rule settles to the glyph, shaped in the font of its side; else a code point the font maps to the glyph, alone, the one text a glyph outside Quikscript has; else the shortest kerning-inventory text that holds it. Each is taken only once a run of it holds the glyph, and the unit lists every configuration under which a run of it does. A glyph none of them holds is a unit with no text. A kern unit's text is the kerning inventory's witness of its pair (`pairs`, in `kern.tsv` order), or for a pair the new table lacks, the two letters alone.
 
@@ -52,10 +52,9 @@ from engine.validation.shaping import ShapeResult, Shaper, first_glyph_covering,
 EDGE = "#EDGE"
 BOUNDARY_GLYPHS = frozenset({"space", "uni200C", "periodcentered"})
 BOUNDARY_KINDS = {0x0020: "space", 0x00B7: "namer-dot", 0x200C: "zwnj"}
-# Letters of context around the letter a sweep text holds (`sweep_texts`): the corpus build's sweep, at most three letters with the letter itself, and the accept's sweep (`engine/review/accept_sweep.py`), at most four, which looks only for what the corpus build's cannot show (`sweep_finds`).
+# Letters of context around the letter a sweep text holds (`sweep_texts`): the corpus build's sweep, at most three letters with the letter itself. The accept's sweep (`engine/review/accept_sweep.py`) shapes the window diff's witnesses beside them, which reach whatever context a change needs (`sweep_finds`).
 SWEEP_CONTEXT = 2
-ACCEPT_SWEEP_CONTEXT = 3
-# How many texts one accept-sweep task returns whose ink differs with every glyph name alike (`sweep_finds`): the corpus build takes only the first such text that holds a letter whose rules changed as that letter's evidence (`UnitFinder.add_config`).
+# How many witnesses one accept-sweep task returns whose ink differs with every glyph name alike (`sweep_finds`): the corpus build takes only the first such text that holds a letter whose rules changed as that letter's evidence (`UnitFinder.add_config`).
 ACCEPT_SWEEP_QUIET_TEXTS = 1
 # How many of a change's shortest texts the fold tries before it takes the best of them.
 FOLD_CANDIDATES = 16
@@ -721,7 +720,7 @@ class UnitFinder:
         new_certificates: Sequence[tuple[str, tuple[int, ...] | None]] = (),
         extra_texts: Iterable[str] = (),
     ) -> ConfigCounts:
-        """Find the changes of one configuration's row diff. `old_certificates` and `new_certificates` are each table's (input label, certificate text) pairs, one per rule. `extra_texts` are candidates beside the certificates and the input sweep: the texts the accept's sweep found under this configuration (`engine/review/sweep_record.py`), which show changes the input sweep's context is too short for."""
+        """Find the changes of one configuration's row diff. `old_certificates` and `new_certificates` are each table's (input label, certificate text) pairs, one per rule. `extra_texts` are candidates beside the certificates and the input sweep: the witnesses the accept's sweep found showing a change under this configuration (`engine/review/sweep_record.py`), which show changes the input sweep's context is too short for."""
         start = time.perf_counter()
         shaped = self.fonts.shaped
         counts = self.counts.setdefault(config, ConfigCounts())
@@ -1084,7 +1083,7 @@ def _join_sort_key(change: JoinChange) -> tuple:
 
 @dataclass(frozen=True)
 class SweepFinds:
-    """What one task of the accept's sweep saw (`sweep_finds`): its configuration, its letter's rune and spelling, and how many texts it shaped; of the candidates the corpus build shapes for the letter too, the cell changes they show (`seen`), the runes their substitutions name (`substituted`), and the spellings of the configuration's changed letters that a candidate whose ink differs with every glyph name alike holds (`unattributed`); then, of the longer texts, each cell change no such candidate of the task shows, with the shortest text that shows it (`cells`), and the shortest whose ink differs with every glyph name alike (`quiet`, at most `ACCEPT_SWEEP_QUIET_TEXTS`). `peak_bytes` is the peak footprint of the process that ran it, 0 when unread."""
+    """What one task of the accept's sweep saw (`sweep_finds`): its configuration, its letter's rune and spelling, and how many texts it shaped; of the candidates the corpus build shapes for the letter too, the cell changes they show (`seen`), the runes their substitutions name (`substituted`), and the spellings of the configuration's changed letters that a candidate whose ink differs with every glyph name alike holds (`unattributed`); then, of the window diff's witnesses, each cell change no such candidate of the task shows, with the shortest witness that shows it (`cells`), and the shortest whose ink differs with every glyph name alike (`quiet`, at most `ACCEPT_SWEEP_QUIET_TEXTS`). `peak_bytes` is the peak footprint of the process that ran it, 0 when unread."""
 
     config: str
     rune: str
@@ -1107,10 +1106,10 @@ def sweep_finds(
     *,
     words: Iterable[str] = (),
     certificates: Iterable[str] = (),
+    witnesses: Iterable[str] = (),
     ordinary_context: int = SWEEP_CONTEXT,
-    context: int = ACCEPT_SWEEP_CONTEXT,
 ) -> SweepFinds:
-    """One task of the accept's sweep: shape in both fonts under `config`, kern-neutral, the letter's certificates and every text that holds its spelling `word` with at most `context` letters of the alphabet around it, fewest first (`sweep_layers`), and return what they show (`SweepFinds`). The certificates and the texts with at most `ordinary_context` letters of context are the corpus build's candidates for the letter (`UnitFinder.add_config`), and the longer texts are the ones its sweep cannot reach. `words` are the spellings of every letter whose rules changed under the configuration, the letters the corpus build credits a text whose ink differs with every glyph name alike to. The texts are made as they are shaped and never held as a list, so a task holds two shapers, their outlines and what it found."""
+    """One task of the accept's sweep: shape in both fonts under `config`, kern-neutral, the letter's certificates, every text that holds its spelling `word` with at most `ordinary_context` letters of the alphabet around it, fewest first (`sweep_layers`), and `witnesses`, and return what they show (`SweepFinds`). The certificates and the sweep texts are the corpus build's candidates for the letter (`UnitFinder.add_config`), and the witnesses are the texts the window diff made for the letter's cell changes (`engine/review/window_diff.py`), which no context bound limits; a witness that is a sweep text is shaped once, as a candidate. `words` are the spellings of every letter whose rules changed under the configuration, the letters the corpus build credits a text whose ink differs with every glyph name alike to. The sweep texts are made as they are shaped and never held as a list, so a task holds two shapers, their outlines and what it found."""
     seen: set[CellChange] = set()
     substituted: set[str] = set()
     unattributed: set[str] = set()
@@ -1122,8 +1121,11 @@ def sweep_finds(
     def candidates() -> Iterator[tuple[bool, str]]:
         for text in certificates:
             yield True, text
-        for total, text in sweep_layers(alphabet, word, context):
-            yield total <= ordinary_context, text
+        for _total, text in sweep_layers(alphabet, word, ordinary_context):
+            yield True, text
+        for text in dict.fromkeys(witnesses):
+            if word not in text or len(text) - len(word) > ordinary_context:
+                yield False, text
 
     for ordinary, text in candidates():
         before, after = fonts.runs(text, config)

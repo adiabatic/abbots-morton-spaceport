@@ -1,15 +1,15 @@
 """Accept the table-diff corpus's changes, and remake the accepted snapshot on a machine without it (doc/review-design.md §2.3).
 
-The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the four-letter sweep's record (below), and exits 1 when `--apply` would refuse. Its refusals, each with nothing written but that record, in this order:
+The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the accept sweep's record (below), and exits 1 when `--apply` would refuse. Its refusals, each with nothing written but that record, in this order:
 
 - the corpus under engine/out/review has no manifest that reads;
 - `make verdict-ready`'s blocking checks fail (`store_guards.readiness_refusal`), among them the snapshot row and the freshness of the corpus against the sources;
 - the corpus does not show engine/out/build: its after font is not Senior-Regular.otf byte for byte, or its `tables` component is not the stamp of that build's windows heads (`snapshot.tables_stamp`);
 - a pass holds the artifact cycle's pass lock (taken without waiting and held to the end, `store_guards.pass_lock`);
-- the four-letter sweep's record for the current inputs holds changes the corpus was not built with (`accept_sweep.refusal`), which the next `make artifact-cycle` adds to the corpus;
+- the accept sweep's record for the current inputs holds changes the corpus was not built with (`accept_sweep.refusal`), which the next `make artifact-cycle` adds to the corpus;
 - a human unit of the corpus is blank, skipped, rejected or neither.
 
-Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the four-letter sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs: every text of at most four letters that holds a letter whose rules changed, split across processes, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`). A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. `--retake` skips the sweep with the verdict checks.
+Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/review/window_diff.py`), then the shaping of those witnesses beside the corpus build's candidates, split across processes, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. `--retake` skips the sweep with the verdict checks.
 
 `--apply`, holding the pass lock and then the store's lock (`landing.locked`, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503), checks the verdicts again, then:
 
@@ -175,14 +175,16 @@ def span_line(manifest: Mapping | None, standing: Standing | None, root: Path) -
 
 
 def sweep_line(swept: Outcome | None, retake: bool) -> str:
-    """The plan's line for the four-letter sweep: what its record for these inputs found, that it runs once the refusals clear, or that `--retake` skips it. `swept` is the sweep's `accept_sweep.Outcome`, None when it did not run and no record answers for the inputs."""
+    """The plan's line for the accept's sweep: what its record for these inputs found, that it runs once the refusals clear, or that `--retake` skips it. `swept` is the sweep's `accept_sweep.Outcome`, None when it did not run and no record answers for the inputs."""
     if retake:
-        return "skip the four-letter sweep, as --retake skips the verdict checks"
+        return "skip the accept's sweep, as --retake skips the verdict checks"
     if swept is None or swept.record is None:
-        return "run the four-letter sweep once the refusals below clear, and refuse while it finds a change the corpus does not show"
+        return "run the accept's sweep once the refusals below clear, and refuse while it finds a change the corpus does not show"
     from engine.review import accept_sweep
 
-    return f"take the four-letter sweep's record {swept.path.name}, which found {accept_sweep.summary(swept.record)}"
+    return (
+        f"take the accept sweep's record {swept.path.name}, which found {accept_sweep.summary(swept.record)}"
+    )
 
 
 def plan_lines(
@@ -194,7 +196,7 @@ def plan_lines(
     stamp: str | None,
     sweep: str | None = None,
 ) -> list[str]:
-    """What `--apply` checks and writes, in its order: `sweep` is the four-letter sweep's line (`sweep_line`)."""
+    """What `--apply` checks and writes, in its order: `sweep` is the accept sweep's line (`sweep_line`)."""
     previous = snapshot.current(home)
     records = sum(1 for verdict in (standing.verdicts.values() if standing else ()) if verdict is not None)
     return [
@@ -241,7 +243,7 @@ def tables_current(tables: Path) -> bool:
 
 
 def default_sweep(*, store: Path, tables: Path, home: Path, run: bool = True) -> Outcome:
-    """The four-letter sweep over the current snapshot under `home` and the build in `tables`, with its record beside `store` (`accept_sweep.ensure`); with `run` unset it only reads the record that answers for these inputs."""
+    """The accept's sweep over the current snapshot under `home` and the build in `tables`, with its record beside `store` (`accept_sweep.ensure`); with `run` unset it only reads the record that answers for these inputs."""
     from engine.review import accept_sweep
 
     return accept_sweep.ensure(store=store, tables=tables, home=home, run=run)
@@ -262,7 +264,7 @@ def run(
     tell: Callable[[Path, str], bool] = tell_open_tabs,
     sweep: Callable[..., Outcome] | None = None,
 ) -> int:
-    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp (the retake's check), `take` takes the snapshot, `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), and `sweep(run=…)` is the four-letter sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs."""
+    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp (the retake's check), `take` takes the snapshot, `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), and `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs."""
     if sweep is None:
         sweep = functools.partial(default_sweep, store=store, tables=tables, home=home)
     if readiness is None:
@@ -326,7 +328,7 @@ def run(
         print(
             "dry run: nothing written"
             + (
-                f" but the four-letter sweep's record, {swept.path}, which the corpus build reads"
+                f" but the accept sweep's record, {swept.path}, which the corpus build reads"
                 if swept is not None and wrote
                 else ""
             )
@@ -381,7 +383,7 @@ def run(
         message = str(refused)
     print(
         f"ERROR: {message}. Nothing was written"
-        + (f" but the four-letter sweep's record, {swept.path}" if swept is not None and swept.swept else "")
+        + (f" but the accept sweep's record, {swept.path}" if swept is not None and swept.swept else "")
         + "."
     )
     return 1
@@ -390,7 +392,7 @@ def run(
 def _dry_sweep(
     sweep: Callable[..., Outcome], store: Path, manifest: Mapping, *, blocked: bool
 ) -> tuple[Outcome | None, str | None]:
-    """The dry run's four-letter sweep: with the refusals so far `blocked`, only the record that answers for the current inputs, else the sweep itself, holding the pass lock, so no pass starts while its pool runs; then the refusal the record makes, if any (`accept_sweep.refusal`). Returns the sweep's outcome, None when no record answers, and the refusal."""
+    """The dry run's sweep: with the refusals so far `blocked`, only the record that answers for the current inputs, else the sweep itself, holding the pass lock, so no pass starts while its pool runs; then the refusal the record makes, if any (`accept_sweep.refusal`). Returns the sweep's outcome, None when no record answers, and the refusal."""
     from engine.review import accept_sweep
 
     swept: Outcome | None = None

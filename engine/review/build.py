@@ -530,9 +530,9 @@ def build_table_diff(
     static_dir: Path = STATIC_DIR,
     sweep_path: Path | None = None,
     context: int = diff_units.SWEEP_CONTEXT,
-    accept_context: int = diff_units.ACCEPT_SWEEP_CONTEXT,
+    accept_method: str = sweep_record.METHOD,
 ) -> dict:
-    """Build the table-diff corpus into `out_dir`: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, and return the manifest. Each unit is one visible change (`diff_units`), in one of `diff_units.CLASSES`, shaped in the snapshot's font as before and the new build's as after, found with `context` letters of context around each changed letter. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept at `accept_context` beside this `context`, each configuration's texts it found are candidates beside the certificates, and the units they show are units like any other. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font, so the app shell and the kerning view still boot. The manifest's `configs` is every settled configuration, the universe every unit's config badge is resolved against, `table_rows` counts each configuration's changed rows and `font_changes` the redrawn glyphs and moved kern pairs (`FontChanges`), `baseline.commit` is the commit the snapshot stands for (`snapshot.pointer_commit`), and `inputs_fingerprint` is `fingerprint.table_diff_values` over the snapshot's record, the tables' stamp of `new_dir` (`snapshot.tables_stamp`) and the sweep record that applies (`sweep_record.component`). The written corpus is checked with `check_shards` before the build returns."""
+    """Build the table-diff corpus into `out_dir`: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, and return the manifest. Each unit is one visible change (`diff_units`), in one of `diff_units.CLASSES`, shaped in the snapshot's font as before and the new build's as after, found with `context` letters of context around each changed letter. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates, and the units they show are units like any other. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font, so the app shell and the kerning view still boot. The manifest's `configs` is every settled configuration, the universe every unit's config badge is resolved against, `table_rows` counts each configuration's changed rows and `font_changes` the redrawn glyphs and moved kern pairs (`FontChanges`), `baseline.commit` is the commit the snapshot stands for (`snapshot.pointer_commit`), and `inputs_fingerprint` is `fingerprint.table_diff_values` over the snapshot's record, the tables' stamp of `new_dir` (`snapshot.tables_stamp`) and the sweep record that applies (`sweep_record.component`). The written corpus is checked with `check_shards` before the build returns."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     new_dir = Path(new_dir)
@@ -554,7 +554,7 @@ def build_table_diff(
             tables_stamp,
             font_digests["after"],
             context,
-            accept_context,
+            accept_method,
         ),
     )
     fonts = diff_units.Fonts(before_font, after_font)

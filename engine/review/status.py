@@ -90,7 +90,6 @@ def table_diff_inputs(repo_root, snapshot_home=None, build_out=None) -> dict:
             tables,
             built / snapshot.FONT_NAME,
             diff_units.SWEEP_CONTEXT,
-            diff_units.ACCEPT_SWEEP_CONTEXT,
         ),
     )
 
@@ -140,7 +139,7 @@ def _freshness_check(
             detail += (
                 " The corpus was built with an accept-sweep record that no longer applies."
                 if current.get("accept_sweep") == sweep_record.NO_FINDS
-                else " The accept's four-letter sweep found changes this corpus does not show, which a corpus build adds."
+                else " The accept's sweep found changes this corpus does not show, which a corpus build adds."
             )
         return {"level": "fail", "detail": detail, "remedy": artifact_cycle_remedy, "components": components}
     fonts = manifest.get("fonts")

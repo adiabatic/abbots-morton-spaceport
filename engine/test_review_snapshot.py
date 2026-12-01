@@ -1,10 +1,11 @@
-"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`): what `take` writes from a build directory, its certificates' texts against the witness stage's spelling of the same token streams, the guard certificates, the digest and the directory it names, the `current` file and how many snapshots are kept, what `load` refuses, `install` and `find`, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit.
+"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`): what `take` writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates' texts against the witness stage's spelling of the same token streams, the guard certificates, the digest and the directory it names, the `current` file and how many snapshots are kept, what `load` refuses, `install` and `find`, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit.
 
-The build directory is a real table build of the pipeline's mini fixture spec (`run_build.build_tables`, which writes the tables and each configuration's windows head), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
+The build directory is a real table build of the pipeline's mini fixture spec (`run_build.build_tables`, which writes the tables and each configuration's windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
 """
 
 import gzip
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -50,10 +51,38 @@ def test_take_writes_every_configurations_tables_and_certificates_and_the_record
     }
     assert set(record["files"]) == expected
     assert sorted(path.name for path in taken.directory.iterdir()) == sorted(
-        expected | {snapshot.RECORD_NAME}
+        expected | {snapshot.RECORD_NAME, snapshot.WINDOWS_DIR}
     )
+    assert record["windows"] == {
+        config: {
+            "table_digest": table_module.windows_head(built, config).stamps[table_module.TABLE_DIGEST_STAMP]
+        }
+        for config in tablediff.SETTLED_CONFIGS
+    }
     assert snapshot.current(taken.directory.parent) == taken.directory
     assert snapshot.load(taken.directory).record == record
+
+
+def test_the_windows_rows_are_the_builds_placed_as_links(taken, built):
+    """Every configuration's windows output reads back from the snapshot as the build's, row for row, and each part is a hard link to the build's file, so it costs no space beside it."""
+    for config in tablediff.SETTLED_CONFIGS:
+        assert list(table_module.materialized_windows(taken.windows, config)) == list(
+            table_module.materialized_windows(built, config)
+        )
+        for part in table_module.windows_head(built, config).parts:
+            assert os.stat(taken.windows / part.name).st_ino == os.stat(built / part.name).st_ino
+
+
+def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(built, tmp_path):
+    """A build replaces its windows parts and head by renaming new files into place, so a snapshot linked to the old ones keeps reading them."""
+    moving = tmp_path / "moving"
+    shutil.copytree(built, moving)
+    taken = snapshot.take(moving, tmp_path / "home", spec=SPEC)
+    rows = list(table_module.materialized_windows(taken.windows, "ss04"))
+    run_build.build_tables(fixtures.mini_spec(), moving, inputs="fp-later")
+    assert table_module.windows_head(moving, "ss04").stamps[table_module.INPUTS_STAMP] == "fp-later"
+    assert snapshot.load(taken.directory).record == taken.record
+    assert list(table_module.materialized_windows(taken.windows, "ss04")) == rows
 
 
 def test_the_snapshot_tables_read_as_the_builds(taken, built):
@@ -161,6 +190,23 @@ def test_load_refuses_another_format_a_changed_file_and_a_digest_that_is_not_its
         snapshot.load(broken(record_edit(lambda record: record.update(tables_stamp="fp-other"))))
     with pytest.raises(snapshot.SnapshotError, match="names none of"):
         snapshot.load(broken(record_edit(lambda record: record["files"].pop(snapshot.FONT_NAME))))
+    with pytest.raises(snapshot.SnapshotError, match="every configuration's windows rows"):
+        snapshot.load(broken(record_edit(lambda record: record["windows"].pop("ss04"))))
+
+    def another_builds_windows(record: dict) -> None:
+        record["windows"]["ss04"] = {"table_digest": "0" * 64}
+        record["digest"] = snapshot._digest(record)
+
+    with pytest.raises(snapshot.SnapshotError, match="not the ones snapshot.json records"):
+        snapshot.load(broken(record_edit(another_builds_windows)))
+    base = table_module.windows_head(taken.windows, "ss04").base.name
+
+    def cut_base(directory: Path) -> None:
+        path = directory / snapshot.WINDOWS_DIR / base
+        path.write_bytes(path.read_bytes()[:-1])
+
+    with pytest.raises(snapshot.SnapshotError, match="not the ones their head records"):
+        snapshot.load(broken(cut_base))
 
 
 def test_a_snapshot_another_zlib_packed_reads_and_has_the_same_digest(taken, tmp_path):

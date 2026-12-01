@@ -71,6 +71,7 @@ def write_snapshot(repo: Path, *, current: bool = True) -> str:
             path.name: dict(zip(("sha256", "bytes"), snapshot._content(path)))
             for path in sorted(staging.iterdir())
         },
+        "windows": {},
     }
     record["digest"] = snapshot._digest(record)
     (staging / snapshot.RECORD_NAME).write_text(json.dumps(record), encoding="utf-8")
