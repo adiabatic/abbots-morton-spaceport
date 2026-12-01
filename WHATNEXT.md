@@ -2,8 +2,6 @@
 
 ## Open forks
 
-**Kerning a letter against a Latin letter or a digit.** The registry's kern glyphs are punctuation marks of `glyph_data/punctuation.yaml` (`doc/kerning-design.md` §9), so a Latin letter or a digit beside a Quikscript letter takes no kern record. The font's one kerning between a rune and such a glyph is `leave-space-for-j` in `glyph_data/opentype-features.yaml`, which reaches every glyph before Latin `j`. Opening the list to the other glyph files means reading their drawings into the tables' stamp, since the kern inventory draws them, and giving a glyph with an advance of its own an ink position the stage can compute.
-
 **How the kern records reach Junior.** Junior's letters never join, so its pairs are the ones ss10 reaches, and the author's ruling is that they kern (`doc/kerning-design.md` §1). Junior is built from each letter's isolated cell (`engine/pipeline/build_family.py`) and carries no kerning of the runes, so which of a rune's records Junior reads, and on top of which default spacing, since Junior lacks the Senior tightening, is open.
 
 **Can a stylistic set lift a refusal?** In `doc/core-idea.md` a stylistic set adds capability: an unlock enables a join that no stance declares by default, as ss05 does for ·Tea's both-baseline pairing, and taste vetoes are a separate layer on top of what is allowed. Whether a set can also lift a veto is undecided. The rune grammar cannot express such a lift: a `when:` condition's `feature:` names a single active `ssNN` (`featureTag` in `engine/schema/rune.schema.json`), so a `refuse` can be limited to configurations where a set is on, but never to those where it is off.
