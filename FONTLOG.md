@@ -4,6 +4,12 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.005
+
+Quikscript Senior sets letters after a hyphen-minus as it sets them after the other dashes, so the hyphen doesn’t touch the letter after it. Mono and Junior are unchanged.
+
+- Hyphen-minus -: every letter and ligature sits as far after it as after ‐ ‑ ‒ – —. All but these move a pixel farther from it: ·Pea, ·Bay, ·Thaw, ·They{,+Zoo,+Utter}, ·Vie, a ·See that curls over to join the next letter, ·J’ai{,+Utter}, ·Ye, ·Way{,+Utter}, ·Why{,+Utter} (·Why only when it doesn’t join the next letter), ·-ing, ·May (unless it joins the next letter at the baseline), ·No, ·Low, ·At, ·Ah, and ·Awe.
+
 ### 17.004
 
 Quikscript Senior sets letters a pixel closer after punctuation, so a mark sits as far from the letter after it as from the letter before it. Mono is unchanged, and Junior changes only in where the namer dot sits after a ZWNJ.
