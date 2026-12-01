@@ -121,6 +121,10 @@ policy:
         family: qsNo
         joined_at: none
       right: {family: qsMay}
+  - entry: baseline
+    when:
+      left: {family: qsKey}
+      right: {family: qsMay}
   prefer:
   - cell: {exit: none}
     when:
@@ -132,18 +136,6 @@ policy:
           - qsMay
           - qsIt
           - qsUtter
-  - cell: {exit: baseline}
-    when:
-      self: {entry: none}
-      right: {family: qsMay}
-    why: A bare ·Utter before ·May keeps the alternate baseline join; the mono x-height reach into a pulled-back ·May wins only when it buys a better join, as before ·May·May where the grounded ·May carries the chain on at the baseline.
-  - cell: {exit: x-height}
-    when:
-      self: {entry: none}
-      left: {is: boundary}
-      right:
-        family: qsMay
-        then: {family: qsThaw}
   - cell: {exit: baseline}
     over: {entry: baseline}
     when:
@@ -186,6 +178,17 @@ policy:
       left: {joined_at: x-height}
       right: {family: qsMay}
     why: 'if `·Utter.alt ~b~ ·May` works, then `·No ~x~ ·Utter.alt ~b~ ·May` should work too; we should have an ·Utter.alt that can connect to the previous letter at the x-height'
+  - cell: {exit: baseline}
+    when:
+      left:
+        family:
+        - qsKey
+        - qsNo
+      right: {family: qsMay}
+  - cell: {exit: baseline}
+    over: {entry: baseline}
+    when:
+      right: {family: qsMay}
   - cell: {entry: baseline}
     over: {entry: x-height}
     when:
