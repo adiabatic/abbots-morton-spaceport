@@ -15,7 +15,7 @@ These are the author's decisions, and each one closes a question the old font le
 - **The Senior tightening stays in the advance widths.** `engine/pipeline/font_assembly.py` trims a pixel from every Quikscript letter's advance, so no record states it.
 - **A break at a ZWNJ kerns exactly as the same two shapes kern at any other break.** The old font's rule that tightens ·He before any ZWNJ is not carried over.
 - **The editor shows joined pairs and does not edit them.**
-- **ss10 text kerns, and so does Junior.** Under ss10 no pair joins, so every pair of letters is a break between two isolated shapes, and those pairs take records like any other.
+- **ss10 text kerns, and Junior does not.** Under ss10 no pair joins, so every pair of letters is a break between two isolated shapes, and those pairs take records like any other. Junior draws the same isolated shapes at its own advances, a pixel wider than Senior's, and carries none of the runes' kerning.
 
 ## 2. The record
 

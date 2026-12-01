@@ -2,8 +2,6 @@
 
 ## Open forks
 
-**How the kern records reach Junior.** Junior's letters never join, so its pairs are the ones ss10 reaches, and the author's ruling is that they kern (`doc/kerning-design.md` §1). Junior is built from each letter's isolated cell (`engine/pipeline/build_family.py`) and carries no kerning of the runes, so which of a rune's records Junior reads, and on top of which default spacing, since Junior lacks the Senior tightening, is open.
-
 **Can a stylistic set lift a refusal?** In `doc/core-idea.md` a stylistic set adds capability: an unlock enables a join that no stance declares by default, as ss05 does for ·Tea's both-baseline pairing, and taste vetoes are a separate layer on top of what is allowed. Whether a set can also lift a veto is undecided. The rune grammar cannot express such a lift: a `when:` condition's `feature:` names a single active `ssNN` (`featureTag` in `engine/schema/rune.schema.json`), so a `refuse` can be limited to configurations where a set is on, but never to those where it is off.
 
 **How do extensions that are not for joins behave?** Core-idea makes a join extension a parametric adjustment that a stance owns, and the `extend` and `contract` records (`doc/engine-design.md` §3.3) always target an entry or exit at a named height. Whether an extension made for some other reason works the same way is undecided.
