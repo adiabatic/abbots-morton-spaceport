@@ -4,7 +4,7 @@
 //!
 //! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes `conform.sweep_texts`' ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`ams_kernel::walk::Walk::with_horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); The result does not depend on where the walk releases, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
 //!
-//! The per-text checks are the sweeps' only ones, here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last two, each stopping at its first divergence. A divergence is counted by kind, and the first [`EXEMPLAR_LIMIT`] kept in full ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
+//! The per-text checks are the sweeps' only ones, here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, its segments of up to [`SEGMENT_MEMO_LENGTH`] symbols shaped once a unit ([`SegmentMemo`]), then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last two, each stopping at its first divergence. A divergence is counted by kind, and the first [`EXEMPLAR_LIMIT`] kept in full ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
 //!
 //! Everything the checks read that is neither settlement nor shaping comes from the facts file `sweep_exec.sweep_facts` writes ([`Facts`]): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]; the overlay's features and each symbol's overlay label; and each cosmetic configuration's features and renames. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], the name the build gives such a cell's glyph. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, so there the fallback is reached only by a cell the font has no glyph for, which diverges by name.
 
@@ -1136,11 +1136,46 @@ pub struct UnitPlan<'a> {
 /// What the split-buffer check shapes one segment with: the code points in, the slots out.
 pub type ShapeSegment<'s> = dyn FnMut(&[u32], &mut Vec<Glyph>) -> Result<(), String> + 's;
 
-/// One unit's sweep: the shaper, the walk, the names, the expected name of each settled record the walk has handed out, and what the unit's kind adds ([`Kind`]): a cosmetic configuration's renames, or the overlay's label of each alphabet symbol by alphabet position.
+/// The longest segment whose shaping [`SegmentMemo`] keeps. A segment is a run of the alphabet's symbols that are not splitters, so over `n` of them the memo holds at most `n + n² + n³` shapings whatever the maximum length, and `artifact_cycle.CONFORM_SWEEP_UNIT_BYTES`' comment has what that adds to a unit. A segment recurs only where it fits beside a splitter in more than one of a unit's texts. At maximum length 4 a unit whose texts end in a letter shapes each of its `n²` three-symbol segments twice, and a unit whose texts end in a splitter keeps its `n³` and shapes each once; from maximum length 5 on they recur in every unit. Four-symbol segments recur only from maximum length 5 on, where a unit whose texts end in a splitter shapes each of its `n⁴` once and a unit whose texts end in a letter each of its `n³` twice, so keeping them would hold `n⁴` shapings, hundreds of megabytes, to save at most one shaping each.
+pub const SEGMENT_MEMO_LENGTH: usize = 3;
+
+/// The split-buffer check's shapings of the segments of up to [`SEGMENT_MEMO_LENGTH`] symbols, by the segment's code points, so that a unit shapes each such segment once ([`SegmentMemo::shape`]). A segment's slots depend on nothing but its code points, the font and the feature list, `kern` among it, and a unit shapes every segment over one font with one feature list: [`hb::Shaper::shape`] clears the buffer before each text, which resets its segment properties, its context and its random state, sets the same cluster level, leaves the flags at their default, and guesses the script, direction and language from the segment's own code points and the process's locale. So the slots the memo keeps are the slots shaping the segment again gives, and the check compares each text's whole-run shaping, which is never kept, with the same halves either way. What the memo does not do is shape a segment again after other texts, which only a HarfBuzz whose output depends on what it shaped before would tell apart.
+#[derive(Default)]
+pub struct SegmentMemo {
+    shaped: HashMap<(usize, [u32; SEGMENT_MEMO_LENGTH]), Vec<Glyph>>,
+}
+
+impl SegmentMemo {
+    /// Leaves `segment`'s slots in `out`, replacing what it held: the ones the memo keeps for it, or else `shape`'s, which it keeps when the segment has at most [`SEGMENT_MEMO_LENGTH`] symbols. `shape` failing is an error, and the memo keeps nothing for it.
+    pub fn shape(
+        &mut self,
+        segment: &[u32],
+        out: &mut Vec<Glyph>,
+        shape: impl FnOnce(&[u32], &mut Vec<Glyph>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if segment.len() > SEGMENT_MEMO_LENGTH {
+            return shape(segment, out);
+        }
+        let mut symbols = [0; SEGMENT_MEMO_LENGTH];
+        symbols[..segment.len()].copy_from_slice(segment);
+        let key = (segment.len(), symbols);
+        if let Some(slots) = self.shaped.get(&key) {
+            out.clear();
+            out.extend_from_slice(slots);
+            return Ok(());
+        }
+        shape(segment, out)?;
+        self.shaped.insert(key, out.clone());
+        Ok(())
+    }
+}
+
+/// One unit's sweep: the shaper, the split-buffer check's segment memo, the walk, the names, the expected name of each settled record the walk has handed out, and what the unit's kind adds ([`Kind`]): a cosmetic configuration's renames, or the overlay's label of each alphabet symbol by alphabet position.
 pub struct Unit<'i, 'f> {
     facts: &'f Facts,
     shaper: hb::Shaper,
     features: hb::Features,
+    segments: SegmentMemo,
     walk: Walk<'i>,
     names: Names,
     alphabet: Vec<RightToken>,
@@ -1241,6 +1276,7 @@ impl<'i, 'f> Unit<'i, 'f> {
             facts,
             shaper,
             features: hb::Features::new(&plan.features, &[])?,
+            segments: SegmentMemo::default(),
             walk,
             names,
             alphabet,
@@ -1399,13 +1435,18 @@ impl<'i, 'f> Unit<'i, 'f> {
                 .iter()
                 .any(|codepoint| self.facts.splitters.contains(codepoint))
             {
-                let (shaper, features) = (&mut self.shaper, &self.features);
+                let (shaper, features, segments) =
+                    (&mut self.shaper, &self.features, &mut self.segments);
                 check_split_buffer(
                     text,
                     shaped,
                     &hidden,
                     self.facts,
-                    &mut |segment, out| shaper.shape(segment, features, out),
+                    &mut |segment, out| {
+                        segments.shape(segment, out, |segment, out| {
+                            shaper.shape(segment, features, out)
+                        })
+                    },
                     &mut sink,
                 )?;
             }
@@ -1466,13 +1507,18 @@ impl<'i, 'f> Unit<'i, 'f> {
                 .iter()
                 .any(|codepoint| self.facts.splitters.contains(codepoint))
             {
-                let (shaper, features) = (&mut self.shaper, &self.features);
+                let (shaper, features, segments) =
+                    (&mut self.shaper, &self.features, &mut self.segments);
                 check_split_buffer(
                     text,
                     shaped,
                     &hidden,
                     self.facts,
-                    &mut |segment, out| shaper.shape(segment, features, out),
+                    &mut |segment, out| {
+                        segments.shape(segment, out, |segment, out| {
+                            shaper.shape(segment, features, out)
+                        })
+                    },
                     &mut sink,
                 )?;
             }
@@ -2025,6 +2071,110 @@ mod tests {
             vec![("split", 1)],
             "without the kern assignment the kern across the ZWNJ stays on the slot before it"
         );
+    }
+
+    /// The memo shapes a segment of up to [`SEGMENT_MEMO_LENGTH`] symbols once and gives its kept slots after that, telling segments of different lengths apart; a longer segment is shaped every time, and a shaping that fails is an error the memo keeps nothing for.
+    #[test]
+    fn a_short_segment_is_shaped_once_and_a_long_one_every_time() {
+        let mut memo = SegmentMemo::default();
+        let mut asked: Vec<Vec<u32>> = Vec::new();
+        let mut out: Vec<Glyph> = Vec::new();
+        let mut shape = |memo: &mut SegmentMemo, segment: &[u32], out: &mut Vec<Glyph>| {
+            memo.shape(segment, out, |segment, out| {
+                asked.push(segment.to_vec());
+                out.clear();
+                out.extend(
+                    (0u32..)
+                        .zip(segment)
+                        .map(|(cluster, codepoint)| slot(*codepoint, cluster, 100, 0)),
+                );
+                Ok(())
+            })
+            .expect("the stand-in shaper shapes");
+        };
+        let short: Vec<u32> = (0x61..).take(SEGMENT_MEMO_LENGTH).collect();
+        let long: Vec<u32> = (0x61..).take(SEGMENT_MEMO_LENGTH + 1).collect();
+        for _ in 0..2 {
+            out.push(slot(9, 9, 9, 9));
+            shape(&mut memo, &short, &mut out);
+            assert_eq!(
+                out.iter().map(|glyph| glyph.id).collect::<Vec<_>>(),
+                short,
+                "the slots replace what the buffer held"
+            );
+            shape(&mut memo, &[0x61], &mut out);
+            shape(&mut memo, &long, &mut out);
+        }
+        assert_eq!(
+            asked,
+            vec![short.clone(), vec![0x61], long.clone(), long.clone()]
+        );
+        let failed = memo.shape(&[0x7A], &mut out, |_segment, _out| {
+            Err("no shaper".to_owned())
+        });
+        assert_eq!(failed, Err("no shaper".to_owned()));
+        let mut retried = false;
+        memo.shape(&[0x7A], &mut out, |_segment, out| {
+            retried = true;
+            out.clear();
+            Ok(())
+        })
+        .expect("the stand-in shaper shapes");
+        assert!(retried, "a failed shaping is not kept");
+    }
+
+    /// Through the memo the split-buffer check finds what it finds shaping every segment again: each text's own segments, the kept ones and the ones shaped for it, against its whole-run shaping, whose divergence it reports however the halves were shaped before.
+    #[test]
+    fn a_memoized_split_buffer_finds_what_reshaping_finds() {
+        let facts = facts();
+        let text = [0x61, ZWNJ, 0x62];
+        let positions = [1, 3, 2];
+        fn halves(segment: &[u32], out: &mut Vec<Glyph>) -> Result<(), String> {
+            out.clear();
+            out.push(match segment {
+                [0x61] => slot(2, 0, 300, 0),
+                [0x62] => slot(3, 0, 400, 0),
+                _ => unreachable!("the text has two segments"),
+            });
+            Ok(())
+        }
+        let mut memo = SegmentMemo::default();
+        let mut shaped = 0;
+        let fulls = [
+            [slot(2, 0, 250, 0), slot(1, 1, 0, 0), slot(3, 2, 400, 0)],
+            [slot(2, 0, 250, 0), slot(1, 1, 0, 0), slot(3, 2, 400, 50)],
+            [slot(2, 0, 250, 0), slot(1, 1, 0, 0), slot(3, 2, 400, 0)],
+        ];
+        let mut found: Vec<Vec<(&str, u64)>> = Vec::new();
+        for full in &fulls {
+            let hidden = zwnj_slots(&text, full);
+            let mut result = UnitResult::default();
+            let mut fresh = UnitResult::default();
+            {
+                let mut sink = sink_for(&mut result, &text, &positions);
+                check_split_buffer(
+                    &text,
+                    full,
+                    &hidden,
+                    &facts,
+                    &mut |segment, out| {
+                        memo.shape(segment, out, |segment, out| {
+                            shaped += 1;
+                            halves(segment, out)
+                        })
+                    },
+                    &mut sink,
+                )
+                .expect("the stand-in shaper shapes");
+                let mut sink = sink_for(&mut fresh, &text, &positions);
+                check_split_buffer(&text, full, &hidden, &facts, &mut halves, &mut sink)
+                    .expect("the stand-in shaper shapes");
+            }
+            assert_eq!(result, fresh);
+            found.push(result.by_kind);
+        }
+        assert_eq!(shaped, 2, "each segment is shaped once");
+        assert_eq!(found, vec![vec![], vec![("split", 1)], vec![]]);
     }
 
     /// A facts file reads into its per-glyph tables, its overlay and its cosmetic renames, and one whose per-glyph list is short, which names a glyph twice, which is in another format, whose overlay labels are not one a symbol, or which gives one configuration's cosmetic features twice is refused with a message naming what is wrong.
