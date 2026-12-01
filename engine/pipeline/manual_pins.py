@@ -4,6 +4,8 @@ The pages are the repository's transcription of what The Manual requires letters
 
 A pin the engine disagrees with pending the author's ruling carries `corpus.PENDING_ATTRIBUTE`. The gate counts such a pin in its summary and does not fail on it, whether it fails as expected or passes; the suite fails on a pending pin that passes, so the mark cannot go stale. A pin the vocabulary or the grammar rejects (`check.UnknownModifier`, a token that does not fit the text) fails the gate whether or not it is pending.
 
+The build's skip key holds neither pin page, so an edit to a pin plans no build and no gates-only rerun, and the summary (`manual_pins_summary.json`) is as of the last build. `make test`, whose key holds the pages, checks the edited pin, and the pages' own attributes are the authority on which pins are pending.
+
 What the gate leaves out, each counted in the summary with its reason (`skipped`):
 
 - A Junior run (`force-junior`): the build compiles Senior only, and the suite checks Junior runs against the built Junior.
