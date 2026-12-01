@@ -1,9 +1,5 @@
 # What next
 
-## Open forks
-
-**Can a stylistic set lift a refusal?** In `doc/core-idea.md` a stylistic set adds capability: an unlock enables a join that no stance declares by default, as ss05 does for ·Tea's both-baseline pairing, and taste vetoes are a separate layer on top of what is allowed. Whether a set can also lift a veto is undecided. The rune grammar cannot express such a lift: a `when:` condition's `feature:` names a single active `ssNN` (`featureTag` in `engine/schema/rune.schema.json`), so a `refuse` can be limited to configurations where a set is on, but never to those where it is off.
-
 ## The author's
 
 **The `why:` in `glyph_data/runes/qsTea_qsOy.yaml`'s resolve** names the `oy-it-baseline` grouping, an id no review corpus has. Agents never write a rune `why:`.
