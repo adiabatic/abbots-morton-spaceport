@@ -85,7 +85,7 @@ policy:
     why: |
       Consider ·Tea·Oy·It·No·Ah.
 
-      This is the `oy-it-baseline` grouping, but for ·Tea+Oy.
+      This is the ·It-then-·No exception in qsOy.policy.prefer[0], but for ·Tea+Oy.
   groups: {}
 kern:
 - {right: {family: qsWay, stance: half}, by: -1}
