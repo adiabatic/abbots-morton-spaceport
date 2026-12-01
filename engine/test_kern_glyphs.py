@@ -135,6 +135,11 @@ def with_kern(key: str, records: str) -> str:
     return located.with_block("kern:\n" + records, "punctuation.yaml")
 
 
+def with_groups(groups: str, punctuation: str = PUNCTUATION) -> str:
+    """Return the glyph file `punctuation` with `groups`, the body of a `kern_groups:` mapping, as its first key."""
+    return "kern_groups:\n" + textwrap.indent(textwrap.dedent(groups), "  ") + punctuation
+
+
 def built_tables(spec: ResolvedSpec, rows, beside: dict[str, list[CellId]], config: str = "default"):
     """One configuration's join table beside a decision table whose head lists `beside`, a map from a head key (`table.BESIDE_KEYS`) to the cells settled there. A key it leaves out lists no cell, but for the ZWNJ's two, which list `ZWNJ_CELLS`: the registry has the ZWNJ token, so the stage refuses a head with no cell beside one."""
     joins = tables(spec, {config: rows})
@@ -456,6 +461,155 @@ class TestTheRecords:
         assert leading.index("period") < leading.index("quotedblleft")
 
 
+BOTH = textwrap.dedent("""\
+    both:
+      glyphs: [period, quotedblleft]
+      kern:
+      - {right: {family: qsTea}, by: -2}
+    """)
+
+
+class TestTheGroups:
+    def test_a_group_loads_with_its_marks_in_the_registry_s_order_and_its_records(self, tmp_path):
+        spec = load(
+            tmp_path,
+            punctuation=with_groups("""\
+                pair:
+                  glyphs: [quotedblleft, period]
+                  kern:
+                  - {right: {family: qsTea}, by: -2, why: A note}
+                rest:
+                  except: [qsAngleParenLeft]
+                  kern:
+                  - {right: {family: qsIt}, by: -1}
+                """),
+        )
+        assert list(spec.kern_groups) == ["pair", "rest"]
+        assert spec.kern_groups["pair"].glyphs == ("period", "quotedblleft")
+        assert spec.kern_groups["rest"].glyphs == MARKS[:-1]
+        (record,) = spec.kern_groups["pair"].kern.records
+        assert (record.right.family, record.by, record.why) == (("qsTea",), -2, "A note")
+        assert record.provenance is not None and record.provenance.path == "kern_groups.pair.kern[0]"
+
+    def test_a_file_without_the_key_has_no_group(self, tmp_path):
+        assert load(tmp_path).kern_groups == {}
+
+    def test_every_mark_of_a_group_takes_its_records(self, tmp_path):
+        spec = load(tmp_path, punctuation=with_groups(BOTH), marks=("period", "quotedblleft"))
+        resolution = resolve(spec)
+        found = values(resolution)
+        assert found[("period", "qsTea")] == -2 and found[("quotedblleft", "qsTea")] == -2
+        assert found[("period", "qsIt")] == 0
+        deciders = {
+            str(decider)
+            for pair in resolution.pairs
+            if pair.following.name == "qsTea" and pair.leading.rune in ("period", "quotedblleft")
+            for decider in pair.deciders
+        }
+        (decider,) = deciders
+        assert decider.endswith("punctuation.yaml:kern_groups.both.kern[0]")
+
+    def test_a_mark_s_own_record_outranks_its_group_s_however_narrow(self, tmp_path):
+        punctuation = with_groups(
+            """\
+            both:
+              glyphs: [period, quotedblleft]
+              kern:
+              - {right: {family: qsTea, stance: half}, by: -2}
+            """,
+            with_kern("period", "- {right: {family: qsTea}, by: -1}\n"),
+        )
+        spec = load(tmp_path, punctuation=punctuation, marks=("period", "quotedblleft"))
+        found = values(resolve(spec, {"edge_after": [TEA_FULL, TEA_HALF]}))
+        assert found[("period", "qsTea[full]")] == -1 and found[("period", "qsTea[half]")] == -1
+        assert found[("quotedblleft", "qsTea[full]")] == 0 and found[("quotedblleft", "qsTea[half]")] == -2
+
+    def test_a_narrower_group_s_record_outranks_a_broader_group_s(self, tmp_path):
+        spec = load(
+            tmp_path,
+            punctuation=with_groups("""\
+                every:
+                  glyphs: [period, quotedblleft]
+                  kern:
+                  - {right: {family: [qsTea, qsIt]}, by: -1}
+                one:
+                  glyphs: [period]
+                  kern:
+                  - {right: {family: qsTea}, by: -3}
+                """),
+            marks=("period", "quotedblleft"),
+        )
+        found = values(resolve(spec))
+        assert found[("period", "qsTea")] == -3 and found[("period", "qsIt")] == -1
+        assert found[("quotedblleft", "qsTea")] == -1 and found[("quotedblleft", "qsIt")] == -1
+
+    def test_a_group_s_record_no_member_meets_is_unmatched(self, tmp_path):
+        spec = load(
+            tmp_path,
+            punctuation=with_groups(BOTH.replace("qsTea", "qsNo")),
+            marks=("period", "quotedblleft"),
+        )
+        with pytest.raises(kern.KernError, match="E-KERN-UNMATCHED.*kern_groups.both.kern"):
+            resolve(spec)
+
+    @pytest.mark.parametrize(
+        "groups, message",
+        [
+            (BOTH.replace("quotedblleft", "comma"), "which the registry's kern_glyphs does not list"),
+            (BOTH.replace("both:", "period:"), "is a glyph of this file"),
+            (
+                BOTH.replace("{family: qsTea}", "{glyph: period}"),
+                "a pair of two punctuation marks is not kerned",
+            ),
+            (BOTH.replace("  glyphs: [period, quotedblleft]\n", ""), "kern_groups.both"),
+            (BOTH.replace("  kern:", "  except: [period]\n  kern:"), "kern_groups.both"),
+            (BOTH.replace("both:", "Both:"), "kern_groups"),
+            (
+                BOTH + "other:\n  glyphs: [quotedblleft, periodcentered]\n  kern: []\n",
+                "two groups that share a mark nest",
+            ),
+            (
+                BOTH + "same:\n  glyphs: [quotedblleft, period]\n  kern: []\n",
+                "two groups that share a mark nest",
+            ),
+        ],
+    )
+    def test_a_group_the_stage_cannot_use_is_refused(self, tmp_path, groups, message):
+        assert message in load_error(tmp_path, punctuation=with_groups(groups))
+
+    def test_the_font_assembly_reads_a_glyph_file_with_groups(self, tmp_path):
+        from engine.pipeline import font_assembly
+
+        path = tmp_path / "punctuation.yaml"
+        path.write_text(with_groups(BOTH))
+        assert "period.prop" in font_assembly.load_glyph_data(path)["glyphs"]
+
+    def test_a_group_moves_the_kern_line_and_no_data_line(self, tmp_path):
+        root = tmp_path / "repo"
+        (root / "glyph_data" / "runes").mkdir(parents=True)
+        path = root / "glyph_data" / "punctuation.yaml"
+        path.write_text(PUNCTUATION)
+        data = fingerprint.data_path_lines(root, [path])
+        bare = fingerprint.kern_lines(root)
+        path.write_text(with_groups(BOTH))
+        assert fingerprint.data_path_lines(root, [path]) == data
+        grouped = fingerprint.kern_lines(root)
+        assert grouped != bare
+        path.write_text(with_groups(BOTH.replace("by: -2}", "by: -2, why: A note}")))
+        noted = fingerprint.kern_lines(root)
+        path.write_text(with_groups(BOTH.replace("by: -2}", "by: -2, why: Another note}")))
+        assert fingerprint.kern_lines(root) == noted, "a reworded note moves no key"
+        path.write_text(with_groups(BOTH.replace("[period, quotedblleft]", "[period]")))
+        assert fingerprint.kern_lines(root) != grouped, "a group's marks are kern data"
+        assert fingerprint.data_path_lines(root, [path]) == data
+
+    def test_the_checked_in_groups_load_and_nest(self):
+        spec = spec_load.load_default_spec()
+        assert spec.kern_groups, "glyph_data/punctuation.yaml holds the kern groups"
+        for group in spec.kern_groups.values():
+            assert set(group.glyphs) <= set(spec.kern_glyphs)
+
+
 class TestThePlanAndTheGates:
     def _kerned(self, tmp_path):
         spec = load(
@@ -739,6 +893,21 @@ class TestTheRoutes:
         assert tree.set("quotedblleft", "qsTea", None)[0] == 200
         assert tree.set("quotedblleft", "qsIt", None)[0] == 200
         assert tree.glyphs_path.read_text() == PUNCTUATION
+
+    def test_a_mark_s_edit_goes_to_its_own_entry_and_leaves_its_group_s_list(self, tmp_path):
+        grouped = with_groups(BOTH)
+        tree = MarkedTree(tmp_path, punctuation=grouped)
+        assert live({"values": tree.routes.values_payload()})[("quotedblleft", "qsTea")] == -2
+        status, reply = tree.set("quotedblleft", "qsTea", -1)
+        assert (status, reply["status"]) == (200, "applied"), reply
+        assert tree.glyphs_path.read_text() == with_groups(
+            BOTH, with_kern("quotedblleft", "- {right: {family: qsTea}, by: -1}\n")
+        )
+        assert live(reply)[("quotedblleft", "qsTea")] == -1 and live(reply)[("period", "qsTea")] == -2
+        status, reply = tree.set("quotedblleft", "qsTea", -2)
+        assert status == 200, reply
+        assert tree.glyphs_path.read_text() == grouped, "a record that restates the group's value is dropped"
+        assert live(reply)[("quotedblleft", "qsTea")] == -2
 
     def test_a_stale_base_for_a_mark_s_list_is_a_conflict_that_carries_the_list(self, tmp_path):
         tree = MarkedTree(tmp_path)

@@ -345,6 +345,9 @@ class ResolvedSpec:  # spec_load's output; the input to everything else
     kern_glyphs: Mapping[str, "KernGlyph"] = field(
         default_factory=dict, metadata={KERNEL_FIELD: False}
     )  # the registry's kern glyphs with their drawings and kern records, in the registry's order; the spec dump leaves them out, as it does every kern record
+    kern_groups: Mapping[str, "KernGroup"] = field(
+        default_factory=dict, metadata={KERNEL_FIELD: False}
+    )  # the kern glyphs' groups with their shared kern records, by name, in the glyph file's order; the spec dump leaves them out, as it does every kern record
     narrowed: bool = field(
         default=False, metadata={KERNEL_FIELD: False}
     )  # True on a spec spec_load.narrowed returns holding fewer runes than its input, or narrowed from an input already narrowed; only engine/pipeline/kern.py reads it, so the spec dump leaves it out and a spec read back from a dump carries False
@@ -416,6 +419,15 @@ class KernGlyph:
 
     name: str
     record: GlyphRecord
+    kern: KernBlock = field(default_factory=KernBlock)
+
+
+@dataclass(frozen=True)
+class KernGroup:
+    """A named set of kern glyphs that share one kern list (doc/kerning-design.md §9): the `kern_groups` key of the glyph file the marks are drawn in. `glyphs` holds its members in the registry's order, and `kern` its records, each naming the letters that follow any member. Every member takes the records as though its own list held them, below its own (`engine/pipeline/kern.py`)."""
+
+    name: str
+    glyphs: tuple[str, ...]
     kern: KernBlock = field(default_factory=KernBlock)
 
 

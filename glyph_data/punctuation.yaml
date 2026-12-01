@@ -1,3 +1,80 @@
+# Kern lists that several kern glyphs share (doc/kerning-design.md section 9): each group's marks take its `kern:` records below their own, and a narrower group's below a broader one's.
+kern_groups:
+  untightened:
+    except: [qsAngleParenLeft, qsAngleParenRight]
+    kern:
+    - {right: {class: runes}, by: -1}
+  dashes:
+    glyphs: [uni2010, uni2011, uni2012, endash, emdash]
+    kern:
+    - {right: {family: qsPea}, by: -2}
+    - {right: {family: qsBay}, by: -2}
+    - {right: {family: qsThaw}, by: -2}
+    - {right: {family: qsThey}, by: -2}
+    - {right: {family: qsThey_qsZoo}, by: -2}
+    - {right: {family: qsThey_qsUtter}, by: -2}
+    - {right: {family: qsVie}, by: -2}
+    - {right: {family: qsSee, stance: curled-over}, by: -2}
+    - {right: {family: qsJai}, by: -2}
+    - {right: {family: qsJai_qsUtter}, by: -2}
+    - {right: {family: qsYe}, by: -2}
+    - {right: {family: qsWay}, by: -2}
+    - {right: {family: qsWay_qsUtter}, by: -2}
+    - {right: {family: qsWhy, stance: full, exit: none}, by: -2}
+    - {right: {family: qsWhy_qsUtter}, by: -2}
+    - {right: {family: qsIng}, by: -2}
+    - {right: {family: qsMay, stance: loop}, by: -2}
+    - {right: {family: qsNo}, by: -2}
+    - {right: {family: qsLow}, by: -2}
+    - {right: {family: qsAt}, by: -2}
+    - {right: {family: qsAh}, by: -2}
+    - {right: {family: qsAwe}, by: -2}
+  curly-quotes:
+    glyphs: [quoteleft, quoteright, quotedblleft, quotedblright]
+    kern:
+    - {right: {family: qsBay}, by: -2}
+    - {right: {family: qsThey}, by: -3}
+    - {right: {family: qsThey_qsZoo}, by: -3}
+    - {right: {family: qsThey_qsUtter}, by: -3}
+    - {right: {family: qsFee}, by: -2}
+    - {right: {family: qsVie}, by: -2}
+    - {right: {family: qsSee, stance: normal}, by: -2}
+    - {right: {family: qsShe}, by: -2}
+    - {right: {family: qsJai}, by: -2}
+    - {right: {family: qsJai_qsUtter}, by: -2}
+    - {right: {family: qsWay, stance: full}, by: -2}
+    - {right: {family: qsWay, stance: half}, by: -3}
+    - {right: {family: qsWay_qsUtter}, by: -2}
+    - {right: {family: qsWhy, stance: full, exit: none}, by: -3}
+    - {right: {family: qsWhy, stance: full, exit: x-height}, by: -3}
+    - {right: {family: qsIng}, by: -2}
+    - {right: {family: qsMay, stance: grounded-loop}, by: -2}
+    - {right: {family: qsMay, stance: loop}, by: -2}
+    - {right: {family: qsLow}, by: -3}
+    - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -3}
+    - {right: {family: qsAt}, by: -2}
+    - {right: {family: qsAh}, by: -2}
+    - {right: {family: qsUtter, stance: alternate}, by: -2}
+    - {right: {family: qsUtter, stance: mono}, by: -2}
+    - {right: {family: qsOut, stance: normal}, by: -2}
+    - {right: {family: qsOut, stance: swept-up}, by: -2}
+    - {right: {family: qsOut_qsTea}, by: -2}
+    - {right: {family: qsOoze}, by: -2}
+  opening-quotes:
+    glyphs: [quoteleft, quotedblleft]
+    kern:
+    - {right: {family: qsWhy_qsUtter}, by: -3}
+    - {right: {family: qsNo, stance: flipped}, by: -3}
+    - {right: {family: qsNo, stance: loop}, by: -2}
+    - {right: {family: qsEat}, by: -3}
+    - {right: {family: qsI}, by: -2}
+  closing-quotes:
+    glyphs: [quoteright, quotedblright]
+    kern:
+    - {right: {family: qsWhy_qsUtter}, by: -2}
+    - {right: {family: qsNo, stance: flipped}, by: -2}
+    - {right: {family: qsEat}, by: -2}
+
 glyphs:
   space:  # U+0020
     advance_width: 7
@@ -22,35 +99,6 @@ glyphs:
       - "# #"
       - "# #"
       - "# #"
-    kern:
-    - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsThey}, by: -1}
-    - {right: {family: qsThey_qsZoo}, by: -1}
-    - {right: {family: qsThey_qsUtter}, by: -1}
-    - {right: {family: qsVie}, by: -1}
-    - {right: {family: qsSee, stance: curled-over}, by: -1}
-    - {right: {family: qsSee, stance: normal}, by: -1}
-    - {right: {family: qsShe}, by: -1}
-    - {right: {family: qsJai}, by: -1}
-    - {right: {family: qsJai_qsUtter}, by: -1}
-    - {right: {family: qsWay, stance: full}, by: -1}
-    - {right: {family: qsWay, stance: half}, by: -1}
-    - {right: {family: qsWay_qsUtter}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: x-height}, by: -1}
-    - {right: {family: qsWhy_qsUtter}, by: -1}
-    - {right: {family: qsIng}, by: -1}
-    - {right: {family: qsMay, stance: loop}, by: -1}
-    - {right: {family: qsNo, stance: flipped}, by: -1}
-    - {right: {family: qsLow}, by: -1}
-    - {right: {family: qsEat}, by: -1}
-    - {right: {family: qsAt}, by: -1}
-    - {right: {family: qsAh}, by: -1}
-    - {right: {family: qsUtter, stance: mono}, by: -1}
-    - {right: {family: qsOut, stance: normal}, by: -1}
-    - {right: {family: qsOut, stance: swept-up}, by: -1}
-    - {right: {family: qsOut_qsTea}, by: -1}
-    - {right: {family: qsOoze}, by: -1}
 
   numbersign.prop:  # # U+0023
     bitmap:
@@ -108,35 +156,6 @@ glyphs:
       - "#"
       - "#"
       - "#"
-    kern:
-    - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsThey}, by: -1}
-    - {right: {family: qsThey_qsZoo}, by: -1}
-    - {right: {family: qsThey_qsUtter}, by: -1}
-    - {right: {family: qsVie}, by: -1}
-    - {right: {family: qsSee, stance: curled-over}, by: -1}
-    - {right: {family: qsSee, stance: normal}, by: -1}
-    - {right: {family: qsShe}, by: -1}
-    - {right: {family: qsJai}, by: -1}
-    - {right: {family: qsJai_qsUtter}, by: -1}
-    - {right: {family: qsWay, stance: full}, by: -1}
-    - {right: {family: qsWay, stance: half}, by: -1}
-    - {right: {family: qsWay_qsUtter}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: x-height}, by: -1}
-    - {right: {family: qsWhy_qsUtter}, by: -1}
-    - {right: {family: qsIng}, by: -1}
-    - {right: {family: qsMay, stance: loop}, by: -1}
-    - {right: {family: qsNo, stance: flipped}, by: -1}
-    - {right: {family: qsLow}, by: -1}
-    - {right: {family: qsEat}, by: -1}
-    - {right: {family: qsAt}, by: -1}
-    - {right: {family: qsAh}, by: -1}
-    - {right: {family: qsUtter, stance: mono}, by: -1}
-    - {right: {family: qsOut, stance: normal}, by: -1}
-    - {right: {family: qsOut, stance: swept-up}, by: -1}
-    - {right: {family: qsOut_qsTea}, by: -1}
-    - {right: {family: qsOoze}, by: -1}
 
   parenleft.prop:  # ( U+0028
     y_offset: -1
@@ -196,62 +215,7 @@ glyphs:
     bitmap:
       - "###"
     kern:
-    - {right: {family: qsPea}, by: -2}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsTea}, by: -2}
-    - {right: {family: qsTea_qsOy}, by: -2}
-    - {right: {family: qsDay}, by: -2}
-    - {right: {family: qsDay_qsEat}, by: -2}
-    - {right: {family: qsDay_qsUtter}, by: -2}
-    - {right: {family: qsKey}, by: -2}
-    - {right: {family: qsGay}, by: -2}
-    - {right: {family: qsThaw}, by: -2}
-    - {right: {family: qsThey}, by: -2}
-    - {right: {family: qsThey_qsZoo}, by: -2}
-    - {right: {family: qsThey_qsUtter}, by: -2}
-    - {right: {family: qsFee}, by: -2}
-    - {right: {family: qsVie}, by: -2}
-    - {right: {family: qsSee}, by: -2}
-    - {right: {family: qsSee_qsEat}, by: -2}
-    - {right: {family: qsSee_qsUtter}, by: -2}
-    - {right: {family: qsZoo}, by: -2}
-    - {right: {family: qsShe}, by: -2}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsCheer}, by: -2}
-    - {right: {family: qsJay}, by: -2}
-    - {right: {family: qsJay_qsUtter}, by: -2}
-    - {right: {family: qsYe}, by: -2}
-    - {right: {family: qsWay}, by: -2}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsHe}, by: -2}
-    - {right: {family: qsWhy}, by: -2}
-    - {right: {family: qsWhy_qsUtter}, by: -2}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay}, by: -2}
-    - {right: {family: qsNo}, by: -2}
-    - {right: {family: qsLow}, by: -2}
-    - {right: {family: qsRoe}, by: -2}
-    - {right: {family: qsLoch}, by: -2}
-    - {right: {family: qsLlan}, by: -2}
-    - {right: {family: qsExcite}, by: -2}
-    - {right: {family: qsExam}, by: -2}
-    - {right: {family: qsIt}, by: -2}
-    - {right: {family: qsEat}, by: -2}
-    - {right: {family: qsEt}, by: -2}
-    - {right: {family: qsEight}, by: -2}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsI}, by: -2}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsAwe}, by: -2}
-    - {right: {family: qsOx}, by: -2}
-    - {right: {family: qsOy}, by: -2}
-    - {right: {family: qsUtter}, by: -2}
-    - {right: {family: qsOut}, by: -2}
-    - {right: {family: qsOut_qsTea}, by: -2}
-    - {right: {family: qsOwe}, by: -2}
-    - {right: {family: qsFoot}, by: -2}
-    - {right: {family: qsOoze}, by: -2}
+    - {right: {class: runes}, by: -2}
 
   period.prop:  # . U+002E
     bitmap:
@@ -570,12 +534,6 @@ glyphs:
       - "#  #  "
       - " #  # "
       - "  #  #"
-    kern:
-    - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsVie}, by: -1}
-    - {right: {family: qsWhy_qsUtter}, by: -1}
-    - {right: {family: qsNo, stance: flipped}, by: -1}
-    - {right: {family: qsAh}, by: -1}
 
   logicalnot.prop:  # ¬ U+00AC
     y_offset: 3
@@ -644,28 +602,6 @@ glyphs:
     bitmap:
       - "#"
       - "#"
-    kern:
-    - {right: {family: qsBay}, by: -1}
-    - {right: {family: qsThey}, by: -1}
-    - {right: {family: qsThey_qsZoo}, by: -1}
-    - {right: {family: qsThey_qsUtter}, by: -1}
-    - {right: {family: qsVie}, by: -1}
-    - {right: {family: qsSee, stance: curled-over}, by: -1}
-    - {right: {family: qsSee, stance: normal}, by: -1}
-    - {right: {family: qsJai}, by: -1}
-    - {right: {family: qsJai_qsUtter}, by: -1}
-    - {right: {family: qsWay, stance: full}, by: -1}
-    - {right: {family: qsWay, stance: half}, by: -1}
-    - {right: {family: qsWay_qsUtter}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: x-height}, by: -1}
-    - {right: {family: qsWhy_qsUtter}, by: -1}
-    - {right: {family: qsIng}, by: -1}
-    - {right: {family: qsMay, stance: loop}, by: -1}
-    - {right: {family: qsNo, stance: flipped}, by: -1}
-    - {right: {family: qsLow}, by: -1}
-    - {right: {family: qsAt}, by: -1}
-    - {right: {family: qsAh}, by: -1}
 
   # The namer dot lowered one pixel so it is vertically centered on a Short letter. `emit_namer_dot_calt` substitutes it for `periodcentered` at the start of a word whose first letter is Short. It has no code point.
   periodcentered.lowered.prop:  # ·, lowered before Short letters
@@ -924,326 +860,26 @@ glyphs:
     y_offset: 3
     bitmap:
       - "###"
-    kern:
-    - {right: {family: qsPea}, by: -2}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsTea}, by: -1}
-    - {right: {family: qsTea_qsOy}, by: -1}
-    - {right: {family: qsDay}, by: -1}
-    - {right: {family: qsDay_qsEat}, by: -1}
-    - {right: {family: qsDay_qsUtter}, by: -1}
-    - {right: {family: qsKey}, by: -1}
-    - {right: {family: qsGay}, by: -1}
-    - {right: {family: qsThaw}, by: -2}
-    - {right: {family: qsThey}, by: -2}
-    - {right: {family: qsThey_qsZoo}, by: -2}
-    - {right: {family: qsThey_qsUtter}, by: -2}
-    - {right: {family: qsFee}, by: -1}
-    - {right: {family: qsVie}, by: -2}
-    - {right: {family: qsSee}, by: -1}
-    - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {family: qsSee_qsEat}, by: -1}
-    - {right: {family: qsSee_qsUtter}, by: -1}
-    - {right: {family: qsZoo}, by: -1}
-    - {right: {family: qsShe}, by: -1}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsCheer}, by: -1}
-    - {right: {family: qsJay}, by: -1}
-    - {right: {family: qsJay_qsUtter}, by: -1}
-    - {right: {family: qsYe}, by: -2}
-    - {right: {family: qsWay}, by: -2}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsHe}, by: -1}
-    - {right: {family: qsWhy}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -2}
-    - {right: {family: qsWhy_qsUtter}, by: -2}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay}, by: -1}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo}, by: -2}
-    - {right: {family: qsLow}, by: -2}
-    - {right: {family: qsRoe}, by: -1}
-    - {right: {family: qsLoch}, by: -1}
-    - {right: {family: qsLlan}, by: -1}
-    - {right: {family: qsExcite}, by: -1}
-    - {right: {family: qsExam}, by: -1}
-    - {right: {family: qsIt}, by: -1}
-    - {right: {family: qsEat}, by: -1}
-    - {right: {family: qsEt}, by: -1}
-    - {right: {family: qsEight}, by: -1}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsI}, by: -1}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsAwe}, by: -2}
-    - {right: {family: qsOx}, by: -1}
-    - {right: {family: qsOy}, by: -1}
-    - {right: {family: qsUtter}, by: -1}
-    - {right: {family: qsOut}, by: -1}
-    - {right: {family: qsOut_qsTea}, by: -1}
-    - {right: {family: qsOwe}, by: -1}
-    - {right: {family: qsFoot}, by: -1}
-    - {right: {family: qsOoze}, by: -1}
 
   uni2011.prop:  # ‑ U+2011 (NON-BREAKING HYPHEN)
     y_offset: 3
     bitmap:
       - "###"
-    kern:
-    - {right: {family: qsPea}, by: -2}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsTea}, by: -1}
-    - {right: {family: qsTea_qsOy}, by: -1}
-    - {right: {family: qsDay}, by: -1}
-    - {right: {family: qsDay_qsEat}, by: -1}
-    - {right: {family: qsDay_qsUtter}, by: -1}
-    - {right: {family: qsKey}, by: -1}
-    - {right: {family: qsGay}, by: -1}
-    - {right: {family: qsThaw}, by: -2}
-    - {right: {family: qsThey}, by: -2}
-    - {right: {family: qsThey_qsZoo}, by: -2}
-    - {right: {family: qsThey_qsUtter}, by: -2}
-    - {right: {family: qsFee}, by: -1}
-    - {right: {family: qsVie}, by: -2}
-    - {right: {family: qsSee}, by: -1}
-    - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {family: qsSee_qsEat}, by: -1}
-    - {right: {family: qsSee_qsUtter}, by: -1}
-    - {right: {family: qsZoo}, by: -1}
-    - {right: {family: qsShe}, by: -1}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsCheer}, by: -1}
-    - {right: {family: qsJay}, by: -1}
-    - {right: {family: qsJay_qsUtter}, by: -1}
-    - {right: {family: qsYe}, by: -2}
-    - {right: {family: qsWay}, by: -2}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsHe}, by: -1}
-    - {right: {family: qsWhy}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -2}
-    - {right: {family: qsWhy_qsUtter}, by: -2}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay}, by: -1}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo}, by: -2}
-    - {right: {family: qsLow}, by: -2}
-    - {right: {family: qsRoe}, by: -1}
-    - {right: {family: qsLoch}, by: -1}
-    - {right: {family: qsLlan}, by: -1}
-    - {right: {family: qsExcite}, by: -1}
-    - {right: {family: qsExam}, by: -1}
-    - {right: {family: qsIt}, by: -1}
-    - {right: {family: qsEat}, by: -1}
-    - {right: {family: qsEt}, by: -1}
-    - {right: {family: qsEight}, by: -1}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsI}, by: -1}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsAwe}, by: -2}
-    - {right: {family: qsOx}, by: -1}
-    - {right: {family: qsOy}, by: -1}
-    - {right: {family: qsUtter}, by: -1}
-    - {right: {family: qsOut}, by: -1}
-    - {right: {family: qsOut_qsTea}, by: -1}
-    - {right: {family: qsOwe}, by: -1}
-    - {right: {family: qsFoot}, by: -1}
-    - {right: {family: qsOoze}, by: -1}
 
   uni2012.prop:  # ‒ U+2012 (FIGURE DASH)
     y_offset: 3
     bitmap:
       - "#####"
-    kern:
-    - {right: {family: qsPea}, by: -2}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsTea}, by: -1}
-    - {right: {family: qsTea_qsOy}, by: -1}
-    - {right: {family: qsDay}, by: -1}
-    - {right: {family: qsDay_qsEat}, by: -1}
-    - {right: {family: qsDay_qsUtter}, by: -1}
-    - {right: {family: qsKey}, by: -1}
-    - {right: {family: qsGay}, by: -1}
-    - {right: {family: qsThaw}, by: -2}
-    - {right: {family: qsThey}, by: -2}
-    - {right: {family: qsThey_qsZoo}, by: -2}
-    - {right: {family: qsThey_qsUtter}, by: -2}
-    - {right: {family: qsFee}, by: -1}
-    - {right: {family: qsVie}, by: -2}
-    - {right: {family: qsSee}, by: -1}
-    - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {family: qsSee_qsEat}, by: -1}
-    - {right: {family: qsSee_qsUtter}, by: -1}
-    - {right: {family: qsZoo}, by: -1}
-    - {right: {family: qsShe}, by: -1}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsCheer}, by: -1}
-    - {right: {family: qsJay}, by: -1}
-    - {right: {family: qsJay_qsUtter}, by: -1}
-    - {right: {family: qsYe}, by: -2}
-    - {right: {family: qsWay}, by: -2}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsHe}, by: -1}
-    - {right: {family: qsWhy}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -2}
-    - {right: {family: qsWhy_qsUtter}, by: -2}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay}, by: -1}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo}, by: -2}
-    - {right: {family: qsLow}, by: -2}
-    - {right: {family: qsRoe}, by: -1}
-    - {right: {family: qsLoch}, by: -1}
-    - {right: {family: qsLlan}, by: -1}
-    - {right: {family: qsExcite}, by: -1}
-    - {right: {family: qsExam}, by: -1}
-    - {right: {family: qsIt}, by: -1}
-    - {right: {family: qsEat}, by: -1}
-    - {right: {family: qsEt}, by: -1}
-    - {right: {family: qsEight}, by: -1}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsI}, by: -1}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsAwe}, by: -2}
-    - {right: {family: qsOx}, by: -1}
-    - {right: {family: qsOy}, by: -1}
-    - {right: {family: qsUtter}, by: -1}
-    - {right: {family: qsOut}, by: -1}
-    - {right: {family: qsOut_qsTea}, by: -1}
-    - {right: {family: qsOwe}, by: -1}
-    - {right: {family: qsFoot}, by: -1}
-    - {right: {family: qsOoze}, by: -1}
 
   endash.prop:  # – U+2013 (EN DASH)
     y_offset: 3
     bitmap:
       - "#####"
-    kern:
-    - {right: {family: qsPea}, by: -2}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsTea}, by: -1}
-    - {right: {family: qsTea_qsOy}, by: -1}
-    - {right: {family: qsDay}, by: -1}
-    - {right: {family: qsDay_qsEat}, by: -1}
-    - {right: {family: qsDay_qsUtter}, by: -1}
-    - {right: {family: qsKey}, by: -1}
-    - {right: {family: qsGay}, by: -1}
-    - {right: {family: qsThaw}, by: -2}
-    - {right: {family: qsThey}, by: -2}
-    - {right: {family: qsThey_qsZoo}, by: -2}
-    - {right: {family: qsThey_qsUtter}, by: -2}
-    - {right: {family: qsFee}, by: -1}
-    - {right: {family: qsVie}, by: -2}
-    - {right: {family: qsSee}, by: -1}
-    - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {family: qsSee_qsEat}, by: -1}
-    - {right: {family: qsSee_qsUtter}, by: -1}
-    - {right: {family: qsZoo}, by: -1}
-    - {right: {family: qsShe}, by: -1}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsCheer}, by: -1}
-    - {right: {family: qsJay}, by: -1}
-    - {right: {family: qsJay_qsUtter}, by: -1}
-    - {right: {family: qsYe}, by: -2}
-    - {right: {family: qsWay}, by: -2}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsHe}, by: -1}
-    - {right: {family: qsWhy}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -2}
-    - {right: {family: qsWhy_qsUtter}, by: -2}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay}, by: -1}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo}, by: -2}
-    - {right: {family: qsLow}, by: -2}
-    - {right: {family: qsRoe}, by: -1}
-    - {right: {family: qsLoch}, by: -1}
-    - {right: {family: qsLlan}, by: -1}
-    - {right: {family: qsExcite}, by: -1}
-    - {right: {family: qsExam}, by: -1}
-    - {right: {family: qsIt}, by: -1}
-    - {right: {family: qsEat}, by: -1}
-    - {right: {family: qsEt}, by: -1}
-    - {right: {family: qsEight}, by: -1}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsI}, by: -1}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsAwe}, by: -2}
-    - {right: {family: qsOx}, by: -1}
-    - {right: {family: qsOy}, by: -1}
-    - {right: {family: qsUtter}, by: -1}
-    - {right: {family: qsOut}, by: -1}
-    - {right: {family: qsOut_qsTea}, by: -1}
-    - {right: {family: qsOwe}, by: -1}
-    - {right: {family: qsFoot}, by: -1}
-    - {right: {family: qsOoze}, by: -1}
 
   emdash.prop:  # — U+2014
     y_offset: 3
     bitmap:
       - "#######"
-    kern:
-    - {right: {family: qsPea}, by: -2}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsTea}, by: -1}
-    - {right: {family: qsTea_qsOy}, by: -1}
-    - {right: {family: qsDay}, by: -1}
-    - {right: {family: qsDay_qsEat}, by: -1}
-    - {right: {family: qsDay_qsUtter}, by: -1}
-    - {right: {family: qsKey}, by: -1}
-    - {right: {family: qsGay}, by: -1}
-    - {right: {family: qsThaw}, by: -2}
-    - {right: {family: qsThey}, by: -2}
-    - {right: {family: qsThey_qsZoo}, by: -2}
-    - {right: {family: qsThey_qsUtter}, by: -2}
-    - {right: {family: qsFee}, by: -1}
-    - {right: {family: qsVie}, by: -2}
-    - {right: {family: qsSee}, by: -1}
-    - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {family: qsSee_qsEat}, by: -1}
-    - {right: {family: qsSee_qsUtter}, by: -1}
-    - {right: {family: qsZoo}, by: -1}
-    - {right: {family: qsShe}, by: -1}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsCheer}, by: -1}
-    - {right: {family: qsJay}, by: -1}
-    - {right: {family: qsJay_qsUtter}, by: -1}
-    - {right: {family: qsYe}, by: -2}
-    - {right: {family: qsWay}, by: -2}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsHe}, by: -1}
-    - {right: {family: qsWhy}, by: -1}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -2}
-    - {right: {family: qsWhy_qsUtter}, by: -2}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay}, by: -1}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo}, by: -2}
-    - {right: {family: qsLow}, by: -2}
-    - {right: {family: qsRoe}, by: -1}
-    - {right: {family: qsLoch}, by: -1}
-    - {right: {family: qsLlan}, by: -1}
-    - {right: {family: qsExcite}, by: -1}
-    - {right: {family: qsExam}, by: -1}
-    - {right: {family: qsIt}, by: -1}
-    - {right: {family: qsEat}, by: -1}
-    - {right: {family: qsEt}, by: -1}
-    - {right: {family: qsEight}, by: -1}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsI}, by: -1}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsAwe}, by: -2}
-    - {right: {family: qsOx}, by: -1}
-    - {right: {family: qsOy}, by: -1}
-    - {right: {family: qsUtter}, by: -1}
-    - {right: {family: qsOut}, by: -1}
-    - {right: {family: qsOut_qsTea}, by: -1}
-    - {right: {family: qsOwe}, by: -1}
-    - {right: {family: qsFoot}, by: -1}
-    - {right: {family: qsOoze}, by: -1}
 
   uni2015.prop:  # ― HORIZONTAL BAR
     y_offset: 3
@@ -1257,41 +893,7 @@ glyphs:
       - "# "
       - "# "
     kern:
-    - {right: {class: runes}, by: -1}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsThey}, by: -3}
-    - {right: {family: qsThey_qsZoo}, by: -3}
-    - {right: {family: qsThey_qsUtter}, by: -3}
-    - {right: {family: qsFee}, by: -2}
-    - {right: {family: qsVie}, by: -2}
     - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {family: qsSee, stance: normal}, by: -2}
-    - {right: {family: qsShe}, by: -2}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsWay, stance: full}, by: -2}
-    - {right: {family: qsWay, stance: half}, by: -3}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -3}
-    - {right: {family: qsWhy, stance: full, exit: x-height}, by: -3}
-    - {right: {family: qsWhy_qsUtter}, by: -3}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay, stance: grounded-loop}, by: -2}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo, stance: flipped}, by: -3}
-    - {right: {family: qsNo, stance: loop}, by: -2}
-    - {right: {family: qsLow}, by: -3}
-    - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -3}
-    - {right: {family: qsEat}, by: -3}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsI}, by: -2}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsUtter, stance: alternate}, by: -2}
-    - {right: {family: qsUtter, stance: mono}, by: -2}
-    - {right: {family: qsOut, stance: normal}, by: -2}
-    - {right: {family: qsOut, stance: swept-up}, by: -2}
-    - {right: {family: qsOut_qsTea}, by: -2}
-    - {right: {family: qsOoze}, by: -2}
 
   quoteright.prop:  # ’ U+2019
     y_offset: 5
@@ -1300,39 +902,7 @@ glyphs:
       - " #"
       - "# "
     kern:
-    - {right: {class: runes}, by: -1}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsThey}, by: -3}
-    - {right: {family: qsThey_qsZoo}, by: -3}
-    - {right: {family: qsThey_qsUtter}, by: -3}
-    - {right: {family: qsFee}, by: -2}
-    - {right: {family: qsVie}, by: -2}
     - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {family: qsSee, stance: normal}, by: -2}
-    - {right: {family: qsShe}, by: -2}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsWay, stance: full}, by: -2}
-    - {right: {family: qsWay, stance: half}, by: -3}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -3}
-    - {right: {family: qsWhy, stance: full, exit: x-height}, by: -3}
-    - {right: {family: qsWhy_qsUtter}, by: -2}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay, stance: grounded-loop}, by: -2}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo, stance: flipped}, by: -2}
-    - {right: {family: qsLow}, by: -3}
-    - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -3}
-    - {right: {family: qsEat}, by: -2}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsUtter, stance: alternate}, by: -2}
-    - {right: {family: qsUtter, stance: mono}, by: -2}
-    - {right: {family: qsOut, stance: normal}, by: -2}
-    - {right: {family: qsOut, stance: swept-up}, by: -2}
-    - {right: {family: qsOut_qsTea}, by: -2}
-    - {right: {family: qsOoze}, by: -2}
 
   quotesinglbase.prop:  # ‚ U+201A
     y_offset: -1
@@ -1347,41 +917,6 @@ glyphs:
       - " # #"
       - "# # "
       - "# # "
-    kern:
-    - {right: {class: runes}, by: -1}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsThey}, by: -3}
-    - {right: {family: qsThey_qsZoo}, by: -3}
-    - {right: {family: qsThey_qsUtter}, by: -3}
-    - {right: {family: qsFee}, by: -2}
-    - {right: {family: qsVie}, by: -2}
-    - {right: {family: qsSee, stance: normal}, by: -2}
-    - {right: {family: qsShe}, by: -2}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsWay, stance: full}, by: -2}
-    - {right: {family: qsWay, stance: half}, by: -3}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -3}
-    - {right: {family: qsWhy, stance: full, exit: x-height}, by: -3}
-    - {right: {family: qsWhy_qsUtter}, by: -3}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay, stance: grounded-loop}, by: -2}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo, stance: flipped}, by: -3}
-    - {right: {family: qsNo, stance: loop}, by: -2}
-    - {right: {family: qsLow}, by: -3}
-    - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -3}
-    - {right: {family: qsEat}, by: -3}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsI}, by: -2}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsUtter, stance: alternate}, by: -2}
-    - {right: {family: qsUtter, stance: mono}, by: -2}
-    - {right: {family: qsOut, stance: normal}, by: -2}
-    - {right: {family: qsOut, stance: swept-up}, by: -2}
-    - {right: {family: qsOut_qsTea}, by: -2}
-    - {right: {family: qsOoze}, by: -2}
 
   quotedblright.prop:  # ” U+201D
     y_offset: 5
@@ -1389,39 +924,6 @@ glyphs:
       - " # #"
       - " # #"
       - "# # "
-    kern:
-    - {right: {class: runes}, by: -1}
-    - {right: {family: qsBay}, by: -2}
-    - {right: {family: qsThey}, by: -3}
-    - {right: {family: qsThey_qsZoo}, by: -3}
-    - {right: {family: qsThey_qsUtter}, by: -3}
-    - {right: {family: qsFee}, by: -2}
-    - {right: {family: qsVie}, by: -2}
-    - {right: {family: qsSee, stance: normal}, by: -2}
-    - {right: {family: qsShe}, by: -2}
-    - {right: {family: qsJai}, by: -2}
-    - {right: {family: qsJai_qsUtter}, by: -2}
-    - {right: {family: qsWay, stance: full}, by: -2}
-    - {right: {family: qsWay, stance: half}, by: -3}
-    - {right: {family: qsWay_qsUtter}, by: -2}
-    - {right: {family: qsWhy, stance: full, exit: none}, by: -3}
-    - {right: {family: qsWhy, stance: full, exit: x-height}, by: -3}
-    - {right: {family: qsWhy_qsUtter}, by: -2}
-    - {right: {family: qsIng}, by: -2}
-    - {right: {family: qsMay, stance: grounded-loop}, by: -2}
-    - {right: {family: qsMay, stance: loop}, by: -2}
-    - {right: {family: qsNo, stance: flipped}, by: -2}
-    - {right: {family: qsLow}, by: -3}
-    - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -3}
-    - {right: {family: qsEat}, by: -2}
-    - {right: {family: qsAt}, by: -2}
-    - {right: {family: qsAh}, by: -2}
-    - {right: {family: qsUtter, stance: alternate}, by: -2}
-    - {right: {family: qsUtter, stance: mono}, by: -2}
-    - {right: {family: qsOut, stance: normal}, by: -2}
-    - {right: {family: qsOut, stance: swept-up}, by: -2}
-    - {right: {family: qsOut_qsTea}, by: -2}
-    - {right: {family: qsOoze}, by: -2}
 
   quotedblbase.prop:  # „ U+201E
     y_offset: -1
@@ -1463,12 +965,6 @@ glyphs:
     bitmap:
       - "#  #  #"
       - "#  #  #"
-    kern:
-    - {right: {family: qsPea, stance: full}, by: -1}
-    - {right: {family: qsPea, stance: half, exit: x-height}, by: -1}
-    - {right: {family: qsPea, stance: half, exit: y6}, by: -1}
-    - {right: {family: qsTea, stance: half, exit: x-height}, by: -1}
-    - {right: {family: qsTea_qsOy}, by: -1}
 
   uni2027.prop:  # ‧ U+2027 (HYPHENATION POINT)
     y_offset: 4

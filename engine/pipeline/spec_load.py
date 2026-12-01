@@ -10,6 +10,7 @@ The alphabet switch, `AMS_RUNES` (`RUNES_ENV`), narrows `load_default_spec` to a
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import warnings
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterable, Mapping, NoReturn, Sequence
+from typing import Any, Collection, Iterable, Mapping, NoReturn, Sequence
 from urllib.parse import quote, unquote
 
 import yaml
@@ -40,6 +41,7 @@ from engine.pipeline.model import (
     KernBlock,
     KernFollower,
     KernGlyph,
+    KernGroup,
     KernRecord,
     Pairing,
     Pairings,
@@ -67,6 +69,8 @@ DEFAULT_SCHEMA_DIR = REPO_ROOT / "engine" / "schema"
 DEFAULT_KERN_GLYPHS_PATH = REPO_ROOT / "glyph_data" / "punctuation.yaml"
 # The keys a kern glyph's record may carry: its drawing, its kern records, and the Latin kern rules' tags. An `advance_width`, a composite's parts or a mark's keys would give it an advance or an ink position `_load_kern_glyphs` does not compute.
 _KERN_GLYPH_KEYS = frozenset({"bitmap", "y_offset", "kern", "kerning"})
+# The top-level key of that glyph file that holds the kern groups (`_load_kern_groups`).
+KERN_GROUPS_KEY = "kern_groups"
 # The namer dot's two glyphs (`labels.BOUNDARY_GLYPH_NAMES`), which the registry lists as kern glyphs together.
 _NAMER_DOT_GLYPHS = frozenset({"periodcentered", "periodcentered.lowered"})
 RUNES_ENV = "AMS_RUNES"
@@ -1395,12 +1399,12 @@ def _load_kern_glyphs(
     rune_checker: _SchemaValidator,
     runes: dict[str, Rune],
     classes: dict[str, frozenset[str]],
-) -> dict[str, KernGlyph]:
-    """Build the registry's kern glyphs (`model.KernGlyph`, doc/kerning-design.md §9) from the glyph file at `glyphs_path`, in the registry's order.
+) -> tuple[dict[str, KernGlyph], dict[str, KernGroup]]:
+    """Build the registry's kern glyphs (`model.KernGlyph`, doc/kerning-design.md §9) from the glyph file at `glyphs_path`, in the registry's order, and the file's kern groups (`_load_kern_groups`).
 
     Each name must be listed once, be no rune, and have a record in the file (`kern_glyph_key`) that is a plain drawing: rows of one width with ink, and no key but `_KERN_GLYPH_KEYS`. Such a record compiles in Senior at its width plus one blank pixel on each side, less the Senior tightening's pixel when its name marks it as a Quikscript glyph (`font_assembly.build_font` trims those alone), and its `GlyphRecord` carries that advance, which the kern inventory checks against the compiled font (`kern_inventory.check_positions`).
 
-    A record's `kern:` list is checked against the rune schema's `glyphKernBlock` and its followers as a rune's are (`_check_kern_follower`), with no rune-local group to resolve a `class` against and no `glyph` follower, since a pair of two marks is not kerned. A `kern:` list anywhere else in the file is an error: on a glyph the registry does not list, or on the plain record of a glyph whose `.prop` record the proportional fonts draw. A registry that lists no kern glyph never opens the file, so a test registry without them loads beside any glyph file.
+    A record's `kern:` list becomes its records (`_glyph_kern_records`), with no `glyph` follower, since a pair of two marks is not kerned. A `kern:` list anywhere else in the file is an error: on a glyph the registry does not list, or on the plain record of a glyph whose `.prop` record the proportional fonts draw. A registry that lists no kern glyph never opens the file, so a test registry without them loads beside any glyph file.
     """
     seen: set[str] = set()
     for index, name in enumerate(names):
@@ -1419,18 +1423,18 @@ def _load_kern_glyphs(
             f"lists {', '.join(sorted(dots))} without {', '.join(sorted(_NAMER_DOT_GLYPHS - dots))}; the font draws the namer dot as either glyph, so the two are kern glyphs together or not at all",
         )
     if not names:
-        return {}
+        return {}, {}
     if not glyphs_path.is_file():
         registry_context.error(
             "kern_glyphs",
             f"lists kern glyphs, but the glyph file they are drawn in, {glyphs_path}, does not exist",
         )
-        return {}
+        return {}, {}
     context = _FileContext(glyphs_path, issues)
     glyphs = context.data.get("glyphs") if isinstance(context.data, dict) else None
     if not isinstance(glyphs, dict):
         context.error("", "the file the kern glyphs are drawn in must hold a `glyphs:` mapping")
-        return {}
+        return {}, {}
     checker = rune_checker.for_definition("glyphKernBlock")
     keys = {name: kern_glyph_key(glyphs, name) for name in seen}
     owners = {key: name for name, key in keys.items() if key is not None}
@@ -1485,37 +1489,114 @@ def _load_kern_glyphs(
             advance_width=len(rows[0]) + 2 - (1 if tightened else 0),
             provenance=f"{context.file}:{where}",
         )
-        raw_records = definition.get("kern") or []
-        problems = checker.check(raw_records)
-        for problem_path, message in problems:
-            joiner = "" if problem_path.startswith("[") or not problem_path else "."
-            context.error(f"{where}.kern{joiner}{problem_path}", message)
-        records: list[KernRecord] = []
-        if not problems:
-            owner = Rune(name=name)
-            for record_index, item in enumerate(raw_records):
-                record_path = f"{where}.kern[{record_index}]"
-                right = _kern_follower(item["right"])
-                if right.glyph:
-                    context.error(
-                        f"{record_path}.right.glyph",
-                        "a kern glyph's record names the letters that follow it; a pair of two punctuation marks is not kerned here",
-                    )
-                    continue
-                _check_kern_follower(
-                    right, f"{record_path}.right", owner, runes, classes, context, frozenset(runes)
+        records = _glyph_kern_records(
+            definition.get("kern") or [], f"{where}.kern", name, checker, context, runes, classes
+        )
+        kern_glyphs[name] = KernGlyph(name=name, record=record, kern=KernBlock(records=records))
+    groups = _load_kern_groups(
+        context.data.get(KERN_GROUPS_KEY), kern_glyphs, seen, glyphs, rune_checker, context, runes, classes
+    )
+    return kern_glyphs, groups
+
+
+def _glyph_kern_records(
+    raw_records: object,
+    where: str,
+    owner_name: str,
+    checker: _SchemaValidator,
+    context: _FileContext,
+    runes: dict[str, Rune],
+    classes: dict[str, frozenset[str]],
+) -> tuple[KernRecord, ...]:
+    """Build the records of one kern list of the glyph file, a kern glyph's own or a kern group's, at the key path `where`: each is checked against the rune schema's `glyphKernBlock` and its follower as a rune's is (`_check_kern_follower`), with no rune-local group to resolve a `class` against, and a `glyph` follower is refused. `owner_name` is the kern glyph or the group that holds the list. A list the schema refuses gives no record."""
+    problems = checker.check(raw_records)
+    for problem_path, message in problems:
+        joiner = "" if problem_path.startswith("[") or not problem_path else "."
+        context.error(f"{where}{joiner}{problem_path}", message)
+    records: list[KernRecord] = []
+    if problems or not isinstance(raw_records, list):
+        return ()
+    owner = Rune(name=owner_name)
+    for record_index, item in enumerate(raw_records):
+        record_path = f"{where}[{record_index}]"
+        right = _kern_follower(item["right"])
+        if right.glyph:
+            context.error(
+                f"{record_path}.right.glyph",
+                "a kern glyph's record names the letters that follow it; a pair of two punctuation marks is not kerned here",
+            )
+            continue
+        _check_kern_follower(right, f"{record_path}.right", owner, runes, classes, context, frozenset(runes))
+        records.append(
+            KernRecord(
+                rune=owner_name,
+                right=right,
+                by=item["by"],
+                why=item.get("why"),
+                provenance=context.provenance(record_path),
+            )
+        )
+    return tuple(records)
+
+
+def _load_kern_groups(
+    raw: object,
+    kern_glyphs: Mapping[str, KernGlyph],
+    listed: Collection[str],
+    glyph_keys: Collection[str],
+    rune_checker: _SchemaValidator,
+    context: _FileContext,
+    runes: dict[str, Rune],
+    classes: dict[str, frozenset[str]],
+) -> dict[str, KernGroup]:
+    """Build the glyph file's kern groups (`model.KernGroup`, doc/kerning-design.md §9) from its `kern_groups` key, in the file's order; none for a file without the key.
+
+    The key is checked against the rune schema's `glyphKernGroups`. A group is named unlike every record of the file's `glyphs:` map (`glyph_keys`), so the kern editor, which finds a mark's entry by its key (`kern_writer.locate_glyph`), never takes a group for one. A group names its members with `glyphs`, or with `except`, which makes it every kern glyph of the registry but the ones listed; either way each name is one the registry lists (`listed`), and a group holds at least one. Two groups that share a member must nest, one's members strictly inside the other's, because a mark reads its groups from the narrowest out (`engine/pipeline/kern.py`). A group's records are built as a kern glyph's are (`_glyph_kern_records`).
+    """
+    if raw is None:
+        return {}
+    problems = rune_checker.for_definition("glyphKernGroups").check(raw)
+    for problem_path, message in problems:
+        context.error(f"{KERN_GROUPS_KEY}{'.' if problem_path else ''}{problem_path}", message)
+    if problems or not isinstance(raw, dict):
+        return {}
+    checker = rune_checker.for_definition("glyphKernBlock")
+    groups: dict[str, KernGroup] = {}
+    for name, definition in raw.items():
+        where = f"{KERN_GROUPS_KEY}.{name}"
+        if name in glyph_keys:
+            context.error(where, f"{name!r} is a glyph of this file; name the group something else")
+            continue
+        key = "glyphs" if "glyphs" in definition else "except"
+        named = list(definition[key])
+        unknown = [glyph for glyph in named if glyph not in listed]
+        if unknown:
+            context.error(
+                f"{where}.{key}",
+                f"names {', '.join(map(repr, unknown))}, which the registry's kern_glyphs does not list; a kern group holds kern glyphs",
+            )
+            continue
+        members = tuple(glyph for glyph in kern_glyphs if (glyph in named) == (key == "glyphs"))
+        if not members and all(glyph in kern_glyphs for glyph in named):
+            context.error(f"{where}.{key}", "leaves the group no kern glyph to hold")
+            continue
+        groups[name] = KernGroup(
+            name=name,
+            glyphs=members,
+            kern=KernBlock(
+                records=_glyph_kern_records(
+                    definition.get("kern") or [], f"{where}.kern", name, checker, context, runes, classes
                 )
-                records.append(
-                    KernRecord(
-                        rune=name,
-                        right=right,
-                        by=item["by"],
-                        why=item.get("why"),
-                        provenance=context.provenance(record_path),
-                    )
-                )
-        kern_glyphs[name] = KernGlyph(name=name, record=record, kern=KernBlock(records=tuple(records)))
-    return kern_glyphs
+            ),
+        )
+    for (first_name, first), (second_name, second) in itertools.combinations(groups.items(), 2):
+        one, other = set(first.glyphs), set(second.glyphs)
+        if one & other and not (one < other or other < one):
+            context.error(
+                f"{KERN_GROUPS_KEY}.{second_name}",
+                f"shares {', '.join(sorted(one & other))} with the group {first_name!r}, and neither group's marks lie strictly inside the other's; a mark reads its groups from the narrowest out, so two groups that share a mark nest",
+            )
+    return groups
 
 
 def _ligatures_by_trailing(rune_raws: dict[str, dict]) -> dict[str, tuple[str, ...]]:
@@ -2148,13 +2229,13 @@ def load_spec(
     if issues:
         raise SpecError.from_issues(issues)
     _flag_duplicate_groups(contexts, runes)
-    kern_glyphs = _load_kern_glyphs(
+    kern_glyphs, kern_groups = _load_kern_glyphs(
         kern_glyph_names, glyphs_path, registry_context, issues, rune_checker, runes, classes
     )
     if issues:
         raise SpecError.from_issues(issues)
     registry = _build_registry(registry_raw, classes)
-    return ResolvedSpec(runes=runes, registry=registry, kern_glyphs=kern_glyphs)
+    return ResolvedSpec(runes=runes, registry=registry, kern_glyphs=kern_glyphs, kern_groups=kern_groups)
 
 
 def switch_runes() -> tuple[str, ...] | None:

@@ -1076,6 +1076,10 @@ class KernRoutes:
                 name: replace(one, kern=_relabeled(one.kern, labels))
                 for name, one in spec.kern_glyphs.items()
             },
+            kern_groups={
+                name: replace(one, kern=_relabeled(one.kern, labels))
+                for name, one in spec.kern_groups.items()
+            },
         )
         try:
             resolution = kern.resolve(spec, context.tables, context.glyphs, context.ss10)

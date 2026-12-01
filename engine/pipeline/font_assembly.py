@@ -40,8 +40,8 @@ def load_postscript_glyph_names() -> dict[str, int]:
         return yaml.load(f, Loader=_SAFE_LOADER)
 
 
-# The top-level keys a glyph file's document may carry.
-_GLYPH_FILE_KEYS = frozenset({"metadata", "glyphs", "kerning"})
+# The top-level keys a glyph file's document may carry. `kern_groups` holds the kern glyphs' shared kern lists, which engine/pipeline/spec_load.py reads (`KERN_GROUPS_KEY`) and no font assembly does.
+_GLYPH_FILE_KEYS = frozenset({"metadata", "glyphs", "kerning", "kern_groups"})
 # The YAML files in glyph_data/ that are not glyph files: the registry, which engine/pipeline/spec_load.py reads (`DEFAULT_REGISTRY_PATH`). A directory load leaves them out by name, as `fingerprint.font_data_paths` does.
 NON_GLYPH_FILE_NAMES = frozenset({"script.yaml"})
 

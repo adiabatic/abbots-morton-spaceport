@@ -13,6 +13,7 @@ These are the author's decisions, and each one closes a question the old font le
 - **The unit an author edits is a facing pair**: one right-hand edge against one left-hand edge (§3).
 - **The editor writes each change through to the YAML**, keeps a journal for undo, and holds its writes while a cycle pass reads the runes.
 - **The Senior tightening stays in the advance widths.** `engine/pipeline/font_assembly.py` trims a pixel from every Quikscript letter's advance, so no record states it.
+  - **A mark before a letter takes the same pixel from one record.** The trim comes off the letter's right side, so it reaches a letter before a mark and never a mark before a letter, and no advance can supply it there: a mark keeps its full advance beside Latin text and other marks. The `untightened` kern group (§9) holds every mark the font draws at its full advance and one record that pulls every rune a pixel closer, so a mark sits as far from the letter after it as from the letter before it.
 - **A break at a ZWNJ kerns exactly as the same two shapes kern at any other break.** The old font's rule that tightens ·He before any ZWNJ is not carried over.
 - **The editor shows joined pairs and does not edit them.**
 - **ss10 text kerns, and Junior does not.** Under ss10 no pair joins, so every pair of letters is a break between two isolated shapes, and those pairs take records like any other. Junior draws the same isolated shapes at its own advances, a pixel wider than Senior's, and carries none of the runes' kerning.
@@ -169,7 +170,29 @@ kern:
 
 - A rune's record names a mark with `right: {glyph: …}`, one or a list. `glyph` stands alone in `right`, since a mark has one shape, and a record without it matches no mark, however broad it is.
 - A mark's entry holds a `kern:` list as its last key, each record a `right` that names letters as a rune's record does, a `by` and an optional `why`, with no own-side key (`glyphKernRecord` in `engine/schema/rune.schema.json`). The list sits on the entry the proportional fonts draw; one on any other entry is a loader error.
+- Marks that kern alike share a list through a kern group (below).
 - Precedence, `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE` and `E-KERN-NARROWER` are §2's. A ligature takes its last component's records that name a mark as it takes the others.
+
+**Kern groups.** The glyph file's top-level `kern_groups` key names sets of kern glyphs that share one `kern:` list (`glyphKernGroups` in the schema; `spec_load._load_kern_groups` is the authority on what a group may hold).
+
+```yaml
+# glyph_data/punctuation.yaml
+kern_groups:
+  untightened:
+    except: [qsAngleParenLeft, qsAngleParenRight]
+    kern:
+    - {right: {class: runes}, by: -1}
+  dashes:
+    glyphs: [uni2010, uni2011, uni2012, endash, emdash]
+    kern:
+    - {right: {family: qsPea}, by: -2}
+```
+
+- A group names its marks with `glyphs`, or with `except`, which makes it every kern glyph of the registry but the ones listed, so a mark added to the registry joins it unasked.
+- Every mark of a group takes the group's records as though its own entry held them, each matched against the breaks that mark leads.
+- A mark's own records outrank every record of its groups, and a narrower group's outrank a broader one's: a tier is read at a break only when no earlier tier has a record that matches it, as a ligature reads what it inherits (§2). Within one tier, §2's precedence decides. Two groups that share a mark must nest, one's marks strictly inside the other's, so every mark's tiers have one order.
+- A group's record that matches no break under any of its marks is `E-KERN-UNMATCHED`.
+- `untightened` is the mark-side Senior tightening (§1). The angle parentheses are outside it because the font trims their advance as it trims a letter's.
 
 **Which cells a mark meets.** The font has no class for a punctuation mark, so settlement reads one as the edge of the run: a letter before a full stop settles as it does at the end of a text, and a letter after an opening bracket as it does at the start of one. The crate records the cells settled immediately before and after the run edge in each configuration's windows head (`edge_before` and `edge_after`, beside the ZWNJ's, the crate's `fold::boundary_cells`), and `kern.glyph_breaks` takes a mark's breaks from them: every cell before the edge against the mark, and the mark against every cell after it. A ZWNJ between the two changes neither glyph, so the cells beside a ZWNJ meet the mark too. The namer dot is a boundary settlement reads, so its glyphs take the cells the head lists beside the namer dot (`namer_dot_before`, `namer_dot_after`) in place of the edge's, and the lowered dot leads only the cells of the runes the font lowers it before. Under ss10 every letter's copy meets every mark.
 
@@ -177,6 +200,6 @@ kern:
 
 **Compilation and gates.** A side's glyphs in the kern lookup's classes are glyph names, so a mark sits in an input class or a lookahead class as a cell's glyph does, and §5 holds as written. The contact check places a mark at its own advance, with no Senior tightening. The conformance sweep's texts hold the namer dot and no other mark, so it checks the dot's kerns against `kern-classes.json` as it checks the letters', and a break between a letter and the dot with no facing pair is a `kern-side` divergence; the inventory's witness texts, every one of which is shaped and compared with HarfBuzz, are the check on the other marks' cells and positions.
 
-**Keys.** A mark's `kern:` list is left out of the glyph file's data line (`fingerprint.glyph_file_digest`) and reaches the run_build skip key through a kern line of its own (`fingerprint.kern_lines`), so an edit to it is a kern-only rebuild, as a rune's is. The registry's list and the marks' drawings are table-side inputs, so an edit to either is a full build, which writes the inventory again.
+**Keys.** A mark's `kern:` list and the kern groups, their marks and their lists, are left out of the glyph file's data line (`fingerprint.glyph_file_digest`) and reach the run_build skip key through a kern line of their own (`fingerprint.kern_lines`), so an edit to either is a kern-only rebuild, as a rune's is. The registry's list and the marks' drawings are table-side inputs, so an edit to either is a full build, which writes the inventory again.
 
-**The editor.** The inventory lists each kern glyph after the runes, flagged `glyph`, with the character it is typed with, and its witness texts hold marks (`kern_inventory.glyph_settle`), the Manual's words with the marks written against them among them. The view shows one of three grids at a time, letters by letters, letters by marks, and marks by letters, chosen by the buttons beside its title or `g`, and moves to a pair's own grid when the selection goes there. A change to a pair a letter leads is written to the letter's rune file, and one to a pair a mark leads to the mark's entry: `kern_writer.locate_glyph` finds the entry's list, which the writer reads and writes in the form of a rune's block, leaving every byte outside the list as it was. `GET /kern` reports a mark's list under `runes` by the glyph's name, and `POST /kern` names a mark as it names a rune.
+**The editor.** The inventory lists each kern glyph after the runes, flagged `glyph`, with the character it is typed with, and its witness texts hold marks (`kern_inventory.glyph_settle`), the Manual's words with the marks written against them among them. The view shows one of three grids at a time, letters by letters, letters by marks, and marks by letters, chosen by the buttons beside its title or `g`, and moves to a pair's own grid when the selection goes there. A change to a pair a letter leads is written to the letter's rune file, and one to a pair a mark leads to the mark's entry: `kern_writer.locate_glyph` finds the entry's list, which the writer reads and writes in the form of a rune's block, leaving every byte outside the list as it was. `GET /kern` reports a mark's list under `runes` by the glyph's name, and `POST /kern` names a mark as it names a rune. The editor shows a value a group's record decides with that record's path (`kern_groups.dashes.kern[3]`) and never rewrites a group's list, which is edited by hand: a change to one mark's pair is a record on that mark's own entry, which outranks the group's, and a record that restates what the mark's groups give it is dropped as any record equal to what it would inherit is (§6).

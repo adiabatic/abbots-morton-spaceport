@@ -576,12 +576,16 @@ GLYPH_KERN_PATH = (
 
 
 def _glyph_file_parts(documents: object) -> tuple[object, dict[str, object]]:
-    """Split a glyph file's parsed documents into the documents without any record's `kern` list and the lists by record name, each less its records' `why`. A document shaped in a way no build reads passes through unchanged."""
+    """Split a glyph file's parsed documents into the documents without any record's `kern` list or the kern groups (`spec_load.KERN_GROUPS_KEY`), and the kern part: the lists by record name, each less its records' `why`, and, when a document has kern groups, every document's groups under that key, which names no glyph record, each group with its members and its list less the records' `why`. A document shaped in a way no build reads passes through unchanged."""
     lists: dict[str, object] = {}
     if not isinstance(documents, list):
         return documents, lists
     stripped: list[object] = []
+    groups: list[object] = []
     for document in documents:
+        if isinstance(document, dict) and spec_load.KERN_GROUPS_KEY in document:
+            groups.append(_groups_without_why(document[spec_load.KERN_GROUPS_KEY]))
+            document = {key: value for key, value in document.items() if key != spec_load.KERN_GROUPS_KEY}
         glyphs = document.get("glyphs") if isinstance(document, dict) else None
         if not isinstance(glyphs, dict):
             stripped.append(document)
@@ -596,16 +600,39 @@ def _glyph_file_parts(documents: object) -> tuple[object, dict[str, object]]:
                 record = {key: value for key, value in record.items() if key != KERN_KEY}
             kept[name] = record
         stripped.append({**document, "glyphs": kept})
+    if groups:
+        lists[spec_load.KERN_GROUPS_KEY] = groups
     return stripped, lists
 
 
+def _groups_without_why(groups: object) -> object:
+    """Return a glyph file's `kern_groups` value with each group's records less their `why`; a value shaped in a way the loader refuses passes through unchanged."""
+    if not isinstance(groups, dict):
+        return groups
+    return {
+        name: (
+            {
+                key: (
+                    [_without_why(item) for item in value]
+                    if key == KERN_KEY and isinstance(value, list)
+                    else value
+                )
+                for key, value in group.items()
+            }
+            if isinstance(group, dict)
+            else group
+        )
+        for name, group in groups.items()
+    }
+
+
 def glyph_file_digest(path: Path) -> str:
-    """Return a glyph file's `yaml_data_digest` without any record's `kern` list: what the tables and the kern inventory read of the file the kern glyphs are drawn in, so a kern edit there moves no data line."""
+    """Return a glyph file's `yaml_data_digest` without any record's `kern` list or its kern groups: what the tables and the kern inventory read of the file the kern glyphs are drawn in, so a kern edit there moves no data line."""
     return _projected_digest(path, lambda documents: _glyph_file_parts(documents)[0], _load_yaml_stream)
 
 
 def glyph_kern_digest(path: Path) -> str:
-    """Return the digest of a glyph file's `kern` lists alone, by record name, each record less its `why`: the part `glyph_file_digest` leaves out, which `kern_lines` puts in the run_build skip key."""
+    """Return the digest of a glyph file's `kern` lists and kern groups alone, the lists by record name, each record less its `why`: the part `glyph_file_digest` leaves out, which `kern_lines` puts in the run_build skip key."""
     return _projected_digest(path, lambda documents: _glyph_file_parts(documents)[1], _load_yaml_stream)
 
 

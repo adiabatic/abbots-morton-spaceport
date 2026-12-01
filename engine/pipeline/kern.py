@@ -9,6 +9,7 @@
 - The realized glyph records, which give each cell its ink and its advance as `engine/pipeline/font_assembly.py` compiles them: the drawing's width plus `INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel (`SENIOR_TIGHTENING`).
 
 - The kern glyphs (`ResolvedSpec.kern_glyphs`, doc/kerning-design.md section 9): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. `glyph_breaks` gives each its breaks with the letters: the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells. A mark's own records live in its `KernGlyph.kern`, a rune's record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
+- The kern groups (`ResolvedSpec.kern_groups`): named sets of kern glyphs that share a kern list, which each member takes below its own (**Kern groups.**).
 
 **Sides** (doc/kerning-design.md §3). A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its advance edge; a following cell's is, for each such row, the x of its leftmost ink, left bearing included (`leading_edge`, `following_edge`). `refine_sides` splits one rune's cells on one side top down, so every side is named by the record grammar: when every cell has one edge, the rune is one side; otherwise each stance whose cells share an edge is a side; otherwise each far-side state of the stance (the entry state for a leading cell, the exit state for a following cell, a height or `none`) whose cells share an edge is a side; otherwise each bound drawing of that state (the drawing the cell's last `bind` adjustment names, a `padded-left-N` copy among them, or none) is a side. A side whose cells still differ after the last split differs only in an extension, contraction or trim amount, which no record can name, and is flagged `mixed`. On a narrowed spec a rune's cells are also split where a record tells them apart (**Errors.**).
 
@@ -19,6 +20,8 @@
 **Matching and precedence** (doc/kerning-design.md §2). A record in rune R's block matches a break when the left cell is R's and fits the record's `stance`, `entry` and `bitmap`, and the right cell fits `right`: its `family` and `class` (a predicate class, or a group of the record's own rune, by the loader's resolved membership), its settled `stance`, its `exit` state and its bound drawing, and none of its `except` entries. A right-facing family is literal, so a ligature follower is named explicitly. A `right.glyph` matches the kern glyphs it names and nothing else, and a `right` without one matches no kern glyph. A record's match set is every break it matches, the breaks it reaches through an inheriting ligature included. Among the records that match a break, the one whose match set lies inside every other's decides, and values never add. Two matching records with different values whose match sets are equal, or neither of which lies inside the other, are `E-KERN-INCOMPARABLE`; two with one value never conflict, and either may be reported as the decider. A narrowed spec's breaks are not the whole alphabet's. It lacks some, so two records whose breaks nest over the whole alphabet can match the same breaks over a small alphabet that lacks the runes or the cells only the broader one matches. It can also reach breaks the whole alphabet never does: an alphabet that keeps two letters and leaves out their ligature settles them side by side, so its breaks can stop nesting two records, or nest them the other way round. So on a narrowed spec a record also takes precedence over another when its keys put its match set inside the other's (`_Matcher.keys_inside`). The keys compare a cell's values only with the values they name, so every cell any alphabet settles fits two records as one of the cells their keys tell apart does, and a record whose match set lies inside another's over those cells has its breaks inside or level with the other's over the whole alphabet: the narrowed spec picks the record the whole alphabet picks wherever that build kerns the break. Two records whose keys do not nest are ordered over the whole alphabet only by which cells it settles, which a narrowed spec cannot know. It orders them by its own breaks, as the whole alphabet does wherever its breaks are among the whole alphabet's, and when its breaks do not nest them either, the record listed first decides, with every other record left that gives its value. So a narrowed spec kerns a break unlike the whole alphabet only through two records whose keys do not nest, where its own breaks order them the other way round, which takes a break the whole alphabet never reaches, or do not order them and the whole alphabet's pick is not listed first.
 
 **Ligature inheritance.** A ligature stance in its `KernBlock.inherits` (the stances `outgoing.stance` maps, explicitly or by default) takes the kern records of the trailing component that name that component stance or no stance and set neither `entry` nor `bitmap`. They apply to the ligature stance's own leading cells and keep their `right`. Every record of the ligature's own block outranks every inherited one: inherited records are consulted at a break only when no own record matches it. A stance that opts out with `outgoing: {exception: …}` inherits nothing. The trailing component's own block is the one read, so a ligature does not pass on what it inherits.
+
+**Kern groups.** A kern glyph takes the records of every group that holds it (`model.KernGroup`), each matched against the breaks the glyph leads as its own records are. Its own records outrank every group's, and a narrower group's outrank a broader one's (`_group_tiers`; the loader makes two groups that share a mark nest): a tier's records are consulted at a break only when no record of an earlier tier matches it, as a ligature's inherited records are. A group record's match set is every break it matches under any member, so it is `E-KERN-UNMATCHED` only when it matches none.
 
 **Errors.** A record that matches no break is `E-KERN-UNMATCHED`, unless none of the runes its `right` can name is in the spec (`_Matcher.nameable`), or the spec is narrowed. A spec holding the whole store holds every family a record can name, so on it the first exemption covers only a record whose `class` has no member among its families, or no member at all when it names none. On a narrowed spec (`model.ResolvedSpec.narrowed`) the stage reports no record unmatched: a small alphabet can lack a cell a record names, or the letters that bring two named cells to one break, and the whole alphabet's build is the one that reports a stale record. `spec_load.load_spec` builds every spec with `narrowed` false, and a full-alphabet build runs on the spec it builds, so a full-alphabet build never takes that exemption. `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` are collected and raised together as one `KernError`. A facing pair whose member cell pairs resolve to different values is `E-KERN-NARROWER`, raised as a `KernError` of its own once those two are clear: a record that tells apart cells sharing one facing edge is narrower than a facing pair, which doc/kerning-design.md §3 rules out. A narrowed spec's sides can be coarser than the whole alphabet's, because the split reads the edges of only the cells its alphabet reaches: ·See's curled-over and normal stances share their left edge, so in an alphabet without the letters its straighter and straightest stances exit toward, ·See is one following side, and a record that names its curled-over stance, a side of the whole alphabet, gives that one side two values. So on a narrowed spec the stage first splits each side whose cells some facing pair's breaks take different values across one level further down the top-down split, as though their edges differed, and again until no facing pair's breaks differ (`_narrowed_sides`). Split down to its bound drawings, a side holds no two cells a record can tell apart, so on a narrowed spec no record is reported narrower, and the whole alphabet's build is the one that reports one. Nor does a narrowed spec report two records incomparable: its precedence (**Matching and precedence**) decides every break, and the whole alphabet's build is the one that reports two records its breaks do not order. So the stage raises no `KernError` on a narrowed spec, and every record error is the whole alphabet's build to report.
 
@@ -771,25 +774,36 @@ def _resolve_breaks(
     matcher = _Matcher(spec)
     order = {record: position for position, record in enumerate(_all_records(spec))}
     matches: dict[KernRecord, set[CellPair]] = {record: set() for record in order}
-    own: dict[CellPair, list[KernRecord]] = {}
-    inherited: dict[CellPair, list[KernRecord]] = {}
+    # Each break's matching records by tier, in precedence order, with whether the tier is a ligature's inherited one: the leading cell's own block, then what a ligature stance inherits or, for a kern glyph, each of its groups from the narrowest out.
+    tiers: dict[CellPair, list[tuple[list[KernRecord], bool]]] = {}
     taken: dict[tuple[str, str], list[KernRecord]] = {}
+    grouped = _group_tiers(spec)
     for pair in ordered:
         left, right = pair
         block = _block_of(spec, left)
         if block is None:
             continue
-        for record in block.records:
-            if matcher.own_fits(record, left) and matcher.right_fits(record, right):
+        lower: list[tuple[Sequence[KernRecord], bool]]
+        if is_kern_glyph_cell(left):
+            lower = [(records, False) for records in grouped.get(left.rune, ())]
+        else:
+            stance_key = (left.rune, left.stance)
+            if stance_key not in taken:
+                taken[stance_key] = _inherited_records(spec, left.rune, left.stance)
+            lower = [(taken[stance_key], True)]
+        own = [
+            record
+            for record in block.records
+            if matcher.own_fits(record, left) and matcher.right_fits(record, right)
+        ]
+        found = [(own, False)] + [
+            ([record for record in records if matcher.right_fits(record, right)], from_component)
+            for records, from_component in lower
+        ]
+        for records, _from_component in found:
+            for record in records:
                 matches[record].add(pair)
-                own.setdefault(pair, []).append(record)
-        stance_key = (left.rune, left.stance)
-        if stance_key not in taken:
-            taken[stance_key] = _inherited_records(spec, left.rune, left.stance)
-        for record in taken[stance_key]:
-            if matcher.right_fits(record, right):
-                matches[record].add(pair)
-                inherited.setdefault(pair, []).append(record)
+        tiers[pair] = [tier for tier in found if tier[0]]
 
     inside: dict[tuple[KernRecord, KernRecord], bool] = {}
 
@@ -815,10 +829,10 @@ def _resolve_breaks(
     minimal_of: dict[tuple[KernRecord, ...], tuple[KernRecord, ...]] = {}
     values: dict[CellPair, _Value] = {}
     for pair in ordered:
-        candidates, from_component = (own[pair], False) if pair in own else (inherited.get(pair, []), True)
-        if not candidates:
+        if not tiers.get(pair):
             values[pair] = _Value()
             continue
+        candidates, from_component = tiers[pair][0]
         key = tuple(sorted(candidates, key=order.__getitem__))
         # A narrowed spec reports no record incomparable (the module docstring's **Errors.** paragraph).
         for first, second in [] if spec.narrowed else itertools.combinations(key, 2):
@@ -867,11 +881,21 @@ def _all_records(spec: ResolvedSpec) -> list[KernRecord]:
     return [
         *(record for rune in spec.runes.values() for record in rune.kern.records),
         *(record for glyph in spec.kern_glyphs.values() for record in glyph.kern.records),
+        *(record for group in spec.kern_groups.values() for record in group.kern.records),
     ]
 
 
+def _group_tiers(spec: ResolvedSpec) -> dict[str, list[tuple[KernRecord, ...]]]:
+    """Return, for each kern glyph a kern group holds, its groups' record lists from the narrowest group out. The loader makes two groups that share a mark nest, so the member counts order them."""
+    tiers: dict[str, list[tuple[KernRecord, ...]]] = {}
+    for group in sorted(spec.kern_groups.values(), key=lambda group: len(group.glyphs)):
+        for glyph in group.glyphs:
+            tiers.setdefault(glyph, []).append(group.kern.records)
+    return tiers
+
+
 def _block_of(spec: ResolvedSpec, cell: CellId) -> KernBlock | None:
-    """Return the kern block that holds the records of the breaks `cell` leads: its rune's, or its own for a kern glyph."""
+    """Return the kern block that holds the own records of the breaks `cell` leads: its rune's, or its own for a kern glyph, whose groups' records `_group_tiers` gives."""
     if is_kern_glyph_cell(cell):
         glyph = spec.kern_glyphs.get(cell.rune)
         return glyph.kern if glyph is not None else None
