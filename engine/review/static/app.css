@@ -562,11 +562,11 @@ summary:focus-visible {
     }
 
     .type-preview-render {
-      /* Renders like the After sample cells of the default render group, with kerning off and the checkerboard, so the preview compares directly with them. Its features are the default ones unless the sets popover turns stylistic sets on (`updatePreviewSets` sets them inline). */
+      /* Renders like the After sample cells of the default render group, with the checkerboard, but with kerning on, so the preview shows the After font's kern values the way a reader's text gets them. Its features are the default ones unless the sets popover turns stylistic sets on (`updatePreviewSets` sets them inline). */
       font-family: var(--after-font);
       font-size: var(--font-size);
       line-height: 1.4;
-      font-kerning: none;
+      font-kerning: normal;
       -webkit-font-smoothing: none;
       font-smooth: never;
       white-space: pre;
