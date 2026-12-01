@@ -1,16 +1,16 @@
 """Repack the settlement lookup's per-rule format-3 chained-context subtables into shared-ClassDef format-2 subtables after compilation.
 
-FEA has no syntax that requests chain-context format 2. feaLib builds each ruleset (the rules between `subtable;` breaks) in every format it can and keeps the smallest. Format 2 is possible only when all the ruleset's class sets fit shared ClassDefs; when they do not, feaLib writes one format-3 subtable per rule. In the Extension-wrapped settlement lookup each subtable costs 10 bytes of uint16 offset space. Unpacked, the simulated-prospect table measured less subtable-offset headroom than the 16,384-byte floor that read-back enforces (`readback.SUBTABLE_OFFSET_HEADROOM_FLOOR`), and a measured ceiling showed that tightening the liveness filter could not recover the difference. Format 2 spends those 10 bytes once per group of class-compatible rules. Rules grouped as they come share a group only when their sets happen to be equal or disjoint, so the group count grows faster than the alphabet; the per-family refinement below makes every rule of a family compatible with every other, so the group count tracks the rules' bytes over `GROUP_RULE_BYTES_CAP` instead. Section 7 of `doc/engine-design.md` permits this split: the settlement lookup may be divided into subtables but not into per-family lookups, because subtables share the lookup's single left-to-right pass, so backtrack still sees settled neighbors.
+FEA has no syntax that requests chain-context format 2. feaLib builds each ruleset (the rules between `subtable;` breaks) in every format it can and keeps the smallest. Format 2 is possible only when all the ruleset's class sets fit shared ClassDefs; when they do not, feaLib writes one format-3 subtable per rule. In the Extension-wrapped settlement lookup each subtable costs 10 bytes of uint16 offset space. Unpacked, the simulated-prospect table measured less subtable-offset headroom than the 16,384-byte floor that read-back enforces (`readback.SUBTABLE_OFFSET_HEADROOM_FLOOR`), and a measured ceiling showed that tightening the liveness filter could not recover the difference. Format 2 spends those 10 bytes once per group of class-compatible rules. Rules grouped as they come share a group only when their sets happen to be equal or disjoint, so the group count grows faster than the alphabet; the refinement below cuts the rules of a group into pieces that share its ClassDefs, so a family's rules share groups and the group count tracks their bytes and how far their sets disagree. Section 7 of `doc/engine-design.md` permits this split: the settlement lookup may be divided into subtables but not into per-family lookups, because subtables share the lookup's single left-to-right pass, so backtrack still sees settled neighbors.
 
 The pass changes only the encoding. Each format-3 subtable is one rule: a coverage set per slot, plus SubstLookupRecords that point at the single-substitution lookups the emitter defines by name (`emit_gsub._settle_outcome_lookups`). The pass groups class-compatible rules and replaces each group with one ChainContextSubst format 2 subtable that reuses those SubstLookupRecords unchanged, wrapped in Extension when the lookup is type 7. Within a group, every backtrack set must be equal to or disjoint from every other, because they share the group's one backtrack ClassDef. The same holds for the lookahead sets and for the input sets. A rule may join only a group at or after the last group any of its input glyphs used, so each input glyph still meets its rules in their original order. Generated rules never reference class 0 (the class of unclassed glyphs), every referenced glyph is explicitly classed, and the rules in a ChainSubClassSet keep their original per-glyph order.
 
-Before grouping, the pass refines each family's sets (`_refine`). A rule's family is its input glyph's name up to the first dot (`_family`), the key `emit_gsub` puts its `subtable;` breaks at, or the set of those names for a rule with several input glyphs, so a letter's plain, locked (`.noentry`) and marker inputs are one family. Within a family the backtrack sets of every rule, and separately its lookahead sets, are cut into atoms, the coarsest partition in which every set is a union of parts (`_atoms`), and each rule becomes the product of the atoms inside its slots, one piece per combination. Every piece of a family takes its classes from the same two partitions, so any two of them can share a group's ClassDefs; what leaves a group well short of the cap is a conflict with another family's pieces or the order an input glyph's stream must keep. Refinement also covers the rules whose own slot sets cannot share a ClassDef, which format 2 cannot write as they stand: in the real table one lookahead slot holds the singleton {qsNo} and another a broad class that also holds qsNo. It multiplies the rules the font holds (`readback_summary.json` reports `checked.settle_font_rules` beside the plan's `checked.settle_rules`) and grows the OTF with them, while the WOFF2 grows far less; HarfBuzz shapes random text faster than with rules grouped as they come, and the six-glyph contexts of the `settle:bk1-la4` rules somewhat slower (measured on the settlement lookup at 44 runes). Read as plain glyph positions, a rule's pieces are disjoint and together match exactly the contexts the rule matched. HarfBuzz does not read context slots as plain positions, though: it skips a ZWNJ (`uni200C`, the only default-ignorable glyph the font maps) that a backtrack or lookahead slot does not hold, and tries that slot on the glyph beyond it; the formation guard's ZWNJ-explicit rows and the settlement table's boundary rows are ordered for this (the ZWNJ row of section 7's table). So a piece that lacks `uni200C` in a slot where the rule holds it can skip a ZWNJ that the rule matches in that slot, read the later slots one glyph further on, and match a buffer the rule does not. In the farthest slot on a side the rule has already matched, so dropping `uni200C` there is harmless. A rule with a piece that would drop it from a nearer slot is not refined (`_keeps_zwnj`): it keeps its original format-3 subtable, placed in its input stream where a new group would go. Otherwise the pieces match exactly the buffers the rule matched, and since they share its outcome their order among themselves changes nothing; they take the rule's place in its input stream in product order, backtrack outermost, and join groups like any other rule. The refinement happens here, after the plan and never in `emit_gsub` or the crate, because the crate's fold (`fold::assert_outcome_partition`) and the witness stage fail the build on a rule that no window first-matches, and many pieces are reached by no string.
+The pass refines each rule within the group that holds it (`_RefiningGroup`), and a group holds the rules of one family. A rule's family is its input glyph's name up to the first dot (`_family`), the key `emit_gsub` puts its `subtable;` breaks at, or the set of those names for a rule with several input glyphs, so a letter's plain, locked (`.noentry`) and marker inputs are one family. On each side a group's classes are the atoms of the slot sets of the rules it holds, the coarsest partition in which every one of those sets is a union of parts (`_Partition`), and each rule is written as the product of the atoms inside its slots, one piece per combination, so every piece of the group draws its classes from the same two partitions. A rule joins a group when the pieces it adds there, its own and those of the rules already there that its sets cut, exceed the pieces it takes in a group of its own by at most `REFINE_SLACK`; otherwise it goes to a later group or a new one, as a rule over the byte cap does. A family's sets cut one another most in its farthest lookahead slots, where a broad class cut by the atoms of every set of the family falls apart into nearly one glyph a part; within a group it is cut only by the sets of the rules beside it. HarfBuzz reads a context class for every piece it rejects, so the pieces before a letter's matching rule are most of its time on the lookup, and each group of a letter it enters costs it about as much as twenty pieces. Measured on the settlement lookup at 47 symbols with harfbuzz 12.3.2, in Low Power Mode on the 18-core M5 Pro 48 GiB MacBook Pro of `doc/fleet.md`, against cutting every rule by its whole family's atoms: HarfBuzz shapes random four- and five-symbol texts in 0.77 of the time (30.6 µs to 23.7 µs a text) and texts that spell the contexts of the `settle:bk1-la4` rules in 0.68 (76.7 µs to 52.3 µs), with the same glyphs and positions, the font holds about a fifth fewer pieces in a little over twice the groups, and the OTF is about 5% smaller and the WOFF2 about 9%. A smaller slack gives fewer pieces in more groups, each with its own ClassDef arrays: at 12, 0.70 of the time and an OTF 27% larger. Refinement also covers the rules whose own slot sets cannot share a ClassDef, which format 2 cannot write as they stand: in the real table one lookahead slot holds the singleton {qsNo} and another a broad class that also holds qsNo. `readback_summary.json` reports the pieces the font holds (`checked.settle_font_rules`) beside the plan's rules (`checked.settle_rules`). Read as plain glyph positions, a rule's pieces are disjoint and together match exactly the contexts the rule matched. HarfBuzz does not read context slots as plain positions, though: it skips a ZWNJ (`uni200C`, the only default-ignorable glyph the font maps) that a backtrack or lookahead slot does not hold, and tries that slot on the glyph beyond it; the formation guard's ZWNJ-explicit rows and the settlement table's boundary rows are ordered for this (the ZWNJ row of section 7's table). So a piece that lacks `uni200C` in a slot where the rule holds it can skip a ZWNJ that the rule matches in that slot, read the later slots one glyph further on, and match a buffer the rule does not. In the farthest slot on a side the rule has already matched, so dropping `uni200C` there is harmless. A group never cuts a slot short of the farthest on its side where a rule holds `uni200C`: a rule that would need such a cut goes to another group, and the atom such a slot holds is never cut again (`_Partition.whole`). A rule whose own sets need such a cut is not refined: it keeps its original format-3 subtable, placed in its input stream where a new group would go. Otherwise the pieces match exactly the buffers the rule matched, and since they share its outcome their order among themselves changes nothing; they take the rule's place in its input stream in product order, backtrack outermost and each slot's atoms in glyph order, and a rule that a later rule cuts is replaced by its new pieces in the same place. The refinement happens here, after the plan and never in `emit_gsub` or the crate, because the crate's fold (`fold::assert_outcome_partition`) and the witness stage fail the build on a rule that no window first-matches, and many pieces are reached by no string.
 
-When every rule in a run has a single input glyph, the rules split into one stream per input glyph. Streams are processed largest first, with ties in first-seen order, and each stream keeps its rules in their original order. A new group or a kept format-3 subtable goes immediately after the stream's previous group, or at the beginning for the stream's first rule. This is the earliest legal position, and it leaves the groups after it free for the stream's later rules to share. A run that contains any multi-glyph input keeps its original order and appends new groups and kept subtables.
+When every rule in a run has a single input glyph, the rules split into one stream per input glyph. Streams are processed largest first, with ties in first-seen order, and each stream keeps its rules in their original order. A rule joins the earliest group of its family at or after the stream's previous group that takes it, and otherwise a new group or its kept format-3 subtable goes immediately after the stream's previous group, or at the beginning for the stream's first rule. This is the earliest legal position, and it leaves the groups after it free for the stream's later rules to share. A run that contains any multi-glyph input keeps its original order and appends new groups and kept subtables.
 
 Native format-2 subtables from feaLib stay in place as barriers. Each contiguous run of format-3 subtables is refined and packed on its own, so no rule crosses a native subtable. A lookup qualifies when it is chained-context, has at least `min_subtables` subtables, all of format 2 or 3 and at least one of format 3, and every rule has one input slot and substitutes only at sequence index 0. At the shipped alphabet's scale only `qs_settle` qualifies; the guarded-formation lookup's multi-input forming rows disqualify it.
 
-hb.repack cannot split a chained-context subtable, so the rule tables of one group must stay under the uint16 offsets inside it. A group keeps a running total of its rules' bytes and refuses a rule that would take it past `GROUP_RULE_BYTES_CAP`, which sends the rule to a later group or a new one, as a class conflict does. The cap sits under read-back's ceiling (`readback.GROUP_RULE_BYTES_CEILING`), so a group this pass writes never trips it, and each group it adds costs 10 bytes of the settlement lookup's subtable-offset headroom. Refined, the group count tracks the rules' bytes over the cap; at 44 runes this cap packs into fewer groups and a smaller OTF and WOFF2 than a 32,000-byte cap, and HarfBuzz shapes both alike. `largest_group` measures the written groups; `compile_font` stops a build whose group passes hb.repack's limit before the save, and read-back holds the settlement lookup's largest group to its ceiling.
+hb.repack cannot split a chained-context subtable, so the rule tables of one group must stay under the uint16 offsets inside it. A group keeps a running total of its pieces' bytes, which grows when a rule it takes cuts the rules already there, and refuses a rule that would take it past `GROUP_RULE_BYTES_CAP`, which sends the rule to a later group or a new one, as the slack does. The cap sits under read-back's ceiling (`readback.GROUP_RULE_BYTES_CEILING`), so a group this pass writes never trips it, and each group it adds costs 10 bytes of the settlement lookup's subtable-offset headroom. `largest_group` measures the written groups; `compile_font` stops a build whose group passes hb.repack's limit before the save, and read-back holds the settlement lookup's largest group to its ceiling.
 
 Each format-2 subtable the pass leaves in a packed lookup, a native one among them, gets its backtrack and lookahead ClassDefs as arrays (`_array_class_def`): ClassDef format 1, one class per glyph from the first classed glyph to the last. fontTools writes a ClassDef in whichever format is smaller, and for these that is format 2, sorted ranges of glyphs, which HarfBuzz searches each time it tries a rule: it scans a glyph's rules in order and reads the class of the next glyph or two for each rule it rejects, and a base letter has thousands of rules. The array makes that read one index. The classes are the same, so every rule matches what it matched; the OTF grows by the arrays, about four bytes per glyph of the glyph order for each subtable, and the input ClassDef, read once per glyph, keeps fontTools' choice. Measured on the settlement lookup at 47 symbols with harfbuzz 12.3.2, HarfBuzz shapes random five-symbol texts in 0.64 of the time (51.4 µs to 32.8 µs a text, in Low Power Mode on the 18-core M5 Pro 48 GiB MacBook Pro of `doc/fleet.md`), with the same glyphs and positions, for 0.22 MB more OTF. The arrays share each subtable's 16-bit offset space with its rule sets, so `compile_font`'s check before the save counts them with the rules (`group_sizes`).
 
@@ -23,10 +23,13 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache
 from itertools import product
+from math import prod
 from typing import Any
 
 MIN_SUBTABLES = 64
 GROUP_RULE_BYTES_CAP = 48_000
+# The most pieces a rule may add to a group, its own and those of the group's rules its sets cut, beyond the pieces it takes in a group of its own (the module docstring has the measurement).
+REFINE_SLACK = 24
 CONTEXT_CLASS_DEFS = ("BacktrackClassDef", "LookAheadClassDef")
 ZWNJ = "uni200C"
 
@@ -206,6 +209,8 @@ def _qualifies(lookup: Any, min_subtables: int) -> bool:
 
 
 class _Group:
+    """A format-2 subtable as `_format2_subtable` writes it: its rules, each glyph's backtrack, lookahead and input class as the set of glyphs that class holds, and the running total of its rules' bytes."""
+
     __slots__ = ("backtrack_sets", "lookahead_sets", "input_sets", "rules", "rule_bytes")
 
     def __init__(self) -> None:
@@ -215,35 +220,16 @@ class _Group:
         self.rules: list[LogicalRule] = []
         self.rule_bytes = 0
 
-    @staticmethod
-    def _admits(owner: dict[str, frozenset[str]], sets: list[frozenset[str]]) -> bool:
-        pending: dict[str, frozenset[str]] = {}
-        for candidate in sets:
-            for glyph in candidate:
-                prior = owner.get(glyph, pending.get(glyph))
-                if prior is not None and prior != candidate:
-                    return False
-                pending[glyph] = candidate
-        return True
-
-    def accepts(self, rule: LogicalRule) -> bool:
-        return (
-            self.rule_bytes + _rule_bytes(rule) <= GROUP_RULE_BYTES_CAP
-            and self._admits(self.backtrack_sets, list(rule.backtrack))
-            and self._admits(self.lookahead_sets, list(rule.lookahead))
-            and self._admits(self.input_sets, [rule.input])
-        )
-
-    @staticmethod
-    def _own(owner: dict[str, frozenset[str]], sets: list[frozenset[str]]) -> None:
-        for candidate in sets:
-            for glyph in candidate:
-                owner[glyph] = candidate
-
     def add(self, rule: LogicalRule) -> None:
-        self._own(self.backtrack_sets, list(rule.backtrack))
-        self._own(self.lookahead_sets, list(rule.lookahead))
-        self._own(self.input_sets, [rule.input])
+        """Append a rule whose slot sets are classes of the group, or glyphs it does not class yet."""
+        for owner, sets in (
+            (self.backtrack_sets, rule.backtrack),
+            (self.lookahead_sets, rule.lookahead),
+            (self.input_sets, (rule.input,)),
+        ):
+            for candidate in sets:
+                for glyph in candidate:
+                    owner[glyph] = candidate
         self.rules.append(rule)
         self.rule_bytes += _rule_bytes(rule)
 
@@ -253,122 +239,230 @@ def _family(glyph: str) -> str:
     return glyph.split(".")[0]
 
 
-def _atoms(
-    sets: Iterable[frozenset[str]], order: dict[str, int]
-) -> dict[frozenset[str], tuple[frozenset[str], ...]]:
-    """Map each of the sets to the atoms it holds, in glyph order. The atoms are the coarsest common refinement of the sets: two glyphs share an atom exactly when the same sets hold them, so every set is the union of the atoms it holds, and atoms never overlap."""
-    distinct = list(dict.fromkeys(sets))
-    holders: dict[str, list[int]] = {}
-    for index, candidate in enumerate(distinct):
-        for glyph in candidate:
-            holders.setdefault(glyph, []).append(index)
-    by_holders: dict[tuple[int, ...], list[str]] = {}
-    for glyph, indices in holders.items():
-        by_holders.setdefault(tuple(indices), []).append(glyph)
-    held: list[list[frozenset[str]]] = [[] for _ in distinct]
-    for indices, glyphs in by_holders.items():
-        atom = frozenset(glyphs)
-        for index in indices:
-            held[index].append(atom)
-    return {
-        candidate: tuple(sorted(atoms, key=lambda atom: min(order[glyph] for glyph in atom)))
-        for candidate, atoms in zip(distinct, held)
-    }
+def _rule_family(rule: LogicalRule) -> frozenset[str]:
+    return frozenset(_family(glyph) for glyph in rule.input)
 
 
-def _keeps_zwnj(rule: LogicalRule, piece: LogicalRule) -> bool:
-    """Whether the piece holds `ZWNJ` in every slot where the rule holds it, the farthest slot on each side aside. HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond it, so a piece without `ZWNJ` in a nearer slot can skip a ZWNJ that the rule matches there, read its later slots one glyph further on, and match a buffer the rule does not. Where the rule matches a ZWNJ in its farthest slot it has already matched, whatever the piece skips to."""
-    return all(
-        ZWNJ in part or ZWNJ not in whole
-        for parts, wholes in ((piece.backtrack, rule.backtrack), (piece.lookahead, rule.lookahead))
-        for part, whole in zip(parts[:-1], wholes[:-1])
-    )
+# How one side of a group would be cut to take a rule: for each atom the rule's slot sets touch (None for the glyphs no atom holds yet), its glyphs keyed by the bit mask of the rule's slots that hold them, 0 for the atom's glyphs outside them; and how many parts land in each slot.
+_Cut = tuple[dict[int | None, dict[int, list[str]]], list[int]]
 
 
-def _refine(rules: list[LogicalRule], order: dict[str, int]) -> list[list[LogicalRule] | None]:
-    """Each rule's pieces over its family's atoms, in rule order. A rule's family is the set of its input glyphs' families (`_family`). Within one family the backtrack sets of every rule, and separately the lookahead sets, are refined into atoms (`_atoms`), and each rule becomes the product of the atoms inside its slots, backtrack outermost, with its input and records. Every piece of a family then takes its backtrack and lookahead classes from the same two partitions, so any of the family's pieces can share a group's ClassDefs with any other. None in place of a rule's pieces when a piece would lack `ZWNJ` in a slot short of the farthest on its side where the rule holds it (`_keeps_zwnj`), since that piece could match a buffer the rule does not; the caller keeps such a rule whole, in its original format-3 subtable."""
-    members: dict[frozenset[str], list[LogicalRule]] = {}
-    for rule in rules:
-        members.setdefault(frozenset(_family(glyph) for glyph in rule.input), []).append(rule)
-    atoms = {
-        family: (
-            _atoms((candidate for rule in family_rules for candidate in rule.backtrack), order),
-            _atoms((candidate for rule in family_rules for candidate in rule.lookahead), order),
-        )
-        for family, family_rules in members.items()
-    }
-    refined: list[list[LogicalRule] | None] = []
-    for rule in rules:
-        backtrack_atoms, lookahead_atoms = atoms[frozenset(_family(glyph) for glyph in rule.input)]
-        pieces = [
-            LogicalRule(backtrack=backtrack, input=rule.input, lookahead=lookahead, records=rule.records)
-            for backtrack in product(*(backtrack_atoms[candidate] for candidate in rule.backtrack))
-            for lookahead in product(*(lookahead_atoms[candidate] for candidate in rule.lookahead))
+class _Partition:
+    """One side of a `_RefiningGroup`: the atoms of the slot sets of the group's rules on that side, which slots of which rules hold each atom, and the atoms that must stay whole."""
+
+    __slots__ = ("atom_of", "atoms", "holders", "whole", "next_atom")
+
+    def __init__(self) -> None:
+        self.atom_of: dict[str, int] = {}
+        self.atoms: dict[int, frozenset[str]] = {}
+        self.holders: dict[int, list[tuple[int, int]]] = {}  # atom -> (rule position, slot)
+        # The atoms a slot short of the farthest on this side holds with `ZWNJ` (the module docstring).
+        self.whole: set[int] = set()
+        self.next_atom = 0
+
+    def cut(self, sets: tuple[frozenset[str], ...]) -> _Cut | None:
+        """How the atoms would be cut so that each of `sets` is a union of them (`_Cut`), or None when the cut would split an atom that must stay whole or put more than one part in a slot short of the farthest that holds `ZWNJ`."""
+        masks: dict[str, int] = {}
+        for slot, candidate in enumerate(sets):
+            for glyph in candidate:
+                masks[glyph] = masks.get(glyph, 0) | 1 << slot
+        touched: dict[int | None, dict[int, list[str]]] = {}
+        for glyph, mask in masks.items():
+            touched.setdefault(self.atom_of.get(glyph), {}).setdefault(mask, []).append(glyph)
+        for atom, parts in touched.items():
+            if atom is None:
+                continue
+            outside = [glyph for glyph in self.atoms[atom] if glyph not in masks]
+            if outside:
+                parts[0] = outside
+            if len(parts) > 1 and atom in self.whole:
+                return None
+        counts = [
+            sum(1 for parts in touched.values() for mask in parts if mask >> slot & 1)
+            for slot in range(len(sets))
         ]
-        refined.append(pieces if all(_keeps_zwnj(rule, piece) for piece in pieces) else None)
-    return refined
+        if any(ZWNJ in candidate and counts[slot] > 1 for slot, candidate in enumerate(sets[:-1])):
+            return None
+        return touched, counts
+
+    def _new_atom(self, glyphs: Iterable[str]) -> int:
+        atom = self.next_atom
+        self.next_atom += 1
+        self.atoms[atom] = frozenset(glyphs)
+        for glyph in self.atoms[atom]:
+            self.atom_of[glyph] = atom
+        self.holders[atom] = []
+        return atom
+
+    def apply(
+        self, cut: _Cut, sets: tuple[frozenset[str], ...], position: int, slots_of: Any
+    ) -> tuple[list[list[int]], set[int]]:
+        """Make the cut, give the new rule at `position` its slots as atom lists, and return them with the positions of the rules already held whose slots (`slots_of(position)`, this side's atom lists) the cut changed."""
+        touched, _counts = cut
+        recut: set[int] = set()
+        slots: list[list[int]] = [[] for _ in sets]
+        for atom, parts in touched.items():
+            if atom is not None and len(parts) == 1:
+                (mask,) = parts
+                pieces = {mask: atom}
+            else:
+                pieces = {mask: self._new_atom(glyphs) for mask, glyphs in parts.items()}
+                if atom is not None:
+                    holders = self.holders.pop(atom)
+                    del self.atoms[atom]
+                    for new_atom in pieces.values():
+                        self.holders[new_atom] = list(holders)
+                    for held, slot in holders:
+                        atoms = slots_of(held)[slot]
+                        atoms.remove(atom)
+                        atoms.extend(pieces.values())
+                        recut.add(held)
+            for mask, new_atom in pieces.items():
+                for slot in range(len(sets)):
+                    if mask >> slot & 1:
+                        slots[slot].append(new_atom)
+                        self.holders[new_atom].append((position, slot))
+        for slot, candidate in enumerate(sets[:-1]):
+            if ZWNJ in candidate:
+                self.whole.update(slots[slot])
+        return slots, recut
 
 
-def _refined_entries(
-    run: list[tuple[LogicalRule, Any]], order: dict[str, int]
-) -> list[tuple[LogicalRule, Any]]:
-    """The (rule, kept subtable) entries `_group_rules` takes for one run of format-3 rules, given as (rule, original subtable) pairs: each refined rule's pieces paired with None, or the rule paired with its original subtable when `_refine` keeps it whole."""
-    entries: list[tuple[LogicalRule, Any]] = []
-    for (rule, original), pieces in zip(run, _refine([rule for rule, _original in run], order)):
-        if pieces is None:
-            entries.append((rule, original))
-        else:
-            entries.extend((piece, None) for piece in pieces)
-    return entries
+class _RefiningGroup:
+    """A group of one family's rules, each held whole with its slots as lists of the group's atoms (`_Partition`), written as the product of those atoms (`written`). The module docstring says when a rule joins one."""
+
+    __slots__ = ("family", "sides", "input_sets", "held", "rule_bytes")
+
+    def __init__(self, family: frozenset[str]) -> None:
+        self.family = family
+        self.sides = (_Partition(), _Partition())
+        self.input_sets: dict[str, frozenset[str]] = {}
+        self.held: list[list[Any]] = []  # [rule, (backtrack slots, lookahead slots), pieces]
+        self.rule_bytes = 0
+
+    def cost(self, rule: LogicalRule) -> tuple[int, int, tuple[_Cut, _Cut]] | None:
+        """The pieces and bytes taking the rule would add, the rule's own and those of the rules its sets cut, with the cut on each side; None when no cut can take it (`_Partition.cut`) or its input set overlaps an input class of the group without being it."""
+        if any(self.input_sets.get(glyph, rule.input) != rule.input for glyph in rule.input):
+            return None
+        backtrack_cut = self.sides[0].cut(rule.backtrack)
+        lookahead_cut = self.sides[1].cut(rule.lookahead)
+        if backtrack_cut is None or lookahead_cut is None:
+            return None
+        cuts = (backtrack_cut, lookahead_cut)
+        pieces = prod(cuts[0][1]) * prod(cuts[1][1])
+        added_pieces, added_bytes = pieces, pieces * _rule_bytes(rule)
+        grown: dict[int, dict[tuple[int, int], int]] = {}
+        for index, (side, (touched, _counts)) in enumerate(zip(self.sides, cuts)):
+            for atom, parts in touched.items():
+                if atom is not None and len(parts) > 1:
+                    for held, slot in side.holders[atom]:
+                        slots = grown.setdefault(held, {})
+                        slots[(index, slot)] = slots.get((index, slot), 0) + len(parts) - 1
+        for held, slots in grown.items():
+            other, sides, old = self.held[held]
+            new = old
+            for (index, slot), extra in slots.items():
+                count = len(sides[index][slot])
+                new = new // count * (count + extra)
+            added_pieces += new - old
+            added_bytes += (new - old) * _rule_bytes(other)
+        return added_pieces, added_bytes, cuts
+
+    def take(self, rule: LogicalRule, cost: tuple[int, int, tuple[_Cut, _Cut]]) -> None:
+        position = len(self.held)
+        entry: list[Any] = [rule, ([], []), 0]
+        self.held.append(entry)
+        recut: set[int] = set()
+        for index, (side, cut, sets) in enumerate(zip(self.sides, cost[2], (rule.backtrack, rule.lookahead))):
+            slots, changed = side.apply(
+                cut, sets, position, lambda held, index=index: self.held[held][1][index]
+            )
+            entry[1][index].extend(slots)
+            recut |= changed
+        for held in recut | {position}:
+            other, sides, old = self.held[held]
+            new = prod(len(atoms) for slots in sides for atoms in slots)
+            self.held[held][2] = new
+            self.rule_bytes += (new - old) * _rule_bytes(other)
+        self.input_sets.update({glyph: rule.input for glyph in rule.input})
+
+    def written(self, order: dict[str, int]) -> _Group:
+        """The group as `_format2_subtable` writes it: each held rule replaced in place by its pieces, the product of its slots' atoms in glyph order, backtrack outermost."""
+        group = _Group()
+        for rule, (backtrack, lookahead), _pieces in self.held:
+            atoms = [
+                [
+                    sorted(
+                        (side.atoms[atom] for atom in slot),
+                        key=lambda atom: min(order[glyph] for glyph in atom),
+                    )
+                    for slot in slots
+                ]
+                for side, slots in zip(self.sides, (backtrack, lookahead))
+            ]
+            for pieces_backtrack in product(*atoms[0]):
+                for pieces_lookahead in product(*atoms[1]):
+                    group.add(LogicalRule(pieces_backtrack, rule.input, pieces_lookahead, rule.records))
+        return group
 
 
-def _group_rules(entries: list[tuple[LogicalRule, Any]]) -> list[_Group | Any]:
-    """Group (rule, kept subtable) pairs greedily, preserving per-glyph rule order. A rule paired with None has slot sets that fit shared ClassDefs; a rule `_refine` keeps whole is paired with its original format-3 subtable, which goes where a new group for the rule would. Singleton-input streams run largest first, with ties in first-seen order and each stream in original rule order. Each rule joins the earliest group at or after its stream's last group that accepts it, or inserts a new group immediately after that position (at the beginning for a stream's first rule). A run containing any multi-glyph input keeps its original order and appends new groups and kept subtables, because input sets that intersect can compete."""
-    groups: list[_Group | Any] = []
-    if all(len(rule.input) == 1 for rule, _kept in entries):
+def _place(groups: list[_RefiningGroup | Any], rule: LogicalRule, start: int) -> int | None:
+    """Put the rule into the earliest group of its family at or after `start` that takes it (the module docstring), and return that group's index, or None when none does."""
+    alone = _RefiningGroup(_rule_family(rule)).cost(rule)
+    if alone is None:
+        return None
+    for index in range(start, len(groups)):
+        candidate = groups[index]
+        if not isinstance(candidate, _RefiningGroup) or candidate.family != _rule_family(rule):
+            continue
+        cost = candidate.cost(rule)
+        if (
+            cost is not None
+            and cost[0] <= alone[0] + REFINE_SLACK
+            and candidate.rule_bytes + cost[1] <= GROUP_RULE_BYTES_CAP
+        ):
+            candidate.take(rule, cost)
+            return index
+    return None
+
+
+def _new_group(rule: LogicalRule) -> _RefiningGroup | None:
+    """A group holding the rule alone, or None when the rule's own sets need a cut that a slot holding `ZWNJ` short of the farthest on its side forbids, so the rule keeps its format-3 subtable."""
+    group = _RefiningGroup(_rule_family(rule))
+    cost = group.cost(rule)
+    if cost is None:
+        return None
+    group.take(rule, cost)
+    return group
+
+
+def _group_rules(entries: list[tuple[LogicalRule, Any]], order: dict[str, int]) -> list[_Group | Any]:
+    """Group (rule, original format-3 subtable) pairs, preserving per-glyph rule order. Each rule joins the earliest group of its family at or after its stream's last group that takes it (`_place`), or a new group (`_new_group`) or its original subtable goes immediately after that position, at the beginning for a stream's first rule. Singleton-input streams run largest first, with ties in first-seen order and each stream in original rule order. A run containing any multi-glyph input keeps its original order and appends new groups and kept subtables, because input sets that intersect can compete. Returns the groups as written (`_RefiningGroup.written`), in place, beside the kept subtables."""
+    groups: list[_RefiningGroup | Any] = []
+    if all(len(rule.input) == 1 for rule, _original in entries):
         streams: dict[frozenset[str], list[tuple[LogicalRule, Any]]] = {}
         for entry in entries:
             streams.setdefault(entry[0].input, []).append(entry)
         for stream in sorted(streams.values(), key=len, reverse=True):
             last_index = -1
-            for rule, kept in stream:
-                if kept is not None:
-                    last_index += 1
-                    groups.insert(last_index, kept)
+            for rule, original in stream:
+                placed = _place(groups, rule, max(last_index, 0))
+                if placed is not None:
+                    last_index = placed
                     continue
-                for index in range(max(last_index, 0), len(groups)):
-                    candidate = groups[index]
-                    if isinstance(candidate, _Group) and candidate.accepts(rule):
-                        candidate.add(rule)
-                        last_index = index
-                        break
-                else:
-                    group = _Group()
-                    group.add(rule)
-                    last_index += 1
-                    groups.insert(last_index, group)
-        return groups
+                last_index += 1
+                groups.insert(last_index, _new_group(rule) or original)
+        return [group.written(order) if isinstance(group, _RefiningGroup) else group for group in groups]
     last_group_of_glyph: dict[str, int] = {}
-    for rule, kept in entries:
+    for rule, original in entries:
         start = max((last_group_of_glyph.get(glyph, 0) for glyph in rule.input), default=0)
-        placed_index = len(groups)
-        if kept is not None:
-            groups.append(kept)
-        else:
-            placed_index = next(
-                (
-                    index
-                    for index in range(start, len(groups))
-                    if isinstance(groups[index], _Group) and groups[index].accepts(rule)
-                ),
-                len(groups),
-            )
-            if placed_index == len(groups):
-                groups.append(_Group())
-            groups[placed_index].add(rule)
+        placed = _place(groups, rule, start)
+        if placed is None:
+            placed = len(groups)
+            groups.append(_new_group(rule) or original)
         for glyph in rule.input:
-            last_group_of_glyph[glyph] = placed_index
-    return groups
+            last_group_of_glyph[glyph] = placed
+    return [group.written(order) if isinstance(group, _RefiningGroup) else group for group in groups]
 
 
 def _class_numbering(owner: dict[str, frozenset[str]], order: dict[str, int]) -> dict[frozenset[str], int]:
@@ -498,10 +592,13 @@ def pack_lookup(lookup: Any, glyph_order: list[str]) -> tuple[int, int, int, int
     groups: list[_Group | Any] = []
     kept_count = 0
     for index, run in enumerate(runs):
-        entries = _refined_entries(run, order)
-        packed_rule_count += len(entries)
-        kept_count += sum(1 for _rule, kept in entries if kept is not None)
-        groups.extend(_group_rules(entries))
+        for group in _group_rules(run, order):
+            if isinstance(group, _Group):
+                packed_rule_count += len(group.rules)
+            else:
+                kept_count += 1
+                packed_rule_count += 1
+            groups.append(group)
         if index < len(barriers):
             groups.append(barriers[index])
     packed_subtables = []

@@ -1,6 +1,6 @@
 """Round-trip tests for pack_gsub, which repacks a lookup's per-rule format-3 chained-context subtables (the shape feaLib compiles most `qs_settle` rules to) into format-2 groups. The packed font must shape every string in `PROBES` the same, choose the same substitution as the unpacked font in every context (`_first_matches`), reference no class 0, leave the inner lookups unchanged, and pack deterministically.
 
-`FEA` covers the cases that constrain packing: several rules on the same input glyph whose order matters, overlapping but unequal lookahead classes (which force a second group), a rule with backtrack, a ZWNJ-lookahead row ordered first, a no-lookahead fallback row, and a rule whose own lookahead sets overlap without being equal. Each family's rules refine into the pieces of its atoms, which join format-2 groups. A rule whose refinement would take ZWNJ out of a slot short of the farthest on its side stays whole in format 3, and the font shapes the same across a ZWNJ. `_mixed_font` puts an existing format-2 subtable between format-3 runs; it must stay an ordered barrier through packing and serialization, and a multi-input rule in it disqualifies the lookup. `FEA_NAMED` writes the seven `FEA` rules with each outcome as a `lookup NAME` reference to a standalone single substitution, the form `qs_settle` uses, and must pack and shape the same as the inline form.
+`FEA` covers the cases that constrain packing: several rules on the same input glyph whose order matters, overlapping but unequal lookahead classes, which their group cuts into atoms, a rule with backtrack, a ZWNJ-lookahead row ordered first, a no-lookahead fallback row, and a rule whose own lookahead sets overlap without being equal. Each rule refines into the pieces of the atoms of the format-2 group that holds it, and a group holds one family's rules. A rule whose own sets would need ZWNJ cut out of a slot short of the farthest on its side stays whole in format 3, and the font shapes the same across a ZWNJ. `_mixed_font` puts an existing format-2 subtable between format-3 runs; it must stay an ordered barrier through packing and serialization, and a multi-input rule in it disqualifies the lookup. `FEA_NAMED` writes the seven `FEA` rules with each outcome as a `lookup NAME` reference to a standalone single substitution, the form `qs_settle` uses, and must pack and shape the same as the inline form.
 """
 
 import io
@@ -234,20 +234,27 @@ def packed_pair(tmp_path_factory):
 class TestPackGsub:
     @pytest.mark.parametrize("kept", [False, True])
     def test_smaller_stream_inserts_before_groups_its_later_rules_can_share(self, kept):
-        """A stream's first rule that no group accepts, or that `_refine` keeps whole in format 3, goes at the beginning, before the larger stream's group, so the stream's later rule can still join that group."""
+        """A stream's first rule that no group takes, or whose own sets need a cut that keeps it whole in format 3, goes at the beginning, before the larger stream's group of the same family, so the stream's later rule can still join that group. The larger stream's nearer lookahead slot holds the atom {B, uni200C}, which no group cuts: the A.alt1 rule over {B} cuts it and joins no group, and the A.alt1 rule whose second of three lookahead slots holds B, C and uni200C needs a cut there itself. The A.alt1 rule over {B, uni200C} and {C} would need that cut in the new group, so it joins the larger stream's group."""
         one = frozenset
+        zwnj = pack_gsub.ZWNJ
         larger = [
             pack_gsub.LogicalRule((), one({"A"}), lookahead, ((0, index),))
             for index, lookahead in enumerate(
-                [(one({"B"}),), (one({"B"}), one({"C"})), (one({"B"}), one({"D"}))]
+                [(one({"B", zwnj}), one({"C"})), (one({"D"}),), (one({"B", zwnj}), one({"D"}))]
             )
         ]
-        early = pack_gsub.LogicalRule((), one({"B"}), (one({"B", "C"}),), ((0, 3),))
-        later = pack_gsub.LogicalRule((), one({"B"}), (one({"B"}),), ((0, 3),))
+        if kept:
+            early = pack_gsub.LogicalRule(
+                (), one({"A.alt1"}), (one({"B", zwnj}), one({"B", "C", zwnj}), one({"D"})), ((0, 3),)
+            )
+        else:
+            early = pack_gsub.LogicalRule((), one({"A.alt1"}), (one({"B"}),), ((0, 3),))
+        later = pack_gsub.LogicalRule((), one({"A.alt1"}), (one({"B", zwnj}), one({"C"})), ((0, 3),))
         format3 = object()
+        order = {glyph: index for index, glyph in enumerate(GLYPHS)}
 
         groups = pack_gsub._group_rules(
-            [(rule, None) for rule in larger] + [(early, format3 if kept else None), (later, None)]
+            [(rule, None) for rule in larger] + [(early, format3), (later, None)], order
         )
 
         assert len(groups) == 2
@@ -257,8 +264,50 @@ class TestPackGsub:
             assert groups[0].rules == [early]
         assert groups[1].rules == larger + [later]
 
-    def test_a_familys_rules_refine_into_the_product_of_its_atoms(self):
-        """Every rule of a family is cut by the atoms of all the family's sets on its side: ·A's singleton-inside-a-broad-class rule and an `A.alt1` rule together cut the broad slot into three atoms, so the rule becomes three pieces in glyph order, each holding one combination. The `A.alt1` rule's set is already an atom. Family B's rule over the same broad set is not cut by family A's atoms."""
+    def test_a_cut_makes_every_set_a_union_of_atoms(self):
+        """A cut splits each atom the rule's sets touch by which of the sets hold its glyphs, keyed by the bit mask of those slots, with the atom's glyphs outside every set as the part keyed 0, and keys the glyphs no atom holds yet the same way. Every set is then a union of parts, and the counts are the parts in each slot."""
+        one = frozenset
+        side = pack_gsub._Partition()
+        broad = (one({"B", "C", "D"}),)
+        first = side.cut(broad)
+        assert first is not None
+        side.apply(first, broad, 0, lambda _held: [])
+        (atom,) = side.atoms
+
+        cut = side.cut((one({"C"}), one({"A", "D"})))
+
+        assert cut is not None
+        touched, counts = cut
+        assert {
+            key: {mask: one(glyphs) for mask, glyphs in parts.items()} for key, parts in touched.items()
+        } == {
+            atom: {0b01: one({"C"}), 0b10: one({"D"}), 0: one({"B"})},
+            None: {0b10: one({"A"})},
+        }
+        assert counts == [1, 2]
+
+    def test_a_cut_never_splits_a_zwnj_slot_short_of_the_farthest(self):
+        """HarfBuzz skips a ZWNJ that a context slot does not hold, so a slot short of the farthest on its side that holds `uni200C` stays one part. A cut that would put two parts there is refused, and the atom such a slot holds is whole, so a later cut that would split it is refused too, while a set that holds all of it cuts nothing. The farthest slot may be cut."""
+        one = frozenset
+        zwnj = pack_gsub.ZWNJ
+        side = pack_gsub._Partition()
+
+        assert side.cut((one({"B", zwnj}), one({"B"}))) is None
+        farthest = side.cut((one({"B"}), one({"B", zwnj})))
+        assert farthest is not None and farthest[1] == [1, 2]
+
+        held = (one({"B", zwnj}), one({"C"}))
+        cut = side.cut(held)
+        assert cut is not None
+        side.apply(cut, held, 0, lambda _held: [])
+
+        assert side.whole == {side.atom_of["B"]} == {side.atom_of[zwnj]}
+        assert side.cut((one({"B"}),)) is None
+        wider = side.cut((one({"B", "D", zwnj}),))
+        assert wider is not None and wider[1] == [2]
+
+    def test_a_group_refines_its_rules_over_its_own_atoms(self):
+        """A group cuts its rules only by the sets of the rules it holds. A's rule cuts its own broad slot into {B} and {C, D}, and the A.alt1 rule that joins its group cuts {C, D} again, so the held rule is written in its place as three pieces in glyph order, ahead of the A.alt1 rule. Family B's rule over the same broad set has a group of its own and stays whole."""
         one = frozenset
         broad = one({"B", "C", "D"})
         rules = [
@@ -268,39 +317,70 @@ class TestPackGsub:
         ]
         order = {glyph: index for index, glyph in enumerate(GLYPHS)}
 
-        refined = pack_gsub._refine(rules, order)
+        groups = pack_gsub._group_rules([(rule, None) for rule in rules], order)
 
         first = rules[0]
-        assert refined == [
+        assert [group.rules for group in groups] == [
+            [rules[2]],
             [
                 pack_gsub.LogicalRule(
                     first.backtrack, first.input, (one({"A"}), one({"B"}), one({glyph})), first.records
                 )
                 for glyph in "BCD"
-            ],
-            [rules[1]],
-            [rules[2]],
+            ]
+            + [rules[1]],
         ]
 
-    def test_atoms_are_the_coarsest_common_refinement_of_the_sets(self):
-        """Two glyphs share an atom exactly when the same sets hold them. Each set maps to the atoms it holds, in glyph order, and a set that no other set cuts is its own only atom."""
+    def test_a_rule_joins_a_group_within_the_slack_and_starts_a_new_one_past_it(self, monkeypatch):
+        """A rule joins a group when the pieces it adds there, its own and those of the held rules it cuts, exceed the pieces it takes alone by at most `REFINE_SLACK`. A's second rule cuts the first rule's broad slot in two, adding a piece of its own and one to the held rule, one more than alone, so it joins at a slack of 1 and starts a new group after the first at a slack of 0, where both rules stay whole."""
         one = frozenset
+        rules = [
+            pack_gsub.LogicalRule((), one({"A"}), (one({"B", "C", "D"}),), ((0, 0),)),
+            pack_gsub.LogicalRule((), one({"A"}), (one({"C"}),), ((0, 1),)),
+        ]
         order = {glyph: index for index, glyph in enumerate(GLYPHS)}
 
-        atoms = pack_gsub._atoms([one({"B", "C"}), one({"C", "D"}), one({"A"}), one({"B", "C"})], order)
+        monkeypatch.setattr(pack_gsub, "REFINE_SLACK", 1)
+        joined = pack_gsub._group_rules([(rule, None) for rule in rules], order)
+        monkeypatch.setattr(pack_gsub, "REFINE_SLACK", 0)
+        apart = pack_gsub._group_rules([(rule, None) for rule in rules], order)
 
-        assert atoms == {
-            one({"B", "C"}): (one({"B"}), one({"C"})),
-            one({"C", "D"}): (one({"C"}), one({"D"})),
-            one({"A"}): (one({"A"}),),
-        }
-        assert pack_gsub._atoms([one({"B", "C"}), one({"B", "C", "D"})], order) == {
-            one({"B", "C"}): (one({"B", "C"}),),
-            one({"B", "C", "D"}): (one({"B", "C"}), one({"D"})),
-        }
+        first = rules[0]
+        assert [group.rules for group in joined] == [
+            [
+                pack_gsub.LogicalRule((), first.input, (one({"B", "D"}),), first.records),
+                pack_gsub.LogicalRule((), first.input, (one({"C"}),), first.records),
+                rules[1],
+            ]
+        ]
+        assert [group.rules for group in apart] == [rules[:1], rules[1:]]
 
-    def test_refined_rules_pack_into_one_format2_group_and_shape_the_same(self, tmp_path):
-        """Two rules of the singleton-inside-a-broad-class shape, between rules of the same input glyph that they must stay ahead of and behind, refine with the rest of family A into the atoms {B}, {C} and {D}, and every piece packs with family B's rule into one format-2 group. The packed lookup chooses the same substitution as the unpacked one in every context."""
+    def test_a_rule_that_cuts_held_rules_adds_their_bytes_against_the_cap(self, monkeypatch):
+        """Cutting a held rule adds its new pieces' bytes to the group's running total: `cost` counts them beside the taken rule's own, `take` adds them, the subtable written from the group measures the same total, and the byte cap refuses a rule whose cuts would take the group past it. Each piece here is fourteen bytes, four counts, one lookahead class and one SubstLookupRecord."""
+        one = frozenset
+        broad = pack_gsub.LogicalRule((), one({"A"}), (one({"B", "C", "D"}),), ((0, 0),))
+        narrow = pack_gsub.LogicalRule((), one({"A"}), (one({"C"}),), ((0, 1),))
+        piece_bytes = 8 + 2 + 4
+        order = {glyph: index for index, glyph in enumerate(GLYPHS)}
+        group = pack_gsub._RefiningGroup(one({"A"}))
+        cost = group.cost(broad)
+        assert cost is not None
+        group.take(broad, cost)
+        assert group.rule_bytes == piece_bytes
+
+        cost = group.cost(narrow)
+
+        assert cost is not None and cost[:2] == (2, 2 * piece_bytes)
+        group.take(narrow, cost)
+        assert group.rule_bytes == 3 * piece_bytes
+        written = pack_gsub._format2_subtable(group.written(order), order)
+        assert pack_gsub.group_rule_bytes(written) == 3 * piece_bytes
+        monkeypatch.setattr(pack_gsub, "GROUP_RULE_BYTES_CAP", 3 * piece_bytes - 1)
+        groups = pack_gsub._group_rules([(broad, None), (narrow, None)], order)
+        assert [group.rules for group in groups] == [[broad], [narrow]]
+
+    def test_refined_rules_pack_into_a_format2_group_a_family_and_shape_the_same(self, tmp_path):
+        """Two rules of the singleton-inside-a-broad-class shape, between rules of the same input glyph that they must stay ahead of and behind, refine with the rest of family A's group into the atoms {B}, {C} and {D}, and family B's rule packs into a format-2 group of its own. The packed lookup chooses the same substitution as the unpacked one in every context."""
         fea = """
 lookup t_settle useExtension {
     sub A' B B by A.alt1;
@@ -321,12 +401,12 @@ feature calt { lookup t_settle; } calt;
         assert stats["packed_lookups"][0]["rules"] == 5
         assert stats["packed_lookups"][0]["packed_rules"] == 11
         lookup = _settle_lookup(font)
-        assert [subtable.ExtSubTable.Format for subtable in lookup.SubTable] == [2]
+        assert [subtable.ExtSubTable.Format for subtable in lookup.SubTable] == [2, 2]
         assert _first_matches(lookup) == reference
         assert _shape_all(font, tmp_path) == shaped
 
     def test_a_refinement_that_would_drop_zwnj_from_a_nearer_slot_keeps_the_rule_whole(self, tmp_path):
-        """HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond it. Family A's atoms cut the first rule's second lookahead slot, and the second rule's nearer backtrack slot, into {B, ZWNJ} and {C}, which would leave a piece without ZWNJ there that skips the ZWNJ in the text A B ZWNJ C D or B C ZWNJ A and fires where the rule does not, so both rules keep their format-3 subtables. The third rule's cut slot is its farthest, where the rule has already matched a ZWNJ the piece skips, so it refines and packs into format 2."""
+        """HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond it. The first rule's own sets cut its second lookahead slot, and the second rule's own sets its nearer backtrack slot, into {B, ZWNJ} and {C}, which would leave a piece without ZWNJ there that skips the ZWNJ in the text A B ZWNJ C D or B C ZWNJ A and fires where the rule does not, so both rules keep their format-3 subtables. The third rule's cut slot is its farthest, where the rule has already matched a ZWNJ the piece skips, so it refines and packs into format 2, in family B's own group, which goes at the beginning as its stream's first group; A's fallback rule packs after the kept subtables."""
         fea = """
 lookup t_settle useExtension {
     sub A' [B uni200C] [B C uni200C] D by A.alt1;
@@ -355,7 +435,7 @@ feature calt { lookup t_settle; } calt;
 
         entry = stats["packed_lookups"][0]
         assert (entry["rules"], entry["packed_rules"], entry["kept_format3"]) == (4, 5, 2)
-        assert [subtable.ExtSubTable.Format for subtable in _settle_lookup(font).SubTable] == [3, 3, 2]
+        assert [subtable.ExtSubTable.Format for subtable in _settle_lookup(font).SubTable] == [2, 3, 3, 2]
         assert _shape_all(font, tmp_path, probes) == shaped
 
     def test_a_group_stops_at_the_byte_cap(self, monkeypatch):
@@ -369,13 +449,13 @@ feature calt { lookup t_settle; } calt;
             for index, glyph in enumerate(["B", "C", "D", "A.alt1", "A.alt2", "A.alt3", "B.alt1"])
         ]
         rule_bytes = 8 + 2 + 4
-        assert len(pack_gsub._group_rules([(rule, None) for rule in rules])) == 1
+        order = {glyph: index for index, glyph in enumerate(GLYPHS)}
+        assert len(pack_gsub._group_rules([(rule, None) for rule in rules], order)) == 1
 
         monkeypatch.setattr(pack_gsub, "GROUP_RULE_BYTES_CAP", 3 * rule_bytes)
-        groups = pack_gsub._group_rules([(rule, None) for rule in rules])
+        groups = pack_gsub._group_rules([(rule, None) for rule in rules], order)
 
         assert [group.rules for group in groups] == [rules[:3], rules[3:6], rules[6:]]
-        order = {glyph: index for index, glyph in enumerate(GLYPHS)}
         subtables = [pack_gsub._format2_subtable(group, order) for group in groups]
         assert [pack_gsub.group_rule_bytes(subtable) for subtable in subtables] == [
             group.rule_bytes for group in groups
@@ -387,41 +467,60 @@ feature calt { lookup t_settle; } calt;
         assert pack_gsub.per_glyph_sequences(lookup) == {"A": rules}
 
     def test_larger_input_streams_pack_first_without_reordering_competing_rules(self):
+        """B's stream packs first, and its two rules over overlapping classes share a group that cuts both into the atoms {B}, {C} and {D}, each rule's pieces in its place. A's rule has a group of its own and stays whole."""
         ot = pack_gsub._ot()
+        one = frozenset
 
-        first_class = frozenset({"C", "D"})
-        second_class = frozenset({"B", "C"})
+        first_class = one({"C", "D"})
+        second_class = one({"B", "C"})
         rules = [
-            pack_gsub.LogicalRule((), frozenset({"A"}), (first_class,), ((0, 0),)),
-            pack_gsub.LogicalRule((), frozenset({"B"}), (second_class,), ((0, 1),)),
-            pack_gsub.LogicalRule((), frozenset({"B"}), (first_class,), ((0, 2),)),
+            pack_gsub.LogicalRule((), one({"A"}), (first_class,), ((0, 0),)),
+            pack_gsub.LogicalRule((), one({"B"}), (second_class,), ((0, 1),)),
+            pack_gsub.LogicalRule((), one({"B"}), (first_class,), ((0, 2),)),
         ]
+        order = {glyph: index for index, glyph in enumerate(GLYPHS)}
 
-        groups = pack_gsub._group_rules([(rule, None) for rule in rules])
+        groups = pack_gsub._group_rules([(rule, None) for rule in rules], order)
 
         assert len(groups) == 2
         lookup = ot.Lookup()
         lookup.LookupType = 6
-        order = {glyph: index for index, glyph in enumerate(GLYPHS)}
         lookup.SubTable = [pack_gsub._format2_subtable(group, order) for group in groups]
-        assert pack_gsub.per_glyph_sequences(lookup) == {"A": rules[:1], "B": rules[1:]}
+        assert pack_gsub.per_glyph_sequences(lookup) == {
+            "A": rules[:1],
+            "B": [
+                pack_gsub.LogicalRule((), rule.input, (one({glyph}),), rule.records)
+                for rule, glyphs in ((rules[1], "BC"), (rules[2], "CD"))
+                for glyph in glyphs
+            ],
+        }
 
     def test_overlapping_input_sets_keep_competing_rule_order(self):
+        """A run with an input set of two glyphs keeps its order. The rule over A and B is a family of its own, so A's later rules go to a group after it, where they cut each other into the atoms {B}, {C} and {D}, each rule's pieces in its place."""
         ot = pack_gsub._ot()
+        one = frozenset
 
         rules = [
-            pack_gsub.LogicalRule((), frozenset({"A", "B"}), (frozenset({"C"}),), ((0, 0),)),
-            pack_gsub.LogicalRule((), frozenset({"A"}), (frozenset({"B", "C"}),), ((0, 1),)),
-            pack_gsub.LogicalRule((), frozenset({"A"}), (frozenset({"C", "D"}),), ((0, 2),)),
+            pack_gsub.LogicalRule((), one({"A", "B"}), (one({"C"}),), ((0, 0),)),
+            pack_gsub.LogicalRule((), one({"A"}), (one({"B", "C"}),), ((0, 1),)),
+            pack_gsub.LogicalRule((), one({"A"}), (one({"C", "D"}),), ((0, 2),)),
         ]
+        order = {glyph: index for index, glyph in enumerate(GLYPHS)}
 
-        groups = pack_gsub._group_rules([(rule, None) for rule in rules])
+        groups = pack_gsub._group_rules([(rule, None) for rule in rules], order)
 
         lookup = ot.Lookup()
         lookup.LookupType = 6
-        order = {glyph: index for index, glyph in enumerate(GLYPHS)}
         lookup.SubTable = [pack_gsub._format2_subtable(group, order) for group in groups]
-        assert pack_gsub.per_glyph_sequences(lookup) == {"A": rules, "B": rules[:1]}
+        assert pack_gsub.per_glyph_sequences(lookup) == {
+            "A": rules[:1]
+            + [
+                pack_gsub.LogicalRule((), rule.input, (one({glyph}),), rule.records)
+                for rule, glyphs in ((rules[1], "BC"), (rules[2], "CD"))
+                for glyph in glyphs
+            ],
+            "B": rules[:1],
+        }
 
     def test_pack_stats_and_compression(self, packed_pair):
         unpacked, packed, stats, _reference, _tmp_path = packed_pair
