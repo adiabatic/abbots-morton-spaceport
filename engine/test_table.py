@@ -136,6 +136,22 @@ def test_transition_outcomes_match_settlement_examples(default_tables):
     assert row.outcome == "qsTea.half.ex-y5.locked"
 
 
+def test_every_input_after_a_zwnj_is_its_lock_output(default_tables):
+    """The ZWNJ lock replaces every rune, so a row whose left is the ZWNJ has a lock output as its input and no other row does, and a lock output's rules carry no backtrack. Only a rune with an entry settles there to a `locked` cell: the ligature without one settles from its lock output to the cell it takes at the start of a text."""
+    decision, _joins = default_tables
+    after = {row.input_glyph for row in decision.transitions if row.left == "uni200C"}
+    assert after == {f"{name}.noentry" for name in SPEC.runes}
+    assert all(row.left == "uni200C" for row in decision.transitions if row.input_glyph.endswith(".noentry"))
+    assert all(rule.backtrack is None for rule in decision.rules if rule.input_glyph.endswith(".noentry"))
+    assert not any("uni200C" in (rule.backtrack or ()) for rule in decision.rules)
+    by_key = {row.key: row for row in decision.transitions}
+    assert not any(stance.surface.entries for stance in SPEC.runes["qsTea_qsOy"].stances.values())
+    for rights in {row.key[2:] for row in decision.transitions if row.input_glyph == "qsTea_qsOy.noentry"}:
+        locked = by_key[("qsTea_qsOy.noentry", "uni200C", *rights)]
+        assert "locked" not in locked.outcome.split(".")
+        assert locked.outcome == by_key[("qsTea_qsOy", "#EDGE", *rights)].outcome
+
+
 def test_formation_impossible_windows_are_excluded(default_tables):
     decision, _joins = default_tables
     for row in decision.transitions:

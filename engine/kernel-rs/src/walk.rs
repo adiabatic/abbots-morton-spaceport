@@ -410,7 +410,7 @@ impl<'i> Walk<'i> {
                     let outcome = self.intern(&settled);
                     self.settles += 1;
                     let input = if at > 0 && formed[at - 1] == ZWNJ {
-                        self.locked_label(rune, labels[at])
+                        self.locked_label(rune)
                     } else {
                         labels[at]
                     };
@@ -499,11 +499,8 @@ impl<'i> Walk<'i> {
         label
     }
 
-    /// The label an input has immediately after a ZWNJ: the locked copy's label for an entry-bearing rune, which is the label the enumeration keys its rows under (`fixpoint`'s locked input), and the raw label for a rune the ZWNJ lock never replaces. This is the `.noentry` rename in `labels.formed_labels`, applied to the input slot only, because every right slot after a ZWNJ is `#NA`, so a letter after a ZWNJ never appears in one.
-    fn locked_label(&mut self, rune: Sym, raw: u32) -> u32 {
-        if !self.index.is_entry_bearing(rune) {
-            return raw;
-        }
+    /// The label an input has immediately after a ZWNJ: its locked copy's label, which is the label the enumeration keys its rows under (`fixpoint`'s locked input). The ZWNJ lock replaces every rune, with or without an entry. This is the `.noentry` rename in `labels.formed_labels`, applied to the input slot only, because every right slot after a ZWNJ is `#NA`, so a letter after a ZWNJ never appears in one.
+    fn locked_label(&mut self, rune: Sym) -> u32 {
         if let Some(&label) = self.locked_labels.get(&rune) {
             return label;
         }

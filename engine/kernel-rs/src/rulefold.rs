@@ -1,6 +1,6 @@
 //! One input's ordered rules. This order is the order of the shipped GSUB rules, so an ordering mistake changes no count and shows only in `settlement-<config>.tsv` and `Senior.fea`. No other code states the ordering, so this module is its specification, including which sample row gives a rule its provenance and which error is reported first.
 //!
-//! Within one (input, backtrack) group, the boundary-outcome rule comes first. Its lookahead class names `uni200C` explicitly, so no later rule for the window can match across a skipped ZWNJ. The letter rules follow, and the group's fallback comes last. The fallback has no lookahead, so it catches the run edge, which no positive lookahead class can match. Inside a first-slot block whose outcome depends on later slots, the same order repeats one slot further on: the second-slot boundary rule, then the third- and fourth-slot bundles (which repeat it again), then the two-slot rules, then the block's fallback. So within a block, every deeper rule precedes every shallower one, and a rule constrains a slot only when it also constrains every slot before it, with the boundary class only in its last constrained slot. An identity outcome becomes an identity guard when the nearest fallback that encloses its rows and ignores its slot has another outcome; with none, the rule is left out and its rows fall through. Across groups, the ZWNJ backtrack-slot guards come first, then the committed blocks, then the default block.
+//! Within one (input, backtrack) group, the boundary-outcome rule comes first. Its lookahead class names `uni200C` beside the other boundary glyphs, so a shaper that skips a ZWNJ a class does not name, as HarfBuzz does, matches the ZWNJ there as the boundary it is. No rule matches across a ZWNJ whatever the order: the ZWNJ lock leaves no rune raw after one, and no class names a lock output. The letter rules follow, and the group's fallback comes last. The fallback has no lookahead, so it catches the run edge, which no positive lookahead class can match. Inside a first-slot block whose outcome depends on later slots, the same order repeats one slot further on: the second-slot boundary rule, then the third- and fourth-slot bundles (which repeat it again), then the two-slot rules, then the block's fallback. So within a block, every deeper rule precedes every shallower one, and a rule constrains a slot only when it also constrains every slot before it, with the boundary class only in its last constrained slot. An identity outcome becomes an identity guard when the nearest fallback that encloses its rows and ignores its slot has another outcome; with none, the rule is left out and its rows fall through. Across groups, the committed blocks come first, then the default block.
 //!
 //! A committed group's rows that fall through every rule of the group reach the default block's rules. A group without a fallback that has such a row the default rules would answer wrongly ends with an identity catch-all over its backtrack. Every row that falls through such a group settles to the input itself, because every other outcome has a rule within the group, so the catch-all answers all of them. A configuration's own rows never need it, since the fold's replay would fail on the wrong answer; the rows a configuration imports ([`crate::crossconfig`]) can.
 //!
@@ -213,12 +213,8 @@ fn first_outcome<'r, R: RowSource>(rules: &'r [Rule], rows: &R, row: usize) -> O
         .map(|rule| &rule.outcome)
 }
 
-/// Folds one input's rows into its ordered rules. `rows` is the input's slice of the label-grain stream, the configuration's own rows or those merged with the rows it imports. `never_locked` is true when the input's rune is not entry-bearing (`SpecIndex::is_entry_bearing`), so the ZWNJ lock never replaces it after a ZWNJ.
-pub fn rules_for_input<R: RowSource>(
-    input_glyph: &Rc<str>,
-    rows: &R,
-    never_locked: bool,
-) -> Result<RuleFold, String> {
+/// Folds one input's rows into its ordered rules. `rows` is the input's slice of the label-grain stream, the configuration's own rows or those merged with the rows it imports.
+pub fn rules_for_input<R: RowSource>(input_glyph: &Rc<str>, rows: &R) -> Result<RuleFold, String> {
     let boundary_class: Vec<Rc<str>> = BOUNDARY_LOOKAHEAD_CLASS
         .iter()
         .map(|label| Rc::from(*label))
@@ -308,10 +304,9 @@ pub fn rules_for_input<R: RowSource>(
         groups.push((rules, open));
     }
     let mut default_rules: Vec<Rule> = Vec::new();
-    let mut default_falls_back = false;
     for block in &default_blocks {
         let (_left, group) = block_rows(block);
-        default_falls_back |= state.emit_group(&group, None, &mut default_rules)?;
+        state.emit_group(&group, None, &mut default_rules)?;
         replay_lefts.extend(block.iter().cloned());
     }
 
@@ -341,51 +336,10 @@ pub fn rules_for_input<R: RowSource>(
         committed_rules.append(&mut rules);
     }
 
-    // An input the ZWNJ lock never replaces can follow a ZWNJ unchanged, and a rule with a backtrack class could match across the skipped ZWNJ. So when any committed rule has a backtrack class, the default block's rules are repeated with `uni200C` in the backtrack slot, ahead of every backtrack rule, followed by an identity rule unless the default block ends in a fallback, whose copy already answers every window after a ZWNJ. A lockable input needs none of this: after a ZWNJ it is its locked copy, whose rows are enumerated under the copy's own input label.
-    let mut guards: Vec<Rule> = Vec::new();
-    if never_locked
-        && committed_rules.iter().any(|rule| {
-            rule.backtrack
-                .as_ref()
-                .is_some_and(|block| !block.is_empty())
-        })
-    {
-        let zwnj: Vec<Rc<str>> = vec![Rc::from("uni200C")];
-        for rule in &default_rules {
-            let mut provenance = rule.provenance.clone();
-            provenance.push("ZWNJ backtrack-slot coverage row".to_owned());
-            guards.push(Rule {
-                input_glyph: Rc::clone(input_glyph),
-                backtrack: Some(zwnj.clone()),
-                look1: rule.look1.clone(),
-                look2: rule.look2.clone(),
-                look3: rule.look3.clone(),
-                look4: rule.look4.clone(),
-                outcome: Rc::clone(&rule.outcome),
-                provenance,
-                joint: rule.joint,
-            });
-        }
-        if !default_falls_back {
-            state.identity_guards += 1;
-            guards.push(Rule {
-                input_glyph: Rc::clone(input_glyph),
-                backtrack: Some(zwnj),
-                look1: None,
-                look2: None,
-                look3: None,
-                look4: None,
-                outcome: Rc::clone(input_glyph),
-                provenance: vec!["ZWNJ backtrack-slot identity guard".to_owned()],
-                joint: false,
-            });
-        }
-    }
-
-    guards.extend(committed_rules);
-    guards.extend(default_rules);
+    // No rule here guards a ZWNJ before the input. The ZWNJ lock replaces every rune after a ZWNJ with its lock output, whose rows are enumerated under the output's own input label with the ZWNJ as their only left, so a raw input's rules never meet a ZWNJ before it and a lock output's rules are the default block alone, with no backtrack class.
+    committed_rules.extend(default_rules);
     Ok(RuleFold {
-        rules: guards,
+        rules: committed_rules,
         identity_guards: state.identity_guards,
         replay_lefts,
     })

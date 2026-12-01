@@ -130,9 +130,12 @@ class TestRawLabels:
     def test_formation_folds_the_ligature(self, spec, guard):
         assert conform.raw_labels(spec, TEA + OY, frozenset(), guard) == ["qsTea_qsOy"]
 
-    def test_zwnj_locks_entry_bearing_followers(self, spec, guard):
+    def test_zwnj_locks_its_follower_with_or_without_an_entry(self, spec, guard):
         labels = conform.raw_labels(spec, ZWNJ + TEA + IT, frozenset(), guard)
         assert labels == ["uni200C", "qsTea.noentry", "qsIt"]
+        assert not any(stance.surface.entries for stance in spec.runes["qsTea_qsOy"].stances.values())
+        labels = conform.raw_labels(spec, ZWNJ + TEA + OY + IT, frozenset(), guard)
+        assert labels == ["uni200C", "qsTea_qsOy.noentry", "qsIt"]
 
     def test_marker_renaming_applies_under_features(self, spec, guard):
         assert conform.raw_labels(spec, MAY + TEA, frozenset({"ss03"}), guard) == ["qsMay", "qsTea.ss03"]

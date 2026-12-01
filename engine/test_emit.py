@@ -1,14 +1,20 @@
 """emit_gsub / emit_gpos tests over the fixture spec with duck-typed decision tables."""
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 
 import pytest
 
 from engine.pipeline import emit_gpos, emit_gsub, geometry, kernel_exec
 from engine.pipeline.fixtures import mini_spec
-from engine.pipeline.model import CellId, CellPlan, marker_glyph_name, relevant_marker_features
+from engine.pipeline.model import (
+    CellId,
+    CellPlan,
+    locked_glyph_name,
+    marker_glyph_name,
+    relevant_marker_features,
+)
 from engine.pipeline.settle import EDGE, NAMER_DOT, SPACE, ZWNJ, RightToken
 
 
@@ -152,8 +158,13 @@ class TestEmitGsub:
     def test_zwnj_lock_classes(self, spec, glyphs):
         plan = emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision(_rules(spec, glyphs))}, glyphs=glyphs)
         fea = plan.fea_text
-        assert "sub uni200C @qs_entry_capable' by @qs_entry_locked;" in fea
-        assert "qsTea_qsOy" not in fea.split("@qs_entry_capable = [")[1].split("]")[0]
+        assert "sub uni200C @qs_lock_input' by @qs_lock_output;" in fea
+        inputs = fea.split("@qs_lock_input = [")[1].split("]")[0].split()
+        outputs = fea.split("@qs_lock_output = [")[1].split("]")[0].split()
+        assert set(spec.runes) <= set(inputs)  # every rune, the ligature without an entry among them
+        assert {"qsTea_qsOy", "qsTea.ss03", "qsIt.ss04"} <= set(inputs)
+        assert outputs == [locked_glyph_name(name) for name in inputs]
+        assert plan.locked_glyphs == dict(zip(outputs, inputs))
 
     def test_subtable_breaks_between_families(self, spec, glyphs):
         plan = emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision(_rules(spec, glyphs))}, glyphs=glyphs)
@@ -347,12 +358,11 @@ class TestEmitGsub:
         assert emit_gsub._config_name(frozenset({"ss03", "ss05"})) == "ss03+ss05"
         assert emit_gsub._config_name("ss10") == "ss10"
 
-    def test_zwnj_guards_and_boundary_rows_stay_ahead_of_the_rows_their_tables_put_after_them(self, spec):
+    def test_backtrack_rules_and_boundary_rows_stay_ahead_of_the_rows_their_tables_put_after_them(self, spec):
+        """The sort keeps the rules with a backtrack ahead of those without, and inside each block a boundary row ahead of the marker-naming row its table puts after it. A `uni200C` in a backtrack moves nothing: no table rule carries one, since every input after a ZWNJ is a lock output."""
         boundary = ("uni200C", "space", "periodcentered")
         table = FakeDecision(
             [
-                FakeRule("qsTea", ("uni200C",), ("qsMay",), None, "qsTea.full"),
-                FakeRule("qsTea", ("uni200C",), None, None, "qsTea"),
                 FakeRule("qsTea", ("qsMay.loop",), ("qsMay",), boundary, "qsTea.full"),
                 FakeRule("qsTea", ("qsMay.loop",), None, None, "qsTea.half"),
                 FakeRule("qsTea", None, ("qsMay",), boundary, "qsTea.full"),
@@ -362,8 +372,11 @@ class TestEmitGsub:
         )
         order = emit_gsub.ordered_fold(spec, {frozenset(): table, frozenset({"ss04"}): table})
         at = [(rule.backtrack, rule.look1, rule.look2) for rule in order].index
-        assert at((("uni200C",), None, None)) < at((("qsMay.loop",), ("qsMay",), boundary))
+        assert at((("qsMay.loop",), None, None)) < at((None, ("qsMay",), boundary))
         assert at((None, ("qsMay",), boundary)) < at((None, ("qsMay",), ("qsIt.ss04", "qsOy")))
+        key = emit_gsub._settle_sort_key
+        guard = FakeRule("qsTea", ("uni200C",), None, None, "qsTea")
+        assert key(guard, frozenset()) == key(replace(guard, backtrack=("qsMay.loop",)), frozenset())
 
     def test_ss10_input_defined_before_formation(self, spec, glyphs):
         copies = {"qsIt": "qsIt.ss10", "qsMay": "qsMay.ss10", "qsTea": "qsTea.ss10", "qsOy": "qsOy.ss10"}
@@ -388,7 +401,7 @@ class TestEmitGsub:
         assert "qsTea_qsOy.ss10" not in fea  # ligature runes never appear in a cmap buffer, so no copy
         formation = fea.split("lookup qs_formation {")[1].split("} qs_formation;")[0]
         assert ".ss10" not in formation
-        assert ".ss10" not in fea.split("@qs_entry_capable = [")[1].split("]")[0]
+        assert ".ss10" not in fea.split("@qs_lock_input = [")[1].split("]")[0]
         assert ".ss10" not in _settle_block(fea)
         assert ".ss10" not in fea.split("} qs_zwnj;")[1].split("lookup qs_settle useExtension {")[0]
         followers = fea.split("@qs_namer_short_followers = [")[1].split("]")[0].split()
@@ -431,6 +444,83 @@ class TestEmitGsub:
         assert plan.namer_midword == frozenset({"a", "zero"})
         tokens = emit_gsub.behavior_classes(plan)
         assert "namer-dot:midword-backtrack" in tokens and "namer-dot:zwnj-in-backtrack" in tokens
+
+
+class TestNoMatchAcrossZwnj:
+    """`emit_gsub._assert_no_match_across_zwnj` over the fixture spec, whose ZWNJ lock replaces every rune and marker copy, qsTea_qsOy, the ligature without an entry, among them. HarfBuzz skips a ZWNJ at a context slot whose class does not name `uni200C`, so each check fails a rule that could match across one: a rule that reads a glyph the lock does not replace, a lock output's rule with a backtrack, and a boundary class without the ZWNJ."""
+
+    @pytest.fixture
+    def check(self, spec):
+        lock_inputs = frozenset(emit_gsub._lock_input_members(spec))
+        lock_outputs = frozenset(locked_glyph_name(name) for name in lock_inputs)
+        assert {"qsTea", "qsTea.ss03", "qsTea_qsOy"} <= lock_inputs
+        assert set(spec.runes) <= lock_inputs
+
+        def run(*rules):
+            emit_gsub._assert_no_match_across_zwnj(rules, lock_inputs, lock_outputs)
+
+        return run
+
+    def test_the_fixture_rules_pass(self, check, spec, glyphs):
+        check(*_rules(spec, glyphs))
+
+    @pytest.mark.parametrize("slot", ["look1", "look2", "look3", "look4"])
+    @pytest.mark.parametrize("raw", ["qsTea.ss10", "qsTea.full", "a"])
+    def test_a_lookahead_that_names_a_glyph_the_lock_does_not_replace_raises(self, check, slot, raw):
+        """An ss10 copy, a settled cell and a Latin letter are not lock inputs, so each could follow a ZWNJ raw. A rune without an entry is a lock input like any other."""
+        rule = replace(FakeRule("qsIt", None, None, None, "qsIt.sole"), **{slot: ("qsTea", raw)})
+        with pytest.raises(
+            emit_gsub.EmitError,
+            match=f"lookahead slot {slot[-1]} names {re.escape(raw)}, which the ZWNJ lock does not replace.*fault in the emitter or the crate",
+        ):
+            check(rule)
+        members = ("qsTea", "qsTea.ss03", "qsTea_qsOy", "periodcentered", "space", "uni200C")
+        check(replace(rule, **{slot: members}))
+
+    def test_a_backtrack_on_a_lock_output_raises_unless_it_names_the_zwnj(self, check):
+        for lock_output in ("qsTea.noentry", "qsTea.ss03.noentry", "qsTea_qsOy.noentry"):
+            rule = FakeRule(lock_output, ("qsMay.loop",), ("qsIt",), None, "qsTea.full.locked")
+            with pytest.raises(
+                emit_gsub.EmitError, match="its input is a ZWNJ lock output.*fault in the crate"
+            ):
+                check(rule)
+            for backtrack in (None, ("uni200C",), ("qsMay.loop", "uni200C")):
+                check(replace(rule, backtrack=backtrack))
+
+    def test_a_backtrack_on_a_lock_input_passes(self, check):
+        """A lock input is its lock output after a ZWNJ, so its own rules never meet a ZWNJ before it, with or without an entry on its rune."""
+        rule = FakeRule("qsTea", ("qsMay.loop",), ("qsIt",), None, "qsTea.full")
+        check(rule, replace(rule, input_glyph="qsTea.ss03"), replace(rule, input_glyph="qsTea_qsOy"))
+
+    @pytest.mark.parametrize("backtrack", [None, ("qsMay.loop",), ("uni200C",)])
+    @pytest.mark.parametrize("raw", ["qsTea.ss10", "qsTea.full", "a"])
+    def test_an_input_the_lock_does_not_replace_raises(self, check, raw, backtrack):
+        """No rune edit makes such an input: the lock's input class is every rune and marker copy. A rule for one means the class and the tables disagree."""
+        rule = FakeRule(raw, backtrack, ("qsIt",), None, "qsTea.full")
+        with pytest.raises(
+            emit_gsub.EmitError,
+            match="its input is neither a ZWNJ lock input nor a lock output.*fault in the emitter or the crate",
+        ):
+            check(rule)
+
+    @pytest.mark.parametrize("glyph", ["space", "periodcentered"])
+    @pytest.mark.parametrize("slot", ["backtrack", "look1", "look2", "look3", "look4"])
+    def test_a_class_that_names_a_boundary_glyph_without_the_zwnj_raises(self, check, slot, glyph):
+        rule = replace(FakeRule("qsMay", None, None, None, "qsMay.loop"), **{slot: (glyph,)})
+        with pytest.raises(emit_gsub.EmitError, match=f"names {glyph} but not uni200C"):
+            check(rule)
+        check(replace(rule, **{slot: (glyph, "uni200C")}))
+
+    def test_emit_gsub_refuses_a_rule_that_could_match_across_a_zwnj(self, spec, glyphs, monkeypatch):
+        """The emitter checks the rows it ships. A lookahead class that names the rune without an entry passes, since the lock replaces it; one that names a settled cell, which the lock does not replace, is refused. The guard sweep is stubbed to block no ligature, which keeps the crate out of the test; settlement does not read it."""
+        monkeypatch.setattr(kernel_exec, "guard_sweep", lambda _spec: defaultdict(bool))
+        rules = _rules(spec, glyphs)
+        it_ex = glyphs[CellId("qsIt", "sole", None, "baseline", ())].name
+        entryless = FakeRule("qsIt", None, ("qsTea_qsOy",), None, it_ex)
+        emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision([*rules, entryless])}, glyphs=glyphs)
+        across = FakeRule("qsIt", None, (it_ex,), None, it_ex)
+        with pytest.raises(emit_gsub.EmitError, match=f"lookahead slot 1 names {re.escape(it_ex)}"):
+            emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision([*rules, across])}, glyphs=glyphs)
 
 
 class TestBehaviorClasses:

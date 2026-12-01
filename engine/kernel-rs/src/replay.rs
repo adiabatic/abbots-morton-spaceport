@@ -636,7 +636,7 @@ impl<'i> Replay<'i> {
     /// 3. One `settled_json` line per interned record, in id order.
     /// 4. The rows, seven little-endian integers each, `u16` when every index fits and `u32` otherwise.
     ///
-    /// A row is the input label, the left, the four rights, and the record index. The input is the rune's raw label, or its locked name when the left is the ZWNJ and the ZWNJ lock replaces the rune. The left alone decides this, because every right slot after a ZWNJ is `#NA`, so a letter after a ZWNJ never appears in one. The left is a label index when its label stops the reach (the edge and the three boundaries), and otherwise the record's id plus the label count, so both kinds share one column and the reader tells them apart by the label count in the head. Two ids with the same `cell_label` are written as the first, as the walk's own key already merged them. The rows come in the order the walk first settled their windows, unit by unit, a block at a time, and each row store chunk is freed once its rows are written, so the writer holds one block beyond the chunks still to write.
+    /// A row is the input label, the left, the four rights, and the record index. The input is the rune's raw label, or its locked name when the left is the ZWNJ. The left alone decides this, because every right slot after a ZWNJ is `#NA`, so a letter after a ZWNJ never appears in one. The left is a label index when its label stops the reach (the edge and the three boundaries), and otherwise the record's id plus the label count, so both kinds share one column and the reader tells them apart by the label count in the head. Two ids with the same `cell_label` are written as the first, as the walk's own key already merged them. The rows come in the order the walk first settled their windows, unit by unit, a block at a time, and each row store chunk is freed once its rows are written, so the writer holds one block beyond the chunks still to write.
     ///
     /// `path` may name `/dev/fd/N`, a pipe the process inherits, which `File::create` opens without truncating. A reader that closes it before the end breaks the pipe: the write stops, the row store is freed, and this returns [`Filed::ReaderGone`], not an error, because the walk passed and only its reader is gone. Any other write error is an error. A walk that kept no rows ([`Replay::keep_rows`]) or released its memos under a ceiling returns an error before creating the file, because its rows are not every window it settled.
     pub fn write_window_memo(
@@ -1462,7 +1462,7 @@ mod tests {
         assert_eq!(filed.head["rows"], filed.rows.len());
     }
 
-    /// The labels the Python conversion depends on. After a ZWNJ, an entry-bearing letter is written under its locked name and a letter the ZWNJ lock never replaces under its raw name, and the left of both is the ZWNJ's label. The file follows the key in making every slot after a boundary or the edge `#NA`.
+    /// The labels the Python conversion depends on. After a ZWNJ, a letter is written under its locked name, whether or not its rune has an entry, and its left is the ZWNJ's label. The file follows the key in making every slot after a boundary or the edge `#NA`.
     #[test]
     fn a_post_zwnj_input_is_filed_locked_and_nothing_reaches_past_a_boundary() {
         let index = fixtures::mini();
@@ -1514,8 +1514,12 @@ mod tests {
             "{rows:?}"
         );
         assert!(
-            after_zwnj.iter().any(|row| row[0] == "qsIt"),
-            "a rune the ZWNJ lock never replaces keeps its raw name: {rows:?}"
+            !index.is_entry_bearing(it),
+            "the fixture stopped being the one this case needs"
+        );
+        assert!(
+            after_zwnj.iter().any(|row| row[0] == "qsIt.noentry"),
+            "a rune with no entry takes its locked name too: {rows:?}"
         );
         assert!(
             rows.iter()

@@ -747,20 +747,22 @@ fn fold_input(
     slice: LabelRows<'_>,
 ) -> Result<RuleFold, String> {
     let rune = input_glyph.split('.').next().unwrap_or(input_glyph);
-    let Some(modeled) = index.sym_of(rune).filter(|name| index.is_modeled(*name)) else {
+    if !index
+        .sym_of(rune)
+        .is_some_and(|name| index.is_modeled(name))
+    {
         return Err(format!(
             "{input_glyph}: the spec models no rune {}",
             python_repr(rune)
         ));
-    };
-    let never_locked = !index.is_entry_bearing(modeled);
+    }
     let imported = imports.for_input(input_glyph);
     if imported.is_empty() {
-        rules_for_input(input_glyph, &slice, never_locked)
+        rules_for_input(input_glyph, &slice)
     } else {
         let order = MergedRows::order(&slice, imported);
         let merged = MergedRows::new(slice, imported, &order);
-        rules_for_input(input_glyph, &merged, never_locked)
+        rules_for_input(input_glyph, &merged)
     }
 }
 
@@ -2191,7 +2193,7 @@ fn assert_reachable_cells(
 ///
 /// The same pass records which rule each replayed row first-matches, and a rule that no replayed row reaches is an error just as an outcome mismatch is. Such a rule is dead GSUB, and the replay is where the fold learns which rule won each row. Recording it costs little, because the replay already stops at the first match.
 ///
-/// The reduced replay checks the same statement as the whole-table replay, for two reasons. A committed block's rules carry the whole block in `backtrack`, so every member of the block matches the same slots as the representative and its rows first-match the same rule. Replaying one member therefore decides the block. And every rule reachable only from a boundary left (the default rules, and the ZWNJ backtrack replicas and identity catch-all that [`crate::rulefold`] mints, since `uni200C` is boundaryish) is replayed against every member of the boundary block, which the reduction keeps whole. So a rule unreachable under the reduction is unreachable over the whole table too. `engine/test_table.py`'s `replay` checks both claims on the mini fixture with its own first-match-wins implementation.
+/// The reduced replay checks the same statement as the whole-table replay, for two reasons. A committed block's rules carry the whole block in `backtrack`, so every member of the block matches the same slots as the representative and its rows first-match the same rule. Replaying one member therefore decides the block. And every rule reachable only from a boundary left (the default block's rules, which carry no backtrack) is replayed against every member of the boundary block, which the reduction keeps whole. So a rule unreachable under the reduction is unreachable over the whole table too. `engine/test_table.py`'s `replay` checks both claims on the mini fixture with its own first-match-wins implementation.
 ///
 /// The fold runs this replay under the reduction (through [`first_match_rows`]), so `build-tables` fails on an unreachable rule as it folds, and a Python caller sees a `KernelRunError`.
 pub fn assert_outcome_partition(
@@ -3111,9 +3113,9 @@ mod tests {
         assert_eq!(digests.len(), 3);
     }
 
-    /// Builds products by hand for what the four-family fixture is too small to reach: a divergent prospect, a deep-class row, inputs with and without ZWNJ backtrack guards, and the fold's errors.
+    /// Builds products by hand for what the four-family fixture is too small to reach: a divergent prospect, a deep-class row, a ZWNJ left beside a committed one, a lock output, and the fold's errors.
     ///
-    /// **Every input glyph names a rune the fixture models**, because the fold reads `is_entry_bearing` off that rune and returns an error for a name the spec models no rune for. `qsIt` is not entry-bearing, so an input under it gets ZWNJ backtrack guards and one under `qsPea` does not. The other slots' labels are synthetic, because nothing resolves them. Every row settles into the bench's one cell unless it is given another, so the reachable-cells cross-check passes unless a test breaks it.
+    /// **Every input glyph names a rune the fixture models**, because the fold returns an error for a name the spec models no rune for. The other slots' labels are synthetic, because nothing resolves them. Every row settles into the bench's one cell unless it is given another, so the reachable-cells cross-check passes unless a test breaks it.
     struct Bench {
         index: SpecIndex,
         cell: CellId,
@@ -3198,7 +3200,7 @@ mod tests {
                 .collect()
         }
 
-        /// The default block a fixpoint produces beside the committed blocks: every boundary left, ZWNJ included, with the same near lookahead and the same end-of-run row, which settles to the bare input. A hand-built product needs the whole block, not only a `#EDGE` left, because the fold writes these rules over the boundary glyphs and replicates them under a `uni200C` backtrack, and it returns an error for any of them that no replayed row reaches.
+        /// A default block beside the committed blocks: every boundary left, the ZWNJ among them, with the same near lookahead and the same end-of-run row, which settles to the bare input. A fixpoint files a ZWNJ left's rows under the input's lock output and the other boundary lefts' under the raw input; to the fold a ZWNJ left is a boundary left wherever it stands, so the bench keeps the four together. A hand-built product needs the whole block, not only a `#EDGE` left, because the fold writes these rules over the boundary glyphs, and it returns an error for any of them that no replayed row reaches.
         fn boundary_block(&self, input: &str, near: &str, outcome: &str) -> Vec<TransitionRow> {
             let mut rows = Vec::new();
             for left in ["#EDGE", "space", "periodcentered", "uni200C"] {
@@ -3965,7 +3967,7 @@ mod tests {
         );
     }
 
-    /// The fold reads `is_entry_bearing` off the input's rune, and a name the spec models no rune for has no such rune. The fold returns an error instead of treating the input as never locked and emitting ZWNJ guards for it. A name the spec interned as something other than a rune, such as a stance, gets the same error as an unknown name.
+    /// An input names its rune before its first dot, and the fold returns an error for a name the spec models no rune for. A name the spec interned as something other than a rune, such as a stance, gets the same error as an unknown name.
     #[test]
     fn an_input_glyph_the_spec_models_no_rune_for_is_refused() {
         let bench = Bench::new();
@@ -3984,7 +3986,7 @@ mod tests {
         }
     }
 
-    /// The rows the two ZWNJ lock tests fold: one committed left with a split on the second slot and an end-of-run row, and a default block of boundary lefts, ZWNJ included, whose end-of-run row settles to the bare input. That last row gives the identity guard a row to match. A slot-dropped row that settles to the input is an identity fallback the fold omits, so no shallower rule stands between a ZWNJ-backtrack row and the identity guard. If another rule already matched that row, the guard would be a rule no replayed row first-matches.
+    /// The rows the ZWNJ left test folds: one committed left with a split on the second slot and an end-of-run row, and a default block of boundary lefts, ZWNJ included, whose end-of-run row settles to the bare input.
     fn zwnj_lock(bench: &Bench, input: &str) -> FixpointProduct {
         let mut rows = zwnj_lock_committed(bench, input);
         rows.extend(bench.boundary_block(input, "qsTea", &format!("{input}.e")));
@@ -4047,121 +4049,69 @@ mod tests {
         rows
     }
 
-    /// An input the ZWNJ lock never replaces (`qsIt`, which is not entry-bearing) starts its rules with the default block replicated under an explicit `uni200C` backtrack, and ends that run with the identity guard, so no later rule with a backtrack class can match across a ZWNJ.
+    /// To the fold a ZWNJ left is a boundary left like the others: its rows join the default block, whose rules carry no backtrack, so no rule names `uni200C` in its backtrack and none is an identity guard, whether or not the input's rune has an entry.
     #[test]
-    fn an_input_the_zwnj_lock_never_replaces_leads_its_rules_with_zwnj_guards() {
+    fn a_zwnj_left_folds_into_the_default_block_without_a_backtrack_rule() {
         let bench = Bench::new();
-        assert!(
-            !bench
-                .index
-                .is_entry_bearing(fixtures::sym(&bench.index, "qsIt")),
-            "the fixture stopped being the one this case needs"
-        );
-        let folded =
-            fold_product(&bench.index, zwnj_lock(&bench, "qsIt")).expect("the product folds");
-        let zwnj: Vec<Rc<str>> = vec![Rc::from("uni200C")];
-        let guards = folded
-            .decision
-            .rules
-            .iter()
-            .take_while(|rule| rule.backtrack.as_ref() == Some(&zwnj))
-            .count();
-        assert!(guards > 1, "{guards} guards lead the input's rules");
-        assert!(
-            folded.decision.rules[guards..]
-                .iter()
-                .all(|rule| rule.backtrack.as_ref() != Some(&zwnj)),
-            "a guard follows a rule it was ordered ahead of"
-        );
-        let last = &folded.decision.rules[guards - 1];
-        assert_eq!(&*last.outcome, "qsIt");
-        assert!(last.slots()[1..].iter().all(|slot| slot.is_none()));
-        assert_eq!(last.provenance, ["ZWNJ backtrack-slot identity guard"]);
-        assert_eq!(folded.decision.identity_guard_rules, 1);
-        assert!(
-            folded.decision.rules[..guards - 1].iter().all(|rule| rule
-                .provenance
-                .last()
-                .map(String::as_str)
-                == Some("ZWNJ backtrack-slot coverage row"))
-        );
-    }
-
-    /// When the default block's end-of-run row settles to a cell rather than to the bare input, the default block ends in a fallback, and its copy under the `uni200C` backtrack already answers every window after a ZWNJ. So no identity guard follows the copies: it would be a rule no replayed row first-matches.
-    #[test]
-    fn a_default_block_that_falls_back_needs_no_zwnj_identity_guard() {
-        let bench = Bench::new();
-        let mut rows = zwnj_lock_committed(&bench, "qsIt");
-        for left in ["#EDGE", "space", "periodcentered", "uni200C"] {
-            rows.push(bench.row(
-                ["qsIt", left, "qsTea", "#NA", "#NA", "#NA", "qsIt.e"],
-                0,
-                false,
-            ));
-            let run_end = ["qsIt", left, "#EDGE", "#NA", "#NA", "#NA", "qsIt.f"];
-            rows.push(bench.row(run_end, 0, false));
-            rows.extend(bench.edge_kin(run_end));
-        }
-        let folded = fold_product(&bench.index, bench.product(rows, Vec::new()))
-            .expect("the product folds with every rule reached");
-        let zwnj: Vec<Rc<str>> = vec![Rc::from("uni200C")];
-        let guards: Vec<&Rule> = folded
-            .decision
-            .rules
-            .iter()
-            .take_while(|rule| rule.backtrack.as_ref() == Some(&zwnj))
-            .collect();
-        let last = guards
-            .last()
-            .expect("the default block is copied under the ZWNJ");
-        assert_eq!(&*last.outcome, "qsIt.f");
-        assert!(
-            last.slots()[1..].iter().all(|slot| slot.is_none()),
-            "the copied fallback ends the guards"
-        );
-        assert!(
-            guards
-                .iter()
-                .all(|rule| rule.provenance.last().map(String::as_str)
-                    == Some("ZWNJ backtrack-slot coverage row"))
-        );
-        assert_eq!(folded.decision.identity_guard_rules, 0);
-    }
-
-    /// The same rows under a rune the ZWNJ lock replaces (`qsPea`) emit no `uni200C` backtrack, because after a ZWNJ that input enumerates under its locked copy's label. Its rule list is shorter than `qsIt`'s by the number of guards.
-    #[test]
-    fn an_input_the_zwnj_lock_replaces_gets_no_zwnj_guards() {
-        let bench = Bench::new();
-        assert!(
+        let entry_bearing = |rune: &str| -> bool {
             bench
                 .index
-                .is_entry_bearing(fixtures::sym(&bench.index, "qsPea")),
+                .is_entry_bearing(fixtures::sym(&bench.index, rune))
+        };
+        assert!(
+            !entry_bearing("qsIt") && entry_bearing("qsPea"),
             "the fixture stopped being the one this case needs"
         );
-        let locked =
-            fold_product(&bench.index, zwnj_lock(&bench, "qsPea")).expect("the product folds");
-        let zwnj: Vec<Rc<str>> = vec![Rc::from("uni200C")];
-        assert!(
-            locked
-                .decision
-                .rules
-                .iter()
-                .all(|rule| rule.backtrack.as_ref() != Some(&zwnj))
-        );
-        assert_eq!(locked.decision.identity_guard_rules, 0);
-        let never_locked =
-            fold_product(&bench.index, zwnj_lock(&bench, "qsIt")).expect("the product folds");
-        let guards = never_locked
-            .decision
-            .rules
-            .iter()
-            .filter(|rule| rule.backtrack.as_ref() == Some(&zwnj))
-            .count();
+        let mut lengths = Vec::new();
+        for input in ["qsIt", "qsPea"] {
+            let folded =
+                fold_product(&bench.index, zwnj_lock(&bench, input)).expect("the product folds");
+            assert!(
+                folded.decision.rules.iter().all(|rule| {
+                    rule.backtrack
+                        .as_ref()
+                        .is_none_or(|members| members.iter().all(|member| &**member != "uni200C"))
+                }),
+                "{input}: a rule names the ZWNJ in its backtrack"
+            );
+            assert!(
+                folded
+                    .decision
+                    .rules
+                    .iter()
+                    .any(|rule| rule.backtrack.is_some()),
+                "{input}: the committed left stopped folding into a backtrack rule"
+            );
+            assert_eq!(folded.decision.identity_guard_rules, 0);
+            lengths.push(folded.decision.rules.len());
+        }
         assert_eq!(
-            locked.decision.rules.len() + guards,
-            never_locked.decision.rules.len(),
-            "the two cases differ by the guards and nothing else"
+            lengths[0], lengths[1],
+            "an entry changes nothing in the fold"
         );
+    }
+
+    /// A lock output's rows have the ZWNJ as their only left, so its rules are the default block alone and none carries a backtrack. `emit_gsub._assert_no_match_across_zwnj` requires that of every lock output, since a backtrack class there would be tried on the glyph before the ZWNJ.
+    #[test]
+    fn a_lock_output_s_rules_carry_no_backtrack() {
+        let bench = Bench::new();
+        for input in ["qsIt.noentry", "qsPea.noentry"] {
+            let near = [input, "uni200C", "qsTea", "#NA", "#NA", "#NA", "qsIt.e"];
+            let run_end = [input, "uni200C", "#EDGE", "#NA", "#NA", "#NA", "qsIt.f"];
+            let mut rows = vec![bench.row(near, 0, false), bench.row(run_end, 0, false)];
+            rows.extend(bench.edge_kin(run_end));
+            let folded = fold_product(&bench.index, bench.product(rows, Vec::new()))
+                .expect("the product folds with every rule reached");
+            assert!(!folded.decision.rules.is_empty());
+            assert!(
+                folded
+                    .decision
+                    .rules
+                    .iter()
+                    .all(|rule| rule.backtrack.is_none()),
+                "{input}: a lock output's rule carries a backtrack"
+            );
+        }
     }
 
     /// Two join rows that tie on (left, right, junction) are ordered by the whole row. No live join table has such a tie (every `joins-<config>.tsv` has as many distinct triples as rows), but a sort on the triple alone would leave a tied pair in hash-set order.
@@ -4592,7 +4542,7 @@ mod tests {
             .expect("ss03 folds b with its own qsMay");
         assert_eq!(
             crate::crossconfig::rule_buckets(&spellings, 1, rules)[early],
-            6
+            2
         );
         let default_alone =
             fold_product(&bench.index, products[0].clone()).expect("default folds alone");
@@ -4807,13 +4757,8 @@ mod tests {
         );
     }
 
-    /// Asserts the fact the shipped order rests on, over one table's rules: when an earlier rule and a later rule of one input both match some window, the emitter's sort (`emit_gsub._ordered_settle_rules`, [`crate::crossconfig::bucket`]) never moves the later one ahead. A backtrack-free rule never precedes a backtrack rule it overlaps, a ZWNJ backtrack guard never follows a rule it overlaps that is not one, and between two rules of one status every lookahead slot the later one constrains, the earlier one constrains with the same class. So whatever labels count as marker copies, the later rule's bucket is never earlier.
+    /// Asserts the fact the shipped order rests on, over one table's rules: when an earlier rule and a later rule of one input both match some window, the emitter's sort (`emit_gsub._ordered_settle_rules`, [`crate::crossconfig::bucket`]) never moves the later one ahead. A backtrack-free rule never precedes a backtrack rule it overlaps, and between two rules of one status every lookahead slot the later one constrains, the earlier one constrains with the same class. So whatever labels count as marker copies, the later rule's bucket is never earlier.
     fn assert_overlaps_keep_their_order(rules: &[Rule]) -> usize {
-        let zwnj = |rule: &Rule| {
-            rule.backtrack
-                .as_ref()
-                .is_some_and(|members| members.iter().any(|member| &**member == "uni200C"))
-        };
         let overlap = |one: &Rule, other: &Rule| {
             one.slots()
                 .iter()
@@ -4837,15 +4782,7 @@ mod tests {
                         rule_repr(earlier),
                         rule_repr(later)
                     );
-                    assert!(
-                        zwnj(earlier) || !zwnj(later),
-                        "{} precedes the ZWNJ guard {} it overlaps",
-                        rule_repr(earlier),
-                        rule_repr(later)
-                    );
-                    if earlier.backtrack.is_some() == later.backtrack.is_some()
-                        && zwnj(earlier) == zwnj(later)
-                    {
+                    if earlier.backtrack.is_some() == later.backtrack.is_some() {
                         for (held, wider) in earlier.slots()[1..].iter().zip(&later.slots()[1..]) {
                             assert!(
                                 wider.is_none() || held == wider,
@@ -4867,7 +4804,7 @@ mod tests {
         pairs
     }
 
-    /// The fixture's tables, the ZWNJ lock's guards, and both exchanges' refolded tables keep every overlapping pair in an order the emitter's sort cannot invert.
+    /// The fixture's tables under two configurations and a hand-built table with a ZWNJ left beside a committed one keep every overlapping pair in an order the emitter's sort cannot invert.
     #[test]
     fn the_emitter_s_sort_never_moves_an_overlapping_rule_ahead() {
         let (index, product, folded) = built();
@@ -4884,7 +4821,7 @@ mod tests {
         let bench = Bench::new();
         pairs += assert_overlaps_keep_their_order(
             &fold_product(&bench.index, zwnj_lock(&bench, "qsIt"))
-                .expect("the lock folds")
+                .expect("the hand-built product folds")
                 .decision
                 .rules,
         );

@@ -2,7 +2,7 @@
 //!
 //! The font ships one settlement lookup folded from every configuration's table (`emit_gsub._ordered_settle_rules`), and a settled left's label is the same under every configuration, so a rule one configuration folds can match a window that only another configuration reaches. A configuration's fold decides a block's rules from the rows it has, and a key it never reaches is a don't-care there: a block may answer it with whatever its other rows settle to. The shipped order sorts every rule with a backtrack ahead of every rule without one, so such a rule can fire on another configuration's window before that configuration's own rule does (`doc/engine-design.md` §10, the fault table's row 6).
 //!
-//! For any window, the rule the shipped lookup fires is the first match of the earliest configuration (in fold order) whose table holds it, and that configuration's own first match: the emitter's sort never moves a later rule of one table ahead of an earlier rule of that table that matches some window both match, because within one table a later rule that overlaps an earlier one is never in an earlier [`bucket`] (a backtrack-free rule never precedes a backtrack rule it overlaps, a ZWNJ backtrack guard never follows a non-guard it overlaps, and between rules of one status the later one constrains only lookahead slots the earlier one constrains, with the same classes; `fold.rs`'s `the_emitter_s_sort_never_moves_an_overlapping_rule_ahead` checks this), and `_fold_rules` keeps each rule at its first occurrence. So the fired rule is whichever configuration's own first match ships earliest, and the shipped lookup answers every window every configuration keeps live exactly when, for every such window, no configuration's first match that gives another outcome ships ahead of every first match that gives the window's own. Where a rule ships is its [`bucket`] under the emitter's sort, then, inside a bucket, the [`Spellings::rank`] of the earliest configuration that holds it. This module enforces that statement on the tables before they are written. Both are this module's model of the emitter's order, so each table carries them to the emitter ([`Spellings::fold_order`], [`rule_buckets`], the windows head's `fold_order` and `buckets`), and `emit_gsub._fold_rules` raises where its own order disagrees. Since `_fold_rules` folds the rules two tables share into one, it also refuses a key two tables give two outcomes. So a source also sends a configuration the rows its own rule answers when that configuration publishes the rule's key with another outcome, and the exchange ends only with one outcome per key ([`one_outcome_per_key`]).
+//! For any window, the rule the shipped lookup fires is the first match of the earliest configuration (in fold order) whose table holds it, and that configuration's own first match: the emitter's sort never moves a later rule of one table ahead of an earlier rule of that table that matches some window both match, because within one table a later rule that overlaps an earlier one is never in an earlier [`bucket`] (a backtrack-free rule never precedes a backtrack rule it overlaps, and between rules of one status the later one constrains only lookahead slots the earlier one constrains, with the same classes; `fold.rs`'s `the_emitter_s_sort_never_moves_an_overlapping_rule_ahead` checks this), and `_fold_rules` keeps each rule at its first occurrence. So the fired rule is whichever configuration's own first match ships earliest, and the shipped lookup answers every window every configuration keeps live exactly when, for every such window, no configuration's first match that gives another outcome ships ahead of every first match that gives the window's own. Where a rule ships is its [`bucket`] under the emitter's sort, then, inside a bucket, the [`Spellings::rank`] of the earliest configuration that holds it. This module enforces that statement on the tables before they are written. Both are this module's model of the emitter's order, so each table carries them to the emitter ([`Spellings::fold_order`], [`rule_buckets`], the windows head's `fold_order` and `buckets`), and `emit_gsub._fold_rules` raises where its own order disagrees. Since `_fold_rules` folds the rules two tables share into one, it also refuses a key two tables give two outcomes. So a source also sends a configuration the rows its own rule answers when that configuration publishes the rule's key with another outcome, and the exchange ends only with one outcome per key ([`one_outcome_per_key`]).
 //!
 //! The exchange runs in rounds between the configurations of one build ([`crate::fanout::run_configs_tables`]). Each configuration publishes its current rules ([`SharedRules`]). Each configuration then reads every configuration's rules and, as a source, evaluates them over its own rows ([`exports`]), and sends each configuration exactly the rows whose wrong answer there would ship first, and the rows its own rule answers where that configuration publishes the rule's key with another outcome ([`ForeignRow`]). A receiver takes them in ([`Imports::absorb`]), refolds the inputs that gained rows, and publishes again. The next round evaluates only the inputs some configuration refolded, and the rounds stop when no configuration sends anything. An imported row is a row like the configuration's own to [`crate::rulefold`], so the refolded rules answer it, and the fold's replay checks that they do. The rules an imported row is the only reason for are guard rules, and each carries a certificate settled under the configuration the row is live in ([`crate::certificate::guard_certificate`]).
 //!
@@ -212,7 +212,7 @@ pub struct SharedRule {
     pub key: Box<str>,
 }
 
-/// Where the emitter's sort puts a rule (`emit_gsub._ordered_settle_rules`), from its slots in canonical labels: the rules with a backtrack ahead of those without, the ZWNJ backtrack guards ahead of the other backtrack rules, and inside each, the rules whose lookahead names a marker copy (a tag with features, or its locked copy) or `uni200C` ahead of the rest. A lower bucket ships earlier, and the sort is stable, so rules of one bucket ship in the order the fold appends them.
+/// Where the emitter's sort puts a rule (`emit_gsub._ordered_settle_rules`), from its slots in canonical labels: the rules with a backtrack ahead of those without, and inside each, the rules whose lookahead names a marker copy (a tag with features, or its locked copy) or `uni200C` ahead of the rest. A lower bucket ships earlier, and the sort is stable, so rules of one bucket ship in the order the fold appends them.
 pub fn bucket<S: AsRef<str>>(slots: [Option<&[S]>; 5]) -> u8 {
     let named = |slot: Option<&[S]>, wanted: &dyn Fn(&str) -> bool| {
         slot.is_some_and(|members| members.iter().any(|member| wanted(member.as_ref())))
@@ -224,9 +224,8 @@ pub fn bucket<S: AsRef<str>>(slots: [Option<&[S]>; 5]) -> u8 {
             || label == "uni200C"
     };
     let unconstrained_left = slots[0].is_none_or(|members| members.is_empty());
-    let zwnj_guard = named(slots[0], &|label| label == "uni200C");
     let early = slots[1..].iter().any(|slot| named(*slot, &marker));
-    (u8::from(unconstrained_left) << 2) | (u8::from(!zwnj_guard) << 1) | u8::from(!early)
+    (u8::from(unconstrained_left) << 1) | u8::from(!early)
 }
 
 /// One configuration's rules as it publishes them for the others to evaluate, grouped by canonical input in table order, with the configuration's list position, and each rule key it publishes mapped to the canonical outcome of its first rule with that key. They hold owned text, so they can cross threads.
@@ -1292,7 +1291,7 @@ mod tests {
         }
     }
 
-    /// The emitter's sort key in buckets: a backtrack ahead of none, a ZWNJ backtrack guard ahead of the other backtracks, and a marker copy or `uni200C` in the lookahead ahead of the rest. A tag without features is the bare rune, which is not a marker copy.
+    /// The emitter's sort key in buckets: a backtrack ahead of none, and a marker copy or `uni200C` in the lookahead ahead of the rest. A `uni200C` in the backtrack moves nothing. A tag without features is the bare rune, which is not a marker copy.
     #[test]
     fn a_rule_s_bucket_is_the_emitter_s_sort_key() {
         let of = |slots: [Option<&[&str]>; 5]| bucket(slots);
@@ -1301,12 +1300,12 @@ mod tests {
         let copy: &[&str] = &["qsTea@ss03", "qsAt"];
         let bare: &[&str] = &["qsTea@", "qsAt"];
         let boundary: &[&str] = &["uni200C", "space", "periodcentered"];
-        assert_eq!(of([Some(zwnj), Some(copy), None, None, None]), 0);
-        assert_eq!(of([Some(zwnj), None, None, None, None]), 1);
-        assert_eq!(of([Some(left), Some(boundary), None, None, None]), 2);
-        assert_eq!(of([Some(left), Some(bare), None, None, None]), 3);
-        assert_eq!(of([None, None, Some(copy), None, None]), 6);
-        assert_eq!(of([None, Some(bare), None, None, None]), 7);
+        assert_eq!(of([Some(left), Some(copy), None, None, None]), 0);
+        assert_eq!(of([Some(left), Some(boundary), None, None, None]), 0);
+        assert_eq!(of([Some(left), Some(bare), None, None, None]), 1);
+        assert_eq!(of([Some(zwnj), Some(bare), None, None, None]), 1);
+        assert_eq!(of([None, None, Some(copy), None, None]), 2);
+        assert_eq!(of([None, Some(bare), None, None, None]), 3);
     }
 
     /// A set no unlock row names marks the owner of a record gated on it, while a record gated on a set an unlock row names marks nothing: `qsMay` unlocks under `ss03`, `qsTea` owns a refuse gated on `ss03`, and `qsPea` owns a refuse gated on the policy-only `ss08`.

@@ -1032,7 +1032,7 @@ def mint_cell_glyphs(
 def mint_raw_glyphs(
     spec: ResolvedSpec,
 ) -> tuple[dict[CellId, GlyphRecord], dict[CellId, GlyphRecord], dict[str, str]]:
-    """Return the bare cmap glyphs, the marker, locked and ss10 copies, and the map from raw name to ss10 copy name for the ss10 input substitution lookup. Raw glyphs are keyed under the synthetic `RAW_STANCE` so they never collide with a reachable settled cell that happens to be the isolated cell. Only letter runes with a code point get ss10 copies: ligature runes never appear in a cmap buffer, and boundary tokens are not runes. Only runes with an entry get locked copies."""
+    """Return the bare cmap glyphs, the marker, locked and ss10 copies, and the map from raw name to ss10 copy name for the ss10 input substitution lookup. Raw glyphs are keyed under the synthetic `RAW_STANCE` so they never collide with a reachable settled cell that happens to be the isolated cell. Only letter runes with a code point get ss10 copies: ligature runes never appear in a cmap buffer, and boundary tokens are not runes. Every rune and every marker copy gets a locked copy, the ZWNJ lock's output for it, whether or not the rune has an entry."""
     bare: dict[CellId, GlyphRecord] = {}
     copies: dict[CellId, GlyphRecord] = {}
     ss10_copies: dict[str, str] = {}
@@ -1052,12 +1052,11 @@ def mint_raw_glyphs(
         for marker_name in emit_gsub.marker_states(rune_name, relevant_marker_features(spec, rune_name)):
             copies[CellId(marker_name, RAW_STANCE, None, None, ())] = replace(stripped, name=marker_name)
             live_names.append(marker_name)
-        if any(stance.surface.entries for stance in rune.stances.values()):
-            for raw_name in live_names:
-                copy_name = locked_glyph_name(raw_name)
-                copies[CellId(rune_name, RAW_STANCE, None, None, ("locked", raw_name))] = replace(
-                    stripped, name=copy_name
-                )
+        for raw_name in live_names:
+            copy_name = locked_glyph_name(raw_name)
+            copies[CellId(rune_name, RAW_STANCE, None, None, ("locked", raw_name))] = replace(
+                stripped, name=copy_name
+            )
     return bare, copies, ss10_copies
 
 

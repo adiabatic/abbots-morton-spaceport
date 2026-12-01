@@ -1068,7 +1068,8 @@ fn enumerate_from_seeds<'i>(
             continue;
         };
         let left = Rc::clone(lefts.get(left_ref));
-        let locked = left.kind == TokenKind::Zwnj && index.is_entry_bearing(rune);
+        // The ZWNJ lock replaces every rune after a ZWNJ, so the left alone decides the input's label. Whether the settled cell carries the `locked` adjustment is the engine's decision, which reads the rune's entries (`SpecIndex::is_entry_bearing`).
+        let locked = left.kind == TokenKind::Zwnj;
         let raw = index.resolve(rune);
         let input_label = if locked {
             labels.intern_owned(locked_glyph_name(raw))
@@ -1823,7 +1824,7 @@ fn singleton(token: RightToken) -> Allowed {
     Rc::new(BTreeSet::from([token]))
 }
 
-/// The display name of the locked copy of a raw input glyph, `model.locked_glyph_name`. Public because the string replay labels an entry-bearing input after a ZWNJ the same way the enumeration does.
+/// The display name of the locked copy of a raw input glyph, `model.locked_glyph_name`. Public because the string replay labels an input after a ZWNJ the same way the enumeration does.
 pub fn locked_glyph_name(raw_name: &str) -> String {
     format!("{raw_name}.noentry")
 }
@@ -2346,6 +2347,7 @@ mod tests {
     use super::*;
     use crate::index::fixtures;
     use crate::memo::{Exclusion, unlocking_runes};
+    use crate::types::AdjustmentToken;
 
     /// The two heights the ordinary fixtures join at.
     const HEIGHTS: &[(&str, &str)] = &[("baseline", "0"), ("x-height", "5")];
@@ -2874,9 +2876,9 @@ mod tests {
                 ("qsPea".to_owned(), "periodcentered".to_owned()),
                 ("qsPea".to_owned(), "qsPea.half".to_owned()),
                 ("qsPea".to_owned(), "space".to_owned()),
-                ("qsPea".to_owned(), "uni200C".to_owned()),
+                ("qsPea.noentry".to_owned(), "uni200C".to_owned()),
             ],
-            "the four boundary lefts the seeds start from, and the one settled letter left they reach"
+            "the four boundary lefts the seeds start from, the ZWNJ's under the input's lock output, and the one settled letter left they reach"
         );
         // Nine windows at every left: the four boundary right1s, whose second slot is #NA because nothing follows a boundary inside one window, and the letter right1 with its five right2 options.
         assert_eq!(
@@ -2913,7 +2915,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zwnj_left_locks_an_entry_bearing_input_and_leaves_the_rest_bare() {
+    fn a_zwnj_left_locks_every_input_and_only_an_entry_bearing_one_s_cell() {
         let index = spec_of(
             &[
                 (
@@ -2941,10 +2943,10 @@ mod tests {
             .map(|row| &**product.labels.text(row.input_glyph))
             .collect();
         assert!(
-            locked.contains(&"qsPea.noentry") && locked.contains(&"qsMay"),
-            "the locked copy is the entry-bearing input's label alone: {locked:?}"
+            locked.contains(&"qsPea.noentry") && locked.contains(&"qsMay.noentry"),
+            "every input after a ZWNJ takes its locked copy's label: {locked:?}"
         );
-        assert!(!locked.contains(&"qsPea"));
+        assert!(!locked.contains(&"qsPea") && !locked.contains(&"qsMay"));
         // The lock changes only the row's label: the trace settles the raw letter, whose cell is the one the outcome names.
         assert!(
             product
@@ -2954,6 +2956,20 @@ mod tests {
                 .all(|row| product.outcome(row).starts_with("qsPea.half")),
             "the locked copy still settles as qsPea"
         );
+        // Only a rune with an entry settles to a cell with the `locked` adjustment; a rune without one settles from its lock output to its ordinary cells.
+        for row in product
+            .transitions
+            .iter()
+            .filter(|row| &**product.labels.text(row.left) == "uni200C")
+        {
+            let cell = &product.settled(row).cell;
+            assert_eq!(
+                cell.adjustments.contains(&AdjustmentToken::Locked),
+                index.is_entry_bearing(cell.rune),
+                "{}",
+                product.outcome(row)
+            );
+        }
         // Nothing else in the product carries the suffix: a ZWNJ at any other slot is an ordinary boundary.
         assert!(
             product
@@ -2975,8 +2991,11 @@ mod tests {
             .map(|row| &**product.labels.text(row.input_glyph))
             .collect();
         assert!(
-            !deep.is_empty() && deep.iter().all(|input| *input == "qsPea"),
-            "the input in the rune set carries a third slot and nothing else does"
+            deep.contains(&"qsPea")
+                && deep
+                    .iter()
+                    .all(|input| *input == "qsPea" || *input == "qsPea.noentry"),
+            "the input in the rune set carries a third slot, raw and as its lock output after a ZWNJ, and nothing else does"
         );
         assert!(
             product

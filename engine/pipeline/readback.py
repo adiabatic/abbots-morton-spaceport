@@ -684,7 +684,7 @@ def _check_plain_formation(plan: GsubPlan, lookup: Any, divergences: list[str]) 
 def _check_zwnj_lock(
     plan: GsubPlan, lookup: Any, lookups: list[Any], all_glyphs: frozenset[str], divergences: list[str]
 ) -> int:
-    """Check the ZWNJ lock: one row that matches every entry-capable raw glyph after a ZWNJ and substitutes its locked copy, so no letter after a word boundary can join leftward."""
+    """Check the ZWNJ lock: one row that matches every raw rune glyph and marker copy after a ZWNJ and substitutes its locked copy, so no letter after a word boundary can join leftward and none follows a ZWNJ raw."""
     stage = "zwnj lock"
     rows, problems = _chain_rows(lookup, all_glyphs)
     for problem in problems:
@@ -700,7 +700,7 @@ def _check_zwnj_lock(
         divergences.append(f"{stage}: lookahead is {_slots_text(row.lookahead)}, expected none")
     if len(row.input) != 1 or row.input[0] != expected_input:
         divergences.append(
-            f"{stage}: the input class holds {sorted(row.input[0]) if len(row.input) == 1 else _slots_text(row.input)}, expected the {len(expected_input)} entry-capable glyphs"
+            f"{stage}: the input class holds {sorted(row.input[0]) if len(row.input) == 1 else _slots_text(row.input)}, expected the {len(expected_input)} lock inputs"
         )
         return 0
     if len(row.records) != 1 or row.records[0][0] != 0:

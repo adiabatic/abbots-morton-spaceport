@@ -5,7 +5,7 @@ Lookups are defined in the order they must apply, because definition order fixes
 1. The ss10 input substitution: single substitutions from each letter's raw cmap glyph to its anchor-free `.ss10` copy. It comes first so that under ss10 it runs before formation. The copies appear in no formation sequence, marker line, ZWNJ lock class, or settlement input, so under ss10 no ligature forms, nothing settles, and each letter keeps its own cluster.
 2. Formation: a type-4 lookup over the registry's ligature sequences. A ligature that the design section 5.7 late-formation guard ever blocks moves into its own chaining-context lookup, `qs_formation_guarded`, which runs first. Its generated `ignore sub` rows implement the guard over the two raw lookahead slots. ZWNJ-explicit forming rows come before them, because HarfBuzz skips a ZWNJ in contextual matching and a guard class could otherwise match across one. The verdicts come from one `guard-sweep` call to the kernel crate, which does not depend on the configuration, so formation can run before the marker substitutions.
 3. The stylistic-set marker substitutions (unlock sets and policy-only sets): unconditional, one lookup per set, after formation so that turning on a set cannot undo a ligature. Composite markers represent several sets on at once.
-4. The ZWNJ lock: `sub uni200C @qs_entry_capable' by @qs_entry_locked`.
+4. The ZWNJ lock: `sub uni200C @qs_lock_input' by @qs_lock_output`. The input class holds every rune, ligature runes included, and every marker copy (`_lock_input_members`), and the output class each one's `.noentry` copy (`model.locked_glyph_name`), so no rune follows a ZWNJ raw. A rune with an entry on some stance settles from its lock output to `.locked` cells, which have no entry anchor; a rune with none settles from it to its ordinary cells.
 5. The settlement rows' outcome lookups, registered in no feature and referenced by name from those rows. Each is a single substitution, and lookup k holds each input glyph's k-th distinct outcome, for the input glyphs whose rows name that many, so there are as many as the most outcomes any input glyph has (`_settle_outcome_lookups`). feaLib resolves `lookup NAME` through a dict, while an inline `by` makes it rescan every rule since the last `subtable;` for a compatible inner lookup, which is quadratic in the rows per family.
 6. One settlement lookup, `qs_settle`, of chained-context rows of the form `sub <backtrack> X' lookup NAME <lookahead>;`, with a `subtable;` break between input families and positive rules only. It is marked `useExtension` so that its per-rule format-3 subtables sit behind 32-bit Extension offsets. Without it, the depth-4 rules push the uint16 subtable-offset headroom below `readback.SUBTABLE_OFFSET_HEADROOM_FLOOR`.
 7. The namer-dot calt, after settlement: the dot is lowered before a Short letter, except before a ZWNJ and after a mid-word glyph. It is emitted here because `engine/pipeline/font_assembly.py`'s own namer-dot calt emits nothing for Senior: `compile_font` passes no context sets, so there is no `shorts` set. Its follower class includes the ss10 copies of the Short letters, so the dot still lowers under ss10. The mid-word glyphs (`namer_midword`, the Latin letters and digits `compile_font.FontSources.midword_glyphs` names) are the exception: after one, a `·` is a mid-word middot, as in Catalan `l·l`, and keeps its height. A ZWNJ between the two ends the word, and the dot after it lowers. HarfBuzz reads the mid-word row's backtrack through a ZWNJ, so a lowering row that names the ZWNJ comes ahead of the mid-word row. A font without Latin glyphs has neither row. `namer_dot_lookup` writes the lookup and its classes, and `build_family` writes Junior's namer dot through it.
@@ -13,7 +13,7 @@ Lookups are defined in the order they must apply, because definition order fixes
 
 The rules are read by duck typing against `table.Rule`: `input_glyph`, `backtrack`, `look1` to `look4` (tuples of glyph labels or None), `outcome`, `joint`, and `provenance`. `look3` and `look4` are read with `getattr`, so tables without them still work. A live `look3` compiles to a third lookahead class after `look2`, the raw third slot a depth-3 record reads, and a live `look4` to a fourth. The rule lists of all configurations in `tables_by_config` are folded into one by exact-duplicate union, after each configuration's raw labels are renamed to its marker copies (`model.raw_rename_map`). Two rules with the same window key and different outcomes raise EmitError.
 
-Before returning, `emit_gsub` asserts that no locked copy or ZWNJ lock output appears in a raw lookahead class, that every glyph a rule names is in the planned glyph set, that the only `ignore sub` rows are the namer-dot lookup's ZWNJ guard and mid-word row and the generated late-formation guard rows, and that every emitted row and every table rule are matched to each other (`_assert_fold_sources`).
+Before returning, `emit_gsub` asserts that no locked copy or ZWNJ lock output appears in a raw lookahead class, that every glyph a rule names is in the planned glyph set, that the only `ignore sub` rows are the namer-dot lookup's ZWNJ guard and mid-word row and the generated late-formation guard rows, and that every emitted row and every table rule are matched to each other (`_assert_fold_sources`). It also asserts that no settlement rule can match across a ZWNJ under HarfBuzz's skip (`_assert_no_match_across_zwnj`): every rule's input is a lock input or a lock output, every lookahead member is a boundary glyph or a lock input, a rule whose input is a lock output has no backtrack unless it names `uni200C`, and every class that names `space` or `periodcentered` names `uni200C` too.
 
 Besides the FEA text, the plan holds a structured copy of every stage: the ss10 input map, the guarded formation rows and plain ligatures, the per-feature marker substitutions, the settlement rows, the namer-dot stage and its mid-word class, the calt lookup order, and the cosmetic substitutions. Each structured row is recorded where its FEA line is appended, so the two are always in the same order. `engine/pipeline/readback.py` checks the compiled font against this copy, and `behavior_classes` summarizes the HarfBuzz-facing shapes in it for the deep sweep. Nothing is parsed back out of the FEA text.
 """
@@ -354,11 +354,10 @@ def _formation_lines(
     return guarded_lines, plain_lines, ignores, guarded_rows, plain_pairs
 
 
-def _entry_capable_members(spec: ResolvedSpec) -> list[str]:
+def _lock_input_members(spec: ResolvedSpec) -> list[str]:
+    """The ZWNJ lock's input class: every rune, ligature runes included, and every marker copy of one, whether or not it has an entry. The crate files every input's rows after a ZWNJ under its lock output (`engine/kernel-rs/src/fixpoint.rs`), `labels.formed_labels` renames it there, and `run_build.mint_raw_glyphs` mints the copy."""
     members: list[str] = []
-    for rune_name, rune in spec.runes.items():
-        if not any(stance.surface.entries for stance in rune.stances.values()):
-            continue
+    for rune_name in spec.runes:
         members.append(rune_name)
         for glyph in marker_states(rune_name, relevant_marker_features(spec, rune_name)):
             members.append(glyph)
@@ -514,8 +513,8 @@ def _check_shipping(spec: ResolvedSpec | None, config, table, visiting: list) ->
 
 def _check_bucket(config, index: int, rule, bucket: int, marker_names: frozenset[str]) -> None:
     """Raise EmitError when the crate's bucket for a table rule is not the bits of `_settle_sort_key` over the renamed rule."""
-    backtrack_free, not_guard, late = _settle_sort_key(rule, marker_names)
-    shipped = (int(backtrack_free) << 2) | (int(not_guard) << 1) | int(late)
+    backtrack_free, late = _settle_sort_key(rule, marker_names)
+    shipped = (int(backtrack_free) << 1) | int(late)
     if shipped != bucket:
         raise EmitError(
             f"{_config_name(config)}: rule {index} for {rule.input_glyph} sorts into bucket {shipped} here, but the crate's exchange placed it in bucket {bucket}; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree"
@@ -540,11 +539,11 @@ def _check_tags(spec: ResolvedSpec | None, config, rule) -> None:
             )
 
 
-def _settle_sort_key(rule, marker_names: frozenset[str]) -> tuple[bool, bool, bool]:
-    """Where `_ordered_settle_rules` puts a renamed rule among its input's rules, lowest first: backtrack rules ahead of backtrack-free ones, ZWNJ backtrack guards ahead of the other backtrack rules, and inside each, the rules whose lookahead names a marker copy (`marker_names`) or `uni200C` ahead of the rest. The crate's exchange computes the same key as a bucket (`engine/kernel-rs/src/crossconfig.rs`'s `bucket`, the bits of this tuple), and `_fold_rules` checks the two agree on every rule of a crate-built table."""
+def _settle_sort_key(rule, marker_names: frozenset[str]) -> tuple[bool, bool]:
+    """Where `_ordered_settle_rules` puts a renamed rule among its input's rules, lowest first: backtrack rules ahead of backtrack-free ones, and inside each, the rules whose lookahead names a marker copy (`marker_names`) or `uni200C` ahead of the rest. The crate's exchange computes the same key as a bucket (`engine/kernel-rs/src/crossconfig.rs`'s `bucket`, the bits of this tuple), and `_fold_rules` checks the two agree on every rule of a crate-built table."""
     lookahead = (rule.look1, rule.look2, getattr(rule, "look3", None), getattr(rule, "look4", None))
     early = any(label in marker_names or label == "uni200C" for slot in lookahead for label in slot or ())
-    return (rule.backtrack is None, "uni200C" not in (rule.backtrack or ()), not early)
+    return (rule.backtrack is None, not early)
 
 
 def _ordered_settle_rules(rules: Iterable, marker_names: frozenset[str] = frozenset()) -> list:
@@ -554,7 +553,7 @@ def _ordered_settle_rules(rules: Iterable, marker_names: frozenset[str] = frozen
         by_input.setdefault(rule.input_glyph, []).append(rule)
     by_family: dict[str, list] = {}
     for input_glyph, input_rules in by_input.items():
-        # The first matching rule wins, and HarfBuzz skips a ZWNJ that a class does not name, in the backtrack as in the lookahead, while the ZWNJ lock leaves a rune with no entry raw after a ZWNJ. So the order keeps three blocks, as `rulefold.rs` does: the ZWNJ backtrack-slot guards, then the committed rules, then the rules that drop the left slot at a boundary; a committed rule shipped ahead of the guards would match such an input from the letter before its ZWNJ. Within each block, a rule whose lookahead names a marker copy goes ahead of bare-label rules that would otherwise match its windows through a dropped slot; a marker label and the bare label it replaces never occur in the same stream, because the marker substitution is unconditional. A rule whose lookahead names uni200C goes up with them, since a join row shipped ahead of its table's boundary row would match such a rune across the ZWNJ. The fold appends each configuration's rows in table order, and within one table a later rule that overlaps an earlier one never sorts ahead of it under this key: a backtrack-free rule never precedes a backtrack rule it overlaps, a ZWNJ backtrack guard never follows a non-guard it overlaps, and between rules of one status the later one constrains only lookahead slots the earlier one constrains, with the same classes (`the_emitter_s_sort_never_moves_an_overlapping_rule_ahead` in `engine/kernel-rs/src/fold.rs` pins this). So the stable sort never moves it ahead and keeps each table's guards-first and boundary-first order; the table build's exchange (`engine/kernel-rs/src/crossconfig.rs`) relies on that.
+        # The first matching rule wins. The order keeps two blocks, as `rulefold.rs` does: the committed rules, which carry a backtrack, then the rules that drop the left slot at a boundary. Within each block, a rule whose lookahead names a marker copy goes ahead of bare-label rules that would otherwise match its windows through a dropped slot; a marker label and the bare label it replaces never occur in the same stream, because the marker substitution is unconditional. A rule whose lookahead names uni200C, a boundary row, goes up with them, so no marker-naming rule of its table moves ahead of it. No part of this order guards a ZWNJ: HarfBuzz skips a ZWNJ that a class does not name, but the ZWNJ lock leaves no rune raw after one and no class names a lock output, so no rule matches across a ZWNJ wherever it ships (`_assert_no_match_across_zwnj`). The fold appends each configuration's rows in table order, and within one table a later rule that overlaps an earlier one never sorts ahead of it under this key: a backtrack-free rule never precedes a backtrack rule it overlaps, and between rules of one status the later one constrains only lookahead slots the earlier one constrains, with the same classes (`the_emitter_s_sort_never_moves_an_overlapping_rule_ahead` in `engine/kernel-rs/src/fold.rs` pins this). So the stable sort never moves it ahead and keeps each table's own order between overlapping rules; the table build's exchange (`engine/kernel-rs/src/crossconfig.rs`) relies on that.
         ordered = sorted(input_rules, key=lambda rule: _settle_sort_key(rule, marker_names))
         by_family.setdefault(input_glyph.split(".")[0], []).extend(ordered)
     return [rule for family_rules in by_family.values() for rule in family_rules]
@@ -739,6 +738,10 @@ def _assert_fold_sources(rules: Iterable, tables_by_config: Mapping) -> None:
         )
 
 
+# The glyphs a settlement class names for a boundary: the ZWNJ, the space and the namer dot.
+_BOUNDARY_GLYPHS = frozenset({"uni200C", "space", "periodcentered"})
+
+
 def _assert_invariants(
     rules: Iterable,
     named_glyphs: frozenset[str],
@@ -766,7 +769,7 @@ def _assert_invariants(
             getattr(rule, "look4", None),
         ):
             for name in slot or ():
-                if name not in named_glyphs and name not in ("uni200C", "space", "periodcentered"):
+                if name not in named_glyphs and name not in _BOUNDARY_GLYPHS:
                     missing.add(name)
     if missing:
         raise EmitError(f"rules name glyphs outside the planned glyph set: {sorted(missing)}")
@@ -777,6 +780,60 @@ def _assert_invariants(
     ]
     if selection_lines:
         raise EmitError(f"selection-semantics ignore sub leaked into the emitted FEA: {selection_lines[:3]}")
+
+
+def _rule_label(rule) -> str:
+    """A settlement rule as an error names it: its input glyph, its outcome, and the table rules it was folded from as `<configuration>#<rule index>`."""
+    sources = "; ".join(f"{config}#{index}" for config, index in getattr(rule, "sources", ()))
+    return f"{rule.input_glyph} -> {rule.outcome}" + (f" (from {sources})" if sources else "")
+
+
+_LOCK_CLASS_FAULT = "the ZWNJ lock's input class is every rune and every marker copy (`_lock_input_members`), so this is a fault in the emitter or the crate, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither"
+
+
+def _assert_no_match_across_zwnj(
+    rules: Iterable, lock_inputs: frozenset[str], lock_outputs: frozenset[str]
+) -> None:
+    """Raise EmitError wherever HarfBuzz could match a settlement rule across a ZWNJ, which design section 3.4 forbids. In GSUB context matching HarfBuzz skips a ZWNJ at any backtrack or lookahead slot whose class does not name `uni200C` and tries the slot on the glyph beyond it; CoreText does not skip. The ZWNJ lock replaces every member of its input class (`lock_inputs`: every rune and every marker copy) after a ZWNJ with its lock output (`lock_outputs`), so the glyph after a ZWNJ is a lock output, a boundary glyph, or a glyph no settlement rule reads. Four checks, each raising on the first rule that fails it:
+
+    1. Every lookahead member is a boundary glyph or a member of `lock_inputs`. No lookahead class names a lock output (`_assert_invariants`), so a lookahead class can skip a ZWNJ only onto a boundary glyph.
+    2. Every rule's input is a member of `lock_inputs` or of `lock_outputs`. A lock input is its lock output after a ZWNJ, so its own rules never meet a ZWNJ before it, and no input follows a ZWNJ raw.
+    3. A rule whose input is a lock output, which always follows a ZWNJ, has no backtrack, or one that names `uni200C`.
+    4. Every class that names `space` or `periodcentered`, in the backtrack or a lookahead slot, names `uni200C` too, so a ZWNJ there is matched rather than skipped onto the boundary glyph after it.
+
+    With all four, no slot of a settlement rule can skip a ZWNJ and still match, so HarfBuzz matches each rule exactly where reading `uni200C` as a literal label does, as the shipped-order walk reads it (`run_build.run_emitted_order`). The first three hold by construction: the lock's input class is every rune and marker copy, the tables' lookahead classes hold raw labels, and the crate files an input's rows after a ZWNJ under its lock output with the ZWNJ as their only left, so that input's rules are backtrack-free (`engine/kernel-rs/src/fixpoint.rs`, `rulefold.rs`). A failure of one of them is therefore a fault in the emitter or the crate, and no rune edit causes one. The fourth holds while every boundary class is the crate's `BOUNDARY_LOOKAHEAD_CLASS`.
+    """
+    for rule in rules:
+        label = _rule_label(rule)
+        backtrack = tuple(rule.backtrack or ())
+        look = (rule.look1, rule.look2, getattr(rule, "look3", None), getattr(rule, "look4", None))
+        lookahead = [tuple(members or ()) for members in look]
+        slots = [("its backtrack", backtrack)]
+        slots += [(f"its lookahead slot {index}", members) for index, members in enumerate(lookahead, 1)]
+        for slot_name, members in slots:
+            bare = sorted(set(members) & {"space", "periodcentered"})
+            if bare and "uni200C" not in members:
+                raise EmitError(
+                    f"settlement rule {label}: {slot_name} names {' and '.join(bare)} but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the {bare[0]} after it, across the ZWNJ (design section 3.4) — name uni200C in every class that names a boundary glyph, so that a ZWNJ there is matched rather than skipped"
+                )
+        for index, members in enumerate(lookahead, 1):
+            unlocked = sorted(set(members) - _BOUNDARY_GLYPHS - lock_inputs)
+            if unlocked:
+                shown = ", ".join(unlocked[:5])
+                if len(unlocked) > 5:
+                    shown += f" and {len(unlocked) - 5} more"
+                raise EmitError(
+                    f"settlement rule {label}: its lookahead slot {index} names {shown}, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ (design section 3.4) — {_LOCK_CLASS_FAULT}"
+                )
+        if rule.input_glyph in lock_outputs:
+            if backtrack and "uni200C" not in backtrack:
+                raise EmitError(
+                    f"settlement rule {label}: its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, so HarfBuzz skips that ZWNJ and tries the backtrack on the glyph before it, across the ZWNJ (design section 3.4) — the crate files a lock output's rows with the ZWNJ as their only left, so its rules carry no backtrack, and one here is a fault in the crate's enumeration or its fold"
+                )
+        elif rule.input_glyph not in lock_inputs:
+            raise EmitError(
+                f"settlement rule {label}: its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the tables' rows for it sit under a lock output the font never makes (design section 3.4) — {_LOCK_CLASS_FAULT}"
+            )
 
 
 @dataclass(frozen=True)
@@ -840,8 +897,8 @@ def emit_gsub(
     settle_lines = _settle_lines(grouped_rules, registry, outcome_lookups)
     rule_count = len(grouped_rules)
 
-    capable_members = _entry_capable_members(spec)
-    locked_members = [locked_glyph_name(name) for name in capable_members]
+    lock_inputs = _lock_input_members(spec)
+    lock_outputs = [locked_glyph_name(name) for name in lock_inputs]
 
     names_by_cell: dict[CellId, str] = {}
     if glyphs:
@@ -851,8 +908,8 @@ def emit_gsub(
     parts.append("# Generated by engine/pipeline/emit_gsub.py — the §7 GSUB encoding. Do not hand-edit.")
     parts.append("")
     parts.extend(registry.definitions)
-    parts.append(f"@qs_entry_capable = [{' '.join(capable_members)}];")
-    parts.append(f"@qs_entry_locked = [{' '.join(locked_members)}];")
+    parts.append(f"@qs_lock_input = [{' '.join(lock_inputs)}];")
+    parts.append(f"@qs_lock_output = [{' '.join(lock_outputs)}];")
     parts.append("")
 
     if ss10_copies:
@@ -880,7 +937,7 @@ def emit_gsub(
             f"\nlookup {lookup_name} {{\n" + "\n".join(per_feature_markers[feature]) + f"\n}} {lookup_name};"
         )
 
-    parts.append("\nlookup qs_zwnj {\n    sub uni200C @qs_entry_capable' by @qs_entry_locked;\n} qs_zwnj;")
+    parts.append("\nlookup qs_zwnj {\n    sub uni200C @qs_lock_input' by @qs_lock_output;\n} qs_zwnj;")
     if outcome_blocks:
         parts.append("\n" + "\n".join(outcome_blocks))
     parts.append("\nlookup qs_settle useExtension {\n" + "\n".join(settle_lines) + "\n} qs_settle;")
@@ -940,14 +997,14 @@ def emit_gsub(
 
     fea = "\n".join(parts) + "\n"
 
-    named_glyphs: set[str] = set(capable_members) | set(locked_members) | set(marker_glyphs)
+    named_glyphs: set[str] = set(lock_inputs) | set(lock_outputs) | set(marker_glyphs)
     named_glyphs.update(names_by_cell.values())
     named_glyphs.update(spec.runes)
     if ss10_copies:
         named_glyphs.update(ss10_copies.values())
     for pairs in cosmetic_lines.values():
         named_glyphs.update(pairs.values())
-    locked_set = frozenset(name for name in named_glyphs if ".noentry" in name) | frozenset(locked_members)
+    locked_set = frozenset(name for name in named_glyphs if ".noentry" in name) | frozenset(lock_outputs)
     allowed_ignores = (
         (frozenset({f"ignore sub {namer_dot[0]}' uni200C;"}) if namer_dot is not None else frozenset())
         | frozenset(formation_ignores)
@@ -955,13 +1012,14 @@ def emit_gsub(
     )
     _assert_fold_sources(grouped_rules, tables_by_config)
     _assert_invariants(rules, frozenset(named_glyphs), fea, locked_set, allowed_ignores)
+    _assert_no_match_across_zwnj(grouped_rules, frozenset(lock_inputs), locked_set)
 
     return GsubPlan(
         fea_text=fea,
         class_definitions=list(registry.definitions),
         rule_count=rule_count,
         marker_glyphs=marker_glyphs,
-        locked_glyphs={locked_glyph_name(name): name for name in capable_members},
+        locked_glyphs={locked_glyph_name(name): name for name in lock_inputs},
         named_glyphs=frozenset(named_glyphs),
         ss10_input=dict(ss10_copies) if ss10_copies else {},
         formation_guarded_rows=tuple(guarded_rows),

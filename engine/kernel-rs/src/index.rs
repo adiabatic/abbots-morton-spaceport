@@ -596,7 +596,7 @@ impl SpecIndex {
         }
     }
 
-    /// Whether the ZWNJ lock replaces this rune: some stance has a selectable declared entry row, or some stance has an entry unlock. Feature-blind, like the ZWNJ lock itself. An unmodeled rune returns `false`; every call site checks first.
+    /// Whether a cell of this rune settled after a ZWNJ carries the `locked` adjustment, which removes its entry: some stance has a selectable declared entry row, or some stance has an entry unlock. Feature-blind. The ZWNJ lock itself replaces every rune after a ZWNJ, with or without an entry, and a rune with no entry settles from its lock output to its ordinary cells. An unmodeled rune returns `false`; every call site checks first.
     pub fn is_entry_bearing(&self, rune: Sym) -> bool {
         self.rune_position(rune).is_some_and(|position| {
             journal(Read::Rune(rune));
