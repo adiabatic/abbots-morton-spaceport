@@ -2,8 +2,6 @@
 
 ## Open forks
 
-**What a kern-only pass still redoes.** The pass reuses the compiled GDEF and GSUB (`compile_font`'s layout base), and it still emits the GSUB plan and reads the reused GSUB back against it, which together are about half of what is left of the pass (`make cycle-timings ARGS='--inner'` shows the `emit_gsub_gpos` and `readback` lines under `build:kern-only`). Skipping both needs a key over what the emission reads that is computed without emitting, the plan kept on disk under it for read-back's GPOS checks, and a record that read-back passed on those GSUB bytes for that plan. Whether that second kept artifact is worth the seconds depends on how a kerning session goes with the pass as it is.
-
 **Kerning a letter against a Latin letter or a digit.** The registry's kern glyphs are punctuation marks of `glyph_data/punctuation.yaml` (`doc/kerning-design.md` §9), so a Latin letter or a digit beside a Quikscript letter takes no kern record. The font's one kerning between a rune and such a glyph is `leave-space-for-j` in `glyph_data/opentype-features.yaml`, which reaches every glyph before Latin `j`. Opening the list to the other glyph files means reading their drawings into the tables' stamp, since the kern inventory draws them, and giving a glyph with an advance of its own an ink position the stage can compute.
 
 **How the kern records reach Junior.** Junior's letters never join, so its pairs are the ones ss10 reaches, and the author's ruling is that they kern (`doc/kerning-design.md` §1). Junior is built from each letter's isolated cell (`engine/pipeline/build_family.py`) and carries no kerning of the runes, so which of a rune's records Junior reads, and on top of which default spacing, since Junior lacks the Senior tightening, is open.
