@@ -2,8 +2,8 @@
 
 ## Roadmap and open decisions
 
-- `WHATNEXT.md` is the live frontier: what ought to happen next and the open forks. Read it when a task needs that context.
-  - When work lands, edit its state in place and delete what it supersedes. It is never a log.
+- The repository's open GitHub issues are the live frontier: what ought to happen next and the open forks. Read them (`gh issue list`) when a task needs that context.
+  - When work lands, close its issue, or edit the body's state in place and delete what it supersedes. An issue body is never a log.
 
 ## Note-taking
 
@@ -12,7 +12,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 - A milestone gets a forward `*-PLAN.md` under `engine/`, never a `*-REPORT.md`. Its record on landing is the commit history and the runes’ `why:` fields.
 - An in-flight batch keeps at most one progress file, and it stays bounded.
   - It holds only what is parked and why, design overrides, the verification recipe, and the resume commands; commit lists and verification tallies belong to git.
-  - Delete it when the batch closes, lifting any surviving forward pointer into `WHATNEXT.md`.
+  - Delete it when the batch closes, lifting any surviving forward pointer into a GitHub issue.
 - A count in prose names the artifact that reports it, never the number; definitional numbers are not counts (`doc/note-taking.md` lists them).
 - When a fact has an executable authority (a validator, a gate’s exempt list, a ledger, a keyboard map), the note names the authority and describes the shape instead of restating it.
 - Reconnaissance and evidence dumps are scratch once the decision they informed has landed; keep evidence checked in only for a still-open fork or a live build input.

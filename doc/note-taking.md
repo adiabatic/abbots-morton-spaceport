@@ -6,7 +6,7 @@ Git holds the history. A checked-in note is justified only when it records one o
 
 | Record                                    | Where it goes                                                            |
 | ----------------------------------------- | ------------------------------------------------------------------------ |
-| What should happen next, open decisions   | `WHATNEXT.md`                                                            |
+| What should happen next, open decisions   | A GitHub issue                                                           |
 | A milestone’s design                      | A `*-PLAN.md` under `engine/`, written before the work                   |
 | A durable design fact found mid-work      | The milestone’s PLAN, or the design document that owns the subject       |
 | A built plan’s contracts and design facts | A design document under `doc/` named for its subject, not a `*-PLAN.md`  |
@@ -26,7 +26,7 @@ An in-flight batch keeps at most one scratch progress file. It may hold only:
 - the verification recipe
 - the resume commands
 
-It does not list the batch’s commits, because the commit that creates the file marks where the batch starts in `git log`. It does not collect per-change verification detail (row or window counts, per-configuration diffs, gate-pass tallies), because that detail belongs in the commit that made the change. When the batch closes, move any pointer to remaining work into `WHATNEXT.md` and delete the file.
+It does not list the batch’s commits, because the commit that creates the file marks where the batch starts in `git log`. It does not collect per-change verification detail (row or window counts, per-configuration diffs, gate-pass tallies), because that detail belongs in the commit that made the change. When the batch closes, move any pointer to remaining work into a GitHub issue and delete the file.
 
 ## Counts and drifting state
 

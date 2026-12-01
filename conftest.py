@@ -235,7 +235,7 @@ class ShapingItem(pytest.Item):
             pytest.xfail(f"pending ({self.pin.pending}): {outcome.message()}")
         if status == "pending-passes":
             raise AssertionError(
-                f"{self.pin.source}: {self.pin.expect!r} passes on the fonts but carries {PENDING_ATTRIBUTE}={self.pin.pending!r}; remove the attribute, and any mention of the pin in WHATNEXT.md"
+                f"{self.pin.source}: {self.pin.expect!r} passes on the fonts but carries {PENDING_ATTRIBUTE}={self.pin.pending!r}; remove the attribute, and any mention of the pin in an open GitHub issue"
             )
         raise AssertionError(outcome.message())
 

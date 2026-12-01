@@ -105,7 +105,7 @@ A pin the engine disagrees with, pending the author's ruling, keeps the author's
 <span data-expect="·Utter ~x~ ·May | ·Thaw" data-expect-pending="settlement reads across the break: ·May takes another shape beside ·Thaw than alone">…</span>
 ```
 
-The suite reports a pending pin that fails as an expected failure, and fails a pending pin that passes, so the attribute cannot outlive the disagreement it records. The build's pin gate counts pending pins in its summary (`manual_pins_summary.json`) and does not fail on them. The attribute on each is the list of pins awaiting a ruling, and `WHATNEXT.md` points at them while any remains.
+The suite reports a pending pin that fails as an expected failure, and fails a pending pin that passes, so the attribute cannot outlive the disagreement it records. The build's pin gate counts pending pins in its summary (`manual_pins_summary.json`) and does not fail on them. The attribute on each is the list of pins awaiting a ruling, and an open GitHub issue points at them while any remains.
 
 ## Duplicates
 

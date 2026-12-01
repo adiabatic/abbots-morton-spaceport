@@ -2567,7 +2567,7 @@ def test_make_test_exempt_classification():
         "glyph_data/script.yaml",
         "doc/glyph-names.md",
         "doc/engine-design.md",
-        "WHATNEXT.md",
+        "AGENTS.md",
         "FONTLOG.md",
         "tmp/scratch.txt",
         "var/build-logs/latest/plan.txt",
