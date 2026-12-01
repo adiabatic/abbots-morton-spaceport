@@ -1,9 +1,5 @@
 # What next
 
-## Before the next release
-
-**A second checkout needs two steps after it pulls.** Move its untracked `rebuild/out` to `engine/out`, so the build and the cycle find their records, and move a verdict store stamped for a review corpus that no longer exists (`verdicts-autosave.json` at the repo root) under `var/keep/`. Its next pass installs the accepted snapshot `engine/review-snapshot.json` names by itself.
-
 ## Open forks
 
 **Forced stances that join.** Settlement reads only the raw cmap glyphs, so the glyph a variation sequence selects (`glyph_data/script.yaml`'s `variation_sequences`) joins neither neighbor in Senior, where the old font's `calt` went on to join the stance it selected. Whether settlement gains forced-stance letters is the author's call. No page needs it: The Manual's transcription types a selector only where the letter stands unjoined, and Senior settles the half and alternate stances its joined words need without one.
