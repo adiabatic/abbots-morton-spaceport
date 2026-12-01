@@ -4,6 +4,17 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.004
+
+Quikscript Senior sets letters a pixel closer after punctuation, so a mark sits as far from the letter after it as from the letter before it. Mono is unchanged, and Junior changes only in where the namer dot sits after a ZWNJ.
+
+- ! " ' ( ) , . / : ; ? [ ] « » … ‹ › ∕ and the namer dot ·, raised or lowered: every letter and ligature, in every form, sits a pixel closer after them. The letters that already sat a pixel closer after " ' « · and … stay put, so every letter now sits the same distance after those marks.
+- Dashes ‐ ‑ ‒ – —: every letter and ligature sits a pixel closer. These, which already did, now sit two pixels closer: ·Pea, ·Bay, ·Thaw, ·They{,+Zoo,+Utter}, ·Vie, a ·See that curls over to join the next letter, ·J’ai{,+Utter}, ·Ye, ·Way{,+Utter}, ·Why{,+Utter} (·Why only when it doesn’t join the next letter), ·-ing, ·May (unless it joins the next letter at the baseline), ·No, ·Low, ·At, ·Ah, and ·Awe.
+- Hyphen-minus -: every letter and ligature sits another pixel closer, two in all.
+- The curly quotes ‘ ’ “ ” and the Quikscript angle parentheses are unchanged, and so is the space before any mark.
+- The namer dot ·, in Senior and Junior: a ZWNJ between a Latin letter or digit and the dot ends the word in apps that use HarfBuzz too, so the dot drops before a Short letter there (`l`, ZWNJ, `·`, ·Ah) as it does after a space. Apps that use Core Text already did this. A dot right after a Latin letter or digit, as in Catalan l·l, stays raised.
+- Senior lays out long documents faster in apps that use HarfBuzz. Every glyph comes out the same and in the same place.
+
 ### 17.003
 
 Quikscript Senior kerns a few more spots. Mono and Junior are unchanged.
