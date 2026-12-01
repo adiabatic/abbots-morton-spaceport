@@ -16,6 +16,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 - A count in prose names the artifact that reports it, never the number; definitional numbers are not counts (`doc/note-taking.md` lists them).
 - When a fact has an executable authority (a validator, a gate’s exempt list, a ledger, a keyboard map), the note names the authority and describes the shape instead of restating it.
 - Reconnaissance and evidence dumps are scratch once the decision they informed has landed; keep evidence checked in only for a still-open fork or a live build input.
+- `FONTLOG.md` is a log of what changed for the font's users, not a list of rulings: no entry in it constrains a later change, which may reverse what an entry describes.
 - Notes, docstrings, and code comments state what exists, in present tense.
   - No dated `Update (…)` stamps, no “used to” / “no longer” / “retired” / “now” narration; rewrite the current state in place.
   - The before-and-after belongs in the commit message.
