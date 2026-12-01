@@ -9,6 +9,7 @@
   - `apart` (`apart`): the facing pairs the author has marked as kerned apart from their relatives on purpose, from `var/kern/apart.json`, as `lead|follow` keys; the marked keys that name no facing pair of the current build (`stale`); and why the marks cannot be read, when they cannot. The view finds a facing pair's relatives itself, from the inventory's drawings (`static/kern.js`), and leaves a marked pair out of every comparison with them.
   - `journal` (`kern_writer.Journal.summary`): the journal file's `id`, which changes when the file is deleted or replaced and its `seq`s start over, its last `seq`, how many requests wait for a running pass to end (`pending`), and the newest requests dropped when one ended, with why.
   - The staleness the view reports: `tables` (the tables' stamp and whether it is the one the sources on disk give, `run_build.tables_inputs`, recomputed at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables and the Manual pages on disk), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
+- `live_font` gives the corpus's After font with its rune kern lookup rebuilt from the `live` values (`with_live_kern`), which `serve.py` serves to the app's preview box, so a kern edit shows there before a cycle pass builds it. While the live values do not resolve or cannot go into the font, it gives the After font as it is, with why.
 - `POST /kern` takes a delta, `{"sets": [...]}`, every set naming one record of one rune file by its scope (`parse_delta`): `{"scope": "letters", "lead": <leading rune>, "follow": <following rune>}`, the record that names only the two families, or `{"scope": "facing", "lead": <leading side>, "follow": <following side>}`, the record whose own-side and `right` keys are exactly the two sides' keys (`kern_writer.facing_scope`), with `by`, the value, from -`BY_LIMIT` to `BY_LIMIT` pixels as the schema bounds it, or null to drop the record, `base`, the sha256 of the block the client last saw, and an optional `why`, the author's typed note, stored verbatim (an empty one removes the record's note; none leaves it). The record lives in the leading rune's file, a ligature's own included, or, when a kern glyph leads, in that glyph's entry of the glyph file; a set names a kern glyph, on either side, as it names a rune, and a pair of two kern glyphs is refused. Every rune a set names, leading or following, must be one the loaded spec holds under exactly that name, and the leading rune's file must be named exactly after it (`_check_runes`, `_block`), whatever the set's value, since a case-insensitive file system would otherwise open another rune's file under a misspelled name.
 - `POST /kern/apart` (`post_apart`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>}, ...], "apart": bool}` and marks each facing pair as kerned apart from its relatives on purpose, or takes the marks off, in `var/kern/apart.json`, refusing a pair the current build does not have, and marks it cannot read. A mark changes no rune file and is not journaled.
 - `POST /kern/undo` takes `{"undoes": seq}`, the journal `seq` a write's reply gave for the change to undo (`post_undo`). A pending request's `seq` cancels it while it waits, journaled as `cancelled`, and reverts nothing written. Otherwise the change, or the `applied` event a pending request became, must be the newest applied change no undo has reverted (`kern_writer.JournalState.undo_target`), and its block must still be what it wrote; an older change, one never written, or one already undone is refused and changes nothing.
@@ -41,6 +42,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -454,8 +456,95 @@ def _member_values(resolution: kern.KernResolution | None) -> dict[tuple[CellId,
     return {member: pair.by for pair in resolution.pairs for member in pair.members}
 
 
+@dataclass(frozen=True)
+class LiveFont:
+    """The After font as the app's preview box draws it (`KernRoutes.live_font`): its bytes, an ETag over them, whose kern values it carries (`"live"`, or `"built"` when the live values could not go into it), and why not, when they could not."""
+
+    etag: str
+    body: bytes
+    values: str
+    reason: str | None = None
+
+
+def _feature_lookups(table) -> dict[str, list[int]]:
+    """Each GPOS feature tag's lookup indices, in the order the feature records first name them."""
+    found: dict[str, list[int]] = {}
+    for record in table.FeatureList.FeatureRecord if table.FeatureList else ():
+        named = found.setdefault(record.FeatureTag, [])
+        named.extend(index for index in record.Feature.LookupListIndex if index not in named)
+    return found
+
+
+def _shift_lookup_records(node, offset: int) -> None:
+    """Add `offset` to every nested lookup index a contextual lookup's records hold, at any depth of `node`."""
+    from fontTools.ttLib.tables.otBase import BaseTable
+
+    if isinstance(node, list):
+        for item in node:
+            _shift_lookup_records(item, offset)
+    elif isinstance(node, BaseTable):
+        if type(node).__name__ == "PosLookupRecord":
+            record: Any = node
+            record.LookupListIndex += offset
+            return
+        for value in vars(node).values():
+            if isinstance(value, (list, BaseTable)):
+                _shift_lookup_records(value, offset)
+
+
+def splice_kern(source: bytes, code: str) -> bytes:
+    """Return the font `source` with its rune kern lookup replaced by the lookups the kern FEA `code` compiles to (`emit_gpos.emit_kern`; empty for no kerned pair), every table but GPOS as it was.
+
+    The rune kern lookups are the `kern` feature's lookups that sit after every `curs` lookup, where the build writes them, and the Latin ones sit before (`readback._kern_partition`). `code` is compiled alone through feaLib over a font with `source`'s glyph order, and its lookups are appended to `source`'s lookup list, after every `curs` lookup as the build places them; the `kern` feature then names them in place of the build's own. The build's lookups stay in the list, unreferenced, so no other lookup's index moves. The glyph order is read through a second reader, so the font written back never loads its `CFF ` table and every table but GPOS and `head`, which holds the checksum adjustment, is written back as the bytes it was read from. Raises ValueError when `source` has no `curs` or no `kern` feature, and what feaLib raises when `code` names a glyph `source` lacks.
+    """
+    import io
+
+    from fontTools.feaLib.builder import Builder
+    from fontTools.ttLib import TTFont
+
+    order = TTFont(io.BytesIO(source)).getGlyphOrder()
+    font = TTFont(io.BytesIO(source), recalcBBoxes=False, recalcTimestamp=False)
+    font.setGlyphOrder(order)
+    table = font["GPOS"].table if "GPOS" in font else None
+    features = _feature_lookups(table) if table is not None else {}
+    if not features.get("curs") or "kern" not in features:
+        raise ValueError(
+            "the After font has no `curs` and `kern` features for the rune kern lookup to sit in"
+        )
+    assert table is not None
+    built = {index for index in features["kern"] if index > max(features["curs"])}
+    roots: list[int] = []
+    if code:
+        scratch = TTFont()
+        scratch.setGlyphOrder(order)
+        Builder(scratch, io.StringIO(code)).build(tables=frozenset({"GPOS"}))
+        added = scratch["GPOS"].table  # pyright: ignore[reportAttributeAccessIssue]
+        offset = len(table.LookupList.Lookup)
+        for lookup in added.LookupList.Lookup:
+            _shift_lookup_records(lookup, offset)
+        table.LookupList.Lookup.extend(added.LookupList.Lookup)
+        table.LookupList.LookupCount = len(table.LookupList.Lookup)
+        roots = [index + offset for index in _feature_lookups(added).get("kern", [])]
+    for record in table.FeatureList.FeatureRecord:
+        if record.FeatureTag == "kern":
+            record.Feature.LookupListIndex = [
+                index for index in record.Feature.LookupListIndex if index not in built
+            ] + roots
+            record.Feature.LookupCount = len(record.Feature.LookupListIndex)
+    buffer = io.BytesIO()
+    font.save(buffer)
+    return buffer.getvalue()
+
+
+def with_live_kern(
+    source: bytes, resolution: kern.KernResolution, glyphs: Mapping[CellId, GlyphRecord]
+) -> bytes:
+    """Return the font `source` with its rune kern lookup rebuilt from `resolution` as the build writes it (`emit_gpos.kern_plan`, `emit_gpos.emit_kern`), spliced in by `splice_kern`."""
+    return splice_kern(source, emit_gpos.emit_kern(emit_gpos.kern_plan(resolution, glyphs)))
+
+
 class KernRoutes:
-    """The state behind the routes: where to read and write, the cached tables, spec, glyphs, resolution and answer, the time the tables' currency was last computed, the journal, and the thread the writes run on. `tables_inputs` gives the stamp the sources on disk would give the tables (`run_build.tables_inputs` by default)."""
+    """The state behind the routes: where to read and write, the cached tables, spec, glyphs, resolution, answer and preview font, the time the tables' currency was last computed, the journal, and the thread the writes run on. `tables_inputs` gives the stamp the sources on disk would give the tables (`run_build.tables_inputs` by default)."""
 
     def __init__(
         self,
@@ -498,6 +587,8 @@ class KernRoutes:
         self._writes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kern-write")
         self._draining = None
         self._busy: dict[int, int] = {}
+        self._font_lock = threading.Lock()
+        self._font: tuple[tuple, LiveFont] | None = None
 
     def _source_inputs(self) -> str:
         if self._tables_inputs is not None:
@@ -616,6 +707,35 @@ class KernRoutes:
         self._live_key = key
         self._live = live
         return live
+
+    def live_font(self, source: Path, prepare: Callable[[bytes], bytes] = lambda body: body) -> LiveFont:
+        """Return the font at `source`, the corpus's After font, as the preview box draws it: with its rune kern lookup rebuilt from the live values (`with_live_kern`), or as it is, with why, when the live values do not resolve or cannot go into it; either way passed through `prepare` (the server's namer-dot stand-in). The answer is kept until `source`'s inode, mtime or size or the live values' key moves, so it is rebuilt once a kern edit or a land, and a request made while it is built waits for it."""
+        with self._font_lock:
+            stat = source.stat()
+            with self._lock:
+                live = self.live()
+                resolved = self._resolved
+                key = (stat.st_ino, stat.st_mtime_ns, stat.st_size, self._live_key)
+            if self._font is not None and self._font[0] == key:
+                return self._font[1]
+            body = source.read_bytes()
+            reason = None
+            glyphs, _ss10, resolution = resolved if resolved is not None else ({}, {}, None)
+            if live.get("error"):
+                reason = f"the live kern values do not resolve: {live['error']['message']}"
+            elif resolution is None:
+                reason = "the live kern values were not computed"
+            else:
+                try:
+                    body = with_live_kern(body, resolution, glyphs)
+                except Exception as error:
+                    reason = f"the live kern values cannot go into the After font ({type(error).__name__}: {error})"
+            body = prepare(body)
+            font = LiveFont(
+                hashlib.sha256(body).hexdigest()[:32], body, "built" if reason else "live", reason
+            )
+            self._font = (key, font)
+            return font
 
     def tables_current(self, stamp: str | None, recheck: bool = True) -> bool | None:
         """Return whether `stamp`, the tables' stamp, is the one the sources on disk give, recomputing that at most every `TABLES_TTL_S` seconds, or only when it was never computed for `stamp` when `recheck` is false, or None when there are no tables."""

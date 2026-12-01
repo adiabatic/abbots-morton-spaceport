@@ -1100,3 +1100,156 @@ class TestApartMarks:
             "stale": ["qsNo|qsTea"],
             "error": None,
         }
+
+
+# A font laid out as Senior's GPOS is: a Latin kern lookup before the `curs` lookups, and the rune kern lookup after them, invoking a value lookup.
+BUILT_GPOS = """
+languagesystem DFLT dflt;
+lookup latin_kern { pos a c -20; } latin_kern;
+lookup cursive { pos cursive c <anchor NULL> <anchor 500 0>; } cursive;
+lookup qs_kern_value_m50 { pos a -50; } qs_kern_value_m50;
+feature kern { lookup latin_kern; } kern;
+feature curs { lookup cursive; } curs;
+feature kern {
+    lookup qs_kern {
+        pos a' lookup qs_kern_value_m50 b;
+    } qs_kern;
+} kern;
+"""
+LIVE_KERN = """
+lookup qs_kern_value_m100 { pos a -100; } qs_kern_value_m100;
+feature kern {
+    lookup qs_kern {
+        pos a' lookup qs_kern_value_m100 b;
+    } qs_kern;
+} kern;
+"""
+
+
+def kern_test_font(features: str) -> bytes:
+    """A small CFF font, as the corpus fonts are, with `a`, `b` and `c` 500 units wide and the `features` given."""
+    import io
+
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+
+    order = [".notdef", "a", "b", "c"]
+    charstrings = {}
+    for name in order:
+        pen = T2CharStringPen(500, None)
+        if name != ".notdef":
+            pen.moveTo((100, 100))
+            pen.lineTo((150, 100))
+            pen.lineTo((150, 150))
+            pen.closePath()
+        charstrings[name] = pen.getCharString()
+    builder = FontBuilder(550, isTTF=False)
+    builder.setupGlyphOrder(order)
+    builder.setupCharacterMap({0x61: "a", 0x62: "b", 0x63: "c"})
+    builder.setupCFF("KernTest-Regular", {"FullName": "KernTest"}, charstrings, {})
+    builder.setupHorizontalMetrics({name: (500, 0 if name == ".notdef" else 100) for name in order})
+    builder.setupHorizontalHeader(ascent=450, descent=-100)
+    builder.setupNameTable({"familyName": "KernTest", "styleName": "Regular"})
+    builder.setupOS2()
+    builder.setupPost()
+    builder.addOpenTypeFeatures(features)
+    buffer = io.BytesIO()
+    builder.save(buffer)
+    return buffer.getvalue()
+
+
+def advances(directory: Path, font: bytes, text: str) -> list[int]:
+    """The advances HarfBuzz gives `text` in `font`, written to a file under `directory` for the shaper to read."""
+    from engine.validation.shaping import Shaper
+
+    path = directory / f"{hashlib.sha256(font).hexdigest()[:16]}.otf"
+    path.write_bytes(font)
+    return [advance for _x, _y, advance in Shaper(path).shape(text).positions]
+
+
+class TestTheLiveKernFont:
+    def test_the_live_lookup_takes_the_build_s_place_and_the_latin_kern_and_every_other_table_stay(
+        self, tmp_path
+    ):
+        import io
+
+        from fontTools.ttLib import TTFont
+
+        source = kern_test_font(BUILT_GPOS)
+        assert advances(tmp_path, source, "ab") == [450, 500] and advances(tmp_path, source, "ac") == [
+            480,
+            500,
+        ]
+        spliced = kern_routes.splice_kern(source, LIVE_KERN)
+        assert advances(tmp_path, spliced, "ab") == [400, 500]
+        assert advances(tmp_path, spliced, "ac") == [480, 500]
+        before, after = TTFont(io.BytesIO(source)), TTFont(io.BytesIO(spliced))
+        assert sorted(after.keys()) == sorted(before.keys())
+        for tag in before.keys():
+            if tag not in ("GlyphOrder", "GPOS", "head"):
+                assert after.getTableData(tag) == before.getTableData(tag), tag
+        features = kern_routes._feature_lookups(
+            after["GPOS"].table
+        )  # pyright: ignore[reportAttributeAccessIssue]
+        assert features["curs"] == [1]
+        assert features["kern"][0] == 0 and 3 not in features["kern"]
+
+    def test_with_no_kerned_pair_only_the_latin_kern_is_left(self, tmp_path):
+        spliced = kern_routes.splice_kern(kern_test_font(BUILT_GPOS), "")
+        assert advances(tmp_path, spliced, "ab") == [500, 500]
+        assert advances(tmp_path, spliced, "ac") == [480, 500]
+
+    def test_a_font_with_nowhere_to_put_the_lookup_or_without_a_glyph_it_names_is_refused(self):
+        with pytest.raises(ValueError, match="no `curs` and `kern` features"):
+            kern_routes.splice_kern(
+                kern_test_font("languagesystem DFLT dflt;\nfeature kern { pos a b -10; } kern;"), LIVE_KERN
+            )
+        with pytest.raises(Exception, match="qsMissing"):
+            kern_routes.splice_kern(
+                kern_test_font(BUILT_GPOS), LIVE_KERN.replace("pos a -100", "pos qsMissing -100")
+            )
+
+    def test_the_live_font_is_built_once_per_font_and_kern_values_and_says_when_it_holds_the_built_ones(
+        self, tmp_path, no_kernel, minted, monkeypatch
+    ):
+        tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
+        source = tmp_path / "after.otf"
+        source.write_bytes(b"font")
+        calls = []
+
+        def splice(body, resolution, glyphs):
+            calls.append(resolution)
+            return body + b"|live"
+
+        monkeypatch.setattr(kern_routes, "with_live_kern", splice)
+        prepare = lambda body: body + b"|prepared"  # noqa: E731
+        font = tree.routes.live_font(source, prepare)
+        assert (font.body, font.values, font.reason) == (b"font|live|prepared", "live", None)
+        assert tree.routes.live_font(source, prepare) is font and len(calls) == 1
+        load(tmp_path, {"qsNo": [{**FLIPPED_HALF[0], "by": -2}]})
+        tree.routes.live_font(source, prepare)
+        assert len(calls) == 2 and calls[1] is not calls[0]
+        source.write_bytes(b"other font")
+        assert tree.routes.live_font(source, prepare).body == b"other font|live|prepared" and len(calls) == 3
+
+    def test_values_that_do_not_resolve_or_do_not_fit_leave_the_after_font_as_it_is(
+        self, tmp_path, no_kernel, minted, monkeypatch
+    ):
+        source = tmp_path / "after.otf"
+        source.write_bytes(b"font")
+        for name in ("unresolved", "unfit"):
+            (tmp_path / name).mkdir()
+        unresolved = Tree(
+            tmp_path / "unresolved", {"qsIt": [{"right": {"family": "qsDay_qsUtter"}, "by": -1}]}
+        )
+        font = unresolved.routes.live_font(source)
+        assert (font.body, font.values) == (b"font", "built")
+        assert font.reason is not None and font.reason.startswith("the live kern values do not resolve")
+
+        def refuse(_body, _resolution, _glyphs):
+            raise ValueError("no room")
+
+        monkeypatch.setattr(kern_routes, "with_live_kern", refuse)
+        font = Tree(tmp_path / "unfit").routes.live_font(source)
+        assert (font.body, font.values) == (b"font", "built")
+        assert font.reason == "the live kern values cannot go into the After font (ValueError: no room)"

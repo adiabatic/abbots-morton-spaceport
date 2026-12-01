@@ -2673,22 +2673,77 @@ function renderSearchResults(query) {
   }
 }
 
+// The preview box draws with the After font as the kern values the rune files on disk resolve to give it (`LIVE_KERN_FONT`, `KernRoutes.live_font` in engine/review/kern_routes.py), so a kern edit shows there before a cycle pass builds it, and with the After font itself until that font loads, or when the server cannot build it (`previewFont.reason`). While the box shows text and the tab is visible, the app asks for the font again every `PREVIEW_FONT_POLL_MS`, which the server answers with a 304 until a kern value or the corpus moves.
+const LIVE_KERN_FONT = 'fonts/browser/after-live-kern.otf';
+const PREVIEW_FONT_POLL_MS = 2000;
+const previewFont = { etag: null, face: null, serial: 0, fetching: false, reason: null };
+let previewUnknown = [];
+
+function updatePreviewHint() {
+  const hint = document.getElementById('type-preview-hint');
+  const lines = [];
+  if (previewUnknown.length > 0) lines.push(`Unrecognized: ${previewUnknown.join(', ')}`);
+  if (previewFont.reason) lines.push(`Kerned as the After font, not as the rune files on disk: ${previewFont.reason}`);
+  hint.textContent = lines.join(' · ');
+  hint.hidden = lines.length === 0;
+}
+
+// Put the preview box back on the After font, with why.
+function dropPreviewFont(reason) {
+  if (previewFont.face) document.fonts.delete(previewFont.face);
+  previewFont.face = null;
+  previewFont.etag = null;
+  previewFont.reason = reason;
+  document.getElementById('type-preview-render').style.fontFamily = '';
+  updatePreviewHint();
+}
+
+async function refreshPreviewFont() {
+  if (previewFont.fetching || document.hidden || document.getElementById('type-preview-panel').hidden) return;
+  previewFont.fetching = true;
+  try {
+    const headers = previewFont.etag ? { 'If-None-Match': previewFont.etag } : {};
+    const response = await fetch(LIVE_KERN_FONT, { cache: 'no-store', headers });
+    if (response.status === 304) return;
+    if (!response.ok) {
+      dropPreviewFont(`the server answered ${response.status} for the live-kern font`);
+      return;
+    }
+    const face = new FontFace(`AMS Preview ${(previewFont.serial += 1)}`, await response.arrayBuffer());
+    await face.load();
+    document.fonts.add(face);
+    if (previewFont.face) document.fonts.delete(previewFont.face);
+    previewFont.face = face;
+    previewFont.etag = response.headers.get('ETag');
+    const live = response.headers.get('X-AMS-Kern-Values') === 'live';
+    previewFont.reason = live ? null : decodeURIComponent(response.headers.get('X-AMS-Kern-Reason') ?? '') || 'the server did not say why';
+    document.getElementById('type-preview-render').style.fontFamily = `"${face.family}", var(--after-font)`;
+    updatePreviewHint();
+  } catch (error) {
+    dropPreviewFont(`the live-kern font did not load (${error.message})`);
+  } finally {
+    previewFont.fetching = false;
+  }
+}
+
 function updateTypePreview() {
   const input = document.getElementById('type-preview-input');
   const panel = document.getElementById('type-preview-panel');
   const sample = document.getElementById('type-preview-render');
-  const hint = document.getElementById('type-preview-hint');
   if (!input.value.trim()) {
     panel.hidden = true;
     sample.textContent = '';
-    hint.hidden = true;
+    previewUnknown = [];
+    updatePreviewHint();
     return;
   }
   const { text, unknown } = parsePreview(input.value);
   sample.textContent = namerDotStandIn(text);
-  hint.textContent = unknown.length > 0 ? `Unrecognized: ${unknown.join(', ')}` : '';
-  hint.hidden = unknown.length === 0;
+  previewUnknown = unknown;
+  updatePreviewHint();
+  const opening = panel.hidden;
   panel.hidden = false;
+  if (opening) refreshPreviewFont();
 }
 
 let previewSetsLoad = null;
@@ -3124,6 +3179,8 @@ function wireEvents() {
   setInterval(() => {
     if (state.view === 'kern' && !document.hidden) kernViewOf().refresh();
   }, 5000);
+
+  setInterval(refreshPreviewFont, PREVIEW_FONT_POLL_MS);
 
   window.addEventListener('beforeunload', (event) => {
     if (kernView?.unsent()) {

@@ -172,6 +172,7 @@ def test_the_namer_dots_stand_in_shapes_as_the_dot_and_changes_nothing_else(tmp_
     source = _dot_font(tmp_path / "dot.otf", {0x00B7: "periodcentered", 0xE650: "qsPea"})
     derived = tmp_path / "derived.otf"
     derived.write_bytes(namer_dot_stand_in_font(source))
+    assert namer_dot_stand_in_font(source.read_bytes()) == derived.read_bytes()
     before, after = TTFont(source), TTFont(derived)
     assert after.getBestCmap() == {**(before.getBestCmap() or {}), 0xF8FF: "periodcentered"}
     tags = [tag for tag in before.keys() if tag != "GlyphOrder"]

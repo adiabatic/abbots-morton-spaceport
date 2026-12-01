@@ -562,7 +562,7 @@ summary:focus-visible {
     }
 
     .type-preview-render {
-      /* Renders like the After sample cells of the default render group, with the checkerboard, but with kerning on, so the preview shows the After font's kern values the way a reader's text gets them. Its features are the default ones unless the sets popover turns stylistic sets on (`updatePreviewSets` sets them inline). */
+      /* Renders like the After sample cells of the default render group, with the checkerboard, but with kerning on, so the preview shows kern values the way a reader's text gets them. `refreshPreviewFont` sets the font inline: the After font with the kern values the rune files on disk give, ahead of the After font itself. Its features are the default ones unless the sets popover turns stylistic sets on (`updatePreviewSets` sets them inline). */
       font-family: var(--after-font);
       font-size: var(--font-size);
       line-height: 1.4;

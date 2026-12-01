@@ -6,7 +6,7 @@ The server keeps running through every artifact-cycle pass. A pass builds its co
 
 The kerning view (`#view=kern`) reads `GET /kern/inventory` and `GET /kern` and writes the rune files under `RUNES_DIR` through `POST /kern` and `POST /kern/undo`, the routes of `engine.review.kern_routes`, which this module imports only inside `main`, so no tool that imports it for its store helpers reaches the kern stage.
 
-The app's fonts come from /fonts/browser/before.otf and /fonts/browser/after.otf, not from the corpus's fonts/ copies: the server serves each corpus font with a private-use stand-in for the namer dot mapped beside the dot (`namer_dot_stand_in_font`), and the app writes the stand-in where a sample has the dot, so Chromium shapes a sample as one run. The corpus copies stay byte-identical to the fonts the units were built from.
+The app's fonts come from /fonts/browser/before.otf and /fonts/browser/after.otf, not from the corpus's fonts/ copies: the server serves each corpus font with a private-use stand-in for the namer dot mapped beside the dot (`namer_dot_stand_in_font`), and the app writes the stand-in where a sample has the dot, so Chromium shapes a sample as one run. The corpus copies stay byte-identical to the fonts the units were built from. The preview box draws with /fonts/browser/after-live-kern.otf, the After font with its rune kern lookup rebuilt from the kern values the rune files on disk resolve to (`KernRoutes.live_font`), so a kern edit shows there before a cycle pass builds it.
 
 Livereload reloads no tab on a file change: the server registers one watch that ignores its path (`register_dormant_watch`). The cycle and the accept tell open tabs what changed through livereload's /forcereload with an `ams:` path: `ams:corpus/<generated_at>` after a pass's land moved the served corpus, `ams:assets/<static hash>` after an assets refresh, and `ams:store/<snapshot digest>` after an accept emptied the store. The app's livereload plugin (static/reload-plugin.js) hands the path to the app, which saves, waits while the reader types, and reloads at the same URL hash. A tab also moves when a save's reply or /status names a corpus other than the one it loaded.
 
@@ -55,6 +55,7 @@ RETRY_AFTER_S = 1
 NAMER_DOT = 0x00B7
 NAMER_DOT_STAND_IN = 0xF8FF
 BROWSER_FONT_ROUTE = r"/fonts/browser/(before|after)\.otf"
+LIVE_KERN_FONT_ROUTE = r"/fonts/browser/after-live-kern\.otf"
 STORE_LOCKED = {
     "ok": False,
     "retry": True,
@@ -63,8 +64,8 @@ STORE_LOCKED = {
 }
 
 
-def namer_dot_stand_in_font(source: Path) -> bytes:
-    """Return the bytes of the font at `source` with `NAMER_DOT_STAND_IN` mapped, in every Unicode cmap subtable, to the glyph the namer dot (U+00B7) maps to.
+def namer_dot_stand_in_font(source: Path | bytes) -> bytes:
+    """Return the bytes of the font at `source`, a path or the font's bytes, with `NAMER_DOT_STAND_IN` mapped, in every Unicode cmap subtable, to the glyph the namer dot (U+00B7) maps to.
 
     Chromium ends a shaping run at U+00B7, because its Script_Extensions (Latn, Grek, Geor, Hani) leave out the Unknown script of the Quikscript letters, so the dot is shaped in a run of its own that does not see the letter after it. Senior lowers the dot before a Short letter by a rule that reads that letter (`emit_gsub.namer_dot_lookup`), so a split run draws the dot unlowered where HarfBuzz and CoreText lower it. The app writes the stand-in where a sample has the dot (`namerDotStandIn` in static/render.js), and the stand-in, a private-use code point like the letters, keeps the sample in one run. GSUB and GPOS act on glyphs, so the stand-in shapes as the dot does.
 
@@ -74,19 +75,22 @@ def namer_dot_stand_in_font(source: Path) -> bytes:
     """
     from fontTools.ttLib import TTFont
 
-    font = TTFont(source, recalcBBoxes=False, recalcTimestamp=False)
+    where = source if isinstance(source, Path) else "the font"
+    font = TTFont(
+        source if isinstance(source, Path) else io.BytesIO(source), recalcBBoxes=False, recalcTimestamp=False
+    )
     glyph_count = font["maxp"].numGlyphs  # pyright: ignore[reportAttributeAccessIssue]
     font.setGlyphOrder([f"gid{gid}" for gid in range(glyph_count)])
     glyph = (font.getBestCmap() or {}).get(NAMER_DOT)
     if glyph is None:
-        raise ValueError(f"{source} maps no glyph to U+{NAMER_DOT:04X}")
+        raise ValueError(f"{where} maps no glyph to U+{NAMER_DOT:04X}")
     for table in font["cmap"].tables:  # pyright: ignore[reportAttributeAccessIssue]
         if not table.isUnicode() or table.format == 14:
             continue
         held = table.cmap.get(NAMER_DOT_STAND_IN)
         if held is not None and held != glyph:
             raise ValueError(
-                f"{source} already maps U+{NAMER_DOT_STAND_IN:04X}, the namer dot's stand-in, to another glyph"
+                f"{where} already maps U+{NAMER_DOT_STAND_IN:04X}, the namer dot's stand-in, to another glyph"
             )
         table.cmap[NAMER_DOT_STAND_IN] = glyph
     buffer = io.BytesIO()
@@ -317,6 +321,32 @@ def main() -> None:
             self.set_header("Content-Type", "font/otf")
             self.finish(cached[1])
 
+    class LiveKernFontHandler(RequestHandler):
+        """Serve the corpus's fonts/after.otf with its rune kern lookup rebuilt from the kern values the rune files on disk resolve to and the namer dot's stand-in mapped (`KernRoutes.live_font`), for the app's preview box. `X-AMS-Kern-Values` says whether it carries the live values or the After font's own, and `X-AMS-Kern-Reason`, percent-encoded, why not; a request whose `If-None-Match` names the answer's ETag gets a 304."""
+
+        def set_default_headers(self) -> None:
+            self.set_header("Cache-Control", "no-cache")
+
+        async def get(self) -> None:
+            from urllib.parse import quote
+
+            source = REVIEW_DIR / "fonts" / "after.otf"
+            if not source.is_file():
+                raise HTTPError(404)
+            font = await IOLoop.current().run_in_executor(
+                None, kern.live_font, source, namer_dot_stand_in_font
+            )
+            self.set_header("ETag", f'"{font.etag}"')
+            self.set_header("X-AMS-Kern-Values", font.values)
+            if font.reason:
+                self.set_header("X-AMS-Kern-Reason", quote(font.reason))
+            if self.check_etag_header():
+                self.set_status(304)
+                self.finish()
+                return
+            self.set_header("Content-Type", "font/otf")
+            self.finish(font.body)
+
     class ReviewServer(Server):
         def get_web_handlers(self, script):
             return [
@@ -324,6 +354,7 @@ def main() -> None:
                 (r"/autosave", AutosaveHandler),
                 (r"/capabilities", CapabilitiesHandler),
                 *kern.handlers(),
+                (LIVE_KERN_FONT_ROUTE, LiveKernFontHandler),
                 (BROWSER_FONT_ROUTE, BrowserFontHandler),
             ] + super().get_web_handlers(script)
 
