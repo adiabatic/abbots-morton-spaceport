@@ -19,6 +19,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 - `FONTLOG.md` is a log of what changed for the font's users, not a list of rulings: no entry in it constrains a later change, which may reverse what an entry describes.
   - Never edit a released version's entry, not even to add a line: it records what was true of that release. A version is released once its `release/X.YYY` tag exists (`git tag --list 'release/*'`).
   - Write only under the heading of an unreleased version, which the bump skills open. When the newest heading is a released version's, leave the file alone and put what changed for the font's users in the commit message.
+  - An entry says how its version differs from the release before it, never the history behind that: no recap of what earlier releases did or how they looked (“stays where 17.004 put it”, “in 17.004 the hyphen touched ·Tea”).
 - Notes, docstrings, and code comments state what exists, in present tense.
   - No dated `Update (…)` stamps, no “used to” / “no longer” / “retired” / “now” narration; rewrite the current state in place.
   - The before-and-after belongs in the commit message.
