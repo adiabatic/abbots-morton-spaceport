@@ -99,6 +99,9 @@ glyphs:
       - "# #"
       - "# #"
       - "# #"
+    kern:
+    - {right: {glyph: comma}, by: -1}
+    - {right: {glyph: period}, by: -1}
 
   numbersign.prop:  # # U+0023
     bitmap:
@@ -156,6 +159,9 @@ glyphs:
       - "#"
       - "#"
       - "#"
+    kern:
+    - {right: {glyph: comma}, by: -1}
+    - {right: {glyph: period}, by: -1}
 
   parenleft.prop:  # ( U+0028
     y_offset: -1
