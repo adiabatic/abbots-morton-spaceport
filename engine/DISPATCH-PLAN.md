@@ -27,7 +27,7 @@ A nested lookup called from a chained-context rule must be given the glyphs outs
 
 The first DirectWrite run handed `hb-shape` a stylistic set alone as its feature list, and DirectWrite applies only the features it is handed once it is handed any, so those rows shaped without `calt` and compared nothing. Issue #639 holds a corrected kit that names `calt` and `ccmp` beside each stylistic set.
 
-No shaper outside those four has been asked. Adobe's own shaper is the one a user of the font is likeliest to meet.
+The dispatch ships once the corrected DirectWrite run on issue #639 is clean. No shaper outside those four has been asked, Adobe's own among them, and the dispatch does not wait on one.
 
 ## Decisions
 
@@ -41,6 +41,15 @@ For an input glyph `g` and a glyph `n`, the rules that can match when `n` follow
 - Bucketing reads the compiled format-3 rules, before refinement: `pack_lookup` then packs the outer lookup and each nested lookup as it packs the settlement lookup today, and the refinement cuts a bucket's rules only by the sets beside them in that bucket.
 - Which buckets share a nested lookup is a packing choice with no effect on shaping. The prototype puts every glyph's k-th bucket in nested lookup k, which keeps the lookup count at the largest bucket count of any glyph.
 
+### A ZWNJ after the input needs no bucket of its own
+
+HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond; CoreText and DirectWrite do not skip it. The outer rules add a lookahead slot to every input glyph, so the question is whether HarfBuzz can read an outer rule through a ZWNJ into the bucket of the glyph beyond. It cannot, for the two reasons no settlement rule matches across a ZWNJ (`doc/engine-design.md` §7, the ZWNJ row):
+
+- The glyph after a ZWNJ is a lock output, which no lookahead class names, so no outer set names it either: an outer set is built from the glyphs the rules' first slots name.
+- Every lookahead class that names `space` or `periodcentered` names `uni200C` beside them. The three then allow the same rule list and share a bucket, so the outer set that holds a boundary glyph matches the ZWNJ itself, and no outer set that lacks `uni200C` names a boundary glyph to find beyond one.
+
+So the ZWNJ's bucket holds the rules whose first slot names it and the rules with no lookahead, which are exactly the rules the font as built can match there. Read-back states the second reason as a check on the outer lookup: an outer set that names `space` or `periodcentered` names `uni200C`.
+
 ### The dispatch lives in `pack_gsub`, and the plan does not know it
 
 The crate plans rules, `emit_gsub` writes them, and feaLib compiles them, all unchanged. The dispatch is encoding, as the format-2 repack is, so the settle memo's key and the tables' stamp move only through `pack_gsub.py`'s own place in the code paths, and conformance tests one code path because every build takes it.
@@ -49,27 +58,16 @@ The crate plans rules, `emit_gsub` writes them, and feaLib compiles them, all un
 
 Read-back stays a structural comparison on the written bytes that never calls the packer.
 
-- Per input glyph, the outer rules have the shape above, their next-glyph sets are pairwise disjoint, and the rule with no lookahead is last.
+- Per input glyph, the outer rules have the shape above, their next-glyph sets are pairwise disjoint, and the rule with no lookahead is last, and a set that names `space` or `periodcentered` names `uni200C`.
 - Each bucket's rules, decompiled through `pack_gsub.per_glyph_sequences` and reassembled by `readback._reassemble`, are the plan's rules for that glyph that the bucket's next glyphs allow, in the plan's order. Read-back derives that expectation from the plan and the outer rule's set, not from the packer's buckets.
 - Every nested lookup is reached from the outer lookup and from nothing else, and its lookupFlag is zero.
 - `checked.gsub_budget` reads the LookupList's offset headroom beside the subtable-offset headroom, and the group ceiling applies to the outer lookup and every nested one.
 
 ## Open decisions
 
-### What a ZWNJ after the input dispatches to
-
-HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond; DirectWrite does not skip it. So in HarfBuzz an outer rule whose set lacks `uni200C` can match through a ZWNJ and route the input to the bucket of the glyph beyond.
-
-- **The ZWNJ bucket first, holding the rules that name it (recommended).** The outer rule whose set holds `uni200C` comes first for every glyph, so no other outer rule reads through a ZWNJ. Its bucket holds the rules whose first lookahead slot holds `uni200C` and those with no lookahead. This differs from the font as built only on a text where no such rule matches and a rule that reads through the ZWNJ would have: the font as built fires that rule in HarfBuzz and not in DirectWrite, and the dispatch fires it in neither. The settlement table's boundary rows are ordered so that this does not arise (§7's ZWNJ row), the conformance sweep holds the font to settlement on ZWNJ-led texts either way, and the prototype matched the font as built on random texts that hold ZWNJ.
-- **The ZWNJ bucket holding every rule of the glyph.** Exact against the font as built with no argument, at the price of a second copy of every glyph's rule list.
-
 ### Arrays or ranges for the nested lookups' context ClassDefs
 
 `pack_gsub` writes each packed subtable's backtrack and lookahead ClassDefs as arrays because HarfBuzz reads a class for every rule it rejects. A dispatched glyph rejects few rules, and the nested lookups hold many times the subtables. With arrays in every nested subtable the prototype's GSUB is nearly half again the size of the font's as built; the pair in the kit, saved with fontTools' own ClassDef choice, differ by about a twentieth. Step 3 measures both and the smaller wins unless the arrays buy time worth their bytes.
-
-### Whether a shaper nobody has asked blocks shipping
-
-The dispatch ships once the corrected DirectWrite run on issue #639 is clean. Whether Adobe's shaper must be asked first, and by whom, is the user's call.
 
 ### Whether the kit's builder is checked in
 
@@ -78,7 +76,7 @@ The kit is built by scratch scripts. As a tool under `engine/tools/` it would le
 ## Steps
 
 1. Bucketing and the outer lookup in `pack_gsub`, with `engine/test_pack_gsub.py` stating the buckets, the outer rules' order and the repeated rules on hand-built lookups, a ZWNJ case among them.
-2. Read-back through the outer lookup, with `engine/test_readback.py` holding a perturbation for each new divergence: overlapping sets, a bucket missing a rule, a bucket out of order, an orphan nested lookup, a misplaced ZWNJ rule.
+2. Read-back through the outer lookup, with `engine/test_readback.py` holding a perturbation for each new divergence: overlapping sets, a bucket missing a rule, a bucket out of order, an orphan nested lookup, an outer set that names `space` without `uni200C`.
 3. Measure on the built font: HarfBuzz time a text and a sweep unit's wall time, OTF and WOFF2 size, the build's added time and peak footprint, with arrays and with ranges. A peak that moves revises the `*_BYTES` constant at its call site and the docstring that argues it (`doc/parallelism.md`).
 4. The gates: `make test`, then `make artifact-cycle`. The dispatch changes no shaping, so the cycle's `review diff:` line counts no unit, and a unit it does count is a defect in the dispatch. Then `make conform-deep`.
 5. Rewrite in place what describes the settlement lookup's encoding: `pack_gsub`'s and `readback`'s module docstrings, `doc/engine-design.md` §7, §14 and its fault table, and `doc/testing.md` where a gate's answer changes. The surviving design facts of this plan go to `doc/engine-design.md`, and this file is deleted.
