@@ -1,6 +1,8 @@
 """Round-trip tests for pack_gsub, which repacks a lookup's per-rule format-3 chained-context subtables (the shape feaLib compiles most `qs_settle` rules to) into format-2 groups. The packed font must shape every string in `PROBES` the same, choose the same substitution as the unpacked font in every context (`_first_matches`), reference no class 0, leave the inner lookups unchanged, and pack deterministically.
 
 `FEA` covers the cases that constrain packing: several rules on the same input glyph whose order matters, overlapping but unequal lookahead classes, which their group cuts into atoms, a rule with backtrack, a ZWNJ-lookahead row ordered first, a no-lookahead fallback row, and a rule whose own lookahead sets overlap without being equal. Each rule refines into the pieces of the atoms of the format-2 group that holds it, and a group holds one family's rules. A rule whose own sets would need ZWNJ cut out of a slot short of the farthest on its side stays whole in format 3, and the font shapes the same across a ZWNJ. `_mixed_font` puts an existing format-2 subtable between format-3 runs; it must stay an ordered barrier through packing and serialization, and a multi-input rule in it disqualifies the lookup. `FEA_NAMED` writes the seven `FEA` rules with each outcome as a `lookup NAME` reference to a standalone single substitution, the form `qs_settle` uses, and must pack and shape the same as the inline form.
+
+`TestDispatch` checks the dispatch (`dispatch_lookup`, the last two paragraphs of `pack_gsub`'s docstring) against that docstring rather than against its code. `_buckets` is checked on hand-built rule lists. Each font of `DISPATCH_FONTS`, dispatched, must choose what it chose as built in every context read as plain glyph positions, with `uni200C` among the glyphs (`_dispatched_first_matches`); hold in each bucket the rules its followers allow (`_allowed`), whole and in order; keep the lookup's place, type and flag, with the nested lookups appended and reached only through the outer rules; write only the outer lookup's context ClassDefs as arrays; survive a save; report counts that agree with what it wrote; and dispatch deterministically. Every font but `FEA_ZWNJ_AFTER` must shape every string in `DISPATCH_PROBES` as built and as packed; `FEA_ZWNJ_AFTER` holds the case the docstring leaves out, a rule that matches through a ZWNJ right after the input, where HarfBuzz shapes the dispatch differently. `per_glyph_buckets` must refuse an outer rule that is no dispatch on the glyph after the input.
 """
 
 import io
@@ -78,6 +80,78 @@ PROBES = [
     "ABDB",
 ]
 
+# The probes the dispatched fonts shape: `PROBES`, and an input glyph at the end of the text, before a glyph no rule of it names, after the glyph a rule's backtrack names, before a ZWNJ (alone, doubled, at the end of the text, and before each follower), and with a ZWNJ in its backtrack or between its lookahead slots.
+DISPATCH_PROBES = PROBES + [
+    "A",
+    "BA",
+    "B ",
+    "CB",
+    "CBA",
+    "CBC",
+    "DAC",
+    "DBD",
+    "A‌",
+    "A‌C",
+    "A‌D",
+    "A‌‌B",
+    "B‌",
+    "B‌C",
+    "B‌AC",
+    "AD‌B",
+]
+
+# A rule whose input covers A and B: the dispatch puts it, narrowed to each, in the buckets of both. Its backtrack lets B's rule with no lookahead, after it, fire before C or D.
+FEA_SHARED_INPUT = """
+lookup t_settle useExtension {
+    sub A' uni200C by A.alt3;
+    sub D [A B]' [C D] by [A.alt2 B.alt1];
+    sub A' [B D] by A.alt1;
+    sub C B' by B.alt1;
+} t_settle;
+feature calt { lookup t_settle; } calt;
+"""
+
+# One lookahead class over a run of glyphs: fontTools writes its ClassDef as one range (format 2), so only the arrays the packer forces write it as format 1.
+FEA_RUNS = """
+lookup t_settle useExtension {
+    sub A' [B C D] by A.alt3;
+    sub B' [C D] by B.alt1;
+} t_settle;
+feature calt { lookup t_settle; } calt;
+"""
+
+# A and A.alt1 are one family, so their outer rules share a group, whose lookahead classes cut A's followers {B, C} and A.alt1's {C, D} into pieces.
+FEA_FAMILY = """
+lookup t_settle useExtension {
+    sub A' [B C] by A.alt2;
+    sub A.alt1' [C D] by A.alt3;
+    sub B' C by B.alt1;
+} t_settle;
+feature calt { lookup t_settle; } calt;
+"""
+
+# A rule ahead of the one that names `uni200C` whose first slot lacks it, so in A ZWNJ C or A ZWNJ D the undispatched lookup matches it through the ZWNJ.
+FEA_ZWNJ_AFTER = """
+lookup t_settle useExtension {
+    sub A' [C D] by A.alt1;
+    sub A' uni200C by A.alt2;
+    sub A' [B C] by A.alt3;
+} t_settle;
+feature calt { lookup t_settle; } calt;
+"""
+
+# `FEA` and a second qualifying lookup after it, which reads the first one's output.
+FEA_TWO = FEA.replace("feature calt {\n    lookup t_settle;\n} calt;\n", "") + """
+lookup t_settle_again useExtension {
+    sub A.alt1' [B C] by A.alt2;
+    sub A.alt1' [B D] by A.alt3;
+} t_settle_again;
+feature calt {
+    lookup t_settle;
+    lookup t_settle_again;
+} calt;
+"""
+
 
 def _build_font(fea=FEA):
     from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
@@ -120,13 +194,14 @@ def _shape_all(font, tmp_path, probes=PROBES):
     return shaped
 
 
-def _class_def_formats(font):
-    """Read, from the bytes `font` saves, the format of the backtrack, input and lookahead ClassDef of every format-2 chained-context subtable in GSUB, as one (backtrack, input, lookahead) triple per subtable, with None for a ClassDef that classes no glyph. fontTools forgets a ClassDef's format once it has read it, so this follows the offsets itself."""
+def _saved_class_def_formats(font):
+    """Save `font` and read, from the bytes, the format of the backtrack, input and lookahead ClassDef of every format-2 chained-context subtable in GSUB, as one list a lookup in LookupList order, each holding one (backtrack, input, lookahead) triple a format-2 subtable in subtable order, with None for a ClassDef that classes no glyph. fontTools forgets a ClassDef's format once it has read it, so this follows the offsets itself. Returns the saved font, reloaded, beside the lists."""
     from fontTools.ttLib import TTFont
 
     buffer = io.BytesIO()
     font.save(buffer)
-    gsub = TTFont(io.BytesIO(buffer.getvalue())).getTableData("GSUB")
+    reloaded = TTFont(io.BytesIO(buffer.getvalue()))
+    gsub = reloaded.getTableData("GSUB")
 
     def uint16s(offset, count):
         return struct.unpack_from(f">{count}H", gsub, offset)
@@ -136,6 +211,7 @@ def _class_def_formats(font):
     for lookup_offset in uint16s(lookup_list + 2, uint16s(lookup_list, 1)[0]):
         lookup = lookup_list + lookup_offset
         lookup_type, _flag, count = uint16s(lookup, 3)
+        lookup_formats = []
         for subtable_offset in uint16s(lookup + 6, count):
             subtable, kind = lookup + subtable_offset, lookup_type
             if kind == 7:
@@ -143,8 +219,25 @@ def _class_def_formats(font):
                 subtable += extension
             if kind == 6 and uint16s(subtable, 1)[0] == 2:
                 heads = [uint16s(subtable + offset, 2) for offset in uint16s(subtable + 4, 3)]
-                formats.append(tuple(None if head == (2, 0) else head[0] for head in heads))
-    return formats
+                lookup_formats.append(tuple(None if head == (2, 0) else head[0] for head in heads))
+        formats.append(lookup_formats)
+    return reloaded, formats
+
+
+def _class_def_formats(font):
+    """Read, from the bytes `font` saves, the format of the backtrack, input and lookahead ClassDef of every format-2 chained-context subtable in GSUB, as one (backtrack, input, lookahead) triple per subtable, with None for a ClassDef that classes no glyph (`_saved_class_def_formats`, whichever lookup holds the subtable)."""
+    _reloaded, formats = _saved_class_def_formats(font)
+    return [triple for lookup_formats in formats for triple in lookup_formats]
+
+
+def _fonttools_class_def_format(class_def, font):
+    """The format fontTools' own ClassDef writes for the classes of `class_def` in `font`, which is whichever is smaller, or None when it classes no glyph."""
+    if not class_def.classDefs:
+        return None
+    stock = pack_gsub._ot().ClassDef()
+    stock.classDefs = dict(class_def.classDefs)
+    stock.preWrite(font)
+    return stock.Format
 
 
 def _settle_lookup(font):
@@ -172,32 +265,213 @@ def _resolved_sequences(font):
     return resolved
 
 
-def _first_matches(lookup, glyphs=GLYPHS):
-    """Map every context the lookup's rules can read to the records of the first rule that matches it: for each input glyph, every backtrack and lookahead of the glyphs in `glyphs`, as long as the longest rule reads, and every shorter one, which stands for a buffer edge. Two lookups with the same map choose the same substitution in every context of those glyphs read as plain glyph positions, however their rules are split or grouped. HarfBuzz also skips a ZWNJ that a context slot does not hold, which this map does not model; the tests shape that through HarfBuzz."""
-    sequences = pack_gsub.per_glyph_sequences(lookup)
-    rules = [rule for glyph_rules in sequences.values() for rule in glyph_rules]
+def _matches(rule, backtrack, lookahead):
+    """Whether the rule matches a context read as plain glyph positions, where a backtrack or lookahead shorter than the rule's stands for a buffer edge."""
+    return (
+        len(rule.backtrack) <= len(backtrack)
+        and len(rule.lookahead) <= len(lookahead)
+        and all(member in slot for member, slot in zip(backtrack, rule.backtrack))
+        and all(member in slot for member, slot in zip(lookahead, rule.lookahead))
+    )
+
+
+def _contexts(rules, glyphs=GLYPHS):
+    """Every (backtrack, lookahead) pair of the glyphs in `glyphs` as long as the longest of `rules` reads on each side, and every shorter one, which stands for a buffer edge."""
     backtrack_depth = max((len(rule.backtrack) for rule in rules), default=0)
     lookahead_depth = max((len(rule.lookahead) for rule in rules), default=0)
-    contexts = [
+    return [
         (backtrack, lookahead)
         for backtrack_length in range(backtrack_depth + 1)
         for backtrack in product(glyphs, repeat=backtrack_length)
         for lookahead_length in range(lookahead_depth + 1)
         for lookahead in product(glyphs, repeat=lookahead_length)
     ]
+
+
+def _choices(rules, contexts):
+    """Map each context to the records of the first of the ordered `rules` that matches it (`_matches`); a context none matches has no entry."""
+    choices = {}
+    for backtrack, lookahead in contexts:
+        rule = next((rule for rule in rules if _matches(rule, backtrack, lookahead)), None)
+        if rule is not None:
+            choices[(backtrack, lookahead)] = rule.records
+    return choices
+
+
+def _first_matches(lookup, glyphs=GLYPHS):
+    """Map every context the lookup's rules can read to the records of the first rule that matches it: for each input glyph, every backtrack and lookahead of the glyphs in `glyphs`, as long as the longest rule reads, and every shorter one, which stands for a buffer edge. Two lookups with the same map choose the same substitution in every context of those glyphs read as plain glyph positions, however their rules are split or grouped. HarfBuzz also skips a ZWNJ that a context slot does not hold, which this map does not model; the tests shape that through HarfBuzz."""
+    sequences = pack_gsub.per_glyph_sequences(lookup)
+    contexts = _contexts([rule for glyph_rules in sequences.values() for rule in glyph_rules], glyphs)
+    return {
+        (glyph, backtrack, lookahead): records
+        for glyph, glyph_rules in sequences.items()
+        for (backtrack, lookahead), records in _choices(glyph_rules, contexts).items()
+    }
+
+
+def _dispatched_first_matches(lookups, index, glyphs=GLYPHS):
+    """Map every context to the records the dispatched lookup at `index` of `lookups` chooses, read as plain glyph positions as `_first_matches` reads an undispatched lookup, so the two maps compare directly: at each input glyph, the first of its outer rules whose followers hold the glyph after the input, or else its outer rule with no lookahead, which a buffer that ends at the input also reaches, and then the first rule of that rule's bucket that matches. A context that no outer rule, or no rule of the bucket, matches has no entry. It reads the outer rules and buckets through `per_glyph_buckets`."""
+    buckets = pack_gsub.per_glyph_buckets(lookups, index)
+    contexts = _contexts(
+        [
+            rule
+            for glyph_buckets in buckets.values()
+            for _followers, _nested, rules in glyph_buckets
+            for rule in rules
+        ],
+        glyphs,
+    )
     matches = {}
-    for glyph, glyph_rules in sequences.items():
+    for glyph, glyph_buckets in buckets.items():
         for backtrack, lookahead in contexts:
-            for rule in glyph_rules:
-                if (
-                    len(rule.backtrack) <= len(backtrack)
-                    and len(rule.lookahead) <= len(lookahead)
-                    and all(member in slot for member, slot in zip(backtrack, rule.backtrack))
-                    and all(member in slot for member, slot in zip(lookahead, rule.lookahead))
-                ):
-                    matches[(glyph, backtrack, lookahead)] = rule.records
-                    break
+            follower = lookahead[0] if lookahead else None
+            bucket = next(
+                (
+                    rules
+                    for followers, _nested, rules in glyph_buckets
+                    if followers is None or follower in followers
+                ),
+                None,
+            )
+            if bucket is None:
+                continue
+            rule = next((rule for rule in bucket if _matches(rule, backtrack, lookahead)), None)
+            if rule is not None:
+                matches[(glyph, backtrack, lookahead)] = rule.records
     return matches
+
+
+def _allowed(rules, follower):
+    """The rules among one input glyph's ordered `rules` that can match when `follower` comes right after the input, in their order: those whose first lookahead slot holds it and those with no lookahead. With None, which stands for the end of the text, only those with no lookahead."""
+    return [rule for rule in rules if not rule.lookahead or follower in rule.lookahead[0]]
+
+
+def _settle_index(font):
+    """The index in the LookupList of the font's one chained-context lookup (`_settle_lookup`), or of the outer lookup once it is dispatched."""
+    settle = _settle_lookup(font)
+    return next(
+        index for index, lookup in enumerate(font["GSUB"].table.LookupList.Lookup) if lookup is settle
+    )
+
+
+def _is_chained_context(lookup):
+    return lookup.LookupType == 6 or (lookup.LookupType == 7 and lookup.SubTable[0].ExtensionLookupType == 6)
+
+
+def _stored_rule_count(lookup):
+    """The rules a chained-context lookup stores: a ChainSubClassRule each in its format-2 subtables and one a format-3 subtable."""
+    count = 0
+    for subtable in pack_gsub._inner_subtables(lookup):
+        if subtable.Format == 3:
+            count += 1
+        else:
+            count += sum(
+                len(class_set.ChainSubClassRule) for class_set in subtable.ChainSubClassSet if class_set
+            )
+    return count
+
+
+def _outcome_mappings(lookups, skip):
+    """Each of the single-substitution `lookups` but the one at `skip`, as its type, flag, and the mapping of each subtable."""
+    return [
+        (
+            lookup.LookupType,
+            lookup.LookupFlag,
+            [dict(getattr(subtable, "ExtSubTable", subtable).mapping) for subtable in lookup.SubTable],
+        )
+        for index, lookup in enumerate(lookups)
+        if index != skip
+    ]
+
+
+def _feature_lookups(font):
+    return [record.Feature.LookupListIndex for record in font["GSUB"].table.FeatureList.FeatureRecord]
+
+
+def _a_rule(lookahead, outcome, backtrack=()):
+    """A hand-built rule with input glyph A and one record at sequence index 0 naming lookup `outcome`."""
+    return pack_gsub.LogicalRule(backtrack, frozenset({"A"}), lookahead, ((0, outcome),))
+
+
+def _format3_lookup(rules):
+    """A type-6 lookup that holds each rule in a format-3 subtable of its own, built here from otTables rather than by the packer."""
+    ot = pack_gsub._ot()
+    order = {glyph: index for index, glyph in enumerate(GLYPHS)}
+    subtables = []
+    for rule in rules:
+        subtable = ot.ChainContextSubst()
+        subtable.Format = 3
+        for attribute, sets in (
+            ("BacktrackCoverage", rule.backtrack),
+            ("InputCoverage", (rule.input,)),
+            ("LookAheadCoverage", rule.lookahead),
+        ):
+            coverages = []
+            for glyphs in sets:
+                coverage = ot.Coverage()
+                coverage.glyphs = sorted(glyphs, key=order.__getitem__)
+                coverages.append(coverage)
+            setattr(subtable, attribute, coverages)
+        subtable.SubstLookupRecord = []
+        for sequence_index, lookup_index in rule.records:
+            record = ot.SubstLookupRecord()
+            record.SequenceIndex = sequence_index
+            record.LookupListIndex = lookup_index
+            subtable.SubstLookupRecord.append(record)
+        subtables.append(subtable)
+    lookup = ot.Lookup()
+    lookup.LookupType = 6
+    lookup.LookupFlag = 0
+    lookup.SubTable = subtables
+    lookup.SubTableCount = len(subtables)
+    return lookup
+
+
+def _single_lookup(mapping, extension=False):
+    """A single-substitution lookup of `mapping`, Extension-wrapped when `extension`."""
+    ot = pack_gsub._ot()
+    subtable = ot.SingleSubst()
+    subtable.mapping = dict(mapping)
+    lookup = ot.Lookup()
+    lookup.LookupFlag = 0
+    if extension:
+        wrapper = ot.ExtensionSubst()
+        wrapper.Format = 1
+        wrapper.ExtensionLookupType = 1
+        wrapper.ExtSubTable = subtable
+        lookup.LookupType = 7
+        lookup.SubTable = [wrapper]
+    else:
+        lookup.LookupType = 1
+        lookup.SubTable = [subtable]
+    lookup.SubTableCount = 1
+    return lookup
+
+
+def _hand_dispatch(outer_rules):
+    """A LookupList built by hand: a single substitution of A, the outer lookup of `outer_rules` at index 1, a nested lookup holding A' [B] at 2 and one holding A' with no lookahead at 3, and an Extension-wrapped single substitution at 4."""
+    one = frozenset
+    return [
+        _single_lookup({"A": "A.alt1"}),
+        _format3_lookup(outer_rules),
+        _format3_lookup([_a_rule((one({"B"}),), 0)]),
+        _format3_lookup([_a_rule((), 0)]),
+        _single_lookup({"A": "A.alt2"}, extension=True),
+    ]
+
+
+# Outer rules of `_hand_dispatch` that are no dispatch on the glyph after the input, by what is wrong with each.
+NOT_A_DISPATCH = {
+    "backtrack": _a_rule((frozenset({"B"}),), 2, (frozenset({"C"}),)),
+    "two-lookahead-slots": _a_rule((frozenset({"B"}), frozenset({"C"})), 2),
+    "two-records": pack_gsub.LogicalRule((), frozenset({"A"}), (frozenset({"B"}),), ((0, 2), (0, 3))),
+    "no-record": pack_gsub.LogicalRule((), frozenset({"A"}), (frozenset({"B"}),), ()),
+    "nonzero-sequence-index": pack_gsub.LogicalRule((), frozenset({"A"}), (frozenset({"B"}),), ((1, 2),)),
+    "names-the-outer-lookup": _a_rule((frozenset({"B"}),), 1),
+    "out-of-range": _a_rule((frozenset({"B"}),), 5),
+    "names-a-single-substitution": _a_rule((frozenset({"B"}),), 0),
+    "names-an-extension-single-substitution": _a_rule((frozenset({"B"}),), 4),
+}
 
 
 def _lookup_part(lookup, subtables):
@@ -207,18 +481,23 @@ def _lookup_part(lookup, subtables):
     return part
 
 
-def _mixed_font():
-    font = _build_font()
+def _barrier_font(fea, position):
+    """The font of `fea` with the subtable at `position` of its settlement lookup packed alone into a format-2 subtable, which stands between format-3 runs as a native one would. Returns the font and that subtable."""
+    font = _build_font(fea)
     lookup = _settle_lookup(font)
     original = list(lookup.SubTable)
-    middle = _lookup_part(lookup, original[3:4])
+    middle = _lookup_part(lookup, original[position : position + 1])
     pack_gsub.pack_lookup(middle, font.getGlyphOrder())
     assert len(middle.SubTable) == 1
     barrier = middle.SubTable[0]
     assert barrier.ExtSubTable.Format == 2
-    lookup.SubTable = original[:3] + [barrier] + original[4:]
+    lookup.SubTable = original[:position] + [barrier] + original[position + 1 :]
     lookup.SubTableCount = len(lookup.SubTable)
     return font, barrier
+
+
+def _mixed_font():
+    return _barrier_font(FEA, 3)
 
 
 @pytest.fixture(scope="module")
@@ -229,6 +508,41 @@ def packed_pair(tmp_path_factory):
     packed = _build_font()
     stats = pack_gsub.pack_font(packed, min_subtables=2)
     return unpacked, packed, stats, reference, tmp_path
+
+
+# The fonts each dispatch test reads, by name, each built afresh by its function.
+DISPATCH_FONTS = {
+    "toy": lambda: _build_font(),
+    "toy-no-extension": lambda: _build_font(FEA.replace(" useExtension", "")),
+    "named-outcomes": lambda: _build_font(FEA_NAMED),
+    "format2-barrier": lambda: _mixed_font()[0],
+    "shared-input": lambda: _build_font(FEA_SHARED_INPUT),
+    "shared-input-format2-barrier": lambda: _barrier_font(FEA_SHARED_INPUT, 1)[0],
+    "runs": lambda: _build_font(FEA_RUNS),
+    "family": lambda: _build_font(FEA_FAMILY),
+    "zwnj-after": lambda: _build_font(FEA_ZWNJ_AFTER),
+}
+
+
+@pytest.fixture(scope="module")
+def dispatched_pair(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("dispatch-gsub")
+    unpacked = _build_font()
+    dispatched = _build_font()
+    stats = pack_gsub.pack_font(dispatched, min_subtables=2, dispatch=True)
+    return unpacked, dispatched, stats, tmp_path
+
+
+@pytest.fixture(scope="module", params=sorted(DISPATCH_FONTS))
+def dispatched_case(request):
+    """One font of `DISPATCH_FONTS` as built and as dispatched, with its one `dispatched_lookups` entry."""
+    build = DISPATCH_FONTS[request.param]
+    unpacked = build()
+    dispatched = build()
+    stats = pack_gsub.pack_font(dispatched, min_subtables=2, dispatch=True)
+    assert stats["packed_lookups"] == []
+    (entry,) = stats["dispatched_lookups"]
+    return request.param, unpacked, dispatched, entry
 
 
 class TestPackGsub:
@@ -646,11 +960,13 @@ feature calt { lookup t_settle; } calt;
         with pytest.raises(pack_gsub.PackError, match=f"lookahead class {klass}"):
             pack_gsub.per_glyph_sequences(lookup)
 
-    def test_below_threshold_untouched(self):
+    @pytest.mark.parametrize("dispatch", [False, True])
+    def test_below_threshold_untouched(self, dispatch):
         font = _build_font()
-        stats = pack_gsub.pack_font(font, min_subtables=64)
-        assert stats == {"packed_lookups": []}
+        stats = pack_gsub.pack_font(font, min_subtables=64, dispatch=dispatch)
+        assert stats == {"packed_lookups": [], "dispatched_lookups": []}
         assert _settle_lookup(font).SubTableCount == 7
+        assert font["GSUB"].table.LookupList.LookupCount == len(font["GSUB"].table.LookupList.Lookup) == 4
 
     def test_mixed_formats_preserve_barrier_rules_and_shaping(self, tmp_path):
         from fontTools.ttLib import TTFont
@@ -676,7 +992,8 @@ feature calt { lookup t_settle; } calt;
         with TTFont(tmp_path / "pack-test.otf") as roundtrip:
             assert _first_matches(_settle_lookup(roundtrip)) == expected
 
-    def test_mixed_formats_with_multiple_inputs_are_untouched(self):
+    @pytest.mark.parametrize("dispatch", [False, True])
+    def test_mixed_formats_with_multiple_inputs_are_untouched(self, dispatch):
         font, barrier = _mixed_font()
         lookup = _settle_lookup(font)
         original = list(lookup.SubTable)
@@ -686,8 +1003,585 @@ feature calt { lookup t_settle; } calt;
         rule.Input = [next(iter(subtable.InputClassDef.classDefs.values()))]
         rule.InputGlyphCount = 2
 
-        stats = pack_gsub.pack_font(font, min_subtables=2)
+        stats = pack_gsub.pack_font(font, min_subtables=2, dispatch=dispatch)
 
-        assert stats == {"packed_lookups": []}
+        assert stats == {"packed_lookups": [], "dispatched_lookups": []}
         assert lookup.SubTableCount == len(original)
         assert all(actual is expected for actual, expected in zip(lookup.SubTable, original, strict=True))
+        assert font["GSUB"].table.LookupList.Lookup[_settle_index(font)] is lookup
+        assert font["GSUB"].table.LookupList.LookupCount == len(font["GSUB"].table.LookupList.Lookup) == 4
+
+
+class TestDispatch:
+    def test_followers_that_allow_the_same_rules_share_a_bucket(self):
+        """B and C are in the first lookahead slot of the same two rules, so they allow the same ordered list and share a bucket, and D allows a list of its own. Only a rule's first slot decides its buckets: the first rule's second slot names D, which allows only the third rule."""
+        one = frozenset
+        rules = [
+            _a_rule((one({"B", "C"}), one({"D"})), 0),
+            _a_rule((one({"B", "C"}),), 1),
+            _a_rule((one({"D"}),), 2),
+        ]
+
+        assert pack_gsub._buckets(rules) == [(one({"B", "C"}), rules[:2]), (one({"D"}), rules[2:])]
+
+    def test_overlapping_first_slots_put_a_rule_in_every_bucket_it_can_match_in(self):
+        """The first lookahead slots {B, C}, {C, D}, {B, D} and {B, C, D} overlap without being equal, so each follower allows a different list and has a bucket of its own, and each rule is in every bucket whose follower its first slot holds, in the glyph's order. Grouping the rules by equal first slots would give each rule a bucket of its own, and C, which the first, second and fourth rules allow, would meet only one of them. The buckets come in the order of the rules they hold."""
+        one = frozenset
+        rules = [
+            _a_rule((one({"B", "C"}),), 0),
+            _a_rule((one({"C", "D"}),), 1),
+            _a_rule((one({"B", "D"}),), 2),
+            _a_rule((one({"B", "C", "D"}), one({"A"})), 3),
+        ]
+
+        buckets = pack_gsub._buckets(rules)
+
+        assert buckets == [
+            (one({"C"}), [rules[0], rules[1], rules[3]]),
+            (one({"B"}), [rules[0], rules[2], rules[3]]),
+            (one({"D"}), [rules[1], rules[2], rules[3]]),
+        ]
+        for rule in rules:
+            for follower in rule.lookahead[0]:
+                (bucket,) = [
+                    held for followers, held in buckets if followers is not None and follower in followers
+                ]
+                assert rule in bucket
+
+    def test_a_rule_with_no_lookahead_is_in_every_bucket_and_last_alone(self):
+        """Each follower also allows the rules with no lookahead, the one with a backtrack among them, in their place in the glyph's order, and those rules alone are a last bucket, with None for its followers, which serves the end of the text and any follower no rule names."""
+        one = frozenset
+        rules = [
+            _a_rule((one({"B"}),), 0),
+            _a_rule((), 1, (one({"D"}),)),
+            _a_rule((one({"B", "C"}),), 2),
+            _a_rule((), 3),
+        ]
+
+        assert pack_gsub._buckets(rules) == [
+            (one({"B"}), rules),
+            (one({"C"}), rules[1:]),
+            (None, [rules[1], rules[3]]),
+        ]
+
+    def test_the_bucket_that_holds_zwnj_is_first(self):
+        """A lookahead class that names `space` and `uni200C` together, as the boundary classes do, makes the two allow the same list, so they share a bucket, which comes first although its rules come after those of B's bucket in the glyph's order."""
+        one = frozenset
+        rules = [
+            _a_rule((one({"B"}),), 0),
+            _a_rule((one({"space", pack_gsub.ZWNJ}),), 1),
+            _a_rule((one({"B", "C"}),), 2),
+            _a_rule((), 3),
+        ]
+
+        assert pack_gsub._buckets(rules) == [
+            (one({"space", pack_gsub.ZWNJ}), [rules[1], rules[3]]),
+            (one({"B"}), [rules[0], rules[2], rules[3]]),
+            (one({"C"}), [rules[2], rules[3]]),
+            (None, [rules[3]]),
+        ]
+
+    def test_rules_with_no_lookahead_alone_make_one_bucket_and_no_rules_make_none(self):
+        one = frozenset
+        rules = [_a_rule((), 0, (one({"B"}),)), _a_rule((), 1)]
+
+        assert pack_gsub._buckets(rules) == [(None, rules)]
+        assert pack_gsub._buckets([]) == []
+
+    def test_the_toy_fonts_buckets_by_hand(self, dispatched_pair):
+        """By hand from `FEA`: A's first rule names `uni200C`; B allows A's four other rules, C the two over [B C] and D the two over [B D], so A has four buckets, the ZWNJ's first and the others in the order of the rules they hold, and none for the end of the text, since every rule of A has a lookahead. B's rule over [C] and its rule with no lookahead give B two buckets. The nested lookups follow the four lookups the font defines, the k-th holding each glyph's k-th bucket, and the buckets hold twelve rules over the seven as built. Each bucket chooses in every context what its rules as built choose."""
+        unpacked, dispatched, stats, _tmp_path = dispatched_pair
+        one = frozenset
+        sequences = pack_gsub.per_glyph_sequences(_settle_lookup(unpacked))
+        a, b = sequences["A"], sequences["B"]
+        expected = {
+            "A": [
+                (one({pack_gsub.ZWNJ}), 4, a[:1]),
+                (one({"B"}), 5, a[1:]),
+                (one({"C"}), 6, [a[1], a[3]]),
+                (one({"D"}), 7, [a[2], a[4]]),
+            ],
+            "B": [(one({"C"}), 4, b), (None, 5, b[1:])],
+        }
+
+        buckets = pack_gsub.per_glyph_buckets(dispatched["GSUB"].table.LookupList.Lookup, 0)
+
+        assert {
+            glyph: [bucket[:2] for bucket in glyph_buckets] for glyph, glyph_buckets in buckets.items()
+        } == {glyph: [bucket[:2] for bucket in glyph_buckets] for glyph, glyph_buckets in expected.items()}
+        for glyph, glyph_buckets in expected.items():
+            for (_followers, _nested, rules), (_held_followers, _held_nested, held) in zip(
+                glyph_buckets, buckets[glyph], strict=True
+            ):
+                contexts = _contexts(rules + held)
+                assert _choices(held, contexts) == _choices(rules, contexts)
+        assert stats["packed_lookups"] == []
+        (entry,) = stats["dispatched_lookups"]
+        assert {
+            key: entry[key]
+            for key in ("lookup_index", "rules", "bucketed_rules", "outer_rules", "nested_lookups")
+        } == {
+            "lookup_index": 0,
+            "rules": 7,
+            "bucketed_rules": 12,
+            "outer_rules": 6,
+            "nested_lookups": [4, 5, 6, 7],
+        }
+
+    def test_the_probes_reach_every_bucket_and_both_ends(self, dispatched_pair):
+        """In `DISPATCH_PROBES` each of the toy font's input glyphs meets a follower of each of its buckets, a ZWNJ, a glyph none of its rules names, and the end of the text, so the shaping test reaches every outer rule of the toy font and the contexts where none matches."""
+        _unpacked, dispatched, stats, _tmp_path = dispatched_pair
+        glyph_of = {chr(code): glyph for code, glyph in CMAP.items()}
+        met = {
+            (glyph_of[first], glyph_of[second])
+            for probe in DISPATCH_PROBES
+            for first, second in zip(probe, probe[1:])
+        }
+        ends = {glyph_of[probe[-1]] for probe in DISPATCH_PROBES}
+        buckets = pack_gsub.per_glyph_buckets(
+            dispatched["GSUB"].table.LookupList.Lookup, stats["dispatched_lookups"][0]["lookup_index"]
+        )
+
+        assert buckets.keys() == {"A", "B"}
+        for glyph, glyph_buckets in buckets.items():
+            followers_met = {second for first, second in met if first == glyph}
+            named = frozenset()
+            for followers, _nested, _rules in glyph_buckets:
+                if followers is not None:
+                    assert followers & followers_met
+                    named |= followers
+            assert pack_gsub.ZWNJ in followers_met
+            assert followers_met - named
+            assert glyph in ends
+
+    @pytest.mark.parametrize("name", sorted(set(DISPATCH_FONTS) - {"zwnj-after"}))
+    def test_dispatched_fonts_shape_as_built_and_as_packed(self, name, tmp_path):
+        """HarfBuzz shapes every string in `DISPATCH_PROBES` the same in the font as built, as packed, and as dispatched. `FEA_ZWNJ_AFTER` is left out: in it a rule matches through a ZWNJ right after the input, which `test_a_zwnj_after_the_input_meets_its_own_bucket_first` covers."""
+        build = DISPATCH_FONTS[name]
+        reference = _shape_all(build(), tmp_path, DISPATCH_PROBES)
+        assert any("." in glyph for glyphs in reference.values() for glyph in glyphs)
+        packed = build()
+        pack_gsub.pack_font(packed, min_subtables=2)
+        dispatched = build()
+
+        stats = pack_gsub.pack_font(dispatched, min_subtables=2, dispatch=True)
+
+        assert len(stats["dispatched_lookups"]) == 1
+        assert _shape_all(packed, tmp_path, DISPATCH_PROBES) == reference
+        assert _shape_all(dispatched, tmp_path, DISPATCH_PROBES) == reference
+
+    def test_every_context_first_matches_the_same_substitution(self, dispatched_case):
+        """Read as plain glyph positions, with `uni200C` among the glyphs, the dispatched lookup chooses what the lookup as built chooses in every context (`_dispatched_first_matches` against `_first_matches`). `FEA_ZWNJ_AFTER` is among the fonts: the module docstring states this equality with no exception for a ZWNJ."""
+        _name, unpacked, dispatched, entry = dispatched_case
+        reference = _first_matches(_settle_lookup(unpacked))
+
+        assert reference
+        assert (
+            _dispatched_first_matches(dispatched["GSUB"].table.LookupList.Lookup, entry["lookup_index"])
+            == reference
+        )
+
+    def test_each_bucket_holds_the_rules_its_followers_allow(self, dispatched_case):
+        """Checked against the rules as built from the module docstring's statement rather than from `_buckets`: each input glyph's outer rules name exactly the glyphs its rules' first lookahead slots name, in pairwise disjoint follower sets, the one that holds `uni200C` first, and a last one with no lookahead exactly when a rule has none. Every follower of a bucket allows the same ordered list of the glyph's rules (`_allowed`), no two buckets allow the same list, and the bucket's rules, each with its input narrowed to the glyph, choose in every context what that list chooses, in contexts whose next glyph lies outside the bucket among them, so each rule is in every bucket whose followers its first slot holds, whole and in the glyph's order."""
+        _name, unpacked, dispatched, entry = dispatched_case
+        sequences = pack_gsub.per_glyph_sequences(_settle_lookup(unpacked))
+        buckets = pack_gsub.per_glyph_buckets(
+            dispatched["GSUB"].table.LookupList.Lookup, entry["lookup_index"]
+        )
+
+        assert buckets.keys() == sequences.keys()
+        for glyph, rules in sequences.items():
+            glyph_buckets = buckets[glyph]
+            follower_sets = [
+                followers for followers, _nested, _rules in glyph_buckets if followers is not None
+            ]
+            named = frozenset().union(*(rule.lookahead[0] for rule in rules if rule.lookahead))
+            assert frozenset().union(*follower_sets) == named
+            assert sum(len(followers) for followers in follower_sets) == len(named)
+            if pack_gsub.ZWNJ in named:
+                first = glyph_buckets[0][0]
+                assert first is not None and pack_gsub.ZWNJ in first
+            bare = any(not rule.lookahead for rule in rules)
+            assert [followers is None for followers, _nested, _rules in glyph_buckets] == [False] * len(
+                follower_sets
+            ) + [True] * bare
+            contexts = _contexts(rules)
+            lists = []
+            for followers, _nested, bucket in glyph_buckets:
+                allowed = {tuple(_allowed(rules, follower)) for follower in (followers or [None])}
+                assert len(allowed) == 1
+                (expected,) = allowed
+                lists.append(expected)
+                assert bucket and all(rule.input == frozenset({glyph}) for rule in bucket)
+                assert _choices(bucket, contexts) == _choices(expected, contexts)
+            assert len(set(lists)) == len(lists)
+
+    def test_the_outer_lookup_keeps_the_lookups_place_and_the_nested_lookups_follow(self, dispatched_case):
+        """The outer lookup is at the index the lookup as built held, with its type and flag; the nested lookups are appended after the lookups the font defines, with the same type and flag; `LookupCount` counts them; the features name the lookups they named, none of them nested; and the outcome lookups are unchanged."""
+        _name, unpacked, dispatched, entry = dispatched_case
+        index = _settle_index(unpacked)
+        before = unpacked["GSUB"].table.LookupList
+        after = dispatched["GSUB"].table.LookupList
+
+        assert entry["lookup_index"] == index
+        assert after.LookupCount == len(after.Lookup) == before.LookupCount + len(entry["nested_lookups"])
+        assert entry["nested_lookups"] == list(range(before.LookupCount, after.LookupCount))
+        original = before.Lookup[index]
+        for position in [index, *entry["nested_lookups"]]:
+            lookup = after.Lookup[position]
+            assert _is_chained_context(lookup)
+            assert (lookup.LookupType, lookup.LookupFlag) == (original.LookupType, original.LookupFlag)
+        assert _feature_lookups(dispatched) == _feature_lookups(unpacked)
+        assert _outcome_mappings(after.Lookup[: before.LookupCount], index) == _outcome_mappings(
+            before.Lookup, index
+        )
+
+    @pytest.mark.parametrize("extension", [True, False])
+    def test_the_outer_and_nested_lookups_keep_the_lookups_type_and_flag(self, extension):
+        """With the lookup Extension-wrapped (type 7) or not (type 6), and with a flag set (IgnoreMarks, which skips nothing in a font without GDEF), the outer lookup and every nested one have the lookup's type and flag, and an Extension-wrapped one wraps only chained-context subtables."""
+        font = _build_font(FEA if extension else FEA.replace(" useExtension", ""))
+        index = _settle_index(font)
+        font["GSUB"].table.LookupList.Lookup[index].LookupFlag = 0x0008
+
+        (entry,) = pack_gsub.pack_font(font, min_subtables=2, dispatch=True)["dispatched_lookups"]
+
+        lookups = font["GSUB"].table.LookupList.Lookup
+        assert entry["lookup_index"] == index
+        for position in [index, *entry["nested_lookups"]]:
+            lookup = lookups[position]
+            assert (lookup.LookupType, lookup.LookupFlag) == (7 if extension else 6, 0x0008)
+            if extension:
+                assert all(subtable.ExtensionLookupType == 6 for subtable in lookup.SubTable)
+
+    def test_the_nested_lookups_are_reached_only_through_the_outer_rules(self, dispatched_case):
+        """The outer rules name every nested lookup and nothing else; the k-th nested lookup holds the k-th bucket of every input glyph that has one and no rule of another glyph; the nested rules name only the lookups the font defines other than the dispatched one; and no other lookup names a nested one."""
+        _name, unpacked, dispatched, entry = dispatched_case
+        lookups = dispatched["GSUB"].table.LookupList.Lookup
+        index = entry["lookup_index"]
+        nested = entry["nested_lookups"]
+        defined = set(range(unpacked["GSUB"].table.LookupList.LookupCount)) - {index}
+
+        def named(lookup):
+            return {
+                lookup_index
+                for rules in pack_gsub.per_glyph_sequences(lookup).values()
+                for rule in rules
+                for _sequence_index, lookup_index in rule.records
+            }
+
+        assert named(lookups[index]) == set(nested)
+        for position in nested:
+            assert named(lookups[position]) <= defined
+        for position, lookup in enumerate(lookups):
+            if position != index and _is_chained_context(lookup):
+                assert not named(lookup) & set(nested)
+        buckets = pack_gsub.per_glyph_buckets(lookups, index)
+        for glyph_buckets in buckets.values():
+            assert [bucket_nested for _followers, bucket_nested, _rules in glyph_buckets] == nested[
+                : len(glyph_buckets)
+            ]
+        for depth, position in enumerate(nested):
+            assert pack_gsub.per_glyph_sequences(lookups[position]).keys() == {
+                glyph for glyph, glyph_buckets in buckets.items() if len(glyph_buckets) > depth
+            }
+
+    def test_the_outer_rules_as_written_are_the_buckets(self, dispatched_case):
+        """Read from the outer lookup's own rules rather than through `per_glyph_buckets`: each has one input glyph, no backtrack, at most one lookahead slot, and one record at sequence index 0; only a glyph's last has no lookahead; the rules of a glyph that name one nested lookup are consecutive; and their followers together, with None for the rule with no lookahead, are the buckets `per_glyph_buckets` reports, in order."""
+        _name, _unpacked, dispatched, entry = dispatched_case
+        lookups = dispatched["GSUB"].table.LookupList.Lookup
+        index = entry["lookup_index"]
+        buckets = pack_gsub.per_glyph_buckets(lookups, index)
+        outer = pack_gsub.per_glyph_sequences(lookups[index])
+
+        assert outer.keys() == buckets.keys()
+        for glyph, rules in outer.items():
+            for rule in rules:
+                assert rule.input == frozenset({glyph}) and not rule.backtrack and len(rule.lookahead) <= 1
+                assert len(rule.records) == 1 and rule.records[0][0] == 0
+            assert all(rule.lookahead for rule in rules[:-1])
+            order = [rule.records[0][1] for rule in rules]
+            distinct = list(dict.fromkeys(order))
+            assert order == sorted(order, key=distinct.index)
+            assert [bucket[:2] for bucket in buckets[glyph]] == [
+                (
+                    frozenset().union(
+                        *(
+                            rule.lookahead[0]
+                            for rule in rules
+                            if rule.records[0][1] == nested and rule.lookahead
+                        )
+                    )
+                    or None,
+                    nested,
+                )
+                for nested in distinct
+            ]
+
+    def test_no_dispatched_rule_references_class_zero_and_every_nested_input_is_one_glyph(
+        self, dispatched_case
+    ):
+        _name, _unpacked, dispatched, entry = dispatched_case
+        lookups = dispatched["GSUB"].table.LookupList.Lookup
+
+        for position in [entry["lookup_index"], *entry["nested_lookups"]]:
+            for subtable in pack_gsub._inner_subtables(lookups[position]):
+                if subtable.Format == 3:
+                    assert len(subtable.InputCoverage) == 1
+                    continue
+                for class_set in subtable.ChainSubClassSet:
+                    for rule in class_set.ChainSubClassRule if class_set else []:
+                        assert 0 not in (rule.Backtrack or []) and 0 not in (rule.LookAhead or [])
+                        assert not rule.Input
+        for position in entry["nested_lookups"]:
+            for glyph, rules in pack_gsub.per_glyph_sequences(lookups[position]).items():
+                assert all(rule.input == frozenset({glyph}) for rule in rules)
+
+    def test_the_dispatch_survives_a_save_and_reload(self, dispatched_case):
+        """The saved font, reloaded, holds as many lookups, decompiles to the same buckets, and chooses what the lookup as built chooses in every context."""
+        from fontTools.ttLib import TTFont
+
+        _name, unpacked, dispatched, entry = dispatched_case
+        buffer = io.BytesIO()
+        dispatched.save(buffer)
+        reloaded = TTFont(io.BytesIO(buffer.getvalue()))
+        lookups = reloaded["GSUB"].table.LookupList.Lookup
+        index = entry["lookup_index"]
+
+        assert (
+            len(lookups)
+            == reloaded["GSUB"].table.LookupList.LookupCount
+            == len(dispatched["GSUB"].table.LookupList.Lookup)
+        )
+        assert pack_gsub.per_glyph_buckets(lookups, index) == pack_gsub.per_glyph_buckets(
+            dispatched["GSUB"].table.LookupList.Lookup, index
+        )
+        assert _dispatched_first_matches(lookups, index) == _first_matches(_settle_lookup(unpacked))
+
+    @pytest.mark.parametrize("name", ["toy", "runs", "shared-input"])
+    def test_only_the_outer_lookups_context_class_defs_are_arrays(self, name):
+        """In the saved bytes, the outer lookup's lookahead ClassDefs are format 1 and its backtrack ClassDefs class no glyph, while its input ClassDefs and every ClassDef of the nested lookups are in the format fontTools' own ClassDef picks for their classes (`_fonttools_class_def_format`). In `FEA_RUNS` the two encodings part: fontTools writes the class [B C D] as one range, so the outer lookahead ClassDef that holds it is an array fontTools would not write, and a nested lookahead ClassDef that holds it stays a range."""
+        font = DISPATCH_FONTS[name]()
+        (entry,) = pack_gsub.pack_font(font, min_subtables=2, dispatch=True)["dispatched_lookups"]
+        index = entry["lookup_index"]
+
+        reloaded, formats = _saved_class_def_formats(font)
+
+        lookups = reloaded["GSUB"].table.LookupList.Lookup
+        assert formats[index] and all(back is None and ahead == 1 for back, _input, ahead in formats[index])
+        forced = ranges = 0
+        for position in [index, *entry["nested_lookups"]]:
+            subtables = [
+                subtable for subtable in pack_gsub._inner_subtables(lookups[position]) if subtable.Format == 2
+            ]
+            assert len(subtables) == len(formats[position])
+            for subtable, saved in zip(subtables, formats[position], strict=True):
+                stock = tuple(
+                    _fonttools_class_def_format(getattr(subtable, attribute), reloaded)
+                    for attribute in ("BacktrackClassDef", "InputClassDef", "LookAheadClassDef")
+                )
+                if position == index:
+                    assert (saved[0], saved[1]) == (stock[0], stock[1]) == (None, stock[1])
+                    forced += stock[2] == 2
+                else:
+                    assert saved == stock
+                    ranges += 2 in (stock[0], stock[2])
+        if name == "runs":
+            assert forced and ranges
+
+    @pytest.mark.parametrize("name", ["shared-input", "shared-input-format2-barrier"])
+    def test_a_rule_over_several_input_glyphs_is_narrowed_to_each(self, name, tmp_path):
+        """The rule over [A B], in a format-3 subtable or in a format-2 subtable whose input class holds both, is counted once for each glyph it covers and dispatched into each bucket of A and of B whose followers its first slot holds, and into no other, with its input narrowed to the one glyph and its context, cut at most into pieces, and records whole. The font chooses what it chose as built in every context and shapes as built."""
+        unpacked = DISPATCH_FONTS[name]()
+        sequences = pack_gsub.per_glyph_sequences(_settle_lookup(unpacked))
+        (shared,) = [rule for rule in sequences["A"] if len(rule.input) > 1]
+        assert shared.input == frozenset({"A", "B"}) and shared in sequences["B"]
+        if name.endswith("barrier"):
+            barrier = _settle_lookup(unpacked).SubTable[1].ExtSubTable
+            assert barrier.Format == 2
+            assert barrier.InputClassDef.classDefs["A"] == barrier.InputClassDef.classDefs["B"]
+        reference = _shape_all(unpacked, tmp_path, DISPATCH_PROBES)
+        font = DISPATCH_FONTS[name]()
+
+        (entry,) = pack_gsub.pack_font(font, min_subtables=2, dispatch=True)["dispatched_lookups"]
+
+        lookups = font["GSUB"].table.LookupList.Lookup
+        assert entry["rules"] == sum(len(rules) for rules in sequences.values()) == 5
+        buckets = pack_gsub.per_glyph_buckets(lookups, entry["lookup_index"])
+        for glyph in ("A", "B"):
+            for followers, _nested, bucket in buckets[glyph]:
+                narrowed = [rule for rule in bucket if rule.records == shared.records]
+                assert bool(narrowed) == bool(followers and followers & shared.lookahead[0])
+                for rule in narrowed:
+                    assert rule.input == frozenset({glyph}) and rule.backtrack == shared.backtrack
+                    assert len(rule.lookahead) == len(shared.lookahead)
+                    assert all(piece <= whole for piece, whole in zip(rule.lookahead, shared.lookahead))
+        assert _dispatched_first_matches(lookups, entry["lookup_index"]) == _first_matches(
+            _settle_lookup(unpacked)
+        )
+        assert _shape_all(font, tmp_path, DISPATCH_PROBES) == reference
+
+    def test_the_pieces_of_a_refined_outer_rule_decompile_as_one_bucket(self):
+        """A and A.alt1 are one family, so their outer rules share a group, which cuts A's followers {B, C} and A.alt1's {C, D} into {B}, {C} and {D}: each of the two outer rules is written as two pieces that name one nested lookup, `outer_packed_rules` counts the pieces, and `per_glyph_buckets` gives each glyph one bucket with the union of its pieces' followers. B's outer rule is in a group of its own and stays whole."""
+        one = frozenset
+        unpacked = _build_font(FEA_FAMILY)
+        font = _build_font(FEA_FAMILY)
+
+        (entry,) = pack_gsub.pack_font(font, min_subtables=2, dispatch=True)["dispatched_lookups"]
+
+        lookups = font["GSUB"].table.LookupList.Lookup
+        index = entry["lookup_index"]
+        (nested,) = entry["nested_lookups"]
+        assert (entry["outer_rules"], entry["outer_packed_rules"]) == (3, 5)
+        assert {
+            glyph: {rule.lookahead for rule in rules}
+            for glyph, rules in pack_gsub.per_glyph_sequences(lookups[index]).items()
+        } == {
+            "A": {(one({"B"}),), (one({"C"}),)},
+            "A.alt1": {(one({"C"}),), (one({"D"}),)},
+            "B": {(one({"C"}),)},
+        }
+        assert {
+            glyph: [bucket[:2] for bucket in glyph_buckets]
+            for glyph, glyph_buckets in pack_gsub.per_glyph_buckets(lookups, index).items()
+        } == {
+            "A": [(one({"B", "C"}), nested)],
+            "A.alt1": [(one({"C", "D"}), nested)],
+            "B": [(one({"C"}), nested)],
+        }
+        assert _dispatched_first_matches(lookups, index) == _first_matches(_settle_lookup(unpacked))
+
+    def test_a_zwnj_after_the_input_meets_its_own_bucket_first(self, tmp_path):
+        """HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond it. In A ZWNJ C and A ZWNJ D the lookup as built matches its first rule, over [C D], through the ZWNJ, while the dispatch's outer rule over {uni200C} comes first and matches the ZWNJ itself, so the rule that names `uni200C` is chosen there instead: the case the module docstring leaves out, where a rule matches through a ZWNJ right after the input. Read as plain glyph positions the two choose the same in every context, and HarfBuzz shapes the rest of the probes the same, A ZWNJ B among them, where the rule that names `uni200C` comes before the one over [B C] that could match through the ZWNJ."""
+        probes = ["AB", "AC", "AD", "A", "A‌", "A‌B", "A‌‌B", "A‌C", "A‌D"]
+        through = {"A‌C", "A‌D"}
+        unpacked = _build_font(FEA_ZWNJ_AFTER)
+        reference = _shape_all(unpacked, tmp_path, probes)
+        font = _build_font(FEA_ZWNJ_AFTER)
+
+        (entry,) = pack_gsub.pack_font(font, min_subtables=2, dispatch=True)["dispatched_lookups"]
+
+        lookups = font["GSUB"].table.LookupList.Lookup
+        assert _dispatched_first_matches(lookups, entry["lookup_index"]) == _first_matches(
+            _settle_lookup(unpacked)
+        )
+        shaped = _shape_all(font, tmp_path, probes)
+        assert {probe: reference[probe][0] for probe in through} == {probe: "A.alt1" for probe in through}
+        assert {probe: shaped[probe][0] for probe in through} == {probe: "A.alt2" for probe in through}
+        assert reference["A‌B"][0] == "A.alt2"
+        assert {probe: glyphs for probe, glyphs in shaped.items() if probe not in through} == {
+            probe: glyphs for probe, glyphs in reference.items() if probe not in through
+        }
+
+    def test_per_glyph_buckets_reads_a_hand_built_dispatch(self):
+        """Outer rules built by hand rather than by the packer: two that name the nested lookup at 2, over {B} and {C}, as the pieces of one refined rule are written, and one with no lookahead that names the nested lookup at 3, decompile as two buckets, the first with the union of the two pieces' followers, each with the rules its nested lookup holds for A."""
+        one = frozenset
+        lookups = _hand_dispatch([_a_rule((one({"B"}),), 2), _a_rule((one({"C"}),), 2), _a_rule((), 3)])
+
+        assert pack_gsub.per_glyph_buckets(lookups, 1) == {
+            "A": [(one({"B", "C"}), 2, [_a_rule((one({"B"}),), 0)]), (None, 3, [_a_rule((), 0)])]
+        }
+
+    @pytest.mark.parametrize("case", sorted(NOT_A_DISPATCH))
+    def test_per_glyph_buckets_refuses_an_outer_rule_that_is_no_dispatch(self, case):
+        lookups = _hand_dispatch([NOT_A_DISPATCH[case], _a_rule((), 3)])
+
+        with pytest.raises(pack_gsub.PackError):
+            pack_gsub.per_glyph_buckets(lookups, 1)
+
+    @pytest.mark.parametrize("index", [0, 4])
+    def test_per_glyph_buckets_refuses_a_lookup_that_is_not_chained_context(self, index):
+        """A single substitution, bare or Extension-wrapped, is no dispatched lookup, and the refusal is a `PackError`, the error read-back reports as a divergence."""
+        with pytest.raises(pack_gsub.PackError):
+            pack_gsub.per_glyph_buckets(_hand_dispatch([_a_rule((), 3)]), index)
+
+    def test_the_stats_agree_with_the_lookups_written(self, dispatched_case):
+        """The `dispatched_lookups` entry has the keys `dispatch_lookup` documents, and each count is what the font holds: `rules` the rules as built, counted once for each glyph a rule covers; `bucketed_rules` the rules each bucket allows (`_allowed`), summed over the buckets; `outer_rules` the buckets; `outer_packed_rules` and `nested_packed_rules` the rules the outer and nested lookups store, no fewer than the rules they hold whole; and `format2_subtables` and `kept_format3` their subtables of each format, which are all their subtables."""
+        _name, unpacked, dispatched, entry = dispatched_case
+        lookups = dispatched["GSUB"].table.LookupList.Lookup
+        sequences = pack_gsub.per_glyph_sequences(_settle_lookup(unpacked))
+        buckets = pack_gsub.per_glyph_buckets(lookups, entry["lookup_index"])
+        outer = lookups[entry["lookup_index"]]
+        nested = [lookups[position] for position in entry["nested_lookups"]]
+        formats = [
+            subtable.Format for lookup in [outer, *nested] for subtable in pack_gsub._inner_subtables(lookup)
+        ]
+
+        assert set(entry) == {
+            "lookup_index",
+            "rules",
+            "bucketed_rules",
+            "outer_rules",
+            "outer_packed_rules",
+            "nested_lookups",
+            "nested_packed_rules",
+            "format2_subtables",
+            "kept_format3",
+        }
+        assert entry["rules"] == sum(len(rules) for rules in sequences.values())
+        assert entry["bucketed_rules"] == sum(
+            len(_allowed(sequences[glyph], next(iter(followers)) if followers else None))
+            for glyph, glyph_buckets in buckets.items()
+            for followers, _nested, _rules in glyph_buckets
+        )
+        assert entry["outer_rules"] == sum(len(glyph_buckets) for glyph_buckets in buckets.values())
+        assert entry["outer_packed_rules"] == _stored_rule_count(outer) >= entry["outer_rules"]
+        assert entry["nested_packed_rules"] == sum(_stored_rule_count(lookup) for lookup in nested)
+        assert entry["nested_packed_rules"] >= entry["bucketed_rules"]
+        assert entry["format2_subtables"] == formats.count(2)
+        assert entry["kept_format3"] == formats.count(3)
+        assert formats.count(2) + formats.count(3) == len(formats)
+
+    def test_dispatch_is_deterministic(self, dispatched_case):
+        name, _unpacked, dispatched, entry = dispatched_case
+        again = DISPATCH_FONTS[name]()
+
+        stats = pack_gsub.pack_font(again, min_subtables=2, dispatch=True)
+
+        assert stats == {"packed_lookups": [], "dispatched_lookups": [entry]}
+        first, second = io.BytesIO(), io.BytesIO()
+        dispatched.save(first)
+        again.save(second)
+        assert first.getvalue() == second.getvalue()
+
+    def test_dispatch_false_packs_as_without_it(self, packed_pair):
+        """`dispatch=False` packs as `pack_font` does by default: the same stats, with no dispatched lookup, no lookup added, and the same bytes."""
+        unpacked, packed, stats, _reference, _tmp_path = packed_pair
+        font = _build_font()
+
+        assert pack_gsub.pack_font(font, min_subtables=2, dispatch=False) == stats
+
+        assert stats["dispatched_lookups"] == [] and len(stats["packed_lookups"]) == 1
+        lookup_list = font["GSUB"].table.LookupList
+        assert (
+            lookup_list.LookupCount
+            == len(lookup_list.Lookup)
+            == unpacked["GSUB"].table.LookupList.LookupCount
+        )
+        first, second = io.BytesIO(), io.BytesIO()
+        packed.save(first)
+        font.save(second)
+        assert first.getvalue() == second.getvalue()
+
+    def test_two_qualifying_lookups_each_dispatch_with_their_own_nested_lookups(self, tmp_path):
+        """With a second qualifying lookup after the first, `pack_font` dispatches both in LookupList order: each outer lookup keeps its index, the first's nested lookups follow the lookups the font defines and the second's follow those, `LookupCount` counts them all, each chooses what it chose as built in every context, and the font shapes as built, B A C reaching the second lookup."""
+        unpacked = _build_font(FEA_TWO)
+        defined = unpacked["GSUB"].table.LookupList.Lookup
+        indices = [index for index, lookup in enumerate(defined) if _is_chained_context(lookup)]
+        reference = _shape_all(unpacked, tmp_path, DISPATCH_PROBES)
+        assert reference["BAC"][1] == "A.alt2"
+        font = _build_font(FEA_TWO)
+
+        stats = pack_gsub.pack_font(font, min_subtables=2, dispatch=True)
+
+        assert stats["packed_lookups"] == []
+        first, second = stats["dispatched_lookups"]
+        lookup_list = font["GSUB"].table.LookupList
+        assert [first["lookup_index"], second["lookup_index"]] == indices
+        assert first["nested_lookups"] and second["nested_lookups"]
+        assert first["nested_lookups"] + second["nested_lookups"] == list(
+            range(len(defined), lookup_list.LookupCount)
+        )
+        assert lookup_list.LookupCount == len(lookup_list.Lookup)
+        for index in indices:
+            assert _dispatched_first_matches(lookup_list.Lookup, index) == _first_matches(defined[index])
+        assert _shape_all(font, tmp_path, DISPATCH_PROBES) == reference

@@ -4,7 +4,7 @@ HarfBuzz tries an input glyph's settlement rules in order until one matches, and
 
 ## What exists
 
-Nothing in the tree builds a dispatch. `pack_gsub.pack_font` packs the settlement lookup into shared-ClassDef format-2 subtables, read-back reassembles each input glyph's planned rules from that one lookup (`readback._check_settle`), and `compile_font` measures every packed group before the save.
+`pack_gsub.dispatch_lookup` writes a qualifying lookup as an outer lookup and its nested lookups, `pack_gsub.per_glyph_buckets` decompiles one, and `engine/test_pack_gsub.py` holds both to the lookup they came from. No build asks for it: `compile_font` calls `pack_gsub.pack_font` without `dispatch`, so the font's settlement lookup is packed into shared-ClassDef format-2 subtables, read-back reassembles each input glyph's planned rules from that one lookup (`readback._check_settle`), and `compile_font` measures every packed group before the save.
 
 A prototype derived a dispatch variant from a built font, outside the build. Issue #639 holds its test kit, with the variant and the font it came from, and the kit's results under DirectWrite.
 
@@ -50,7 +50,7 @@ HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on th
 - The glyph after a ZWNJ is a lock output, which no lookahead class names, so no outer set names it either: an outer set is built from the glyphs the rules' first slots name.
 - Every lookahead class that names `space` or `periodcentered` names `uni200C` beside them. The three then allow the same rule list and share a bucket, so the outer set that holds a boundary glyph matches the ZWNJ itself, and no outer set that lacks `uni200C` names a boundary glyph to find beyond one.
 
-So the ZWNJ's bucket holds the rules whose first slot names it and the rules with no lookahead, which are exactly the rules the font as built can match there. Read-back states the second reason as a check on the outer lookup: an outer set that names `space` or `periodcentered` names `uni200C`.
+So the ZWNJ's bucket holds the rules whose first slot names it and the rules with no lookahead, which are exactly the rules the font as built can match there. `pack_gsub` writes that bucket's outer rule first for its glyph all the same, so that a lookup without those two properties is still read the way a shaper that skips nothing reads it. Read-back states the second reason as a check on the outer lookup: an outer set that names `space` or `periodcentered` names `uni200C`.
 
 ### The dispatch lives in `pack_gsub`, and the plan does not know it
 
@@ -64,7 +64,7 @@ The crate plans rules, `emit_gsub` writes them, and feaLib compiles them, all un
 
 Read-back stays a structural comparison on the written bytes that never calls the packer.
 
-- Per input glyph, the outer rules have the shape above, their next-glyph sets are pairwise disjoint, and the rule with no lookahead is last, and a set that names `space` or `periodcentered` names `uni200C`.
+- Per input glyph, the outer rules have the shape above, their next-glyph sets are pairwise disjoint, the rule whose set holds `uni200C` is first and the rule with no lookahead is last, and a set that names `space` or `periodcentered` names `uni200C`.
 - Each bucket's rules, decompiled through `pack_gsub.per_glyph_sequences` and reassembled by `readback._reassemble`, are the plan's rules for that glyph that the bucket's next glyphs allow, in the plan's order. Read-back derives that expectation from the plan and the outer rule's set, not from the packer's buckets.
 - Every nested lookup is reached from the outer lookup and from nothing else, and its lookupFlag is zero.
 - `checked.gsub_budget` reads the LookupList's offset headroom beside the subtable-offset headroom, and the group ceiling applies to the outer lookup and every nested one.
@@ -77,8 +77,7 @@ The kit is built by scratch scripts. As a tool under `engine/tools/` it would le
 
 ## Steps
 
-1. Bucketing and the outer lookup in `pack_gsub`, with `engine/test_pack_gsub.py` stating the buckets, the outer rules' order and the repeated rules on hand-built lookups, a ZWNJ case among them.
-2. Read-back through the outer lookup, with `engine/test_readback.py` holding a perturbation for each new divergence: overlapping sets, a bucket missing a rule, a bucket out of order, an orphan nested lookup, an outer set that names `space` without `uni200C`.
-3. Measure on the built font: HarfBuzz time a text and a sweep unit's wall time, OTF and WOFF2 size, and the build's added time and peak footprint. A peak that moves revises the `*_BYTES` constant at its call site and the docstring that argues it (`doc/parallelism.md`).
-4. The gates: `make test`, then `make artifact-cycle`. The dispatch changes no shaping, so the cycle's `review diff:` line counts no unit, and a unit it does count is a defect in the dispatch. Then `make conform-deep`.
-5. Rewrite in place what describes the settlement lookup's encoding: `pack_gsub`'s and `readback`'s module docstrings, `doc/engine-design.md` §7, §14 and its fault table, and `doc/testing.md` where a gate's answer changes. The surviving design facts of this plan go to `doc/engine-design.md`, and this file is deleted.
+1. Read-back through the outer lookup, and `compile_font` asking `pack_font` for the dispatch, with `engine/test_readback.py` holding a perturbation for each new divergence: overlapping sets, a bucket missing a rule, a bucket out of order, an orphan nested lookup, an outer set that names `space` without `uni200C`.
+2. Measure on the built font: HarfBuzz time a text and a sweep unit's wall time, OTF and WOFF2 size, the subtable-offset headroom, and the build's added time and peak footprint. A peak that moves revises the `*_BYTES` constant at its call site and the docstring that argues it (`doc/parallelism.md`).
+3. The gates: `make test`, then `make artifact-cycle`. The dispatch changes no shaping, so it adds no unit to the cycle's `review diff:` line, and a unit it does add is a defect in the dispatch. Then `make conform-deep`.
+4. Rewrite in place what describes the settlement lookup's encoding: `pack_gsub`'s and `readback`'s module docstrings, `doc/engine-design.md` §7, §14 and its fault table, and `doc/testing.md` where a gate's answer changes. The surviving design facts of this plan go to `doc/engine-design.md`, and this file is deleted.

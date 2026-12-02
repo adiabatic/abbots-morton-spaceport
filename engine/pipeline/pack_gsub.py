@@ -15,12 +15,16 @@ hb.repack cannot split a chained-context subtable, so the rule tables of one gro
 Each format-2 subtable the pass leaves in a packed lookup, a native one among them, gets its backtrack and lookahead ClassDefs as arrays (`_array_class_def`): ClassDef format 1, one class per glyph from the first classed glyph to the last. fontTools writes a ClassDef in whichever format is smaller, and for these that is format 2, sorted ranges of glyphs, which HarfBuzz searches each time it tries a rule: it scans a glyph's rules in order and reads the class of the next glyph or two for each rule it rejects, and a base letter has thousands of rules. The array makes that read one index. The classes are the same, so every rule matches what it matched; the OTF grows by the arrays, about four bytes per glyph of the glyph order for each subtable, and the input ClassDef, read once per glyph, keeps fontTools' choice. Measured on the settlement lookup at 47 symbols with harfbuzz 12.3.2, HarfBuzz shapes random five-symbol texts in 0.64 of the time (51.4 µs to 32.8 µs a text, in Low Power Mode on the 18-core M5 Pro 48 GiB MacBook Pro of `doc/fleet.md`), with the same glyphs and positions, for 0.22 MB more OTF. The arrays share each subtable's 16-bit offset space with its rule sets, so `compile_font`'s check before the save counts them with the rules (`group_sizes`).
 
 Read-back checks the packing on the written font: `engine/pipeline/readback.py` decompiles the settlement lookup through `per_glyph_sequences` and reassembles each input glyph's planned rules from their pieces without calling this module's refinement. gate:conform then shapes the packed font like any other build.
+
+`dispatch_lookup` writes a qualifying lookup another way, which `pack_font` takes when asked (`dispatch`) and `compile_font` does not ask for; `engine/DISPATCH-PLAN.md` has the steps that turn it on. A shaper tries an input glyph's rules in order until one matches, and nearly every rule it rejects fails at its first lookahead slot. The dispatch chooses a glyph's rules by that slot before a shaper tries them. For an input glyph and a glyph that may follow it, the rules that can match are those whose first lookahead slot holds the follower and those with no lookahead; followers that allow the same ordered list share a bucket (`_buckets`), so a glyph's buckets have disjoint follower sets, each keeps its rules in the glyph's order, and first-match-wins picks in a bucket what it picks in the whole list. Grouping the rules by equal first lookahead sets would not do: those sets overlap without being equal, and a rule left out of a bucket it can match in loses its place in the order. The lookup itself becomes the outer lookup, at its own index: for each input glyph one rule a bucket, with no backtrack, the bucket's followers as its one lookahead slot and one record at sequence index 0 naming a nested lookup, and last a rule with no lookahead for the glyph's rules that have none, which serves the end of the text and a follower no rule names. The nested lookups are appended to the LookupList, and the k-th holds the k-th bucket of every input glyph that has one, each rule whole, with its input narrowed to the one glyph, so a nested lookup reached at a glyph tries that glyph's bucket and nothing else. A rule is repeated in every bucket whose followers its first slot holds, and a rule with no lookahead in every bucket of its glyph. The outer lookup and each nested one are grouped and refined as a run of `pack_lookup` is. Only the outer lookup's context ClassDefs are arrays: every input glyph scans it, while a dispatched glyph rejects few rules in a nested lookup, and the nested lookups hold many times its subtables. It works only in a shaper that gives a nested lookup the glyphs outside the outer rule's input; `engine/DISPATCH-PLAN.md` names the shapers that have been asked.
+
+Each bucket holds every rule its followers allow, so the dispatch chooses what the undispatched lookup chooses in every buffer read as plain glyph positions. HarfBuzz reads an outer rule's slot through a ZWNJ its set lacks, as it reads any context slot. The bucket whose followers hold `uni200C` is a glyph's first, so a ZWNJ after the input is matched by that bucket's outer rule, by whichever of its pieces reads it since they name one nested lookup, before the outer rule of any other bucket is tried on the glyph beyond. That bucket holds the rules that name `uni200C` in their first slot and those with no lookahead. A rule whose first slot lacks `uni200C` is not in it, though in the undispatched lookup HarfBuzz tries such a rule on the glyph beyond the ZWNJ. So in HarfBuzz the dispatch differs from the undispatched lookup only where a glyph has a rule that names `uni200C` in its first slot and the undispatched lookup's choice is a rule that matches through a ZWNJ after the input. No settlement rule matches through one (`doc/engine-design.md` section 7, the ZWNJ row). HarfBuzz also flags the input and its follower unsafe to break wherever an outer rule matches, whether or not a nested rule then does, so a dispatched font's glyphs and positions are the undispatched font's and its unsafe-to-break flags are those and more. `per_glyph_buckets` decompiles a dispatched lookup.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from itertools import product
 from math import prod
@@ -437,7 +441,7 @@ def _new_group(rule: LogicalRule) -> _RefiningGroup | None:
 
 
 def _group_rules(entries: list[tuple[LogicalRule, Any]], order: dict[str, int]) -> list[_Group | Any]:
-    """Group (rule, original format-3 subtable) pairs, preserving per-glyph rule order. Each rule joins the earliest group of its family at or after its stream's last group that takes it (`_place`), or a new group (`_new_group`) or its original subtable goes immediately after that position, at the beginning for a stream's first rule. Singleton-input streams run largest first, with ties in first-seen order and each stream in original rule order. A run containing any multi-glyph input keeps its original order and appends new groups and kept subtables, because input sets that intersect can compete. Returns the groups as written (`_RefiningGroup.written`), in place, beside the kept subtables."""
+    """Group (rule, original) pairs, the original being what stands for the rule when it is kept whole (its format-3 subtable from `pack_lookup`, the rule itself from `_rules_lookup`), preserving per-glyph rule order. Each rule joins the earliest group of its family at or after its stream's last group that takes it (`_place`), or a new group (`_new_group`) or its original subtable goes immediately after that position, at the beginning for a stream's first rule. Singleton-input streams run largest first, with ties in first-seen order and each stream in original rule order. A run containing any multi-glyph input keeps its original order and appends new groups and kept subtables, because input sets that intersect can compete. Returns the groups as written (`_RefiningGroup.written`), in place, beside the kept subtables."""
     groups: list[_RefiningGroup | Any] = []
     if all(len(rule.input) == 1 for rule, _original in entries):
         streams: dict[frozenset[str], list[tuple[LogicalRule, Any]]] = {}
@@ -508,6 +512,51 @@ def _array_context_classes(subtable: Any) -> None:
         setattr(subtable, attribute, array)
 
 
+def _lookup_records(records: tuple[tuple[int, int], ...]) -> list[Any]:
+    ot = _ot()
+    out = []
+    for sequence_index, lookup_index in records:
+        record = ot.SubstLookupRecord()
+        record.SequenceIndex = sequence_index
+        record.LookupListIndex = lookup_index
+        out.append(record)
+    return out
+
+
+def _extension(subtable: Any) -> Any:
+    """The chained-context subtable wrapped in an ExtensionSubst."""
+    extension = _ot().ExtensionSubst()
+    extension.Format = 1
+    extension.ExtensionLookupType = 6
+    extension.ExtSubTable = subtable
+    return extension
+
+
+def _format3_subtable(rule: LogicalRule, order: dict[str, int]) -> Any:
+    """The rule as a format-3 subtable that holds it alone, each slot a Coverage in glyph order."""
+    ot = _ot()
+
+    def coverages(sets: Iterable[frozenset[str]]) -> list[Any]:
+        out = []
+        for candidate in sets:
+            coverage = ot.Coverage()
+            coverage.glyphs = sorted(candidate, key=order.__getitem__)
+            out.append(coverage)
+        return out
+
+    subtable = ot.ChainContextSubst()
+    subtable.Format = 3
+    subtable.BacktrackCoverage = coverages(rule.backtrack)
+    subtable.BacktrackGlyphCount = len(subtable.BacktrackCoverage)
+    subtable.InputCoverage = coverages((rule.input,))
+    subtable.InputGlyphCount = 1
+    subtable.LookAheadCoverage = coverages(rule.lookahead)
+    subtable.LookAheadGlyphCount = len(subtable.LookAheadCoverage)
+    subtable.SubstLookupRecord = _lookup_records(rule.records)
+    subtable.SubstCount = len(subtable.SubstLookupRecord)
+    return subtable
+
+
 def _format2_subtable(group: _Group, order: dict[str, int]) -> Any:
     ot = _ot()
 
@@ -540,12 +589,7 @@ def _format2_subtable(group: _Group, order: dict[str, int]) -> Any:
         packed.InputGlyphCount = 1
         packed.LookAhead = [lookahead_classes[candidate] for candidate in rule.lookahead]
         packed.LookAheadGlyphCount = len(packed.LookAhead)
-        packed.SubstLookupRecord = []
-        for sequence_index, lookup_index in rule.records:
-            record = ot.SubstLookupRecord()
-            record.SequenceIndex = sequence_index
-            record.LookupListIndex = lookup_index
-            packed.SubstLookupRecord.append(record)
+        packed.SubstLookupRecord = _lookup_records(rule.records)
         packed.SubstCount = len(packed.SubstLookupRecord)
         rule_sets.setdefault(input_classes[rule.input], []).append(packed)
 
@@ -566,8 +610,6 @@ def _format2_subtable(group: _Group, order: dict[str, int]) -> Any:
 
 def pack_lookup(lookup: Any, glyph_order: list[str]) -> tuple[int, int, int, int]:
     """Repack one qualifying lookup in place, leaving native format-2 subtables as barriers. Returns (rule count, rule count once refined rules count their pieces, format-2 subtable count including native ones, count of rules kept whole in format 3)."""
-    ot = _ot()
-
     order = {glyph: index for index, glyph in enumerate(glyph_order)}
     inner = _inner_subtables(lookup)
     originals = list(lookup.SubTable)
@@ -609,26 +651,164 @@ def pack_lookup(lookup: Any, glyph_order: list[str]) -> tuple[int, int, int, int
             continue
         subtable = _format2_subtable(group, order)
         _array_context_classes(subtable)
-        if lookup.LookupType == 7:
-            extension = ot.ExtensionSubst()
-            extension.Format = 1
-            extension.ExtensionLookupType = 6
-            extension.ExtSubTable = subtable
-            packed_subtables.append(extension)
-        else:
-            packed_subtables.append(subtable)
+        packed_subtables.append(_extension(subtable) if lookup.LookupType == 7 else subtable)
     lookup.SubTable = packed_subtables
     lookup.SubTableCount = len(packed_subtables)
     return rule_count, packed_rule_count, len(groups) - kept_count, kept_count
 
 
-def pack_font(font: Any, min_subtables: int = MIN_SUBTABLES) -> dict:
-    """Pack every qualifying chained-context lookup in the font's GSUB in place. Returns, per packed lookup, its index, its rule count, its rule count once refined rules count their pieces, its format-2 subtable count, and its count of rules kept whole in format 3."""
+# One bucket of an input glyph: the followers that allow its rule list, or None for the rules with no lookahead, and the rules in the glyph's order.
+_Bucket = tuple[frozenset[str] | None, list[LogicalRule]]
+
+
+def _buckets(rules: list[LogicalRule]) -> list[_Bucket]:
+    """One input glyph's ordered rules as its buckets (the module docstring): the followers that allow the same ordered list of its rules share a bucket. The bucket whose followers hold `ZWNJ` is first, the others follow in the order of the rules they hold, and the rules with no lookahead are a last bucket of their own, with None for its followers, when the glyph has any."""
+    allowed: dict[str, list[int]] = {}
+    for rule in rules:
+        if rule.lookahead:
+            for follower in rule.lookahead[0]:
+                allowed.setdefault(follower, [])
+    bare: list[int] = []
+    for position, rule in enumerate(rules):
+        if rule.lookahead:
+            for follower in rule.lookahead[0]:
+                allowed[follower].append(position)
+        else:
+            bare.append(position)
+            for positions in allowed.values():
+                positions.append(position)
+    followers: dict[tuple[int, ...], set[str]] = {}
+    for follower, positions in allowed.items():
+        followers.setdefault(tuple(positions), set()).add(follower)
+    buckets: list[_Bucket] = [
+        (frozenset(members), [rules[position] for position in positions])
+        for positions, members in sorted(followers.items(), key=lambda item: (ZWNJ not in item[1], item[0]))
+    ]
+    if bare:
+        buckets.append((None, [rules[position] for position in bare]))
+    return buckets
+
+
+def _rules_lookup(
+    rules: list[LogicalRule], order: dict[str, int], like: Any, arrays: bool
+) -> tuple[Any, int, int]:
+    """A lookup of `like`'s type and flag that holds the rules, grouped and refined as `pack_lookup` packs a run (`_group_rules`), with its context ClassDefs as arrays when `arrays`. Returns it with its rule count once refined rules count their pieces and its count of rules kept whole in format 3."""
+    lookup = _ot().Lookup()
+    lookup.LookupType = like.LookupType
+    lookup.LookupFlag = like.LookupFlag
+    if hasattr(like, "MarkFilteringSet"):
+        lookup.MarkFilteringSet = like.MarkFilteringSet
+    subtables = []
+    piece_count = kept_count = 0
+    for group in _group_rules([(rule, rule) for rule in rules], order):
+        if isinstance(group, _Group):
+            subtable = _format2_subtable(group, order)
+            if arrays:
+                _array_context_classes(subtable)
+            piece_count += len(group.rules)
+        else:
+            subtable = _format3_subtable(group, order)
+            kept_count += 1
+            piece_count += 1
+        subtables.append(_extension(subtable) if like.LookupType == 7 else subtable)
+    lookup.SubTable = subtables
+    lookup.SubTableCount = len(subtables)
+    return lookup, piece_count, kept_count
+
+
+def dispatch_lookup(lookups: list[Any], index: int, glyph_order: list[str]) -> dict:
+    """Replace the qualifying lookup at `index` of `lookups`, a LookupList's own list, by an outer lookup that dispatches each input glyph on the glyph after it, and append the nested lookups it names (the module docstring). Returns the lookup's index, its rule count with a rule counted once for each input glyph it covers, that count once a rule counts once a bucket that holds it, the outer lookup's rule count and that count once refined rules count their pieces, the nested lookups' indices, their rule count in pieces, the format-2 subtable count of the outer and nested lookups together, and their count of rules kept whole in format 3. The outer lookup is a new object, and the LookupList's count is the caller's to set."""
+    order = {glyph: position for position, glyph in enumerate(glyph_order)}
+    lookup = lookups[index]
+    sequences = per_glyph_sequences(lookup)
+    glyphs = sorted(sequences, key=order.__getitem__)
+    buckets = {
+        glyph: _buckets(
+            [
+                rule if len(rule.input) == 1 else replace(rule, input=frozenset((glyph,)))
+                for rule in sequences[glyph]
+            ]
+        )
+        for glyph in glyphs
+    }
+    first_nested = len(lookups)
+    outer_rules = [
+        LogicalRule(
+            (), frozenset((glyph,)), () if followers is None else (followers,), ((0, first_nested + depth),)
+        )
+        for glyph in glyphs
+        for depth, (followers, _rules) in enumerate(buckets[glyph])
+    ]
+    piece_count = kept_count = subtable_count = 0
+    nested = []
+    for depth in range(max((len(glyph_buckets) for glyph_buckets in buckets.values()), default=0)):
+        rules = [rule for glyph in glyphs if depth < len(buckets[glyph]) for rule in buckets[glyph][depth][1]]
+        nested_lookup, pieces, kept = _rules_lookup(rules, order, lookup, arrays=False)
+        nested.append(nested_lookup)
+        piece_count += pieces
+        kept_count += kept
+        subtable_count += len(nested_lookup.SubTable)
+    outer, outer_pieces, outer_kept = _rules_lookup(outer_rules, order, lookup, arrays=True)
+    lookups[index] = outer
+    lookups.extend(nested)
+    kept_count += outer_kept
+    return {
+        "lookup_index": index,
+        "rules": sum(len(rules) for rules in sequences.values()),
+        "bucketed_rules": sum(
+            len(rules) for glyph_buckets in buckets.values() for _followers, rules in glyph_buckets
+        ),
+        "outer_rules": len(outer_rules),
+        "outer_packed_rules": outer_pieces,
+        "nested_lookups": list(range(first_nested, first_nested + len(nested))),
+        "nested_packed_rules": piece_count,
+        "format2_subtables": subtable_count + len(outer.SubTable) - kept_count,
+        "kept_format3": kept_count,
+    }
+
+
+def _is_chained_context(lookup: Any) -> bool:
+    if lookup.LookupType == 7:
+        return all(subtable.ExtensionLookupType == 6 for subtable in lookup.SubTable)
+    return lookup.LookupType == 6
+
+
+def per_glyph_buckets(
+    lookups: list[Any], index: int
+) -> dict[str, list[tuple[frozenset[str] | None, int, list[LogicalRule]]]]:
+    """Decompile the dispatched lookup at `index`: for each input glyph, its outer rules in order, each as its follower set (None for the rule with no lookahead), the index of the nested lookup it names, and the ordered rules that lookup holds for the glyph (`per_glyph_sequences`). Consecutive outer rules of a glyph that name one nested lookup are the pieces of one refined rule and come back as one, with the union of their followers. Raises `PackError` when the lookup is not chained-context or an outer rule is not a dispatch: it has a backtrack, more than one lookahead slot, or anything but one record at sequence index 0 naming another chained-context lookup of the list."""
+    if not _is_chained_context(lookups[index]):
+        raise PackError(f"lookup {index} is no chained-context lookup")
+    nested_sequences: dict[int, dict[str, list[LogicalRule]]] = {}
+    out: dict[str, list[tuple[frozenset[str] | None, int, list[LogicalRule]]]] = {}
+    for glyph, rules in per_glyph_sequences(lookups[index]).items():
+        buckets: list[tuple[frozenset[str] | None, int, list[LogicalRule]]] = []
+        for rule in rules:
+            if rule.backtrack or len(rule.lookahead) > 1 or len(rule.records) != 1 or rule.records[0][0] != 0:
+                raise PackError(f"{glyph}: an outer rule is not a dispatch on the glyph after the input")
+            nested = rule.records[0][1]
+            followers = rule.lookahead[0] if rule.lookahead else None
+            if buckets and buckets[-1][1] == nested and followers is not None and buckets[-1][0] is not None:
+                buckets[-1] = (buckets[-1][0] | followers, nested, buckets[-1][2])
+                continue
+            if nested == index or not 0 <= nested < len(lookups) or not _is_chained_context(lookups[nested]):
+                raise PackError(f"{glyph}: an outer rule names lookup {nested}, which is no nested lookup")
+            if nested not in nested_sequences:
+                nested_sequences[nested] = per_glyph_sequences(lookups[nested])
+            buckets.append((followers, nested, nested_sequences[nested].get(glyph, [])))
+        out[glyph] = buckets
+    return out
+
+
+def pack_font(font: Any, min_subtables: int = MIN_SUBTABLES, dispatch: bool = False) -> dict:
+    """Pack every qualifying chained-context lookup in the font's GSUB in place, or with `dispatch` write each as an outer lookup and its nested lookups (`dispatch_lookup`). Returns, per packed lookup, its index, its rule count, its rule count once refined rules count their pieces, its format-2 subtable count, and its count of rules kept whole in format 3, and per dispatched lookup what `dispatch_lookup` returns."""
     packed: list[dict] = []
+    dispatched: list[dict] = []
     if "GSUB" in font:
-        lookups = font["GSUB"].table.LookupList.Lookup
+        lookup_list = font["GSUB"].table.LookupList
+        lookups = lookup_list.Lookup
         glyph_order = font.getGlyphOrder()
-        for index, lookup in enumerate(lookups):
+        for index, lookup in list(enumerate(lookups)):
             if lookup.LookupType not in (6, 7):
                 continue
             if lookup.LookupType == 7 and any(
@@ -636,6 +816,10 @@ def pack_font(font: Any, min_subtables: int = MIN_SUBTABLES) -> dict:
             ):
                 continue
             if not _qualifies(lookup, min_subtables):
+                continue
+            if dispatch:
+                dispatched.append(dispatch_lookup(lookups, index, glyph_order))
+                lookup_list.LookupCount = len(lookups)
                 continue
             rule_count, packed_rule_count, group_count, kept_count = pack_lookup(lookup, glyph_order)
             packed.append(
@@ -647,4 +831,4 @@ def pack_font(font: Any, min_subtables: int = MIN_SUBTABLES) -> dict:
                     "kept_format3": kept_count,
                 }
             )
-    return {"packed_lookups": packed}
+    return {"packed_lookups": packed, "dispatched_lookups": dispatched}
