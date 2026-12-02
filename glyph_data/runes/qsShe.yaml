@@ -88,7 +88,12 @@ policy:
   - exit: baseline
     by: 1
     when:
-      right: {family: qsNo}
+      right:
+        family:
+        - qsDay
+        - qsDay_qsEat
+        - qsDay_qsUtter
+        - qsNo
   resolve: []
   groups: {}
 kern:
