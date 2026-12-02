@@ -4,6 +4,14 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.006
+
+Quikscript Senior kerns a few more letter pairs and sets a comma, period, or ellipsis closer after a quote. Mono and Junior are unchanged.
+
+- Quotes, in Latin text as well as Quikscript: a comma, period, or ellipsis right after ‘ ’ “ ” sits a pixel closer (’. ”, “…), and so does a comma or period right after " or '. The low quotes ‚ „ are unchanged, and so is an ellipsis after a straight quote.
+- A pixel closer: `·I | ·Key`, `·Low | ·See`, and `·No.alt | ·Et` when the letter before ·No.alt joins it at the baseline (`·Pea ~b~ ·No.alt | ·Et`). ·Low stays put before a ·See that joins ·Low, ·At, ·Out, or ·Ooze, and before ·See+Utter and ·See+Eat.
+- `·May | ·Thaw` when the letter before ·May joins it at the x-height (`·Fee ~x~ ·May | ·Thaw`): another pixel closer, two in all.
+
 ### 17.005
 
 Quikscript Senior sets letters after a hyphen-minus as it sets them after the other dashes, so the hyphen doesn’t touch the letter after it. Mono and Junior are unchanged.
