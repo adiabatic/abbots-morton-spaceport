@@ -268,6 +268,23 @@ test('a query names a punctuation mark by its character or its glyph name, with 
   assert.equal(pairFromQuery('no ,', marked), null);
 });
 
+test('a query of pasted Quikscript names the runes its Private Use Area characters are typed with, as their names would', () => {
+  const char = (name) => String.fromCodePoint(inventory.runes.find((one) => one.name === name).letters[0]);
+  const [day, no, utter] = [char('qsDay'), char('qsNo'), char('qsUtter')];
+  assert.deepEqual(pairFromQuery(`${day}${no}`, model), { lead: rune('qsDay'), follow: rune('qsNo') });
+  assert.deepEqual(pairFromQuery(` ${day} ${no} `, model), { lead: rune('qsDay'), follow: rune('qsNo') });
+  assert.deepEqual(pairFromQuery(`${day}·no`, model), { lead: rune('qsDay'), follow: rune('qsNo') });
+  assert.deepEqual(pairFromQuery(`${day}${utter}`, model), { lead: rune('qsDay'), follow: rune('qsUtter') }, 'two letters, never their ligature');
+  assert.deepEqual(pairFromQuery(`${no}‌${day}`, model), { lead: rune('qsNo'), follow: rune('qsDay') }, 'a ZWNJ is ignored');
+  assert.deepEqual(pairFromQuery(`${no}︀${day}︁`, model), { lead: rune('qsNo'), follow: rune('qsDay') }, 'variation selectors are ignored');
+  assert.equal(pairFromQuery(day, model), null);
+  assert.equal(pairFromQuery(`${day}${no}${day}`, model), null);
+  const angled = indexInventory({ ...inventory, runes: [...inventory.runes, { name: 'qsAngleParenLeft', label: 'qsAngleParenLeft', letters: [0xe66e], glyph: true }, { name: 'period', label: '.', letters: [0x2e], glyph: true }] });
+  const at = (name) => angled.runeIndex.get(name);
+  assert.deepEqual(pairFromQuery(`\u{E66E}${no}`, angled), { lead: at('qsAngleParenLeft'), follow: at('qsNo') });
+  assert.deepEqual(pairFromQuery(`${no}.`, angled), { lead: at('qsNo'), follow: at('period') });
+});
+
 test('a query names a pair of runes by their letters, ligatures with a plus', () => {
   assert.deepEqual(pairFromQuery('·no·tea', model), { lead: rune('qsNo'), follow: rune('qsTea') });
   assert.deepEqual(pairFromQuery('No Tea', model), { lead: rune('qsNo'), follow: rune('qsTea') });

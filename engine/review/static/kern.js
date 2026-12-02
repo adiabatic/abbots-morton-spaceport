@@ -232,11 +232,21 @@ function normalName(name) {
   return name.toLowerCase().replace(/[·.’'\-\s]/gu, '');
 }
 
-// The rune pair a query names, `·no·tea` or `no tea` or `·day+utter·tea`, as two rune indexes, or null when the query does not name exactly two runes the inventory has. A punctuation mark is named by its character or its glyph name, with a space between the two names: `no .`, `“ pea`, `tea periodcentered.lowered`.
+// The invisible characters pasted Quikscript text may hold between its letters: ZWNJ, ZWJ, and the variation selectors that pick a letter's alternate.
+const PASTED_IGNORABLES = /[‌‍︀-️]/gu;
+
+function isPrivateUse(codepoint) {
+  return codepoint >= 0xe000 && codepoint <= 0xf8ff;
+}
+
+// The rune pair a query names, `·no·tea` or `no tea` or `·day+utter·tea`, as two rune indexes, or null when the query does not name exactly two runes the inventory has. A punctuation mark is named by its character or its glyph name, with a space between the two names: `no .`, `“ pea`, `tea periodcentered.lowered`. A Private Use Area character a rune is typed with alone (a letter, or a mark such as qsAngleParenLeft) names that rune wherever it stands, so pasted Quikscript text names its two letters as their typed names do: the two characters of ·Day·Utter name ·Day and ·Utter, never their ligature. ZWNJ, ZWJ and variation selectors are ignored.
 export function pairFromQuery(query, model) {
   const byName = new Map();
   const exact = new Map();
+  const typed = new Map();
   for (const [index, rune] of model.doc.runes.entries()) {
+    const letters = rune.letters ?? [];
+    if (letters.length === 1 && isPrivateUse(letters[0]) && !typed.has(letters[0])) typed.set(letters[0], rune.glyph ? rune.name : rune.label);
     if (rune.glyph) {
       exact.set(rune.label, index);
       exact.set(rune.name, index);
@@ -246,7 +256,11 @@ export function pairFromQuery(query, model) {
     byName.set(normalName(rune.name.replace(/^qs/u, '').replaceAll('_qs', '+')), index);
   }
   const find = (token) => exact.get(token) ?? exact.get(token.replace(/^·(?=.)/u, '')) ?? byName.get(normalName(token));
-  const spaced = String(query ?? '')
+  const text = Array.from(String(query ?? '').replace(PASTED_IGNORABLES, ''), (char) => {
+    const name = typed.get(char.codePointAt(0));
+    return name === undefined ? char : ` ${name} `;
+  }).join('');
+  const spaced = text
     .trim()
     .split(/\s+/u)
     .filter((token) => token !== '');
@@ -254,7 +268,7 @@ export function pairFromQuery(query, model) {
     const found = spaced.map(find);
     return found.some((index) => index === undefined) ? null : { lead: found[0], follow: found[1] };
   }
-  const tokens = String(query ?? '')
+  const tokens = text
     .split(/[·.\s]+/u)
     .filter((token) => token !== '');
   if (tokens.length !== 2) return null;

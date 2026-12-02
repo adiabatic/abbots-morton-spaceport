@@ -332,7 +332,7 @@ export function createKernView({ root, toast, writeSelection }) {
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.setAttribute('aria-keyshortcuts', '/');
-    input.title = 'Jump to a pair of letters: their names joined with middots or spaces (·no·tea, no tea), a ligature’s with a plus (·day+utter·tea). A punctuation mark is its character or its glyph name, with a space between the two (no . or “ pea).';
+    input.title = 'Jump to a pair of letters: their names joined with middots or spaces (·no·tea, no tea), a ligature’s with a plus (·day+utter·tea), or the two Quikscript characters themselves, pasted. A punctuation mark is its character or its glyph name, with a space between the two (no . or “ pea).';
     jump.append('Pair ', input);
     const sections = el('div', 'kern-scope-toggle kern-sections');
     sections.setAttribute('role', 'group');
