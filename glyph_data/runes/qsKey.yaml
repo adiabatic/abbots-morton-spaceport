@@ -52,7 +52,11 @@ policy:
   - sole
   refuse: []
   prefer: []
-  extend: []
+  extend:
+  - exit: baseline
+    by: 1
+    when:
+      right: {family: qsYe}
   contract:
   - exit: baseline
     by: 1
