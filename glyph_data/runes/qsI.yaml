@@ -144,6 +144,7 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {right: {family: qsKey}, by: -1}
 - {right: {family: qsVie}, by: -1}
 - {right: {family: qsWay}, by: -2}
 - {right: {family: qsWay, stance: half}, by: -4}
