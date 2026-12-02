@@ -11,6 +11,7 @@ import {
   SECTION_AFTER,
   SECTION_BEFORE,
   SECTION_LETTERS,
+  SECTION_MARKS,
   WORD,
   blockOf,
   builtValue,
@@ -209,7 +210,7 @@ const marked = indexInventory({
 });
 const markAt = (name) => marked.runeIndex.get(name);
 
-test('an inventory with punctuation marks has three grids: letters, a letter before a mark, and a mark before a letter', () => {
+test('an inventory with punctuation marks has four grids: letters, a letter before a mark, a mark before a letter, and two marks', () => {
   assert.equal(hasMarks(model), false);
   assert.equal(hasMarks(marked), true);
   const letters = [...inventory.runes.keys()];
@@ -217,13 +218,17 @@ test('an inventory with punctuation marks has three grids: letters, a letter bef
   assert.deepEqual(sectionAxes(marked, SECTION_LETTERS), { rows: letters, cols: letters });
   assert.deepEqual(sectionAxes(marked, SECTION_AFTER), { rows: letters, cols: marks });
   assert.deepEqual(sectionAxes(marked, SECTION_BEFORE), { rows: marks, cols: letters });
+  assert.deepEqual(sectionAxes(marked, SECTION_MARKS), { rows: marks, cols: marks });
   assert.deepEqual(sectionAxes(model, SECTION_AFTER), { rows: letters, cols: letters }, 'with no mark every section is the letters');
+  assert.deepEqual(sectionAxes(model, SECTION_MARKS), { rows: letters, cols: letters });
   assert.equal(sectionOf(marked, { row: 0, col: 1 }), SECTION_LETTERS);
   assert.equal(sectionOf(marked, { row: 0, col: marks[0] }), SECTION_AFTER);
   assert.equal(sectionOf(marked, { row: marks[1], col: 0 }), SECTION_BEFORE);
+  assert.equal(sectionOf(marked, { row: marks[0], col: marks[1] }), SECTION_MARKS);
   assert.equal(nextSection(marked, SECTION_LETTERS), SECTION_AFTER);
   assert.equal(nextSection(marked, SECTION_AFTER), SECTION_BEFORE);
-  assert.equal(nextSection(marked, SECTION_BEFORE), SECTION_LETTERS);
+  assert.equal(nextSection(marked, SECTION_BEFORE), SECTION_MARKS);
+  assert.equal(nextSection(marked, SECTION_MARKS), SECTION_LETTERS);
   assert.equal(nextSection(model, SECTION_LETTERS), SECTION_LETTERS);
 });
 
@@ -235,6 +240,12 @@ test('a section opens at the cursor’s own letter, and the two mark sections ex
   assert.deepEqual(sectionCursor(marked, SECTION_BEFORE, { row: no, col: period }), { row: period, col: no });
   assert.deepEqual(sectionCursor(marked, SECTION_AFTER, { row: period, col: no }), { row: no, col: period });
   assert.deepEqual(sectionCursor(marked, SECTION_LETTERS, { row: period, col: tea }), { row: tea, col: tea });
+  const lowered = markAt('periodcentered.lowered');
+  assert.deepEqual(sectionCursor(marked, SECTION_MARKS, { row: no, col: period }), { row: period, col: period }, 'the mark the cursor has, on both axes');
+  assert.deepEqual(sectionCursor(marked, SECTION_MARKS, { row: period, col: no }), { row: period, col: period });
+  assert.deepEqual(sectionCursor(marked, SECTION_MARKS, { row: no, col: tea }), { row: period, col: period }, 'with no mark, the first row and column');
+  assert.deepEqual(sectionCursor(marked, SECTION_BEFORE, { row: period, col: lowered }), { row: period, col: 0 });
+  assert.deepEqual(sectionCursor(marked, SECTION_AFTER, { row: period, col: lowered }), { row: 0, col: lowered });
 });
 
 test('in a section the grid’s moves go through its rows and columns alone, held at its edges', () => {

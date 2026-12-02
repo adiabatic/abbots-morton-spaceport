@@ -332,7 +332,7 @@ class ScriptRegistry:
     )  # selector code point -> its sequences; only the font compile reads them (`run_build.mint_variation_glyphs`), so the spec dump leaves them out
     kern_glyphs: tuple[str, ...] = field(
         default=(), metadata={KERNEL_FIELD: False}
-    )  # the glyphs outside the alphabet that kern against the letters, by compiled glyph name, in the registry's order; only engine/pipeline/kern.py and what reads its result use them, so the spec dump leaves them out
+    )  # the glyphs outside the alphabet that kern against the letters and each other, by compiled glyph name, in the registry's order; only engine/pipeline/kern.py and what reads its result use them, so the spec dump leaves them out
 
     def y_of(self, height: Height) -> int:
         return self.heights[height]
@@ -415,7 +415,7 @@ KERN_GLYPH_STANCE = "#glyph"
 
 @dataclass(frozen=True)
 class KernGlyph:
-    """A glyph outside the alphabet that kerns against the letters (doc/kerning-design.md §9): a punctuation mark the registry's `kern_glyphs` lists. `name` is its compiled glyph name in Senior, `record` its drawing with the advance the font compiles it at, and `kern` the records of its own `kern:` list, each naming the letters that follow it."""
+    """A glyph outside the alphabet that kerns against the letters and the other kern glyphs (doc/kerning-design.md §9): a punctuation mark the registry's `kern_glyphs` lists. `name` is its compiled glyph name in Senior, `record` its drawing with the advance the font compiles it at, and `kern` the records of its own `kern:` list, each naming the letters or the marks that follow it."""
 
     name: str
     record: GlyphRecord

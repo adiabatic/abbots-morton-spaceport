@@ -1404,7 +1404,7 @@ def _load_kern_glyphs(
 
     Each name must be listed once, be no rune, and have a record in the file (`kern_glyph_key`) that is a plain drawing: rows of one width with ink, and no key but `_KERN_GLYPH_KEYS`. Such a record compiles in Senior at its width plus one blank pixel on each side, less the Senior tightening's pixel when its name marks it as a Quikscript glyph (`font_assembly.build_font` trims those alone), and its `GlyphRecord` carries that advance, which the kern inventory checks against the compiled font (`kern_inventory.check_positions`).
 
-    A record's `kern:` list becomes its records (`_glyph_kern_records`), with no `glyph` follower, since a pair of two marks is not kerned. A `kern:` list anywhere else in the file is an error: on a glyph the registry does not list, or on the plain record of a glyph whose `.prop` record the proportional fonts draw. A registry that lists no kern glyph never opens the file, so a test registry without them loads beside any glyph file.
+    A record's `kern:` list becomes its records (`_glyph_kern_records`), whose `glyph` followers name marks of `names`. A `kern:` list anywhere else in the file is an error: on a glyph the registry does not list, or on the plain record of a glyph whose `.prop` record the proportional fonts draw. A registry that lists no kern glyph never opens the file, so a test registry without them loads beside any glyph file.
     """
     seen: set[str] = set()
     for index, name in enumerate(names):
@@ -1490,7 +1490,7 @@ def _load_kern_glyphs(
             provenance=f"{context.file}:{where}",
         )
         records = _glyph_kern_records(
-            definition.get("kern") or [], f"{where}.kern", name, checker, context, runes, classes
+            definition.get("kern") or [], f"{where}.kern", name, checker, context, runes, classes, seen
         )
         kern_glyphs[name] = KernGlyph(name=name, record=record, kern=KernBlock(records=records))
     groups = _load_kern_groups(
@@ -1507,8 +1507,9 @@ def _glyph_kern_records(
     context: _FileContext,
     runes: dict[str, Rune],
     classes: dict[str, frozenset[str]],
+    kern_glyphs: Collection[str],
 ) -> tuple[KernRecord, ...]:
-    """Build the records of one kern list of the glyph file, a kern glyph's own or a kern group's, at the key path `where`: each is checked against the rune schema's `glyphKernBlock` and its follower as a rune's is (`_check_kern_follower`), with no rune-local group to resolve a `class` against, and a `glyph` follower is refused. `owner_name` is the kern glyph or the group that holds the list. A list the schema refuses gives no record."""
+    """Build the records of one kern list of the glyph file, a kern glyph's own or a kern group's, at the key path `where`: each is checked against the rune schema's `glyphKernBlock` and its follower as a rune's is (`_check_kern_follower`), with no rune-local group to resolve a `class` against, and a `glyph` follower naming one of the registry's kern glyphs (`kern_glyphs`). `owner_name` is the kern glyph or the group that holds the list. A list the schema refuses gives no record."""
     problems = checker.check(raw_records)
     for problem_path, message in problems:
         joiner = "" if problem_path.startswith("[") or not problem_path else "."
@@ -1520,13 +1521,16 @@ def _glyph_kern_records(
     for record_index, item in enumerate(raw_records):
         record_path = f"{where}[{record_index}]"
         right = _kern_follower(item["right"])
-        if right.glyph:
-            context.error(
-                f"{record_path}.right.glyph",
-                "a kern glyph's record names the letters that follow it; a pair of two punctuation marks is not kerned here",
-            )
-            continue
-        _check_kern_follower(right, f"{record_path}.right", owner, runes, classes, context, frozenset(runes))
+        _check_kern_follower(
+            right,
+            f"{record_path}.right",
+            owner,
+            runes,
+            classes,
+            context,
+            frozenset(runes),
+            frozenset(kern_glyphs),
+        )
         records.append(
             KernRecord(
                 rune=owner_name,
@@ -1585,7 +1589,14 @@ def _load_kern_groups(
             glyphs=members,
             kern=KernBlock(
                 records=_glyph_kern_records(
-                    definition.get("kern") or [], f"{where}.kern", name, checker, context, runes, classes
+                    definition.get("kern") or [],
+                    f"{where}.kern",
+                    name,
+                    checker,
+                    context,
+                    runes,
+                    classes,
+                    listed,
                 )
             ),
         )

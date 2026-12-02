@@ -1153,7 +1153,7 @@ class KernRoutes:
             raise Refused("refused", str(refusal)) from None
 
     def _check_runes(self, sets: list[EditSet], spec: ResolvedSpec) -> None:
-        """Refuse a delta that names a rune or a kern glyph the loaded spec does not hold, by its exact name, as the leading or the following side of any set, whatever the set's value, and one that names two kern glyphs, since a pair of two marks is not kerned."""
+        """Refuse a delta that names a rune or a kern glyph the loaded spec does not hold, by its exact name, as the leading or the following side of any set, whatever the set's value."""
         for one in sets:
             for rune in (one.scope.rune, one.scope.follow_rune):
                 if rune not in spec.runes and rune not in spec.kern_glyphs:
@@ -1161,11 +1161,6 @@ class KernRoutes:
                         "refused",
                         f"{rune} is no rune of the alphabet the server loads, and no kern glyph of the registry (names are case-sensitive)",
                     )
-            if one.scope.rune in spec.kern_glyphs and one.scope.follow_rune in spec.kern_glyphs:
-                raise Refused(
-                    "refused",
-                    f"{one.scope.rune} and {one.scope.follow_rune} are both punctuation marks, and a pair of two marks is not kerned here",
-                )
 
     def _conflict(self, file: str, block: str, message: str) -> Refused:
         return Refused(

@@ -78,7 +78,7 @@
       }
     },
     "kern_glyphs": {
-      "description": "The glyphs outside the alphabet that kern against the letters: punctuation marks of glyph_data/punctuation.yaml, each by its glyph name in the proportional fonts (`period` for the record `period.prop`), in code-point order. The kern stage gives each a side on either face, a rune's kern record names one with `right: {glyph: …}`, the mark's own entry holds the pairs it leads in a `kern:` list, beside the lists it shares with other marks under that file's `kern_groups`, and the review app's kerning view shows a row and a column for each.",
+      "description": "The glyphs outside the alphabet that kern against the letters and each other: punctuation marks of glyph_data/punctuation.yaml, each by its glyph name in the proportional fonts (`period` for the record `period.prop`), in code-point order. The kern stage gives each a side on either face, a rune's kern record names one with `right: {glyph: …}`, the mark's own entry holds the pairs it leads in a `kern:` list, beside the lists it shares with other marks under that file's `kern_groups`, and the review app's kerning view shows a row and a column for each, in the grids with the letters and in the grid of marks.",
       "type": "array",
       "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[a-z0-9]+)*$"}
     },

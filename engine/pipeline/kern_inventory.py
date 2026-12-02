@@ -11,7 +11,7 @@
 5. For a pair the ss10 overlay reaches, the two letters under ss10, which settle nothing: each letter is its copy.
 6. Otherwise none: the view draws the pair's first member cells side by side and marks the pair as having no witness text. A pair that a break mid-word reaches takes a witness across a ZWNJ or under ss10 only when the earlier steps found it none.
 
-**Kern glyphs** (doc/kerning-design.md section 9). The registry's punctuation marks are runes of the inventory, listed after the letters and flagged `glyph`, each one glyph with one side on each face. A witness text may hold them: `glyph_settle` cuts a text at each mark, since the font settles the letters on either side of one as at a run edge, settles the pieces through the kernel, and puts the mark's cell between them, and it turns the namer dot's boundary slot into the cell of the glyph the font draws there. The ladder's steps type a mark with its code point (`glyph_codepoints`) and are otherwise the letters' own, the lowered namer dot taking a letter after it that the font lowers it before, and the Manual's words keep the marks written against them (`manual_words`).
+**Kern glyphs** (doc/kerning-design.md section 9). The registry's punctuation marks are runes of the inventory, listed after the letters and flagged `glyph`, each one glyph with one side on each face. A witness text may hold them: `glyph_settle` cuts a text at each mark, since the font settles the letters on either side of one as at a run edge, settles the pieces through the kernel, and puts the mark's cell between them, and it turns the namer dot's boundary slot into the cell of the glyph the font draws there. The ladder's steps type a mark with its code point (`glyph_codepoints`) and are otherwise the letters' own, the lowered namer dot taking a letter after it that the font lowers it before, and the Manual's words keep the marks written against them (`manual_words`). Two marks meet as two letters do (`kern.mark_pairs`), so the second step types a pair of them as its two characters.
 
 **Positions.** `place` gives each glyph's pen position from the glyph records alone: a join puts the next glyph at the left glyph's exit anchor less the right glyph's entry anchor, a break at the left glyph's compiled advance (`kern.advance`), and a ZWNJ advances nothing. These are the offsets `defects._check_contact` places a pair at. When the build hands it the compiled font, `check_positions` shapes every text with HarfBuzz with `kern` off and checks each glyph's name and pen position against the inventory, and a disagreement raises `KernInventoryError`. HarfBuzz draws a ZWNJ as the `space` glyph, so either name passes there.
 
@@ -172,7 +172,7 @@ def manual_words(
 ) -> list[tuple[int, ...]]:
     """Return the Manual's words: every run of Quikscript letters and ZWNJs in the pages, numeric character references decoded, with any ZWNJ at either end dropped, whose letters `letters` (the alphabet's code points) all holds, without repeats and sorted. A run with a letter the alphabet lacks is left out whole rather than cut around it.
 
-    With `marks`, the code points of the kern glyphs (`glyph_codepoints`), a word keeps the marks written against it, so the inventory holds the Manual's own meetings of a letter and a mark: a run is then letters, ZWNJs and marks with at least one letter, read from the page's text with its tags taken out, so an attribute's quotation marks are no word's. Where two marks stand together the run is cut between them, the first staying with what comes before and the second with what comes after, since a pair of two marks is no facing pair and no text of the inventory holds one.
+    With `marks`, the code points of the kern glyphs (`glyph_codepoints`), a word keeps the marks written against it, so the inventory holds the Manual's own meetings of a letter and a mark, and of two marks: a run is then letters, ZWNJs and marks with at least one letter, read from the page's text with its tags taken out, so an attribute's quotation marks are no word's.
     """
     alphabet = frozenset(letters)
     marked = frozenset(marks) - alphabet - {ZWNJ}
@@ -196,37 +196,16 @@ def manual_words(
                 source,
             )
         for run in pattern.findall(text):
-            for piece in _cut_between_marks(run, marked):
-                word = tuple(ord(char) for char in piece.strip(chr(ZWNJ)))
-                if (
-                    word
-                    and any(codepoint in alphabet for codepoint in word)
-                    and all(
-                        codepoint == ZWNJ or codepoint in alphabet or codepoint in marked
-                        for codepoint in word
-                    )
-                ):
-                    words.add(word)
+            word = tuple(ord(char) for char in run.strip(chr(ZWNJ)))
+            if (
+                word
+                and any(codepoint in alphabet for codepoint in word)
+                and all(
+                    codepoint == ZWNJ or codepoint in alphabet or codepoint in marked for codepoint in word
+                )
+            ):
+                words.add(word)
     return sorted(words)
-
-
-def _cut_between_marks(run: str, marks: frozenset[int]) -> list[str]:
-    """Return `run` cut wherever two marks stand together, ZWNJs between them aside, as `manual_words` says: each piece holds no two marks without a letter between them."""
-    if not marks:
-        return [run]
-    pieces: list[str] = []
-    start = 0
-    last_mark: int | None = None
-    for index, char in enumerate(run):
-        if ord(char) in marks:
-            if last_mark is not None:
-                pieces.append(run[start : last_mark + 1])
-                start = index
-            last_mark = index
-        elif ord(char) != ZWNJ:
-            last_mark = None
-    pieces.append(run[start:])
-    return pieces
 
 
 def inventory_stamp(tables_inputs: str, pages: Mapping[str, bytes | None]) -> dict:
@@ -596,10 +575,6 @@ class _Search:
                 self.result.groups[group] = (index_of_text, gap)
                 continue
             pair = self.pair_of.get(member)
-            if pair is None and is_kern_glyph_cell(left) and is_kern_glyph_cell(right):
-                raise KernInventoryError(
-                    f"{self._text_name(text)} sets the kern glyphs {left.rune} and {right.rune} side by side; a pair of two marks is no facing pair, and no text of the inventory holds one"
-                )
             if pair is None:
                 raise KernInventoryError(
                     f"{self._text_name(text)} breaks between {cell_label(self.spec, left)} and {cell_label(self.spec, right)} under {text.config}, which no facing pair holds"

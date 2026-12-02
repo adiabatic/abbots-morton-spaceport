@@ -52,15 +52,17 @@ export function indexInventory(doc) {
   return { doc, runeIndex, runePairs, pairKeys, pairByKey, size: doc.runes.length, letters, marks };
 }
 
-// The grid's sections (doc/kerning-design.md section 9). The grid shows one at a time: every letter before every letter, every letter before every punctuation mark, or every mark before every letter. A pair of two marks is not kerned, so no section holds one.
+// The grid's sections (doc/kerning-design.md section 9). The grid shows one at a time: every letter before every letter, every letter before every punctuation mark, every mark before every letter, or every mark before every mark.
 export const SECTION_LETTERS = 'letters';
 export const SECTION_AFTER = 'after';
 export const SECTION_BEFORE = 'before';
-export const SECTIONS = [SECTION_LETTERS, SECTION_AFTER, SECTION_BEFORE];
+export const SECTION_MARKS = 'marks';
+export const SECTIONS = [SECTION_LETTERS, SECTION_AFTER, SECTION_BEFORE, SECTION_MARKS];
 const SECTION_LABELS = {
   [SECTION_LETTERS]: 'Letter · letter',
   [SECTION_AFTER]: 'Letter · mark',
   [SECTION_BEFORE]: 'Mark · letter',
+  [SECTION_MARKS]: 'Mark · mark',
 };
 
 export function sectionLabel(section) {
@@ -78,17 +80,21 @@ export function sectionAxes(model, section) {
   const marks = model.marks ?? [];
   if (section === SECTION_AFTER && marks.length > 0) return { rows: letters, cols: marks };
   if (section === SECTION_BEFORE && marks.length > 0) return { rows: marks, cols: letters };
+  if (section === SECTION_MARKS && marks.length > 0) return { rows: marks, cols: marks };
   return { rows: letters, cols: letters };
 }
 
-// The section that holds the grid cursor: a mark as the second rune is `after`, a mark as the first is `before`, and two letters are `letters`.
+// The section that holds the grid cursor: two marks are `marks`, a mark as the second rune alone is `after`, a mark as the first alone is `before`, and two letters are `letters`.
 export function sectionOf(model, cursor) {
-  if (model.doc.runes[cursor.col]?.glyph) return SECTION_AFTER;
-  if (model.doc.runes[cursor.row]?.glyph) return SECTION_BEFORE;
+  const leadMark = Boolean(model.doc.runes[cursor.row]?.glyph);
+  const followMark = Boolean(model.doc.runes[cursor.col]?.glyph);
+  if (leadMark && followMark) return SECTION_MARKS;
+  if (followMark) return SECTION_AFTER;
+  if (leadMark) return SECTION_BEFORE;
   return SECTION_LETTERS;
 }
 
-// The cursor a section opens at when the grid cursor is outside it: the cursor's own letter where it has one, against the section's first row or column.
+// The cursor a section opens at when the grid cursor is outside it: the cursor's own letter or mark where the section has a row or column for it, and otherwise the section's first row or column.
 export function sectionCursor(model, section, cursor) {
   const axes = sectionAxes(model, section);
   const row = axes.rows.includes(cursor.row) ? cursor.row : axes.rows.includes(cursor.col) ? cursor.col : axes.rows[0];

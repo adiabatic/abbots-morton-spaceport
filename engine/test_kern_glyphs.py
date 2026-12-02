@@ -193,6 +193,13 @@ class TestTheLoader:
         assert record.provenance.file.endswith("punctuation.yaml")
         assert record.provenance.path == "glyphs.quotedblleft.prop.kern[0]"
 
+    def test_a_mark_s_record_names_another_mark_with_glyph(self, tmp_path):
+        spec = load(
+            tmp_path, punctuation=with_kern("period", "- {right: {glyph: [quotedblleft, period]}, by: -1}\n")
+        )
+        (record,) = spec.kern_glyphs["period"].kern.records
+        assert record.right.glyph == ("quotedblleft", "period") and record.right.family == ()
+
     def test_a_rune_s_record_names_a_mark_with_glyph(self, tmp_path):
         spec = load(tmp_path, {"qsNo": [{"right": {"glyph": ["period", "quotedblleft"]}, "by": -1}]})
         (record,) = spec.runes["qsNo"].kern.records
@@ -249,8 +256,12 @@ class TestTheLoader:
                 "does not list it",
             ),
             (
-                with_kern("period", "- {right: {glyph: quotedblleft}, by: -1}\n"),
-                "a pair of two punctuation marks is not kerned",
+                with_kern("period", "- {right: {glyph: comma}, by: -1}\n"),
+                "is not one of the registry's kern_glyphs",
+            ),
+            (
+                with_kern("period", "- {right: {glyph: quotedblleft, family: qsTea}, by: -1}\n"),
+                "`glyph` stands alone",
             ),
             (
                 with_kern("period", "- {stance: full, right: {family: qsTea}, by: -1}\n"),
@@ -291,7 +302,25 @@ class TestTheBreaks:
         found = members(resolve(spec))
         assert {(IT, PERIOD), (NO_LOOP, PERIOD), (PERIOD, TEA_FULL), (PERIOD, IT)} <= found
         assert (NO_FLIPPED, PERIOD) not in found and (PERIOD, TEA_HALF) not in found
-        assert (PERIOD, PERIOD) not in found
+
+    def test_every_mark_meets_every_mark_but_the_lowered_dot_leads_none(self, tmp_path):
+        spec = load(tmp_path)
+        resolution = resolve(spec)
+        found = members(resolution)
+        marks = [kern_glyph_cell(name) for name in MARKS]
+        for lead in marks:
+            for follow in marks:
+                assert ((lead, follow) in found) == (lead != LOWERED), (lead.rune, follow.rune)
+        (pair,) = [
+            one
+            for one in resolution.pairs
+            if (one.leading.name, one.following.name) == ("period", "quotedblleft")
+        ]
+        assert pair.members == ((PERIOD, QUOTE_CELL),)
+        assert pair.configs == (
+            "default",
+            *kern.overlay_configs(spec),
+        ), "in every configuration, the overlay's too"
 
     def test_a_zwnj_between_a_mark_and_a_letter_changes_neither_glyph(self, tmp_path):
         spec = load(tmp_path, marks=("period",))
@@ -338,7 +367,8 @@ class TestTheBreaks:
         beside = kern.glyph_breaks(spec, built, labels, {}, (kern.GLYPH_ADJACENT,))
         across = kern.glyph_breaks(spec, built, labels, {}, (kern.GLYPH_ACROSS_ZWNJ,))
         assert (IT, PERIOD) in beside and (NO_FLIPPED, PERIOD) not in beside
-        assert set(across) == {(NO_FLIPPED, PERIOD), (PERIOD, TEA_FULL_LOCKED)}
+        assert set(across) == {(NO_FLIPPED, PERIOD), (PERIOD, TEA_FULL_LOCKED), (PERIOD, PERIOD)}
+        assert (PERIOD, PERIOD) in beside, "two marks meet side by side and across a ZWNJ alike"
 
     def test_tables_whose_heads_list_no_edge_cells_are_refused(self, tmp_path):
         spec = load(tmp_path, marks=("period",))
@@ -403,6 +433,32 @@ class TestTheRecords:
             if (pair.leading.name, pair.following.name) == ("period", "qsTea")
         ]
         assert str(pair.deciders[0]).endswith("punctuation.yaml:glyphs.period.prop.kern[0]")
+
+    def test_a_mark_s_record_decides_the_mark_before_another_mark(self, tmp_path):
+        spec = load(
+            tmp_path,
+            punctuation=with_kern(
+                "period", "- {right: {family: qsTea}, by: -2}\n- {right: {glyph: quotedblleft}, by: -1}\n"
+            ),
+            marks=("period", "quotedblleft"),
+        )
+        found = values(resolve(spec))
+        assert found[("period", "quotedblleft")] == -1 and found[("period", "qsTea")] == -2
+        assert found[("period", "period")] == 0 and found[("quotedblleft", "period")] == 0
+
+    def test_a_group_s_record_for_a_mark_decides_it_after_every_member(self, tmp_path):
+        spec = load(
+            tmp_path,
+            punctuation=with_groups(
+                BOTH.replace("{family: qsTea}, by: -2", "{glyph: period}, by: -1"),
+                with_kern("quotedblleft", "- {right: {glyph: period}, by: 0}\n"),
+            ),
+            marks=("period", "quotedblleft"),
+        )
+        found = values(resolve(spec))
+        assert found[("period", "period")] == -1, "the group's record"
+        assert found[("quotedblleft", "period")] == 0, "the mark's own record outranks its group's"
+        assert found[("period", "quotedblleft")] == 0
 
     def test_a_record_without_glyph_matches_no_mark_however_broad(self, tmp_path):
         spec = load(
@@ -558,8 +614,8 @@ class TestTheGroups:
             (BOTH.replace("quotedblleft", "comma"), "which the registry's kern_glyphs does not list"),
             (BOTH.replace("both:", "period:"), "is a glyph of this file"),
             (
-                BOTH.replace("{family: qsTea}", "{glyph: period}"),
-                "a pair of two punctuation marks is not kerned",
+                BOTH.replace("{family: qsTea}", "{glyph: comma}"),
+                "is not one of the registry's kern_glyphs",
             ),
             (BOTH.replace("  glyphs: [period, quotedblleft]\n", ""), "kern_groups.both"),
             (BOTH.replace("  kern:", "  except: [period]\n  kern:"), "kern_groups.both"),
@@ -919,10 +975,21 @@ class TestTheRoutes:
         assert (status, reply["status"]) == (409, "conflict")
         assert reply["block"]["text"] == "kern:\n- {right: {family: qsTea}, by: -1}\n"
 
-    def test_a_pair_of_two_marks_and_a_name_the_spec_lacks_are_refused(self, tmp_path):
+    def test_a_mark_before_a_mark_is_written_to_the_first_mark_s_entry(self, tmp_path):
         tree = MarkedTree(tmp_path)
         status, reply = tree.set("quotedblleft", "period", -1)
-        assert status == 422 and "pair of two marks is not kerned" in reply["message"]
+        assert (status, reply["status"]) == (200, "applied"), reply
+        assert tree.glyphs_path.read_text() == with_kern(
+            "quotedblleft", "- {right: {glyph: period}, by: -1}\n"
+        )
+        assert live(reply)[("quotedblleft", "period")] == -1
+        assert reply["changes"][0]["scope"] == "quotedblleft | period"
+        status, reply = tree.set("quotedblleft", "period", None)
+        assert status == 200, reply
+        assert tree.glyphs_path.read_text() == PUNCTUATION
+
+    def test_a_name_the_spec_lacks_is_refused(self, tmp_path):
+        tree = MarkedTree(tmp_path)
         status, reply = tree.set("qsNo", "comma", -1)
         assert status == 422 and "no kern glyph of the registry" in reply["message"]
         assert tree.glyphs_path.read_text() == PUNCTUATION
@@ -980,10 +1047,27 @@ class TestTheInventory:
             (0xE670, 0xE652, 0x2E),
         ]
 
-    def test_a_run_is_cut_between_two_marks_so_no_text_holds_a_pair_of_them(self):
-        cut = kern_inventory._cut_between_marks("a.“b“", frozenset({0x2E, 0x201C}))
-        assert cut == ["a.", "“b“"]
-        assert kern_inventory._cut_between_marks("ab", frozenset()) == ["ab"]
+    def test_two_marks_written_together_stay_in_one_word(self):
+        page = "<p>\ue670.\u201c\ue652 ..\u201c</p>".encode()
+        pages = {kern_inventory.MANUAL_PAGES[0]: page, kern_inventory.MANUAL_PAGES[1]: None}
+        found = kern_inventory.manual_words(pages, [0xE670, 0xE652], [0x2E, 0x201C])
+        assert found == [(0xE670, 0x2E, 0x201C, 0xE652)], "a run of marks with no letter is no word"
+
+    def test_a_text_of_two_marks_settles_to_their_two_cells(self, tmp_path):
+        spec = load(tmp_path)
+
+        def settle(texts, _config) -> list[list[kern_inventory.Slot] | None]:
+            slots: dict[int, kern_inventory.Slot] = {0xE670: IT, 0xB7: "periodcentered"}
+            return [[slots[codepoint] for codepoint in text] for text in texts]
+
+        run = kern_inventory.glyph_settle(spec, settle, self.MARKS)
+        texts = [(0x2E, 0x201C), (0x201C, 0xB7), (0x201C, 0xB7, 0xE670), (0xB7, 0x2E)]
+        assert run(texts, "default") == [
+            [PERIOD, QUOTE_CELL],
+            [QUOTE_CELL, DOT],
+            [QUOTE_CELL, LOWERED, IT],
+            [DOT, PERIOD],
+        ]
 
     def test_a_text_is_cut_at_each_mark_and_settled_piece_by_piece(self, tmp_path):
         spec = load(tmp_path)

@@ -8,7 +8,7 @@
 - The letters' ss10 copies (`run_build.mint_raw_glyphs`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`ss10_breaks`). A copy is drawn from its letter's isolated cell (`geometry.isolated_cell`) with its anchors stripped, so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
 - The realized glyph records, which give each cell its ink and its advance as `engine/pipeline/font_assembly.py` compiles them: the drawing's width plus `INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel (`SENIOR_TIGHTENING`).
 
-- The kern glyphs (`ResolvedSpec.kern_glyphs`, doc/kerning-design.md section 9): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. `glyph_breaks` gives each its breaks with the letters: the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells. A mark's own records live in its `KernGlyph.kern`, a rune's record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
+- The kern glyphs (`ResolvedSpec.kern_glyphs`, doc/kerning-design.md section 9): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. `glyph_breaks` gives each its breaks with the letters: the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`mark_pairs`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
 - The kern groups (`ResolvedSpec.kern_groups`): named sets of kern glyphs that share a kern list, which each member takes below its own (**Kern groups.**).
 
 **Sides** (doc/kerning-design.md §3). A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its advance edge; a following cell's is, for each such row, the x of its leftmost ink, left bearing included (`leading_edge`, `following_edge`). `refine_sides` splits one rune's cells on one side top down, so every side is named by the record grammar: when every cell has one edge, the rune is one side; otherwise each stance whose cells share an edge is a side; otherwise each far-side state of the stance (the entry state for a leading cell, the exit state for a following cell, a height or `none`) whose cells share an edge is a side; otherwise each bound drawing of that state (the drawing the cell's last `bind` adjustment names, a `padded-left-N` copy among them, or none) is a side. A side whose cells still differ after the last split differs only in an extension, contraction or trim amount, which no record can name, and is flagged `mixed`. On a narrowed spec a rune's cells are also split where a record tells them apart (**Errors.**).
@@ -359,7 +359,7 @@ def zwnj_breaks(
     return breaks
 
 
-# How a break between a letter and a kern glyph is reached (`glyph_breaks`): the two side by side in a text, across a ZWNJ, or under the overlay. The kern inventory names a facing pair's reaches with the same three words (`kern_inventory.REACHES`).
+# How a break beside a kern glyph is reached (`glyph_breaks`): the two side by side in a text, across a ZWNJ, or under the overlay. The kern inventory names a facing pair's reaches with the same three words (`kern_inventory.REACHES`).
 GLYPH_ADJACENT = "word"
 GLYPH_ACROSS_ZWNJ = "zwnj"
 GLYPH_OVERLAY = "ss10"
@@ -373,9 +373,9 @@ def glyph_breaks(
     ss10_sources: Mapping[str, CellId],
     reaches: Sequence[str] = GLYPH_REACHES,
 ) -> dict[CellPair, list[str]]:
-    """Return the breaks between a letter and a kern glyph (`ResolvedSpec.kern_glyphs`), each cell pair with the configurations it occurs in, the glyph as its own cell (`model.kern_glyph_cell`); none for a spec with no kern glyph.
+    """Return the breaks beside a kern glyph (`ResolvedSpec.kern_glyphs`), between it and a letter or another kern glyph, each cell pair with the configurations it occurs in, the glyph as its own cell (`model.kern_glyph_cell`); none for a spec with no kern glyph.
 
-    The font has no class for a punctuation mark, so it settles a letter beside one as it settles a letter at the run edge, and each configuration's windows head lists those cells (`table.DecisionTable.edge_before` and `edge_after`). A mark therefore follows every cell settled before the edge and leads every cell settled after it. A ZWNJ between the two changes neither glyph's place in the kern lookup's classes, so a mark also follows every cell settled before a ZWNJ and leads every cell settled after one. The namer dot is a boundary settlement reads, so its two glyphs stand beside the cells the head lists beside the namer dot (`namer_dot_before`, `namer_dot_after`) in place of the edge's, and the lowered dot leads only the cells of the runes the font lowers it before (`SHORTS_CLASS`), never one after a ZWNJ, which keeps the dot's height. Under the overlay every letter's copy stands beside every mark, the lowered dot before the same runes' copies alone, as pairs with the copy's source cell.
+    The font has no class for a punctuation mark, so it settles a letter beside one as it settles a letter at the run edge, and each configuration's windows head lists those cells (`table.DecisionTable.edge_before` and `edge_after`). A mark therefore follows every cell settled before the edge and leads every cell settled after it. A ZWNJ between the two changes neither glyph's place in the kern lookup's classes, so a mark also follows every cell settled before a ZWNJ and leads every cell settled after one. The namer dot is a boundary settlement reads, so its two glyphs stand beside the cells the head lists beside the namer dot (`namer_dot_before`, `namer_dot_after`) in place of the edge's, and the lowered dot leads only the cells of the runes the font lowers it before (`SHORTS_CLASS`), never one after a ZWNJ, which keeps the dot's height. Under the overlay every letter's copy stands beside every mark, the lowered dot before the same runes' copies alone, as pairs with the copy's source cell. Two marks meet as `mark_pairs` says, in every configuration and under the overlay.
 
     `reaches` narrows the result to the breaks reached in the ways it names (`GLYPH_REACHES`), which the kern inventory asks for one at a time. A configuration handed a join table alone contributes none. Raises `KernInternalError` for a decision table whose head lists no cells beside the edge or the namer dot, a label no minted glyph carries, or a listed cell with a live side facing its boundary.
     """
@@ -441,6 +441,9 @@ def glyph_breaks(
                 add(cell, glyph, config)
             for cell in followers:
                 add(glyph, cell, config)
+        if GLYPH_ADJACENT in reaches or GLYPH_ACROSS_ZWNJ in reaches:
+            for lead, follow in mark_pairs(spec):
+                add(kern_glyph_cell(lead), kern_glyph_cell(follow), config)
     for config in overlay_configs(spec) if GLYPH_OVERLAY in reaches else ():
         for source in ss10_sources.values():
             for name in spec.kern_glyphs:
@@ -448,7 +451,15 @@ def glyph_breaks(
                 add(source, glyph, config)
                 if name != NAMER_DOT_LOWERED_GLYPH or source.rune in shorts:
                     add(glyph, source, config)
+        for lead, follow in mark_pairs(spec):
+            add(kern_glyph_cell(lead), kern_glyph_cell(follow), config)
     return breaks
+
+
+def mark_pairs(spec: ResolvedSpec) -> list[tuple[str, str]]:
+    """Return every ordered pair of the spec's kern glyphs that the font can set side by side or across a ZWNJ, by glyph name in the registry's order. Settlement reads no punctuation mark but the namer dot, so two marks meet in every text that types them together, a mark beside itself included. The lowered namer dot is drawn only before a letter of a rune the font lowers it before (`SHORTS_CLASS`), so it leads no mark, and it follows every mark."""
+    names = list(spec.kern_glyphs)
+    return [(lead, follow) for lead in names if lead != NAMER_DOT_LOWERED_GLYPH for follow in names]
 
 
 def overlay_configs(spec: ResolvedSpec) -> tuple[str, ...]:

@@ -502,7 +502,7 @@
       "minProperties": 1,
       "properties": {
         "family": {"$ref": "#/$defs/familyOrList"},
-        "glyph": {"$ref": "#/$defs/glyphOrList", "description": "The punctuation mark after this letter: one of the registry's `kern_glyphs`, or a list of them.\n\nIt takes no other key beside it, since a mark has one shape. A record with no `glyph` never matches a mark, however broad it is.\n\nExample: `{glyph: period}`, `{glyph: [quoteright, quotedblright]}`."},
+        "glyph": {"$ref": "#/$defs/glyphOrList", "description": "The punctuation mark after this letter or mark: one of the registry's `kern_glyphs`, or a list of them.\n\nIt takes no other key beside it, since a mark has one shape. A record with no `glyph` never matches a mark, however broad it is.\n\nExample: `{glyph: period}`, `{glyph: [quoteright, quotedblright]}`."},
         "class": {"$ref": "#/$defs/motionName", "description": "A named set of letters: a group from this rune's `policy.groups`, or a script-wide predicate class. Matches if the follower is a member."},
         "stance": {"$ref": "#/$defs/motionName", "description": "The stance the follower settled into.\n\nOnly a kern record can name it, because kerning runs after both letters have settled.\n\nExample: ·Tea's `half`."},
         "exit": {"$ref": "#/$defs/heightOrNone", "description": "How the follower leaves toward the letter after it: the height it joins at, or `none`.\n\nFor a follower whose left-hand side changes with its exit.\n\nExample: `exit: none`."},
@@ -511,7 +511,7 @@
       }
     },
     "glyphKernBlock": {
-      "description": "A punctuation mark's `kern:` list in glyph_data/punctuation.yaml: how far each letter sits from this mark when the mark comes first.\n\nThe mark must be one of the registry's `kern_glyphs`, and the list sits on the entry the proportional fonts draw (`period.prop`). A pair with the letter first lives in the letter's rune file instead, as `right: {glyph: …}`.",
+      "description": "A punctuation mark's `kern:` list in glyph_data/punctuation.yaml: how far each letter, and each mark, sits from this mark when this mark comes first.\n\nThe mark must be one of the registry's `kern_glyphs`, and the list sits on the entry the proportional fonts draw (`period.prop`). A pair with the letter first lives in the letter's rune file instead, as `right: {glyph: …}`.",
       "type": "array",
       "items": {"$ref": "#/$defs/glyphKernRecord"}
     },
@@ -534,7 +534,7 @@
       }
     },
     "glyphKernRecord": {
-      "description": "One kerning value: how far a letter sits from this punctuation mark when the mark comes first.\n\n`right` names the letter as a rune's record does, by `family` or `class` and narrowed by its settled `stance`, `exit` and `bitmap`, and never by `glyph`. `by` is the pixels. A mark has one shape, so the record takes no `stance`, `entry` or `bitmap` of its own.\n\nExample: `{right: {family: qsPea}, by: -1}` on `quotedblleft.prop` pulls ·Pea one pixel closer to an opening quotation mark.",
+      "description": "One kerning value: how far a letter or another punctuation mark sits from this mark when this mark comes first.\n\n`right` names the follower as a rune's record does: a letter by `family` or `class`, narrowed by its settled `stance`, `exit` and `bitmap`, or a mark by `glyph`, which stands alone. `by` is the pixels. A mark has one shape, so the record takes no `stance`, `entry` or `bitmap` of its own.\n\nExample: `{right: {family: qsPea}, by: -1}` on `quotedblleft.prop` pulls ·Pea one pixel closer to an opening quotation mark, and `{right: {glyph: quotedblright}, by: -1}` on `period.prop` pulls a closing quotation mark one pixel closer to a full stop.",
       "type": "object",
       "additionalProperties": false,
       "required": ["right", "by"],
