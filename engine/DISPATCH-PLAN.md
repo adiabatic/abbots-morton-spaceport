@@ -22,12 +22,12 @@ A nested lookup called from a chained-context rule must be given the glyphs outs
 | ----------- | --------------------- | --------------------------------------------------------------------------- |
 | HarfBuzz    | every case right      | the same on random texts in every smoke configuration                       |
 | CoreText    | every case right      | the same on random texts in every smoke configuration                       |
-| DirectWrite | every case right      | the same with default features; the stylistic sets are rerun (see below)    |
+| DirectWrite | every case right      | the same in every configuration the kit ran                                 |
 | Uniscribe   | every case right      | the same in every configuration the kit ran                                 |
 
-The first DirectWrite run handed `hb-shape` a stylistic set alone as its feature list, and DirectWrite applies only the features it is handed once it is handed any, so those rows shaped without `calt` and compared nothing. Issue #639 holds a corrected kit that names `calt` and `ccmp` beside each stylistic set.
+DirectWrite applies only the features it is handed once it is handed any, so the kit names `calt` and `ccmp` beside each stylistic set it asks `hb-shape` for: a stylistic set asked for alone shapes without `calt` and compares nothing.
 
-The dispatch ships once the corrected DirectWrite run on issue #639 is clean. No shaper outside those four has been asked, Adobe's own among them, and the dispatch does not wait on one.
+No shaper outside those four has been asked, Adobe's own among them, and the dispatch does not wait on one.
 
 ## Decisions
 
