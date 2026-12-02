@@ -4,6 +4,10 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.007
+
+Quikscript Senior sets an ellipsis … a pixel closer after a straight quote " or ', as it already set a comma or period, in Latin text as well as Quikscript. Mono and Junior are unchanged.
+
 ### 17.006
 
 Quikscript Senior kerns a few more letter pairs and sets a comma, period, or ellipsis closer after a quote. Mono and Junior are unchanged.
