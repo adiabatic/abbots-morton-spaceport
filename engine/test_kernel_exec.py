@@ -9,6 +9,7 @@ import io
 import itertools
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -2375,7 +2376,7 @@ class TestTheReplayStage:
     def test_a_second_full_replay_that_settles_every_window_alike_commits_each_head_alone(
         self, monkeypatch, tmp_path, capsys
     ):
-        """The parent commits each configuration's settle memo head once every walk has passed: the first full replay over a tree with no memo writes each configuration's refill as generation 0's base (`wrote=base reason=first`), and a second whose refill settles every window as the memo holds it commits each head alone (`wrote=head`), the base keeping its inode and modification time, with the plan's route counts on `[t] settle_memo_plan`."""
+        """The parent commits each configuration's settle memo head once every walk has passed: the first full replay over a tree with no memo writes each configuration's refill as generation 0's base (`wrote=base reason=first`), and a second whose refill settles every window as the memo holds it commits each head alone (`wrote=head`), the base keeping its inode and modification time, with the plan's route counts on `[t] settle_memo_plan`. That line's seconds are the time the plan really took, so the match takes any value in the form `console.timing` writes and the whole of the rest of the line."""
         self._in_threads(monkeypatch)
         monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
         monkeypatch.setattr(kernel_exec, "replay_memo_walk", self._walked([]))
@@ -2383,9 +2384,10 @@ class TestTheReplayStage:
         memos = conform.settle_memo_files(tmp_path, SPEC, inputs)
         assert run_build.run_replay_strings(SPEC, tmp_path, None, memo_inputs=inputs)["pass"]
         first = capsys.readouterr().out
-        assert (
-            f"[t] settle_memo_plan 0.0s segment_routes=0 base_routes={len(memos)} first={len(memos)} unusable=0 fold=0"
-            in first
+        assert re.search(
+            rf"^\[t\] settle_memo_plan \d+\.\ds segment_routes=0 base_routes={len(memos)} first={len(memos)} unusable=0 fold=0$",
+            first,
+            re.MULTILINE,
         )
         bases = {}
         for config, memo in memos.items():
