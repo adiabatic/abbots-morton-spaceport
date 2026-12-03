@@ -1,6 +1,6 @@
 """Re-parse the font just written and check its structure against the plan the emitters held in memory.
 
-Between the FEA text and the written OTF lie feaLib's parse and its choice of lookup and subtable formats, `pack_gsub`'s repack of the settlement lookup, fontTools' serialization, and the re-parse. gate:conform checks through HarfBuzz that the font shapes what settlement says, but only over the texts its sweep reaches. It cannot see a rule that is present but never fires, a feature registered under the wrong tag, or a lookupFlag that skips a class no text probes. This stage makes a structural comparison with the plan instead: every lookup's decompiled content equals the emitter's plan, every feature and script registration is the one the plan implies, the LookupList order, which sets application order across features, is the emitters' definition order, and every lookupFlag is zero.
+Between the FEA text and the written OTF lie feaLib's parse and its choice of lookup and subtable formats, `pack_gsub`'s dispatch of the settlement lookup on the glyph after the input, fontTools' serialization, and the re-parse. gate:conform checks through HarfBuzz that the font shapes what settlement says, but only over the texts its sweep reaches. It cannot see a rule that is present but never fires, a feature registered under the wrong tag, or a lookupFlag that skips a class no text probes. This stage makes a structural comparison with the plan instead: every planned lookup's decompiled content equals the emitter's plan, the settlement lookup's read through its dispatch, every feature and script registration is the one the plan implies, the LookupList order, which sets application order across features, is the emitters' definition order, and every lookupFlag is zero.
 
 On the same bytes it checks that the two word-boundary glyphs are inert. No substituted position of any lookup admits `uni200C` or `space`, `uni200C` has zero advance in `hmtx`, and neither glyph has an outline. A format-2 class 0 is resolved to every glyph its ClassDef does not name, so a rule that reaches a slot through class 0 is caught. gate:conform's sweep relies on this check and does not test the ZWNJ glyph's advance or outline in each shaped text.
 
@@ -12,11 +12,11 @@ It checks the `kern` feature against the kern plan (`_check_kern`): the feature 
 
 The full font also carries features the rune pipeline does not plan, from glyph_data/ (`compile_font`): GSUB's `ccmp`, and GPOS's `mark` and the Latin lookups of `kern` (`FOREIGN_GSUB_FEATURES`, `FOREIGN_GPOS_FEATURES`). They are allowed beside the planned ones, which must still be exactly as planned and in definition order, and `_check_foreign` holds them apart from the runes: each table's lookups split cleanly into those the planned features reach and those the foreign ones reach, with every foreign lookup defined first, as `compile_font` writes them; no foreign lookup substitutes a rune-owned glyph (`rune_owned`: every `qs` glyph, the boundary glyphs and the namer dot pair); and none positions a pair of two rune-owned glyphs, though one may move a rune glyph before a non-rune glyph, as the Latin rule that kerns every glyph before `j` does. The foreign lookup counts are recorded under `checked["foreign_lookups"]`. The namer dot's mid-word row (`emit_gsub`'s `namer_midword`) and the lowering row after a ZWNJ that comes with it are checked with the namer-dot stage. The variation sequences are checked against the glyphs `run_build.mint_variation_glyphs` minted (`_check_variation_glyphs`): the cmap format 14 is exactly theirs, and no settlement class, outcome or other stage of the plan names one and no cursive lookup anchors one. Bold, when the build writes one, is checked against Regular (`verify_bold`): byte-identical layout tables and the same `usMaxContext`, cmap, glyph order and advances, and every outline Regular's widened by the overstrike, so every check above holds for Bold too.
 
-The stage is a structural comparison with the plan only. It does not simulate shaping: it does not apply lookups to a buffer, compose stages, or decide which of two competing rules wins. It checks `pack_gsub`'s repack on the written bytes by decompiling the settlement lookup through `pack_gsub.per_glyph_sequences` and reassembling each input glyph's ordered rules into the plan's (`_reassemble`). The packer refines every rule into disjoint pieces over the atoms of the group that holds it (`pack_gsub._RefiningGroup`), so a plan rule is matched to a run of consecutive font rules with its outcome that lie inside it, miss each other, together cover it, and hold `uni200C` wherever it does short of the farthest slot on a side, since HarfBuzz skips a ZWNJ that a context slot does not hold. Pieces that overlap, that leave part of the plan rule uncovered, that sit out of order, or that drop such a `uni200C` are divergences. The reassembly never calls the packer's refinement, which would then be checking itself. Ordered rules are compared per input glyph for settlement and per lead glyph for formation, because first-match-wins only orders rules that share an input glyph, and feaLib may regroup the others. feaLib compiles each chained-context ruleset in whichever of the three formats is smallest, so the guarded formation is format 1 in a small font and format 3 in the shipped one, and the packed settlement lookup arrives as format 2, with a format-3 subtable for any rule the packer keeps whole, beside any format-2 subtable feaLib wrote itself.
+The stage is a structural comparison with the plan only. It does not simulate shaping: it does not apply lookups to a buffer, compose stages, or decide which of two competing rules wins. It checks `pack_gsub`'s dispatch on the written bytes (`_check_settle`): `pack_gsub.per_glyph_buckets` decompiles the outer lookup at the settlement stage's index and the nested lookups its rules name, and each input glyph's outer rules and buckets are checked against the rules the plan emitted for it (`_check_glyph_buckets`). A settlement lookup too small for `pack_gsub.pack_font` to dispatch names its outcomes' single substitutions itself (`_is_dispatch`) and is compared as one lookup (`_check_settle_whole`); `checked["settle_dispatched"]` records which form the font holds. The rules a follower of a glyph allows are the plan rules whose first lookahead slot holds it and those with no lookahead, in the plan's order, an expectation derived from the plan and never from the packer's buckets. A glyph's outer rules must name each nested lookup once, their follower sets must miss each other and together be the glyphs the plan rules' first slots name, the set that holds `uni200C` must come first (the `pack_gsub` module docstring says why), and the rule with no lookahead must be last and present exactly when the plan has a rule with none; every follower of a bucket must allow the same plan rules, and the bucket's rules must reassemble into them (`_reassemble`). A nested lookup must be named by the outer lookup alone, by no feature and no other lookup, and hold rules only for the glyphs whose outer rules name it. The packer refines every rule into disjoint pieces over the atoms of the group that holds it (`pack_gsub._RefiningGroup`), so a plan rule is matched to a run of consecutive font rules with its outcome that lie inside it, miss each other, together cover it, and hold `uni200C` wherever it does short of the farthest slot on a side, since HarfBuzz skips a ZWNJ that a context slot does not hold. Pieces that overlap, that leave part of the plan rule uncovered, that sit out of order, or that drop such a `uni200C` are divergences. Neither the expectation nor the reassembly calls the packer's bucketing or refinement, which would then be checking themselves. `readback_summary.json` records the plan rules confirmed (`checked.settle_rules`), the rules the nested lookups hold, with a rule counted once for each bucket that holds it and each piece of a refined rule counted (`checked.settle_font_rules`), the rules the buckets ought to hold with each rule whole (`checked.settle_bucketed_rules`), the number of nested lookups (`checked.settle_nested_lookups`), and the subtable formats of the outer and nested lookups together (`checked.settle_subtable_formats`). Ordered rules are compared per input glyph for settlement and per lead glyph for formation, because first-match-wins only orders rules that share an input glyph, and feaLib may regroup the others. feaLib compiles each chained-context ruleset in whichever of the three formats is smallest, so the guarded formation is format 1 in a small font and format 3 in the shipped one, and the settlement dispatch's outer and nested lookups arrive as format 2, with a format-3 subtable for any rule the packer keeps whole.
 
-`verify_font` does not raise on a divergence. It collects messages and reports `pass`, the first `MAX_DIVERGENCES` messages, and the total count. `run_build` writes the report to `readback_summary.json` and then raises `ReadbackError` naming that total, so the evidence survives the failure. The GSUB offset budget is reported the same way: `gsub_offset_budget` reads the uint16 subtable-offset headroom from the raw table bytes of this same parse, the report records it under `checked["gsub_budget"]`, and headroom below `SUBTABLE_OFFSET_HEADROOM_FLOOR` is a divergence. An actual overflow cannot ship, because fontTools' save fails on an overflow of a lookup's subtable-offset array, so the floor is an early warning. In the Extension-wrapped settlement lookup each subtable costs a 2-byte offset entry plus an 8-byte ExtensionSubst record, so the 16,384-byte floor sits about 1,600 subtables short of the overflow. The floor has twice caught a font that fontTools would have saved without error: the depth-4 rules, which led `qs_settle` to use Extension, and the simulated-prospect table, which led to `pack_gsub`. Those two catches are why it stays at this value.
+`verify_font` does not raise on a divergence. It collects messages and reports `pass`, the first `MAX_DIVERGENCES` messages, and the total count. `run_build` writes the report to `readback_summary.json` and then raises `ReadbackError` naming that total, so the evidence survives the failure. The GSUB offset budget is reported the same way: `gsub_offset_budget` reads two uint16 offset headrooms from the raw table bytes of this same parse, that of the tightest lookup's offsets to its subtables and that of the LookupList's offsets to the lookups, which the dispatch's nested lookups add to; the report records both under `checked["gsub_budget"]`, and either below `SUBTABLE_OFFSET_HEADROOM_FLOOR` is a divergence. An actual overflow of a lookup's subtable-offset array cannot ship, because fontTools' save fails on one, so the floor is an early warning. In an Extension-wrapped lookup, as the settlement dispatch's outer and nested lookups are, each subtable costs a 2-byte offset entry plus an 8-byte ExtensionSubst record, so the 16,384-byte floor sits about 1,600 subtables of one lookup short of the overflow. The floor has twice caught a font that fontTools would have saved without error: the depth-4 rules, which led `qs_settle` to use Extension, and the simulated-prospect table, which led to `pack_gsub`. Those two catches are why it stays at this value.
 
-The same parse gates a second size limit, the rule tables of one packed group. hb.repack cannot split a chained-context subtable, so a format-2 group whose rule tables pass about 65 KB cannot be serialized, and `compile_font` stops such a build before the save (`compile_font.GROUP_RULE_BYTES_LIMIT`; `compile_font`'s module docstring has the measurement). Read-back computes each format-2 settlement subtable's rule bytes from the decompiled rules (`pack_gsub.largest_group`), records the largest and its subtable index under `checked["gsub_budget"]`, and reports a divergence when it passes `GROUP_RULE_BYTES_CEILING`. The ceiling is 65,535 less `SUBTABLE_OFFSET_HEADROOM_FLOOR`, so it keeps the margin the floor keeps, and it sits well under the largest group that serialized. The packer caps its own groups under it (`pack_gsub.GROUP_RULE_BYTES_CAP`), so the ceiling checks the written bytes rather than limiting growth.
+The same parse gates a second size limit, the rule tables of one packed group. hb.repack cannot split a chained-context subtable, so a format-2 group whose rule tables pass about 65 KB cannot be serialized, and `compile_font` stops such a build before the save (`compile_font.GROUP_RULE_BYTES_LIMIT`; `compile_font`'s module docstring has the measurement). Read-back computes the rule bytes of each format-2 subtable of the settlement dispatch's outer lookup and of every nested one from the decompiled rules (`pack_gsub.largest_group`), records the largest with its lookup and subtable indices under `checked["gsub_budget"]`, and reports a divergence when it passes `GROUP_RULE_BYTES_CEILING`. The ceiling is 65,535 less `SUBTABLE_OFFSET_HEADROOM_FLOOR`, so it keeps the margin the floor keeps, and it sits well under the largest group that serialized. The packer caps its own groups under it (`pack_gsub.GROUP_RULE_BYTES_CAP`), so the ceiling checks the written bytes rather than limiting growth.
 
 The widest offset inside a packed subtable is not gated, because it is not headroom. hb.repack lets a region of tables shared across Extension subtables fill up to the uint16 limit, then splits the region and duplicates the shared tables, so that offset sits just under 65,535 in every font whatever the size of its groups. A floor on it would fail builds that save without trouble.
 """
@@ -752,7 +752,7 @@ def _dropped_zwnj(piece: tuple, rule: tuple) -> str | None:
 
 
 def _reassemble(glyph: str, want: list[tuple], have: list[tuple]) -> tuple[int, str | None]:
-    """Match one input glyph's plan rules, in order, to runs of its consecutive font rules, as (backtrack, lookahead, outcome) triples. A plan rule's run starts at the first font rule its predecessor's run left, and takes font rules while they have its outcome and slot shape, lie inside its slots, miss every earlier piece of the run, and keep `uni200C` in every slot short of the farthest on a side where the plan rule holds it (`_dropped_zwnj`), until their contexts add up to all of the plan rule's. Pieces that lie inside a product and miss each other cover it exactly when their context counts sum to its own, so a run partitions its plan rule's contexts read as plain glyph positions. HarfBuzz also skips a ZWNJ that a context slot does not hold, and with `uni200C` kept in those slots a run matches exactly the buffers its plan rule matches, ZWNJs included, so first-match-wins picks the same outcome in the font as in the plan in every buffer. `pack_gsub` refines every rule into such pieces over the atoms of the group that holds it; this walk never calls its refinement, so the refinement cannot check itself. Returns the rule count, with each run counted once and, after a failure, each font rule from the failed run on counted alone, and the first failure, or None when every plan rule has its run and no font rule is left over."""
+    """Match one input glyph's plan rules, or those one of its buckets ought to hold (`_check_glyph_buckets`), in order, to runs of its consecutive font rules, as (backtrack, lookahead, outcome) triples; a message names a plan rule by its index in `want`. A plan rule's run starts at the first font rule its predecessor's run left, and takes font rules while they have its outcome and slot shape, lie inside its slots, miss every earlier piece of the run, and keep `uni200C` in every slot short of the farthest on a side where the plan rule holds it (`_dropped_zwnj`), until their contexts add up to all of the plan rule's. Pieces that lie inside a product and miss each other cover it exactly when their context counts sum to its own, so a run partitions its plan rule's contexts read as plain glyph positions. HarfBuzz also skips a ZWNJ that a context slot does not hold, and with `uni200C` kept in those slots a run matches exactly the buffers its plan rule matches, ZWNJs included, so first-match-wins picks the same outcome in the font as in the plan in every buffer. `pack_gsub` refines every rule into such pieces over the atoms of the group that holds it; this walk never calls its refinement, so the refinement cannot check itself. Returns the rule count, with each run counted once and, after a failure, each font rule from the failed run on counted alone, and the first failure, or None when every plan rule has its run and no font rule is left over."""
     position = 0
     for index, rule in enumerate(want):
         start = position
@@ -801,55 +801,224 @@ def _reassemble(glyph: str, want: list[tuple], have: list[tuple]) -> tuple[int, 
     return len(want), None
 
 
-def _check_settle(
-    plan: GsubPlan, lookup: Any, lookups: list[Any], divergences: list[str]
+def _settle_triples(
+    stage: str, glyph: str, where: str, rules: list[Any], lookups: list[Any], divergences: list[str]
+) -> list[tuple]:
+    """One input glyph's rules in a nested lookup as (backtrack, lookahead, outcome) triples, the outcome read through the single-substitution lookup each rule names, or None where the rule does not resolve to one, which is a divergence, as is a rule whose input is not the single glyph."""
+    triples: list[tuple] = []
+    for index, rule in enumerate(rules):
+        if rule.input != frozenset({glyph}):
+            divergences.append(
+                f"{stage}: {glyph} {where} rule {index} matches the input class {sorted(rule.input)}, expected the single glyph"
+            )
+        outcome: str | None = None
+        if len(rule.records) != 1 or rule.records[0][0] != 0:
+            divergences.append(
+                f"{stage}: {glyph} {where} rule {index} carries substitutions {list(rule.records)}, expected one at sequence index 0"
+            )
+        else:
+            inner = _lookup_at(lookups, rule.records[0][1])
+            mapping = None if inner is None else _single_mapping(inner)
+            if mapping is None or glyph not in mapping:
+                divergences.append(
+                    f"{stage}: {glyph} {where} rule {index} resolves through lookup {rule.records[0][1]}, which substitutes nothing for {glyph}"
+                )
+            else:
+                outcome = mapping[glyph]
+        triples.append((rule.backtrack, rule.lookahead, outcome))
+    return triples
+
+
+def _check_glyph_buckets(
+    stage: str,
+    glyph: str,
+    want: list[tuple],
+    buckets: list[tuple[frozenset[str] | None, int, list[Any]]],
+    lookups: list[Any],
+    divergences: list[str],
+) -> tuple[str | None, int, int]:
+    """Check one input glyph's dispatch against its plan rules, `want`, as (backtrack, lookahead, outcome) triples in the plan's order, and return the first problem or None, the rule count its buckets ought to hold, and the rule count the nested lookups hold for it. The rules a follower allows are the plan rules whose first lookahead slot holds it and those with no lookahead, in order; this derives them from the plan and never from the packer's buckets. The outer rules must name each nested lookup once, their follower sets must miss each other and together be the glyphs the plan rules' first slots name, the set that holds `uni200C` must be first (the `pack_gsub` module docstring says why), and the rule with no lookahead must be last and present exactly when the plan has a rule with none. Every follower of a bucket must allow the same rules, and the bucket's rules must reassemble into them (`_reassemble`)."""
+    allowed: dict[str, list[int]] = {}
+    for rule in want:
+        if rule[1]:
+            for follower in rule[1][0]:
+                allowed.setdefault(follower, [])
+    bare: list[int] = []
+    for position, rule in enumerate(want):
+        if rule[1]:
+            for follower in rule[1][0]:
+                allowed[follower].append(position)
+        else:
+            bare.append(position)
+            for positions in allowed.values():
+                positions.append(position)
+    problem: str | None = None
+
+    def note(text: str) -> None:
+        nonlocal problem
+        if problem is None:
+            problem = text
+
+    seen: set[str] = set()
+    named: set[int] = set()
+    bucketed = held = 0
+    for position, (followers, nested, rules) in enumerate(buckets):
+        where = f"bucket {position} (lookup {nested})"
+        if nested in named:
+            note(f"{glyph} {where} is a nested lookup an earlier outer rule of the glyph names")
+        named.add(nested)
+        held += len(rules)
+        if followers is None:
+            if position != len(buckets) - 1:
+                note(f"{glyph} {where} has no lookahead and is not the glyph's last outer rule")
+            if not bare:
+                note(f"{glyph} {where} has no lookahead, and the plan has no rule for {glyph} with none")
+            expected = bare
+        else:
+            if followers & seen:
+                note(
+                    f"{glyph} {where} dispatches on {sorted(followers & seen)}, which an earlier bucket holds"
+                )
+            seen |= followers
+            if "uni200C" in followers and position:
+                note(f"{glyph} {where} holds uni200C and is not the glyph's first outer rule")
+            lists = {tuple(allowed.get(follower, bare)) for follower in followers}
+            unnamed = sorted(followers - allowed.keys())
+            if unnamed:
+                note(
+                    f"{glyph} {where} dispatches on {unnamed}, which no plan rule's first lookahead slot names"
+                )
+            elif len(lists) > 1:
+                note(
+                    f"{glyph} {where} dispatches on {sorted(followers)}, which do not allow the same plan rules"
+                )
+            expected = list(min(lists)) if lists else []
+        bucketed += len(expected)
+        _count, failure = _reassemble(
+            f"{glyph} {where}",
+            [want[index] for index in expected],
+            _settle_triples(stage, glyph, where, rules, lookups, divergences),
+        )
+        if failure is not None:
+            note(failure)
+    missing = sorted(allowed.keys() - seen)
+    if missing:
+        note(f"{glyph} has no bucket for {missing}, which its plan rules' first lookahead slots name")
+    if bare and (not buckets or buckets[-1][0] is not None):
+        note(f"{glyph} has no outer rule without lookahead for its {len(bare)} plan rules with none")
+    return problem, bucketed, held
+
+
+def _is_dispatch(lookups: list[Any], index: int) -> bool:
+    """Whether the chained-context lookup at `index` names another chained-context lookup in any rule, as an outer lookup does and a lookup whose rules name their outcomes' single substitutions does not."""
+    for named in _invoked(lookups[index]):
+        target = _lookup_at(lookups, named)
+        if target is not None and any(
+            type(subtable).__name__ in ("ChainContextSubst", "ContextSubst")
+            for subtable in _unwrapped(target)
+        ):
+            return True
+    return False
+
+
+def _check_settle_whole(
+    stage: str, expected: dict[str, list[tuple]], lookup: Any, lookups: list[Any], divergences: list[str]
 ) -> tuple[int, int, int]:
-    """Compare settlement per input glyph: the ordered (backtrack, lookahead, outcome) triples the font holds, reassembled into the plan's rules by `_reassemble`, against the ones the plan emitted. Decompiling the written lookup through `pack_gsub.per_glyph_sequences` also checks the repack, since per-glyph order is what the packing must preserve, and the reassembly checks its refinement. Returns the reassembled rule count, the number of input glyphs, and the font's own rule count, in which each piece of a refined rule counts."""
-    stage = "settle"
-    expected: dict[str, list[tuple]] = {}
-    for rule in plan.settle_rules:
-        backtrack = (rule.backtrack,) if rule.backtrack else ()
-        expected.setdefault(rule.input_glyph, []).append((backtrack, rule.lookahead, rule.outcome))
+    """Compare a settlement lookup that holds its rules itself, as feaLib compiles one too small for `pack_gsub.pack_font` to dispatch: each input glyph's rules, decompiled through `pack_gsub.per_glyph_sequences`, must reassemble into the plan's (`_reassemble`). Returns the plan rules confirmed (all of a glyph's when its rules reassemble, none otherwise), the number of input glyphs, and the font's own rule count."""
     try:
         sequences = pack_gsub.per_glyph_sequences(lookup)
     except pack_gsub.PackError as error:
         divergences.append(f"{stage}: the lookup does not decompile — {error}")
         return 0, 0, 0
-    got: dict[str, list[tuple]] = {}
-    for glyph in sorted(sequences):
-        for index, rule in enumerate(sequences[glyph]):
-            if rule.input != frozenset({glyph}):
-                divergences.append(
-                    f"{stage}: {glyph} rule {index} matches the input class {sorted(rule.input)}, expected the single glyph"
-                )
-            outcome: str | None = None
-            if len(rule.records) != 1 or rule.records[0][0] != 0:
-                divergences.append(
-                    f"{stage}: {glyph} rule {index} carries substitutions {list(rule.records)}, expected one at sequence index 0"
-                )
-            else:
-                inner = _lookup_at(lookups, rule.records[0][1])
-                mapping = None if inner is None else _single_mapping(inner)
-                if mapping is None or glyph not in mapping:
-                    divergences.append(
-                        f"{stage}: {glyph} rule {index} resolves through lookup {rule.records[0][1]}, which substitutes nothing for {glyph}"
-                    )
-                else:
-                    outcome = mapping[glyph]
-            got.setdefault(glyph, []).append((rule.backtrack, rule.lookahead, outcome))
+    got = {
+        glyph: _settle_triples(stage, glyph, "font", sequences[glyph], lookups, divergences)
+        for glyph in sorted(sequences)
+    }
     reported = 0
     total = 0
     for glyph in sorted(set(expected) | set(got)):
-        count, problem = _reassemble(glyph, expected.get(glyph, []), got.get(glyph, []))
-        total += count
+        _count, problem = _reassemble(glyph, expected.get(glyph, []), got.get(glyph, []))
         if problem is None:
+            total += len(expected.get(glyph, []))
+            continue
+        reported += 1
+        if reported <= 10:
+            divergences.append(f"{stage}: {problem}")
+    return total, len(got), sum(len(rules) for rules in got.values())
+
+
+def _check_settle(
+    plan: GsubPlan, index: int, table: Any, divergences: list[str]
+) -> tuple[int, int, int, int, list[int]]:
+    """Compare settlement per input glyph. A lookup too small for `pack_gsub.pack_font` to dispatch holds its rules itself and is compared as one lookup (`_check_settle_whole`), with no nested lookup and each rule counted once; a lookup of `pack_gsub.MIN_SUBTABLES` subtables or more that holds its rules itself is a divergence, since the build dispatches one that size. Either way the first ten glyphs with a problem are named, each by its first problem, and the count of plan rules confirmed tells of the rest. Otherwise the comparison goes through the dispatch `pack_gsub.dispatch_lookup` writes: the lookup at `index` is the outer lookup, decompiled by `pack_gsub.per_glyph_buckets`, and each glyph's buckets are checked against the rules the plan emitted for it (`_check_glyph_buckets`). A nested lookup must be named by the outer lookup alone, by no feature and no other lookup, and must hold rules only for the glyphs whose outer rules name it. Returns the plan rules confirmed (all of a glyph's when its buckets check, none otherwise), the number of input glyphs, the rule count the nested lookups hold, in which a rule counts once a bucket and each piece of a refined rule counts, the rule count the buckets ought to hold with each rule whole, and the nested lookups' indices."""
+    stage = "settle"
+    lookups = list(table.LookupList.Lookup or [])
+    expected: dict[str, list[tuple]] = {}
+    for rule in plan.settle_rules:
+        backtrack = (rule.backtrack,) if rule.backtrack else ()
+        expected.setdefault(rule.input_glyph, []).append((backtrack, rule.lookahead, rule.outcome))
+    if not _is_dispatch(lookups, index):
+        subtables = len(lookups[index].SubTable or [])
+        if subtables >= pack_gsub.MIN_SUBTABLES:
+            divergences.append(
+                f"{stage}: the lookup holds its {subtables} subtables itself, where one of {pack_gsub.MIN_SUBTABLES} or more is dispatched"
+            )
+        total, inputs, held = _check_settle_whole(stage, expected, lookups[index], lookups, divergences)
+        if total != plan.rule_count:
+            divergences.append(
+                f"{stage}: {total} plan rules confirmed in the font, expected the plan's {plan.rule_count}"
+            )
+        return total, inputs, held, total, []
+    try:
+        buckets = pack_gsub.per_glyph_buckets(lookups, index)
+    except pack_gsub.PackError as error:
+        divergences.append(f"{stage}: the lookup does not decompile as a dispatch — {error}")
+        return 0, 0, 0, 0, []
+    nested = sorted(
+        {named for glyph_buckets in buckets.values() for _followers, named, _rules in glyph_buckets}
+    )
+    reported = 0
+    total = bucketed = held = 0
+    for glyph in sorted(set(expected) | set(buckets)):
+        problem, glyph_bucketed, glyph_held = _check_glyph_buckets(
+            stage, glyph, expected.get(glyph, []), buckets.get(glyph, []), lookups, divergences
+        )
+        bucketed += glyph_bucketed
+        held += glyph_held
+        if problem is None:
+            total += len(expected.get(glyph, []))
             continue
         reported += 1
         if reported <= 10:
             divergences.append(f"{stage}: {problem}")
     if total != plan.rule_count:
-        divergences.append(f"{stage}: {total} rules in the font, expected the plan's {plan.rule_count}")
-    return total, len(got), sum(len(rules) for rules in got.values())
+        divergences.append(
+            f"{stage}: {total} plan rules confirmed in the font, expected the plan's {plan.rule_count}"
+        )
+    routed: dict[int, set[str]] = {}
+    for glyph, glyph_buckets in buckets.items():
+        for _followers, named, _rules in glyph_buckets:
+            routed.setdefault(named, set()).add(glyph)
+    for named in nested:
+        stray = sorted(set(pack_gsub.per_glyph_sequences(lookups[named])) - routed[named])
+        if stray:
+            divergences.append(
+                f"{stage}: nested lookup {named} holds rules for {stray[:5]}, which no outer rule of theirs names"
+            )
+    members = set(nested)
+    for other, lookup in enumerate(lookups):
+        shared = sorted(members & set(_invoked(lookup))) if other != index else []
+        if shared:
+            divergences.append(
+                f"{stage}: lookup {other} names the nested lookups {shared[:5]}, which belong to the outer lookup alone"
+            )
+    for record in table.FeatureList.FeatureRecord or []:
+        shared = sorted(members & set(record.Feature.LookupListIndex or []))
+        if shared:
+            divergences.append(
+                f"{stage}: feature {record.FeatureTag} registers the nested lookups {shared[:5]}, which only the outer lookup may reach"
+            )
+    return total, len(buckets), held, bucketed, nested
 
 
 def _check_namer_dot(
@@ -1645,7 +1814,7 @@ def verify_font(
     variation_sequences: Mapping[int, Mapping[int, str]] | None = None,
     bold_path: Path | None = None,
 ) -> dict:
-    """Re-parse the font at `font_path` and run every check in this module against the emitters' plan: registrations, lookup order, lookupFlags, lookup contents, the kern lookup against `kern` (`_check_kern`; with no plan or a plan with no rule the font must carry no planned kern lookup), the boundary glyphs, the overlay's isolation, the GSUB offset budget, the settlement lookup's largest packed group, the lookups the plan does not own (`_check_foreign`), the variation sequences against `variation_sequences` (`_check_variation_glyphs`; with none the font must carry no cmap format 14), and Bold against Regular when `bold_path` names it (`verify_bold`). Returns the JSON-ready report `run_build` writes to `readback_summary.json`. Divergences are collected in the report, not raised: `divergences` holds the first `MAX_DIVERGENCES` messages and, when there are more, one line saying how many more, and `divergence_count` holds the total."""
+    """Re-parse the font at `font_path` and run every check in this module against the emitters' plan: registrations, lookup order, lookupFlags, lookup contents, the kern lookup against `kern` (`_check_kern`; with no plan or a plan with no rule the font must carry no planned kern lookup), the boundary glyphs, the overlay's isolation, the GSUB offset budget, the largest packed group of the settlement dispatch's outer and nested lookups, the lookups the plan does not own (`_check_foreign`), the variation sequences against `variation_sequences` (`_check_variation_glyphs`; with none the font must carry no cmap format 14), and Bold against Regular when `bold_path` names it (`verify_bold`). Returns the JSON-ready report `run_build` writes to `readback_summary.json`. Divergences are collected in the report, not raised: `divergences` holds the first `MAX_DIVERGENCES` messages and, when there are more, one line saying how many more, and `divergence_count` holds the total."""
     from fontTools.ttLib import TTFont
 
     divergences: list[str] = []
@@ -1662,6 +1831,10 @@ def verify_font(
             if budget["subtable_offset_headroom"] < SUBTABLE_OFFSET_HEADROOM_FLOOR:
                 divergences.append(
                     f"gsub budget: subtable offset headroom {budget['subtable_offset_headroom']:,} bytes in lookup {budget['tightest_lookup_index']}, under the {SUBTABLE_OFFSET_HEADROOM_FLOOR:,}-byte floor"
+                )
+            if budget["lookuplist_offset_headroom"] < SUBTABLE_OFFSET_HEADROOM_FLOOR:
+                divergences.append(
+                    f"gsub budget: lookup offset headroom {budget['lookuplist_offset_headroom']:,} bytes, under the {SUBTABLE_OFFSET_HEADROOM_FLOOR:,}-byte floor"
                 )
             lookups = list(gsub.LookupList.Lookup or [])
             _check_script_list(gsub, "GSUB", divergences)
@@ -1712,26 +1885,39 @@ def verify_font(
                             plan, lookup, lookups, all_glyphs, divergences
                         )
                     elif stage_name == "qs_settle":
-                        settle_rules, settle_inputs, settle_pieces = _check_settle(
-                            plan, lookup, lookups, divergences
+                        settle_rules, settle_inputs, settle_pieces, settle_bucketed, nested = _check_settle(
+                            plan, stage_index, gsub, divergences
                         )
                         checked["settle_rules"] = settle_rules
                         checked["settle_input_glyphs"] = settle_inputs
                         checked["settle_font_rules"] = settle_pieces
-                        formats = [getattr(subtable, "Format", None) for subtable in _unwrapped(lookup)]
+                        checked["settle_bucketed_rules"] = settle_bucketed
+                        checked["settle_nested_lookups"] = len(nested)
+                        checked["settle_dispatched"] = _is_dispatch(lookups, stage_index)
+                        dispatched = [(stage_index, lookup)] + [(named, lookups[named]) for named in nested]
+                        formats = [
+                            getattr(subtable, "Format", None)
+                            for _named, part in dispatched
+                            for subtable in _unwrapped(part)
+                        ]
                         checked["settle_subtable_formats"] = {
                             "format2": formats.count(2),
                             "format3": formats.count(3),
                         }
-                        group_bytes, group_index = pack_gsub.largest_group(lookup)
+                        group_bytes, group_index, group_lookup = 0, None, None
+                        for named, part in dispatched:
+                            part_bytes, part_index = pack_gsub.largest_group(part)
+                            if part_index is not None and (group_index is None or part_bytes > group_bytes):
+                                group_bytes, group_index, group_lookup = part_bytes, part_index, named
                         checked["gsub_budget"].update(
                             largest_group_rule_bytes=group_bytes,
+                            largest_group_lookup_index=group_lookup,
                             largest_group_subtable_index=group_index,
                             group_rule_bytes_ceiling=GROUP_RULE_BYTES_CEILING,
                         )
                         if group_bytes > GROUP_RULE_BYTES_CEILING:
                             divergences.append(
-                                f"gsub budget: settlement subtable {group_index} holds {group_bytes:,} bytes of format-2 rules, over the {GROUP_RULE_BYTES_CEILING:,}-byte ceiling"
+                                f"gsub budget: subtable {group_index} of settlement lookup {group_lookup} holds {group_bytes:,} bytes of format-2 rules, over the {GROUP_RULE_BYTES_CEILING:,}-byte ceiling"
                             )
                     elif stage_name == "qs_namer_dot_word_start":
                         checked["namer_rows"] = _check_namer_dot(
@@ -1774,7 +1960,7 @@ def verify_font(
 
 
 def budget_figures(report: Mapping) -> dict[str, int]:
-    """Return the settlement lookup's size figures from a `verify_font` report, under the names the timings journal records them by (`cycle_timings.READBACK_TOKENS`): its format-2 and format-3 subtable counts, whose sum N is what the subtable-offset headroom is spent on, that headroom, the GSUB lookup count, the merged rule count, and the largest packed group's rule bytes. A figure the report lacks, as when the font has no settlement lookup, is left out."""
+    """Return the settlement dispatch's size figures from a `verify_font` report, under the names the timings journal records them by (`cycle_timings.READBACK_TOKENS`): the format-2 and format-3 subtable counts of its outer and nested lookups together, the subtable-offset headroom of the GSUB's tightest lookup, which each lookup spends on its own subtables, the GSUB lookup count, the merged rule count, and the largest packed group's rule bytes. A figure the report lacks, as when the font has no settlement lookup, is left out."""
     checked = report.get("checked") or {}
     budget = checked.get("gsub_budget") or {}
     formats = checked.get("settle_subtable_formats") or {}

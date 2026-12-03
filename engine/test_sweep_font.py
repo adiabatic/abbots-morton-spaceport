@@ -20,6 +20,7 @@ from engine.pipeline import (
     fixtures,
     kern,
     kernel_exec,
+    pack_gsub,
     run_build,
     settle,
 )
@@ -261,7 +262,7 @@ def mini(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def leaky(tmp_path_factory):
-    """The mini fixture as `fixtures.mini_spec` gives it, where ·May before the ligature without an entry draws its unjoined exit otherwise than before a boundary, with its tables built by the crate for `CONFIGS` and no kern lookup, compiled four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`)."""
+    """The mini fixture as `fixtures.mini_spec` gives it, where ·May before the ligature without an entry draws its unjoined exit otherwise than before a boundary, with its tables built by the crate for `CONFIGS` and no kern lookup, compiled four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup packed as one lookup, the encoding `pack_gsub.pack_font` writes without `dispatch`, which is how a lookup that holds its own rules reads a ZWNJ after the input."""
     spec = fixtures.mini_spec()
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
@@ -285,6 +286,14 @@ def leaky(tmp_path_factory):
         name: compile_font.build_font(glyphs, fea + "\n" + gpos_fea, directory / f"SeniorLeak-{name}.otf")
         for name, fea in variants.items()
     }
+    pack_font = pack_gsub.pack_font
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pack_gsub, "pack_font", lambda font, dispatch=False: pack_font(font))
+        fonts["misordered_unlocked_whole"] = compile_font.build_font(
+            glyphs,
+            variants["misordered_unlocked"] + "\n" + gpos_fea,
+            directory / "SeniorLeak-misordered_unlocked_whole.otf",
+        )
     return SimpleNamespace(spec=spec, glyphs=cell_glyphs, leak=leak, **fonts)
 
 
@@ -653,7 +662,7 @@ class TestPerturbedInputs:
 
 
 class TestTheZwnjLock:
-    """The leak the ZWNJ lock closes, shaped by HarfBuzz over the `leaky` fonts: a join row shipped ahead of its boundary row (`_misordered`) matches across a ZWNJ only where the glyph after the ZWNJ is raw. The lock replaces every rune there, the ligature without an entry among them, so the misordered font shapes as the font as built does; with that ligature left out of the lock (`_without_the_lock_on`), the same misordered font settles a letter before the ZWNJ as though the ligature sat right beside it."""
+    """The leak the ZWNJ lock closes, shaped by HarfBuzz over the `leaky` fonts: a join row shipped ahead of its boundary row (`_misordered`) matches across a ZWNJ only where the glyph after the ZWNJ is raw. The lock replaces every rune there, the ligature without an entry among them, so the misordered font shapes as the font as built does; with that ligature left out of the lock (`_without_the_lock_on`), the same misordered font, its settlement lookup holding its own rules, settles a letter before the ZWNJ as though the ligature sat right beside it. The dispatch closes this leak by itself, since a ZWNJ after the input reaches its own bucket before any join row is tried, so the dispatched font shapes as built with neither the row order nor the lock."""
 
     def _swept(self, leaky, tmp_path, font) -> tuple[conform.ConformanceConfigResult, int]:
         """Sweep `font` over the leak's texts, each symbol before a ZWNJ and each ligature's sequence, and the mixed list of `_listed_texts`, in the leak's configuration and with no kern assignment, since these fonts have no kern lookup. Returns the result and the count of texts."""
@@ -676,9 +685,14 @@ class TestTheZwnjLock:
         """A rune without an entry settles to the same cells raw as from its lock output, and each boundary row ships ahead of the join rows of its block, so leaving the rune out of the lock changes no shaping by itself: the row order is then the only thing between the font and the leak."""
         _clean(*self._swept(leaky, tmp_path, leaky.unlocked))
 
+    def test_the_dispatch_reads_no_join_row_across_a_zwnj_after_the_input(self, leaky, tmp_path):
+        """The misordered row with its rune left raw, in the font as the build writes it: the outer lookup tries the bucket that holds `uni200C` first for every glyph, and that bucket holds no join row, so the row that leaks from a lookup holding its own rules is never tried on the glyph beyond the ZWNJ."""
+        _clean(*self._swept(leaky, tmp_path, leaky.misordered_unlocked))
+
     def test_the_same_row_leaks_across_a_zwnj_where_the_lock_leaves_its_rune_raw(self, leaky, tmp_path):
+        """The same font with its settlement lookup packed as one lookup, where HarfBuzz tries the misordered join row before the boundary row and reads it through the ZWNJ."""
         leak = leaky.leak
-        swept, texts = self._swept(leaky, tmp_path, leaky.misordered_unlocked)
+        swept, texts = self._swept(leaky, tmp_path, leaky.misordered_unlocked_whole)
         assert swept.sequences == texts
         assert set(swept.divergences_by_kind) == {"split", "name"}
         assert swept.divergences_by_kind["split"] == swept.divergences_by_kind["name"] > 0

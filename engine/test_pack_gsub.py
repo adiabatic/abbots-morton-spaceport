@@ -2,7 +2,7 @@
 
 `FEA` covers the cases that constrain packing: several rules on the same input glyph whose order matters, overlapping but unequal lookahead classes, which their group cuts into atoms, a rule with backtrack, a ZWNJ-lookahead row ordered first, a no-lookahead fallback row, and a rule whose own lookahead sets overlap without being equal. Each rule refines into the pieces of the atoms of the format-2 group that holds it, and a group holds one family's rules. A rule whose own sets would need ZWNJ cut out of a slot short of the farthest on its side stays whole in format 3, and the font shapes the same across a ZWNJ. `_mixed_font` puts an existing format-2 subtable between format-3 runs; it must stay an ordered barrier through packing and serialization, and a multi-input rule in it disqualifies the lookup. `FEA_NAMED` writes the seven `FEA` rules with each outcome as a `lookup NAME` reference to a standalone single substitution, the form `qs_settle` uses, and must pack and shape the same as the inline form.
 
-`TestDispatch` checks the dispatch (`dispatch_lookup`, the last two paragraphs of `pack_gsub`'s docstring) against that docstring rather than against its code. `_buckets` is checked on hand-built rule lists. Each font of `DISPATCH_FONTS`, dispatched, must choose what it chose as built in every context read as plain glyph positions, with `uni200C` among the glyphs (`_dispatched_first_matches`); hold in each bucket the rules its followers allow (`_allowed`), whole and in order; keep the lookup's place, type and flag, with the nested lookups appended and reached only through the outer rules; write only the outer lookup's context ClassDefs as arrays; survive a save; report counts that agree with what it wrote; and dispatch deterministically. Every font but `FEA_ZWNJ_AFTER` must shape every string in `DISPATCH_PROBES` as built and as packed; `FEA_ZWNJ_AFTER` holds the case the docstring leaves out, a rule that matches through a ZWNJ right after the input, where HarfBuzz shapes the dispatch differently. `per_glyph_buckets` must refuse an outer rule that is no dispatch on the glyph after the input.
+`TestDispatch` checks the dispatch (`dispatch_lookup`, the paragraphs of `pack_gsub`'s docstring on the dispatch and on a ZWNJ after the input) against that docstring rather than against its code. `_buckets` is checked on hand-built rule lists. Each font of `DISPATCH_FONTS`, dispatched, must choose what it chose as built in every context read as plain glyph positions, with `uni200C` among the glyphs (`_dispatched_first_matches`); hold in each bucket the rules its followers allow (`_allowed`), whole and in order; keep the lookup's place, type and flag, with the nested lookups appended and reached only through the outer rules; write only the outer lookup's context ClassDefs as arrays; survive a save; report counts that agree with what it wrote; and dispatch deterministically. Every font but `FEA_ZWNJ_AFTER` must shape every string in `DISPATCH_PROBES` as built and as packed; `FEA_ZWNJ_AFTER` holds the one case the docstring excepts, a rule that matches through a ZWNJ right after the input in a glyph that also has a rule naming `uni200C` there, where HarfBuzz shapes the dispatch differently. `FEA_ZWNJ_SHARED` and `FEA_KEPT_WHOLE` hold a ZWNJ bucket that is first only because the dispatch puts it there and rules that stay whole in format 3. `per_glyph_buckets` must refuse an outer rule that is no dispatch on the glyph after the input, and it and `per_glyph_sequences` a rule without exactly one input slot.
 """
 
 import io
@@ -139,6 +139,39 @@ lookup t_settle useExtension {
 } t_settle;
 feature calt { lookup t_settle; } calt;
 """
+
+# The rule that names `uni200C` shares its first slot with B and comes second, so by the order of their rules B's bucket (the first rule) would come before the ZWNJ's (both rules). Neither rule matches through a ZWNJ after the input, so the font shapes as built only with the ZWNJ's bucket first: with B's first, HarfBuzz reads its outer rule through the ZWNJ of A ZWNJ B and never tries the second rule.
+FEA_ZWNJ_SHARED = """
+lookup t_settle useExtension {
+    sub A' [B uni200C] C by A.alt1;
+    sub A' uni200C by A.alt2;
+} t_settle;
+feature calt { lookup t_settle; } calt;
+"""
+
+# A's first two rules each hold `uni200C` in a slot short of the farthest on its side that their own sets would cut, so they stay whole in format 3 in every nested lookup that holds them.
+FEA_KEPT_WHOLE = """
+lookup t_settle useExtension {
+    sub A' [B uni200C] [B C uni200C] D by A.alt1;
+    sub [B uni200C] [B C uni200C] A' by A.alt3;
+    sub B' [B uni200C] [B C uni200C] by B.alt1;
+    sub A' by A.alt2;
+} t_settle;
+feature calt { lookup t_settle; } calt;
+"""
+
+# Texts where a piece of `FEA_KEPT_WHOLE`'s first or second rule without `uni200C` in the cut slot would skip a ZWNJ and fire where the rule does not, beside texts where each rule fires.
+KEPT_WHOLE_PROBES = [
+    "AB\u200cCD",
+    "ABCD",
+    "AB\u200cBD",
+    "BC\u200cA",
+    "BBA",
+    "B\u200cBA",
+    "BB\u200cC",
+    "BBC",
+    "BCC",
+]
 
 # `FEA` and a second qualifying lookup after it, which reads the first one's output.
 FEA_TWO = FEA.replace("feature calt {\n    lookup t_settle;\n} calt;\n", "") + """
@@ -310,7 +343,7 @@ def _first_matches(lookup, glyphs=GLYPHS):
 
 
 def _dispatched_first_matches(lookups, index, glyphs=GLYPHS):
-    """Map every context to the records the dispatched lookup at `index` of `lookups` chooses, read as plain glyph positions as `_first_matches` reads an undispatched lookup, so the two maps compare directly: at each input glyph, the first of its outer rules whose followers hold the glyph after the input, or else its outer rule with no lookahead, which a buffer that ends at the input also reaches, and then the first rule of that rule's bucket that matches. A context that no outer rule, or no rule of the bucket, matches has no entry. It reads the outer rules and buckets through `per_glyph_buckets`."""
+    """Map every context to the records the dispatched lookup at `index` of `lookups` chooses, read as plain glyph positions as `_first_matches` reads an undispatched lookup, so the two maps compare directly: at each input glyph, the first of its outer rules that matches (one whose followers hold the glyph after the input, or one with no lookahead, which alone matches a buffer that ends at the input), and then the first rule of that rule's bucket that matches. A context that no outer rule, or no rule of the bucket, matches has no entry. It reads the outer rules and buckets through `per_glyph_buckets`, which the hand-built tests and `test_the_outer_rules_as_written_are_the_buckets` check against the lookups themselves."""
     buckets = pack_gsub.per_glyph_buckets(lookups, index)
     contexts = _contexts(
         [
@@ -427,6 +460,18 @@ def _format3_lookup(rules):
     return lookup
 
 
+def _format2_lookup(rules):
+    """A type-6 lookup that holds the rules in one format-2 subtable, written by `_format2_subtable` from a group filled here rather than by the packer's grouping. The rules' slot sets must be equal or disjoint on each side."""
+    order = {glyph: index for index, glyph in enumerate(GLYPHS)}
+    group = pack_gsub._Group()
+    for rule in rules:
+        group.add(rule)
+    lookup = _format3_lookup([])
+    lookup.SubTable = [pack_gsub._format2_subtable(group, order)]
+    lookup.SubTableCount = 1
+    return lookup
+
+
 def _single_lookup(mapping, extension=False):
     """A single-substitution lookup of `mapping`, Extension-wrapped when `extension`."""
     ot = pack_gsub._ot()
@@ -521,6 +566,8 @@ DISPATCH_FONTS = {
     "runs": lambda: _build_font(FEA_RUNS),
     "family": lambda: _build_font(FEA_FAMILY),
     "zwnj-after": lambda: _build_font(FEA_ZWNJ_AFTER),
+    "zwnj-shared": lambda: _build_font(FEA_ZWNJ_SHARED),
+    "kept-whole": lambda: _build_font(FEA_KEPT_WHOLE),
 }
 
 
@@ -721,36 +768,16 @@ feature calt { lookup t_settle; } calt;
 
     def test_a_refinement_that_would_drop_zwnj_from_a_nearer_slot_keeps_the_rule_whole(self, tmp_path):
         """HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond it. The first rule's own sets cut its second lookahead slot, and the second rule's own sets its nearer backtrack slot, into {B, ZWNJ} and {C}, which would leave a piece without ZWNJ there that skips the ZWNJ in the text A B ZWNJ C D or B C ZWNJ A and fires where the rule does not, so both rules keep their format-3 subtables. The third rule's cut slot is its farthest, where the rule has already matched a ZWNJ the piece skips, so it refines and packs into format 2, in family B's own group, which goes at the beginning as its stream's first group; A's fallback rule packs after the kept subtables."""
-        fea = """
-lookup t_settle useExtension {
-    sub A' [B uni200C] [B C uni200C] D by A.alt1;
-    sub [B uni200C] [B C uni200C] A' by A.alt3;
-    sub B' [B uni200C] [B C uni200C] by B.alt1;
-    sub A' by A.alt2;
-} t_settle;
-feature calt { lookup t_settle; } calt;
-"""
-        probes = [
-            "AB\u200cCD",
-            "ABCD",
-            "AB\u200cBD",
-            "BC\u200cA",
-            "BBA",
-            "B\u200cBA",
-            "BB\u200cC",
-            "BBC",
-            "BCC",
-        ]
-        shaped = _shape_all(_build_font(fea), tmp_path, probes)
+        shaped = _shape_all(_build_font(FEA_KEPT_WHOLE), tmp_path, KEPT_WHOLE_PROBES)
         assert shaped["AB\u200cCD"][0] == shaped["BC\u200cA"][-1] == "A.alt2"
-        font = _build_font(fea)
+        font = _build_font(FEA_KEPT_WHOLE)
 
         stats = pack_gsub.pack_font(font, min_subtables=2)
 
         entry = stats["packed_lookups"][0]
         assert (entry["rules"], entry["packed_rules"], entry["kept_format3"]) == (4, 5, 2)
         assert [subtable.ExtSubTable.Format for subtable in _settle_lookup(font).SubTable] == [2, 3, 3, 2]
-        assert _shape_all(font, tmp_path, probes) == shaped
+        assert _shape_all(font, tmp_path, KEPT_WHOLE_PROBES) == shaped
 
     def test_a_group_stops_at_the_byte_cap(self, monkeypatch):
         """A group refuses a rule that would take its rule tables past `GROUP_RULE_BYTES_CAP`, and the rule starts a new group after it, so a stream's rules keep their order. Each group's running total is the rule bytes `group_rule_bytes` measures on the subtable written from it. The cap sits under read-back's ceiling, so no group the packer writes trips it."""
@@ -1128,7 +1155,7 @@ class TestDispatch:
             "nested_lookups": [4, 5, 6, 7],
         }
 
-    def test_the_probes_reach_every_bucket_and_both_ends(self, dispatched_pair):
+    def test_the_probes_reach_every_bucket_and_the_end_of_the_text(self, dispatched_pair):
         """In `DISPATCH_PROBES` each of the toy font's input glyphs meets a follower of each of its buckets, a ZWNJ, a glyph none of its rules names, and the end of the text, so the shaping test reaches every outer rule of the toy font and the contexts where none matches."""
         _unpacked, dispatched, stats, _tmp_path = dispatched_pair
         glyph_of = {chr(code): glyph for code, glyph in CMAP.items()}
@@ -1236,12 +1263,16 @@ class TestDispatch:
             before.Lookup, index
         )
 
-    @pytest.mark.parametrize("extension", [True, False])
-    def test_the_outer_and_nested_lookups_keep_the_lookups_type_and_flag(self, extension):
-        """With the lookup Extension-wrapped (type 7) or not (type 6), and with a flag set (IgnoreMarks, which skips nothing in a font without GDEF), the outer lookup and every nested one have the lookup's type and flag, and an Extension-wrapped one wraps only chained-context subtables."""
+    @pytest.mark.parametrize(
+        ("extension", "flag", "mark_set"), [(True, 0x0008, None), (False, 0x0008, None), (True, 0x0010, 3)]
+    )
+    def test_the_outer_and_nested_lookups_keep_the_lookups_type_and_flag(self, extension, flag, mark_set):
+        """With the lookup Extension-wrapped (type 7) or not (type 6), and with a flag set (IgnoreMarks, which skips nothing in a font without GDEF, or UseMarkFilteringSet with the index of its set), the outer lookup and every nested one have the lookup's type, its flag, and its mark filtering set when it has one, and an Extension-wrapped one wraps only chained-context subtables."""
         font = _build_font(FEA if extension else FEA.replace(" useExtension", ""))
         index = _settle_index(font)
-        font["GSUB"].table.LookupList.Lookup[index].LookupFlag = 0x0008
+        font["GSUB"].table.LookupList.Lookup[index].LookupFlag = flag
+        if mark_set is not None:
+            font["GSUB"].table.LookupList.Lookup[index].MarkFilteringSet = mark_set
 
         (entry,) = pack_gsub.pack_font(font, min_subtables=2, dispatch=True)["dispatched_lookups"]
 
@@ -1249,7 +1280,8 @@ class TestDispatch:
         assert entry["lookup_index"] == index
         for position in [index, *entry["nested_lookups"]]:
             lookup = lookups[position]
-            assert (lookup.LookupType, lookup.LookupFlag) == (7 if extension else 6, 0x0008)
+            assert (lookup.LookupType, lookup.LookupFlag) == (7 if extension else 6, flag)
+            assert getattr(lookup, "MarkFilteringSet", None) == mark_set
             if extension:
                 assert all(subtable.ExtensionLookupType == 6 for subtable in lookup.SubTable)
 
@@ -1451,7 +1483,7 @@ class TestDispatch:
         assert _dispatched_first_matches(lookups, index) == _first_matches(_settle_lookup(unpacked))
 
     def test_a_zwnj_after_the_input_meets_its_own_bucket_first(self, tmp_path):
-        """HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond it. In A ZWNJ C and A ZWNJ D the lookup as built matches its first rule, over [C D], through the ZWNJ, while the dispatch's outer rule over {uni200C} comes first and matches the ZWNJ itself, so the rule that names `uni200C` is chosen there instead: the case the module docstring leaves out, where a rule matches through a ZWNJ right after the input. Read as plain glyph positions the two choose the same in every context, and HarfBuzz shapes the rest of the probes the same, A ZWNJ B among them, where the rule that names `uni200C` comes before the one over [B C] that could match through the ZWNJ."""
+        """HarfBuzz skips a ZWNJ that a context slot does not hold and tries the slot on the glyph beyond it. In A ZWNJ C and A ZWNJ D the lookup as built matches its first rule, over [C D], through the ZWNJ, while the dispatch's outer rule over {uni200C} comes first and matches the ZWNJ itself, so the rule that names `uni200C` is chosen there instead and nothing else in the text changes: the one case the module docstring excepts, where a glyph has a rule that names `uni200C` in its first slot and the lookup as built chooses a rule that matches through a ZWNJ right after the input. Read as plain glyph positions the two choose the same in every context, and HarfBuzz shapes the rest of the probes the same, A ZWNJ B among them, where the rule that names `uni200C` comes before the one over [B C] that could match through the ZWNJ."""
         probes = ["AB", "AC", "AD", "A", "A‌", "A‌B", "A‌‌B", "A‌C", "A‌D"]
         through = {"A‌C", "A‌D"}
         unpacked = _build_font(FEA_ZWNJ_AFTER)
@@ -1466,11 +1498,37 @@ class TestDispatch:
         )
         shaped = _shape_all(font, tmp_path, probes)
         assert {probe: reference[probe][0] for probe in through} == {probe: "A.alt1" for probe in through}
-        assert {probe: shaped[probe][0] for probe in through} == {probe: "A.alt2" for probe in through}
+        assert {probe: shaped[probe] for probe in through} == {
+            probe: ["A.alt2", *reference[probe][1:]] for probe in through
+        }
         assert reference["A‌B"][0] == "A.alt2"
         assert {probe: glyphs for probe, glyphs in shaped.items() if probe not in through} == {
             probe: glyphs for probe, glyphs in reference.items() if probe not in through
         }
+
+    def test_a_rule_kept_whole_has_a_format3_subtable_in_each_nested_lookup_that_holds_it(self, tmp_path):
+        """In `FEA_KEPT_WHOLE` A's first two rules cannot be refined (`test_a_refinement_that_would_drop_zwnj_from_a_nearer_slot_keeps_the_rule_whole`), so each nested lookup that holds one writes it as a format-3 subtable of its own, which `kept_format3` counts: both in the nested lookup of A's bucket for B and `uni200C`, between B's group, which goes at the beginning as its stream's first, and the group of A's rule with no lookahead, and the second again in the nested lookup of A's bucket with no lookahead. A's buckets decompile as the rules as built, whole, and the font shapes as built across a ZWNJ."""
+        unpacked = _build_font(FEA_KEPT_WHOLE)
+        a = pack_gsub.per_glyph_sequences(_settle_lookup(unpacked))["A"]
+        reference = _shape_all(unpacked, tmp_path, KEPT_WHOLE_PROBES)
+        assert reference["AB\u200cCD"][0] == reference["BC\u200cA"][-1] == "A.alt2"
+        font = _build_font(FEA_KEPT_WHOLE)
+
+        (entry,) = pack_gsub.pack_font(font, min_subtables=2, dispatch=True)["dispatched_lookups"]
+
+        lookups = font["GSUB"].table.LookupList.Lookup
+        index = entry["lookup_index"]
+        first, second = entry["nested_lookups"]
+        assert [
+            [subtable.Format for subtable in pack_gsub._inner_subtables(lookups[position])]
+            for position in (index, first, second)
+        ] == [[2, 2], [2, 3, 3, 2], [3, 2]]
+        assert (entry["format2_subtables"], entry["kept_format3"]) == (5, 3)
+        assert pack_gsub.per_glyph_buckets(lookups, index)["A"] == [
+            (frozenset({"B", pack_gsub.ZWNJ}), first, a),
+            (None, second, a[1:]),
+        ]
+        assert _shape_all(font, tmp_path, KEPT_WHOLE_PROBES) == reference
 
     def test_per_glyph_buckets_reads_a_hand_built_dispatch(self):
         """Outer rules built by hand rather than by the packer: two that name the nested lookup at 2, over {B} and {C}, as the pieces of one refined rule are written, and one with no lookahead that names the nested lookup at 3, decompile as two buckets, the first with the union of the two pieces' followers, each with the rules its nested lookup holds for A."""
@@ -1479,6 +1537,18 @@ class TestDispatch:
 
         assert pack_gsub.per_glyph_buckets(lookups, 1) == {
             "A": [(one({"B", "C"}), 2, [_a_rule((one({"B"}),), 0)]), (None, 3, [_a_rule((), 0)])]
+        }
+
+    def test_per_glyph_buckets_joins_only_consecutive_rules_that_have_followers(self):
+        """Outer rules that name one nested lookup are one bucket only when they are consecutive and each has a lookahead: a shaper tries a rule between them before the later one, and a rule with no lookahead matches any follower. Here the rules over {B} and {D} name the nested lookup at 2 on either side of one over {C} that names the lookup at 3, and a last rule with no lookahead names the lookup at 2 again, so each is a bucket of its own."""
+        one = frozenset
+        at_2, at_3 = [_a_rule((one({"B"}),), 0)], [_a_rule((), 0)]
+        lookups = _hand_dispatch(
+            [_a_rule((one({"B"}),), 2), _a_rule((one({"C"}),), 3), _a_rule((one({"D"}),), 2), _a_rule((), 2)]
+        )
+
+        assert pack_gsub.per_glyph_buckets(lookups, 1) == {
+            "A": [(one({"B"}), 2, at_2), (one({"C"}), 3, at_3), (one({"D"}), 2, at_2), (None, 2, at_2)]
         }
 
     @pytest.mark.parametrize("case", sorted(NOT_A_DISPATCH))
@@ -1493,6 +1563,41 @@ class TestDispatch:
         """A single substitution, bare or Extension-wrapped, is no dispatched lookup, and the refusal is a `PackError`, the error read-back reports as a divergence."""
         with pytest.raises(pack_gsub.PackError):
             pack_gsub.per_glyph_buckets(_hand_dispatch([_a_rule((), 3)]), index)
+
+    @pytest.mark.parametrize("where", ["outer", "nested"])
+    @pytest.mark.parametrize(
+        ("fault", "slots"),
+        [("format3-two-input-slots", 2), ("format3-no-input-slot", 0), ("format2-second-input-slot", 2)],
+    )
+    def test_a_rule_without_exactly_one_input_slot_refuses_to_decompile(self, fault, slots, where):
+        """A `LogicalRule` has one input set, so a rule with a second input slot, which reads the glyph after the input as a lookahead slot does, or with none cannot be read as one. `per_glyph_sequences` refuses the lookup that holds such a rule, in a format-3 subtable or as a format-2 rule, and `per_glyph_buckets` the dispatch whose outer or nested lookup holds it, each with a `PackError` that says how many input slots the rule has. The same lookups decompile until the rule gains or loses the slot."""
+        one = frozenset
+        held = {1: [_a_rule((one({"B"}),), 2), _a_rule((), 3)], 2: [_a_rule((one({"B"}),), 0)]}
+        position = 1 if where == "outer" else 2
+        lookups = _hand_dispatch(held[1])
+        if fault.startswith("format2"):
+            lookups[position] = _format2_lookup(held[position])
+        assert pack_gsub.per_glyph_sequences(lookups[position]) == {"A": held[position]}
+        assert pack_gsub.per_glyph_buckets(lookups, 1) == {
+            "A": [(one({"B"}), 2, held[2]), (None, 3, [_a_rule((), 0)])]
+        }
+        subtable = lookups[position].SubTable[0]
+        assert subtable.Format == (2 if fault.startswith("format2") else 3)
+        if fault == "format3-two-input-slots":
+            subtable.InputCoverage = subtable.InputCoverage * 2
+        elif fault == "format3-no-input-slot":
+            subtable.InputCoverage = []
+        else:
+            class_set = next(class_set for class_set in subtable.ChainSubClassSet if class_set)
+            rule = class_set.ChainSubClassRule[0]
+            rule.Input = [subtable.InputClassDef.classDefs["A"]]
+            rule.InputGlyphCount = 2
+        refusal = f"format-{subtable.Format} rule has {slots} input slots"
+
+        with pytest.raises(pack_gsub.PackError, match=refusal):
+            pack_gsub.per_glyph_sequences(lookups[position])
+        with pytest.raises(pack_gsub.PackError, match=refusal):
+            pack_gsub.per_glyph_buckets(lookups, 1)
 
     def test_the_stats_agree_with_the_lookups_written(self, dispatched_case):
         """The `dispatched_lookups` entry has the keys `dispatch_lookup` documents, and each count is what the font holds: `rules` the rules as built, counted once for each glyph a rule covers; `bucketed_rules` the rules each bucket allows (`_allowed`), summed over the buckets; `outer_rules` the buckets; `outer_packed_rules` and `nested_packed_rules` the rules the outer and nested lookups store, no fewer than the rules they hold whole; and `format2_subtables` and `kept_format3` their subtables of each format, which are all their subtables."""
@@ -1561,6 +1666,48 @@ class TestDispatch:
         packed.save(first)
         font.save(second)
         assert first.getvalue() == second.getvalue()
+
+    def test_dispatch_lookup_puts_a_new_lookup_at_the_index_and_leaves_the_old_one_as_it_was(
+        self, dispatched_pair
+    ):
+        """Called on a LookupList's own list, `dispatch_lookup` returns the entry `pack_font` reports and puts the outer lookup at the index as a new object. The lookup that was there keeps its subtables, so a caller that still holds it reads the rules as built."""
+        _unpacked, _dispatched, stats, _tmp_path = dispatched_pair
+        font = _build_font()
+        lookups = font["GSUB"].table.LookupList.Lookup
+        index = _settle_index(font)
+        original = lookups[index]
+        subtables = list(original.SubTable)
+        sequences = pack_gsub.per_glyph_sequences(original)
+
+        entry = pack_gsub.dispatch_lookup(lookups, index, font.getGlyphOrder())
+
+        assert [entry] == stats["dispatched_lookups"]
+        assert lookups[index] is not original
+        assert original.SubTableCount == len(subtables)
+        assert all(actual is expected for actual, expected in zip(original.SubTable, subtables, strict=True))
+        assert pack_gsub.per_glyph_sequences(original) == sequences
+
+    def test_a_lookup_of_format2_subtables_alone_dispatches_and_does_not_repack(self, tmp_path):
+        """The dispatch buckets format-2 rules with the rest, so it takes a lookup that holds no format-3 subtable, which `pack_lookup` leaves alone for want of anything to repack. Read-back holds an undispatched settlement lookup to the subtable minimum by its count alone (`readback._check_settle`), so the dispatch must not ask for a format-3 subtable. The lookup here is the toy font's, packed into format-2 groups first."""
+        reference = _shape_all(_build_font(), tmp_path, DISPATCH_PROBES)
+        font = _build_font()
+        pack_gsub.pack_font(font, min_subtables=2)
+        lookup = _settle_lookup(font)
+        count = len(lookup.SubTable)
+        assert count > 1 and {subtable.Format for subtable in pack_gsub._inner_subtables(lookup)} == {2}
+
+        assert pack_gsub.pack_font(font, min_subtables=count) == {
+            "packed_lookups": [],
+            "dispatched_lookups": [],
+        }
+        assert pack_gsub.pack_font(font, min_subtables=count + 1, dispatch=True) == {
+            "packed_lookups": [],
+            "dispatched_lookups": [],
+        }
+        stats = pack_gsub.pack_font(font, min_subtables=count, dispatch=True)
+
+        assert stats["packed_lookups"] == [] and len(stats["dispatched_lookups"]) == 1
+        assert _shape_all(font, tmp_path, DISPATCH_PROBES) == reference
 
     def test_two_qualifying_lookups_each_dispatch_with_their_own_nested_lookups(self, tmp_path):
         """With a second qualifying lookup after the first, `pack_font` dispatches both in LookupList order: each outer lookup keeps its index, the first's nested lookups follow the lookups the font defines and the second's follow those, `LookupCount` counts them all, each chooses what it chose as built in every context, and the font shapes as built, B A C reaching the second lookup."""

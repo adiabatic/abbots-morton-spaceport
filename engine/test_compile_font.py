@@ -7,7 +7,18 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import build_family, compile_font, emit_gpos, geometry, pack_gsub, readback, run_build
+from engine.pipeline import (
+    build_family,
+    compile_font,
+    conform,
+    emit_gpos,
+    emit_gsub,
+    geometry,
+    kernel_exec,
+    pack_gsub,
+    readback,
+    run_build,
+)
 from engine.pipeline.fixtures import mini_spec
 from engine.pipeline.model import CellId, CellPlan, GlyphRecord
 from engine.pipeline.spec_load import load_default_spec
@@ -50,6 +61,22 @@ def built(inputs, tmp_path_factory):
     return out_path, names
 
 
+def _oversize_group(font):
+    """A format-2 chained-context subtable whose rule tables pass `compile_font.GROUP_RULE_BYTES_LIMIT`: `GROUP_RULE_BYTES_LIMIT // 8` copies of one rule of fourteen bytes (four counts, one lookahead class and one SubstLookupRecord)."""
+    group = pack_gsub._Group()
+    group.add(
+        pack_gsub.LogicalRule(
+            backtrack=(),
+            input=frozenset({"qsIt"}),
+            lookahead=(frozenset({"qsMay"}),),
+            records=((0, 0),),
+        )
+    )
+    group.rules *= compile_font.GROUP_RULE_BYTES_LIMIT // 8
+    order = {glyph: index for index, glyph in enumerate(font.getGlyphOrder())}
+    return pack_gsub._format2_subtable(group, order)
+
+
 class TestBuildMiniFont:
     def test_font_and_sidecars_exist(self, built):
         out_path, _names = built
@@ -82,27 +109,16 @@ class TestBuildMiniFont:
         assert classifier.classify(shaped_names[0], shaped_names[1]) == "y0"
 
     def test_a_group_over_the_limit_raises_before_the_save(self, inputs, tmp_path, monkeypatch):
-        """A format-2 chained-context subtable whose rule tables pass `GROUP_RULE_BYTES_LIMIT` stops the build between the pack and `font.save`, where hb.repack would raise `RepackerError` and fontTools' fallback serializer would recompile GSUB for many minutes. The pack here is followed by a group of `GROUP_RULE_BYTES_LIMIT // 8` copies of one rule of fourteen bytes (four counts, one lookahead class and one SubstLookupRecord), so the group passes the limit."""
+        """A format-2 chained-context subtable whose rule tables pass `GROUP_RULE_BYTES_LIMIT` stops the build between the pack and `font.save`, where hb.repack would raise `RepackerError` and fontTools' fallback serializer would recompile GSUB for many minutes. The pack here is followed by a group over the limit (`_oversize_group`) in the font's first chained-context lookup."""
         from fontTools.ttLib import TTFont
 
         glyphs, fea, _names = inputs
         pack_font = pack_gsub.pack_font
 
-        def pack_and_add_a_group(font, min_subtables=pack_gsub.MIN_SUBTABLES):
-            packed = pack_font(font, min_subtables)
+        def pack_and_add_a_group(font, *args, **kwargs):
+            packed = pack_font(font, *args, **kwargs)
             lookup = next(lookup for lookup in font["GSUB"].table.LookupList.Lookup if lookup.LookupType == 6)
-            group = pack_gsub._Group()
-            group.add(
-                pack_gsub.LogicalRule(
-                    backtrack=(),
-                    input=frozenset({"qsIt"}),
-                    lookahead=(frozenset({"qsMay"}),),
-                    records=((0, 0),),
-                )
-            )
-            group.rules *= compile_font.GROUP_RULE_BYTES_LIMIT // 8
-            order = {glyph: index for index, glyph in enumerate(font.getGlyphOrder())}
-            lookup.SubTable.append(pack_gsub._format2_subtable(group, order))
+            lookup.SubTable.append(_oversize_group(font))
             lookup.SubTableCount = len(lookup.SubTable)
             return packed
 
@@ -114,6 +130,47 @@ class TestBuildMiniFont:
         out_path = tmp_path / "SeniorOversize.otf"
         with pytest.raises(compile_font.GroupTooLargeError, match="over the 64,000 bytes"):
             compile_font.build_font(glyphs, fea, out_path)
+        assert not out_path.exists()
+
+    def test_a_group_over_the_limit_in_a_nested_lookup_raises_before_the_save(self, tmp_path, monkeypatch):
+        """The limit holds in the lookups the dispatch adds as in any other, since the build measures the LookupList once `pack_font` has appended the nested lookups to it. The font here is the mini spec's own build, whose settlement lookup is dispatched, and the pack is followed by an Extension-wrapped group over the limit (`_oversize_group`) in the last nested lookup, which the error names."""
+        from fontTools.ttLib import TTFont
+
+        spec = mini_spec()
+        tables: dict[str, tuple] = {
+            config: kernel_exec.build_tables(spec, conform.features_for_config(config))
+            for config in ("default", "ss03")
+        }
+        cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
+        bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+        curs_glyphs = {**cell_glyphs, **bare, **copies}
+        plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
+        fea = plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec)
+        pack_font = pack_gsub.pack_font
+        grown: dict[str, int] = {}
+
+        def pack_and_add_a_group(font, *args, **kwargs):
+            packed = pack_font(font, *args, **kwargs)
+            (dispatched,) = packed["dispatched_lookups"]
+            index = dispatched["nested_lookups"][-1]
+            lookup = font["GSUB"].table.LookupList.Lookup[index]
+            assert lookup.LookupType == 7
+            lookup.SubTable.append(pack_gsub._extension(_oversize_group(font)))
+            lookup.SubTableCount = len(lookup.SubTable)
+            grown.update(lookup=index, subtable=len(lookup.SubTable) - 1)
+            return packed
+
+        def save(*_args, **_kwargs):
+            raise AssertionError("the build reached font.save")
+
+        monkeypatch.setattr(pack_gsub, "pack_font", pack_and_add_a_group)
+        monkeypatch.setattr(TTFont, "save", save)
+        out_path = tmp_path / "SeniorOversizeNested.otf"
+        with pytest.raises(compile_font.GroupTooLargeError, match="over the 64,000 bytes") as raised:
+            compile_font.build_font({**curs_glyphs, **run_build.namer_dot_glyphs()}, fea, out_path)
+        assert str(raised.value).startswith(
+            f"GSUB lookup {grown['lookup']} subtable {grown['subtable']} holds "
+        )
         assert not out_path.exists()
 
     def test_another_threads_lines_reach_stdout_while_the_font_compiles(
