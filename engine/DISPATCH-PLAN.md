@@ -11,14 +11,4 @@ The single-lookup path, `pack_lookup` and `pack_font` without `dispatch`, stays 
 ## Steps
 
 1. `make conform-deep` on the dispatched font. The dispatch changes no glyph or position, so a divergence the deep sweep finds is a defect in the dispatch.
-2. Once the deep sweep is green and the open decisions below are settled, delete this file, moving anything still open into a GitHub issue.
-
-## Open decisions
-
-### Whether the kit's builder is checked in
-
-The kit is built by scratch scripts. As a tool under `engine/tools/` it would let anyone with a Windows machine repeat the DirectWrite leg against a later font.
-
-### Whether the single-lookup path is removed
-
-No build packs the settlement lookup as one lookup, so `pack_lookup`, `pack_font` without `dispatch`, and the tests in `engine/test_pack_gsub.py` that go through them are code the font does not depend on. Keeping them keeps the baseline the dispatch's measurement was taken against. Removing them means moving the tests of grouping and refinement that go through `pack_lookup` onto the dispatch, which shares that code (`pack_gsub._group_rules`).
+2. Once the deep sweep is green, delete this file.
