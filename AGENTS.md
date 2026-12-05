@@ -10,14 +10,6 @@
 
 - Never write a `why:` in `glyph_data/runes/qs*.yaml`: there it is the user's rationale in the user's voice.
 
-## Joins and ligatures
-
-- A change to a letter's entry does not reach the ligatures that begin with it: a ligature rune (`glyph_data/runes/qsX_qsY.yaml`) keeps its own entry-side records, and right-facing selectors (`toward:`, `when.right`, `then:`) name each ligature explicitly (`doc/engine-design.md` §3.4). Decide for each such ligature whether the change belongs on it too.
-  - Make the same change to the ligature without asking when it enters with the letter's own stroke at that height (·Day+Utter.half begins with ·Day.half's foot hook) and it carries a matching record or already appears beside the letter in the selector being changed. Name the ligature in the summary and the commit message.
-  - Ask when the ligature enters differently, or when a record or `why:` of its own argues for keeping the difference the change would remove.
-  - The exit side mostly spreads by itself: left-facing selectors match every ligature that ends in the named letter, and a ligature inherits its last letter's exit-side records beside its own (`doc/engine-design.md` § Preserved outgoing strokes). Check only that none of the ligature's own records at that height keeps the old behavior.
-- A join change is pair-wide: the two letters that bound the space decide it, never the letter's word position. Never author word-initial, word-final, or isolated special treatment (a `self:` guard that only a word edge satisfies, a follower-scoped carve-out) unless The Manual mandates it. A mechanical constraint that happens to exclude a cell (a `bind:` that cannot coexist with an onward exit) is not a treatment, but say so in the commit message.
-
 ## Testing and gates
 
 - After any glyph or code change, run `make test`. The artifact cycle plans the gates a change needs, and a green pass names those outside the cycle that the change still owes; `doc/testing.md` has the rest.
