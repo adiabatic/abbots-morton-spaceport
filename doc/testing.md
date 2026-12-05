@@ -26,7 +26,7 @@ This file maps each kind of change to the gate that checks it, and says what eac
 | A change meant to shorten edit-to-READY                                                                                                         | `make cycle-timings ARGS='--by-step'`, before and after on matched pass shapes (`doc/perf-check.md`)                                                                                        |
 | Periodic, by hand or overnight                                                                                                                  | `make test-engine-slow`, `make conform-deep`, `make replay-deep`                                                                                                                            |
 
-Never single-thread a broad run; `doc/parallelism.md` has the width rules. Run anything that includes the heavy gates detached; `doc/running-long-steps.md` has the recipe.
+Never single-thread a broad run; `doc/parallelism.md` has the width rules.
 
 ## `make test`
 

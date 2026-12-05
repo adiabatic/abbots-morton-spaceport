@@ -30,7 +30,7 @@ The build, the gates and the cycle run on Linux: `make all`, `make test`, `make 
 - **`make test-slowly`** confines the suite with `taskpolicy` and sizes it from `sysctl hw.perflevel*`, and says so and exits on a machine without them.
 - **The CoreText smoke check** (`engine/pipeline/coretext_smoke.py`) compares HarfBuzz with CoreText through a Swift helper, so it is a Mac's check by nature. No gate runs it.
 - **A tree clone** (`landing.clone_tree`) is an APFS copy-on-write clone on a Mac and a plain copy elsewhere, which writes the tree's bytes again.
-- **The detach recipe** in `doc/running-long-steps.md` holds the Mac awake with `caffeinate`; that file gives the Linux form.
+- **A detached cycle pass** (`make artifact-cycle ARGS=--detach`) runs under `caffeinate -i` on a Mac, which holds off idle sleep; Linux has no such hold for it (`cycle_control.detach_argv` says why), so detach one there only on a machine that does not suspend when idle.
 
 The Macs' Python packs with the system's zlib and the HP desktop's with zlib-ng, which packs the same bytes differently. The accepted snapshot's digest rests on each file's unpacked content for that reason (`engine/review/snapshot.py`), so either platform remakes a snapshot the other accepted.
 

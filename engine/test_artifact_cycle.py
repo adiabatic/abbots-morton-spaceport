@@ -1571,7 +1571,7 @@ def test_a_signal_to_the_driver_alone_stops_and_reaps_its_child(tmp_path):
 
 
 def test_a_step_child_stays_in_the_cycles_process_group():
-    """A step's child stays in the cycle's process group, so a signal sent to that group (`kill -TERM -- -<pgid>`) reaches every process the pass started (doc/running-long-steps.md)."""
+    """A step's child stays in the cycle's process group, so a signal sent to that group (`kill -TERM -- -<pgid>`) reaches every process the pass started, as `cycle_control.stop` sends it."""
     result = ac._run_step(
         "probe",
         [sys.executable, "-c", "import os; print(os.getpgrp())"],
@@ -4227,6 +4227,89 @@ def test_main_runs_every_heavy_gate_on_a_pass_that_rebuilds(tmp_path, monkeypatc
     assert "uv run pytest" in _step_lines(out, "gate:engine-contracts")
     assert "uv run python -m engine.pipeline.run_build --conform-only" in _step_lines(out, "gate:conform")
     assert "make test" in _step_lines(out, "gate:make-test")
+
+
+def _in_harness_shell(monkeypatch, *, bound: bool = True) -> None:
+    """Make this process read as started in the foreground of Claude Code's shell, or, with `bound` false, as one that would outlive it."""
+    from engine.tools import cycle_control
+
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setattr(cycle_control, "shell_bound", lambda: bound)
+
+
+def test_a_harness_foreground_pass_refuses_before_its_first_heavy_stage(tmp_path, monkeypatch, capsys):
+    """A pass started on the command line in the foreground of an agent harness's shell, whose plan runs a stage of minutes, starts nothing and gives the detached command, the pass's own flags kept."""
+    _unsettled_repo(tmp_path, monkeypatch)
+    _in_harness_shell(monkeypatch)
+    monkeypatch.setattr(ac, "_run_cycle", lambda *a, **k: pytest.fail("started the pass"))
+    monkeypatch.setattr(ac, "probe_server", lambda: pytest.fail("probed the server"))
+    assert ac.main(["--skip-conform"], guard_foreground=True) == 2
+    out = capsys.readouterr().out
+    assert "REFUSING TO RUN in the foreground: Claude Code" in out
+    assert "run_build, corpus-build, gate:make-test and gate:engine-contracts" in out
+    assert "make artifact-cycle ARGS='--detach --skip-conform'" in out and "make cycle-wait" in out
+    assert not cycle_paths.BUILD_LOGS_ROOT.exists()
+
+
+def test_a_foreground_pass_runs_where_no_harness_shell_would_end_it(tmp_path, monkeypatch):
+    """The refusal needs all three: the command-line entry, a harness's bound shell, and a stage of minutes. `--foreground` overrides it, and the engine suite's calls of `main` never set it."""
+    ran: list[bool] = []
+    monkeypatch.setattr(ac, "_run_cycle", lambda *a, **k: ran.append(True) or 0)
+    _unsettled_repo(tmp_path, monkeypatch)
+    _in_harness_shell(monkeypatch)
+    assert ac.main(["--foreground"], guard_foreground=True) == 0
+    assert ac.main([]) == 0
+    _in_harness_shell(monkeypatch, bound=False)
+    assert ac.main([], guard_foreground=True) == 0
+    _in_harness_shell(monkeypatch)
+    assert ac.main(["--skip-gates"], guard_foreground=True) == 2
+    _settled_repo(tmp_path / "settled", monkeypatch)
+    assert ac.main(["--skip-gates"], guard_foreground=True) == 0
+    assert ran == [True, True, True, True]
+
+
+def test_a_harness_foreground_pass_refuses_before_the_snapshot_remake(tmp_path, monkeypatch, capsys):
+    """A pass that would start by remaking the accepted snapshot, a whole table build, refuses before the remake."""
+    _settled_repo(tmp_path, monkeypatch)
+    _in_harness_shell(monkeypatch)
+    monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda root=None, home=None: ("d" * 64, "c" * 40))
+    monkeypatch.setattr(
+        ac, "install_accepted_snapshot", lambda dry_run=False: pytest.fail("remade the snapshot")
+    )
+    assert ac.main(["--recipe-serves", "--skip-gates"], guard_foreground=True) == 2
+    out = capsys.readouterr().out
+    assert "this pass runs the accepted snapshot's remake" in out
+    assert "make artifact-cycle ARGS='--detach --skip-gates'" in out and "make review-cycle SERVE=bg" in out
+
+
+def test_the_heavy_stages_are_those_that_can_run_for_minutes():
+    assert ac.heavy_stages(_plan()) == [
+        "run_build",
+        "corpus-build",
+        "gate:make-test",
+        "gate:conform",
+        "gate:engine-contracts",
+    ]
+    assert ac.heavy_stages(_plan(rerun_kern_only=True, skip_gates=True)) == ["corpus-build"]
+    assert ac.heavy_stages(_plan(skip_run_build=True, skip_corpus=True, skip_gates=True)) == []
+
+
+def test_detach_starts_the_same_pass_apart_from_the_shell(monkeypatch):
+    """`--detach`, abbreviated or not, hands the rest of the command line to `cycle_control.detach`; a dry run is never detached."""
+    from engine.tools import cycle_control
+
+    seen: list[tuple[list[str], bool]] = []
+    monkeypatch.setattr(
+        cycle_control, "detach", lambda argv, recipe_serves=False: seen.append((argv, recipe_serves)) or 0
+    )
+    monkeypatch.setattr(ac, "_run_pass", lambda args, recover=True: pytest.fail("ran the pass here"))
+    assert ac.main(["--fresh", "--detach"]) == 0
+    assert ac.main(["--det", "--recipe-serves"]) == 0
+    assert seen == [(["--fresh"], False), (["--recipe-serves"], True)]
+    monkeypatch.setattr(ac, "_run_pass", lambda args, recover=True: 0)
+    assert ac.main(["--detach", "--dry-run"]) == 0
+    assert len(seen) == 2
 
 
 def test_main_auto_skips_the_engine_suite_even_when_run_build_runs_live(tmp_path, monkeypatch, capsys):

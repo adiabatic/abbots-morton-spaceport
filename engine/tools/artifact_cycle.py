@@ -8,6 +8,8 @@ The job-costs step never fails the pass: a stale constant makes a pool the wrong
 
 A pass refuses before it parses its command line while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`), so a shell that leaks it cannot build a small alphabet into the live tree.
 
+A pass started on the command line in the foreground of an agent harness's shell refuses before its first stage of minutes, the accepted snapshot's remake or a step of its resolved plan (`foreground_refusal`), and gives the `--detach` command, which starts the pass apart from the shell (`engine.tools.cycle_control`).
+
 run_build's exit status is its own gate's result, but this driver evaluates the two summary JSONs it writes, so a build that died before its evaluator is reported by what it left behind. The gates are defect_errors and the Manual-pin gate (including its scope, so a gate that replayed nothing cannot pass).
 
 The pass reads the write meter (`engine.tools.write_meter`) as it starts, once `_preflight` has settled the review server, at each child's spawn and reap, and after every step has joined, with the review server's pid named when the server is this checkout's (`review_server_pid`). `cycle_timings.CycleTimings` puts each child's window on its step line and the pass's total, its basis and its write class on the run line; the summary table shows each window and the summary one line for the pass, with a warning when the pass wrote more than its class's ceiling (`cycle_timings.PASS_WRITE_CEILING_BYTES`). A reading never fails the pass. The driver also names a counts file for the pass in the environment (`cycle_timings.OUTPUT_COUNTS_ENV`), which every child inherits, so each write through `output_sink`'s helper counts what it wrote or left in place, and the run line's `written` block carries the sum as `outputs`; the file is removed as the pass ends, or by the next pass when the driver was killed outright (`sweep_run_dirs`).
@@ -3821,6 +3823,41 @@ def _preflight(
     return False
 
 
+# The plan steps that can each run for minutes, a full run_build among them but not its gates-only or kern-only rerun, which take seconds (`make cycle-timings ARGS='--by-step'` reports each step's cost on each machine).
+HEAVY_STEPS = ("build", "corpus-build", "gate:make-test", "gate:conform", "gate:engine-contracts")
+
+
+def heavy_stages(plan: Plan | None) -> list[str]:
+    """Return the stages of a pass that can each run for minutes: the plan's `HEAVY_STEPS` that it runs or decides only after run_build, or, before a plan is resolved, the accepted snapshot's remake when the pass would start with it (`install_accepted_snapshot`), which is a whole table build."""
+    if plan is None:
+        missing = cycle_paths.SNAPSHOT_INSTALL_ENABLED and missing_accepted_snapshot() is not None
+        return ["the accepted snapshot's remake"] if missing else []
+    stages: list[str] = []
+    for name in HEAVY_STEPS:
+        if name == "build" and (plan.rerun_gates_only or plan.rerun_kern_only):
+            continue
+        if plan.runs(name):
+            stages.append("run_build" if name == "build" else name)
+    return stages
+
+
+def foreground_refusal(args: argparse.Namespace, plan: Plan | None = None) -> str | None:
+    """Return the refusal of a pass started on the command line in the foreground of an agent harness's shell whose stages include one that can run for minutes (`heavy_stages`), and None for any other pass. Only `main`'s command-line entry sets `args.foreground_guard`, and `--foreground` clears it; `engine.tools.cycle_control`'s module docstring says what counts as a harness's foreground."""
+    if not getattr(args, "foreground_guard", False) or args.dry_run:
+        return None
+    from engine.tools import cycle_control
+
+    harness = cycle_control.foreground_harness()
+    if harness is None:
+        return None
+    heavy = heavy_stages(plan)
+    if not heavy:
+        return None
+    return cycle_control.foreground_refusal_text(
+        harness, heavy, getattr(args, "cycle_args", []), recipe_serves=args.recipe_serves
+    )
+
+
 def prune_build_logs(root: Path, keep: int) -> list[Path]:
     """Delete every run directory under `root` except the newest `keep`, and return the deleted paths. Run directories are named `<UTC stamp>-<short sha>`, so a lexical sort is chronological and mtime is not read. The `latest` symlink is skipped; it points at the newest run, which is kept."""
     if not root.is_dir():
@@ -3904,7 +3941,8 @@ def sweep_run_dirs() -> list[Path]:
     return doomed + counts
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> int:
+    """Parse the command line and run a pass under the pass lock, or start one detached (`--detach`). `guard_foreground`, which only the command-line entry sets, has a pass refuse to run in the foreground of an agent harness's shell (`foreground_refusal`)."""
     from engine.pipeline import spec_load
 
     refusal = spec_load.small_alphabet_refusal("the artifact cycle")
@@ -3966,7 +4004,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print the resolved step plan and exit without executing anything",
     )
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--detach",
+        action="store_true",
+        help="start the pass detached from this shell, in a session of its own under nohup (and caffeinate -i on macOS), and return at once, printing its log and the commands that wait for it (make cycle-wait) and stop it (make cycle-stop)",
+    )
+    parser.add_argument(
+        "--foreground",
+        action="store_true",
+        help="run the pass here even in the foreground of an agent harness's shell, where a pass with a stage that can run for minutes otherwise refuses and gives the --detach command",
+    )
+    cycle_args = sys.argv[1:] if argv is None else list(argv)
+    args = parser.parse_args(cycle_args)
+    if args.detach and not args.dry_run:
+        from engine.tools import cycle_control
+
+        kept = [arg for arg in cycle_args if not (arg.startswith("--de") and "--detach".startswith(arg))]
+        return cycle_control.detach(kept, recipe_serves=args.recipe_serves)
+    args.cycle_args = cycle_args
+    args.foreground_guard = guard_foreground and not args.foreground
     if args.fresh:
         args.force_make_test = True
     if args.dry_run:
@@ -4041,6 +4097,9 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
         sweep_run_dirs()
     kept_next = recover_next_corpus(delete=not args.dry_run) if recover else None
     if recover and args.review_out is None:
+        if (refusal := foreground_refusal(args)) is not None:
+            print(refusal)
+            return 2
         install_accepted_snapshot(dry_run=args.dry_run)
     first_run = not (REVIEW_OUT / "manifest.json").exists()
 
@@ -4181,6 +4240,9 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
     if args.dry_run:
         print("\n".join(render_plan(plan)))
         return 0
+    if (refusal := foreground_refusal(args, plan)) is not None:
+        print(refusal)
+        return 2
 
     plan.stamp = stamp
     plan.log_dir = cycle_paths.BUILD_LOGS_ROOT / f"{plan.stamp}-{plan.short_id}"
@@ -4314,4 +4376,4 @@ def _finish_interrupted(
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(guard_foreground=True))
