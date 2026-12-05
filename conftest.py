@@ -66,6 +66,15 @@ def _publish_fonts() -> None:
     _font_cache["_published"] = True
 
 
+# The earliest hook a conftest runs, before pytest parses the command line whole, so a session in another interpreter stops here even when that interpreter lacks pytest-xdist and would otherwise stop on `-n` as an unknown argument (`pytest_guards.foreign_environment`).
+def pytest_addoption(parser: pytest.Parser) -> None:
+    from engine.tools import pytest_guards
+
+    refusal = pytest_guards.foreign_environment(ROOT, os.environ, sys.prefix, sys.path)
+    if refusal is not None:
+        raise pytest.UsageError(refusal)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     # Under xdist the controller runs no tests, so it never triggers the lazy publish in _pin_fonts. Publish once here, before the workers spawn, and mark the fonts published so each worker skips the publish it would otherwise run before its first pin.
     if hasattr(config, "workerinput"):
