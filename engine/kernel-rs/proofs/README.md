@@ -1,24 +1,12 @@
 # Proofs for the grouped sweep
 
-`build-tables` answers most asks of a fourth-slot prospect probe from the transcript of an earlier ask instead of running them, unless given `--no-grouped-sweeps` (`Engine::grouped_probe_prospect`, `fourth_class_live` in `src/liveness.rs`). The Lean files here prove, about a model of that sweep, that grouping changes neither where the sweep ends nor what it fires.
+The Lean files here prove, about a model of `build-tables`' grouped fourth-slot sweep (`Engine::grouped_probe_prospect`), that grouping changes neither where the sweep ends nor what it fires. `make kernel-proofs` checks them.
 
 A proof shows only that the stated theorem holds of the stated model. Whether the model is the crate, and whether the theorem is the one the design needs, is for a reader to judge, and this file is written for that reader: it gives each theorem in plain words, says what each definition stands for in the crate, and lists what the model assumes.
 
-## Checking the proofs
-
-```sh
-make kernel-proofs
-```
-
-It needs [`elan`](https://github.com/leanprover/elan) on the path, which fetches the Lean release that `lean-toolchain` pins. The proofs use core Lean only. No local gate runs this target, and no build needs Lean installed. GitHub Actions runs it, beside `make kernel-check`, on a push to `master` or a pull request that touches `engine/kernel-rs/` (`.github/workflows/kernel.yml`).
-
-The target fails on any warning, so it fails on a proof left unfinished. `GroupedSweeps/Axioms.lean` fails the build if a theorem comes to rest on an axiom beyond the ones it lists.
-
 ## Checking the model against the crate
 
-`modeled-sources.tsv` pins the Rust items the model stands for most directly: the fourth-slot sweep, the grouped ask and its replay of a transcript, every function of `src/engine.rs` that calls `token::enter` (where a call becomes a recorded nested question or the recording ask itself), and `src/token.rs` outside its tests. Each line holds the source's path in the crate, the item (`fn Type::name` for a method, `module` for the file), and the SHA-256 of the item's text with its blank lines and comment lines left out.
-
-The crate's test `the_modeled_sources_match_their_pinned_digests`, in `src/token.rs`, fails in `make kernel-gate` when a pinned item's text changes, and when a function of `src/engine.rs` calls `token::enter` but has no line in the file. When it fails, read [What each definition stands for](#what-each-definition-stands-for) and [What the model assumes](#what-the-model-assumes) against the new code, change the model and its proofs here where what they say no longer holds, and then replace the item's digest with the one the failure prints. The test needs no Lean.
+`modeled-sources.tsv` pins the Rust items the model stands for most directly: the fourth-slot sweep, the grouped ask and its replay of a transcript, every function of `src/engine.rs` that calls `token::enter` (where a call becomes a recorded nested question or the recording ask itself), and `src/token.rs` outside its tests.
 
 ## What is proved
 
@@ -86,5 +74,3 @@ These are the places where the model could differ from the crate. Each names wha
 - **Only what is fired is observed.** A grouped sweep runs only where no capture is open and no verdict is published, so nothing reads one ask's firings or reads by themselves. The build's output reads `Engine::fired` as a set, which is less than the theorem gives.
 
 The model says nothing about what the memos hold. A grouped build's prospect memo lacks the entry of an ask a transcript answered, and the crate's documentation of `Engine::grouped_probe_prospect` says what else can differ there.
-
-`build-tables --check-grouped-sweeps` checks the crate against the theorem's conclusion as it runs: it also runs every answered ask in full and raises when the result differs or the full ask fires a pointer the build had not.
