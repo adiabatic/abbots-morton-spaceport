@@ -7,6 +7,20 @@
 - After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
+## Prose and Markdown style
+
+- Say what you mean: mannered prose substitutes metaphor and flourish for direct statement ("a dial worth turning" for "a parameter worth varying"), makes the reader work harder, and drags in connotations the writer did not choose. When a literal phrase is available, use it.
+- Capitalize **Tall**, **Deep**, and **Short** wherever they name the height classes of letters. Lowercase them only in an ordinary, non-class sense.
+- Don't hard-wrap comments or docstrings; one long line per paragraph.
+- Write joins between letter names in `data-expect` notation and no other: `~b~` for a baseline join, `~x~` for an x-height join, `|` for a break, `+` for a ligature, stance suffixes on the letter (`·It ~b~ ·Day.half`). `doc/data-expect.md` documents the grammar; `parse_expect` in `engine/validation/expect.py` is the authority.
+  - When a sentence only means the pair or the junction, say that in prose ("the ·Tea·Utter junction") rather than joining the two names with a bare `~`.
+- Always present suggested commit messages and join notation in inline code or fenced code blocks so Markdown preserves every literal character, including tildes.
+  - When presenting several candidate commit messages, give each its own fenced block under a second-level heading that holds only its number in parentheses (`## (1)`, `## (2)`, …), numbered straight through every candidate, with no other label. Any comment on a candidate goes after its block.
+
+### Markdown documents
+
+- Sentence case for titles.
+
 ## Workflows
 
 - When using a workflow to do a bunch of things (say, a bunch of GitHub sub-issues), ignore the “don’t commit” instruction and commit at will.
