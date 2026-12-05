@@ -18,7 +18,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 - Reconnaissance and evidence dumps are scratch once the decision they informed has landed; keep evidence checked in only for a still-open fork or a live build input.
 - `FONTLOG.md` is a log of what changed for the font's users, not a list of rulings: no entry in it constrains a later change, which may reverse what an entry describes.
   - Never edit a released version's entry, not even to add a line: it records what was true of that release. A version is released once its `release/X.YYY` tag exists (`git tag --list 'release/*'`).
-  - Write only under the heading of an unreleased version, which the bump skills open. When the newest heading is a released version's, leave the file alone and put what changed for the font's users in the commit message.
+  - Write only under the heading of an unreleased version, which `make bump-minor` and `make bump-major` open. When the newest heading is a released version's, leave the file alone and put what changed for the font's users in the commit message.
   - An entry says how its version differs from the release before it, never the history behind that: no recap of what earlier releases did or how they looked (“stays where 17.004 put it”, “in 17.004 the hyphen touched ·Tea”).
 - Notes, docstrings, and code comments state what exists, in present tense.
   - No dated `Update (…)` stamps, no “used to” / “no longer” / “retired” / “now” narration; rewrite the current state in place.
@@ -149,7 +149,6 @@ Git holds the history, so a checked-in note earns its place only by recording th
 - Commit messages describe the author/reader experience ("Make tables.html store state in the URL, not localStorage") or how the letters look different ("Reduce the half-·He extension at the x-height", "Don't join ·Way·Thaw ever"), never the mechanism.
   - When several letters fill the same slot of a join, consolidate them with braces inside one dot: `` Stop adding a pixel to the `·{Pea,Tea,He} ~x~ ·Eight` join ``, not "the ·Pea, ·Tea or ·He ~x~ ·Eight join".
   - When a letter and the ligatures that begin with it fill the same slot, brace the tails after the shared lead, with an empty first alternative for the bare letter: `` Contract `·Bay ~b~ ·Vie{,+Utter}` by a pixel ``, not "Contract `·Bay ~b~ ·Vie` and `·Bay ~b~ ·Vie+Utter` by a pixel".
-- Version bumps: the bump-major and bump-minor skills edit both version files, refresh the lockfile, and open the `FONTLOG.md` heading.
 
 ## Workflows
 

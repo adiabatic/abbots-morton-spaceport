@@ -7127,7 +7127,7 @@ _SKIP_LOCK = (
 
 
 def test_a_version_bump_of_the_lock_moves_no_run_build_input_while_a_pin_bump_still_rebuilds(tmp_path):
-    """The run_build skip key hashes `uv.lock` without the project's own block (`fingerprint.lock_digest`). Changing the project version, which the bump-minor skill's `uv sync` writes, leaves the line and the key unchanged, so the green stands and `gates_only_rerun` sees nothing moved. Changing a dependency pin moves the line, and because the lock is not gate-side the pass rebuilds. The `lock-1` stand-ins elsewhere in this module have no project block and hash by raw bytes, which the earlier tests cover."""
+    """The run_build skip key hashes `uv.lock` without the project's own block (`fingerprint.lock_digest`). Changing the project version, which `make bump-minor`'s `uv lock` writes, leaves the line and the key unchanged, so the green stands and `gates_only_rerun` sees nothing moved. Changing a dependency pin moves the line, and because the lock is not gate-side the pass rebuilds. The `lock-1` stand-ins elsewhere in this module have no project block and hash by raw bytes, which the earlier tests cover."""
     root = _fake_run_build_root(tmp_path)
     (root / "uv.lock").write_text(_SKIP_LOCK)
     stored = ac.run_build_skip_files(root)
