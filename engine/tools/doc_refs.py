@@ -575,8 +575,16 @@ def _python_test_prose(text: str) -> list[str]:
         ):
             for index in range(first.lineno - 1, first.end_lineno or first.lineno):
                 keep[index] = lines[index]
+    quote: str | None = None
     for index, line in enumerate(lines):
-        if keep[index]:
+        # A line inside a triple-quoted string that is not a docstring is fixture text, whatever it holds.
+        inside = quote is not None
+        for found in re.finditer(r'"""|\'\'\'', line):
+            if quote is None:
+                quote = found.group(0)
+            elif found.group(0) == quote:
+                quote = None
+        if keep[index] or inside:
             continue
         stripped = line.lstrip()
         if stripped.startswith("#"):

@@ -167,6 +167,11 @@ def test_it(tmp_path):
     assert [p.split(":")[1] for p in problems] == ["1", "9"]
 
 
+def test_a_comment_inside_a_test_modules_fixture_string_is_not_read(tmp_path):
+    text = 'SOURCE = """\nx = 1  # see `engine/pipeline/gone.py`\n"""\n'
+    assert _one(tmp_path, text, name="engine/test_thing.py") == []
+
+
 def test_fenced_code_and_the_fontlog_are_not_read(tmp_path):
     fenced = "```sh\ncat engine/pipeline/gone.py\n```\n"
     assert (
