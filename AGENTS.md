@@ -123,10 +123,4 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Dev servers and the review app
 
-- `make serve` runs `tools/serve.py`, serving `site/` on `http://localhost:7293/`.
-- `make review-serve` serves the review app on `http://localhost:7294/`.
 - When the user asks whether everything is ready to verdict, run `make verdict-ready` — never reason it out from the git log. The app’s banner shows the same status.
-- `make review-cycle` is the hands-off loop: the artifact cycle, then serve (`SERVE=0` or `SERVE=bg` for a caller that must terminate). `make artifact-cycle` is the same verification without the serve, the form for commit time.
-  - `doc/review-cycle.md` is the runbook: what a pass skips, which hashes ignore prose, how the server stays up through a pass, the verdict store, the accept, retention, logs, and timings.
-  - The cycle builds and serves the table-diff corpus: the accepted snapshot `engine/review-snapshot.json` names against the working tree's build. A green pass ends with a `review diff:` line counting the unaccepted changes, which never fails the pass; `make review-accept ARGS=--apply` accepts them once none is blank or rejected.
-- After a review session, the just-verdicted-now-what skill turns its rejects into rune changes.
