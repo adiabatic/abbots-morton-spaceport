@@ -1,10 +1,10 @@
 """Stamp the hand-written contract fixture beside this file after a unit is added or edited.
 
-A unit's id is `unit_ids.unit_id_for` of its `content_key`, and a fixture unit's key is `fixture_identity`: the sha256 of what the unit shows, the fields `diff_units.unit_identity` reads for a built unit (its kinds, its row key, its configurations, its code points and both runs' glyph names). So editing one of those gives the unit a new id, and every place that names the old one goes stale. This recomputes every unit's key and id, keeps each shard sorted by id, rewrites every file outside the fixture that names an old id, and recomputes the manifest's triage index (`human_unit_ids`, in `audit.triage_key` order), each class's `batches`, unit and machine-approved counts, and the totals and the machine-approval record those counts give. Row counts are hand-set and left alone. A new unit can carry any id no other file contains, as a placeholder.
+A unit's id is `unit_ids.unit_id_for` of its `content_key`, and a fixture unit's key is `fixture_identity`: the sha256 of what the unit shows, the fields `diff_units.unit_identity` reads for a built unit (its kinds, its row key, its configurations, its code points and both runs' glyph names). So editing one of those gives the unit a new id, and every place that names the old one goes stale. This recomputes every unit's key and id, keeps each shard sorted by id, rewrites every file outside the fixture that names an old id, and recomputes the manifest's triage index (`human_unit_ids`, in `audit.triage_key` order), each class's `batches`, unit and machine-approved counts, and the totals and the machine-approval record those counts give. Row counts are hand-set and left alone. Write a new unit into its class's shard under `units/` by copying the nearest unit, so it has every key `diff_units.fragment` writes, in its order; it can carry any id no other file contains, as a placeholder.
 
     uv run python engine/review/fixtures/restamp.py
 
-Then run the gates the README's "Growing it" section names.
+Then run `make test-engine` and `node --test engine/review/jstests/*.test.js`.
 """
 
 import hashlib

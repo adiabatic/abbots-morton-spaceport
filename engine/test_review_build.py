@@ -57,6 +57,16 @@ def test_fixture_units_pass_the_contract_checker():
         ), "when an error names the content key or the id, run `uv run python engine/review/fixtures/restamp.py`"
 
 
+def test_each_fixture_unit_s_key_is_the_identity_of_what_it_shows():
+    """A fixture unit's `content_key` is `restamp.fixture_identity` of the fields it shows, so an edit to its kinds, row key, configurations, code points or either run's glyphs fails here until `restamp.py` gives it the key and id that edit makes."""
+    from engine.review.fixtures import restamp
+
+    stale = [
+        unit["id"] for unit in _load_fixture_units() if unit["content_key"] != restamp.fixture_identity(unit)
+    ]
+    assert stale == [], "run `uv run python engine/review/fixtures/restamp.py`"
+
+
 def test_fixture_units_exercise_the_contract_branches():
     units = _load_fixture_units()
     assert {unit["class"] for unit in units} == set(diff_units.CLASS_IDS)
