@@ -10,6 +10,22 @@
 - After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
+## Note-taking
+
+Git holds the history, so a checked-in note earns its place only by recording the live frontier, a durable design fact, or the user’s rationale.
+
+- An in-flight batch keeps at most one progress file, and it stays bounded.
+  - It holds only what is parked and why, design overrides, the verification recipe, and the resume commands; commit lists and verification tallies belong to git.
+  - Delete it when the batch closes, lifting any surviving forward pointer into a GitHub issue.
+- A count in prose names the artifact that reports it, never the number; definitional numbers are not counts.
+- When a fact has an executable authority (a validator, a gate’s exempt list, a ledger, a keyboard map), the note names the authority and describes the shape instead of restating it.
+- Reconnaissance and evidence dumps are scratch once the decision they informed has landed; keep evidence checked in only for a still-open fork or a live build input.
+- `FONTLOG.md` is a log of what changed for the font's users, not a list of rulings: no entry in it constrains a later change, which may reverse what an entry describes.
+  - An entry says how its version differs from the release before it, never the history behind that: no recap of what earlier releases did or how they looked (“stays where 17.004 put it”, “in 17.004 the hyphen touched ·Tea”).
+- Notes, docstrings, and code comments state what exists, in present tense.
+  - No “used to” / “no longer” / “retired” / “now” narration; rewrite the current state in place.
+  - The before-and-after belongs in the commit message.
+
 ## Performance
 
 - The Python and Rust here run against hard CPU and RAM limits: a routine that holds a little more per unit narrows a fan-out and lengthens every cycle after it. `engine/tools/memory_budget.py` has the width policy.
