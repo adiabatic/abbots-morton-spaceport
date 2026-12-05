@@ -687,6 +687,224 @@ def test_a_ligature_sequence_keeps_its_letters_order(tmp_path):
         ].sequence == ("qsIt", "qsDay")
 
 
+def _ligature_rune(entries: str = "baseline: {x: 0}") -> str:
+    """A ligature that begins with ·Day, joined into at the heights `entries` lists."""
+    surface = f"    surface:\n      entries: {{{entries}}}\n" if entries else ""
+    return textwrap.dedent("""\
+        rune: qsDay_qsIt
+        sequence: [qsDay, qsIt]
+        ductus:
+          sole: |
+            A stroke.
+        stances:
+          sole:
+            motion: sole
+            outgoing: {exception: The drawing keeps no trailing stroke.}
+            bitmap: ["#", "#", "#", "#", "#", "#"]
+        """) + surface
+
+
+def _omission_rune(policy: str = "", toward: str = "", unlocks: str = "") -> str:
+    text = MINIMAL_RUNE
+    if toward:
+        text = text.replace(
+            "baseline: {x: 1, unjoined: safe}", f"baseline: {{x: 1, unjoined: safe, toward: {toward}}}"
+        )
+    if unlocks:
+        text = text.replace("      exits:\n", f"      unlocks: {unlocks}\n      exits:\n")
+    return text + (f"policy:\n{textwrap.indent(policy, '  ')}" if policy else "")
+
+
+def load_with_ledger(tmp_path: Path, rune: str, ledger: str, ligature: str | None = None):
+    runes_dir, registry_path = write_spec(
+        tmp_path, {"qsIt": rune, "qsDay_qsIt": ligature or _ligature_rune()}, ORDER_REGISTRY
+    )
+    ledger_path = tmp_path / "ligature-omissions.yaml"
+    ledger_path.write_text(ledger)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        return load_spec(runes_dir, registry_path, spec_load.DEFAULT_SCHEMA_DIR, omissions_path=ledger_path)
+
+
+def ledger_error(tmp_path: Path, rune: str, ledger: str = "", ligature: str | None = None) -> SpecError:
+    with pytest.raises(SpecError) as caught:
+        load_with_ledger(tmp_path, rune, ledger, ligature)
+    return caught.value
+
+
+CONTRACT_BEFORE_DAY = "contract:\n- {exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}\n"
+CONTRACT_LEDGER_LINE = "- {rune: qsIt, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}"
+
+
+def test_a_right_facing_list_that_leaves_out_a_ligature_of_its_letter_is_refused(tmp_path):
+    """A record that names ·Day reaches no ligature that begins with ·Day, so the loader refuses it until the ligature joins the list or the ledger records the omission as the author's decision. The message alone says which record, which letter, which ligatures, and both ways out, with the ledger line to paste."""
+    rune = _omission_rune(CONTRACT_BEFORE_DAY)
+    error = ledger_error(tmp_path, rune)
+    (issue,) = error.issues
+    assert issue.path == "policy.contract[0].when.right.family"
+    assert (
+        issue.line
+        == rune.splitlines().index("  - {exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}") + 1
+    )
+    assert "names qsDay but leaves out qsDay_qsIt, the ligature that begins with it" in issue.message
+    assert "add it to this list right after qsDay" in issue.message
+    assert (
+        "as it usually does for a ligature that enters with qsDay's own stroke at that height"
+        in issue.message
+    )
+    assert "the author's decision, add this line to" in issue.message
+    assert issue.message.endswith(f"ligature-omissions.yaml:\n{CONTRACT_LEDGER_LINE}")
+    assert load_with_ledger(tmp_path, rune, CONTRACT_LEDGER_LINE + "\n").runes["qsIt"].policy.contract
+    named = _omission_rune(CONTRACT_BEFORE_DAY.replace("[qsDay, qsMay]", "[qsDay, qsDay_qsIt, qsMay]"))
+    assert load_with_ledger(tmp_path, named, "").runes["qsIt"].policy.contract
+
+
+@pytest.mark.parametrize(
+    ("rune", "path", "line"),
+    [
+        (
+            _omission_rune(toward="[{family: qsDay}]"),
+            "stances.sole.surface.exits.baseline.toward[0].family",
+            "{rune: qsIt, record: {kind: toward, stance: sole, exit: baseline}, selector: toward.family, lead: qsDay, ligature: qsDay_qsIt}",
+        ),
+        (
+            _omission_rune(unlocks="[{feature: ss04, exit: baseline, when: {right: {family: qsDay}}}]"),
+            "stances.sole.surface.unlocks[0].when.right.family",
+            "{rune: qsIt, record: {kind: unlock, stance: sole, feature: ss04, exit: baseline}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}",
+        ),
+        (
+            _omission_rune(
+                "prefer:\n- {cell: {exit: none}, over: {exit: baseline}, when: {right: {family: qsMay, then: {family: qsDay}}}}\n"
+            ),
+            "policy.prefer[0].when.right.then.family",
+            "{rune: qsIt, record: {kind: prefer, cell: {exit: none}, over: {exit: baseline}}, selector: when.right.then.family, lead: qsDay, ligature: qsDay_qsIt}",
+        ),
+        (
+            _omission_rune("refuse:\n- {entry: baseline, when: {right: {family: qsDay}}}\n"),
+            "policy.refuse[0].when.right.family",
+            "{rune: qsIt, record: {kind: refuse, entry: baseline}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}",
+        ),
+    ],
+)
+def test_every_right_facing_selector_is_held_to_the_ledger(tmp_path, rune, path, line):
+    """`toward:`, an unlock's or a policy record's `when.right`, and a `then:` hop each match only the families they name; the ledger line names the record by its kind and its keys outside `when:`."""
+    (issue,) = ledger_error(tmp_path, rune).issues
+    assert issue.path == path
+    assert issue.message.endswith(f"\n- {line}")
+    load_with_ledger(tmp_path, rune, f"- {line}\n")
+
+
+def test_an_except_that_drops_a_letter_but_not_its_ligature_is_refused(tmp_path):
+    """An `except:` that drops ·Day leaves a ligature that begins with ·Day matched by the condition it narrows, here a class the ligature belongs to."""
+    rune = _omission_rune(
+        "refuse:\n- {exit: baseline, when: {right: {class: can-enter-at-baseline, except: [{family: qsDay}]}}}\n"
+    )
+    (issue,) = ledger_error(tmp_path, rune).issues
+    assert issue.path == "policy.refuse[0].when.right.except[0].family"
+    assert "this except: drops qsDay but not qsDay_qsIt" in issue.message
+    assert "so the record still applies to it" in issue.message
+    assert "add an entry for it right after the one naming qsDay" in issue.message
+    assert issue.message.endswith(
+        "\n- {rune: qsIt, record: {kind: refuse, exit: baseline}, selector: when.right.except, lead: qsDay, ligature: qsDay_qsIt}"
+    )
+    dropped = rune.replace("[{family: qsDay}]", "[{family: qsDay}, {family: qsDay_qsIt}]")
+    assert load_with_ledger(tmp_path, dropped, "").runes["qsIt"].policy.refuse
+
+
+@pytest.mark.parametrize(
+    "toward",
+    ["[{family: qsDay}, {family: qsDay_qsIt}]", "[{family: qsDay}, {class: can-enter-at-baseline}]"],
+)
+def test_a_ligature_any_alternative_reaches_is_not_left_out(tmp_path, toward):
+    """A `toward:` list's conditions are alternatives, so a ligature another entry names, or a class it belongs to, is reached."""
+    assert load_with_ledger(tmp_path, _omission_rune(toward=toward), "").runes["qsIt"]
+
+
+@pytest.mark.parametrize(
+    ("policy", "entries", "refused"),
+    [
+        (CONTRACT_BEFORE_DAY, "x-height: {x: 0}", False),
+        ("refuse:\n- {entry: baseline, when: {right: {family: qsDay}}}\n", "x-height: {x: 0}", True),
+        ("refuse:\n- {entry: baseline, when: {right: {family: qsDay}}}\n", "", False),
+        ("prefer:\n- {stance: sole, when: {right: {family: qsMay, then: {family: qsDay}}}}\n", "", False),
+    ],
+)
+def test_only_a_ligature_that_can_join_into_that_place_counts(tmp_path, policy, entries, refused):
+    """A record that joins its right neighbor at the baseline cannot reach a ligature with no baseline entry, so leaving it out is no omission. A record that names no height, or a `then:` hop, counts every ligature some letter can join into, and none that no letter can."""
+    rune = _omission_rune(policy)
+    ligature = _ligature_rune(entries)
+    if refused:
+        assert ledger_error(tmp_path, rune, ligature=ligature).issues
+    else:
+        assert load_with_ledger(tmp_path, rune, "", ligature).runes["qsIt"]
+
+
+@pytest.mark.parametrize(
+    ("ledger", "message"),
+    [
+        (CONTRACT_LEDGER_LINE + "\n", "this entry matches no omission"),
+        (
+            "- {rune: qsIt, lead: qsDay, ligature: qsDay_qsIt}\n",
+            "an entry is a mapping of exactly rune, record, selector, lead, ligature",
+        ),
+        ("rune: qsIt\n", "is a YAML list of entries"),
+    ],
+)
+def test_a_ledger_entry_that_matches_no_omission_is_refused(tmp_path, ledger, message):
+    """Once the ligature is on the list, or the record changes, the entry vouches for nothing and the loader says to delete it, so the ledger cannot outlive the records it lists."""
+    rune = _omission_rune(CONTRACT_BEFORE_DAY.replace("[qsDay, qsMay]", "[qsDay, qsDay_qsIt, qsMay]"))
+    (issue,) = ledger_error(tmp_path, rune, ledger).issues
+    assert issue.file.endswith("ligature-omissions.yaml")
+    assert issue.line == 1
+    assert message in issue.message
+
+
+def test_a_changed_record_is_reported_under_its_new_line(tmp_path):
+    """The ledger names a record by its keys outside `when:`, so changing one of them (here `by:`) asks again whether the ligature belongs on the record: the old entry vouches for nothing, and the record is refused with its new line."""
+    error = ledger_error(
+        tmp_path, _omission_rune(CONTRACT_BEFORE_DAY), CONTRACT_LEDGER_LINE.replace("by: 1", "by: 2") + "\n"
+    )
+    stale, unlisted = sorted(error.issues, key=lambda issue: issue.file.endswith("qsIt.yaml"))
+    assert (stale.path, stale.line) == ("[0]", 1)
+    assert "no {kind: contract, exit: baseline, by: 2} record of qsIt names qsDay" in stale.message
+    assert unlisted.path == "policy.contract[0].when.right.family"
+    assert unlisted.message.endswith(f"\n{CONTRACT_LEDGER_LINE}")
+
+
+def test_the_rune_store_matches_its_ligature_omission_ledger():
+    """Every right-facing ligature omission in the checked-in runes is a decision the checked-in ledger lists, and every entry it lists is still one."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        load_spec(
+            spec_load.DEFAULT_RUNES_DIR,
+            spec_load.DEFAULT_REGISTRY_PATH,
+            spec_load.DEFAULT_SCHEMA_DIR,
+            omissions_path=spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH,
+        )
+
+
+def test_a_repeated_ledger_entry_is_refused(tmp_path):
+    error = ledger_error(
+        tmp_path, _omission_rune(CONTRACT_BEFORE_DAY), f"{CONTRACT_LEDGER_LINE}\n{CONTRACT_LEDGER_LINE}\n"
+    )
+    (issue,) = error.issues
+    assert (issue.path, issue.line) == ("[1]", 2)
+    assert "repeats [0]" in issue.message
+
+
+def test_only_the_checkouts_own_store_is_held_to_a_ledger_by_default(tmp_path):
+    """A fixture store, or an accepted snapshot's, is held to a ledger only when the caller names one; the checkout's own store is held to `DEFAULT_LIGATURE_OMISSIONS_PATH`."""
+    runes_dir, registry_path = write_spec(
+        tmp_path,
+        {"qsIt": _omission_rune(CONTRACT_BEFORE_DAY), "qsDay_qsIt": _ligature_rune()},
+        ORDER_REGISTRY,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        assert load_spec(runes_dir, registry_path, spec_load.DEFAULT_SCHEMA_DIR).runes["qsDay_qsIt"]
+    assert spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH.is_file()
+
+
 def test_unknown_class(tmp_path):
     text = MINIMAL_RUNE + textwrap.dedent("""\
         policy:

@@ -1,4 +1,4 @@
-"""Load the rune files and the script registry into a `ResolvedSpec`. Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, every drawing in a height class, families in code-point order, one extend or contract record per shape, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
+"""Load the rune files and the script registry into a `ResolvedSpec`. Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, every drawing in a height class, families in code-point order, one extend or contract record per shape, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the right-facing ligature omissions held to their ledger (`_check_ligature_omissions`), the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out. Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
 
@@ -67,6 +67,9 @@ DEFAULT_REGISTRY_PATH = REPO_ROOT / "glyph_data" / "script.yaml"
 DEFAULT_SCHEMA_DIR = REPO_ROOT / "engine" / "schema"
 # The glyph file the registry's kern glyphs are drawn in and keep their `kern:` lists in (`_load_kern_glyphs`).
 DEFAULT_KERN_GLYPHS_PATH = REPO_ROOT / "glyph_data" / "punctuation.yaml"
+# The ledger of right-facing ligature omissions the checkout's own rune store is held to (`_check_ligature_omissions`), and the keys of each entry.
+DEFAULT_LIGATURE_OMISSIONS_PATH = REPO_ROOT / "engine" / "ligature-omissions.yaml"
+_OMISSION_KEYS = ("rune", "record", "selector", "lead", "ligature")
 # The keys a kern glyph's record may carry: its drawing, its kern records, and the Latin kern rules' tags. An `advance_width`, a composite's parts or a mark's keys would give it an advance or an ink position `_load_kern_glyphs` does not compute.
 _KERN_GLYPH_KEYS = frozenset({"bitmap", "y_offset", "kern", "kerning"})
 # The top-level key of that glyph file that holds the kern groups (`_load_kern_groups`).
@@ -1802,7 +1805,7 @@ def _expanded_records(
 def _expand_ligature_lefts(
     runes: dict[str, Rune], by_trailing: dict[str, tuple[str, ...]]
 ) -> dict[str, Rune]:
-    """Apply left-facing family transparency: a family named in an entry `from:` scope or a `when.left` also matches every modeled ligature rune whose sequence ends in that family. A new ligature therefore gets its trailing component's treatment from every follower without an edit to each follower's rune. `_resolve_groups` applies the same expansion to the family atoms of rune-local group unions, where the raw atoms are still available so `minus` stays literal. The expansion only adds: `except:` entries and group `minus` atoms stay literal, so excluding a ligature means naming it. Right-facing lists (`toward:` scopes, `when.right` chains) are not expanded; lead-side semantics is an open design question. Naming a ligature explicitly in a list is still legal and harmless. Specificity stays consistent because the expansion runs before any records are compared."""
+    """Apply left-facing family transparency: a family named in an entry `from:` scope or a `when.left` also matches every modeled ligature rune whose sequence ends in that family. A new ligature therefore gets its trailing component's treatment from every follower without an edit to each follower's rune. `_resolve_groups` applies the same expansion to the family atoms of rune-local group unions, where the raw atoms are still available so `minus` stays literal. The expansion only adds: `except:` entries and group `minus` atoms stay literal, so excluding a ligature means naming it. Right-facing lists (`toward:` scopes, `when.right` chains) are not expanded; lead-side semantics is an open design question, and `_check_ligature_omissions` holds every right-facing list that names a letter and leaves out a ligature beginning with it to a ledger. Naming a ligature explicitly in a list is still legal and harmless. Specificity stays consistent because the expansion runs before any records are compared."""
     if not by_trailing:
         return runes
     expanded: dict[str, Rune] = {}
@@ -1821,6 +1824,275 @@ def _expand_ligature_lefts(
         )
         expanded[name] = replace(rune, stances=stances, policy=policy)
     return expanded
+
+
+@dataclass(frozen=True)
+class _Omission:
+    """A right-facing selector that names a letter and leaves out a ligature that begins with it. `rune`, `record` (`_right_facing_selectors`), `selector`, `lead` and `ligature` are its ledger entry. `path` is where the selector names the lead, for the message's line, and `dropped` says the selector is an `except:` list, which leaves the ligature matched where it drops the letter."""
+
+    rune: str
+    record: dict
+    selector: str
+    lead: str
+    ligature: str
+    path: str
+    dropped: bool
+
+    def key(self) -> str:
+        return _omission_key(self.rune, self.record, self.selector, self.lead, self.ligature)
+
+    def line(self) -> str:
+        entry = {
+            "rune": self.rune,
+            "record": self.record,
+            "selector": self.selector,
+            "lead": self.lead,
+            "ligature": self.ligature,
+        }
+        return f"- {_flow(entry)}"
+
+
+def _omission_key(*parts: object) -> str:
+    return json.dumps(parts, sort_keys=True, default=str)
+
+
+def _flow(value: object) -> str:
+    """Render a ledger value as one line of flow YAML, a string plain wherever YAML reads it back as the same string."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key}: {_flow(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_flow(item) for item in value) + "]"
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z][\w.-]*", value) and yaml.safe_load(value) == value:
+        return value
+    return json.dumps(value)
+
+
+def _entry_heights(raw: dict) -> frozenset[str]:
+    """Return every height some stance of a rune can be joined into from its left: its selectable entry rows and the entries its unlocks grant."""
+    heights: set[str] = set()
+    for stance_raw in (raw.get("stances") or {}).values():
+        surface = stance_raw.get("surface") or {}
+        heights.update(
+            height for height, row in (surface.get("entries") or {}).items() if row.get("selectable", True)
+        )
+        for unlock in surface.get("unlocks", ()) or ():
+            pairing = unlock.get("pairing") or {}
+            heights.update(
+                height
+                for height in (unlock.get("entry"), pairing.get("entry"))
+                if height not in (None, "none")
+            )
+    return frozenset(heights)
+
+
+def _right_facing_selectors(
+    raw: dict,
+) -> Iterable[tuple[dict, str, str, list[dict], frozenset[str] | None]]:
+    """Yield (record, path, selector, conditions, heights) for every right-facing selector a rune authors: each exit row's `toward:` list and each unlock's and policy record's `when.right`. `record` describes the record for the ledger, by its kind and every key outside `when:` and `why:` (a `toward:` by its stance and exit), so it stays put when a record is inserted before it. `conditions` are the alternatives that match the right neighbor, at `path`. `heights` are the heights the right neighbor joins this letter at for the record to apply (a `toward:` row's, the record's `exit:`, the exits a prefer's `cell:` and `over:` or a resolve's `pick:` name, a `pad_left` stance's exit), or None where the record names none."""
+    stances = raw.get("stances") or {}
+    rows = _stance_rows(raw)
+    for stance_name, stance_raw in stances.items():
+        surface = stance_raw.get("surface") or {}
+        for height, row in (surface.get("exits") or {}).items():
+            if row.get("toward"):
+                path = f"stances.{stance_name}.surface.exits.{height}.toward"
+                record = {"kind": "toward", "stance": stance_name, "exit": height}
+                yield record, path, "toward", list(row["toward"]), frozenset({height})
+        for index, unlock in enumerate(surface.get("unlocks", ()) or ()):
+            right = (unlock.get("when") or {}).get("right")
+            if not isinstance(right, dict):
+                continue
+            exit_height = unlock.get("exit") or (unlock.get("pairing") or {}).get("exit")
+            record = {"kind": "unlock", "stance": stance_name, **_record_keys(unlock)}
+            path = f"stances.{stance_name}.surface.unlocks[{index}].when.right"
+            yield record, path, "when.right", [right], _named_heights(exit_height)
+    policy = raw.get("policy") or {}
+    for kind in _RECORD_KINDS + ("pad_left", "resolve"):
+        for index, item in enumerate(policy.get(kind, ()) or ()):
+            right = (item.get("when") or {}).get("right")
+            if not isinstance(right, dict):
+                continue
+            if kind == "prefer":
+                heights = _named_heights(*((item.get(key) or {}).get("exit") for key in ("cell", "over")))
+            elif kind == "resolve":
+                heights = _named_heights((item.get("pick") or {}).get("exit"))
+            elif kind == "pad_left":
+                padded = rows.get(item.get("stance") or next(iter(stances), ""), {})
+                heights = frozenset(padded.get("exit", ())) or None
+            else:
+                heights = _named_heights(item.get("exit"))
+            record = {"kind": kind, **_record_keys(item)}
+            yield record, f"policy.{kind}[{index}].when.right", "when.right", [right], heights
+
+
+def _record_keys(record: dict) -> dict:
+    return {key: value for key, value in record.items() if key not in ("when", "why")}
+
+
+def _named_heights(*values: object) -> frozenset[str] | None:
+    heights = frozenset(value for value in values if isinstance(value, str) and value != "none")
+    return heights or None
+
+
+def _ligature_omissions(
+    rune_raws: dict[str, dict], classes: dict[str, frozenset[str]], runes: dict[str, Rune]
+) -> list[_Omission]:
+    """Return every place a right-facing selector names a letter and leaves out a ligature that begins with it, in rune and selector order. A family list, a `toward:` list's alternatives together, and a `then:` hop leave a ligature out when none of their conditions can match it; an `except:` list leaves it out when it drops the letter and the condition it narrows still matches the ligature. A condition matches by `family:` and `class:` (a predicate class or the rune's own group), less what its unconditional `except:` entries drop.
+
+    Only a ligature that can join into that place counts: one with an entry at a height the record joins the right neighbor at (`_right_facing_selectors`), or, where the record names no height or the selector reads past the immediate neighbor, one with an entry at any height (`_entry_heights`). A ligature no letter can join into stands at a letter's right only unjoined.
+    """
+    by_lead: dict[str, list[str]] = {}
+    for name in sorted(rune_raws):
+        sequence = rune_raws[name].get("sequence") or ()
+        if sequence:
+            by_lead.setdefault(sequence[0], []).append(name)
+    if not by_lead:
+        return []
+    entries = {name: _entry_heights(rune_raws[name]) for names in by_lead.values() for name in names}
+    found: dict[str, _Omission] = {}
+    for rune_name, raw in rune_raws.items():
+        groups = runes[rune_name].policy.groups
+
+        def matches(condition: dict, ligature: str) -> bool:
+            if condition.get("is") is not None:
+                return False
+            families = _as_tuple(condition.get("family"))
+            if families and ligature not in families:
+                return False
+            for klass in _as_tuple(condition.get("class")):
+                if ligature not in (groups[klass] if klass in groups else classes.get(klass, frozenset())):
+                    return False
+            return not any(
+                set(atom) <= {"family", "class"} and matches(atom, ligature)
+                for atom in condition.get("except", ()) or ()
+            )
+
+        def walk(
+            record: dict,
+            conditions: list[dict],
+            paths: list[str],
+            selector: str,
+            hop: int,
+            heights: frozenset[str] | None,
+        ) -> None:
+            def joins(ligature: str) -> bool:
+                if hop == 0 and heights is not None:
+                    return bool(entries[ligature] & heights)
+                return bool(entries[ligature])
+
+            def note(lead: str, ligature: str, path: str, where: str, dropped: bool) -> None:
+                omission = _Omission(rune_name, record, where, lead, ligature, path, dropped)
+                found.setdefault(omission.key(), omission)
+
+            for condition, path in zip(conditions, paths):
+                for lead in _as_tuple(condition.get("family")):
+                    for ligature in by_lead.get(lead, ()):
+                        if joins(ligature) and not any(matches(other, ligature) for other in conditions):
+                            note(lead, ligature, f"{path}.family", f"{selector}.family", False)
+            for condition, path in zip(conditions, paths):
+                for index, atom in enumerate(condition.get("except", ()) or ()):
+                    atom_path = f"{path}.except[{index}]"
+                    for lead in _as_tuple(atom.get("family")):
+                        for ligature in by_lead.get(lead, ()):
+                            if joins(ligature) and matches(condition, ligature):
+                                note(lead, ligature, f"{atom_path}.family", f"{selector}.except", True)
+                    if isinstance(atom.get("then"), dict):
+                        walk(
+                            record,
+                            [atom["then"]],
+                            [f"{atom_path}.then"],
+                            f"{selector}.except.then",
+                            hop + 1,
+                            None,
+                        )
+                if isinstance(condition.get("then"), dict):
+                    walk(record, [condition["then"]], [f"{path}.then"], f"{selector}.then", hop + 1, None)
+
+        for record, path, selector, conditions, heights in _right_facing_selectors(raw):
+            paths = (
+                [f"{path}[{index}]" for index in range(len(conditions))] if selector == "toward" else [path]
+            )
+            walk(record, conditions, paths, selector, 0, heights)
+    return list(found.values())
+
+
+def _word_list(names: Sequence[str], conjunction: str) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} {conjunction} {names[-1]}"
+
+
+def _omission_message(omissions: Sequence[_Omission], ledger: str) -> str:
+    """Say what one selector leaves out and the two ways out, so the message alone is enough to fix it."""
+    first = omissions[0]
+    lead = first.lead
+    names = [omission.ligature for omission in omissions]
+    one = len(names) == 1
+    them = "it" if one else "them"
+    noun = "the ligature that begins" if one else "the ligatures that begin"
+    usual = f"as it usually does for a ligature that enters with {lead}'s own stroke at that height"
+    lines = "\n".join(omission.line() for omission in omissions)
+    paste = f"add {'this line' if one else 'these lines'} to {ledger}:\n{lines}"
+    if first.dropped:
+        return (
+            f"this except: drops {lead} but not {_word_list(names, 'or')}, {noun} with it, so the record still applies to {them}: an except: entry drops only the families it names, and the condition it narrows still matches {them}. "
+            f"If the exclusion belongs on {them} too, {usual}, add an entry for {'it' if one else 'each'} right after the one naming {lead}. "
+            f"If keeping {them} is the author's decision, {paste}"
+        )
+    return (
+        f"this right-facing selector names {lead} but leaves out {_word_list(names, 'and')}, {noun} with it: a toward:, when.right or then: matches only the families it names, so the record does not reach {them}. "
+        f"If the change belongs on {them} too, {usual}, add {them} to this list right after {lead}. "
+        f"If leaving {them} out is the author's decision, {paste}"
+    )
+
+
+def _check_ligature_omissions(
+    contexts: dict[str, _FileContext],
+    classes: dict[str, frozenset[str]],
+    runes: dict[str, Rune],
+    ledger_path: Path,
+    issues: list[SpecIssue],
+) -> None:
+    """Hold every right-facing ligature omission (`_ligature_omissions`) to the ledger at `ledger_path`. A right-facing selector is never expanded to the ligatures that begin with a letter it names (`_expand_ligature_lefts`), so leaving one out is either the author's decision or a record that missed it, and the ledger lists the decisions. An omission the ledger does not list is refused at the selector, with the line that would list it, and a ledger entry that matches no omission is refused at the entry, so the ledger never outlives the records it vouches for. A missing ledger lists nothing."""
+    ledger = _FileContext(ledger_path, issues) if ledger_path.is_file() else None
+    listed = _ledger_entries(ledger) if ledger is not None else {}
+    omissions = _ligature_omissions(
+        {name: context.data for name, context in contexts.items()}, classes, runes
+    )
+    grouped: dict[tuple[str, str, str], list[_Omission]] = {}
+    for omission in omissions:
+        if omission.key() not in listed:
+            grouped.setdefault((omission.rune, omission.path, omission.lead), []).append(omission)
+    label = ledger.file if ledger is not None else str(ledger_path)
+    for (rune_name, path, _lead), group in grouped.items():
+        contexts[rune_name].error(path, _omission_message(group, label))
+    found = {omission.key() for omission in omissions}
+    for key, (index, entry) in listed.items():
+        if key not in found and ledger is not None:
+            ledger.error(
+                f"[{index}]",
+                f"this entry matches no omission: no {_flow(entry['record'])} record of {entry['rune']} names {entry['lead']} at {entry['selector']} and leaves out {entry['ligature']}. The ligature was added there, the letter dropped, the record changed, or the ligature can no longer join in that place; delete this entry. A changed record that still leaves the ligature out is reported again with its new line.",
+            )
+
+
+def _ledger_entries(ledger: _FileContext) -> dict[str, tuple[int, dict]]:
+    """Return the ligature-omission ledger's entries by `_Omission.key`, each with its index, reporting a ledger that is not a list, an entry of the wrong shape and a repeated entry."""
+    entries = ledger.data if ledger.data is not None else []
+    if not isinstance(entries, list):
+        ledger.error("", "the ligature-omission ledger is a YAML list of entries")
+        return {}
+    listed: dict[str, tuple[int, dict]] = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or set(entry) != set(_OMISSION_KEYS):
+            ledger.error(
+                f"[{index}]",
+                f"an entry is a mapping of exactly {', '.join(_OMISSION_KEYS)}, as the loader prints it: - {{rune: qsShe, record: {{kind: contract, exit: baseline, by: 1}}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsEat}}",
+            )
+            continue
+        key = _omission_key(*(entry[name] for name in _OMISSION_KEYS))
+        if key in listed:
+            ledger.error(f"[{index}]", f"this entry repeats [{listed[key][0]}]; delete it")
+            continue
+        listed[key] = (index, entry)
+    return listed
 
 
 def outgoing_policy_record(record: PolicyRecord, source: Stance, target_stance: str) -> PolicyRecord | None:
@@ -2254,9 +2526,13 @@ def _flag_duplicate_groups(contexts: list[_FileContext], runes: dict[str, Rune])
 
 
 def load_spec(
-    runes_dir: Path, registry_path: Path, schema_dir: Path, glyphs_path: Path = DEFAULT_KERN_GLYPHS_PATH
+    runes_dir: Path,
+    registry_path: Path,
+    schema_dir: Path,
+    glyphs_path: Path = DEFAULT_KERN_GLYPHS_PATH,
+    omissions_path: Path | None = None,
 ) -> ResolvedSpec:
-    """Load the rune files under `runes_dir` and the registry at `registry_path` into a `ResolvedSpec`, with the registry's kern glyphs read from the glyph file at `glyphs_path` (`_load_kern_glyphs`), which a registry that lists none never opens."""
+    """Load the rune files under `runes_dir` and the registry at `registry_path` into a `ResolvedSpec`, with the registry's kern glyphs read from the glyph file at `glyphs_path` (`_load_kern_glyphs`), which a registry that lists none never opens. The right-facing ligature omissions are held to the ledger at `omissions_path` (`_check_ligature_omissions`): the checkout's own store to `DEFAULT_LIGATURE_OMISSIONS_PATH` when none is given, and any other store, such as a fixture's or an accepted snapshot's, only when one is."""
     issues: list[SpecIssue] = []
     rune_checker = _load_schema(schema_dir, "rune.schema.json")
     script_checker = _load_schema(schema_dir, "script.schema.json")
@@ -2338,6 +2614,12 @@ def load_spec(
     if issues:
         raise SpecError.from_issues(issues)
     context_by_rune = {context.data["rune"]: context for context in contexts}
+    if omissions_path is None and runes_dir.resolve() == DEFAULT_RUNES_DIR.resolve():
+        omissions_path = DEFAULT_LIGATURE_OMISSIONS_PATH
+    if omissions_path is not None:
+        _check_ligature_omissions(context_by_rune, classes, runes, omissions_path, issues)
+        if issues:
+            raise SpecError.from_issues(issues)
     kern_glyph_names = tuple(registry_raw.get("kern_glyphs") or ())
     _check_kern(runes, context_by_rune, classes, frozenset(kern_glyph_names))
     if issues:
