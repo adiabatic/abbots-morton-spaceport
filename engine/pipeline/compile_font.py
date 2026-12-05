@@ -136,19 +136,38 @@ def _names_a_rune(rule: Mapping[str, Any]) -> bool:
     return any(str(name).startswith("qs") for key in KERN_NAME_SELECTORS for name in rule.get(key) or ())
 
 
+def _unnamed_glyphs(glyphs: Mapping[str, Any], postscript_names: Mapping[str, int]) -> list[str]:
+    """Return the keys of `glyphs` whose name reaches no code point: the name the proportional fonts give the record (`glyph_records.get_base_glyph_name`), less any further suffix (`periodcentered` for `periodcentered.lowered.prop`), resolved as the cmap resolves it (`font_assembly._resolve_codepoint`). The cmap and the glyph order read that code point, so a name that reaches none leaves its glyph untyped and unordered."""
+    from engine.pipeline.font_assembly import _resolve_codepoint
+    from engine.pipeline.glyph_records import get_base_glyph_name
+
+    names = dict(postscript_names)
+    return [
+        key
+        for key in glyphs
+        if _resolve_codepoint(get_base_glyph_name(str(key)).split(".")[0], names) is None
+    ]
+
+
 def load_font_sources(root: Path = REPO_ROOT) -> FontSources:
-    """Read the non-Quikscript part of the full font from `fingerprint.font_data_paths` in its order, merged as `font_assembly.load_glyph_data` merges a directory. Raises `FontSourceError` when a file carries a top-level key no build reads (`load_glyph_data` refuses it) or a Latin kern rule names a rune glyph (`_names_a_rune`)."""
+    """Read the non-Quikscript part of the full font from `fingerprint.font_data_paths` in its order, merged as `font_assembly.load_glyph_data` merges a directory. Raises `FontSourceError` when a file carries a top-level key no build reads (`load_glyph_data` refuses it), a glyph's name reaches no code point (`_unnamed_glyphs`), or a Latin kern rule names a rune glyph (`_names_a_rune`)."""
     from engine.pipeline.font_assembly import load_glyph_data, load_postscript_glyph_names
 
     metadata: dict[str, Any] = {}
     glyphs: dict[str, Any] = {}
     kerning: dict[str, Any] = {}
+    postscript_names = load_postscript_glyph_names()
     *glyph_files, _postscript = fingerprint.font_data_paths(root)
     for path in glyph_files:
         try:
             data = load_glyph_data(path)
         except ValueError as error:
             raise FontSourceError(str(error)) from error
+        unnamed = _unnamed_glyphs(data.get("glyphs") or {}, postscript_names)
+        if unnamed:
+            raise FontSourceError(
+                f"{path.relative_to(root)}: the glyph names {', '.join(unnamed)} reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+            )
         if data.get("metadata"):
             metadata = dict(data["metadata"])
         glyphs.update(data.get("glyphs") or {})
@@ -158,9 +177,7 @@ def load_font_sources(root: Path = REPO_ROOT) -> FontSources:
         raise FontSourceError(
             f"the Latin kern rules {', '.join(naming)} name a Quikscript glyph; the runes' `kern:` blocks own every kern between rune glyphs"
         )
-    return FontSources(
-        metadata=metadata, glyphs=glyphs, kerning=kerning, postscript_names=load_postscript_glyph_names()
-    )
+    return FontSources(metadata=metadata, glyphs=glyphs, kerning=kerning, postscript_names=postscript_names)
 
 
 def _check_group_sizes(font: Any) -> None:

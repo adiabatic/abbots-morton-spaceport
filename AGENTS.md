@@ -45,7 +45,6 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ### Adding glyphs
 
-- A glyph added to any YAML under `glyph_data/` that uses a standard PostScript name (not `uniXXXX`) also needs an entry in `postscript_glyph_names.yaml`.
 - Keep all glyphs alphabetized by code point (`uniXXXX`).
 - “Ink” is a filled bitmap pixel — a `#` cell. The cursive-attachment tooling’s vocabulary (a row’s “leftmost-ink column”, “no ink at y=N”, an exit row's `ink_y`) follows from it.
 - Bitmap rows are double-quoted strings, with a bare trailing `#` comment marker on the rows whose glyph-space `y` is 5 and 0; which rows those are depends on `y_offset`.
