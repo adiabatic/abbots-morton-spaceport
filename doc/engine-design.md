@@ -258,10 +258,6 @@ On the emitter side, read-back caught every fault in the transcription from FEA 
 
 No sweep reads the settlement table's `joint` flag: the conformance sweep and the string replay cover every text up to length 4 whatever the flag says. For pure refactors of the emitter, byte identity of its output is the check. Across spec changes, behavioral equivalence is the settlement-table diff.
 
-## 11. The review corpus
-
-`make review-build` regenerates the review corpus under `engine/out/review/`, `make review-serve` serves it on port 7294, and `make review-cycle` runs the whole loop. `engine.review.build` builds the diff of a snapshot of the accepted build against an edit, one unit for each visible change (`engine/review/diff_units.py`, and `doc/review-design.md` for the app's design decisions). Each changed settlement or join entry is rendered in the live font following the tester-page conventions: a checkered background, the pair under review highlighted, before and after side by side through two `@font-face` rules, one-key home-row verdicts with auto-advance, and per-unit notes. The app autosaves verdicts to the server, and the artifact cycle's land carries the store onto each new corpus by unit id, so no step goes through the clipboard. Every behavioral change becomes a unit, including a changed mid-word join outside the Manual corpus.
-
 ## 12. Kerning
 
 The module docstrings of `engine/pipeline/kern.py`, `engine/pipeline/emit_gpos.py`, `engine/pipeline/kern_inventory.py`, `engine/review/kern_routes.py` and `engine/review/kern_writer.py` hold the contracts (the record, facing pairs, the kern stage, the compilation, the editor and the gates); this section holds the design facts.
@@ -289,7 +285,7 @@ Compilation: one chained-context lookup (GPOS type 8) whose input classes are le
 
 ## 13. The outside checks and the old font
 
-Two checks hold the engine to something outside itself: the `data-expect` pins (§10, tier 5), which the build's pin gate and `make test` replay against the fonts, and the review corpus's diff against the accepted snapshot (§11), in which every visible change is a unit until the author accepts it with `make review-accept`. The diff is a readiness row and a summary line, never a red gate (`_diff_check` in `engine/review/status.py`). The review queue's blanks gate an accept, not a build or a release, and the engine has no counterpart to the old font's leak gate (`doc/abandoned-designs/guard-tables.md`): the author's rulings. What this arrangement gives up is a fixed outside reference, since a mistake that is accepted becomes the reference, so the pins are the check that stays fixed. A pin the engine disagrees with stays as the author wrote it and is marked pending until the author rules (`doc/data-expect.md` § Pending pins).
+Two checks hold the engine to something outside itself: the `data-expect` pins (§10, tier 5), which the build's pin gate and `make test` replay against the fonts, and the review corpus's diff against the accepted snapshot, in which every visible change is a unit until the author accepts it with `make review-accept`. The diff is a readiness row and a summary line, never a red gate. The review queue's blanks gate an accept, not a build or a release, and the engine has no counterpart to the old font's leak gate (`doc/abandoned-designs/guard-tables.md`): the author's rulings. What this arrangement gives up is a fixed outside reference, since a mistake that is accepted becomes the reference, so the pins are the check that stays fixed. A pin the engine disagrees with stays as the author wrote it and is marked pending until the author rules (`doc/data-expect.md` § Pending pins).
 
 The rune files hold the old font's letters, and three rules govern what they keep of it:
 
@@ -322,7 +318,7 @@ Each pass is small and testable on its own, with an artifact that can be dumped 
 | `coretext_smoke`                      | The CoreText-against-HarfBuzz comparison over `smoke_sequences.txt`                                                                         |
 | `run_build`, `run_build_gates`        | The build driver (`uv run python -m engine.pipeline.run_build`) and its gate half; `run_build`'s module docstring gives the stage order     |
 
-`engine/review/` is the review app's package (§11), `engine/validation/` the `data-expect` grammar, collector and checker (§10, tier 5), and `engine/tools/` the cycle and the hand-run tools (`engine/tools/README.md`).
+`engine/review/` is the review app's package (`doc/review-design.md`), `engine/validation/` the `data-expect` grammar, collector and checker (§10, tier 5), and `engine/tools/` the cycle and the hand-run tools (`engine/tools/README.md`).
 
 ### 14.1 The kernel crate: design facts from the port
 
