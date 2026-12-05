@@ -89,8 +89,8 @@ HEIGHT_CLASSES = {"short": (6, 0), "tall": (9, 0), "deep": (9, -3)}
 
 _NAMING_RULE = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features (doc/engine-design.md section 3.1), except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
 _WORD_RULE = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it"
-_WINDOW_RULE = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them (doc/engine-design.md section 3.3)"
-_OVER_RULE = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one (doc/engine-design.md section 3.3)"
+_WINDOW_RULE = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them"
+_OVER_RULE = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one"
 _CAP_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
 _KERN_LAST_RULE = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it"
 _CHAIN_RULE = f"a right-side then: chain may reach at most {_CAP_WORDS[RIGHT_CHAIN_CAP]} letters past the immediate right neighbor — the depth-{RIGHT_CHAIN_CAP + 1} window edge, counting hops carried by except: entries (doc/engine-design.md section 3.4)"
@@ -1228,7 +1228,7 @@ class _Linter:
             elif len(offering) > 1 and kind in ("extend", "contract"):
                 self.context.error(
                     f"{record_path}.{side}",
-                    f"{kind} target is ambiguous: stances {sorted(offering)} all offer {side} {height!r}; declare stance: explicitly (refuse-to-guess, doc/engine-design.md section 3.3)",
+                    f"{kind} target is ambiguous: stances {sorted(offering)} all offer {side} {height!r}; declare stance: explicitly (refuse-to-guess)",
                 )
         bind = record.get("bind")
         if bind is not None:
@@ -1323,7 +1323,7 @@ def _left_facing_conditions(raw: dict):
 
 
 def _resolve_left_bitmaps(contexts: list[_FileContext], rune_raws: dict[str, dict]) -> None:
-    """Rewrite the `bitmap:` axis of each left condition to the `stance:` it stands for (design §3.4). The engine remembers a settled left as its rune, stance, and junction, not which of a stance's sibling drawings the cell used. So a drawing is addressable only when it is its stance's only drawing: the name must be a stance of every family the condition names, and that stance must have no `bitmaps:` siblings. The rewrite happens in place on the raw record before `_condition` reads it, so the kernel's spec never has the axis and a rune written with `stance:` hashes the same."""
+    """Rewrite the `bitmap:` axis of each left condition to the `stance:` it stands for. The engine remembers a settled left as its rune, stance, and junction, not which of a stance's sibling drawings the cell used. So a drawing is addressable only when it is its stance's only drawing: the name must be a stance of every family the condition names, and that stance must have no `bitmaps:` siblings. The rewrite happens in place on the raw record before `_condition` reads it, so the kernel's spec never has the axis and a rune written with `stance:` hashes the same."""
     for context in contexts:
         for path, condition in _left_facing_conditions(context.data):
             bitmap = condition.get("bitmap")
@@ -2064,7 +2064,7 @@ def _resolve_groups(
 
 
 def _pad_left_targets(raw: dict) -> list[tuple[str, str, str, Bitmap]]:
-    """Return each `policy.pad_left` record's stance, that stance's one exit height, and the name and rows of its padded bitmap: the stance's own rows with `by` blank columns in front, which the record binds on that exit (doc/engine-design.md section 3.3)."""
+    """Return each `policy.pad_left` record's stance, that stance's one exit height, and the name and rows of its padded bitmap: the stance's own rows with `by` blank columns in front, which the record binds on that exit."""
     stances = raw.get("stances") or {}
     rows = _stance_rows(raw)
     targets = []

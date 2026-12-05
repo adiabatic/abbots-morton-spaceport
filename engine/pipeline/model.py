@@ -85,7 +85,7 @@ class When:
 
 @dataclass(frozen=True)
 class Stub:
-    """Same-row attachment ink at a side's anchor row (design section 3.2). `inks_when` names the state in which the columns are inked. `joined` is a connector nub that is blank in the base drawing and inked when the side joins. `unjoined` is ink in the base drawing that is removed when the side joins, as in qsGay."""
+    """Same-row attachment ink at a side's anchor row. `inks_when` names the state in which the columns are inked. `joined` is a connector nub that is blank in the base drawing and inked when the side joins. `unjoined` is ink in the base drawing that is removed when the side joins, as in qsGay."""
 
     cols: tuple[int, ...]
     inks_when: str  # "joined" | "unjoined"

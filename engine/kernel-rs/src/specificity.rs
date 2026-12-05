@@ -461,7 +461,7 @@ pub struct Demand {
     pub exit: Option<Sym>,
 }
 
-/// The demand a record makes. `ok:` defaults to `[by, by]` (design §3.3), so a record that writes that band explicitly makes the same demand as one that leaves it implicit, and the two do not conflict.
+/// The demand a record makes. `ok:` defaults to `[by, by]`, so a record that writes that band explicitly makes the same demand as one that leaves it implicit, and the two do not conflict.
 pub fn default_demand(record: &PolicyRecord) -> Demand {
     Demand {
         by: record.by,
