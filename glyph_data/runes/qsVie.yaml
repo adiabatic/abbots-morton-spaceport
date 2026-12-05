@@ -90,7 +90,6 @@ policy:
       left:
         family:
         - qsYe
-        - qsHe
   - stance: swept-out
     entry: baseline
     by: 1
@@ -98,7 +97,6 @@ policy:
       left:
         family:
         - qsYe
-        - qsHe
   contract:
   - stance: normal
     entry: baseline
