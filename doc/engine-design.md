@@ -262,26 +262,11 @@ No sweep reads the settlement table's `joint` flag: the conformance sweep and th
 
 The module docstrings of `engine/pipeline/kern.py`, `engine/pipeline/emit_gpos.py`, `engine/pipeline/kern_inventory.py`, `engine/review/kern_routes.py` and `engine/review/kern_writer.py` hold the contracts (the record, facing pairs, the kern stage, the compilation, the editor and the gates); this section holds the design facts.
 
-**Kerning moves only pairs that do not join.** A joined pair's length belongs to `extend` and `contract` (§3.3). A break is a pair of cells whose left has no live exit and whose right has no live entry, so whether a pair can be kerned is a fact about its two glyphs, and the kern lookup holds no glyph with a live facing side.
+**Kerning moves only pairs that do not join.** A joined pair's length belongs to `extend` and `contract` (§3.3).
 
 **A pair's kerning lives in the leading rune's file**, in a top-level `kern:` block beside `policy:`. It is outside `policy` because policy shapes settlement and kerning reads settlement's result.
 
-```yaml
-kern:
-- {right: {family: qsBay}, by: -2}                                  # every unjoined ·No shape before every unjoined ·Bay shape
-- {stance: flipped, right: {family: qsPea}, by: -2}                 # keyed by this rune's settled stance
-- {stance: flipped, right: {family: qsTea, stance: half}, by: -1}   # keyed by both settled stances
-```
-
-A record names this rune's side with `stance:`, `entry:`, and `bitmap:`, and the follower's with `right:`, which may name the follower's settled `stance:` and `exit:`. No other record may read a settled right neighbor (§3.4); a kern record may because GSUB resolves fully before GPOS, so both glyphs are settled when kerning is evaluated. The same staging makes a key on a settled pair context-aware at no cost: `flipped` before `half` ·Tea encodes the ·It that caused the half. `by:` is signed whole pixels. The most specific matching record decides a pair's value under §6.2's extensional order, values never add, and `by: 0` cancels a broader record. A record that matches no reachable break is a build error; in the old font a stale prefix kerns nothing without an error.
-
-**The unit is the facing pair.** Cells of a rune that share a facing edge and that the grammar selects together are one side, and a leading side with a following side that some break reaches is a facing pair. The build writes a coverage table with one row per facing pair, its value, and the record that decides it, so a record's whole reach is visible wherever it is set, and the review app's kerning editor draws every facing pair of two runes at once. The old font's kerning editor shows one context per rule and writes the whole family, which is how a kern set on `·No.alt | ·Tea.half` reaches `·No.alt ~b~ ·Tea`.
-
-**A ligature takes its last component's kern records** through `outgoing` (§ Preserved outgoing strokes), and its own block outranks them. A follower that is a ligature is named explicitly, as in every right-facing list.
-
-**No record names a space or a text edge.** A punctuation mark the registry lists as a kern glyph kerns against a letter as a letter does, the namer dot among them, with the pair's record on its leading glyph (`kern.glyph_breaks`). A break at a ZWNJ kerns as the same two shapes kern at any other break, and the Senior tightening is the pixel `engine/pipeline/font_assembly.py` trims from every Quikscript letter's advance, so neither is a record. The cell after a ZWNJ is the locked copy of a word-initial cell, drawn and spaced as that cell is, and every cell that settles before a ZWNJ meets every cell that settles after one, so the kern stage takes their product, from each configuration's windows head, as breaks beside the join table's.
-
-Compilation: one chained-context lookup (GPOS type 8) whose input classes are leading sides grouped by their rows and whose lookahead classes are unions of following sides, replacing the old font's one lookup per sidecar rule. A pair lookup would kern across a ZWNJ in HarfBuzz, which skips a ZWNJ when it matches GPOS input, and not in CoreText, which does not; each kerned case is therefore an adjacent rule followed by a rule with one explicit `uni200C`, and a shaper applies the first that matches, so both shapers kern a pair across one ZWNJ once. Kern records stay out of the kernel's spec and out of every key but the run_build skip key's kern lines, so a kern edit reuses the tables and the cycle runs `run_build --kern-only`, which recompiles the font and reads it back.
+No other record may read a settled right neighbor (§3.4); a kern record may because GSUB resolves fully before GPOS, so both glyphs are settled when kerning is evaluated. The same staging makes a key on a settled pair context-aware at no cost: `flipped` before `half` ·Tea encodes the ·It that caused the half.
 
 ## 13. The outside checks and the old font
 
