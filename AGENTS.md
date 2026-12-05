@@ -12,10 +12,8 @@
 
 ## Testing and gates
 
-- After any glyph or code change, run `make test`. The artifact cycle plans the gates a change needs, and a green pass names those outside the cycle that the change still owes; `doc/testing.md` has the rest.
-  - `make test-engine` gates anything under `engine/`, `make kernel-gate` a kernel-semantics change, and `make sweep-check` the sweep binary (`engine/sweep-rs/`).
-  - Once a rune edit's build is green, run `make artifact-cycle` without being asked, so the review app's Queue already shows the edit when the user returns to reviewing. Present the cycle's `review diff:` line and the units it counts with the rest of the change.
-  - Accept those units with `make review-accept ARGS=--apply` only when the user says so, and commit the `engine/review-snapshot.json` it rewrites with the edit it accepts.
+- After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
+- Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
 ## Performance
 
