@@ -33,7 +33,9 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Python
 
-- Codex sessions run no Claude Code hook, so there prefix `python` and `python3` with `uv run` yourself, and run `uv` from the repository root (`[tool.uv] cache-dir` in `pyproject.toml` says why).
+- Whatever agent you are, run `python`, `python3` and `pytest` only as `uv run …`, a one-off script or a heredoc included, and install with `uv add` or `uv pip`, never bare `pip`: a bare one runs outside this checkout's uv environment.
+  - Claude Code's hook (`.claude/hooks/bare_python.py`) refuses a bare one before it runs, and the root `conftest.py` refuses a pytest session from another interpreter; under any other agent nothing stops a bare `python`.
+- Run `uv` from the repository root (`[tool.uv] cache-dir` in `pyproject.toml` says why).
 - `engine/tools/fanouts.py` maps each fan-out width to its constant, its call site, and the environment variable that overrides it — never edit the checked-in values for a one-off run.
 
 ## Prose and Markdown style
