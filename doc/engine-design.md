@@ -180,12 +180,9 @@ The designed fallback is two-strata staged-wave emission: stratum 1 over raw fac
 
 ## 8. Generated artifacts
 
-The build writes two diff-stable tables per settlement configuration under `engine/out/build/`, so a change in the font's behavior shows up as a table diff. `engine/out/` is gitignored and every build writes these files, leaving one in place only when its bytes come out the same, so a hand edit does not survive a build.
+The build writes two diff-stable tables per settlement configuration under `engine/out/build/`, so a change in the font's behavior shows up as a table diff: the settlement table (`settlement-<config>.tsv`) and the join table (`joins-<config>.tsv`). The crate's `engine/kernel-rs/src/artifacts.rs` writes both, `engine/pipeline/table.py` reads them, and `engine/pipeline/kern.py` writes the kern table beside them.
 
-- **The settlement table** (`settlement-<config>.tsv`, one per configuration in `conform.SETTLEMENT_CONFIGS`; the ss10 overlay settles nothing and has none). Each row is one rule: an input rune, a class of settled left glyphs, four raw lookahead classes, the outcome cell, a `joint` flag, and provenance pointers to the YAML records that shaped it. Its diff is the diff of the font's settlement behavior.
-- **The join table** (`joins-<config>.tsv`): one row per reachable pair of adjacent cells, with the join height or `break` and the summed extension. No row crosses a boundary; the cells settled immediately before and after a ZWNJ are listed in the configuration's windows head instead (`zwnj_before`, `zwnj_after`). The §9 defect gates, the kern stage and the review corpus's table diff read it.
-- **The kern table** (`kern.tsv`, one for the build): one row per facing pair (§12), with both side names, the value, the record that decides it, and the configurations that reach it. `kern-classes.json` beside it holds the assignment the font's `kern` lookup is compiled from, which the conformance sweep reads.
-- **The capability matrices**, one per rune and configuration, are the §3.2 per-rune capability report. They are designed but not emitted. The settlement table's `joint` flag already marks the rows where the left's choice depends on the right context (§6.1).
+The capability matrices, one per rune and configuration, are the §3.2 per-rune capability report. They are designed but not emitted. The settlement table's `joint` flag already marks the rows where the left's choice depends on the right context (§6.1).
 
 ## 9. Defect detection
 
