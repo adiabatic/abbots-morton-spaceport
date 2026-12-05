@@ -1,4 +1,4 @@
-"""GPOS emission: one cursive lookup for each height in `CURS_HEIGHT_YS` that has anchors (`doc/engine-design.md` §14.2), and the `kern` feature's contextual lookup (**The kern lookup.**).
+"""GPOS emission: one cursive lookup for each height in `CURS_HEIGHT_YS` that has anchors, and the `kern` feature's contextual lookup (**The kern lookup.**).
 
 Each `curs` lookup registers every glyph with an anchor at that height. A glyph that enters or exits at another height gets a NULL anchor on that side. When `spec` is given, every locked copy also gets a NULL/NULL registration at each height where its rune declares an entry row; without `spec` these are skipped and the output says so in a comment. Coordinates are glyph-space pixels × 50, with x shifted by the one-pixel ink offset.
 

@@ -1,4 +1,4 @@
-"""Compile Senior (`doc/engine-design.md` §14.2).
+"""Compile Senior.
 
 `build_senior` (and `build_font`, which returns its path alone) passes `font_assembly.build_font` a glyph-data dict of glyph records (`engine/pipeline/glyph_records.py`) and the rune FEA as `quikscript_fea=`. Quikscript glyphs are keyed `<name>.prop` so the Senior build uses them as its proportional glyphs, and `engine/pipeline/font_assembly.py` trims one pixel from the advance of every glyph whose name starts with `qs` or `uniE6` (the Senior tightening). `font_assembly.build_font` returns the unsaved TTFont without layout tables and prints nothing, and this module compiles the features into it, packs it and writes the OTF, the `.fea` sidecar and the layout-base record itself. Nothing redirects stdout around the call, because a redirect swaps `sys.stdout` for the whole process: run_build's table-only branch writes its `[t]` and `[phase]` lines from another thread while the font compiles, and `engine/tools/console.py` resolves `sys.stdout` when each line is written.
 
