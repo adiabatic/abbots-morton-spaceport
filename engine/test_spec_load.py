@@ -702,6 +702,38 @@ def test_an_extend_split_is_not_in_the_grammar(tmp_path):
     )
 
 
+WORD_RECORDS = (
+    ("policy.refuse[0]", "policy:\n  refuse:\n  - {exit: baseline, when: {word: initial}%s}\n"),
+    ("policy.prefer[0]", "policy:\n  prefer:\n  - {stance: sole, when: {word: final}%s}\n"),
+    ("policy.contract[0]", "policy:\n  contract:\n  - {exit: baseline, by: 1, when: {word: medial}%s}\n"),
+    ("stances.sole.surface.unlocks[0]", "UNLOCK"),
+)
+
+
+def _word_rune(template: str, why: str) -> str:
+    if template == "UNLOCK":
+        return MINIMAL_RUNE.replace(
+            "      exits:\n",
+            f"      unlocks:\n      - {{feature: ss04, exit: baseline, when: {{word: isolated}}{why}}}\n      exits:\n",
+        )
+    return MINIMAL_RUNE + template % why
+
+
+@pytest.mark.parametrize(("path", "template"), WORD_RECORDS)
+def test_a_word_position_record_without_the_users_why_is_refused(tmp_path, path, template):
+    error = load_tmp_error(tmp_path, {"qsIt": _word_rune(template, "")})
+    issue = next(issue for issue in error.issues if issue.path == f"{path}.when.word")
+    assert "decided by the two letters that bound it" in issue.message
+    assert "The Manual mandates" in issue.message
+
+
+@pytest.mark.parametrize(("path", "template"), WORD_RECORDS)
+def test_a_word_position_record_with_a_why_loads(tmp_path, path, template):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        load_tmp_spec(tmp_path, {"qsIt": _word_rune(template, ", why: The Manual mandates it.")})
+
+
 def test_unlock_requires_exactly_one_grant(tmp_path):
     text = MINIMAL_RUNE.replace(
         "      exits:\n",

@@ -1,4 +1,4 @@
-"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, families in code-point order, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
+"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, families in code-point order, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out (doc/kerning-design.md §4). Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
 
@@ -86,6 +86,7 @@ _KEY_TYPE_ERROR = "keys must be strings"
 _NO_CODEPOINT = 0x110000
 
 _NAMING_RULE = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features (doc/engine-design.md section 3.1), except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
+_WORD_RULE = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it"
 _WINDOW_RULE = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them (doc/engine-design.md section 3.3)"
 _OVER_RULE = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one (doc/engine-design.md section 3.3)"
 _CAP_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
@@ -1090,6 +1091,7 @@ class _Linter:
                 elif feature in self.cosmetic_features:
                     self.context.error(f"{unlock_path}.feature", _cosmetic_steer_message(feature))
                 self._check_when_refs(unlock.get("when"), f"{unlock_path}.when")
+                self._lint_word_position(unlock, unlock_path)
                 pairing = unlock.get("pairing")
                 if pairing:
                     for side, declared in (("entry", entries), ("exit", exits)):
@@ -1142,9 +1144,15 @@ class _Linter:
                                 f"group atom class {klass!r} is not a registry predicate class",
                             )
 
+    def _lint_word_position(self, record: dict, record_path: str) -> None:
+        when = record.get("when")
+        if isinstance(when, dict) and "word" in when and not (record.get("why") or "").strip():
+            self.context.error(f"{record_path}.when.word", _WORD_RULE)
+
     def _lint_record(self, kind: str, record: dict, record_path: str, stances: set[str]) -> None:
         when = record.get("when") or {}
         self._check_when_refs(when, f"{record_path}.when")
+        self._lint_word_position(record, record_path)
         stance_name = record.get("stance")
         if stance_name is not None and stance_name not in stances:
             self.context.error(f"{record_path}.stance", f"record names unknown stance {stance_name!r}")
