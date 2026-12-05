@@ -445,6 +445,74 @@ def test_a_report_anywhere_and_a_plan_outside_engine_are_found(tmp_path):
     assert "commit message" in found[1].message
 
 
+# --- fontlog-released ---
+
+FONTLOG = "# Fontlog\n\n## Changelog\n\n### 1.002\n\n- Newer\n\n### 1.001\n\n- First\n\n#### Detail\n\n- More\n\n### 1.000\n\n- Oldest\n"
+
+
+@pytest.fixture
+def fontlog_repo(tmp_path, monkeypatch):
+    monkeypatch.delenv(rl.BASE_ENV, raising=False)
+    root = _repo(tmp_path, {"FONTLOG.md": FONTLOG})
+    _git(root, "tag", "release/1.000")
+    _git(root, "tag", "release/1.001")
+    return root
+
+
+def test_an_edit_to_a_released_entry_is_found_at_its_first_changed_line(fontlog_repo):
+    (fontlog_repo / "FONTLOG.md").write_text(FONTLOG.replace("- More\n", "- More, added later\n"))
+    (violation,) = rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"])
+    assert (violation.path, violation.line) == ("FONTLOG.md", 15)
+    assert "the 1.001 entry differs from HEAD" in violation.message
+    assert "commit message" in violation.message
+
+
+def test_an_edit_to_an_unreleased_entry_or_a_new_heading_passes(fontlog_repo):
+    edited = FONTLOG.replace("- Newer\n", "- Newer\n- And more\n").replace(
+        "## Changelog\n", "## Changelog\n\n### 1.003\n\n- Next\n"
+    )
+    (fontlog_repo / "FONTLOG.md").write_text(edited)
+    assert rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"]) == []
+
+
+def test_a_removed_released_entry_is_found(fontlog_repo):
+    (fontlog_repo / "FONTLOG.md").write_text(FONTLOG.split("### 1.000")[0])
+    (violation,) = rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"])
+    assert "the 1.000 entry is missing" in violation.message
+
+
+def test_the_base_can_be_an_earlier_commit(fontlog_repo, monkeypatch):
+    base = _git(fontlog_repo, "rev-parse", "HEAD").strip()
+    (fontlog_repo / "FONTLOG.md").write_text(FONTLOG.replace("- Oldest\n", "- Oldest, reworded\n"))
+    _git(fontlog_repo, "commit", "-q", "-am", "reword a released entry")
+    assert rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"]) == []
+    monkeypatch.setenv(rl.BASE_ENV, base)
+    (violation,) = rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"])
+    assert f"the 1.000 entry differs from {base}" in violation.message
+
+
+def test_a_base_the_checkout_lacks_is_a_violation(fontlog_repo, monkeypatch):
+    monkeypatch.setenv(rl.BASE_ENV, "0123456789abcdef0123456789abcdef01234567")
+    (violation,) = rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"])
+    assert "fetch-depth: 0" in violation.message
+
+
+def test_a_checkout_without_release_tags_has_nothing_to_compare(tmp_path, monkeypatch):
+    monkeypatch.delenv(rl.BASE_ENV, raising=False)
+    root = _repo(tmp_path, {"FONTLOG.md": FONTLOG})
+    (root / "FONTLOG.md").write_text("rewritten\n")
+    assert rl.lint(rl.Tree(root), ["fontlog-released"]) == []
+
+
+def test_fontlog_sections_run_to_the_next_version_heading():
+    sections = rl.fontlog_sections(FONTLOG)
+    assert list(sections) == ["1.002", "1.001", "1.000"]
+    start, lines = sections["1.001"]
+    assert start == 9
+    assert "#### Detail\n" in lines
+    assert lines[-1] == "\n"
+
+
 # --- lint, main and the hook ---
 
 

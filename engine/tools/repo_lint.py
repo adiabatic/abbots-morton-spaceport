@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import io
+import os
 import posixpath
 import re
 import shutil
@@ -522,6 +523,70 @@ def rule_note_files(tree: Tree) -> Iterator[Violation]:
             )
 
 
+# --- fontlog-released -----------------------------------------------------------------------------
+# The base `fontlog-released` compares FONTLOG.md with, when set; `HEAD` otherwise.
+BASE_ENV = "AMS_LINT_BASE"
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True)
+
+
+def fontlog_sections(text: str) -> dict[str, tuple[int, list[str]]]:
+    """Map each version FONTLOG.md has a `### <version>` heading for to the 1-based line its heading is on and its lines, heading included, line endings kept. A section runs to the next `### ` heading, as the release workflow reads it; a `####` heading does not end one."""
+    sections: dict[str, tuple[int, list[str]]] = {}
+    current: list[str] | None = None
+    for number, line in enumerate(text.splitlines(keepends=True), 1):
+        if line.startswith("### "):
+            version = line[4:].split()[0] if line[4:].split() else ""
+            current = [] if version in sections else sections.setdefault(version, (number, []))[1]
+        if current is not None:
+            current.append(line)
+    return sections
+
+
+def rule_fontlog_released(tree: Tree) -> Iterator[Violation]:
+    """The entry of every released version (one whose `release/X.YYY` tag exists) is byte for byte what it is at the base, `HEAD` or the commit `AMS_LINT_BASE` names, so an edit to a released entry fails before it is committed. A checkout with no release tag, or whose base has no FONTLOG.md, has nothing to compare."""
+    if "FONTLOG.md" not in tree.files():
+        return
+    tags = _git(tree.root, "tag", "--list", "release/*").stdout.decode().split()
+    released = {tag.removeprefix("release/") for tag in tags}
+    if not released:
+        return
+    base = os.environ.get(BASE_ENV) or "HEAD"
+    if _git(tree.root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
+        if base != "HEAD":
+            yield Violation(
+                "FONTLOG.md",
+                1,
+                "fontlog-released",
+                f"{BASE_ENV}={base} names no commit in this checkout; fetch the full history (actions/checkout's `fetch-depth: 0`), or unset {BASE_ENV} to compare with HEAD",
+            )
+        return
+    shown = _git(tree.root, "show", f"{base}:FONTLOG.md")
+    if shown.returncode != 0:
+        return
+    before = fontlog_sections(shown.stdout.decode("utf-8", "surrogateescape"))
+    after = fontlog_sections((tree.root / "FONTLOG.md").read_bytes().decode("utf-8", "surrogateescape"))
+    for version in sorted(released & before.keys()):
+        advice = f"`release/{version}` is tagged, so the entry records what that release shipped; restore it as {base} has it (`git diff {base} -- FONTLOG.md` shows the edit), and write what changed for the font's users under an unreleased version's heading, or in the commit message when the newest heading is a released version's"
+        if version not in after:
+            yield Violation("FONTLOG.md", 1, "fontlog-released", f"the {version} entry is missing; {advice}")
+            continue
+        start, lines = after[version]
+        old = before[version][1]
+        if lines != old:
+            first = next(
+                (index for index, (a, b) in enumerate(zip(lines, old)) if a != b), min(len(lines), len(old))
+            )
+            yield Violation(
+                "FONTLOG.md",
+                start + min(first, len(lines) - 1),
+                "fontlog-released",
+                f"the {version} entry differs from {base}; {advice}",
+            )
+
+
 RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "markdownlint": rule_markdownlint,
     "md-hard-wrap": rule_md_hard_wrap,
@@ -534,6 +599,7 @@ RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "dated-stamp": rule_dated_stamp,
     "british-spelling": rule_british_spelling,
     "note-files": rule_note_files,
+    "fontlog-released": rule_fontlog_released,
 }
 
 
