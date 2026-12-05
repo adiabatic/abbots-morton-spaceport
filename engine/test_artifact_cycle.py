@@ -4312,6 +4312,33 @@ def test_detach_starts_the_same_pass_apart_from_the_shell(monkeypatch):
     assert len(seen) == 2
 
 
+def test_a_pass_records_the_gates_it_owes_outside_the_cycle_before_it_runs(tmp_path, monkeypatch):
+    """The plan carries what `owed_gates` names for the working tree as the pass starts; the switch that keeps the engine suite off the live corpus keeps it off the live tree's git status too, and a staging pass, which prints no checklist, reads none."""
+    from engine.tools import owed_gates
+
+    _settled_repo(tmp_path, monkeypatch)
+    plans: list[ac.Plan] = []
+    monkeypatch.setattr(ac, "_run_cycle", lambda plan, *a, **k: plans.append(plan) or 0)
+    monkeypatch.setattr(owed_gates, "summary_lines", lambda root: ["owed", str(root)])
+    assert ac.main([]) == 0
+    monkeypatch.setattr(cycle_paths, "READINESS_ENABLED", True)
+    assert ac.main([]) == 0
+    assert ac.main(["--review-out", str(tmp_path / "staged")]) == 0
+    assert [plan.owed for plan in plans] == [[], ["owed", str(tmp_path)], []]
+
+
+def test_a_green_pass_names_the_gates_it_owes_above_its_checklist(monkeypatch, capsys):
+    monkeypatch.setattr(cycle_paths, "READINESS_ENABLED", True)
+    monkeypatch.setattr(ac, "readiness_block", lambda plan: (["READY - adjudicate"], None))
+    plan = _plan(record_greens=True)
+    plan.owed = ["", "Owed outside the cycle:", "  make kernel-gate   (engine/kernel-rs/src/walk.rs)"]
+    assert ac._finish(_green_report(), [], plan) == 0
+    out = capsys.readouterr().out
+    assert out.index("  make kernel-gate   (engine/kernel-rs/src/walk.rs)") < out.index("READY - adjudicate")
+    assert ac._finish(_green_report(), ["boom"], plan) == 1
+    assert "make kernel-gate" not in capsys.readouterr().out
+
+
 def test_main_auto_skips_the_engine_suite_even_when_run_build_runs_live(tmp_path, monkeypatch, capsys):
     """The suite's closure includes no build artifact, so a live rebuild cannot change its key during the pass, and the preflight can decide that skip in every run_build mode."""
     _unsettled_repo(tmp_path, monkeypatch)

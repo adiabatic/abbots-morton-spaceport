@@ -26,7 +26,7 @@ The overlap policy is the default because of whole-pass timings of `--fresh` pas
 
 The comparison behind the default covers `--fresh` passes on the 18-core machine only; `make cycle-timings` shows which machines and which kinds of pass each policy has run on. On the twelve-core machine the same pools share fewer cores. On a pass that runs the corpus build and skips gate:make-test (which skips when its input closure is unchanged since its last green run, as after only review-side or gate-side code edits, which leave the fonts' inputs and the rest of its closure as they were), the two policies give every pool the same width, and under the overlap policy the sweep and the suite share the gate lane's cores while both run.
 
-The cycle runs no cross-language check, because the kernel crate is the only engine that enumerates and the only one that settles. gate:conform checks settlement empirically: it shapes the compiled font through HarfBuzz and compares the result, window by window, with a re-settlement of every swept text through the crate's `settle-cases` subcommand, with the memo keyed on the raw window so the sweep does not depend on the crate's enumeration and fold. `make kernel-gate` is the crate's own gate, to run around a kernel-semantics change; it takes seconds once the crate is built. The spec-ingest parity check is a contracts test (engine/test_kernel_io.py) and runs in gate:engine-contracts on every cycle.
+The cycle runs no cross-language check, because the kernel crate is the only engine that enumerates and the only one that settles. gate:conform checks settlement empirically: it shapes the compiled font through HarfBuzz and compares the result, window by window, with a re-settlement of every swept text through the crate's `settle-cases` subcommand, with the memo keyed on the raw window so the sweep does not depend on the crate's enumeration and fold. `make kernel-gate` is the crate's own gate, to run around a kernel-semantics change; it takes seconds once the crate is built. A green pass names it, and the sweep crate's `make sweep-check`, when the working tree changes a path CI runs it on (`engine.tools.owed_gates`), as the plan records them before the pass (`Plan.owed`). The spec-ingest parity check is a contracts test (engine/test_kernel_io.py) and runs in gate:engine-contracts on every cycle.
 
 gate:make-test is skipped when its input closure is unchanged since its last green run. The closure is every tracked or untracked-unignored file that `make_test_exempt` does not exempt; that function's docstring argues each exemption from what the gate runs (pyright over tools/ test/ conftest.py, and pytest test/ site/, whose session publishes the fonts it checks into site/). The Makefile itself is represented by what `make -n test` prints, and the published fonts by what they are published from (`make_test_font_lines`), so a pass whose run_build writes the Senior decides the skip only after run_build (`Plan.make_test_undecided`). Re-running the gate over an unchanged closure would repeat the whole font suite (`make cycle-timings ARGS='--by-step'` reports what a run costs) and check nothing. The last green fingerprint is in engine/out/make-test-green.json, written by engine.tools.make_test_gate (the `make test` entry point) on every green run, so interactive and cycle greens share one record and `make test` skips on the same test. cycle_summary.json also records the fingerprint the cycle ran or skipped against, for display only. The skip reads only the shared green record, so a green that make_test_gate deleted after a red run cannot come back from an older summary. The fingerprint covers file content only, so a system toolchain change does not move it (pyright and pytest are pinned in uv.lock, which is in the closure). --force-make-test and --fresh spawn `make test FORCE=1` (`make_test_gate_argv`), because the wrapper decides its own skip with the predicate the plan uses (`make_test_skippable`), and a plain `make test` would skip on the closure the flag forced. The plan reserves the gate's cores and memory beside the corpus build only when that predicate says the gate runs.
 
@@ -1201,6 +1201,7 @@ class Plan:
     log_dir: Path | None = None
     scratch_dir: Path | None = None
     steps: list[Step] = field(default_factory=list)
+    owed: list[str] = field(default_factory=list)
 
     @property
     def gates_queue(self) -> bool:
@@ -4243,6 +4244,10 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
     if (refusal := foreground_refusal(args, plan)) is not None:
         print(refusal)
         return 2
+    if cycle_paths.READINESS_ENABLED and args.review_out is None:
+        from engine.tools import owed_gates
+
+        plan.owed = owed_gates.summary_lines(ROOT)
 
     plan.stamp = stamp
     plan.log_dir = cycle_paths.BUILD_LOGS_ROOT / f"{plan.stamp}-{plan.short_id}"
@@ -4322,7 +4327,7 @@ def _finish(
     timings: CycleTimings | None = None,
     emit: console.CycleConsole | None = None,
 ) -> int:
-    """Finish the pass and return its exit status: run retention on a green pass, write the cycle summary, then print the summary block, with the table-diff corpus's diff line and ending with the readiness checklist on a green pass (`readiness_block`). Retention runs before the table is printed so its row has an outcome and detail. The engine suite sets `cycle_paths.RETENTION_ENABLED` False so a test that reaches a green finish does not prune the live repo; retention then counts as run with no lines. `cycle_paths.READINESS_ENABLED` switches the checklist off the same way."""
+    """Finish the pass and return its exit status: run retention on a green pass, write the cycle summary, then print the summary block, with the table-diff corpus's diff line and ending, on a green pass, with the gates the pass owes outside the cycle (`Plan.owed`) and the readiness checklist (`readiness_block`). Retention runs before the table is printed so its row has an outcome and detail. The engine suite sets `cycle_paths.RETENTION_ENABLED` False so a test that reaches a green finish does not prune the live repo; retention then counts as run with no lines. `cycle_paths.READINESS_ENABLED` switches the checklist off the same way."""
     cycle_console = console.CycleConsole() if emit is None else emit
     retention_lines: list[str] = []
     retention_ran = False
@@ -4346,6 +4351,7 @@ def _finish(
     cycle_console.summary(
         summary_rows(report, plan, retention_ran=retention_ran),
         summary_cycle_lines(report, plan, retention_lines, diff_line)
+        + (plan.owed if readiness else [])
         + (["", *readiness] if readiness else []),
         console.VERDICT_FAILED if failures else console.VERDICT_OK,
         failures,
