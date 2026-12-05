@@ -1,4 +1,4 @@
-//! `ams-kernel` is the command-line binary of the settlement kernel. It reads an `ams-spec/1` dump into the interned model and serves one subcommand per task, listed below: echoing the dump, settling windows for the Python callers, sweeping the late-formation guard, building and folding the tables, checking the built tables by replay, and comparing a replay's window memo with the standing settle memo.
+//! `ams-kernel` is the command-line binary of the settlement kernel. It reads an `ams-spec/1` dump into the interned model and serves one subcommand per task, listed below: echoing the dump, settling windows for the Python callers, sweeping the late-formation guard, building and folding the tables, checking the built tables by replay, and comparing a replay's window memo with the standing settle memo and indexing the part that is written from it.
 //!
 //! **This crate is the definition of settlement.** The ranking, the refusals, the specificity order, the prospect, and the late-formation guard are implemented only here, so a settlement-semantics change is written here and nowhere else. Python defines the kernel interface. `engine/pipeline/kernel_io.py` defines the dump: its format is what `kernel_io.spec_json` writes, and its strictness is what `kernel_io.spec_of` enforces. `engine/pipeline/model.py` defines the fields a dump carries. `engine/pipeline/table.py` reads the files [`ams_kernel::fold`] and [`ams_kernel::artifacts`] write and computes their digests. `engine/pipeline/settle.py` keeps settlement's vocabulary and none of its logic: the token and boundary types, `cell_label`, and ligature formation, which runs before settlement and takes its verdicts from `guard-sweep`. Every other Python consumer (the conform sweep, the witness stage, explain, probe, and the review corpus) settles through `settle-cases`. Packing the model into integer keys, not the change of language, gives the port its speedup, and the hasher in [`ams_kernel::hash`] is faster than SipHash on these keys only with its finalizer.
 //!
@@ -15,6 +15,7 @@
 //! - `ams-kernel replay-strings <spec> <outdir> --configs=a,b,… --max-length=N [--families=a,b,…] [--last=U+XXXX] [--memo-file=<path> | --memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]` reads each configuration's `<outdir>/settlement-<config>.tsv` and walks every text of length 1 through `N` over the spec's alphabet ([`ams_kernel::replay`]), one last symbol at a time: the texts ending in each symbol are a unit, after which the walk releases its memos, keeping only the windows a later unit can meet. With `--families=`, it walks only the texts that name one of those runes; a ligature is named through its components. With `--last=`, it walks only the texts whose last symbol is the alphabet symbol at that code point, a letter or a boundary token, written as `U+` and four to six uppercase hexadecimal digits; a code point outside the alphabet exits 1. The walks over every symbol partition the texts between them, as a walk's own units do, and `skipped` counts only the texts ending in that symbol that `--families=` leaves out; such a walk is one unit and releases nothing after it. It applies the rules first-match, feeding each settled left forward, and compares every window's rule outcome with this engine's settlement of that window. `run_build` runs it after every table build as the enumeration-completeness check. A clean run writes one `{"config":…,"texts":…,"windows":…,"skipped":…}` line per configuration to stdout. `--memo-file=<path>`, for a run that names one configuration, has the walk keep a row for every window it settles and then write a passing walk's window memo at `<path>`, the input to the build's settle memo ([`ams_kernel::replay::Replay::write_window_memo`]). The path may name `/dev/fd/N`, a pipe the process inherits: `run_build` hands each walk one (`kernel_exec.replay_memo_walk`) and reads it as the rows arrive; a reader that closes it before the end stops the write, and the run still answers on stdout and exits 0, with nothing on stderr. `--memo-windows=N` caps each walk's memos at `N` windows, or at one text's windows when `N` is below the maximum length: before any text that could push them past the cap, the walk releases its memos and its engine's memos. The walk's memory then does not grow with the size of the text set, apart from the settled records and labels it keeps, and `windows` counts window settles instead of distinct windows. `--memo-windows=` with `--memo-file=` is a usage error, because a released memo is incomplete. A window where the rules and the engine disagree, or that the engine refuses, exits 1 with a message naming the configuration, the window, and the text it was reached in. The maximum length is required because the caller records the depth the walk covered. There is no grain flag, because a replay settles single windows, which have no grain.
 //! - `ams-kernel replay-emitted <windows> --config=<token> --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,…]] [--timings]` walks one configuration's window enumeration (the plain `ams-windows/3` payload at `<windows>`, or standard input for `-`) against the settlement order the font ships ([`ams_kernel::shipped_order`]). With `--base-rows=`, `<windows>` is a base of the configuration's windows output, whose rows after its head and column lines must be that many, and `--segments=` lists the segments to merge over it in order, each a path, `/dev/fd/N` as `kernel_exec.replay_emitted` hands them, and the rows its head lists, with its header line stripped; the walk reads the base's head and column lines and then the merged rows in key order ([`ams_kernel::row_merge::MergedPayload`]), so it walks what the whole payload holds and answers as it would, and a part whose keys do not strictly ascend or whose rows are not its count exits 1 naming the part. `--segments=` without `--base-rows=` is a usage error. `--order=` holds every configuration's rules in the order the emitter ships them, written as a settlement TSV whose provenance column names the table rules each row was folded from, and `--order-rules=` is how many rules it holds: an order that parses to any other count exits 1 naming both, so an order that ends short at a line boundary is refused instead of walked as a shorter one. `--order=` and `--context=` may name `/dev/fd/N`, a pipe the process inherits from a caller that writes into it, as `kernel_exec.replay_emitted` hands both; the table, the order and the context are each read once, front to back, in that order, before the windows. `--context=` holds the configuration's marker renames, deep classes, and foreign labels (the bare runes, marker copies and locked copies its rows never carry, as `emit_gsub.emitted_context_tsv` lists them), one `rename`, `class`, or `foreign` record per line. `--table=` is the configuration's own settlement TSV, read only to name the table's rule in a disagreement. Each row is renamed through the configuration's marker renames, and the first emitted rule for its input that matches it must give the row's outcome, on the row itself and on every continuation of a `#NA` it leaves open after a letter. A clean run writes one `{"config":…,"rows":…,"checked_per_member":…,"open_rows":…,"continued":…}` line to stdout, where `checked_per_member` counts the rows tried member by member because an emitted lookahead class matched only part of their deep class, `open_rows` the rows that leave a slot open after a letter, and `continued` those whose continuations the walk searched because their deciding rule constrains the open slot or a later one. A row for which the shipped order gives a different outcome exits 1 with a message naming the configuration, the row, the continuation, the emitted rule that fired, and the table's rule; so does a row that carries a foreign label. No spec is read: the tables already hold the settled answers, and the walk checks that the shipped lookup reproduces them.
 //! - `ams-kernel memo-compare <plan>` compares a full replay's refill with the standing parts of its configuration's settle memo ([`ams_kernel::settle_memo`]), for `conform.compare_replay`. `<plan>` is the compare's plan, tab-separated lines naming the refill's shape, the two maps that move its ids into the standing memo's id space, and each standing part with the path its sections are read from, `/dev/fd/N` as `kernel_exec.memo_compare` hands them; standard input carries the refill's rows a block at a time. It answers one JSON line and then two flag arrays, a byte a row: `{"rows":…,"standing":…,"taken":…,"named":…}` with the two row counts and how many rows each array flags, then a byte a refill row, one where the segment takes the row, then a byte a standing row in part order, one where the segment's dead bitmaps name it. A standing memo whose index does not read, or a refill id past its map, answers `{"unreadable":…}` alone and exits 0, since the caller then writes the refill whole. A plan or a stream that does not read exits 1. It takes no flag.
+//! - `ams-kernel memo-index <rows> <width> <index>` builds the probe index of a settle memo part ([`ams_kernel::settle_memo::build_index`]), for `conform._memo_index`. Standard input carries the part's six key columns, one after another, `<rows>` little-endian ids of `<width>` bytes each, 2 or 4. It writes the index at `<index>`, `/dev/fd/N` as `kernel_exec.memo_index` hands it a pipe, four little-endian bytes a slot, and answers one JSON line, `{"rows":…,"slots":…,"merged":…}` with the index's slot count and how many rows repeat an earlier row's key, and then eight bytes a repeating row, its number and the first such row's as little-endian `u32`s, in row order. Columns that are not their row count exit 1. It takes no flag.
 //!
 //! Concurrency is per configuration. `build-tables` and `replay-strings` run at most `--threads` configurations at once: one when the flag is absent, and never more than the machine's available parallelism or the number of configurations. When the set includes `default` and `--no-default-memo-sharing` is not given, `build-tables` enumerates `default` first, beside the configurations `--scratch-beside-default=` starts from scratch, and then runs the other configurations at that width, with `default`'s fold preparation in one of the worker slots, and holds every configuration's prepared product until the exchange ends. [`ams_kernel::fanout`] explains why the output bytes do not depend on the schedule and why one configuration's worklist stays sequential. Peak memory grows roughly linearly with the width, because each configuration in flight holds its whole working set, so a machine with less memory than cores should pass a smaller `--threads`.
 //!
@@ -42,7 +43,7 @@ use ams_kernel::{
     artifacts, cases, emit, fanout, guard, parse, row_merge, settle_memo, shipped_order,
 };
 
-const USAGE: &str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--settled-only] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--families=qsPea,qsTea] [--last=U+E650] [--memo-file=<path> | --memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel memo-compare <plan>";
+const USAGE: &str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--settled-only] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--families=qsPea,qsTea] [--last=U+E650] [--memo-file=<path> | --memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel memo-compare <plan>\n       ams-kernel memo-index <rows> <width> <index>";
 
 /// The flags and positionals a command line named, before the subcommand checks its positional count. The three mode flags are written as negations because the default modes turn all three on.
 struct Flags<'a> {
@@ -318,6 +319,21 @@ fn main() -> ExitCode {
                 return usage();
             }
             memo_compare(plan)
+        }
+        "memo-index" => {
+            let [rows, width, index] = rest else {
+                return usage();
+            };
+            let digits = !rows.is_empty() && rows.bytes().all(|byte| byte.is_ascii_digit());
+            let (true, Ok(rows), Some(width), false) = (
+                digits,
+                rows.parse::<usize>(),
+                settle_memo::Width::parse(width),
+                index.starts_with("--"),
+            ) else {
+                return usage();
+            };
+            memo_index(rows, width, index)
         }
         _ => return usage(),
     };
@@ -1176,6 +1192,36 @@ fn memo_compare(path: &str) -> Result<(), String> {
         }
     };
     wrote
+        .and_then(|()| out.flush())
+        .map_err(|error| format!("stdout: {error}"))
+}
+
+/// Runs `memo-index`: reads the six key columns from standard input, builds their index, writes it at `path` and then answers on stdout (the crate docs above). The columns are freed before the index is written, so the process holds both only while it builds.
+fn memo_index(rows: usize, width: settle_memo::Width, path: &str) -> Result<(), String> {
+    let columns = settle_memo::read_columns(std::io::stdin().lock(), rows, width)
+        .map_err(|error| format!("stdin: {error}"))?;
+    let built = settle_memo::build_index(&columns, rows, width)?;
+    drop(columns);
+    let fail = |error: std::io::Error| format!("{path}: {error}");
+    let file = std::fs::File::create(path).map_err(fail)?;
+    let mut index = std::io::BufWriter::with_capacity(row_merge::BUFFER_BYTES, file);
+    for slot in &built.index {
+        index.write_all(&slot.to_le_bytes()).map_err(fail)?;
+    }
+    index.flush().map_err(fail)?;
+    drop(index);
+    let mut out = std::io::stdout().lock();
+    let mut answer = format!(
+        "{{\"rows\":{rows},\"slots\":{},\"merged\":{}}}\n",
+        built.index.len(),
+        built.merged.len()
+    )
+    .into_bytes();
+    for (row, first) in &built.merged {
+        answer.extend_from_slice(&row.to_le_bytes());
+        answer.extend_from_slice(&first.to_le_bytes());
+    }
+    out.write_all(&answer)
         .and_then(|()| out.flush())
         .map_err(|error| format!("stdout: {error}"))
 }

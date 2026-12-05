@@ -1,4 +1,4 @@
-//! The settle memo's compare: a full replay's refill probed row by row against the standing parts of its configuration's settle memo, for `conform.compare_replay`, which lays out the segment of what differs from the flags this returns.
+//! The settle memo's two row-by-row passes: the compare, a full replay's refill probed against the standing parts of its configuration's settle memo, for `conform.compare_replay`, which lays out the segment of what differs from the flags this returns; and the index build ([`build_index`]), the probe index every part carries, for `conform._memo_index`.
 //!
 //! The settle memo is the Python walk's (`conform._MemoStore`): a base and its segments, each part six id columns, a value column and an open-addressed probe index, and each segment a blocked Bloom filter besides (`engine/pipeline/row_delta.py`). Its headers and its label and outcome tables are pickles, which only Python reads, so the caller reads them, moves the refill's ids into the standing memo's id space as two maps, and hands this module the sections a probe reads and nothing else. This module is the probe `conform._MemoStore._locate` makes, with the same hash, the same filter test and the same chain, so a refill row finds here the standing row a walk's probe would serve.
 //!
@@ -9,6 +9,8 @@
 //! [`compare`] answers with two flag arrays, a byte a row: `taken`, over the refill's rows, flags the rows the segment holds, and `named`, over every standing part's rows in part order, flags the standing rows the segment's dead bitmaps name. A standing memo whose index does not read, a chain longer than its part's rows or a slot naming a row past its columns, answers [`Unreadable`] instead, as does a refill id past its map; the caller then writes the refill whole.
 //!
 //! The process holds every part's sections in its heap, since the crate maps no file, beside three flags a standing row and one a refill row, and one block of the refill's stream; the refill's rows pass through a block at a time.
+//!
+//! **The index build** takes a part's six key columns whole ([`read_columns`]) and gives the index a reader probes ([`Part::chain`]): the smallest power-of-two slot count at least twice the rows ([`index_slots`]), each slot row + 1 or 0 for empty, each row placed at the first empty slot from its hash's top bits. A row whose key an earlier row holds takes no slot: it is reported with that first row ([`Indexed::merged`]), the caller gives the first row its value and drops it, and the index names the rows as they number once every such row is dropped. The process holds the six columns and the index, and, where rows repeat a key, those rows and the number each row takes once they are dropped.
 
 use std::fmt;
 use std::io::Read;
@@ -52,7 +54,7 @@ pub enum Width {
 }
 
 impl Width {
-    fn parse(text: &str) -> Option<Width> {
+    pub fn parse(text: &str) -> Option<Width> {
         match text {
             "2" => Some(Width::Narrow),
             "4" => Some(Width::Wide),
@@ -529,6 +531,110 @@ pub fn compare<R: Read>(standing: &Standing, plan: &Plan, mut rows: R) -> Result
     Ok(Answer::Compared(Flags { taken, named }))
 }
 
+/// The slots of the index over `rows` rows: the smallest power of two at least twice them, and none for no row (`conform._memo_index`). `None` past what this machine addresses.
+pub fn index_slots(rows: usize) -> Option<usize> {
+    if rows == 0 {
+        return Some(0);
+    }
+    rows.checked_mul(2)?.checked_next_power_of_two()
+}
+
+/// Reads a part's six key columns from `source`, `rows` little-endian ids of `width` each, one column after another. A stream shorter or longer than that is an error.
+pub fn read_columns<R: Read>(
+    mut source: R,
+    rows: usize,
+    width: Width,
+) -> Result<[Vec<u8>; KEY_COLUMNS], String> {
+    let bytes = rows
+        .checked_mul(width.bytes())
+        .ok_or_else(|| "columns past what this machine addresses".to_owned())?;
+    let mut columns: [Vec<u8>; KEY_COLUMNS] = Default::default();
+    for column in &mut columns {
+        *column = section(&mut source, bytes, "key columns")?;
+    }
+    let mut past = [0u8; 1];
+    if source
+        .read(&mut past)
+        .map_err(|error| format!("does not read to its end: {error}"))?
+        != 0
+    {
+        return Err(format!("holds more bytes than six columns of {rows} rows"));
+    }
+    Ok(columns)
+}
+
+/// What [`build_index`] built: the index, a slot row + 1 or 0, and each row whose key an earlier row holds, with that first row, in row order. The index numbers the rows as they stand once every merged row is dropped.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Indexed {
+    pub index: Vec<u32>,
+    pub merged: Vec<(u32, u32)>,
+}
+
+/// Builds the probe index over `columns`, six key columns of `rows` ids of `width` each (`conform._memo_index`'s contract; the module docs). The rows are placed in row order, so the index is the one every writer of the layout builds over the same rows.
+pub fn build_index(
+    columns: &[Vec<u8>; KEY_COLUMNS],
+    rows: usize,
+    width: Width,
+) -> Result<Indexed, String> {
+    let slots = index_slots(rows)
+        .filter(|_| u32::try_from(rows).is_ok())
+        .ok_or_else(|| format!("{rows} rows are past what an index numbers"))?;
+    if columns
+        .iter()
+        .any(|column| column.len() != rows * width.bytes())
+    {
+        return Err(format!("columns that are not {rows} rows"));
+    }
+    let mut index = vec![0u32; slots];
+    let mut merged: Vec<(u32, u32)> = Vec::new();
+    if rows == 0 {
+        return Ok(Indexed { index, merged });
+    }
+    let shift = u64::BITS - slots.trailing_zeros();
+    let mask = slots - 1;
+    let key_at = |row: usize| -> [u32; KEY_COLUMNS] {
+        let mut key = [0u32; KEY_COLUMNS];
+        for (id, column) in key.iter_mut().zip(columns) {
+            *id = id_at(column, width, row).expect("a column holds its rows");
+        }
+        key
+    };
+    for row in 0..rows {
+        let key = key_at(row);
+        let mut slot = (key_hash(&key) >> shift) as usize;
+        loop {
+            let entry = index[slot];
+            if entry == 0 {
+                index[slot] = row as u32 + 1;
+                break;
+            }
+            let first = entry - 1;
+            if key_at(first as usize) == key {
+                merged.push((row as u32, first));
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+    if !merged.is_empty() {
+        let mut numbered = vec![0u32; rows + 1];
+        let mut dropped = merged.iter().map(|(row, _)| *row as usize).peekable();
+        let mut kept = 0u32;
+        for row in 0..rows {
+            if dropped.peek() == Some(&row) {
+                dropped.next();
+            } else {
+                kept += 1;
+            }
+            numbered[row + 1] = kept;
+        }
+        for entry in &mut index {
+            *entry = numbered[*entry as usize];
+        }
+    }
+    Ok(Indexed { index, merged })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -949,6 +1055,79 @@ mod tests {
         let mut long = stream.clone();
         long.push(0);
         assert!(compare(&memo, &plan, long.as_slice()).is_err());
+    }
+
+    /// `rows`' six key columns as [`build_index`] takes them.
+    fn columns_of(rows: &[Row], width: Width) -> [Vec<u8>; KEY_COLUMNS] {
+        std::array::from_fn(|column| ids(rows.iter().map(|(key, _)| key[column]), width))
+    }
+
+    #[test]
+    fn the_index_built_over_distinct_windows_is_the_one_a_reader_probes() {
+        let rows = windows();
+        for width in [Width::Narrow, Width::Wide] {
+            for count in [0, 1, 2, 3, 31, 32, 33, 40] {
+                let rows = &rows[..count];
+                let built = build_index(&columns_of(rows, width), count, width).expect("it builds");
+                assert_eq!(built.merged, Vec::new());
+                assert_eq!(built.index, index_of(rows));
+                assert_eq!(Some(built.index.len()), index_slots(count));
+                let part = laid_with(rows, &[], 7, false, width, built.index);
+                let memo = standing(&[part]);
+                for (row, (window, _)) in rows.iter().enumerate() {
+                    assert_eq!(memo.locate(window), Ok(Some((0, row))));
+                }
+                assert_eq!(memo.locate(&[6; KEY_COLUMNS]), Ok(None));
+            }
+        }
+        assert_eq!(index_slots(0), Some(0));
+        assert_eq!(index_slots(1), Some(2));
+        assert_eq!(index_slots(2), Some(4));
+        assert_eq!(index_slots(3), Some(8));
+        assert_eq!(index_slots(4), Some(8));
+        assert_eq!(index_slots(5), Some(16));
+        assert_eq!(index_slots(usize::MAX), None);
+    }
+
+    #[test]
+    fn a_repeated_window_takes_no_slot_and_the_index_numbers_the_rows_left() {
+        let rows = windows();
+        let mut repeating: Vec<Row> = rows[..10].to_vec();
+        repeating.insert(4, rows[1]);
+        repeating.insert(7, rows[1]);
+        repeating.push(rows[0]);
+        let count = repeating.len();
+        let built = build_index(&columns_of(&repeating, Width::Narrow), count, Width::Narrow)
+            .expect("it builds");
+        assert_eq!(built.merged, vec![(4, 1), (7, 1), (12, 0)]);
+        assert_eq!(Some(built.index.len()), index_slots(count));
+        let shift = u64::BITS - built.index.len().trailing_zeros();
+        let mut placed = vec![0u32; built.index.len()];
+        for (row, (window, _)) in rows[..10].iter().enumerate() {
+            let mut slot = (key_hash(window) >> shift) as usize;
+            while placed[slot] != 0 {
+                slot = (slot + 1) & (placed.len() - 1);
+            }
+            placed[slot] = row as u32 + 1;
+        }
+        assert_eq!(built.index, placed);
+    }
+
+    #[test]
+    fn columns_that_are_not_their_row_count_do_not_index() {
+        let rows = windows();
+        let columns = columns_of(&rows, Width::Narrow);
+        assert!(build_index(&columns, 39, Width::Narrow).is_err());
+        assert!(build_index(&columns, 40, Width::Wide).is_err());
+        let stream: Vec<u8> = columns.concat();
+        assert_eq!(
+            read_columns(stream.as_slice(), 40, Width::Narrow),
+            Ok(columns.clone())
+        );
+        assert!(read_columns(&stream[..stream.len() - 1], 40, Width::Narrow).is_err());
+        assert!(read_columns(stream.as_slice(), 39, Width::Narrow).is_err());
+        assert!(read_columns(stream.as_slice(), 20, Width::Wide).is_ok());
+        assert!(read_columns(stream.as_slice(), 21, Width::Wide).is_err());
     }
 
     #[test]

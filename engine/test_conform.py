@@ -705,6 +705,32 @@ def _reference_probe(
     return taken, bytearray(map(operator.not_, map(operator.or_, dead, kept)))
 
 
+def _reference_index(columns: Sequence[Sequence[int]], values: array) -> tuple[array, bytearray | None]:
+    """The index and keep mask `conform._memo_index` must give over `columns`, built a row at a time: the smallest power-of-two slot count at least twice the rows, each row placed at the first empty slot from the top bits of its hash (each id times its column's constant in `conform._MEMO_MIX`, summed modulo 2^64), and a row whose key an earlier row holds dropped, its value given to that row in `values`, with the index renumbered over the rows kept."""
+    rows = len(values)
+    slots = 1 << (2 * rows - 1).bit_length() if rows else 0
+    index = array("I", [0]) * slots
+    keep: bytearray | None = None
+    for row, key in enumerate(zip(*columns)):
+        hashed = sum(label * mix for label, mix in zip(key, conform._MEMO_MIX)) & ((1 << 64) - 1)
+        slot = hashed >> (64 - (slots.bit_length() - 1))
+        while True:
+            other = index[slot]
+            if not other:
+                index[slot] = row + 1
+                break
+            if tuple(column[other - 1] for column in columns) == key:
+                values[other - 1] = values[row]
+                keep = bytearray(b"\x01") * rows if keep is None else keep
+                keep[row] = 0
+                break
+            slot = (slot + 1) & (slots - 1)
+    if keep is not None:
+        renumber = [0, *itertools.accumulate(keep)]
+        index = array("I", map(renumber.__getitem__, index))
+    return index, keep
+
+
 def _memo_files(memo: conform.SettleMemoFile) -> dict[str, tuple[bytes, int]]:
     """Every file of `memo`'s output in its directory, its head and its parts, by name, with its bytes and modification time."""
     return {
@@ -1642,6 +1668,45 @@ class TestSettleMemoFile:
                 store.close()
             _replay(memo, spec, refilled)
         assert widest >= 4 and lacking and flagged
+
+    @pytest.mark.parametrize("typecode", ["H", "I"])
+    @pytest.mark.parametrize(
+        "rows, repeats", [(0, 0), (1, 0), (2, 0), (3, 0), (700, 0), (700, 40), (1024, 1)]
+    )
+    def test_the_crates_index_is_the_one_a_row_at_a_time_build_gives(self, typecode, rows, repeats):
+        """The crate's index build (`conform._memo_index`, `kernel_exec.memo_index`) gives, byte for byte, the index a row-at-a-time build gives (`_reference_index`) over random keys at either column width, with its keep mask, and gives each repeated key's first row the value of its last repeat, as that build does. An index of no row is built by no process."""
+        rng = random.Random(rows * 31 + repeats)
+        keys = list(dict.fromkeys(tuple(rng.randrange(40) for _slot in range(6)) for _row in range(rows)))
+        keys += [rng.choice(keys) for _row in range(repeats)]
+        rng.shuffle(keys)
+        columns = [array(typecode, column) for column in zip(*keys)] or [
+            array(typecode) for _slot in range(6)
+        ]
+        values = array("H", (rng.randrange(9) for _key in keys))
+        expected_values = array("H", values)
+        expected, keep = _reference_index(columns, expected_values)
+        indexed = conform._memo_index(columns, values)
+        stored = array("I")
+        stored.frombytes(bytes(indexed.index))
+        if sys.byteorder == "big":
+            stored.byteswap()
+        assert (stored, indexed.keep, values) == (expected, keep, expected_values)
+        assert indexed.slots == len(expected) == kernel_exec.memo_index_slots(len(keys))
+        assert (keep is not None) == bool(repeats) and (indexed.peaks is None) == (not keys)
+
+    def test_an_index_takes_six_columns_of_its_rows_and_a_writable_index_of_its_slots(self):
+        """`kernel_exec.memo_index` refuses, before it spawns anything, columns that are not six of its row count and an index that is not writable or not its slots' size."""
+        columns = [bytes(6)] * 6
+        slots = kernel_exec.memo_index_slots(3)
+        assert [kernel_exec.memo_index_slots(rows) for rows in (0, 1, 2, 3, 4, 5)] == [0, 2, 4, 8, 8, 16]
+        for bad_columns, index in (
+            (columns[:5], bytearray(slots * 4)),
+            ([*columns[:5], bytes(4)], bytearray(slots * 4)),
+            (columns, bytearray(slots * 4 - 4)),
+            (columns, bytes(slots * 4)),
+        ):
+            with pytest.raises(ValueError):
+                kernel_exec.memo_index(bad_columns, rows=3, width=2, index=memoryview(index))
 
     def test_a_miss_through_a_full_run_of_rows_does_not_retire_a_valid_store(
         self, spec, guard, tmp_path, capsys

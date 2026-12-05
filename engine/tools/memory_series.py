@@ -25,8 +25,8 @@ The replay step measures a full string replay as run_build runs one (`run_build.
 
 A replay line holds, beside `step` (`replay`), the alphabet (`runes`, `letters`, `ligs`, `alphabet`), `configs`, `width`, `max_length` and `modes` (the settlement flags the walks take):
 
-- `walks`: for each configuration, the walk's `counts`; its crate process's `peak_resident`, `peak_footprint` and `cpu_s` under `walk`, from the rusage `os.wait4` reaps it with and its footprint read before the reap (`peak_rss.ReapedPeaks`); its absorb worker's own `peak_resident`, `peak_footprint` and `cpu_s` under `absorb`, which the worker reads of itself as it ends, beside the absorbed file's `rows`, `bytes` and `sha256`, the seconds its read and index took and any warning; `pair`, the walk's crate and its absorb worker summed at each sample, the highest resident sum and the highest footprint sum; `phases`, the walk's `[t]` lines; and `cache`, from its `[c]` lines (`replay_cache`): the unit count, the largest unit's tables and its resident size after its release, the side memo, the row store and `resident_after_walk`.
-- `combined`: every walk's crate and every absorb worker summed at each sample, the highest resident sum and the highest footprint sum, and `start`, `peak` and `end` as a table line holds them, the peak being the sample of the highest combined footprint, with `compressor_max`, `swap_used_max`, `samples`, `interval_s` and `wall_s`. The sampler reads the machine and every process below the child every `--interval` seconds (`_ReplayTree`), and tells each walk's crate by the configuration its command line names and each absorb worker by the pid its walk reports.
+- `walks`: for each configuration, the walk's `counts`; its crate process's `peak_resident`, `peak_footprint` and `cpu_s` under `walk`, from the rusage `os.wait4` reaps it with and its footprint read before the reap (`peak_rss.ReapedPeaks`); its absorb worker's own `peak_resident`, `peak_footprint` and `cpu_s` under `absorb`, which the worker reads of itself as it ends, beside the absorbed file's `rows`, `bytes` and `sha256`, the seconds its read and index took and any warning; `pair`, the walk's crate, its absorb worker and each crate process that worker runs for its compare or its index summed at each sample, the highest resident sum and the highest footprint sum; `phases`, the walk's `[t]` lines; and `cache`, from its `[c]` lines (`replay_cache`): the unit count, the largest unit's tables and its resident size after its release, the side memo, the row store and `resident_after_walk`.
+- `combined`: every walk's crate, every absorb worker and every crate process a worker runs summed at each sample, the highest resident sum and the highest footprint sum, and `start`, `peak` and `end` as a table line holds them, the peak being the sample of the highest combined footprint, with `compressor_max`, `swap_used_max`, `samples`, `interval_s` and `wall_s`. The sampler reads the machine and every process below the child every `--interval` seconds (`_ReplayTree`), and tells each walk's crate by the configuration its command line names, each absorb worker by the pid its walk reports, and each crate process a worker runs by its parent (`helper_configs`).
 - `written`, as a table line holds it, and `cpus`, `ram`, `head` and `finished_at`.
 
 Run as: make memory-series ARGS='[--holder tables] [--configs a,b] [--kernel-threads N] [--scratch-beside-default N] [--idle-seconds S] [--after-seconds S] [--interval S] [--out FILE]' or ARGS='--holder replay [--configs a,b] [--replay-threads W] [--idle-seconds S] [--after-seconds S] [--interval S] [--out FILE]'.
@@ -49,7 +49,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack, suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, NamedTuple
@@ -626,15 +626,16 @@ def child_pids(pid: int) -> list[int]:
     return [value for value in buffer[: max(0, count)] if value > 0]
 
 
-def descendants(pid: int) -> list[tuple[int, int]]:
-    """Every process below `pid`, each with its depth, its children's children included."""
-    found: list[tuple[int, int]] = []
-    frontier = [(pid, 0)]
+def parents_below(pid: int) -> dict[int, int]:
+    """Every process below `pid`, its children's children included, each with its parent's pid."""
+    found: dict[int, int] = {}
+    frontier = [pid]
     while frontier:
-        parent, depth = frontier.pop()
+        parent = frontier.pop()
         for child in child_pids(parent):
-            found.append((child, depth + 1))
-            frontier.append((child, depth + 1))
+            if child not in found:
+                found[child] = parent
+                frontier.append(child)
     return found
 
 
@@ -688,16 +689,19 @@ class ReplayReading:
 
 
 class _ReplayTree:
-    """The processes below a replay line's child, as the sampler's `tick` reads them: every process's resident set and footprint at each tick (`ReplayReading`), and each one's command, read again until it names the crate or multiprocessing, since a process caught between its fork and its exec still shows its parent's."""
+    """The processes below a replay line's child, as the sampler's `tick` reads them: every process's resident set and footprint at each tick (`ReplayReading`), each one's parent, and each one's command, read again until it names the crate or multiprocessing, since a process caught between its fork and its exec still shows its parent's."""
 
     def __init__(self, pid: int) -> None:
         self._pid = pid
         self.readings: list[ReplayReading] = []
         self.commands: dict[int, str] = {}
+        self.parents: dict[int, int] = {}
 
     def scan(self, at: float) -> None:
         seen: dict[int, tuple[int | None, int | None]] = {}
-        for pid, _depth in descendants(self._pid):
+        below = parents_below(self._pid)
+        self.parents.update(below)
+        for pid in below:
             command = self.commands.get(pid, "")
             if BINARY_NAME not in command and "multiprocessing" not in command:
                 self.commands[pid] = _command(pid) or command
@@ -707,12 +711,13 @@ class _ReplayTree:
 
 @dataclass(frozen=True)
 class ReplayRun:
-    """What `run_replay_child` returns: the child as `run_child` returns one, every reading of the processes below it, their commands, and what the child printed about the replay (`memory_series_child.replay_main`)."""
+    """What `run_replay_child` returns: the child as `run_child` returns one, every reading of the processes below it, their commands, what the child printed about the replay (`memory_series_child.replay_main`), and each process's parent."""
 
     child: ChildRun
     readings: tuple[ReplayReading, ...]
     commands: dict[int, str]
     replay: dict[str, Any]
+    parents: dict[int, int] = field(default_factory=dict)
 
 
 def run_replay_child(
@@ -777,7 +782,9 @@ def run_replay_child(
         samples,
         machine(),
     )
-    return ReplayRun(child, tuple(tree.readings), dict(tree.commands), json.loads(lines[-1]))
+    return ReplayRun(
+        child, tuple(tree.readings), dict(tree.commands), json.loads(lines[-1]), dict(tree.parents)
+    )
 
 
 def replay_child_arguments(
@@ -813,6 +820,18 @@ def crate_configs(commands: Mapping[int, str]) -> dict[int, str]:
         for word in words:
             if word.startswith("--configs="):
                 found[pid] = word.removeprefix("--configs=")
+    return found
+
+
+def helper_configs(
+    commands: Mapping[int, str], parents: Mapping[int, int], workers: Mapping[int, str]
+) -> dict[int, str]:
+    """Each crate process an absorb worker runs, by pid, with that worker's configuration: a process whose parent is one of `workers` and whose command names the crate, as the `memo-compare` and `memo-index` processes of an absorb do (`conform.compare_replay`, `conform._memo_index`)."""
+    found: dict[int, str] = {}
+    for pid, parent in parents.items():
+        config = workers.get(parent)
+        if config is not None and any(word.endswith(BINARY_NAME) for word in commands.get(pid, "").split()):
+            found[pid] = config
     return found
 
 
@@ -917,6 +936,7 @@ def measure_replay_line(
         raise SystemExit(f"the replay failed: {failed[0] if failed else 'not every walk passed'}")
     crates = crate_configs(ran.commands)
     workers = {walk["worker"]: config for config, walk in walks.items() if walk["worker"]}
+    workers.update(helper_configs(ran.commands, ran.parents, workers))
     pairs, combined, top = replay_peaks(ran.readings, crates, workers)
     child = ran.child
     machines = {sample.at: sample.machine for sample in child.samples}

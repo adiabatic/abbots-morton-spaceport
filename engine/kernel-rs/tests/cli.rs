@@ -2209,3 +2209,90 @@ fn a_memo_compare_answers_its_flags_or_that_the_memo_does_not_read() {
         );
     }
 }
+
+/// `memo-index` reads six key columns from standard input and writes their probe index at the path it is given, then answers its slot count and the rows that repeat an earlier row's key: here three windows, the third a repeat of the first, whose index a `memo-compare` over the two rows kept then probes. Columns that are not their row count exit 1, and any other command line than a row count, a width of 2 or 4 and a path exits 2.
+#[test]
+fn a_memo_index_writes_the_index_a_memo_compare_probes() {
+    let root = scratch("cli-memo-index");
+    let first = ([1, 2, 3, 4, 5, 6], 0);
+    let second = ([6, 5, 4, 3, 2, 1], 1);
+    let columns = root.join("columns.bin");
+    let keys = memo_rows(&[first, second, first]);
+    std::fs::write(&columns, &keys[..keys.len() - 6]).expect("the scratch takes the columns");
+    let index = root.join("index.bin");
+    let indexed = run_fed(&["memo-index", "3", "2", word(&index)], &columns);
+    assert_eq!(indexed.status.code(), Some(0), "{}", stderr_of(&indexed));
+    assert!(indexed.stderr.is_empty(), "{}", stderr_of(&indexed));
+    let mut expected = b"{\"rows\":3,\"slots\":8,\"merged\":1}\n".to_vec();
+    expected.extend(2u32.to_le_bytes());
+    expected.extend(0u32.to_le_bytes());
+    assert_eq!(indexed.stdout, expected);
+    let slots: Vec<u32> = std::fs::read(&index)
+        .expect("the index is written")
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|slot| u32::from_le_bytes(*slot))
+        .collect();
+    assert_eq!(slots.len(), 8);
+    let mut held: Vec<u32> = slots.iter().copied().filter(|slot| *slot != 0).collect();
+    held.sort_unstable();
+    assert_eq!(held, vec![1, 2], "the rows kept, renumbered");
+
+    let part = root.join("base.part");
+    let mut stream = memo_rows(&[first, second]);
+    for slot in &slots {
+        stream.extend(slot.to_le_bytes());
+    }
+    stream.extend([0u8, 0]);
+    std::fs::write(&part, stream).expect("the scratch takes a part");
+    let plan = root.join("plan.tsv");
+    std::fs::write(
+        &plan,
+        format!(
+            "# ams-memo-compare/1\nrefill\t2\t2\t2\t8\nlabels\t0\t1\t2\t3\t4\t5\t6\noutcomes\t0\t1\npart\t{}\t2\t2\t2\t8\t7\t0\n",
+            word(&part)
+        ),
+    )
+    .expect("the scratch takes a plan");
+    let rows = root.join("refill.rows");
+    std::fs::write(&rows, memo_rows(&[second, first])).expect("the scratch takes a refill");
+    let compared = run_fed(&["memo-compare", word(&plan)], &rows);
+    assert_eq!(compared.status.code(), Some(0), "{}", stderr_of(&compared));
+    let mut expected = b"{\"rows\":2,\"standing\":2,\"taken\":0,\"named\":0}\n".to_vec();
+    expected.extend([0, 0, 0, 0]);
+    assert_eq!(compared.stdout, expected);
+
+    let short = run_fed(&["memo-index", "4", "2", word(&index)], &columns);
+    assert_eq!(short.status.code(), Some(1));
+    assert!(
+        stderr_of(&short).contains("stdin: ends inside its key columns"),
+        "{}",
+        stderr_of(&short)
+    );
+    let long = run_fed(&["memo-index", "2", "2", word(&index)], &columns);
+    assert_eq!(long.status.code(), Some(1));
+    assert!(
+        stderr_of(&long).contains("holds more bytes than six columns of 2 rows"),
+        "{}",
+        stderr_of(&long)
+    );
+    for tail in [
+        vec![],
+        vec!["3", "2"],
+        vec!["3", "3", word(&index)],
+        vec!["+3", "2", word(&index)],
+        vec!["3", "2", "--timings"],
+        vec!["3", "2", word(&index), "--timings"],
+    ] {
+        let mut arguments = vec!["memo-index"];
+        arguments.extend(&tail);
+        let output = run_fed(&arguments, &columns);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{tail:?} is a usage error: {}",
+            stderr_of(&output)
+        );
+    }
+}

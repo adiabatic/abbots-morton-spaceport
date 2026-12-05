@@ -343,48 +343,33 @@ def _memo_aligned(offset: int) -> int:
     return (offset + 7) & ~7
 
 
-def _memo_slots(columns: Sequence[Iterable[int]], slots: int) -> Iterator[int]:
-    """The starting index slot of each row of `columns`, in row order, by the hash `_MemoStore.probe` uses: each id times its column's constant in `_MEMO_MIX`, summed modulo 2^64, keeping the top bits that address `slots`. It is built from C-level maps, so a pass over millions of rows runs no Python-level loop."""
-    mask = (1 << _MEMO_HASH_BITS) - 1
-    shift = _MEMO_HASH_BITS - (slots.bit_length() - 1)
-    total = map(operator.mul, columns[0], itertools.repeat(_MEMO_MIX[0]))
-    for column, mix in zip(columns[1:], _MEMO_MIX[1:]):
-        total = map(operator.add, total, map(operator.mul, column, itertools.repeat(mix)))
-    return map(operator.rshift, map(mask.__and__, total), itertools.repeat(shift))
+@dataclass(frozen=True)
+class _MemoIndexed:
+    """What `_memo_index` built: the probe index as the little-endian bytes the file stores, four a slot, in anonymous memory of its own; its slot count; the keep mask, a flag a row, None when every key is distinct; and the peaks of the crate process that built it, None for an index of no row, which no process builds."""
+
+    index: memoryview | bytes
+    slots: int
+    keep: bytearray | None
+    peaks: ReapedPeaks | None
 
 
-def _memo_index(columns: Sequence[_MemoColumn], values: _MemoColumn) -> tuple[array, bytearray | None]:
-    """Build the open-addressed index over `columns` and return it with a keep mask. The index has the smallest power-of-two slot count at least 2N for N rows, each slot holding row + 1 or 0 for empty, probed linearly from `_memo_slots`. A row whose key an earlier row already holds gives that row its value and is dropped, as a later dict entry replaces an earlier one in place. The mask is None when every key is distinct, and otherwise flags the rows to keep."""
+def _memo_index(columns: Sequence[_MemoColumn], values: _MemoColumn) -> _MemoIndexed:
+    """Build the open-addressed index over `columns` and return it with a keep mask (`_MemoIndexed`), which the crate builds (`kernel_exec.memo_index`, `engine/kernel-rs/src/settle_memo.rs`). The index has the smallest power-of-two slot count at least 2N for N rows (`kernel_exec.memo_index_slots`), each slot holding row + 1 or 0 for empty, probed linearly from the top bits of the hash `_MemoStore.probe` uses. A row whose key an earlier row already holds gives that row its value and is dropped, as a later dict entry replaces an earlier one in place, and the index numbers the rows as they stand once those are dropped. The mask is None when every key is distinct, and otherwise flags the rows to keep. The crate reads the columns through views over them and writes the index into a pipe this process reads into anonymous memory, so the index is held once here; the crate process holds its own copy of the six columns beside the index while it builds."""
     rows = len(values)
-    slots = 1 << (2 * rows - 1).bit_length() if rows else 0
-    index = array("I", [0]) * slots
-    keep: bytearray | None = None
     if not rows:
-        return index, keep
-    mask = slots - 1
-    c0, c1, c2, c3, c4, c5 = columns
-    for row, slot in enumerate(_memo_slots(columns, slots)):
-        while True:
-            other = index[slot]
-            if not other:
-                index[slot] = row + 1
-                break
-            other -= 1
-            if (
-                c0[other] == c0[row]
-                and c1[other] == c1[row]
-                and c2[other] == c2[row]
-                and c3[other] == c3[row]
-                and c4[other] == c4[row]
-                and c5[other] == c5[row]
-            ):
-                values[other] = values[row]
-                if keep is None:
-                    keep = bytearray(b"\x01") * rows
-                keep[row] = 0
-                break
-            slot = (slot + 1) & mask
-    return index, keep
+        return _MemoIndexed(b"", 0, None, None)
+    slots = kernel_exec.memo_index_slots(rows)
+    index = memoryview(mmap.mmap(-1, slots * 4))
+    built = kernel_exec.memo_index(
+        [_memo_view(column) for column in columns], rows=rows, width=_width_of(columns[0]), index=index
+    )
+    keep: bytearray | None = None
+    if built.merged:
+        keep = bytearray(b"\x01") * rows
+        for row, first in built.merged:
+            values[first] = values[row]
+            keep[row] = 0
+    return _MemoIndexed(index, slots, keep, built.peaks)
 
 
 def _memo_column(view: memoryview, start: int, length: int, typecode: _MemoTypecode) -> Sequence[int]:
@@ -418,7 +403,7 @@ def _zeroed_column(typecode: _MemoTypecode, rows: int) -> memoryview:
 
 
 def _memo_hashes(columns: Sequence[Iterable[int]]) -> array:
-    """Each row's 64-bit hash, the sum of each id times its column's constant in `_MEMO_MIX` modulo 2^64, whose top bits `_memo_slots` keeps: a segment's Bloom filter is keyed on it (`row_delta.bloom_filter`, which `_settle_memo_segment` hands it a block of rows at a time), so a probe hashes a window once for every part. Built from C-level maps."""
+    """Each row's 64-bit hash, the sum of each id times its column's constant in `_MEMO_MIX` modulo 2^64, whose top bits place a row in its part's index (`_memo_index`): a segment's Bloom filter is keyed on it (`row_delta.bloom_filter`, which `_settle_memo_segment` hands it a block of rows at a time), so a probe hashes a window once for every part. Built from C-level maps."""
     total = map(operator.mul, columns[0], itertools.repeat(_MEMO_MIX[0]))
     for column, mix in zip(columns[1:], _MEMO_MIX[1:]):
         total = map(operator.add, total, map(operator.mul, column, itertools.repeat(mix)))
@@ -545,7 +530,7 @@ class _MemoStore:
 
     One byte array belongs to each walk, a byte a row over every part's rows in part order, base first. `dead` flags every row this walk does not serve: every row of a part that records another stamp than `memo.stamp` (the part serves nothing), a row naming a family whose key changed since its part was settled (`settle_memo_keys.StaleMask` at label grain over the keys its part records, computed over its six columns with C-level maps and one reduce), a row whose outcome is a placeholder (one C-level map over each part's value column, made only when the tables hold a placeholder), a row a later segment's dead bitmap names, or, for a walk restricted by `load_only_asked_by`, a row whose five settlement-independent slots are outside its asks. `live` counts the rows `dead` does not flag, `stale` the rows the stale fold flags that no dead bitmap names, `loaded` the live rows plus the stale ones (a walk's `memo_windows`), `unasked` the rows the restriction dropped, and `foreign` the rows of the parts under another stamp and the rows holding a placeholder. A load with `every_stamp` (the full replay's compare) flags only the rows a dead bitmap names.
 
-    A probe maps the window's six labels through `label_ids`, and a label the tables lack is a miss before any hashing. It hashes the six ids once as every writer did: each id times its slot's odd 64-bit constant in `_MEMO_MIX`, summed modulo 2^64. It then tests the segments newest first, each through its Bloom filter (the test `row_delta.bloom_contains` makes, keyed on that sum) and then its index, shifted right by 64 - k for its 2^k slots with linear probing from there, and then the base through its index, and returns the first live row it finds. The hash is written out so the file does not depend on Python's tuple hash, and `_memo_slots` and `_memo_hashes` are the writers' vectorized forms of it. It sums per-column products so that the ids never have to share one word: six ids at the `H` columns' 16-bit width need 96 bits, a multiply-shift over a 64-bit word that drops two of them clusters badly on the live ids, and the sum keeps chains near one probe at the writer's half-full sizing. Each part's keys are distinct (every writer keeps one row a key in a part), so a probe stops a part at the first row whose ids match, and a dead row there sends it on to the next older part.
+    A probe maps the window's six labels through `label_ids`, and a label the tables lack is a miss before any hashing. It hashes the six ids once as every writer did: each id times its slot's odd 64-bit constant in `_MEMO_MIX`, summed modulo 2^64. It then tests the segments newest first, each through its Bloom filter (the test `row_delta.bloom_contains` makes, keyed on that sum) and then its index, shifted right by 64 - k for its 2^k slots with linear probing from there, and then the base through its index, and returns the first live row it finds. The hash is written out so the file does not depend on Python's tuple hash, and the crate's index build (`_memo_index`) and `_memo_hashes` are the writers' forms of it. It sums per-column products so that the ids never have to share one word: six ids at the `H` columns' 16-bit width need 96 bits, a multiply-shift over a 64-bit word that drops two of them clusters badly on the live ids, and the sum keeps chains near one probe at the writer's half-full sizing. Each part's keys are distinct (every writer keeps one row a key in a part), so a probe stops a part at the first row whose ids match, and a dead row there sends it on to the next older part.
 
     A window more than one live row holds is served by its newest row; the older ones are shadowed (`_shadows`). Such rows are found only in a segment whose header counts rows that restate a live earlier row's window (`shadows`), which no writer of the replay's lays out, since a full replay's segment names every standing row its refill replaces, so `_shadows` costs nothing on a memo the replay wrote. `len` and `items` read the memo one row a window: `len` counts the windows, and `items` yields each at the position of its oldest live row with the outcome of its newest.
 
@@ -1115,12 +1100,13 @@ def _memo_tables(labels: Sequence[str], outcomes: Sequence[Settled]) -> _MemoTab
 
 @dataclass(frozen=True)
 class FinishedSettleMemo:
-    """A settle memo part finished in memory and not yet written, a whole file or a segment: its header and table pickles and its sections, the six id columns, the value column and the probe index, in `_write_settle_memo`'s layout, and for a segment its Bloom filter and dead bitmaps after them (`_settle_memo_segment`), with the row count the header states. A section is a column or bytes. `pieces` yields its bytes in file order with the padding between sections, each section a view over its column, so writing or hashing it copies no column. `SettleMemoRoute.write` writes it as a part, `stage` writes a whole file beside the path it will replace (`_put_settle_memo`), and `digest` hashes it."""
+    """A settle memo part finished in memory and not yet written, a whole file or a segment: its header and table pickles and its sections, the six id columns, the value column and the probe index, in `_write_settle_memo`'s layout, and for a segment its Bloom filter and dead bitmaps after them (`_settle_memo_segment`), with the row count the header states. A section is a column or bytes. `indexed` holds the peaks of the crate process that built its index (`_memo_index`), None for a part of no row. `pieces` yields its bytes in file order with the padding between sections, each section a view over its column, so writing or hashing it copies no column. `SettleMemoRoute.write` writes it as a part, `stage` writes a whole file beside the path it will replace (`_put_settle_memo`), and `digest` hashes it."""
 
     header: bytes
     tables: bytes
     sections: tuple[_MemoColumn | bytes, ...]
     rows: int
+    indexed: ReapedPeaks | None = None
 
     def pieces(self) -> Iterator[bytes | memoryview]:
         yield _MEMO_PREFIX.pack(len(self.header))
@@ -1184,15 +1170,13 @@ def _finish_settle_memo(
     memo: SettleMemoFile, tables: _MemoTables, columns: Sequence[_MemoColumn], values: _MemoColumn
 ) -> FinishedSettleMemo:
     """Index `columns` and `values`, already in `tables`' id space and typecodes, and lay them out as a file under `memo`'s stamp and family keys: `_memo_index` builds the index and merges a repeated key onto its first row with the later row's value, the merged rows are dropped and the index renumbered, and the header and tables are pickled."""
-    index, keep = _memo_index(columns, values)
+    indexed = _memo_index(columns, values)
+    keep = indexed.keep
     if keep is not None:
         columns = [array(tables.typecode, itertools.compress(column, keep)) for column in columns]
         values = array(tables.value_typecode, itertools.compress(values, keep))
-        renumber = array("I", [0])
-        renumber.extend(itertools.accumulate(keep))
-        index = array("I", map(renumber.__getitem__, index))
-    header, pickled = _settle_memo_head(memo, tables, len(values), len(index))
-    return FinishedSettleMemo(header, pickled, (*columns, values, index), len(values))
+    header, pickled = _settle_memo_head(memo, tables, len(values), indexed.slots)
+    return FinishedSettleMemo(header, pickled, (*columns, values, indexed.index), len(values), indexed.peaks)
 
 
 def _settled_memo(
@@ -1240,7 +1224,7 @@ def _write_settle_memo(
 
     `labels` and `outcomes` are the tables that the caller's `columns` and `values` index, and they may contain repeats. Each repeated label is merged onto its first id and each repeated outcome onto its first equal, and the columns are remapped to match, so the file's tables list each entry once (`_memo_tables`). An id column uses `H` while its table fits in sixteen bits and `I` otherwise. `_memo_index` then builds the index and merges a repeated key onto its first row, with the later entry's outcome, so the file holds one row per window.
 
-    With `H` columns a window costs 12 key bytes, 2 value bytes, and 4 bytes per index slot over the index's 2N to 4N slots: 22 to 30 bytes uncompressed on disk, depending on where the row count falls below its power of two. `du` on `engine/out/build/settle-memo-*.bin.*` reports the sizes of each configuration's head and parts, which grow with the alphabet. While writing, the heap holds the caller's columns, the remapped copies, and the index at once, roughly the file's size plus the columns'. The replay's streaming absorb holds the remapped columns alone, since it remaps each block of rows as it arrives (`read_replay_memo`).
+    With `H` columns a window costs 12 key bytes, 2 value bytes, and 4 bytes per index slot over the index's 2N to 4N slots: 22 to 30 bytes uncompressed on disk, depending on where the row count falls below its power of two. `du` on `engine/out/build/settle-memo-*.bin.*` reports the sizes of each configuration's head and parts, which grow with the alphabet. While writing, the process holds the caller's columns, the remapped copies, and the index at once, roughly the file's size plus the columns', and the crate process that builds the index holds its own copy of the six key columns beside its own index until it has written it (`_memo_index`). The replay's streaming absorb holds the remapped columns alone, since it remaps each block of rows as it arrives (`read_replay_memo`).
 
     The file is written to `<path>.<pid>.tmp` (`FinishedSettleMemo.stage`), each section as one write of a view over its array, and moved into place with `os.replace` (`_put_settle_memo`), so the file at `path` is never partial. `path` defaults to `memo.path`. If the filesystem refuses the write, this prints a warning and returns False.
     """
@@ -1550,14 +1534,12 @@ def _settle_memo_segment(
     named: bytearray | None,
 ) -> _Segment:
     """Lay out one segment of `route`'s memo over `store`, the parts `route.head` lists as mapped, from `columns` and `values` in the id space and typecodes of `tables`, every earlier part's tables with this segment's appended, and with a dead bitmap for each part some row of which `named` flags, a flag a store row. The rows are indexed as `_memo_index` indexes a file, a later row's outcome merging onto the first row of its window, and the merged rows dropped. A replay's compared rows restate no live earlier row's window, since `compare_replay` names every standing row its refill replaces, so the header counts no row it restates (`shadows`). The Bloom filter is keyed on each row's 64-bit hash (`_memo_hashes`), hashed and set `_ABSORB_BLOCK_ROWS` rows at a time, so it holds the packed filter, 10 bits a row, and one block's hashes. Layout: a whole file's sections in its order (`_write_settle_memo`), then the filter, then each dead bitmap, each section on an eight-byte boundary, through `_settle_memo_segment_head` and `FinishedSettleMemo`."""
-    index, keep = _memo_index(columns, values)
     rows = len(values)
+    indexed = _memo_index(columns, values)
+    keep = indexed.keep
     if keep is not None:
         columns = [array(tables.typecode, itertools.compress(column, keep)) for column in columns]
         values = array(tables.value_typecode, itertools.compress(values, keep))
-        renumber = array("I", [0])
-        renumber.extend(itertools.accumulate(keep))
-        index = array("I", map(renumber.__getitem__, index))
     kept = len(values)
     shadows = 0
     bitmaps: list[bytes] = []
@@ -1579,10 +1561,14 @@ def _settle_memo_segment(
         blocks,
     )
     header, pickled = _settle_memo_segment_head(
-        route, store, tables, kept, len(index), blocks, entries, shadows
+        route, store, tables, kept, indexed.slots, blocks, entries, shadows
     )
-    finished = FinishedSettleMemo(header, pickled, (*columns, values, index, bloom, *bitmaps), kept)
-    return _Segment(finished, kept, rows - kept, shadows, 0 if named is None else named.count(1), len(index))
+    finished = FinishedSettleMemo(
+        header, pickled, (*columns, values, indexed.index, bloom, *bitmaps), kept, indexed.peaks
+    )
+    return _Segment(
+        finished, kept, rows - kept, shadows, 0 if named is None else named.count(1), indexed.slots
+    )
 
 
 def _segment_tables(store: _MemoStore, labels: Sequence[str], outcomes: Sequence[Settled]) -> _MemoTables:

@@ -243,7 +243,7 @@ def test_the_cache_lines_go_to_tables_resident_and_stats_by_configuration():
     }
 
 
-def _replay_run(walks, absorbs, readings, commands, *, passed=True):
+def _replay_run(walks, absorbs, readings, commands, *, passed=True, parents=None):
     """A replay child's run as `run_replay_child` returns it, with no machine to read."""
     child = ms.ChildRun(
         0, b"", "", 2.0, 1.0, 1, 1, QUIET, tuple(ms.Sample(at, 1, 1, QUIET) for at in (0.5, 1.0, 1.5)), QUIET
@@ -253,6 +253,7 @@ def _replay_run(walks, absorbs, readings, commands, *, passed=True):
         tuple(ms.ReplayReading(at, reading) for at, reading in readings),
         commands,
         {"passed": passed, "walks": walks, "absorbs": absorbs},
+        dict(parents or {}),
     )
 
 
@@ -276,6 +277,49 @@ def _replay_absorb(rows):
         "warning": None,
         "digest": [4096, "ab" * 32],
     }
+
+
+def test_a_replay_line_counts_a_crate_process_a_worker_runs_with_that_workers_pair():
+    """A crate process whose parent is an absorb worker, as the `memo-index` and `memo-compare` processes of an absorb are, is summed into that worker's configuration's pair and into the combined peak at each sample, and a crate process below anything else is not."""
+    binary = f"/checkout/{ms.BINARY_NAME}"
+    commands = {
+        11: "python -c from multiprocessing.spawn import spawn_main",
+        21: f"{binary} replay-strings spec.json out --configs=default --max-length=4",
+        31: f"{binary} memo-index 20 2 /dev/fd/9",
+        32: f"{binary} memo-compare /dev/fd/7",
+        33: f"{binary} memo-index 20 2 /dev/fd/9",
+    }
+    parents = {11: 1, 21: 11, 31: 11, 32: 11, 33: 1}
+    assert ms.helper_configs(commands, parents, {11: "default"}) == {
+        21: "default",
+        31: "default",
+        32: "default",
+    }
+    readings = [
+        (0.5, {11: (50, 40), 21: (100, 90)}),
+        (1.0, {11: (60, 50), 32: (300, 290), 33: (999, 999)}),
+        (1.5, {11: (90, 80), 31: (200, 190)}),
+    ]
+    meters = iter(_reading(at, 1000 * at) for at in (0.0, 1.0, 5.0))
+    measured = ms.measure_replay_line(
+        ["child"],
+        ["default"],
+        idle_s=0,
+        after_s=0,
+        meter=lambda: next(meters),
+        machine=lambda: QUIET,
+        sleep=lambda seconds: None,
+        run=lambda arguments, **rest: _replay_run(
+            {"default": _replay_walk("default", 11)},
+            {"default": _replay_absorb(20)},
+            readings,
+            commands,
+            parents=parents,
+        ),
+    )
+    assert measured["configs_measured"]["default"]["pair"] == {"resident": 360, "footprint": 340}
+    assert measured["combined"] == {"resident": 360, "footprint": 340}
+    assert (measured["end"]["resident"], measured["end"]["footprint"]) == (290, 270)
 
 
 def test_a_replay_line_sums_each_walk_with_its_absorb_and_every_process_at_each_sample(tmp_path):
