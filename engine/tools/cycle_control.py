@@ -1,6 +1,6 @@
-"""Start an artifact cycle pass detached from the calling shell, wait for a pass, and stop one whole, and the refusal that keeps an agent harness from starting a pass it would cut short.
+"""Start an artifact cycle pass detached from the calling shell, wait for a pass, and stop one whole, and the two refusals that keep an agent harness from starting a command it would cut short.
 
-An agent harness caps a foreground shell command at about ten minutes, can kill a backgrounded one whatever its progress, and ends the shell's process group when the command returns. A pass that runs a heavy stage can outlast that, and one killed partway through a gate has verified nothing. So `make artifact-cycle` refuses to start in the foreground when all three hold (`foreground_harness`, `artifact_cycle.foreground_refusal`): the environment names a harness (`HARNESS_MARKERS`), the driver would die with the harness's shell (`shell_bound`: it leads no session of its own and does not ignore SIGHUP, as it would under `nohup`), and the resolved plan runs a stage that can take minutes. Its message gives the detached command. A human at a terminal is never refused, since no harness marker is set there, and `--foreground` runs the pass anyway. A pass started under `setsid` without `nohup` reads as bound too, a false positive that `--detach` makes moot.
+An agent harness caps a foreground shell command at about ten minutes, can kill a backgrounded one whatever its progress, and ends the shell's process group when the command returns. A pass that runs a heavy stage can outlast that, and one killed partway through a gate has verified nothing. So `make artifact-cycle` refuses to start in the foreground when all three hold (`foreground_harness`, `artifact_cycle.foreground_refusal`): the environment names a harness (`HARNESS_MARKERS`), the driver would die with the harness's shell (`shell_bound`: it leads no session of its own and does not ignore SIGHUP, as it would under `nohup`), and the resolved plan runs a stage that can take minutes. Its message gives the detached command. A human at a terminal is never refused, since no harness marker is set there, and `--foreground` runs the pass anyway. A pass started under `setsid` without `nohup` reads as bound too, a false positive that `--detach` makes moot. `make review-cycle` without `SERVE=` refuses a harness, or any caller with no terminal on standard input, before its pass starts (`serve_refusal`), because the recipe then serves in the foreground and never exits.
 
 `detach` starts the pass in a session of its own (`start_new_session`, which is what `setsid` does), under `nohup` and on macOS under `caffeinate -i` (`detach_argv`), with standard input from /dev/null and its output in `detached_log()`, and returns once it has recorded the pass in `detached_record()`. The detached process is this module's `run`, which runs `artifact_cycle.main` in-process, so the pid it records is the pid the pass lock records, and writes the pass's exit status to `detached_status()` as it exits, so `wait` can exit with it. `caffeinate` and `nohup` each exec the command they are given, so the pid `Popen` returns is the pass's. All three files sit in `cycle_paths.CYCLE_VAR` beside the pass lock; `artifact_cycle.sweep_run_dirs` deletes only directories and counts files there, so they outlive the pass, and the next detach overwrites them.
 
@@ -10,7 +10,7 @@ An agent harness caps a foreground shell command at about ten minutes, can kill 
 
 `stop` sends SIGTERM to the pass's process group when the pass leads one, as a detached pass does, so one signal reaches the driver, every step's child and whatever those spawn without a group of their own, pool and pytest workers included. A pass that shares its group with a shell, as one started by `make` from a shell without job control does, gets the signal on its own pid and on each descendant in that group instead, so the shell is never signaled. The driver catches the signal, reaps its children and ends the pass as interrupted (`artifact_cycle.stop_signals`). `stop` then waits until every signaled process has exited and the pass lock is free, since a build holding gigabytes takes seconds to exit and the land, which no signal reaches, finishes first. A process still running after `--timeout` is named with the `kill -KILL` that ends it without the driver's cleanup.
 
-Run as: uv run python -m engine.tools.cycle_control {wait,stop} (`make cycle-wait`, `make cycle-stop`); `make artifact-cycle ARGS=--detach` starts a detached pass.
+Run as: uv run python -m engine.tools.cycle_control {wait,stop,serve-guard} (`make cycle-wait`, `make cycle-stop`); `make artifact-cycle ARGS=--detach` starts a detached pass.
 """
 
 from __future__ import annotations
@@ -112,6 +112,23 @@ def foreground_refusal_text(
             "then `make review-cycle SERVE=bg`, whose pass skips every stage the detached pass left green and serves the corpus."
         )
     return "\n".join(lines)
+
+
+def serve_refusal(
+    serve: str, *, env: Mapping[str, str] | None = None, stdin_tty: bool | None = None
+) -> str | None:
+    """Return the refusal of a `make review-cycle` with no `SERVE=` from a caller that waits for the command to end: an agent harness, or anything with no terminal on standard input. None when `SERVE` is set or a person at a terminal runs it."""
+    if serve:
+        return None
+    harness = agent_harness(env)
+    tty = (sys.stdin is not None and sys.stdin.isatty()) if stdin_tty is None else stdin_tty
+    if harness is None and tty:
+        return None
+    caller = harness if harness is not None else "a caller with no terminal on standard input"
+    return (
+        f"REFUSING TO RUN: without SERVE=, make review-cycle serves the corpus in the foreground after its pass and never exits, so {caller} would never see it end. "
+        "Run `make review-cycle SERVE=bg` to leave the server running in the background, or `make review-cycle SERVE=0` to leave it stopped."
+    )
 
 
 def detach_argv(command: Sequence[str], *, platform: str = sys.platform) -> list[str]:
@@ -551,6 +568,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=STOP_WAIT_S,
         help=f"how long to wait for the stopped processes to exit before naming them (default {STOP_WAIT_S:.0f})",
     )
+    guard = commands.add_parser(
+        "serve-guard",
+        help="exit 2 with a message when make review-cycle would serve in the foreground for a caller that waits for it",
+    )
+    guard.add_argument("serve", nargs="?", default="", help="the recipe's SERVE value")
     runner = commands.add_parser(
         "run", help="run a pass in this process and record its exit status; --detach starts this"
     )
@@ -563,6 +585,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return wait(timeout=timeout if timeout else None)
     if args.command == "stop":
         return stop(timeout=args.timeout)
+    if args.command == "serve-guard":
+        refusal = serve_refusal(args.serve)
+        if refusal is None:
+            return 0
+        print(refusal)
+        return 2
     cycle_args = list(args.cycle_args)
     if cycle_args[:1] == ["--"]:
         cycle_args = cycle_args[1:]

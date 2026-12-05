@@ -18,7 +18,7 @@ make cycle-timings           # what each step and check costs on this machine; A
 
 Flags are passed to the cycle through `ARGS`. `--fresh` runs every stage, and has run_build run the crate's table build where it would reuse the tables on disk (`--fresh-tables`), `--force-make-test` forces that one gate, `--skip-gates` and `--skip-conform` narrow a pass, `--review-out <dir>` stages the corpus elsewhere and lands nothing, `--keep-history` skips retention, and `--recipe-serves` (which `make review-cycle` passes) leaves the readiness checklist's server row to the recipe, which serves the corpus after the pass.
 
-`make review-cycle` serves in the foreground and never exits, so a caller that waits for the command to finish, such as an agent harness, uses `SERVE=0` or `SERVE=bg`. Stop a detached server the way the cycle does:
+Stop a detached server the way the cycle does:
 
 ```sh
 pkill -f 'engine\.review\.serve'

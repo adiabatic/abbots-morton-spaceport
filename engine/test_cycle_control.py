@@ -105,6 +105,24 @@ def test_the_foreground_refusal_names_the_harness_the_stages_and_the_detached_co
     assert cc.detach_command(["--foreground"]) == "make artifact-cycle ARGS=--detach"
 
 
+def test_review_cycle_without_serve_refuses_a_caller_that_waits_for_it():
+    """A person at a terminal is never refused, and any SERVE value passes."""
+    assert cc.serve_refusal("", env={}, stdin_tty=True) is None
+    assert cc.serve_refusal("bg", env={"CLAUDECODE": "1"}, stdin_tty=False) is None
+    assert cc.serve_refusal("fg", env={}, stdin_tty=False) is None
+    for env, tty, caller in (({"CLAUDECODE": "1"}, True, "Claude Code"), ({}, False, "no terminal")):
+        refusal = cc.serve_refusal("", env=env, stdin_tty=tty)
+        assert refusal is not None
+        assert caller in refusal and "SERVE=bg" in refusal and "SERVE=0" in refusal
+
+
+def test_the_serve_guard_exits_two_with_its_message(monkeypatch, capsys):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert cc.main(["serve-guard", ""]) == 2
+    assert "SERVE=0" in capsys.readouterr().out
+    assert cc.main(["serve-guard", "0"]) == 0
+
+
 def test_a_detached_pass_keeps_the_mac_awake_and_runs_under_nohup_elsewhere():
     assert cc.detach_argv(["x", "y"], platform="darwin") == [cc.CAFFEINATE, "-i", "nohup", "x", "y"]
     assert cc.detach_argv(["x", "y"], platform="linux") == ["nohup", "x", "y"]
