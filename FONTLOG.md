@@ -4,6 +4,17 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.008
+
+Quikscript Senior kerns a few more letter pairs, changes the length of four joins, and lays out text faster in apps that use HarfBuzz. Mono and Junior are unchanged.
+
+- A pixel shorter: `·She ~b~ ·Day{,+Eat,+Utter}.half`, `·Day ~b~ ·-ing`, and `·He ~b~ ·Vie`.
+- A pixel longer: `·Key ~b~ ·Ye`.
+- A pixel closer: `·Eight | ·Pea`, `·Low | ·Eat`, `·Roe | ·At`, `·See | ·Utter`, `·Key | ·Utter.alt`, and `·No.alt | ·{Jay,Ye}` when the letter before ·No.alt joins it at the baseline (`·Pea ~b~ ·No.alt | ·Jay`).
+- `·At | ·Bay`: another pixel closer, two in all.
+- `·Ye | ·Utter`: two pixels closer, or three when the letter before ·Ye joins it at the x-height and the ·Utter isn’t ·Utter.alt (`·Ah ~x~ ·Ye | ·Utter.!alt`).
+- HarfBuzz shapes Senior text in about a quarter of the time. Senior’s OTF files are 28% smaller and its WOFF2 files 7% smaller.
+
 ### 17.007
 
 Quikscript Senior sets an ellipsis … a pixel closer after a straight quote " or ', as it already set a comma or period, in Latin text as well as Quikscript. Mono and Junior are unchanged.
