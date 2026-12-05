@@ -29,7 +29,7 @@ variation_sequences:
 - selector: 0xFE01
   fonts: [senior]
   runes: {qsPea: half, qsTea: half, qsDay: half, qsHe: half, qsWay: half, qsWhy: half, qsZoo: half}
-# The punctuation marks that kern against the letters and each other (doc/kerning-design.md section 9), each by its glyph name in the proportional fonts, in code-point order. Each is drawn in glyph_data/punctuation.yaml, where its entry's `kern:` list holds the pairs it leads, before a letter or a mark, and that file's `kern_groups` the lists several marks share; a rune's `kern:` block names one as `right: {glyph: …}`. The namer dot's lowered form is a glyph of its own.
+# The punctuation marks that kern against the letters and each other (`kern.glyph_breaks`), each by its glyph name in the proportional fonts, in code-point order. Each is drawn in glyph_data/punctuation.yaml, where its entry's `kern:` list holds the pairs it leads, before a letter or a mark, and that file's `kern_groups` the lists several marks share; a rune's `kern:` block names one as `right: {glyph: …}`. The namer dot's lowered form is a glyph of its own. A mark kerns against no Latin letter or digit, and two marks kern wherever the font sets them together, Latin text included.
 kern_glyphs:
 - exclam
 - quotedbl

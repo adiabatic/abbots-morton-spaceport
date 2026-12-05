@@ -367,7 +367,7 @@ def glyph_changes(before: Path, after: Path) -> list[GlyphChange]:
 
 @dataclass(frozen=True)
 class KernRow:
-    """One row of a `kern.tsv` (doc/kerning-design.md §3): the two runes, the two sides that face each other, the value in pixels, the record that sets it, and the configurations that reach the pair."""
+    """One row of a `kern.tsv` (`kern.TSV_COLUMNS`): the two runes, the two sides that face each other, the value in pixels, the record that sets it, and the configurations that reach the pair."""
 
     leading: str
     leading_side: str

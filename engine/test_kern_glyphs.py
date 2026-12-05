@@ -1,4 +1,4 @@
-"""Tests for the kern glyphs (doc/kerning-design.md section 9): the punctuation marks the registry lists, which kern against the letters.
+"""Tests for the kern glyphs: the punctuation marks the registry lists, which kern against the letters.
 
 They follow one mark through every layer: the loader (`spec_load._load_kern_glyphs`), the kern stage's breaks and records (`kern.glyph_breaks`, `kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`), the routes' edits, and the inventory's texts. The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
 """

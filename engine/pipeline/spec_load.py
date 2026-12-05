@@ -1,6 +1,6 @@
 """Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, every drawing in a height class, families in code-point order, one extend or contract record per shape, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
 
-A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out (doc/kerning-design.md §4). Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
+A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out. Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
 
 Schema validation uses a cached Draft 2020-12 validator over the JSON Schema files under engine/schema/, with strict YAML integers and a closed schema vocabulary. Every error carries the YAML file, key path, and line. Errors are collected within each loading stage, and a stage that found any raises them together as one SpecError.
 
@@ -92,7 +92,7 @@ _WORD_RULE = "a join is decided by the two letters that bound it, never by where
 _WINDOW_RULE = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them (doc/engine-design.md section 3.3)"
 _OVER_RULE = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one (doc/engine-design.md section 3.3)"
 _CAP_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
-_KERN_LAST_RULE = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it (doc/kerning-design.md sections 2 and 6)"
+_KERN_LAST_RULE = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it"
 _CHAIN_RULE = f"a right-side then: chain may reach at most {_CAP_WORDS[RIGHT_CHAIN_CAP]} letters past the immediate right neighbor — the depth-{RIGHT_CHAIN_CAP + 1} window edge, counting hops carried by except: entries (doc/engine-design.md section 3.4)"
 
 
@@ -669,7 +669,7 @@ def _kern_follower(raw: dict) -> KernFollower:
 
 
 def _kern_block(rune_name: str, raw: dict, context: _FileContext) -> KernBlock:
-    """Build a rune's `kern:` records (doc/kerning-design.md §2), each carrying the rune that holds it and its `kern[index]` provenance. The inheritance map is filled in later, by `_inherit_ligature_outgoing`."""
+    """Build a rune's `kern:` records, each carrying the rune that holds it and its `kern[index]` provenance. The inheritance map is filled in later, by `_inherit_ligature_outgoing`."""
     return KernBlock(
         records=tuple(
             KernRecord(
@@ -1419,7 +1419,7 @@ def _check_kern(
     classes: dict[str, frozenset[str]],
     kern_glyphs: frozenset[str] = frozenset(),
 ) -> None:
-    """Check each kern record's references against the built runes (doc/kerning-design.md §2): its `stance` is one of the rune's stances, its `bitmap` is a bound drawing of that stance (of any stance when it names none), a `bitmaps:` sibling or a `padded-left-N` copy a `pad_left` record makes, and its `right:` names only runes that have a rune file, and classes that are predicate classes or the rune's own groups. A `right.stance` must be a stance of at least one follower the record names, and a `right.bitmap` a bound drawing of one of them; an `except:` entry that names no follower of its own is checked against its parent's. Class membership is the loader's own: `classes` and the rune's resolved `policy.groups`. A `right.glyph` names only the registry's kern glyphs (`kern_glyphs`) and stands alone."""
+    """Check each kern record's references against the built runes: its `stance` is one of the rune's stances, its `bitmap` is a bound drawing of that stance (of any stance when it names none), a `bitmaps:` sibling or a `padded-left-N` copy a `pad_left` record makes, and its `right:` names only runes that have a rune file, and classes that are predicate classes or the rune's own groups. A `right.stance` must be a stance of at least one follower the record names, and a `right.bitmap` a bound drawing of one of them; an `except:` entry that names no follower of its own is checked against its parent's. Class membership is the loader's own: `classes` and the rune's resolved `policy.groups`. A `right.glyph` names only the registry's kern glyphs (`kern_glyphs`) and stands alone."""
     for name, rune in runes.items():
         context = contexts[name]
         for index, record in enumerate(rune.kern.records):
@@ -1533,7 +1533,7 @@ def _load_kern_glyphs(
     runes: dict[str, Rune],
     classes: dict[str, frozenset[str]],
 ) -> tuple[dict[str, KernGlyph], dict[str, KernGroup]]:
-    """Build the registry's kern glyphs (`model.KernGlyph`, doc/kerning-design.md §9) from the glyph file at `glyphs_path`, in the registry's order, and the file's kern groups (`_load_kern_groups`).
+    """Build the registry's kern glyphs (`model.KernGlyph`) from the glyph file at `glyphs_path`, in the registry's order, and the file's kern groups (`_load_kern_groups`).
 
     Each name must be listed once, be no rune, and have a record in the file (`kern_glyph_key`) that is a plain drawing: rows of one width with ink, and no key but `_KERN_GLYPH_KEYS`. Such a record compiles in Senior at its width plus one blank pixel on each side, less the Senior tightening's pixel when its name marks it as a Quikscript glyph (`font_assembly.build_font` trims those alone), and its `GlyphRecord` carries that advance, which the kern inventory checks against the compiled font (`kern_inventory.check_positions`).
 
@@ -1686,7 +1686,7 @@ def _load_kern_groups(
     runes: dict[str, Rune],
     classes: dict[str, frozenset[str]],
 ) -> dict[str, KernGroup]:
-    """Build the glyph file's kern groups (`model.KernGroup`, doc/kerning-design.md §9) from its `kern_groups` key, in the file's order; none for a file without the key.
+    """Build the glyph file's kern groups (`model.KernGroup`) from its `kern_groups` key, in the file's order; none for a file without the key.
 
     The key is checked against the rune schema's `glyphKernGroups`. A group is named unlike every record of the file's `glyphs:` map (`glyph_keys`), so the kern editor, which finds a mark's entry by its key (`kern_writer.locate_glyph`), never takes a group for one. A group names its members with `glyphs`, or with `except`, which makes it every kern glyph of the registry but the ones listed; either way each name is one the registry lists (`listed`), and a group holds at least one. Two groups that share a member must nest, one's members strictly inside the other's, because a mark reads its groups from the narrowest out (`engine/pipeline/kern.py`). A group's records are built as a kern glyph's are (`_glyph_kern_records`).
     """
