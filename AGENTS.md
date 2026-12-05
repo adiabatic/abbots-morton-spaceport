@@ -99,15 +99,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 - Codex sessions run no Claude Code hook, so there prefix `python` and `python3` with `uv run` yourself. `[tool.uv] cache-dir` in `pyproject.toml` keeps the cache inside the repo so sandboxes can write it.
   - uv resolves that `cache-dir` against the working directory, so a `uv run` started in a subdirectory starts a separate cache there. A Claude Code session gets `UV_CACHE_DIR` pinned to the checkout root's `.uv-cache` by the `SessionStart` hook in `.claude/settings.json`; any other agent runs `uv` from the repository root.
-- IMPORTANT: Never single-thread the test suite; the worksteal pool is many times faster than a serial run.
-  - Run the whole suite with `make test`. Run any multi-file selection with:
-
-    ```sh
-    uv run pytest <targets> -n auto --dist worksteal
-    ```
-
-  - Reserve `-n 0` for a single test id or a tiny handful where you want an unscrambled traceback.
-  - When delegating test runs to sub-agents, tell them this explicitly, and that only one of them runs a gate at a time.
+- When delegating test runs to sub-agents, tell them that only one of them runs a gate at a time.
 - Fan-out widths derive from the box at run time; `engine/tools/memory_budget.py` is the authority on the arithmetic and `doc/parallelism.md` maps each width to its constant, its call site, and the environment variable that overrides it — never edit the checked-in values for a one-off run.
 - IMPORTANT: After any Python change, run `make prettier`.
 - Pyright covers the whole Python tree, `engine/` included. Run it bare, with no paths — `[tool.pyright] include` in `pyproject.toml` is the single authority for what is checked.

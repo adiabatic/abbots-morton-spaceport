@@ -1,4 +1,4 @@
-"""Tests for the refusals the root conftest raises before a session collects (`engine/tools/pytest_guards.py`): each refusal's text, and a real session in the checkout that stops on it."""
+"""Tests for the refusals the root conftest raises before a session runs a test (`engine/tools/pytest_guards.py`): each refusal's text, and a real session in the checkout that stops on it or runs."""
 
 import os
 import subprocess
@@ -9,14 +9,22 @@ from engine.tools import pytest_guards
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 QUICK_TEST = "engine/test_pytest_guards.py::test_the_checkouts_own_environment_is_accepted"
+# Four test files whose modules import quickly, one more than a serial session may run.
+FOUR_FILES = (
+    "engine/test_pytest_guards.py",
+    "engine/test_bare_python_hook.py",
+    "engine/test_peak_rss.py",
+    "engine/test_console.py",
+)
 
 
 def _session(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    """Run a pytest session in the checkout, which loads the root conftest as every session does, without the cache provider so the child writes nothing."""
+    """Run a pytest session in the checkout, which loads the root conftest as every session does, without the cache provider so the child writes nothing. The serial override is dropped from the inherited environment, so only a test that sets it gets it."""
+    inherited = {key: value for key, value in os.environ.items() if key != pytest_guards.SERIAL_ENV}
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", *args],
         cwd=REPO_ROOT,
-        env={**os.environ, **(env or {})},
+        env={**inherited, **(env or {})},
         capture_output=True,
         text=True,
         timeout=120,
@@ -84,3 +92,47 @@ def test_a_session_without_the_xdist_plugin_runs_serially():
     result = _session(QUICK_TEST, "-p", "no:xdist")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1 passed" in result.stdout
+
+
+def test_a_serial_session_over_a_few_files_runs():
+    assert pytest_guards.serial_session(pytest_guards.SERIAL_FILE_LIMIT, {}) is None
+    assert pytest_guards.serial_session(1, {}) is None
+
+
+def test_a_serial_session_over_more_files_is_refused_with_the_pool_to_use_instead():
+    refusal = pytest_guards.serial_session(pytest_guards.SERIAL_FILE_LIMIT + 1, {})
+    assert refusal is not None
+    assert f"{pytest_guards.SERIAL_FILE_LIMIT + 1} test files" in refusal
+    assert "`uv run pytest <targets> -n auto --dist worksteal`" in refusal
+    assert f"{pytest_guards.SERIAL_ENV}=1" in refusal
+    assert "no:xdist" not in refusal
+
+
+def test_the_override_allows_a_deliberate_serial_run_and_zero_does_not():
+    files = pytest_guards.SERIAL_FILE_LIMIT + 5
+    assert pytest_guards.serial_session(files, {pytest_guards.SERIAL_ENV: "1"}) is None
+    assert pytest_guards.serial_session(files, {pytest_guards.SERIAL_ENV: "0"}) is not None
+
+
+def test_a_session_without_the_plugin_hears_that_it_is_disabled():
+    refusal = pytest_guards.serial_session(pytest_guards.SERIAL_FILE_LIMIT + 1, {}, xdist=False)
+    assert refusal is not None
+    assert refusal.startswith("pytest-xdist is disabled (`-p no:xdist`)")
+
+
+def test_a_serial_session_over_four_files_stops_before_running_a_test():
+    result = _session(*FOUR_FILES, "-n", "0")
+    assert result.returncode == 4, result.stdout + result.stderr
+    assert "this session would run 4 test files one at a time" in result.stderr
+    assert " passed" not in result.stdout
+
+
+def test_a_serial_session_counts_only_the_files_left_after_deselection():
+    result = _session(*FOUR_FILES, "-n", "0", "-k", "test_the_checkouts_own_environment_is_accepted")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout
+
+
+def test_a_collect_only_session_is_never_refused():
+    result = _session(*FOUR_FILES, "-n", "0", "--collect-only")
+    assert result.returncode == 0, result.stdout + result.stderr

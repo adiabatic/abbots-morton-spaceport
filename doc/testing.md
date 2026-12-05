@@ -24,8 +24,6 @@ This file maps each kind of change to the gate that checks it, and says what eac
 | A change meant to shorten edit-to-READY                                                                                                         | `make cycle-timings ARGS='--by-step'`, before and after on matched pass shapes (`doc/perf-check.md`)                                                                                        |
 | Periodic, by hand or overnight                                                                                                                  | `make test-engine-slow`, `make conform-deep`, `make replay-deep`                                                                                                                            |
 
-Never single-thread a broad run; `doc/parallelism.md` has the width rules.
-
 ## `make test`
 
 - Skips in a few seconds when nothing it reads has changed since its last passing run. `make_test_exempt` in `engine/tools/artifact_cycle.py` defines what is outside its input closure. A change there cannot affect this gate; the engine suite or the artifact cycle checks it, so don't force a run for one.
