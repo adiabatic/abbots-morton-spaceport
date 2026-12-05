@@ -24,7 +24,7 @@ When adding, use the side the user names ("·Key's foot", "like the other ·Key 
 
 If that side already has a record at this height with a **different** `by`, put the new `by` on the other side of the junction instead.
 
-A single family stays in flow style (`{family: qsGay}`), and two or more go in block style. Rune YAML follows the structural rule; run `uv run python tools/reflow_yaml.py` on the edited rune and expect a no-op.
+A single family stays in flow style (`{family: qsGay}`), and two or more go in block style.
 
 Do not add `self:` / `then:` / `feature:` guards unless the user scoped the change. Pair-wide means the two letters that bound the space decide the change, and AGENTS.md makes that the rule: no word-initial, word-final, or isolated treatment unless The Manual mandates it. When a `bind:` cannot coexist with a cell (its drawing would overwrite an onward exit's connector), keep the unbound amount on a separate record so the extension itself stays pair-wide, and guard only the bound record.
 

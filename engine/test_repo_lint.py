@@ -513,6 +513,24 @@ def test_fontlog_sections_run_to_the_next_version_heading():
     assert lines[-1] == "\n"
 
 
+# --- rune-reflow ---
+
+
+def test_a_rune_that_is_not_in_the_reflowed_layout_is_found(tmp_path):
+    reflowed = "rune: qsNo\npolicy:\n  refuse:\n  - right: {family: qsBay}\n    at: [1, 2]\n"
+    tree = _tree(
+        tmp_path,
+        {
+            "glyph_data/runes/qsNo.yaml": "rune: qsNo\npolicy: {refuse: [{right: {family: qsBay}, at: [1, 2]}]}\n",
+            "glyph_data/runes/qsBay.yaml": reflowed.replace("qsNo", "qsBay"),
+            "glyph_data/latin.yaml": "glyphs: {a: {bitmap: ['#']}}\n",
+        },
+    )
+    (violation,) = rl.lint(tree, ["rune-reflow"])
+    assert violation.path == "glyph_data/runes/qsNo.yaml"
+    assert "uv run python tools/reflow_yaml.py glyph_data/runes/qsNo.yaml" in violation.message
+
+
 # --- lint, main and the hook ---
 
 

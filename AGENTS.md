@@ -56,18 +56,6 @@ Git holds the history, so a checked-in note earns its place only by recording th
 - Several valid drawing orders for one motion go in that motion's prose as `-` bullets (see `qsIt`).
 - A stance gets a motion of its own only when it is drawn differently; ink that changes only at a join is a binding on the same motion (`doc/engine-design.md` §3.1, which also gives the `# DRAFT` sign-off rule for drafted prose). Join constraints are never ductus: they are `pairings` and `unlocks` data.
 
-### Formatting
-
-- `tools/reflow_yaml.py` is the authority on the runes' flow-vs-block style; its docstring states the rule.
-- Reflow after editing; the pass is idempotent, so a second run is a no-op:
-
-  ```sh
-  uv run python tools/reflow_yaml.py                       # every rune
-  uv run python tools/reflow_yaml.py glyph_data/runes/qsMay.yaml
-  ```
-
-- Only the runes are kept in reflowed form, so the tool refuses any other YAML file.
-
 ## Joins and ligatures
 
 - A change to a letter's entry does not reach the ligatures that begin with it: a ligature rune (`glyph_data/runes/qsX_qsY.yaml`) keeps its own entry-side records, and right-facing selectors (`toward:`, `when.right`, `then:`) name each ligature explicitly (`doc/engine-design.md` §3.4). Decide for each such ligature whether the change belongs on it too.

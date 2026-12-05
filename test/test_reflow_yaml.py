@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.reflow_yaml import reflow
+from tools.reflow_yaml import main, reflow
 
 RUNE_WITH_KERN = """\
 rune: qsNo
@@ -47,3 +47,14 @@ def test_a_collection_turns_block_unless_it_is_one_of_the_three_flow_leaf_shapes
         "rune: qsNo\npolicy:\n  refuse:\n  - right: {family: qsBay}\n    at: [1, 2]\n  empty: []\n"
     )
     assert not reflow(path)
+
+
+def test_check_names_each_file_the_pass_would_change_and_changes_none(tmp_path: Path, capsys):
+    path = tmp_path / "runes" / "qsNo.yaml"
+    path.parent.mkdir()
+    path.write_text("rune: qsNo\npolicy: {order: [loop, flipped]}\n")
+    assert main(["--check", str(path)]) == 1
+    assert f"would reflow {path}" in capsys.readouterr().out
+    assert path.read_text() == "rune: qsNo\npolicy: {order: [loop, flipped]}\n"
+    assert main([str(path)]) == 0
+    assert main(["--check", str(path)]) == 0

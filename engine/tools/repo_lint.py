@@ -587,6 +587,31 @@ def rule_fontlog_released(tree: Tree) -> Iterator[Violation]:
             )
 
 
+# --- rune-reflow ----------------------------------------------------------------------------------
+
+
+def rule_rune_reflow(tree: Tree) -> Iterator[Violation]:
+    """Every rune file is a fixed point of `tools/reflow_yaml.py`, the authority on the runes' flow-vs-block style."""
+    runes = [
+        rel
+        for rel in tree.matching("glyph_data/runes/*.yaml")
+        if "/" not in rel.removeprefix("glyph_data/runes/")
+    ]
+    if not runes:
+        return
+    from tools import reflow_yaml
+
+    for rel in runes:
+        text = tree.text(rel)
+        if text is not None and reflow_yaml.reflowed(text) != text:
+            yield Violation(
+                rel,
+                1,
+                "rune-reflow",
+                f"this rune is not in the reflowed layout; run `uv run python tools/reflow_yaml.py {rel}`",
+            )
+
+
 RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "markdownlint": rule_markdownlint,
     "md-hard-wrap": rule_md_hard_wrap,
@@ -600,6 +625,7 @@ RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "british-spelling": rule_british_spelling,
     "note-files": rule_note_files,
     "fontlog-released": rule_fontlog_released,
+    "rune-reflow": rule_rune_reflow,
 }
 
 
