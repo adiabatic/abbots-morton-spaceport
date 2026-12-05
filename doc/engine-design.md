@@ -14,29 +14,9 @@ This gives the two-part definition of “broken” that core-idea asks for, and 
 
 ## 2. File layout
 
-There is one file per rune, so a pair can be read in two editor panes, as core-idea asks (“one rune per editor pane, two panes”).
+There is one file per rune, so a pair can be read in two editor panes, as core-idea asks (“one rune per editor pane, two panes”). `glyph_data/script.yaml` holds registries only, never policy, and its **predicate classes** are the only cross-rune sets. Classes keep shared sets from turning into per-rune copies, as the old font's most-shared context sets (`halves_exit_xheight`, `talls`) were.
 
-```text
-glyph_data/
-  runes/qsPea.yaml … qsOoze.yaml      one file per letter and ligature
-  script.yaml                          registries only, never policy: heights, boundary tokens, feature registry, predicate classes
-```
-
-The rune files draw the Quikscript letters of all three fonts: Senior's from the settled cells, Junior's from each letter's isolated cell, and Mono's from its `mono:` block (`engine/pipeline/build_family.py`), each beside the non-Quikscript glyphs the font compile reads (`compile_font.load_font_sources`). The registry's variation sequences name the fonts they reach, and Junior carries its overlay sets.
-
-`script.yaml` holds:
-
-- The closed height table (`baseline: 0`, `x-height: 5`, `y6: 6`, `top: 8`). Adding a height is a language change.
-- The boundary tokens (`space`, `zwnj`, `namer-dot`), each declaring whether it splits runs for word-position derivation. `space` and `zwnj` split runs. `namer-dot` does not, but a condition can still name it (§3.4).
-- The stylistic-set registry. Every `ssNN` declares a user-facing description and a `kind: capability | taste`, and `interactions:` lists the combinations of sets that are declared. What a set does follows from where the runes name it, not from its `kind`. A set that unlock rows name adds joins through them and can also gate refuse and extend records (ss03). A set that no unlock row names is policy-only: it acts only through the policy records gated on it. The registry holds none. ss10 is the isolated overlay (`overlay: isolated`).
-- The variation sequences (`variation_sequences:`): each maps a letter followed by its selector to a glyph drawn from one of the letter's stances, in the fonts its `fonts:` names (§7).
-- **Predicate classes**, the only cross-rune sets. Each is defined by a computable expression over surfaces, bitmap geometry, and whether the rune is a letter or a ligature (`can_enter_at: baseline`, `can_exit_at: x-height`, `trait: half`, `height_class: tall`, `stroke_at: {exit: vertical}`, `kind: ligature`), combined with `all:` and `union:`. The schema (`engine/schema/script.schema.json`) gives no way to list members by hand. Any condition can name a class (§3.4). Membership does not depend on stylistic sets: `spec_load._evaluate_predicate_classes` reads a stance's declared rows and never its unlocks, and `engine/test_spec_load.py` checks that applying the active unlocks under every configuration derives the same classes. So a class means the same set whichever stylistic sets are on. Classes keep shared sets from turning into per-rune copies, as the old font's most-shared context sets (`halves_exit_xheight`, `talls`) were.
-
-Anything that is one rune's private trigger list lives in that rune's `policy.groups`. `spec_load._flag_duplicate_groups` warns when rune-local groups in two or more rune files have identical membership, since they are candidates for a predicate class.
-
-The grammar of both files is JSON Schema, `engine/schema/rune.schema.json` and `engine/schema/script.schema.json`, which `spec_load` validates every file against when it loads them (§14.3); `.vscode/settings.json` maps both schemas to their files for the editor.
-
-To understand a pair, open the two rune files; there is no third place to look. A derived class's membership is computed from its expression, and no generated report lists it yet.
+To understand a pair, open the two rune files; there is no third place to look.
 
 ## 3. The rune file
 
