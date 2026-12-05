@@ -538,6 +538,25 @@ class TestTheEnvironmentOverride:
         assert memory_budget.total_memory_bytes() == probed
 
 
+SANDBOX_REMEDY = "a sandbox such as Codex's refuses `sysctl`, so this says nothing about the probe: rerun this test outside the sandbox, and rerun `make test-engine` there so the gate records its result; do not weaken the probe or this test"
+
+
+def _stated_memsize() -> int:
+    """Return `sysctl -n hw.memsize`, failing the calling test with the sandbox's remedy when `sysctl` is refused or cannot start."""
+    try:
+        result = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=False)
+    except OSError as error:
+        pytest.fail(f"`sysctl -n hw.memsize` could not start ({error}): {SANDBOX_REMEDY}.", pytrace=False)
+    stated = result.stdout.strip()
+    if result.returncode != 0 or not stated.isdigit():
+        refusal = result.stderr.strip() or "no output"
+        pytest.fail(
+            f"`sysctl -n hw.memsize` was refused (exit {result.returncode}: {refusal}): {SANDBOX_REMEDY}.",
+            pytrace=False,
+        )
+    return int(stated)
+
+
 class TestTheLiveProbe:
     def test_the_machine_answers_a_plausible_positive_figure_and_answers_it_twice(self):
         total = memory_budget.total_memory_bytes()
@@ -546,10 +565,28 @@ class TestTheLiveProbe:
 
     @pytest.mark.skipif(sys.platform != "darwin", reason="hw.memsize is the Darwin spelling of the probe")
     def test_the_portable_probe_is_byte_identical_to_hw_memsize_on_darwin(self):
-        stated = subprocess.run(
-            ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True
-        ).stdout
-        assert memory_budget.total_memory_bytes() == int(stated.strip())
+        assert memory_budget.total_memory_bytes() == _stated_memsize()
+
+    def test_a_refused_sysctl_fails_with_the_sandboxs_remedy(self, monkeypatch):
+        refused = subprocess.CompletedProcess(
+            ["sysctl"], 1, stdout="", stderr="sysctl: hw.memsize: Operation not permitted"
+        )
+        monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: refused)
+        with pytest.raises(pytest.fail.Exception) as failure:
+            _stated_memsize()
+        message = str(failure.value)
+        assert "Operation not permitted" in message
+        assert "rerun this test outside the sandbox" in message
+        assert "do not weaken the probe or this test" in message
+
+    def test_a_sysctl_that_cannot_start_fails_with_the_sandboxs_remedy(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise PermissionError(1, "Operation not permitted")
+
+        monkeypatch.setattr(subprocess, "run", refuse)
+        with pytest.raises(pytest.fail.Exception) as failure:
+            _stated_memsize()
+        assert "rerun this test outside the sandbox" in str(failure.value)
 
     def test_usable_cores_is_at_least_one_and_never_more_than_the_machine_offers(self):
         cores = memory_budget.usable_cores()
