@@ -600,7 +600,7 @@ def test_orphaned_tea_depth4_windows(real_labels, sequence, features, expected):
     assert real_labels[(sequence, features)] == expected
 
 
-# The §5.7 late-formation guard over the loaded rune YAML. The Manual pin `·Day | ·Utter.alt ·Low` (site/the-manual.html) is the case against unconditional formation: the ·Day+Utter ligature exits only at the x-height, ·Low enters only at the baseline, and only the unformed alternate ·Utter can make the baseline join. The guard withholds formation there, and qsUtter.policy.prefer[2] (a follower prefer, §5.9) makes ·Day withhold its exit so the alternate ·Utter can join ·Low.
+# The §5.7 late-formation guard over the loaded rune YAML. The Manual pin `·Day | ·Utter.alt ·Low` (site/the-manual.html) is the case against unconditional formation: the ·Day+Utter ligature exits only at the x-height, ·Low enters only at the baseline, and only the unformed alternate ·Utter can make the baseline join. The guard withholds formation there, and qsUtter.policy.prefer[2] (a follower prefer) makes ·Day withhold its exit so the alternate ·Utter can join ·Low.
 
 
 def test_late_formation_yields_before_low(real_labels):
