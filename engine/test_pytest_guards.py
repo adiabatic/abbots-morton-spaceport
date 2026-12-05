@@ -77,3 +77,10 @@ def test_a_session_in_another_environment_stops_before_collecting():
     assert result.returncode == 4, result.stdout + result.stderr
     assert "not from this checkout's uv environment (/nonexistent/environment)" in result.stderr
     assert "uv run pytest" in result.stderr
+
+
+def test_a_session_without_the_xdist_plugin_runs_serially():
+    """Both conftests define xdist hooks, which are optional, so `-p no:xdist` runs the session in one process instead of failing to register them."""
+    result = _session(QUICK_TEST, "-p", "no:xdist")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout

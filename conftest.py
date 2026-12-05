@@ -104,7 +104,8 @@ def pytest_configure(config: pytest.Config) -> None:
 FONT_SUITE_WORKER_BYTES = 400_000_000
 
 
-# Returns the machine's usable cores for `-n auto` everywhere in the repo: the cores this process may run on, counting the affinity mask and any cgroup CPU quota, which os.cpu_count() ignores. A font-suite worker costs only FONT_SUITE_WORKER_BYTES, so the cores limit that pool before memory does. No engine-suite worker reads a live build artifact (engine/conftest.py's audit guard checks this), so `uv run pytest engine/`, a single engine test file, a mixed `pytest engine/ test/`, and `pytest .` all get the same width. memory_budget is imported inside the hook because every pytest run loads this file but only runs that request `-n auto` call the hook. This firstresult hook overrides xdist's own, which is where PYTEST_XDIST_AUTO_NUM_WORKERS is normally read, so this hook reads the variable itself. The variable overrides the default in every collection mode.
+# Returns the machine's usable cores for `-n auto` everywhere in the repo: the cores this process may run on, counting the affinity mask and any cgroup CPU quota, which os.cpu_count() ignores. A font-suite worker costs only FONT_SUITE_WORKER_BYTES, so the cores limit that pool before memory does. No engine-suite worker reads a live build artifact (engine/conftest.py's audit guard checks this), so `uv run pytest engine/`, a single engine test file, a mixed `pytest engine/ test/`, and `pytest .` all get the same width. memory_budget is imported inside the hook because every pytest run loads this file but only runs that request `-n auto` call the hook. This firstresult hook overrides xdist's own, which is where PYTEST_XDIST_AUTO_NUM_WORKERS is normally read, so this hook reads the variable itself. The variable overrides the default in every collection mode. This hook and `pytest_testnodedown` are optional, as is engine/conftest.py's, so a session run with `-p no:xdist` registers them without the plugin that defines them and runs serially.
+@pytest.hookimpl(optionalhook=True)
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
     override = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
     if override:
@@ -138,6 +139,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> Generator[
     return result
 
 
+@pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node, error) -> None:
     payload = getattr(node, "workeroutput", None) or {}
     peak = payload.get("peak_rss_bytes")

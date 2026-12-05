@@ -106,7 +106,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
     uv run pytest <targets> -n auto --dist worksteal
     ```
 
-  - Reserve `-n 0` for a single test id or a tiny handful where you want an unscrambled traceback. Never spell it `-p no:xdist`: the root `conftest.py` defines xdist hooks, so disabling the plugin kills collection before any test runs.
+  - Reserve `-n 0` for a single test id or a tiny handful where you want an unscrambled traceback.
   - When delegating test runs to sub-agents, tell them this explicitly, and that only one of them runs a gate at a time.
 - Fan-out widths derive from the box at run time; `engine/tools/memory_budget.py` is the authority on the arithmetic and `doc/parallelism.md` maps each width to its constant, its call site, and the environment variable that overrides it — never edit the checked-in values for a one-off run.
 - IMPORTANT: After any Python change, run `make prettier`.

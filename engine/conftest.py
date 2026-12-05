@@ -426,6 +426,8 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     closure_record.write_sidecar(Path(record), collected, tests, module_reads)
 
 
+# Optional, as the root conftest's xdist hooks are, so a session run with `-p no:xdist` registers it without the plugin that defines it.
+@pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node, error) -> None:
     payload = getattr(node, "workeroutput", None) or {}
     closures = payload.get("contracts_closures")
