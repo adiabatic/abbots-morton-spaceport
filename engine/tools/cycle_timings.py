@@ -12,7 +12,7 @@ A metered pass's run line also carries a `written` block, from the write meter's
 
 A "pool" line records one finished worker pool: its unit name, width, and the controller's and every worker's peak, under `controller_peak_rss_bytes` and `worker_peak_rss_bytes` whichever line the writer reads, and `worker_reading`, which names the line its worker readings are (`resident` or `footprint`); an older line carries no `worker_reading`. A pytest controller writes one when AMS_POOL_UNIT (`POOL_UNIT_ENV`) is set, which the two gate wrappers and the cycle's pytest spawns do. run_build writes them for the string replay's walk and absorbs, the conformance sweep and its own process, and the deep replay for its walks. The worker readings of the replay's absorbs, the conformance sweep and run_build's own process are peak footprints (`peak_rss.peak_footprint_self_bytes`); every other reading is a resident peak. `load_pool_records` reads them, and `make job-costs` compares the peaks with the checked-in per-worker constants.
 
-The reporter is `make cycle-timings` (`uv run python -m engine.tools.cycle_timings`). By default it shows recent runs with steps slowest first, a run's header with its power mode when it is not normal (`low power`, `high power`, or `power mode unread` for a null; `power_label`) and its `written=` bytes (and `basis=` when it is not `own`), and a step's row with its window's `written=`, marked `+` when another step overlapped it. `--inner` expands the phase lines. `--by-step` reports count, median, max, and latest seconds per step, host and power mode, beside the largest peak RSS and the median and largest window; its `power` column names the mode, `unread` for a null and `unrecorded` for lines that lack the field. `--writes` groups the metered run lines by host and write class, with each class's ceiling and how many runs went over it (`render_writes`). `--by-outcome` reports, per check, how many times it ran, how it came out, and which test ids it failed on. `--by-commit` lists the settlement lookup's figures from every build that recorded them, by commit (`readback_readings`, `render_by_commit`). `--critical-path` reports, per host, power mode, pool policy and pass shape, which step ended each finished pass and how long its lane ran past the other lane, computed from the step lines (`critical_path`). `--journal` reads another journal, such as journals from two machines concatenated.
+The reporter is `make cycle-timings` (`uv run python -m engine.tools.cycle_timings`). By default it shows recent runs with steps slowest first, a run's header with its power mode when it is not normal (`low power`, `high power`, or `power mode unread` for a null; `power_label`) and its `written=` bytes (and `basis=` when it is not `own`), and a step's row with its window's `written=`, marked `+` when another step overlapped it. `--inner` expands the phase lines. `--by-step` reports count, median, max, and latest seconds per step, host and power mode, beside the largest peak RSS and the median and largest window; its `power` column names the mode, `unread` for a null and `unrecorded` for lines that lack the field, and it and `--critical-path` name above their tables the mode the machine is in now (`current_power_line`). `--writes` groups the metered run lines by host and write class, with each class's ceiling and how many runs went over it (`render_writes`). `--by-outcome` reports, per check, how many times it ran, how it came out, and which test ids it failed on. `--by-commit` lists the settlement lookup's figures from every build that recorded them, by commit (`readback_readings`, `render_by_commit`). `--critical-path` reports, per host, power mode, pool policy and pass shape, which step ended each finished pass and how long its lane ran past the other lane, computed from the step lines (`critical_path`). `--journal` reads another journal, such as journals from two machines concatenated.
 
 The file, the module, and the `make cycle-timings` target keep the "cycle-timings" name although the cycle is not the only writer. The journal is per-machine and gitignored, so renaming the file would leave each machine's existing history behind.
 """
@@ -214,6 +214,11 @@ def power_label(entry: Mapping) -> str:
     if not isinstance(value, int) or isinstance(value, bool):
         return "unread"
     return POWER_MODES.get(value, f"powermode {value}")
+
+
+def current_power_line() -> str:
+    """Return the line `--by-step` and `--critical-path` print above their tables: the power mode this machine is in now (`power_mode`), since a finish time quoted from past timings reads the rows of that mode."""
+    return f"This machine's power mode now: {power_label({'power_mode': power_mode()})}. A finish time quoted from past timings reads that mode's rows."
 
 
 def _append_entry(path: Path, entry: dict) -> str | None:
@@ -1324,6 +1329,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No timing journal at {args.journal} yet — it appears the first time a check runs here.")
         return 0
     print(f"{args.journal} — {len(order)} runs recorded")
+    if args.by_step or args.critical_path:
+        print(current_power_line())
     if args.by_outcome:
         body = render_by_outcome(checks)
     elif args.by_commit:

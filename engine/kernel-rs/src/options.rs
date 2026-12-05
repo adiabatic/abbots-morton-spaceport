@@ -1,4 +1,4 @@
-//! The per-build tables behind the right-slot option pipelines, and the pipelines themselves: which adjacent rune pairs some ligature's sequence contains, the §5.7 unformed-window maps that say under which followers such a pair still enumerates unformed, and the third- and fourth-slot option lists. The enumeration loop and the class-grain partition assertion in [`crate::fixpoint`] both get their option lists from this code, so a filter added here applies to both.
+//! The per-build tables behind the right-slot option pipelines, and the pipelines themselves: which adjacent rune pairs some ligature's sequence contains, the unformed-window maps that say under which followers such a pair still enumerates unformed, and the third- and fourth-slot option lists. The enumeration loop and the class-grain partition assertion in [`crate::fixpoint`] both get their option lists from this code, so a filter added here applies to both.
 //!
 //! Everything here is a function of the spec and the late-formation guard, so it is computed once per build. The guard is the expensive part, since each allowed set sweeps the whole option alphabet. The guard memoizes its verdicts, so building a [`WindowOptions`] fills the cache the pipelines later hit.
 //!
@@ -48,7 +48,7 @@ pub fn formation_pairs(index: &SpecIndex) -> HashSet<FormationPair> {
     pairs
 }
 
-/// The §5.7 late-formation guard translated into the table's post-formation label space. For each formation pair, including the lead-before-ligature pairs of [`formation_pairs`], it maps each follower of the pair's trail to the right2 options under which the pair stays unformed ([`FollowerMap`]). The guard reads raw slots, so a ligature label at either slot is queried through its raw components: [`raw_of`] on the option side, and the follower's first two sequence entries on the follower side, the two raw slots its components fill, as in [`WindowOptions::liga_formed_before`].
+/// The late-formation guard translated into the table's post-formation label space. For each formation pair, including the lead-before-ligature pairs of [`formation_pairs`], it maps each follower of the pair's trail to the right2 options under which the pair stays unformed ([`FollowerMap`]). The guard reads raw slots, so a ligature label at either slot is queried through its raw components: [`raw_of`] on the option side, and the follower's first two sequence entries on the follower side, the two raw slots its components fill, as in [`WindowOptions::liga_formed_before`].
 ///
 /// A follower whose allowed set is empty is left out, and a pair whose whole map is empty is not stored. The enumeration reads that absence as "this window is inadmissible outright", which differs from an empty allowance.
 pub fn unformed_formation_windows(

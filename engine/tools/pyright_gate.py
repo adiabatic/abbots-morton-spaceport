@@ -36,7 +36,7 @@ PYRIGHT_ENV = "AMS_RUN_PYRIGHT"
 FORCE = "force"
 ARGV = ["uv", "run", "python", "-m", "engine.tools.pyright_gate"]
 PYRIGHT = ["uv", "run", "pyright"]
-# The platforms whose view of the tree the check reads, by the names pyright's `--pythonplatform` takes: the ones the fleet builds on (`doc/fleet.md`).
+# The platforms whose view of the tree the check reads, by the names pyright's `--pythonplatform` takes: the ones the fleet builds on.
 PLATFORMS = ("Darwin", "Linux")
 CONFIG_PATHS = ("pyproject.toml", "uv.lock")
 LOCK_PATH = "uv.lock"

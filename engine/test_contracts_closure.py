@@ -1006,6 +1006,7 @@ CONFTEST_EDGES = {
         "engine/tools/memory_budget.py",
         "engine/tools/peak_rss.py",
         "engine/tools/pyright_gate.py",
+        "engine/tools/pytest_guards.py",
         "engine/tools/suite_fonts.py",
         "engine/validation/__init__.py",
         "engine/validation/check.py",

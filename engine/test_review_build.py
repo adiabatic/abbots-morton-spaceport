@@ -1,4 +1,4 @@
-"""Tests for the review-app build: the §7 contract checker over engine/review/fixtures/ (the checker the build runs over what it writes and `check_output_dir` runs over a written corpus), the manifest's class records, the config badge text, the app shell and its scripts, the assets refresh, the shard writer, `_write_json`, and the refusal to build into the served corpus while the review server listens.
+"""Tests for the review-app build: the corpus contract checker over engine/review/fixtures/ (the checker the build runs over what it writes and `check_output_dir` runs over a written corpus), the manifest's class records, the config badge text, the app shell and its scripts, the assets refresh, the shard writer, `_write_json`, and the refusal to build into the served corpus while the review server listens.
 
 No test here reads the live corpus. The build checks the per-unit and per-shard contracts over every unit it writes and fails on any violation, and what the manifest writer computes from its own inputs (the fingerprint and the feature descriptions) needs no separate check. A real table-diff build's corpus is checked in `engine/test_review_diff_units.py`, and the build writes its manifest last, so the currency check in `artifact_cycle.corpus_build_skippable` never takes an unfinished corpus for a finished one.
 """
@@ -55,6 +55,16 @@ def test_fixture_units_pass_the_contract_checker():
         assert (
             check_unit(unit) == []
         ), "when an error names the content key or the id, run `uv run python engine/review/fixtures/restamp.py`"
+
+
+def test_each_fixture_unit_s_key_is_the_identity_of_what_it_shows():
+    """A fixture unit's `content_key` is `restamp.fixture_identity` of the fields it shows, so an edit to its kinds, row key, configurations, code points or either run's glyphs fails here until `restamp.py` gives it the key and id that edit makes."""
+    from engine.review.fixtures import restamp
+
+    stale = [
+        unit["id"] for unit in _load_fixture_units() if unit["content_key"] != restamp.fixture_identity(unit)
+    ]
+    assert stale == [], "run `uv run python engine/review/fixtures/restamp.py`"
 
 
 def test_fixture_units_exercise_the_contract_branches():
@@ -398,7 +408,7 @@ def test_refresh_assets_puts_the_manifest_back_when_the_corpus_is_broken(tmp_pat
 
 
 def test_the_refresh_assets_verb_copies_the_shipped_app(tmp_path):
-    """Runs the `refresh-assets` subcommand the artifact cycle calls, over the real engine/review/static/: the shipped shell is copied onto the corpus, and the `static` component carries the value `fingerprint.stage_b` computes."""
+    """Runs the `refresh-assets` subcommand the artifact cycle calls, over the real engine/review/static/: the shipped shell is copied onto the corpus, and the `static` component carries the value `fingerprint.table_diff_values` computes."""
     corpus = tmp_path / "corpus"
     _seed_refreshable_corpus(corpus, {"static": "OLD"}, tmp_path)
     review_build.main(["refresh-assets", "--out", str(corpus)])
@@ -554,7 +564,7 @@ def test_prune_orphan_shards_no_units_dir_is_noop(tmp_path):
     ),
 )
 def test_write_json_matches_one_shot_dumps_byte_for_byte(tmp_path, payload):
-    """`_write_json` writes a list one element at a time instead of building the whole string, so it assembles around per-element calls the framing and depth-1 indent that one `json.dumps` call would produce. The bytes must match so that two builds of the same inputs write the same shards and manifest (doc/review-design.md §6). This test compares against the one-call form over the shapes a shard or manifest can hold, including empty collections and escaped non-ASCII, where hand-built framing is most likely to differ."""
+    """`_write_json` writes a list one element at a time instead of building the whole string, so it assembles around per-element calls the framing and depth-1 indent that one `json.dumps` call would produce. The bytes must match so that two builds of the same inputs write the same shards and manifest. This test compares against the one-call form over the shapes a shard or manifest can hold, including empty collections and escaped non-ASCII, where hand-built framing is most likely to differ."""
     target = tmp_path / "payload.json"
     _write_json(target, payload)
     assert target.read_bytes() == (json.dumps(payload, indent=1, ensure_ascii=True) + "\n").encode("utf-8")

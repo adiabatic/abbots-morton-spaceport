@@ -1,11 +1,11 @@
-"""The review server's kerning routes (doc/kerning-design.md section 6), which the app's kerning view (`#view=kern`, `static/kern-view.js`) reads and writes through:
+"""The review server's kerning routes, which the app's kerning view (`#view=kern`, `static/kern-view.js`) reads and writes through:
 
 - `GET /kern/inventory` answers with `engine/out/build/kern-inventory.json` as the build wrote it (`engine/pipeline/kern_inventory.py`), or a 404 whose body says to run the build.
 - `GET /kern` answers with the values the view applies to the inventory's pixels, as one JSON document (`values_payload`, format `VALUES_FORMAT`, checked by `check_values_payload`):
   - `live`: every facing pair a `kern:` record decides, resolved now from the rune files on disk over the tables under `engine/out/build` (`kern.resolve`), each with its value and its deciding records, or the error the stage raises over them, in which case the view shows the built values.
   - `built`: every facing pair whose value in the built font is not 0, from the `kern-classes.json` beside `Senior-Regular.otf`, which read-back vouches for, so the view marks a value the built font does not have yet.
   - `runes`: each rune file's `kern:` block, the raw text from its `kern:` line to the end of the file, that text's sha256 (an edit's `base`), why the editor cannot write it back (`refusal`, `kern_writer.parse_block`) or null, and its records with their key paths, values, flow form (`kern.describe`), `why`, the line the file holds them on (null when the block is not one record per line), the two side names whose scope the record is (`kern_writer.record_sides`, null for a record with a class, a family list or an `except`), and whether a key narrows it below the two letters (`narrow`).
-    A kern glyph's `kern:` list (doc/kerning-design.md section 9) is under `runes` too, by the glyph's name: `file` is the glyph file, `text` the list in the form of a rune's block, with the entry's indent taken off (`kern_writer.locate_glyph`), and `refusal` also says when the editor cannot find the glyph's entry.
+    A kern glyph's `kern:` list (`kern_writer.locate_glyph`) is under `runes` too, by the glyph's name: `file` is the glyph file, `text` the list in the form of a rune's block, with the entry's indent taken off (`kern_writer.locate_glyph`), and `refusal` also says when the editor cannot find the glyph's entry.
   - `apart` (`apart`): the facing pairs the author has marked as kerned apart from their relatives on purpose, from `var/kern/apart.json`, as `lead|follow` keys; the marked keys that name no facing pair of the current build (`stale`); and why the marks cannot be read, when they cannot. The view finds a facing pair's relatives itself, from the inventory's drawings (`static/kern.js`), and leaves a marked pair out of every comparison with them.
   - `journal` (`kern_writer.Journal.summary`): the journal file's `id`, which changes when the file is deleted or replaced and its `seq`s start over, its last `seq`, how many requests wait for a running pass to end (`pending`), and the newest requests dropped when one ended, with why.
   - The staleness the view reports: `tables` (the tables' stamp and whether it is the one the sources on disk give, `run_build.tables_inputs`, recomputed at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables and the Manual pages on disk), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
@@ -77,7 +77,7 @@ def file_signature(path: Path) -> Signature:
 
 
 def kern_block_text(text: str) -> str:
-    """Return a rune file's `kern:` block as written: the text from the line that opens with `kern:` to the end of the file, `kern` being the file's last key (doc/kerning-design.md section 2), or the empty string when the file has none."""
+    """Return a rune file's `kern:` block as written: the text from the line that opens with `kern:` to the end of the file, `kern` being the file's last key (`spec_load._KERN_LAST_RULE`), or the empty string when the file has none."""
     return kern_writer.split_file(text)[1]
 
 

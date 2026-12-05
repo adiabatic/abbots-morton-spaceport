@@ -1,6 +1,6 @@
 """Shared fixtures for the engine suite, and the guard that keeps every test in it off live build artifacts.
 
-Every test reads only checked-in inputs and what it builds itself, so the suite runs at full xdist width. The builds check their own artifacts (the §7 contract check for the review corpus, `run_build.run_rule_witnesses` for the tables' rule certificates), so no test needs to read `engine/out/`. The root conftest resolves `-n auto` to every usable core and honors `PYTEST_XDIST_AUTO_NUM_WORKERS` for every collection mode.
+Every test reads only checked-in inputs and what it builds itself, so the suite runs at full xdist width. The builds check their own artifacts (the review corpus's contract check, `check_output_dir` in `engine/review/build.py`; `run_build.run_rule_witnesses` for the tables' rule certificates), so no test needs to read `engine/out/`. The root conftest resolves `-n auto` to every usable core and honors `PYTEST_XDIST_AUTO_NUM_WORKERS` for every collection mode.
 
 A `sys.addaudithook` guard enforces that boundary. It is installed once per process and is active only during the setup, call, and teardown of an item this conftest governs. While it is active, any audited file operation on a path under the live trees (`engine/out/`, all of `tmp/` and `var/`, the fonts published under `site/`, the gate's exempt prefixes that are not source, and the root `verdicts-*` stores) raises `ContractsLaneViolation`, naming the test and the path. A phase that catches that exception still fails through `pytest_runtest_makereport`. The guard does not see subprocess children or `Path.exists()` and `os.stat`; `_audit` describes both gaps.
 
@@ -426,6 +426,8 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     closure_record.write_sidecar(Path(record), collected, tests, module_reads)
 
 
+# Optional, as the root conftest's xdist hooks are, so a session run with `-p no:xdist` registers it without the plugin that defines it.
+@pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node, error) -> None:
     payload = getattr(node, "workeroutput", None) or {}
     closures = payload.get("contracts_closures")
@@ -457,7 +459,7 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
 
     Every cycle stage resolves its paths at call time, so a test that forgets to redirect one still passes while the repo gains or loses a file. The fixture is autouse and lives here so that every module under engine/ gets it, including modules written later. Each patch is a default: a test that wants the real behavior patches over it, because the test's own monkeypatch is applied after this one.
 
-    The green records in `GREEN_RECORDS` and the cycle summary are redirected because a test driving `_run_cycle` over mocked stages would otherwise leave a record in engine/out that the next real cycle reads as a pass. The build-log root is redirected because `main` creates a run directory and a `latest` symlink under it, which the next reader would take for the newest real pass. The cycle directory (`cycle_paths.CYCLE_VAR`) is redirected because `main` takes the pass lock there and creates a scratch directory under it, and a real pass holds that lock while the engine suite runs as its child, so a test driving `main` against the live one would wait on its own parent.
+    The green records in `GREEN_RECORDS` and the cycle summary are redirected because a test driving `_run_cycle` over mocked stages would otherwise leave a record in engine/out that the next real cycle reads as a pass. The build-log root is redirected because `main` creates a run directory and a `latest` symlink under it, which the next reader would take for the newest real pass. The cycle directory (`cycle_paths.CYCLE_VAR`) is redirected because `main` takes the pass lock there and creates a scratch directory under it, and a real pass holds that lock while the engine suite runs as its child, so a test driving `main` against the live one would wait on its own parent. The machine's gate lock (`cycle_paths.GATE_LOCK`) is redirected for the same reason and because every checkout on the machine shares it, and `cycle_paths.GATE_LOCK_HOLDER_ENV` is removed from the environment, because a real gate that runs the suite names itself there.
 
     The timings journal (`cycle_timings.JOURNAL`) is redirected because most of its writers are not the cycle. run_build records its pool records there, so a test that runs one of its pools would record a fixture's peaks as measurements of the real build, which `make job-costs` reports beside the `*_BYTES` constants. Every evaluated check records its outcome there too, so a test driving either gate wrapper or run_build's CLI would add a stubbed suite's outcome to what `make cycle-timings --by-outcome` reports. `record_pool` and `record_check` read the constant at call time, so this redirect reaches every writer. The suite's own pool record is unaffected, because the root conftest writes it on the controller from `pytest_terminal_summary`, after every fixture is torn down.
 
@@ -482,13 +484,18 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle_paths, "CONFORM_SUMMARY", tmp_path / cycle_paths.CONFORM_SUMMARY.name)
     monkeypatch.setattr(cycle_paths, "BUILD_LOGS_ROOT", tmp_path / "build-logs")
     monkeypatch.setattr(cycle_paths, "CYCLE_VAR", tmp_path / "cycle")
+    monkeypatch.setattr(cycle_paths, "GATE_LOCK", tmp_path / "gate.lock")
     monkeypatch.setattr(cycle_paths, "RETENTION_ENABLED", False)
     monkeypatch.setattr(cycle_paths, "READINESS_ENABLED", False)
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", False)
     monkeypatch.setattr(cycle_paths, "REVIEW_RELOAD_ENABLED", False)
     monkeypatch.setattr(cycle_timings, "JOURNAL", tmp_path / "cycle-timings.ndjson")
     monkeypatch.setattr(cycle_timings, "_power_mode_read", [None])
-    for name in (cycle_timings.CYCLE_RUN_ENV, cycle_timings.OUTPUT_COUNTS_ENV):
+    for name in (
+        cycle_timings.CYCLE_RUN_ENV,
+        cycle_timings.OUTPUT_COUNTS_ENV,
+        cycle_paths.GATE_LOCK_HOLDER_ENV,
+    ):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
 

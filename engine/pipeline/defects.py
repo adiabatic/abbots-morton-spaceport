@@ -1,4 +1,4 @@
-"""The design section 9 defect gates over the alphabet (`doc/engine-design.md` §14.2).
+"""The defect gates over the alphabet.
 
 `run_gates` checks the decision and join tables and the realized glyph records before any font exists. Errors fail the build and flags are only reported. Every defect carries a signature. A defect whose signature is in the `allow` set (the reviewed entries of `engine/contact-allow.yaml`) is reported as blessed instead of as an error or flag. The dead-policy check produces lists, not defects, and takes no allow set.
 
@@ -91,15 +91,12 @@ def _endpoint_index(glyphs: Mapping[CellId, GlyphRecord]) -> dict[str, CellId]:
         index[_cell_label(cell)] = cell
         label = [cell.rune, cell.stance]
         if cell.entry is not None:
-            label.append(f"en-y{_HEIGHT_Y.get(cell.entry, cell.entry)}")
+            label.append(f"en-y{geometry.HEIGHT_Y.get(cell.entry, cell.entry)}")
         if cell.exit is not None:
-            label.append(f"ex-y{_HEIGHT_Y.get(cell.exit, cell.exit)}")
+            label.append(f"ex-y{geometry.HEIGHT_Y.get(cell.exit, cell.exit)}")
         label.extend(cell.adjustments)
         index[".".join(label)] = cell
     return index
-
-
-_HEIGHT_Y = {"baseline": 0, "x-height": 5, "y6": 6, "top": 8}
 
 
 def _resolve_endpoint(value, glyphs: Mapping[CellId, GlyphRecord], index: dict[str, CellId]) -> CellId | None:

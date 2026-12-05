@@ -335,7 +335,7 @@ def test_finish_defaults_missing_summary_keys_to_null(tmp_path):
     )
 
 
-# What `pmset -g` prints on the M5 Pro MacBook Pro (`doc/fleet.md`) in Low Power Mode. The other shapes swap its `powermode` line (`_POWERMODE_LINE`) for another.
+# What `pmset -g` prints on the M5 Pro MacBook Pro in Low Power Mode. The other shapes swap its `powermode` line (`_POWERMODE_LINE`) for another.
 PMSET_TEXT = """System-wide power settings:
 Currently in use:
  standby              1
@@ -1581,6 +1581,27 @@ def test_main_by_step_keeps_each_power_mode_apart(tmp_path, capsys):
         ["check:make-test", "h1", "unrecorded", "1", "70.0s", "70.0s", "70.0s"],
         ["check:make-test", "h1", "normal", "1", "60.0s", "60.0s", "60.0s"],
     ]
+
+
+@pytest.mark.parametrize("view", ["--by-step", "--critical-path"])
+def test_the_aggregate_views_name_the_power_mode_the_machine_is_in_now(tmp_path, capsys, monkeypatch, view):
+    """A finish time quoted from past timings reads the rows of the mode the machine is in now, so the views that keep the modes apart name it; the default view does not."""
+    path = tmp_path / "j.ndjson"
+    _write_journal(
+        path,
+        [
+            {"kind": "step", "run": "r1", "host": "h1", "name": "build", "rc": 0, "elapsed_s": 1.0},
+            {"kind": "run", "run": "r1", "host": "h1", "power_mode": 0},
+        ],
+    )
+    monkeypatch.setattr(ct, "_power_mode_read", [1])
+    assert ct.main(["--journal", str(path), view]) == 0
+    assert "This machine's power mode now: low power." in capsys.readouterr().out
+    monkeypatch.setattr(ct, "_power_mode_read", [None])
+    assert ct.main(["--journal", str(path), view]) == 0
+    assert "This machine's power mode now: unread." in capsys.readouterr().out
+    assert ct.main(["--journal", str(path)]) == 0
+    assert "power mode now" not in capsys.readouterr().out
 
 
 def _outcome_journal(tmp_path):

@@ -1,8 +1,8 @@
-"""Compile Senior (`doc/engine-design.md` §14.2).
+"""Compile Senior.
 
 `build_senior` (and `build_font`, which returns its path alone) passes `font_assembly.build_font` a glyph-data dict of glyph records (`engine/pipeline/glyph_records.py`) and the rune FEA as `quikscript_fea=`. Quikscript glyphs are keyed `<name>.prop` so the Senior build uses them as its proportional glyphs, and `engine/pipeline/font_assembly.py` trims one pixel from the advance of every glyph whose name starts with `qs` or `uniE6` (the Senior tightening). `font_assembly.build_font` returns the unsaved TTFont without layout tables and prints nothing, and this module compiles the features into it, packs it and writes the OTF, the `.fea` sidecar and the layout-base record itself. Nothing redirects stdout around the call, because a redirect swaps `sys.stdout` for the whole process: run_build's table-only branch writes its `[t]` and `[phase]` lines from another thread while the font compiles, and `engine/tools/console.py` resolves `sys.stdout` when each line is written.
 
-The non-Quikscript part of the font is optional, so the tests that compile a font from a few runes run the same code path as the build. Without `FontSources` the font holds the rune glyphs, `space` and `uni200C`, named by `METADATA`. With them (`load_font_sources`) it is the whole Senior Regular: the glyph records of every `fingerprint.font_data_paths` file, the angle parentheses and `space` among them, with the rune pipeline's records winning where both name a glyph (the namer dot pair, `space`, `uni200C`); the metadata of glyph_data/metadata.yaml, so the name table is the shipped Senior's; and the Latin `kern`, `ccmp` and `mark` features, which `font_assembly._assemble_fea` writes ahead of the rune FEA. A Latin kern rule may not name a Quikscript glyph (`_names_a_rune`), since the runes' `kern:` blocks own every kern between rune glyphs (doc/kerning-design.md section 1), so `load_font_sources` refuses one. `variation_sequences` adds a cmap format 14 subtable (`add_variation_sequences`), from the glyphs `run_build.mint_variation_glyphs` minted. A `bold_path` also writes Bold beside Regular: the overstruck outlines, with Regular's packed GDEF, GSUB and GPOS bytes and its `usMaxContext` (`font_assembly.CompiledSeniorOTL`), so the two fonts shape alike by construction and the layout is compiled and packed once. Read-back checks both (`readback.verify_bold`).
+The non-Quikscript part of the font is optional, so the tests that compile a font from a few runes run the same code path as the build. Without `FontSources` the font holds the rune glyphs, `space` and `uni200C`, named by `METADATA`. With them (`load_font_sources`) it is the whole Senior Regular: the glyph records of every `fingerprint.font_data_paths` file, the angle parentheses and `space` among them, with the rune pipeline's records winning where both name a glyph (the namer dot pair, `space`, `uni200C`); the metadata of glyph_data/metadata.yaml, so the name table is the shipped Senior's; and the Latin `kern`, `ccmp` and `mark` features, which `font_assembly.assemble_fea` writes ahead of the rune FEA. A Latin kern rule may not name a Quikscript glyph (`_names_a_rune`), since the runes' `kern:` blocks own every kern between rune glyphs, so `load_font_sources` refuses one. `variation_sequences` adds a cmap format 14 subtable (`add_variation_sequences`), from the glyphs `run_build.mint_variation_glyphs` minted. A `bold_path` also writes Bold beside Regular: the overstruck outlines, with Regular's packed GDEF, GSUB and GPOS bytes and its `usMaxContext` (`font_assembly.CompiledSeniorOTL`), so the two fonts shape alike by construction and the layout is compiled and packed once. Read-back checks both (`readback.verify_bold`).
 
 **The layout base.** The features are compiled in two parts, each through feaLib over the Latin features and one part of the rune FEA (`RuneFea`): GDEF and GSUB from the base text, which is the substitution text and the `curs` feature, and GPOS from the positioning text, which is the `curs` feature and the kern lookup. A caller with one hand-written text compiles both parts from it. So no kern record reaches GDEF or GSUB: their bytes follow from the glyph order, the base text, the toolchain and this repository's code. Every compile writes a record beside the font (`layout_base_path`) holding the key over the first three (`layout_base_digest`), the sha256 of the two tables as saved, and the `usMaxContext` the GSUB alone gives. A later compile handed that font as `reuse_layout` takes the two tables from it as bytes when the record carries its own key and still describes the font (`reusable_layout`), compiles GPOS alone, and writes the font a compile of everything writes, byte for byte, in a small part of the time: nearly all of a compile is building, packing and serializing the settlement lookup. `run_build.kern_only_run` is the caller that passes one, since its Stage A record vouches for the code. The positioning text has to stand alone, so the compile refuses a GPOS lookup that uses a mark filtering set, which names GDEF's sets by an index the base text assigns.
 
@@ -136,19 +136,38 @@ def _names_a_rune(rule: Mapping[str, Any]) -> bool:
     return any(str(name).startswith("qs") for key in KERN_NAME_SELECTORS for name in rule.get(key) or ())
 
 
+def _unnamed_glyphs(glyphs: Mapping[str, Any], postscript_names: Mapping[str, int]) -> list[str]:
+    """Return the keys of `glyphs` whose name reaches no code point: the name the proportional fonts give the record (`glyph_records.get_base_glyph_name`), less any further suffix (`periodcentered` for `periodcentered.lowered.prop`), resolved as the cmap resolves it (`font_assembly._resolve_codepoint`). The cmap and the glyph order read that code point, so a name that reaches none leaves its glyph untyped and unordered."""
+    from engine.pipeline.font_assembly import _resolve_codepoint
+    from engine.pipeline.glyph_records import get_base_glyph_name
+
+    names = dict(postscript_names)
+    return [
+        key
+        for key in glyphs
+        if _resolve_codepoint(get_base_glyph_name(str(key)).split(".")[0], names) is None
+    ]
+
+
 def load_font_sources(root: Path = REPO_ROOT) -> FontSources:
-    """Read the non-Quikscript part of the full font from `fingerprint.font_data_paths` in its order, merged as `font_assembly.load_glyph_data` merges a directory. Raises `FontSourceError` when a file carries a top-level key no build reads (`load_glyph_data` refuses it) or a Latin kern rule names a rune glyph (`_names_a_rune`)."""
+    """Read the non-Quikscript part of the full font from `fingerprint.font_data_paths` in its order, merged as `font_assembly.load_glyph_data` merges a directory. Raises `FontSourceError` when a file carries a top-level key no build reads (`load_glyph_data` refuses it), a glyph's name reaches no code point (`_unnamed_glyphs`), or a Latin kern rule names a rune glyph (`_names_a_rune`)."""
     from engine.pipeline.font_assembly import load_glyph_data, load_postscript_glyph_names
 
     metadata: dict[str, Any] = {}
     glyphs: dict[str, Any] = {}
     kerning: dict[str, Any] = {}
+    postscript_names = load_postscript_glyph_names()
     *glyph_files, _postscript = fingerprint.font_data_paths(root)
     for path in glyph_files:
         try:
             data = load_glyph_data(path)
         except ValueError as error:
             raise FontSourceError(str(error)) from error
+        unnamed = _unnamed_glyphs(data.get("glyphs") or {}, postscript_names)
+        if unnamed:
+            raise FontSourceError(
+                f"{path.relative_to(root)}: the glyph names {', '.join(unnamed)} reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+            )
         if data.get("metadata"):
             metadata = dict(data["metadata"])
         glyphs.update(data.get("glyphs") or {})
@@ -158,9 +177,7 @@ def load_font_sources(root: Path = REPO_ROOT) -> FontSources:
         raise FontSourceError(
             f"the Latin kern rules {', '.join(naming)} name a Quikscript glyph; the runes' `kern:` blocks own every kern between rune glyphs"
         )
-    return FontSources(
-        metadata=metadata, glyphs=glyphs, kerning=kerning, postscript_names=load_postscript_glyph_names()
-    )
+    return FontSources(metadata=metadata, glyphs=glyphs, kerning=kerning, postscript_names=postscript_names)
 
 
 def _check_group_sizes(font: Any) -> None:

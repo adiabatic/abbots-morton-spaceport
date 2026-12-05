@@ -30,6 +30,7 @@ addopts = "-m 'not slow'"
 testpaths = ["test", "site"]
 
 [tool.uv]
+# Inside the checkout, so a sandboxed agent can write it. uv resolves it against the working directory, so a `uv run` started in a subdirectory starts a separate cache there; a Claude Code session's `SessionStart` hook in `.claude/settings.json` pins `UV_CACHE_DIR` to the one at the checkout root.
 cache-dir = ".uv-cache"
 
 [tool.black]
@@ -42,3 +43,4 @@ pythonVersion = "3.14"
 typeCheckingMode = "standard"
 include = ["tools", "test", "conftest.py", "engine"]
 stubPath = "typings"
+enableTypeIgnoreComments = false

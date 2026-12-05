@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { actionForKey, KEY_MAP, KERN_MAP } from '../static/keyboard.js';
+import { readFileSync } from 'node:fs';
+import { actionForKey, KEY_MAP, KERN_MAP, NEITHER_MENU_MAP, REJECT_MENU_MAP } from '../static/keyboard.js';
 
 const EXPECTED = [
   ['a', 'skip'],
@@ -228,4 +229,75 @@ test('the kerning view’s keys yield to a field, a modifier and an open overlay
   assert.equal(actionForKey('k', { view: 'kern', modified: true }), null);
   assert.equal(actionForKey('k', { view: 'kern', overlayOpen: true }), null);
   assert.equal(actionForKey('?', { view: 'kern', overlayOpen: true }), 'help');
+});
+
+// The help overlay (`<dialog id="help">` in static/index.html) is where the keys are documented, so it is held to the maps here. A row's keys are the `<kbd>`s of its first cell; the rows after the one that opens with "In the kerning view" are that view's.
+const HELP_HTML = readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+const KEY_GLYPHS = new Map([
+  ['⌫', 'Backspace'],
+  ['↓', 'ArrowDown'],
+  ['↑', 'ArrowUp'],
+]);
+// Rows whose keys act alike in both views: `?` opens and closes the overlay, and Escape closes it or leaves a field.
+const SHARED_KEYS = new Set(['?', 'Escape']);
+// Keys a row names in its description instead of its key column, by the key the row is for.
+const NAMED_IN_A_ROW = new Map([['Delete', 'Backspace']]);
+
+function kbds(html) {
+  return [...html.matchAll(/<kbd>(.*?)<\/kbd>/gu)].map(([, key]) => KEY_GLYPHS.get(key) ?? key);
+}
+
+function helpRows() {
+  const dialog = /<dialog id="help">([\s\S]*?)<\/dialog>/u.exec(HELP_HTML)[1];
+  const review = [];
+  const kern = [];
+  let rows = review;
+  for (const [, row] of dialog.matchAll(/<tr>([\s\S]*?)<\/tr>/gu)) {
+    const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gu)].map(([, cell]) => cell);
+    if (cells.length === 1 && cells[0].includes('In the kerning view')) {
+      rows = kern;
+      continue;
+    }
+    rows.push({ keys: kbds(cells[0]), text: cells[1] });
+  }
+  return { review, kern };
+}
+
+function documented(rows, shared) {
+  return new Set([
+    ...rows.filter((row) => !row.keys.every((key) => SHARED_KEYS.has(key))).flatMap((row) => row.keys),
+    ...shared,
+  ]);
+}
+
+test('the help overlay lists every key of either view, and no key the view does not bind', () => {
+  const { review, kern } = helpRows();
+  const shared = [...review, ...kern]
+    .filter((row) => row.keys.every((key) => SHARED_KEYS.has(key)))
+    .flatMap((row) => row.keys);
+  assert.deepEqual(new Set(shared), SHARED_KEYS);
+  const reviewKeys = documented(review, shared);
+  for (const [key, rowKey] of NAMED_IN_A_ROW) {
+    const row = review.find((candidate) => candidate.keys.includes(rowKey));
+    assert.ok(row?.text.includes(key), `the ${rowKey} row names ${key}`);
+    reviewKeys.add(key);
+  }
+  assert.deepEqual(reviewKeys, new Set(KEY_MAP.keys()));
+  assert.deepEqual(documented(kern, shared), new Set([...KERN_MAP.keys(), 'Escape']));
+});
+
+test('the help overlay lists each follow-up menu’s keys in its verdict’s row, with the digits that reuse a recent note', () => {
+  const { review } = helpRows();
+  for (const [verdictKey, menu] of [
+    ['s', REJECT_MENU_MAP],
+    ['c', NEITHER_MENU_MAP],
+  ]) {
+    const keys = kbds(review.find((row) => row.keys.includes(verdictKey)).text);
+    assert.deepEqual(new Set(keys.filter((key) => !/^[0-9]$/u.test(key))), new Set(menu.keys()), verdictKey);
+    assert.deepEqual(
+      keys.filter((key) => /^[0-9]$/u.test(key)),
+      ['1', '9', '0'],
+      verdictKey,
+    );
+  }
 });

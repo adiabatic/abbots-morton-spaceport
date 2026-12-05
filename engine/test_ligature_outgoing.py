@@ -112,7 +112,7 @@ def test_mapping_inherits_only_the_selected_stances_policy(tmp_path, runes):
         ("refuse", {"entry": "baseline", "when": {"right": {"family": "qsDay"}}}),
         ("refuse", {"exit": "baseline", "when": {"left": {"family": "qsDay"}}}),
         ("refuse", {"exit": "baseline", "when": {"self": {"entry": "none"}}}),
-        ("refuse", {"exit": "baseline", "when": {"word": "initial"}}),
+        ("refuse", {"exit": "baseline", "when": {"word": "initial"}, "why": "The Manual mandates it."}),
         ("prefer", {"stance": "sole", "when": {"right": {"family": "qsDay"}}}),
         ("prefer", {"cell": {"exit": "baseline"}, "over": {"entry": "baseline"}}),
         ("prefer", {"cell": {"entry": "none", "exit": "baseline"}}),
@@ -194,7 +194,12 @@ def test_only_exit_unlocks_without_incoming_context_inherit(tmp_path, runes):
         {"feature": "ss04", "pairing": {"entry": "baseline", "exit": "baseline"}},
         {"feature": "ss04", "exit": "baseline", "when": {"self": {"entry": "none"}}},
         {"feature": "ss04", "exit": "baseline", "when": {"left": {"family": "qsDay"}}},
-        {"feature": "ss04", "exit": "baseline", "when": {"word": "initial"}},
+        {
+            "feature": "ss04",
+            "exit": "baseline",
+            "when": {"word": "initial"},
+            "why": "The Manual mandates it.",
+        },
     ]
     spec = _load(tmp_path, runes)
     assert spec.runes["qsDay_qsIt"].stances["sole"].surface.unlocks == (

@@ -1,0 +1,31 @@
+name: Lint
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      # The tags, each with its commit's files but none of the history: the lint's version check compares each released FONTLOG.md entry with its text at its `release/X.YYY` tag.
+      - uses: actions/checkout@v6
+        with:
+          fetch-tags: true
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      # `make lint` runs markdownlint-cli2 through npx, which the runner has.
+      - name: Run make lint
+        run: make lint
+
+      - name: Lint the workflows
+        run: uvx --from actionlint-py --with shellcheck-py actionlint

@@ -30,6 +30,18 @@
         ]
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/bare_python.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write",
@@ -40,6 +52,13 @@
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && uv run pyright",
             "timeout": 60,
             "statusMessage": "Checking Python types with pyright..."
+          },
+          {
+            "type": "command",
+            "if": "Edit(*.py)|Write(*.py)|Edit(*.md)|Write(*.md)|Edit(*.yaml)|Write(*.yaml)",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && uv run python -m engine.tools.repo_lint --hook",
+            "timeout": 60,
+            "statusMessage": "Formatting and linting the edited file..."
           }
         ]
       }

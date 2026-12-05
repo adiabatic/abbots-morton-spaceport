@@ -1,6 +1,6 @@
-"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
+"""Load the rune files and the script registry into a `ResolvedSpec`. Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, every drawing in a height class, families in code-point order, one extend or contract record per shape, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the right-facing ligature omissions held to their ledger (`_check_ligature_omissions`), the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
 
-A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out (doc/kerning-design.md §4). Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
+A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out. Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
 
 Schema validation uses a cached Draft 2020-12 validator over the JSON Schema files under engine/schema/, with strict YAML integers and a closed schema vocabulary. Every error carries the YAML file, key path, and line. Errors are collected within each loading stage, and a stage that found any raises them together as one SpecError.
 
@@ -67,6 +67,9 @@ DEFAULT_REGISTRY_PATH = REPO_ROOT / "glyph_data" / "script.yaml"
 DEFAULT_SCHEMA_DIR = REPO_ROOT / "engine" / "schema"
 # The glyph file the registry's kern glyphs are drawn in and keep their `kern:` lists in (`_load_kern_glyphs`).
 DEFAULT_KERN_GLYPHS_PATH = REPO_ROOT / "glyph_data" / "punctuation.yaml"
+# The ledger of right-facing ligature omissions the checkout's own rune store is held to (`_check_ligature_omissions`), and the keys of each entry.
+DEFAULT_LIGATURE_OMISSIONS_PATH = REPO_ROOT / "engine" / "ligature-omissions.yaml"
+_OMISSION_KEYS = ("rune", "record", "selector", "lead", "ligature")
 # The keys a kern glyph's record may carry: its drawing, its kern records, and the Latin kern rules' tags. An `advance_width`, a composite's parts or a mark's keys would give it an advance or an ink position `_load_kern_glyphs` does not compute.
 _KERN_GLYPH_KEYS = frozenset({"bitmap", "y_offset", "kern", "kerning"})
 # The top-level key of that glyph file that holds the kern groups (`_load_kern_groups`).
@@ -82,13 +85,18 @@ FORBIDDEN_ID_PATTERN = re.compile(r"(before|after|noentry|noexit|nonjoining|ss[0
 
 SOLE_NAME = "sole"
 _KEY_TYPE_ERROR = "keys must be strings"
+# Past every code point, so a family the registry lacks sorts after every family it has (`_Linter._family_order_key`).
+_NO_CODEPOINT = 0x110000
+# Each height class's drawing: its row count and `y_offset`. A Short letter spans y 0 to 5, a Tall one y 0 to 8, and a Deep one y -3 to 5. The `height_class` predicate classes read it, and `_Linter._lint_height_class` holds each drawing a rune authors to one of them.
+HEIGHT_CLASSES = {"short": (6, 0), "tall": (9, 0), "deep": (9, -3)}
 
-_NAMING_RULE = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features (doc/engine-design.md section 3.1), except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
-_WINDOW_RULE = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them (doc/engine-design.md section 3.3)"
-_OVER_RULE = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one (doc/engine-design.md section 3.3)"
+_NAMING_RULE = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
+_WORD_RULE = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it"
+_WINDOW_RULE = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them"
+_OVER_RULE = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one"
 _CAP_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
-_KERN_LAST_RULE = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it (doc/kerning-design.md sections 2 and 6)"
-_CHAIN_RULE = f"a right-side then: chain may reach at most {_CAP_WORDS[RIGHT_CHAIN_CAP]} letters past the immediate right neighbor — the depth-{RIGHT_CHAIN_CAP + 1} window edge, counting hops carried by except: entries (doc/engine-design.md section 3.4)"
+_KERN_LAST_RULE = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it"
+_CHAIN_RULE = f"a right-side then: chain may reach at most {_CAP_WORDS[RIGHT_CHAIN_CAP]} letters past the immediate right neighbor — the depth-{RIGHT_CHAIN_CAP + 1} window edge, counting hops carried by except: entries"
 
 
 @dataclass(frozen=True)
@@ -607,7 +615,6 @@ def _stance_rows(raw: dict) -> dict[str, dict[str, set[str]]]:
 
 def _policy_record(kind: str, raw: dict, provenance: Provenance) -> PolicyRecord:
     ok = raw.get("ok")
-    split = raw.get("split")
     return PolicyRecord(
         kind=kind,
         when=_when(raw.get("when")),
@@ -622,14 +629,13 @@ def _policy_record(kind: str, raw: dict, provenance: Provenance) -> PolicyRecord
         ok=(ok[0], ok[1]) if ok else None,
         bind=raw.get("bind"),
         trim=raw.get("trim"),
-        split=(split[0], split[1]) if split else None,
         why=raw.get("why"),
         provenance=provenance,
     )
 
 
 def _resolve_record(context: _FileContext, raw: dict, path: str, provenance: Provenance) -> PolicyRecord:
-    """Build a resolve record in the §5.8 against-a-named-record form, `{against: {rune, id}, when, pick, why}`. The tiebreak form (`at:`) and grouped resolves are designed but not implemented. A resolve's `when:` may not carry `self:`, because the record is consulted where two prefers collided, before any cell at that position is chosen, so there is no self state to read."""
+    """Build a resolve record in the against-a-named-record form, `{against: {rune, id}, when, pick, why}`. The tiebreak form (`at:`) and grouped resolves are designed but not implemented. A resolve's `when:` may not carry `self:`, because the record is consulted where two prefers collided, before any cell at that position is chosen, so there is no self state to read."""
     against_raw = raw.get("against")
     if "at" in raw or against_raw is None:
         context.error(
@@ -666,7 +672,7 @@ def _kern_follower(raw: dict) -> KernFollower:
 
 
 def _kern_block(rune_name: str, raw: dict, context: _FileContext) -> KernBlock:
-    """Build a rune's `kern:` records (doc/kerning-design.md §2), each carrying the rune that holds it and its `kern[index]` provenance. The inheritance map is filled in later, by `_inherit_ligature_outgoing`."""
+    """Build a rune's `kern:` records, each carrying the rune that holds it and its `kern[index]` provenance. The inheritance map is filled in later, by `_inherit_ligature_outgoing`."""
     return KernBlock(
         records=tuple(
             KernRecord(
@@ -759,6 +765,81 @@ class _Linter:
         self._lint_stances()
         self._lint_policy()
         self._lint_cosmetic()
+        self._lint_family_order(self.raw, "")
+        self._lint_height_class()
+
+    def _lint_height_class(self) -> None:
+        """Check that every drawing of the rune, its `mono:` and each stance's `bitmap`, has a height class's row count and `y_offset` (`HEIGHT_CLASSES`), and that each named sibling in a stance's `bitmaps:` has the stance's own, as `_lint_cosmetic` holds a cosmetic drawing to its stance's."""
+        named = {shape: name.capitalize() for name, shape in HEIGHT_CLASSES.items()}
+
+        def shape(drawing: dict) -> tuple[int, int]:
+            return len(drawing.get("bitmap") or ()), drawing.get("y_offset", 0)
+
+        drawings = [(f"stances.{name}", stance) for name, stance in self._stances().items()]
+        if isinstance(self.raw.get("mono"), dict):
+            drawings.insert(0, ("mono", self.raw["mono"]))
+        for path, drawing in drawings:
+            rows, y_offset = shape(drawing)
+            if (rows, y_offset) not in named:
+                self.context.error(
+                    f"{path}.bitmap",
+                    f"a drawing of {rows} rows at y_offset {y_offset} has no height class: draw it Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)",
+                )
+        for stance_name, stance_raw in self._stances().items():
+            for bitmap_name, drawing in (stance_raw.get("bitmaps") or {}).items():
+                if shape(drawing) != shape(stance_raw):
+                    rows, y_offset = shape(stance_raw)
+                    self.context.error(
+                        f"stances.{stance_name}.bitmaps.{bitmap_name}.bitmap",
+                        f"a sibling drawing redraws stance {stance_name!r} and keeps its {rows} rows and y_offset {y_offset}; this one has {shape(drawing)[0]} rows at y_offset {shape(drawing)[1]}",
+                    )
+
+    def _family_order_key(self, name: object) -> tuple[int, ...]:
+        """Return the registry code points of a family's letters, so families sort in code-point order with each ligature right after its lead letter. A name the registry lacks sorts last; `_check_family` reports it."""
+        info = self.families.get(name) if isinstance(name, str) else None
+        if not isinstance(info, dict):
+            return (_NO_CODEPOINT,)
+        parts = info.get("sequence") or [name]
+        return tuple(int((self.families.get(part) or {}).get("codepoint", _NO_CODEPOINT)) for part in parts)
+
+    def _out_of_order(self, names: Sequence[object]) -> tuple[object, object] | None:
+        """Return the first adjacent pair of `names` in descending code-point order, or None when they are in order."""
+        for earlier, later in itertools.pairwise(names):
+            if self._family_order_key(later) < self._family_order_key(earlier):
+                return earlier, later
+        return None
+
+    def _lint_family_order(self, node: object, path: str) -> None:
+        """Check that every family list is in code-point order, each ligature right after its lead letter, and that every list of conditions orders the entries that name a family by their first family. `sequence:` spells a ligature and keeps its letters' order."""
+        if isinstance(node, dict):
+            for key, value in node.items():
+                child = f"{path}.{key}" if path else str(key)
+                if key == "sequence":
+                    continue
+                if key == "family" and isinstance(value, list):
+                    pair = self._out_of_order(value)
+                    if pair is not None:
+                        ordered = sorted(value, key=self._family_order_key)
+                        self.context.error(
+                            child,
+                            f"family list out of code-point order: {pair[1]} belongs before {pair[0]}; write [{', '.join(map(str, ordered))}], each ligature right after its lead letter",
+                        )
+                    continue
+                self._lint_family_order(value, child)
+        elif isinstance(node, list):
+            leads = [
+                item["family"] if isinstance(item["family"], str) else item["family"][0]
+                for item in node
+                if isinstance(item, dict) and item.get("family")
+            ]
+            pair = self._out_of_order(leads)
+            if pair is not None:
+                self.context.error(
+                    path,
+                    f"entries out of code-point order: the entry naming {pair[1]} belongs before the one naming {pair[0]}; order the entries that name a family by their first family, each ligature right after its lead letter",
+                )
+            for index, item in enumerate(node):
+                self._lint_family_order(item, f"{path}[{index}]")
 
     def _stances(self) -> dict[str, dict]:
         stances = self.raw.get("stances")
@@ -917,7 +998,7 @@ class _Linter:
         for motion in sorted(realized - used):
             self.context.error(
                 f"ductus.{motion}",
-                f"motion {motion!r} is realized in the ductus but no stance names it (ductus parity, doc/engine-design.md section 3.1)",
+                f"motion {motion!r} is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus",
             )
 
     def _lint_registry_consistency(self) -> None:
@@ -1042,6 +1123,7 @@ class _Linter:
                 elif feature in self.cosmetic_features:
                     self.context.error(f"{unlock_path}.feature", _cosmetic_steer_message(feature))
                 self._check_when_refs(unlock.get("when"), f"{unlock_path}.when")
+                self._lint_word_position(unlock, unlock_path)
                 pairing = unlock.get("pairing")
                 if pairing:
                     for side, declared in (("entry", entries), ("exit", exits)):
@@ -1066,6 +1148,8 @@ class _Linter:
             for index, record in enumerate(policy.get(kind, ())):
                 record_path = f"policy.{kind}[{index}]"
                 self._lint_record(kind, record, record_path, stances)
+        for kind in ("extend", "contract"):
+            self._lint_one_record_per_shape(kind, policy.get(kind) or ())
         for index, record in enumerate(policy.get("pad_left", ())):
             record_path = f"policy.pad_left[{index}]"
             self._lint_record("pad_left", record, record_path, stances)
@@ -1094,9 +1178,40 @@ class _Linter:
                                 f"group atom class {klass!r} is not a registry predicate class",
                             )
 
+    def _lint_word_position(self, record: dict, record_path: str) -> None:
+        when = record.get("when")
+        if isinstance(when, dict) and "word" in when and not (record.get("why") or "").strip():
+            self.context.error(f"{record_path}.when.word", _WORD_RULE)
+
+    def _lint_one_record_per_shape(self, kind: str, records: Sequence[dict]) -> None:
+        """Refuse a record that repeats an earlier one of its kind, or repeats it but for the families at one place outside an `except:`. The two match the windows one record naming both lists' families would, so the rune keeps that one record."""
+        seen: list[tuple[int, dict[tuple[str | int, ...], frozenset[str]], object]] = []
+        for index, record in enumerate(records):
+            slots = dict(_family_slots(record))
+            shape = _without_families(record)
+            for earlier, earlier_slots, earlier_shape in seen:
+                if shape != earlier_shape or slots.keys() != earlier_slots.keys():
+                    continue
+                differing = [slot for slot in slots if slots[slot] != earlier_slots[slot]]
+                if len(differing) > 1:
+                    continue
+                path = f"policy.{kind}[{index}]"
+                if not differing:
+                    self.context.error(path, f"{path} repeats policy.{kind}[{earlier}]; delete it")
+                    break
+                where = ".".join(str(part) for part in differing[0])
+                added = sorted(slots[differing[0]] - earlier_slots[differing[0]], key=self._family_order_key)
+                self.context.error(
+                    f"{path}.{where}",
+                    f"{path} repeats policy.{kind}[{earlier}] but for its {where}: a rune keeps one record per shape, so add {', '.join(added)} to policy.{kind}[{earlier}].{where} and delete this record",
+                )
+                break
+            seen.append((index, slots, shape))
+
     def _lint_record(self, kind: str, record: dict, record_path: str, stances: set[str]) -> None:
         when = record.get("when") or {}
         self._check_when_refs(when, f"{record_path}.when")
+        self._lint_word_position(record, record_path)
         stance_name = record.get("stance")
         if stance_name is not None and stance_name not in stances:
             self.context.error(f"{record_path}.stance", f"record names unknown stance {stance_name!r}")
@@ -1116,7 +1231,7 @@ class _Linter:
             elif len(offering) > 1 and kind in ("extend", "contract"):
                 self.context.error(
                     f"{record_path}.{side}",
-                    f"{kind} target is ambiguous: stances {sorted(offering)} all offer {side} {height!r}; declare stance: explicitly (refuse-to-guess, doc/engine-design.md section 3.3)",
+                    f"{kind} target is ambiguous: stances {sorted(offering)} all offer {side} {height!r}; declare stance: explicitly (refuse-to-guess)",
                 )
         bind = record.get("bind")
         if bind is not None:
@@ -1163,6 +1278,33 @@ class _Linter:
             )
 
 
+def _family_slots(
+    node: object, path: tuple[str | int, ...] = ()
+) -> Iterable[tuple[tuple[str | int, ...], frozenset[str]]]:
+    """Yield the key path and the families of each `family:` a record names outside an `except:`, where a wider family list widens the record's match."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "family":
+                yield (*path, key), frozenset(_as_tuple(value))
+            elif key != "except":
+                yield from _family_slots(value, (*path, key))
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from _family_slots(item, (*path, index))
+
+
+def _without_families(node: object) -> object:
+    """Return a copy of a record with the families `_family_slots` yields blanked, so two records that differ only there compare equal."""
+    if isinstance(node, dict):
+        return {
+            key: None if key == "family" else value if key == "except" else _without_families(value)
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_without_families(item) for item in node]
+    return node
+
+
 def _left_facing_conditions(raw: dict):
     """Yields (path, condition_dict) for every top-level left-facing condition a rune authors: each policy record's and unlock's `when.left`, and each entry row's `from:` scope entries. The `except:` atoms beneath them are not visited, since the schema gives those no `bitmap` key."""
     policy = raw.get("policy") or {}
@@ -1184,7 +1326,7 @@ def _left_facing_conditions(raw: dict):
 
 
 def _resolve_left_bitmaps(contexts: list[_FileContext], rune_raws: dict[str, dict]) -> None:
-    """Rewrite the `bitmap:` axis of each left condition to the `stance:` it stands for (design §3.4). The engine remembers a settled left as its rune, stance, and junction, not which of a stance's sibling drawings the cell used. So a drawing is addressable only when it is its stance's only drawing: the name must be a stance of every family the condition names, and that stance must have no `bitmaps:` siblings. The rewrite happens in place on the raw record before `_condition` reads it, so the kernel's spec never has the axis and a rune written with `stance:` hashes the same."""
+    """Rewrite the `bitmap:` axis of each left condition to the `stance:` it stands for. The engine remembers a settled left as its rune, stance, and junction, not which of a stance's sibling drawings the cell used. So a drawing is addressable only when it is its stance's only drawing: the name must be a stance of every family the condition names, and that stance must have no `bitmaps:` siblings. The rewrite happens in place on the raw record before `_condition` reads it, so the kernel's spec never has the axis and a rune written with `stance:` hashes the same."""
     for context in contexts:
         for path, condition in _left_facing_conditions(context.data):
             bitmap = condition.get("bitmap")
@@ -1240,14 +1382,8 @@ def _stance_satisfies(expression: dict, rune_raw: dict, stance_raw: dict, is_lig
     if "height_class" in expression:
         if is_ligature:
             return False
-        rows = len(stance_raw.get("bitmap") or ())
-        y_offset = stance_raw.get("y_offset", 0)
-        wanted = expression["height_class"]
-        if wanted == "tall":
-            return rows == 9 and y_offset == 0
-        if wanted == "short":
-            return rows == 6 and y_offset == 0
-        return rows == 9 and y_offset == -3
+        shape = (len(stance_raw.get("bitmap") or ()), stance_raw.get("y_offset", 0))
+        return shape == HEIGHT_CLASSES[expression["height_class"]]
     if "kind" in expression:
         return expression["kind"] == ("ligature" if is_ligature else "letter")
     if "stroke_at" in expression:
@@ -1286,7 +1422,7 @@ def _check_kern(
     classes: dict[str, frozenset[str]],
     kern_glyphs: frozenset[str] = frozenset(),
 ) -> None:
-    """Check each kern record's references against the built runes (doc/kerning-design.md §2): its `stance` is one of the rune's stances, its `bitmap` is a bound drawing of that stance (of any stance when it names none), a `bitmaps:` sibling or a `padded-left-N` copy a `pad_left` record makes, and its `right:` names only runes that have a rune file, and classes that are predicate classes or the rune's own groups. A `right.stance` must be a stance of at least one follower the record names, and a `right.bitmap` a bound drawing of one of them; an `except:` entry that names no follower of its own is checked against its parent's. Class membership is the loader's own: `classes` and the rune's resolved `policy.groups`. A `right.glyph` names only the registry's kern glyphs (`kern_glyphs`) and stands alone."""
+    """Check each kern record's references against the built runes: its `stance` is one of the rune's stances, its `bitmap` is a bound drawing of that stance (of any stance when it names none), a `bitmaps:` sibling or a `padded-left-N` copy a `pad_left` record makes, and its `right:` names only runes that have a rune file, and classes that are predicate classes or the rune's own groups. A `right.stance` must be a stance of at least one follower the record names, and a `right.bitmap` a bound drawing of one of them; an `except:` entry that names no follower of its own is checked against its parent's. Class membership is the loader's own: `classes` and the rune's resolved `policy.groups`. A `right.glyph` names only the registry's kern glyphs (`kern_glyphs`) and stands alone."""
     for name, rune in runes.items():
         context = contexts[name]
         for index, record in enumerate(rune.kern.records):
@@ -1400,7 +1536,7 @@ def _load_kern_glyphs(
     runes: dict[str, Rune],
     classes: dict[str, frozenset[str]],
 ) -> tuple[dict[str, KernGlyph], dict[str, KernGroup]]:
-    """Build the registry's kern glyphs (`model.KernGlyph`, doc/kerning-design.md §9) from the glyph file at `glyphs_path`, in the registry's order, and the file's kern groups (`_load_kern_groups`).
+    """Build the registry's kern glyphs (`model.KernGlyph`) from the glyph file at `glyphs_path`, in the registry's order, and the file's kern groups (`_load_kern_groups`).
 
     Each name must be listed once, be no rune, and have a record in the file (`kern_glyph_key`) that is a plain drawing: rows of one width with ink, and no key but `_KERN_GLYPH_KEYS`. Such a record compiles in Senior at its width plus one blank pixel on each side, less the Senior tightening's pixel when its name marks it as a Quikscript glyph (`font_assembly.build_font` trims those alone), and its `GlyphRecord` carries that advance, which the kern inventory checks against the compiled font (`kern_inventory.check_positions`).
 
@@ -1553,7 +1689,7 @@ def _load_kern_groups(
     runes: dict[str, Rune],
     classes: dict[str, frozenset[str]],
 ) -> dict[str, KernGroup]:
-    """Build the glyph file's kern groups (`model.KernGroup`, doc/kerning-design.md §9) from its `kern_groups` key, in the file's order; none for a file without the key.
+    """Build the glyph file's kern groups (`model.KernGroup`) from its `kern_groups` key, in the file's order; none for a file without the key.
 
     The key is checked against the rune schema's `glyphKernGroups`. A group is named unlike every record of the file's `glyphs:` map (`glyph_keys`), so the kern editor, which finds a mark's entry by its key (`kern_writer.locate_glyph`), never takes a group for one. A group names its members with `glyphs`, or with `except`, which makes it every kern glyph of the registry but the ones listed; either way each name is one the registry lists (`listed`), and a group holds at least one. Two groups that share a member must nest, one's members strictly inside the other's, because a mark reads its groups from the narrowest out (`engine/pipeline/kern.py`). A group's records are built as a kern glyph's are (`_glyph_kern_records`).
     """
@@ -1669,7 +1805,7 @@ def _expanded_records(
 def _expand_ligature_lefts(
     runes: dict[str, Rune], by_trailing: dict[str, tuple[str, ...]]
 ) -> dict[str, Rune]:
-    """Apply left-facing family transparency: a family named in an entry `from:` scope or a `when.left` also matches every modeled ligature rune whose sequence ends in that family. A new ligature therefore gets its trailing component's treatment from every follower without an edit to each follower's rune. `_resolve_groups` applies the same expansion to the family atoms of rune-local group unions, where the raw atoms are still available so `minus` stays literal. The expansion only adds: `except:` entries and group `minus` atoms stay literal, so excluding a ligature means naming it. Right-facing lists (`toward:` scopes, `when.right` chains) are not expanded; lead-side semantics is an open design question. Naming a ligature explicitly in a list is still legal and harmless. Specificity stays consistent because the expansion runs before any records are compared."""
+    """Apply left-facing family transparency: a family named in an entry `from:` scope or a `when.left` also matches every modeled ligature rune whose sequence ends in that family. A new ligature therefore gets its trailing component's treatment from every follower without an edit to each follower's rune. `_resolve_groups` applies the same expansion to the family atoms of rune-local group unions, where the raw atoms are still available so `minus` stays literal. The expansion only adds: `except:` entries and group `minus` atoms stay literal, so excluding a ligature means naming it. Right-facing lists (`toward:` scopes, `when.right` chains) are not expanded; lead-side semantics is an open design question, and `_check_ligature_omissions` holds every right-facing list that names a letter and leaves out a ligature beginning with it to a ledger. Naming a ligature explicitly in a list is still legal and harmless. Specificity stays consistent because the expansion runs before any records are compared."""
     if not by_trailing:
         return runes
     expanded: dict[str, Rune] = {}
@@ -1688,6 +1824,275 @@ def _expand_ligature_lefts(
         )
         expanded[name] = replace(rune, stances=stances, policy=policy)
     return expanded
+
+
+@dataclass(frozen=True)
+class _Omission:
+    """A right-facing selector that names a letter and leaves out a ligature that begins with it. `rune`, `record` (`_right_facing_selectors`), `selector`, `lead` and `ligature` are its ledger entry. `path` is where the selector names the lead, for the message's line, and `dropped` says the selector is an `except:` list, which leaves the ligature matched where it drops the letter."""
+
+    rune: str
+    record: dict
+    selector: str
+    lead: str
+    ligature: str
+    path: str
+    dropped: bool
+
+    def key(self) -> str:
+        return _omission_key(self.rune, self.record, self.selector, self.lead, self.ligature)
+
+    def line(self) -> str:
+        entry = {
+            "rune": self.rune,
+            "record": self.record,
+            "selector": self.selector,
+            "lead": self.lead,
+            "ligature": self.ligature,
+        }
+        return f"- {_flow(entry)}"
+
+
+def _omission_key(*parts: object) -> str:
+    return json.dumps(parts, sort_keys=True, default=str)
+
+
+def _flow(value: object) -> str:
+    """Render a ledger value as one line of flow YAML, a string plain wherever YAML reads it back as the same string."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key}: {_flow(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_flow(item) for item in value) + "]"
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z][\w.-]*", value) and yaml.safe_load(value) == value:
+        return value
+    return json.dumps(value)
+
+
+def _entry_heights(raw: dict) -> frozenset[str]:
+    """Return every height some stance of a rune can be joined into from its left: its selectable entry rows and the entries its unlocks grant."""
+    heights: set[str] = set()
+    for stance_raw in (raw.get("stances") or {}).values():
+        surface = stance_raw.get("surface") or {}
+        heights.update(
+            height for height, row in (surface.get("entries") or {}).items() if row.get("selectable", True)
+        )
+        for unlock in surface.get("unlocks", ()) or ():
+            pairing = unlock.get("pairing") or {}
+            heights.update(
+                height
+                for height in (unlock.get("entry"), pairing.get("entry"))
+                if height not in (None, "none")
+            )
+    return frozenset(heights)
+
+
+def _right_facing_selectors(
+    raw: dict,
+) -> Iterable[tuple[dict, str, str, list[dict], frozenset[str] | None]]:
+    """Yield (record, path, selector, conditions, heights) for every right-facing selector a rune authors: each exit row's `toward:` list and each unlock's and policy record's `when.right`. `record` describes the record for the ledger, by its kind and every key outside `when:` and `why:` (a `toward:` by its stance and exit), so it stays put when a record is inserted before it. `conditions` are the alternatives that match the right neighbor, at `path`. `heights` are the heights the right neighbor joins this letter at for the record to apply (a `toward:` row's, the record's `exit:`, the exits a prefer's `cell:` and `over:` or a resolve's `pick:` name, a `pad_left` stance's exit), or None where the record names none."""
+    stances = raw.get("stances") or {}
+    rows = _stance_rows(raw)
+    for stance_name, stance_raw in stances.items():
+        surface = stance_raw.get("surface") or {}
+        for height, row in (surface.get("exits") or {}).items():
+            if row.get("toward"):
+                path = f"stances.{stance_name}.surface.exits.{height}.toward"
+                record = {"kind": "toward", "stance": stance_name, "exit": height}
+                yield record, path, "toward", list(row["toward"]), frozenset({height})
+        for index, unlock in enumerate(surface.get("unlocks", ()) or ()):
+            right = (unlock.get("when") or {}).get("right")
+            if not isinstance(right, dict):
+                continue
+            exit_height = unlock.get("exit") or (unlock.get("pairing") or {}).get("exit")
+            record = {"kind": "unlock", "stance": stance_name, **_record_keys(unlock)}
+            path = f"stances.{stance_name}.surface.unlocks[{index}].when.right"
+            yield record, path, "when.right", [right], _named_heights(exit_height)
+    policy = raw.get("policy") or {}
+    for kind in _RECORD_KINDS + ("pad_left", "resolve"):
+        for index, item in enumerate(policy.get(kind, ()) or ()):
+            right = (item.get("when") or {}).get("right")
+            if not isinstance(right, dict):
+                continue
+            if kind == "prefer":
+                heights = _named_heights(*((item.get(key) or {}).get("exit") for key in ("cell", "over")))
+            elif kind == "resolve":
+                heights = _named_heights((item.get("pick") or {}).get("exit"))
+            elif kind == "pad_left":
+                padded = rows.get(item.get("stance") or next(iter(stances), ""), {})
+                heights = frozenset(padded.get("exit", ())) or None
+            else:
+                heights = _named_heights(item.get("exit"))
+            record = {"kind": kind, **_record_keys(item)}
+            yield record, f"policy.{kind}[{index}].when.right", "when.right", [right], heights
+
+
+def _record_keys(record: dict) -> dict:
+    return {key: value for key, value in record.items() if key not in ("when", "why")}
+
+
+def _named_heights(*values: object) -> frozenset[str] | None:
+    heights = frozenset(value for value in values if isinstance(value, str) and value != "none")
+    return heights or None
+
+
+def _ligature_omissions(
+    rune_raws: dict[str, dict], classes: dict[str, frozenset[str]], runes: dict[str, Rune]
+) -> list[_Omission]:
+    """Return every place a right-facing selector names a letter and leaves out a ligature that begins with it, in rune and selector order. A family list, a `toward:` list's alternatives together, and a `then:` hop leave a ligature out when none of their conditions can match it; an `except:` list leaves it out when it drops the letter and the condition it narrows still matches the ligature. A condition matches by `family:` and `class:` (a predicate class or the rune's own group), less what its unconditional `except:` entries drop.
+
+    Only a ligature that can join into that place counts: one with an entry at a height the record joins the right neighbor at (`_right_facing_selectors`), or, where the record names no height or the selector reads past the immediate neighbor, one with an entry at any height (`_entry_heights`). A ligature no letter can join into stands at a letter's right only unjoined.
+    """
+    by_lead: dict[str, list[str]] = {}
+    for name in sorted(rune_raws):
+        sequence = rune_raws[name].get("sequence") or ()
+        if sequence:
+            by_lead.setdefault(sequence[0], []).append(name)
+    if not by_lead:
+        return []
+    entries = {name: _entry_heights(rune_raws[name]) for names in by_lead.values() for name in names}
+    found: dict[str, _Omission] = {}
+    for rune_name, raw in rune_raws.items():
+        groups = runes[rune_name].policy.groups
+
+        def matches(condition: dict, ligature: str) -> bool:
+            if condition.get("is") is not None:
+                return False
+            families = _as_tuple(condition.get("family"))
+            if families and ligature not in families:
+                return False
+            for klass in _as_tuple(condition.get("class")):
+                if ligature not in (groups[klass] if klass in groups else classes.get(klass, frozenset())):
+                    return False
+            return not any(
+                set(atom) <= {"family", "class"} and matches(atom, ligature)
+                for atom in condition.get("except", ()) or ()
+            )
+
+        def walk(
+            record: dict,
+            conditions: list[dict],
+            paths: list[str],
+            selector: str,
+            hop: int,
+            heights: frozenset[str] | None,
+        ) -> None:
+            def joins(ligature: str) -> bool:
+                if hop == 0 and heights is not None:
+                    return bool(entries[ligature] & heights)
+                return bool(entries[ligature])
+
+            def note(lead: str, ligature: str, path: str, where: str, dropped: bool) -> None:
+                omission = _Omission(rune_name, record, where, lead, ligature, path, dropped)
+                found.setdefault(omission.key(), omission)
+
+            for condition, path in zip(conditions, paths):
+                for lead in _as_tuple(condition.get("family")):
+                    for ligature in by_lead.get(lead, ()):
+                        if joins(ligature) and not any(matches(other, ligature) for other in conditions):
+                            note(lead, ligature, f"{path}.family", f"{selector}.family", False)
+            for condition, path in zip(conditions, paths):
+                for index, atom in enumerate(condition.get("except", ()) or ()):
+                    atom_path = f"{path}.except[{index}]"
+                    for lead in _as_tuple(atom.get("family")):
+                        for ligature in by_lead.get(lead, ()):
+                            if joins(ligature) and matches(condition, ligature):
+                                note(lead, ligature, f"{atom_path}.family", f"{selector}.except", True)
+                    if isinstance(atom.get("then"), dict):
+                        walk(
+                            record,
+                            [atom["then"]],
+                            [f"{atom_path}.then"],
+                            f"{selector}.except.then",
+                            hop + 1,
+                            None,
+                        )
+                if isinstance(condition.get("then"), dict):
+                    walk(record, [condition["then"]], [f"{path}.then"], f"{selector}.then", hop + 1, None)
+
+        for record, path, selector, conditions, heights in _right_facing_selectors(raw):
+            paths = (
+                [f"{path}[{index}]" for index in range(len(conditions))] if selector == "toward" else [path]
+            )
+            walk(record, conditions, paths, selector, 0, heights)
+    return list(found.values())
+
+
+def _word_list(names: Sequence[str], conjunction: str) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} {conjunction} {names[-1]}"
+
+
+def _omission_message(omissions: Sequence[_Omission], ledger: str) -> str:
+    """Say what one selector leaves out and the two ways out, so the message alone is enough to fix it."""
+    first = omissions[0]
+    lead = first.lead
+    names = [omission.ligature for omission in omissions]
+    one = len(names) == 1
+    them = "it" if one else "them"
+    noun = "the ligature that begins" if one else "the ligatures that begin"
+    usual = f"as it usually does for a ligature that enters with {lead}'s own stroke at that height"
+    lines = "\n".join(omission.line() for omission in omissions)
+    paste = f"add {'this line' if one else 'these lines'} to {ledger}:\n{lines}"
+    if first.dropped:
+        return (
+            f"this except: drops {lead} but not {_word_list(names, 'or')}, {noun} with it, so the record still applies to {them}: an except: entry drops only the families it names, and the condition it narrows still matches {them}. "
+            f"If the exclusion belongs on {them} too, {usual}, add an entry for {'it' if one else 'each'} right after the one naming {lead}. "
+            f"If keeping {them} is the author's decision, {paste}"
+        )
+    return (
+        f"this right-facing selector names {lead} but leaves out {_word_list(names, 'and')}, {noun} with it: a toward:, when.right or then: matches only the families it names, so the record does not reach {them}. "
+        f"If the change belongs on {them} too, {usual}, add {them} to this list right after {lead}. "
+        f"If leaving {them} out is the author's decision, {paste}"
+    )
+
+
+def _check_ligature_omissions(
+    contexts: dict[str, _FileContext],
+    classes: dict[str, frozenset[str]],
+    runes: dict[str, Rune],
+    ledger_path: Path,
+    issues: list[SpecIssue],
+) -> None:
+    """Hold every right-facing ligature omission (`_ligature_omissions`) to the ledger at `ledger_path`. A right-facing selector is never expanded to the ligatures that begin with a letter it names (`_expand_ligature_lefts`), so leaving one out is either the author's decision or a record that missed it, and the ledger lists the decisions. An omission the ledger does not list is refused at the selector, with the line that would list it, and a ledger entry that matches no omission is refused at the entry, so the ledger never outlives the records it vouches for. A missing ledger lists nothing."""
+    ledger = _FileContext(ledger_path, issues) if ledger_path.is_file() else None
+    listed = _ledger_entries(ledger) if ledger is not None else {}
+    omissions = _ligature_omissions(
+        {name: context.data for name, context in contexts.items()}, classes, runes
+    )
+    grouped: dict[tuple[str, str, str], list[_Omission]] = {}
+    for omission in omissions:
+        if omission.key() not in listed:
+            grouped.setdefault((omission.rune, omission.path, omission.lead), []).append(omission)
+    label = ledger.file if ledger is not None else str(ledger_path)
+    for (rune_name, path, _lead), group in grouped.items():
+        contexts[rune_name].error(path, _omission_message(group, label))
+    found = {omission.key() for omission in omissions}
+    for key, (index, entry) in listed.items():
+        if key not in found and ledger is not None:
+            ledger.error(
+                f"[{index}]",
+                f"this entry matches no omission: no {_flow(entry['record'])} record of {entry['rune']} names {entry['lead']} at {entry['selector']} and leaves out {entry['ligature']}. The ligature was added there, the letter dropped, the record changed, or the ligature can no longer join in that place; delete this entry. A changed record that still leaves the ligature out is reported again with its new line.",
+            )
+
+
+def _ledger_entries(ledger: _FileContext) -> dict[str, tuple[int, dict]]:
+    """Return the ligature-omission ledger's entries by `_Omission.key`, each with its index, reporting a ledger that is not a list, an entry of the wrong shape and a repeated entry."""
+    entries = ledger.data if ledger.data is not None else []
+    if not isinstance(entries, list):
+        ledger.error("", "the ligature-omission ledger is a YAML list of entries")
+        return {}
+    listed: dict[str, tuple[int, dict]] = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or set(entry) != set(_OMISSION_KEYS):
+            ledger.error(
+                f"[{index}]",
+                f"an entry is a mapping of exactly {', '.join(_OMISSION_KEYS)}, as the loader prints it: - {{rune: qsShe, record: {{kind: contract, exit: baseline, by: 1}}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsEat}}",
+            )
+            continue
+        key = _omission_key(*(entry[name] for name in _OMISSION_KEYS))
+        if key in listed:
+            ledger.error(f"[{index}]", f"this entry repeats [{listed[key][0]}]; delete it")
+            continue
+        listed[key] = (index, entry)
+    return listed
 
 
 def outgoing_policy_record(record: PolicyRecord, source: Stance, target_stance: str) -> PolicyRecord | None:
@@ -1931,7 +2336,7 @@ def _resolve_groups(
 
 
 def _pad_left_targets(raw: dict) -> list[tuple[str, str, str, Bitmap]]:
-    """Return each `policy.pad_left` record's stance, that stance's one exit height, and the name and rows of its padded bitmap: the stance's own rows with `by` blank columns in front, which the record binds on that exit (doc/engine-design.md section 3.3)."""
+    """Return each `policy.pad_left` record's stance, that stance's one exit height, and the name and rows of its padded bitmap: the stance's own rows with `by` blank columns in front, which the record binds on that exit."""
     stances = raw.get("stances") or {}
     rows = _stance_rows(raw)
     targets = []
@@ -2114,16 +2519,20 @@ def _flag_duplicate_groups(contexts: list[_FileContext], runes: dict[str, Rune])
         if len(owners) > 1:
             described = ", ".join(f"{rune}.{group}" for rune, group in owners)
             warnings.warn(
-                f"rune-local groups with identical membership across files: {described}; candidates for a predicate class (doc/engine-design.md section 2)",
+                f"rune-local groups with identical membership across files: {described}; candidates for one predicate class in glyph_data/script.yaml, which holds the only sets shared across runes",
                 SpecWarning,
                 stacklevel=2,
             )
 
 
 def load_spec(
-    runes_dir: Path, registry_path: Path, schema_dir: Path, glyphs_path: Path = DEFAULT_KERN_GLYPHS_PATH
+    runes_dir: Path,
+    registry_path: Path,
+    schema_dir: Path,
+    glyphs_path: Path = DEFAULT_KERN_GLYPHS_PATH,
+    omissions_path: Path | None = None,
 ) -> ResolvedSpec:
-    """Load the rune files under `runes_dir` and the registry at `registry_path` into a `ResolvedSpec`, with the registry's kern glyphs read from the glyph file at `glyphs_path` (`_load_kern_glyphs`), which a registry that lists none never opens."""
+    """Load the rune files under `runes_dir` and the registry at `registry_path` into a `ResolvedSpec`, with the registry's kern glyphs read from the glyph file at `glyphs_path` (`_load_kern_glyphs`), which a registry that lists none never opens. The right-facing ligature omissions are held to the ledger at `omissions_path` (`_check_ligature_omissions`): the checkout's own store to `DEFAULT_LIGATURE_OMISSIONS_PATH` when none is given, and any other store, such as a fixture's or an accepted snapshot's, only when one is."""
     issues: list[SpecIssue] = []
     rune_checker = _load_schema(schema_dir, "rune.schema.json")
     script_checker = _load_schema(schema_dir, "script.schema.json")
@@ -2205,6 +2614,12 @@ def load_spec(
     if issues:
         raise SpecError.from_issues(issues)
     context_by_rune = {context.data["rune"]: context for context in contexts}
+    if omissions_path is None and runes_dir.resolve() == DEFAULT_RUNES_DIR.resolve():
+        omissions_path = DEFAULT_LIGATURE_OMISSIONS_PATH
+    if omissions_path is not None:
+        _check_ligature_omissions(context_by_rune, classes, runes, omissions_path, issues)
+        if issues:
+            raise SpecError.from_issues(issues)
     kern_glyph_names = tuple(registry_raw.get("kern_glyphs") or ())
     _check_kern(runes, context_by_rune, classes, frozenset(kern_glyph_names))
     if issues:

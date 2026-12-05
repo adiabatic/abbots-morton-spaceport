@@ -504,7 +504,7 @@ def test_tea_jai_clearance_does_not_enter_the_isolated_overlay(real_spec):
             assert item.cell.adjustments == ()
 
 
-# The orphaned-·Tea windows (doc/engine-design.md §3.4). In ·Day·Tea·Utter·Low and ·Oy·Tea·Utter·Low the predecessor would leave its baseline exit unjoined expecting ·Tea to join forward into ·Utter, and qsUtter's ·Low-scoped prefer then refuses that entry, leaving ·Tea joined on neither side. The three-letter `then:` chains on qsDay.policy.prefer[1] and qsOy/qsTea_qsOy.policy.prefer[0] keep the predecessor's exit in those windows, which matches the old font's `·Day ~b~ ·Tea | ·Utter.alt ~b~ ·Low` grouping. The other windows check that the predecessor still leaves its exit unjoined everywhere else. The depth-4 rows show the same change one letter further on: the entry-live exception in qsDay.policy.prefer[5] reads the fourth raw glyph, so in ·Pea·Day·Tea·Utter·Tea·May ·Day leaves its exit unjoined and ·Tea joins forward into ·Utter when the fourth letter after ·Day is one that would otherwise leave ·Utter joined on neither side (the innermost `then:` list of qsDay.policy.prefer[5]). ·Day keeps its exit when the tail can still join (·Pea, or the end of the text), and under ss03 ·Utter joins the following ·Tea at the x-height. These windows are five and six letters long, past the four-letter maximum length of the string replay and the conformance sweep, so only these rows check them.
+# The orphaned-·Tea windows. In ·Day·Tea·Utter·Low and ·Oy·Tea·Utter·Low the predecessor would leave its baseline exit unjoined expecting ·Tea to join forward into ·Utter, and qsUtter's ·Low-scoped prefer then refuses that entry, leaving ·Tea joined on neither side. The three-letter `then:` chains on qsDay.policy.prefer[1] and qsOy/qsTea_qsOy.policy.prefer[0] keep the predecessor's exit in those windows, which matches the old font's `·Day ~b~ ·Tea | ·Utter.alt ~b~ ·Low` grouping. The other windows check that the predecessor still leaves its exit unjoined everywhere else. The depth-4 rows show the same change one letter further on: the entry-live exception in qsDay.policy.prefer[5] reads the fourth raw glyph, so in ·Pea·Day·Tea·Utter·Tea·May ·Day leaves its exit unjoined and ·Tea joins forward into ·Utter when the fourth letter after ·Day is one that would otherwise leave ·Utter joined on neither side (the innermost `then:` list of qsDay.policy.prefer[5]). ·Day keeps its exit when the tail can still join (·Pea, or the end of the text), and under ss03 ·Utter joins the following ·Tea at the x-height. These windows are five and six letters long, past the four-letter maximum length of the string replay and the conformance sweep, so only these rows check them.
 
 
 ORPHANED_TEA_ROWS = (
@@ -600,7 +600,7 @@ def test_orphaned_tea_depth4_windows(real_labels, sequence, features, expected):
     assert real_labels[(sequence, features)] == expected
 
 
-# The §5.7 late-formation guard over the loaded rune YAML. The Manual pin `·Day | ·Utter.alt ·Low` (site/the-manual.html) is the case against unconditional formation: the ·Day+Utter ligature exits only at the x-height, ·Low enters only at the baseline, and only the unformed alternate ·Utter can make the baseline join. The guard withholds formation there, and qsUtter.policy.prefer[2] (a follower prefer, §5.9) makes ·Day withhold its exit so the alternate ·Utter can join ·Low.
+# The late-formation guard over the loaded rune YAML. The Manual pin `·Day | ·Utter.alt ·Low` (site/the-manual.html) is the case against unconditional formation: the ·Day+Utter ligature exits only at the x-height, ·Low enters only at the baseline, and only the unformed alternate ·Utter can make the baseline join. The guard withholds formation there, and qsUtter.policy.prefer[2] (a follower prefer) makes ·Day withhold its exit so the alternate ·Utter can join ·Low.
 
 
 def test_late_formation_yields_before_low(real_labels):
@@ -763,7 +763,7 @@ def test_ligature_left_admits_trailing_family_scopes(real_labels, sequence, expe
 
 
 def test_resolve_record_breaks_the_tea_oy_it_no_conflict(real_labels):
-    """A resolve record against a named record (§5.8): qsTea_qsOy's resolve against qsIt's `withhold-before-no-after-oy` prefer picks the ligature's baseline exit in the tied ·It·No windows, so the ligature renders like the approved bare-·Oy case instead of raising E-INCOMPARABLE."""
+    """A resolve record against a named record: qsTea_qsOy's resolve against qsIt's `withhold-before-no-after-oy` prefer picks the ligature's baseline exit in the tied ·It·No windows, so the ligature renders like the approved bare-·Oy case instead of raising E-INCOMPARABLE."""
     assert real_labels[("qsTea qsOy qsIt qsNo qsAh", ())] == (
         "qsTea_qsOy.sole.ex-y0",
         "qsIt.sole.en-y0",
@@ -773,12 +773,38 @@ def test_resolve_record_breaks_the_tea_oy_it_no_conflict(real_labels):
 
 
 def test_resolve_record_flips_both_nos_before_gay(real_labels):
-    """A doubled letter's resolve against its own record (§5.8): qsNo's resolve against its own `flipped-before-gay`, which the follower's position gathers, picks the first ·No's baseline exit, so word-initial ·No·No·Gay settles as `·No.alt ~b~ ·No.alt ~b~ ·Gay` instead of raising E-INCOMPARABLE."""
+    """A doubled letter's resolve against its own record: qsNo's resolve against its own `flipped-before-gay`, which the follower's position gathers, picks the first ·No's baseline exit, so word-initial ·No·No·Gay settles as `·No.alt ~b~ ·No.alt ~b~ ·Gay` instead of raising E-INCOMPARABLE."""
     assert real_labels[("qsNo qsNo qsGay", ())] == (
         "qsNo.flipped.ex-y0",
         "qsNo.flipped.en-y0.ex-y0",
         "qsGay.sole.en-y0.en-con-1",
     )
+
+
+# Cells that no record names a context for: capability, the window join count, and yielding prefers decide them. Each row is (sequence, position, the settled cell at that position).
+EMERGENT_CELL_ROWS = (
+    # qsNo's one yielding prefer for `flipped` after a baseline-joined ·It gives three behaviors. Alone, both junction heights score one join, so the prefer breaks the tie.
+    ("qsIt qsNo", 1, "qsNo.flipped.en-y0"),
+    # Before ·Owe the x-height path scores a second join, so `loop` wins before the prefer is consulted.
+    ("qsIt qsNo qsOwe", 1, "qsNo.loop.en-y5.ex-y5"),
+    # A baseline join into ·It leaves ·It only its x-height exit, so capability decides, not preference.
+    ("qsDay qsIt qsNo", 2, "qsNo.loop.en-y5"),
+    # ·They+Utter's entry row does not accept ·May, so the lookahead closure leaves ·May no exit before anything commits.
+    ("qsMay qsThey qsUtter", 0, "qsMay.loop"),
+    # ·Gay's (x-height entry, baseline exit) cell is the only one that takes ·Utter's x-height exit and joins ·Low, so it beats the exit-declined cell on window join count.
+    ("qsUtter qsGay qsLow qsIt", 1, "qsGay.sole.en-y5.ex-y0"),
+    # qsHe's cell-grain prefer, gathered at ·Day's position as a follower prefer, breaks the one-join tie toward ·He's forward join.
+    ("qsDay qsHe qsDay", 1, "qsHe.full.ex-y0"),
+    # ·-ing does not accept ·He, so ·He's forward join scores nothing and the window join count has ·Day join ·He.
+    ("qsDay qsHe qsIng", 1, "qsHe.full.en-y0"),
+)
+
+
+@pytest.mark.parametrize(
+    ("sequence", "position", "expected"), EMERGENT_CELL_ROWS, ids=[row[0] for row in EMERGENT_CELL_ROWS]
+)
+def test_emergent_cells(real_labels, sequence, position, expected):
+    assert real_labels[(sequence, ())][position] == expected
 
 
 # Every window the real-spec tables above name, settled in one batch: one guard sweep and one `settle_sequences` call, six positions deep. A test that asks `real_labels` for a window not listed here gets a KeyError.
@@ -802,6 +828,7 @@ REAL_WINDOWS = tuple(
             *((names, ()) for names, _expected in LIGATURE_TRANSPARENT_PEA_ROWS),
             ("qsTea qsOy qsIt qsNo qsAh", ()),
             ("qsNo qsNo qsGay", ()),
+            *((names, ()) for names, _position, _expected in EMERGENT_CELL_ROWS),
             ("qsBay qsMay", ()),
             *(
                 (names, features)

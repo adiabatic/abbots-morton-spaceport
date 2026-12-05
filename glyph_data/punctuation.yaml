@@ -1,5 +1,6 @@
-# Kern lists that several kern glyphs share (doc/kerning-design.md section 9): each group's marks take its `kern:` records below their own, and a narrower group's below a broader one's.
+# Kern lists that several kern glyphs share (`glyphKernGroups` in engine/schema/rune.schema.json): each group's marks take its `kern:` records below their own, and a narrower group's below a broader one's.
 kern_groups:
+  # The mark-side Senior tightening. engine/pipeline/font_assembly.py trims a pixel off the right side of every Quikscript letter's advance, which reaches a letter before a mark and never a mark before a letter, and a mark keeps its full advance beside Latin text and other marks, so this group's one record pulls every rune a pixel closer to each mark the font draws at its full advance. The angle parentheses are outside it because the font trims their advance as it trims a letter's.
   untightened:
     except: [qsAngleParenLeft, qsAngleParenRight]
     kern:

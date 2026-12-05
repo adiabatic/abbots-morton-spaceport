@@ -355,6 +355,32 @@ class TestTheFullFont:
         with pytest.raises(compile_font.FontSourceError, match="he-before-a"):
             compile_font.load_font_sources(tmp_path)
 
+    def test_glyph_names_that_reach_a_code_point_load(self, tmp_path):
+        names = [
+            "a.prop",
+            "aacute.prop",
+            "uni00E9.prop",
+            "u1F310.prop",
+            "periodcentered.lowered.prop",
+            "U.prop.narrow",
+        ]
+        (tmp_path / "glyph_data").mkdir()
+        (tmp_path / "glyph_data" / "extra.yaml").write_text(
+            "glyphs:\n" + "".join(f"  {name}: {{bitmap: ['#']}}\n" for name in names)
+        )
+        assert list(compile_font.load_font_sources(tmp_path).glyphs) == names
+
+    def test_a_glyph_whose_name_reaches_no_code_point_is_refused(self, tmp_path):
+        (tmp_path / "glyph_data").mkdir()
+        (tmp_path / "glyph_data" / "extra.yaml").write_text(
+            "glyphs:\n  a.prop: {bitmap: ['#']}\n  notaname.prop: {bitmap: ['#']}\n  notaname.alt: {bitmap: ['#']}\n"
+        )
+        with pytest.raises(
+            compile_font.FontSourceError,
+            match=r"glyph_data/extra\.yaml: the glyph names notaname\.prop, notaname\.alt reach no code point: .* postscript_glyph_names\.yaml",
+        ):
+            compile_font.load_font_sources(tmp_path)
+
     def test_the_registry_beside_the_glyph_files_is_not_read_as_one(self, tmp_path):
         """The registry sits in glyph_data/ beside the glyph files and carries none of a glyph file's top-level keys, which `font_assembly.load_glyph_data` refuses, so the font compile's file list (`fingerprint.font_data_paths`) and a directory load (`font_assembly.NON_GLYPH_FILE_NAMES`) both leave it out by name."""
         from engine.pipeline import fingerprint, font_assembly, spec_load

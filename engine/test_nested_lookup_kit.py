@@ -181,8 +181,8 @@ class TestTheCases:
                 ), index
                 assert {subtable.Format for subtable in inner} == {chain.format}, index
 
-    def test_the_cases_cover_what_the_design_document_says_was_asked(self):
-        """`doc/engine-design.md` §7 lists what the kit asks: lookahead of one to four glyphs in each nested format, backtrack in each nested format, the outer lookup in each format, Extension on either or both lookups, and nesting two and three levels deep. One control has no nesting."""
+    def test_the_cases_cover_what_the_kit_asks(self):
+        """The kit asks about lookahead of one to four glyphs in each nested format, backtrack in each nested format, the outer lookup in each format, Extension on either or both lookups, and nesting two and three levels deep. One control has no nesting."""
         by_group: dict[str, list[kit.Case]] = {}
         for case in CASES:
             by_group.setdefault(case.group, []).append(case)

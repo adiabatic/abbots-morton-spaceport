@@ -30,7 +30,7 @@ from engine.tools import sweep_exec
 CONFIGS = ("default", "ss03")
 
 
-# An alphabet of the mini spec whose settlement lookup feaLib compiles into fewer subtables than `pack_gsub.MIN_SUBTABLES`, so `pack_gsub.pack_font` leaves it undispatched. It holds a ligature, as every build must (`doc/perf-check.md` § The fault kit).
+# An alphabet of the mini spec whose settlement lookup feaLib compiles into fewer subtables than `pack_gsub.MIN_SUBTABLES`, so `pack_gsub.pack_font` leaves it undispatched. It holds a ligature, as every build must (`test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature` in `engine/test_fault_kit.py`).
 UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
 
 

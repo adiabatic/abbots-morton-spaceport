@@ -16,15 +16,15 @@ This is the plan for adding readable documentation to `rune.schema.json`, the sc
 **The only reader of this documentation is the owner (Nathan).** There is no third-party reader to write for. So:
 
 - Assume fluency in the project’s own vocabulary: ·Letter names, `qsName` families, _stance_, _ductus_, _ink_, _trait_, _half_/_alt_, _anchor_, _junction_. Don’t re-teach font internals the owner already knows.
-- **Do** explain the schema-specific mechanisms the owner does _not_ keep in mind: what an `unlock` does, what `unjoined: safe` promises, what `ok` and `split` mean on an `extend`, and so on.
+- **Do** explain the schema-specific mechanisms the owner does _not_ keep in mind: what an `unlock` does, what `unjoined: safe` promises, what `ok` means on an `extend`, and so on.
 - **Don’t use “drawing” as a noun in prose** (R39). It reads as an undefined term. Say `bitmap` or use a plain verb. The `drawing` `$def` name and its `$ref`s stay, since they are structure and not prose, and verbs such as “redraws” and “draws” are fine.
-- **Put the terse reference first, and put the reason right after it.** The owner does not want to read `model.py` docstrings or the engine design to find out why a key exists, so the reason goes where the owner is already looking.
+- **Put the terse reference first, and put the reason right after it.** The owner does not want to read `model.py` docstrings or another document to find out why a key exists, so the reason goes where the owner is already looking.
 
 Each `description` string has two parts: a short lead that says what the thing _is_, followed in the same string by why it exists and how it works, so both appear together. There is no separate explanation document for the owner to open. This departs from Diátaxis because there is one reader, who prefers convenience to a clean separation.
 
 ### D2 — Delivery surface: editor-hover tooltips
 
-The descriptions are read as **hover tooltips in VS Code** while editing a rune YAML file. The Red Hat YAML extension resolves `$schema` to `rune.schema.json` and shows the matching key’s `description`. Writing for one editor sets these limits:
+The descriptions are read as **hover tooltips in VS Code** while editing a rune YAML file. Writing for one editor sets these limits:
 
 - **Use Markdown.** VS Code renders the `description` as Markdown in the hover, so backticks, **bold**, and bullet lists display correctly. There is no need to write for a plain-text fallback. Keep it short, because a hover is a small floating box: a lead sentence plus the reason, and perhaps a short bullet list.
 - **Keep each description self-contained.** It should need no scrolling or clicking through.
@@ -92,4 +92,4 @@ The reasoning behind each hover is in the `git log` of `rune.schema.json`.
 
 ## Health note
 
-Don’t investigate `engine/` suite failures unrelated to the schema here. `make test` does not cover `engine/`, so run the schema-loading tests directly (`uv run pytest engine/test_spec_load.py -n auto --dist worksteal`) or run `make test-engine`.
+Don’t investigate `engine/` suite failures unrelated to the schema here.

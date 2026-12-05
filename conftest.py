@@ -66,6 +66,15 @@ def _publish_fonts() -> None:
     _font_cache["_published"] = True
 
 
+# The earliest hook a conftest runs, before pytest parses the command line whole, so a session in another interpreter stops here even when that interpreter lacks pytest-xdist and would otherwise stop on `-n` as an unknown argument (`pytest_guards.foreign_environment`).
+def pytest_addoption(parser: pytest.Parser) -> None:
+    from engine.tools import pytest_guards
+
+    refusal = pytest_guards.foreign_environment(ROOT, os.environ, sys.prefix, sys.path)
+    if refusal is not None:
+        raise pytest.UsageError(refusal)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     # Under xdist the controller runs no tests, so it never triggers the lazy publish in _pin_fonts. Publish once here, before the workers spawn, and mark the fonts published so each worker skips the publish it would otherwise run before its first pin.
     if hasattr(config, "workerinput"):
@@ -91,11 +100,25 @@ def pytest_configure(config: pytest.Config) -> None:
         raise pytest.UsageError("pyright type check failed (see output above)")
 
 
+# Only a session that runs its tests in its own process collects here: an xdist controller collects nothing, and a worker has `workerinput`. A collect-only session runs nothing, so it is never refused. The count is of the files whose items survived deselection (`-k`, `-m`, node ids), so `-n 0` on one id in a large file passes (`pytest_guards.serial_session`).
+def pytest_collection_finish(session: pytest.Session) -> None:
+    config = session.config
+    if hasattr(config, "workerinput") or config.option.collectonly:
+        return
+    from engine.tools import pytest_guards
+
+    files = len({item.path for item in session.items})
+    refusal = pytest_guards.serial_session(files, os.environ, xdist=config.pluginmanager.has_plugin("xdist"))
+    if refusal is not None:
+        raise pytest.UsageError(refusal)
+
+
 # What one font-suite worker holds at its peak. Nothing here divides by it, because the cores limit this pool before memory does (see the hook below). The artifact cycle reads it to estimate `make test`'s pool as a co-resident term when another step shares the machine. Its measurement set is the peak-RSS summary line below, which measured these workers at 0.11–0.33 GB each across runs; the constant is the highest reading rounded up to the tenth of a gigabyte, for the reason kernel_exec.DELTA_SLOT_BYTES errs high: a per-unit cost that errs low can put the machine into swap, while one that errs high only narrows a pool.
 FONT_SUITE_WORKER_BYTES = 400_000_000
 
 
-# Returns the machine's usable cores for `-n auto` everywhere in the repo: the cores this process may run on, counting the affinity mask and any cgroup CPU quota, which os.cpu_count() ignores. A font-suite worker costs only FONT_SUITE_WORKER_BYTES, so the cores limit that pool before memory does. No engine-suite worker reads a live build artifact (engine/conftest.py's audit guard checks this), so `uv run pytest engine/`, a single engine test file, a mixed `pytest engine/ test/`, and `pytest .` all get the same width. memory_budget is imported inside the hook because every pytest run loads this file but only runs that request `-n auto` call the hook. This firstresult hook overrides xdist's own, which is where PYTEST_XDIST_AUTO_NUM_WORKERS is normally read, so this hook reads the variable itself. The variable overrides the default in every collection mode.
+# Returns the machine's usable cores for `-n auto` everywhere in the repo: the cores this process may run on, counting the affinity mask and any cgroup CPU quota, which os.cpu_count() ignores. A font-suite worker costs only FONT_SUITE_WORKER_BYTES, so the cores limit that pool before memory does. No engine-suite worker reads a live build artifact (engine/conftest.py's audit guard checks this), so `uv run pytest engine/`, a single engine test file, a mixed `pytest engine/ test/`, and `pytest .` all get the same width. memory_budget is imported inside the hook because every pytest run loads this file but only runs that request `-n auto` call the hook. This firstresult hook overrides xdist's own, which is where PYTEST_XDIST_AUTO_NUM_WORKERS is normally read, so this hook reads the variable itself. The variable overrides the default in every collection mode. This hook and `pytest_testnodedown` are optional, as is engine/conftest.py's, so a session run with `-p no:xdist` registers them without the plugin that defines them and runs serially.
+@pytest.hookimpl(optionalhook=True)
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
     override = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
     if override:
@@ -129,6 +152,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> Generator[
     return result
 
 
+@pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node, error) -> None:
     payload = getattr(node, "workeroutput", None) or {}
     peak = payload.get("peak_rss_bytes")

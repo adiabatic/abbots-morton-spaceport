@@ -170,10 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Fingerprint one tree's outputs for the acceptance bar's same-output reading."
     )
-    parser.add_argument("--root", type=Path, required=True, help="the tree under test (a scratch clone)")
-    parser.add_argument(
-        "--out", type=Path, required=True, help="where to write the ams-perf-fingerprint/1 JSON"
-    )
+    parser.add_argument("--root", type=Path, required=True, help="the tree under test")
+    parser.add_argument("--out", type=Path, required=True, help=f"where to write the {FORMAT} JSON")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     table, fingerprint = tree_modules(root)

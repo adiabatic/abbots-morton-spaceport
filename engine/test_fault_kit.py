@@ -78,7 +78,7 @@ def _manifest(directory: Path, rows: list[dict], patches: dict[str, str], gates:
 
 
 def _selection_kit(tmp_path: Path):
-    """A tree whose gates have small import closures, and three rows shaped like §10's: 01 a crate fault caught by the replay and the sweep with the witness unreached, 05 a Python fault caught by read-back and the sweep, 08 a Python fault only read-back catches."""
+    """A tree whose gates have small import closures, and three rows shaped like the manifest's: 01 a crate fault caught by the replay and the sweep with the witness unreached, 05 a Python fault caught by read-back and the sweep, 08 a Python fault only read-back catches."""
     tree = tmp_path / "tree"
     (tree / "engine" / "pipeline").mkdir(parents=True)
     for name, source in MODULES.items():
@@ -87,7 +87,6 @@ def _selection_kit(tmp_path: Path):
     def row(row_id: str, steps: list[dict], **extra) -> dict:
         return {
             "id": row_id,
-            "section10": int(row_id),
             "slug": f"fault-{row_id}",
             "patch": f"faults/{row_id}.patch",
             "alphabet": ["qsAh"],
@@ -240,7 +239,6 @@ def _fault_row(row_id: str, alphabet: list[str], argv: list[str] | None = None) 
     """A row whose step the stub catches, once the patch sets its fault flag, by exiting 1 with a summary naming qsAh."""
     return {
         "id": row_id,
-        "section10": int(row_id),
         "slug": "fault-flag-set",
         "patch": f"faults/{row_id}.patch",
         "alphabet": alphabet,
@@ -654,7 +652,7 @@ def _misfits(patch_text: str, root: Path) -> list[str]:
 
 @pytest.mark.parametrize("row", fault_kit.load_manifest().rows, ids=lambda row: row.id)
 def test_every_rows_patch_applies_to_the_work_tree(row):
-    """The kit applies each row's patch to its tree, a copy of this work tree, and reports a patch that does not apply as `stale-patch`, so the fault the row stands for goes unexercised; but the kit runs only by hand. This applies each row's patch to the work tree's files as `git apply --check` does (`_misfits`), so an edit that moves the lines a patch names fails here, in a gate that runs on that edit, and the patch is re-authored in the same change (`doc/perf-check.md` § The fault kit). It reads the patch and the files it patches in this process, where a spawned `git apply` would leave the test's inputs untraced, so the contracts lane reruns it on an edit to either."""
+    """The kit applies each row's patch to its tree, a copy of this work tree, and reports a patch that does not apply as `stale-patch`, so the fault the row stands for goes unexercised; but the kit runs only by hand. This applies each row's patch to the work tree's files as `git apply --check` does (`_misfits`), so an edit that moves the lines a patch names fails here, in a gate that runs on that edit, and the patch is re-authored in the same change, by redoing the old patch's edit by hand and writing `git diff` over the row's patch file. It reads the patch and the files it patches in this process, where a spawned `git apply` would leave the test's inputs untraced, so the contracts lane reruns it on an edit to either."""
     assert _misfits(row.patch_file.read_text(encoding="utf-8"), fault_kit.ROOT) == []
 
 

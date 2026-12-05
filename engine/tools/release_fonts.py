@@ -2,7 +2,7 @@
 
 The fonts are built on the author's machine, because the Senior's table build needs more memory than a GitHub-hosted runner has (`make job-costs` reports what it holds), and CI publishes them. This command uploads them with a manifest to a draft release for the tag `release/<version>`; pushing that tag runs .github/workflows/deploy.yml, which finds the draft, checks the fonts it downloads (`verify`, below), makes the WOFF2s, deploys the site, attaches the release zip and publishes the draft. HACKING.md § Cutting a release gives the order of the whole release.
 
-The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.000`, the X.YYY form the bump skills keep), and it names the tag and the FONTLOG.md heading. Without `--apply` the command is a dry run: it prints every check, every refusal `--apply` would make and what `--apply` would do, the manifest included, writes nothing, and exits 1 when `--apply` would refuse. Its refusals, each with nothing written:
+The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.000`, the X.YYY form engine/tools/bump_version.py keeps), and it names the tag and the FONTLOG.md heading. Without `--apply` the command is a dry run: it prints every check, every refusal `--apply` would make and what `--apply` would do, the manifest included, writes nothing, and exits 1 when `--apply` would refuse. Its refusals, each with nothing written:
 
 - the version is missing or not of the form X.YYY;
 - the working tree is not clean (an untracked file counts, since the build reads the tree), or HEAD is on no branch of origin as last fetched, so the tag would name a commit the remote does not have;
@@ -31,14 +31,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
-
 from engine.pipeline import build_family, fingerprint, spec_load
 from engine.pipeline.compile_font import FontSourceError
 from engine.tools import build_fonts
+from engine.tools.bump_version import VERSION_FORM, metadata_version
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-METADATA = Path("glyph_data") / "metadata.yaml"
 FONTLOG = Path("FONTLOG.md")
 SITE = Path("site")
 REMOTE = "origin"
@@ -52,7 +50,6 @@ APPLY_COMMAND = f"{MAKE_TARGET} ARGS=--apply"
 REHEARSE_APPLY_COMMAND = f"{MAKE_TARGET} ARGS='--rehearse --apply'"
 REHEARSE_DELETE_COMMAND = f"{MAKE_TARGET} ARGS='--rehearse --delete --apply'"
 WORKFLOW_FILE = "deploy.yml"
-VERSION_FORM = re.compile(r"\d+\.\d{3}")
 NAME_ID_5_FORM = re.compile(r"Version (\d+(?:\.\d+)?)")
 RELEASES_ENDPOINT = "repos/{owner}/{repo}/releases"
 RELEASE_FIELDS = ".[] | {id, tag_name, draft, html_url} | @json"
@@ -158,22 +155,6 @@ def release_font_names() -> list[str]:
         for font in build_fonts.FONTS
         for style, _bold in build_family.STYLES
     ]
-
-
-def metadata_version(root: Path) -> str | None:
-    """The `metadata.version` scalar of glyph_data/metadata.yaml as written, or None when the file or the key is missing. YAML reads `16.000` as the float 16.0, so the node's text is read instead of its value."""
-    try:
-        node: yaml.Node | None = yaml.compose((root / METADATA).read_text(encoding="utf-8"))
-    except OSError, yaml.YAMLError:
-        return None
-    for key in ("metadata", "version"):
-        if not isinstance(node, yaml.MappingNode):
-            return None
-        node = next(
-            (value for name, value in node.value if isinstance(name, yaml.ScalarNode) and name.value == key),
-            None,
-        )
-    return node.value if isinstance(node, yaml.ScalarNode) else None
 
 
 def changelog_section(text: str, version: str) -> str | None:
@@ -351,7 +332,7 @@ def _check_fontlog(release: Release, root: Path) -> None:
     heading = f"`### {release.version}`"
     if section is None:
         release.refuse_release(
-            f"FONTLOG.md has no {heading} heading, which the workflow takes the release notes from; the bump-minor and bump-major skills open one",
+            f"FONTLOG.md has no {heading} heading, which the workflow takes the release notes from; `make bump-minor` and `make bump-major` open one",
             f"FONTLOG.md has no {heading} heading{relaxed}",
         )
     elif not section.strip():
@@ -392,7 +373,7 @@ def _check_release_and_tag(release: Release, runner: Runner) -> None:
         if published:
             url = published[0].get("html_url", "")
             release.refuse_release(
-                f"{tag} is already a published release ({url}); bump the version with the bump-minor or bump-major skill",
+                f"{tag} is already a published release ({url}); bump the version with `make bump-minor` or `make bump-major`",
                 f"{tag} is already a published release ({url}); a rehearsal uploads to {release.tag} and leaves it alone",
             )
         else:

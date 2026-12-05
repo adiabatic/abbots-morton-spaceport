@@ -1,4 +1,4 @@
-# The fault kit's manifest: every row of doc/engine-design.md §10 that some gate catches, as a patch against the current head, with the gates that catch it and the steps that reach them. engine/tools/fault_kit.py's docstring describes the format and how a row runs; §10 describes each fault. Each row's alphabet is the smallest the kit, run on the row, found to keep the row's rule shape and what every unfaulted build needs (doc/perf-check.md § The fault kit).
+# The fault kit's manifest: every injected fault that some gate catches, as a patch against the current head, with the gates that catch it and the steps that reach them. engine/tools/fault_kit.py's docstring describes the format and how a row runs; each row's slug says what its fault does. Each row's alphabet is the smallest the kit, run on the row, found to keep the row's rule shape and what every unfaulted build needs.
 format: ams-fault-kit/1
 gates:
   enumeration: {modules: [engine.pipeline.kernel_exec], crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py]}
@@ -11,7 +11,6 @@ gates:
   deep-replay: {modules: [engine.tools.deep_replay], crate: true, files: []}
 rows:
   - id: "01"
-    section10: 1
     slug: third-slot-forced-dead-ah-before-gay-no
     patch: faults/01.patch
     alphabet: [qsPea, qsTea, qsGay, qsSee, qsNo, qsAh, qsOy, qsUtter, qsSee_qsUtter]
@@ -31,7 +30,6 @@ rows:
         require: {output: [font conformance failed, qsAh]}
         detail: {files: {engine/out/build/conform_summary.json: ['"pass": false']}}
   - id: "02"
-    section10: 2
     slug: product-row-dropped-awe-after-ah-before-at-may
     patch: faults/02.patch
     alphabet: [qsPea, qsTea, qsSee, qsMay, qsAt, qsAh, qsAwe, qsUtter, qsSee_qsUtter]
@@ -50,7 +48,6 @@ rows:
         require: {output: [font conformance failed, qsAwe]}
         detail: {files: {engine/out/build/conform_summary.json: ['"pass": false']}}
   - id: "03"
-    section10: 3
     slug: right1-unpinned-ye-loop-before-see
     patch: faults/03.patch
     alphabet: [qsPea, qsTea, qsSee, qsYe, qsUtter, qsSee_qsUtter]
@@ -62,7 +59,6 @@ rows:
         require: {output: ["the kernel exited 1 on build-tables:", E-UNACCEPTED-EXIT, qsSee]}
         detail: {output: [qsYe.loop.ex-y0 committed an exit at baseline but qsSee has no acceptor cell]}
   - id: "04"
-    section10: 4
     slug: member-settles-apart-bay-after-extended-utter
     patch: faults/04.patch
     alphabet: [qsPea, qsBay, qsTea, qsDay, qsGay, qsSee, qsIt, qsUtter, qsDay_qsUtter]
@@ -76,7 +72,6 @@ rows:
         require: {output: ["deep replay: the tables disagree with the engine", qsBay]}
         detail: {output: [qsUtter qsBay qsGay qsIt qsPea, "settlement says qsBay.sole.en-y5.ex-y0, rules say qsBay.sole.en-y5"]}
   - id: "05"
-    section10: 5
     slug: settle-rules-swapped-in-fea-text-alone
     patch: faults/05.patch
     alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
@@ -96,7 +91,6 @@ rows:
         require: {output: [font conformance failed, qsAh]}
         detail: {files: {engine/out/build/conform_summary.json: ['"pass": false']}}
   - id: "06"
-    section10: 6
     slug: settle-rules-swapped-in-plan-text-and-mirror
     patch: faults/06.patch
     alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
@@ -115,7 +109,6 @@ rows:
         require: {output: [font conformance failed, qsAh]}
         detail: {files: {engine/out/build/conform_summary.json: ['"pass": false']}}
   - id: "07"
-    section10: 7
     slug: lookahead-glyph-moved-between-packed-classes
     patch: faults/07.patch
     alphabet: [qsPea, qsTea, qsSee, qsAh, qsUtter, qsOoze, qsSee_qsUtter]
@@ -135,7 +128,6 @@ rows:
         require: {output: [font conformance failed]}
         detail: {output: [E67E], files: {engine/out/build/conform_summary.json: ['"pass": false']}}
   - id: "08"
-    section10: 8
     slug: zwnj-boundary-row-omitted-ah-before-fee
     patch: faults/08.patch
     alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
@@ -150,7 +142,6 @@ rows:
         detail:
           files: {engine/out/build/readback_summary.json: ["settle: qsAh ", expected a piece of plan rule, "[] [{qsFee}, {periodcentered space uni200C}] -> qsAh.sole.ex-y5"]}
   - id: "09"
-    section10: 9
     slug: third-lookahead-emitted-as-boundary-class
     patch: faults/09.patch
     alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
@@ -165,7 +156,6 @@ rows:
         detail:
           files: {engine/out/build/readback_summary.json: ["settle: qsAh ", expected a piece of plan rule, "{qsTea.ss03}"]}
   - id: "10"
-    section10: 10
     slug: curs-anchor-dropped-ah-sole-ex-y5
     patch: faults/10.patch
     alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
@@ -185,7 +175,6 @@ rows:
         require: {output: [font conformance failed, qsAh]}
         detail: {files: {engine/out/build/conform_summary.json: ['"pass": false']}}
   - id: "13"
-    section10: 13
     slug: right1-unpinned-pea-full-before-roe
     patch: faults/13.patch
     alphabet: [qsPea, qsTea, qsSee, qsRoe, qsOy, qsUtter, qsSee_qsUtter]
@@ -198,7 +187,6 @@ rows:
         require: {output: ["the kernel exited 1 on build-tables:", none of them lies on a row chain from a start row, qsPea.full.ex-y0]}
         detail: {output: ["(qsRoe, qsPea.full.ex-y0, periodcentered, #NA, #NA, #NA)", none of them carries periodcentered at its second slot]}
   - id: "14"
-    section10: 14
     slug: delta-reads-defaults-snapshot-past-its-exclusion
     patch: faults/14.patch
     alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]

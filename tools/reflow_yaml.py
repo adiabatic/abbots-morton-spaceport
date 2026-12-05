@@ -8,6 +8,7 @@ Usage::
 
     uv run python tools/reflow_yaml.py                       # every glyph_data/runes/*.yaml
     uv run python tools/reflow_yaml.py glyph_data/runes/qsMay.yaml [more.yaml ...]
+    uv run python tools/reflow_yaml.py --check [paths ...]   # change nothing; exit 1 naming each file the pass would change
 """
 
 import sys
@@ -78,7 +79,7 @@ def _multiline(node):
 
 
 def _decide_kern(node):
-    """Set a rune's `kern:` block to one flow-style record per line, the form the kern editor writes (doc/kerning-design.md section 6). A record with a comment or a multi-line string falls back to the structural rule."""
+    """Set a rune's `kern:` block to one flow-style record per line, the form the kern editor writes (`engine/review/kern_writer.py`). A record with a comment or a multi-line string falls back to the structural rule."""
     if not isinstance(node, CommentedSeq):
         _decide_structurally(node)
         return
@@ -90,14 +91,9 @@ def _decide_kern(node):
             _decide_structurally(item)
 
 
-def reflow(path):
-    """Reflow one rune file in place. Returns True when the file's bytes changed, and raises ValueError for a file outside a directory named `runes`."""
-    if path.resolve().parent.name != "runes":
-        raise ValueError(
-            f"{path} is not a rune file; only the files under glyph_data/runes/ are kept reflowed"
-        )
-    before = path.read_text()
-    data = _yaml.load(before)
+def reflowed(text):
+    """Return a rune file's text in the reflowed layout."""
+    data = _yaml.load(text)
     if isinstance(data, CommentedMap):
         data.fa.set_block_style()
         for key, value in data.items():
@@ -107,8 +103,18 @@ def reflow(path):
                 _decide_structurally(value)
     buf = StringIO()
     _yaml.dump(data, buf)
-    after = buf.getvalue()
-    if after != before:
+    return buf.getvalue()
+
+
+def reflow(path, *, write=True):
+    """Reflow one rune file in place, or with `write=False` leave it as it is. Returns True when the file's bytes differ from the reflowed layout, and raises ValueError for a file outside a directory named `runes`."""
+    if path.resolve().parent.name != "runes":
+        raise ValueError(
+            f"{path} is not a rune file; only the files under glyph_data/runes/ are kept reflowed"
+        )
+    before = path.read_text()
+    after = reflowed(before)
+    if write and after != before:
         path.write_text(after)
     return after != before
 
@@ -119,12 +125,23 @@ def default_targets():
 
 
 def main(argv):
-    paths = [Path(arg) for arg in argv] if argv else list(default_targets())
-    changed = [path for path in paths if path.exists() and reflow(path)]
+    check = "--check" in argv
+    paths = [Path(arg) for arg in argv if arg != "--check"] or list(default_targets())
+    changed = [path for path in paths if path.exists() and reflow(path, write=not check)]
+    if check:
+        for path in changed:
+            print(f"would reflow {path}")
+        if changed:
+            print(
+                f"{len(changed)} of {len(paths)} file(s) are not in the reflowed layout; run `uv run python tools/reflow_yaml.py` on them"
+            )
+            return 1
+        return 0
     for path in changed:
         print(f"reflowed {path}")
     print(f"{len(changed)} of {len(paths)} file(s) changed")
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    sys.exit(main(sys.argv[1:]))

@@ -55,7 +55,7 @@ pub fn open_slot(key: &[&str; 6]) -> Option<usize> {
     (2..=5).find(|&slot| key[slot] == NA_LABEL && (slot == 2 || !boundaryish(key[slot - 1])))
 }
 
-/// One ordered settlement rule, `table.Rule`: the input it rewrites, the four lookahead slots and the backtrack slot as positive classes or `None` for "unconstrained", the outcome, the authored pointers that produced it, and the section 6.1 joint flag.
+/// One ordered settlement rule, `table.Rule`: the input it rewrites, the four lookahead slots and the backtrack slot as positive classes or `None` for "unconstrained", the outcome, the authored pointers that produced it, and the joint flag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub input_glyph: Rc<str>,
@@ -1976,7 +1976,7 @@ fn near_slots(row: &TransitionRow) -> [Label; 4] {
     [row.input_glyph, row.left, row.right1, row.right2]
 }
 
-/// Compares every row's optimistic prospect with the follower's actual settled choice and flags divergent rows joint (design section 6.1 step 4.2).
+/// Compares every row's optimistic prospect with the follower's actual settled choice and flags divergent rows joint.
 ///
 /// A row's followers are the rows whose (left, input, right1) is the row's own (outcome, right1, right2). When the row carries a right3, only the followers whose right2 is that label count, and when it carries a right4, only those whose right3 is that label. The expansion is in key order, so the rows sharing an (input, left, right1) are one contiguous run, sorted by right2. The index maps each run to its range of the expansion. A row that carries a right3 narrows the range to that label's rows by binary search, and a row whose right3 is `#NA` walks the whole range. Either way, a carried right4 is checked against each follower's right3. The pass reads only the junction each follower settled (through the product's `settled_records` table), never a follower's joint flag, so the order the rows are visited in does not change the result, and the flags are applied together at the end.
 fn flag_prospect_joints(product: &FixpointProduct, fold: &mut [FoldRow]) {
@@ -2187,7 +2187,7 @@ fn assert_reachable_cells(
     ))
 }
 
-/// The outcome-partition invariant, a hard build invariant (`doc/engine-design.md` §14.2): replays the reachable rows against the ordered rules under first-match-wins and requires the rules to predict every outcome settlement enumerated.
+/// The outcome-partition invariant, a hard build invariant: replays the reachable rows against the ordered rules under first-match-wins and requires the rules to predict every outcome settlement enumerated.
 ///
 /// `lefts` is the reduction the rule fold returns: one representative of every committed left block plus every member of the boundary block. `None` replays every row, which only a small fixture can afford.
 ///

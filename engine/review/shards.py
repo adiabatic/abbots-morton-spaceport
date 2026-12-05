@@ -1,4 +1,4 @@
-"""The review corpus's shards and their reader (doc/review-design.md §1.2, §7.2). Each manifest class lists its one shard, `units/<class-id>.json`, a JSON array of the class's fragments in id order (`class_shards`). `missing_shards` names the listed shards that are not on disk, which is the check of a finished corpus, and `iter_class_fragments` and `iter_shard_fragments` read the fragments back.
+"""The review corpus's shards and their reader. Each manifest class lists its one shard, `units/<class-id>.json`, a JSON array of the class's fragments in id order (`class_shards`). `missing_shards` names the listed shards that are not on disk, which is the check of a finished corpus, and `iter_class_fragments` and `iter_shard_fragments` read the fragments back.
 
 The build writes the manifest last, after every shard, both fonts and the static app files (`build.build_table_diff`), so a corpus whose manifest parses and names no missing shard is one a build finished.
 """

@@ -37,7 +37,7 @@ MACHINE_44_GB = 44_000_000_000
 MACHINE_33_6_GB = 33_600_000_000
 MACHINE_32_GB = 32_000_000_000
 MACHINE_36_GB = 36_000_000_000
-# The fleet's RAM size (`doc/fleet.md`), for the fleet machines' width assertions. On both fleet machines the corpus build reaches its cap whether or not the pytest pool's bytes are subtracted, so no total separates the gated and solo cases; the arithmetic of the memory set aside for the pool is asserted through `_corpus_fit_terms`, which takes no total.
+# The fleet's RAM size, for the fleet machines' width assertions.
 MACHINE_48_GIB = 51_539_607_552
 # A stated machine smaller than any fleet machine, for the plan and width tests that are not about a fleet member's width; most pair it with ten cores.
 MACHINE_32_GIB = 34_359_738_368
@@ -1571,7 +1571,7 @@ def test_a_signal_to_the_driver_alone_stops_and_reaps_its_child(tmp_path):
 
 
 def test_a_step_child_stays_in_the_cycles_process_group():
-    """A step's child stays in the cycle's process group, so a signal sent to that group (`kill -TERM -- -<pgid>`) reaches every process the pass started (doc/running-long-steps.md)."""
+    """A step's child stays in the cycle's process group, so a signal sent to that group (`kill -TERM -- -<pgid>`) reaches every process the pass started, as `cycle_control.stop` sends it."""
     result = ac._run_step(
         "probe",
         [sys.executable, "-c", "import os; print(os.getpgrp())"],
@@ -1759,7 +1759,7 @@ class TestTheConformSweepWidth:
         assert ac._conform_build_lane(**machine, skip_corpus=True) == ("", 0)
 
     def test_every_fleet_machine_runs_the_conform_sweep_as_wide_as_its_cores_allow(self):
-        """On the fleet machines (`doc/fleet.md`), the 48 GiB machines at twelve and eighteen cores, under either pool policy, the conformance sweep runs as many units as the machine has cores with the corpus build skipped, and beside a corpus build the cores less the build's process, never fewer than the acceptance configurations; under the overlap policy both widths also lose gate:make-test's pool. The division never limits the width before the cap does. The capped budget cannot distinguish the cap from a division that equals it, so the uncapped division is also checked, and a change to the constant that narrows a fleet machine fails here. The suite does not catch a constant that is too low: only the conform-sweep row of `make job-costs` compares it with the units that ran."""
+        """On the fleet machines, the 48 GiB machines at twelve and eighteen cores, under either pool policy, the conformance sweep runs as many units as the machine has cores with the corpus build skipped, and beside a corpus build the cores less the build's process, never fewer than the acceptance configurations; under the overlap policy both widths also lose gate:make-test's pool. The division never limits the width before the cap does. The capped budget cannot distinguish the cap from a division that equals it, so the uncapped division is also checked, and a change to the constant that narrows a fleet machine fails here. The suite does not catch a constant that is too low: only the conform-sweep row of `make job-costs` compares it with the units that ran."""
         from engine.pipeline.conform import ACCEPTANCE_CONFIGS
         from engine.tools import memory_budget
 
@@ -2527,7 +2527,7 @@ def test_cycle_summary_corpus_nulls_when_manifest_missing(monkeypatch, tmp_path)
 
 
 def _replace_store(path: Path, data: dict) -> None:
-    """Write a verdicts file through a temporary file and a rename, as every writer of the store, of the pass's snapshot and of its prepared store does, so a write never reaches the names `landing.snapshot` linked to the same file."""
+    """Write a verdicts file through a temporary file and a rename, as every writer of the store does."""
     tmp = path.with_name(path.name + ".write")
     tmp.write_text(json.dumps(data))
     os.replace(tmp, path)
@@ -2566,7 +2566,6 @@ def test_make_test_exempt_classification():
         "glyph_data/runes/qsDay.yaml",
         "glyph_data/script.yaml",
         "doc/glyph-names.md",
-        "doc/engine-design.md",
         "AGENTS.md",
         "FONTLOG.md",
         "tmp/scratch.txt",
@@ -4227,6 +4226,116 @@ def test_main_runs_every_heavy_gate_on_a_pass_that_rebuilds(tmp_path, monkeypatc
     assert "uv run pytest" in _step_lines(out, "gate:engine-contracts")
     assert "uv run python -m engine.pipeline.run_build --conform-only" in _step_lines(out, "gate:conform")
     assert "make test" in _step_lines(out, "gate:make-test")
+
+
+def _in_harness_shell(monkeypatch, *, bound: bool = True) -> None:
+    """Make this process read as started in the foreground of Claude Code's shell, or, with `bound` false, as one that would outlive it."""
+    from engine.tools import cycle_control
+
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setattr(cycle_control, "shell_bound", lambda: bound)
+
+
+def test_a_harness_foreground_pass_refuses_before_its_first_heavy_stage(tmp_path, monkeypatch, capsys):
+    """A pass started on the command line in the foreground of an agent harness's shell, whose plan runs a stage of minutes, starts nothing and gives the detached command, the pass's own flags kept."""
+    _unsettled_repo(tmp_path, monkeypatch)
+    _in_harness_shell(monkeypatch)
+    monkeypatch.setattr(ac, "_run_cycle", lambda *a, **k: pytest.fail("started the pass"))
+    monkeypatch.setattr(ac, "probe_server", lambda: pytest.fail("probed the server"))
+    assert ac.main(["--skip-conform"], guard_foreground=True) == 2
+    out = capsys.readouterr().out
+    assert "REFUSING TO RUN in the foreground: Claude Code" in out
+    assert "run_build, corpus-build, gate:make-test and gate:engine-contracts" in out
+    assert "make artifact-cycle ARGS='--detach --skip-conform'" in out and "make cycle-wait" in out
+    assert not cycle_paths.BUILD_LOGS_ROOT.exists()
+
+
+def test_a_foreground_pass_runs_where_no_harness_shell_would_end_it(tmp_path, monkeypatch):
+    """The refusal needs all three: the command-line entry, a harness's bound shell, and a stage of minutes. `--foreground` overrides it, and the engine suite's calls of `main` never set it."""
+    ran: list[bool] = []
+    monkeypatch.setattr(ac, "_run_cycle", lambda *a, **k: ran.append(True) or 0)
+    _unsettled_repo(tmp_path, monkeypatch)
+    _in_harness_shell(monkeypatch)
+    assert ac.main(["--foreground"], guard_foreground=True) == 0
+    assert ac.main([]) == 0
+    _in_harness_shell(monkeypatch, bound=False)
+    assert ac.main([], guard_foreground=True) == 0
+    _in_harness_shell(monkeypatch)
+    assert ac.main(["--skip-gates"], guard_foreground=True) == 2
+    _settled_repo(tmp_path / "settled", monkeypatch)
+    assert ac.main(["--skip-gates"], guard_foreground=True) == 0
+    assert ran == [True, True, True, True]
+
+
+def test_a_harness_foreground_pass_refuses_before_the_snapshot_remake(tmp_path, monkeypatch, capsys):
+    """A pass that would start by remaking the accepted snapshot, a whole table build, refuses before the remake."""
+    _settled_repo(tmp_path, monkeypatch)
+    _in_harness_shell(monkeypatch)
+    monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda root=None, home=None: ("d" * 64, "c" * 40))
+    monkeypatch.setattr(
+        ac, "install_accepted_snapshot", lambda dry_run=False: pytest.fail("remade the snapshot")
+    )
+    assert ac.main(["--recipe-serves", "--skip-gates"], guard_foreground=True) == 2
+    out = capsys.readouterr().out
+    assert "this pass runs the accepted snapshot's remake" in out
+    assert "make artifact-cycle ARGS='--detach --skip-gates'" in out and "make review-cycle SERVE=bg" in out
+
+
+def test_the_heavy_stages_are_those_that_can_run_for_minutes():
+    assert ac.heavy_stages(_plan()) == [
+        "run_build",
+        "corpus-build",
+        "gate:make-test",
+        "gate:conform",
+        "gate:engine-contracts",
+    ]
+    assert ac.heavy_stages(_plan(rerun_kern_only=True, skip_gates=True)) == ["corpus-build"]
+    assert ac.heavy_stages(_plan(skip_run_build=True, skip_corpus=True, skip_gates=True)) == []
+
+
+def test_detach_starts_the_same_pass_apart_from_the_shell(monkeypatch):
+    """`--detach`, abbreviated or not, hands the rest of the command line to `cycle_control.detach`; a dry run is never detached."""
+    from engine.tools import cycle_control
+
+    seen: list[tuple[list[str], bool]] = []
+    monkeypatch.setattr(
+        cycle_control, "detach", lambda argv, recipe_serves=False: seen.append((argv, recipe_serves)) or 0
+    )
+    monkeypatch.setattr(ac, "_run_pass", lambda args, recover=True: pytest.fail("ran the pass here"))
+    assert ac.main(["--fresh", "--detach"]) == 0
+    assert ac.main(["--det", "--recipe-serves"]) == 0
+    assert seen == [(["--fresh"], False), (["--recipe-serves"], True)]
+    monkeypatch.setattr(ac, "_run_pass", lambda args, recover=True: 0)
+    assert ac.main(["--detach", "--dry-run"]) == 0
+    assert len(seen) == 2
+
+
+def test_a_pass_records_the_gates_it_owes_outside_the_cycle_before_it_runs(tmp_path, monkeypatch):
+    """The plan carries what `owed_gates` names for the working tree as the pass starts; the switch that keeps the engine suite off the live corpus keeps it off the live tree's git status too, and a staging pass, which prints no checklist, reads none."""
+    from engine.tools import owed_gates
+
+    _settled_repo(tmp_path, monkeypatch)
+    plans: list[ac.Plan] = []
+    monkeypatch.setattr(ac, "_run_cycle", lambda plan, *a, **k: plans.append(plan) or 0)
+    monkeypatch.setattr(owed_gates, "summary_lines", lambda root: ["owed", str(root)])
+    assert ac.main([]) == 0
+    monkeypatch.setattr(cycle_paths, "READINESS_ENABLED", True)
+    assert ac.main([]) == 0
+    assert ac.main(["--review-out", str(tmp_path / "staged")]) == 0
+    assert [plan.owed for plan in plans] == [[], ["owed", str(tmp_path)], []]
+
+
+def test_a_green_pass_names_the_gates_it_owes_above_its_checklist(monkeypatch, capsys):
+    monkeypatch.setattr(cycle_paths, "READINESS_ENABLED", True)
+    monkeypatch.setattr(ac, "readiness_block", lambda plan: (["READY - adjudicate"], None))
+    plan = _plan(record_greens=True)
+    plan.owed = ["", "Owed outside the cycle:", "  make kernel-gate   (engine/kernel-rs/src/walk.rs)"]
+    assert ac._finish(_green_report(), [], plan) == 0
+    out = capsys.readouterr().out
+    assert out.index("  make kernel-gate   (engine/kernel-rs/src/walk.rs)") < out.index("READY - adjudicate")
+    assert ac._finish(_green_report(), ["boom"], plan) == 1
+    assert "make kernel-gate" not in capsys.readouterr().out
 
 
 def test_main_auto_skips_the_engine_suite_even_when_run_build_runs_live(tmp_path, monkeypatch, capsys):
@@ -7127,7 +7236,7 @@ _SKIP_LOCK = (
 
 
 def test_a_version_bump_of_the_lock_moves_no_run_build_input_while_a_pin_bump_still_rebuilds(tmp_path):
-    """The run_build skip key hashes `uv.lock` without the project's own block (`fingerprint.lock_digest`). Changing the project version, which the bump-minor skill's `uv sync` writes, leaves the line and the key unchanged, so the green stands and `gates_only_rerun` sees nothing moved. Changing a dependency pin moves the line, and because the lock is not gate-side the pass rebuilds. The `lock-1` stand-ins elsewhere in this module have no project block and hash by raw bytes, which the earlier tests cover."""
+    """The run_build skip key hashes `uv.lock` without the project's own block (`fingerprint.lock_digest`). Changing the project version, which `make bump-minor`'s `uv lock` writes, leaves the line and the key unchanged, so the green stands and `gates_only_rerun` sees nothing moved. Changing a dependency pin moves the line, and because the lock is not gate-side the pass rebuilds. The `lock-1` stand-ins elsewhere in this module have no project block and hash by raw bytes, which the earlier tests cover."""
     root = _fake_run_build_root(tmp_path)
     (root / "uv.lock").write_text(_SKIP_LOCK)
     stored = ac.run_build_skip_files(root)

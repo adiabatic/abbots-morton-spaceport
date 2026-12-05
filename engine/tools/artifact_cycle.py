@@ -8,6 +8,8 @@ The job-costs step never fails the pass: a stale constant makes a pool the wrong
 
 A pass refuses before it parses its command line while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`), so a shell that leaks it cannot build a small alphabet into the live tree.
 
+A pass started on the command line in the foreground of an agent harness's shell refuses before its first stage of minutes, the accepted snapshot's remake or a step of its resolved plan (`foreground_refusal`), and gives the `--detach` command, which starts the pass apart from the shell (`engine.tools.cycle_control`).
+
 run_build's exit status is its own gate's result, but this driver evaluates the two summary JSONs it writes, so a build that died before its evaluator is reported by what it left behind. The gates are defect_errors and the Manual-pin gate (including its scope, so a gate that replayed nothing cannot pass).
 
 The pass reads the write meter (`engine.tools.write_meter`) as it starts, once `_preflight` has settled the review server, at each child's spawn and reap, and after every step has joined, with the review server's pid named when the server is this checkout's (`review_server_pid`). `cycle_timings.CycleTimings` puts each child's window on its step line and the pass's total, its basis and its write class on the run line; the summary table shows each window and the summary one line for the pass, with a warning when the pass wrote more than its class's ceiling (`cycle_timings.PASS_WRITE_CEILING_BYTES`). A reading never fails the pass. The driver also names a counts file for the pass in the environment (`cycle_timings.OUTPUT_COUNTS_ENV`), which every child inherits, so each write through `output_sink`'s helper counts what it wrote or left in place, and the run line's `written` block carries the sum as `outputs`; the file is removed as the pass ends, or by the next pass when the driver was killed outright (`sweep_run_dirs`).
@@ -20,11 +22,11 @@ While a gated pass's build lane runs (run_build, then the corpus build, then the
 
 `--pool-policy` sets how the heavy gate pools share the machine. Under the default overlap policy, gate:conform and gate:engine-contracts start as soon as the build gate passes and run beside gate:make-test's pool, each other, and the build lane. Under the queue policy the gates run make-test, then conform, then engine-contracts, so only one heavy gate pool runs at a time, and the build steps run beside whichever one it is. A pass that runs gate:make-test and neither run_build nor the corpus build queues them so under either policy (`gates_queue`). Each pool's width comes from its budget function: the conformance sweep (`conform_job_budget`) runs its units (each settlement configuration once per final symbol, and the ss10 overlay whole) one process each, as many at once as CONFORM_SWEEP_UNIT_BYTES fits beside the build lane, capped at the cores the corpus build leaves and never below the acceptance-configuration count; and the corpus build is one Python process, which the sweep's memory budget books at CORPUS_BUILD_BYTES and the sweep's and the suite's core counts at one core. Under the overlap policy, on a pass that runs gate:make-test beside the build lane, the conformance sweep's memory budget and core cap and the engine suite's width also subtract that gate's pool, which holds the gate lane, so the suite and the sweep share the build lane's share less the corpus build's process, the sweep floored at one process per acceptance configuration. When the gates queue, neither subtracts gate:make-test's pool, which has finished by the time they start. Neither of those two widths subtracts the other's pool. `--dry-run` prints every width with its derivation.
 
-The overlap policy is the default because of whole-pass timings of `--fresh` passes under both policies on the 18-core 48 GiB machine (`doc/fleet.md`), which bare `make cycle-timings` on that machine lists step by step. Those passes ran gate:make-test from t=0, beside run_build, and it finished before run_build did, so under either policy the conformance sweep and the engine suite started beside the corpus build and finished before the build lane, and the build lane ended the pass. gate:make-test starts after the build gate, beside the corpus build and the other two heavy gates, so those timings predate the schedule they argue for, and the comparison is due again. The overlap policy's pass is no slower than the queue policy's, so the timings give no reason to switch. Timed by hand there with no corpus build or gate:make-test running, a narrowed conformance sweep and the full-width engine suite also finished sooner side by side than one after the other (issue #468 records the runs). Under the overlap policy the sweep and the suite subtract gate:make-test's pool even so, because the plan cannot tell whether it will be running when they start, which leaves the suite one worker; that time is off the critical path on those passes. The signal to time both policies again is an overlap-policy pass with gate:make-test's pool at the gate lane's share (its run line's `plan.make_test_workers`) that a `gate:` step ends. `make cycle-timings ARGS='--critical-path'` counts the passes each step ends, but its row for a pass shape also counts passes run at other gate:make-test widths, so such a pass shows there as growth in a `gate:` step's count.
+The overlap policy is the default because of whole-pass timings of `--fresh` passes under both policies on the 18-core 48 GiB machine, which bare `make cycle-timings` on that machine lists step by step. Those passes ran gate:make-test from t=0, beside run_build, and it finished before run_build did, so under either policy the conformance sweep and the engine suite started beside the corpus build and finished before the build lane, and the build lane ended the pass. gate:make-test starts after the build gate, beside the corpus build and the other two heavy gates, so those timings predate the schedule they argue for, and the comparison is due again. The overlap policy's pass is no slower than the queue policy's, so the timings give no reason to switch. Timed by hand there with no corpus build or gate:make-test running, a narrowed conformance sweep and the full-width engine suite also finished sooner side by side than one after the other (issue #468 records the runs). Under the overlap policy the sweep and the suite subtract gate:make-test's pool even so, because the plan cannot tell whether it will be running when they start, which leaves the suite one worker; that time is off the critical path on those passes. The signal to time both policies again is an overlap-policy pass with gate:make-test's pool at the gate lane's share (its run line's `plan.make_test_workers`) that a `gate:` step ends. `make cycle-timings ARGS='--critical-path'` counts the passes each step ends, but its row for a pass shape also counts passes run at other gate:make-test widths, so such a pass shows there as growth in a `gate:` step's count.
 
 The comparison behind the default covers `--fresh` passes on the 18-core machine only; `make cycle-timings` shows which machines and which kinds of pass each policy has run on. On the twelve-core machine the same pools share fewer cores. On a pass that runs the corpus build and skips gate:make-test (which skips when its input closure is unchanged since its last green run, as after only review-side or gate-side code edits, which leave the fonts' inputs and the rest of its closure as they were), the two policies give every pool the same width, and under the overlap policy the sweep and the suite share the gate lane's cores while both run.
 
-The cycle runs no cross-language check, because the kernel crate is the only engine that enumerates and the only one that settles. gate:conform checks settlement empirically: it shapes the compiled font through HarfBuzz and compares the result, window by window, with a re-settlement of every swept text through the crate's `settle-cases` subcommand, with the memo keyed on the raw window so the sweep does not depend on the crate's enumeration and fold. `make kernel-gate` is the crate's own gate, to run around a kernel-semantics change; it takes seconds once the crate is built. The spec-ingest parity check is a contracts test (engine/test_kernel_io.py) and runs in gate:engine-contracts on every cycle.
+The cycle runs no cross-language check, because the kernel crate is the only engine that enumerates and the only one that settles. gate:conform checks settlement empirically: it shapes the compiled font through HarfBuzz and compares the result, window by window, with a re-settlement of every swept text through the crate's `settle-cases` subcommand, with the memo keyed on the raw window so the sweep does not depend on the crate's enumeration and fold. `make kernel-gate` is the crate's own gate, to run around a kernel-semantics change; it takes seconds once the crate is built. A green pass names it, the sweep crate's `make sweep-check` and the other gates the cycle never runs when the working tree changes a path that calls for them (`engine.tools.owed_gates`), as the plan records them before the pass (`Plan.owed`). The spec-ingest parity check is a contracts test (engine/test_kernel_io.py) and runs in gate:engine-contracts on every cycle.
 
 gate:make-test is skipped when its input closure is unchanged since its last green run. The closure is every tracked or untracked-unignored file that `make_test_exempt` does not exempt; that function's docstring argues each exemption from what the gate runs (pyright over tools/ test/ conftest.py, and pytest test/ site/, whose session publishes the fonts it checks into site/). The Makefile itself is represented by what `make -n test` prints, and the published fonts by what they are published from (`make_test_font_lines`), so a pass whose run_build writes the Senior decides the skip only after run_build (`Plan.make_test_undecided`). Re-running the gate over an unchanged closure would repeat the whole font suite (`make cycle-timings ARGS='--by-step'` reports what a run costs) and check nothing. The last green fingerprint is in engine/out/make-test-green.json, written by engine.tools.make_test_gate (the `make test` entry point) on every green run, so interactive and cycle greens share one record and `make test` skips on the same test. cycle_summary.json also records the fingerprint the cycle ran or skipped against, for display only. The skip reads only the shared green record, so a green that make_test_gate deleted after a red run cannot come back from an older summary. The fingerprint covers file content only, so a system toolchain change does not move it (pyright and pytest are pinned in uv.lock, which is in the closure). --force-make-test and --fresh spawn `make test FORCE=1` (`make_test_gate_argv`), because the wrapper decides its own skip with the predicate the plan uses (`make_test_skippable`), and a plain `make test` would skip on the closure the flag forced. The plan reserves the gate's cores and memory beside the corpus build only when that predicate says the gate runs.
 
@@ -53,7 +55,7 @@ An edit confined to engine/review/static/ also has its own mode. The copied app 
 
 A corpus promotion is the opposite case under the same skip: the land swaps the staged corpus in, the stamp changes with it, and the land carries the store onto it by unit id.
 
-Every pass holds the pass lock (`pass_lock`, var/cycle/pass.lock) from before it recovers a superseded corpus and resolves its plan until it ends, so a second pass waits for the first instead of planning against a tree the first is still writing. The land inherits the lock, so a driver killed while its land runs still holds the next pass back until the land has finished. A staging pass holds it too, because a live pass's promotion reads the corpus a staging pass writes. A dry run takes it without waiting, and when another pass holds it the dry run skips the recovery, which could rename a tree that pass is landing. Each non-staging pass gets a scratch directory under var/cycle/ named like its build-log run directory and deletes it when it ends; the next pass deletes any that a killed pass left (`sweep_run_dirs`). A staging pass and a dry run get no scratch directory.
+Every pass but a dry run holds the machine's gate lock (`gate_lock`), which `make test` and `make test-engine` take too, so it waits for a gate any checkout on the machine is running, and its own gate:make-test runs under it. Every pass holds the pass lock (`pass_lock`, var/cycle/pass.lock) from before it recovers a superseded corpus and resolves its plan until it ends, so a second pass waits for the first instead of planning against a tree the first is still writing. The land inherits the lock, so a driver killed while its land runs still holds the next pass back until the land has finished. A staging pass holds it too, because a live pass's promotion reads the corpus a staging pass writes. A dry run takes it without waiting, and when another pass holds it the dry run skips the recovery, which could rename a tree that pass is landing. Each non-staging pass gets a scratch directory under var/cycle/ named like its build-log run directory and deletes it when it ends; the next pass deletes any that a killed pass left (`sweep_run_dirs`). A staging pass and a dry run get no scratch directory.
 
 A green finish ends with a retention pass, which deletes the build-log run directories beyond the newest `cycle_paths.BUILD_LOGS_KEEP` (`run_retention`). Failed, interrupted, first-run, and staging passes never prune, --keep-history turns retention off, and a retention error prints a warning and never turns a green cycle red.
 
@@ -145,14 +147,14 @@ CAPABILITIES_ATTEMPTS = 3
 CAPABILITIES_RETRY_S = 1.0
 # The gate thread pool's worker count, sized to the tasks the chain submits, not to the cores. When the heavy gates queue (`gates_queue`: under the queue policy, and on a pass that runs gate:make-test with no build lane) a waiting task holds its worker for the whole wait (conform waits on make-test, and contracts on both), so every gate task needs a worker at the same time, with spare workers on top. With fewer workers a waiting task could sit behind an unrelated task's completion, and a width taken from the cores would cause that on a small machine. `test_the_gate_pool_runs_every_gate_task_at_once` in engine/test_artifact_cycle.py checks that this equals the gate task count plus two.
 _GATE_POOL_WORKERS = 6
-# The peak memory of the corpus build (`engine.review.build`), one Python process that diffs the accepted snapshot's tables with engine/out/build's, shapes each change's candidate texts in both fonts, and holds the corpus's fragments until it writes them, so its peak grows with the units an edit makes. It runs in the build lane beside gate:conform's sweep, whose memory budget books it (`_conform_build_lane`). The constant comes from the timings journal's corpus-build steps on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`) at 56 runes: 0.106 GB peak resident on an empty diff, and 0.413 GB on cycle pass e2ee368a3483, taken on 2026-11-26, whose corpus held the 15 units of a one-letter extend, plus a quarter, rounded up to the next tenth of a gigabyte, 0.6. A diff with more units holds more; the corpus-build row of `make job-costs` checks the constant against every pass's step peak.
+# The peak memory of the corpus build (`engine.review.build`), one Python process that diffs the accepted snapshot's tables with engine/out/build's, shapes each change's candidate texts in both fonts, and holds the corpus's fragments until it writes them, so its peak grows with the units an edit makes. It runs in the build lane beside gate:conform's sweep, whose memory budget books it (`_conform_build_lane`). The constant comes from the timings journal's corpus-build steps on the 18-core M5 Pro 48 GiB MacBook Pro at 56 runes: 0.106 GB peak resident on an empty diff, and 0.413 GB on cycle pass e2ee368a3483, taken on 2026-11-26, whose corpus held the 15 units of a one-letter extend, plus a quarter, rounded up to the next tenth of a gigabyte, 0.6. A diff with more units holds more; the corpus-build row of `make job-costs` checks the constant against every pass's step peak.
 CORPUS_BUILD_BYTES = 600_000_000
 # How the plan lines name the corpus build where a width subtracts its one core.
 CORPUS_BUILD_PROCESS = "the corpus build's process"
-# The peak memory of the land (`engine.review.landing`), the build-lane step after the corpus build that moves the corpus and the store into place. It holds the store whole, which lasts from one accept to the next and holds the verdicts made since, a few hundred records at most, and the new corpus's human unit ids, so its peak is its interpreter's. The constant comes from the land step of cycle pass 65de92ca6254 at 55 runes on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`), taken on 2026-11-22, when the land streamed stores of up to 332,250 records beside a journal: 0.218 GB peak resident, plus a quarter, rounded up to the next tenth of a gigabyte, 0.3. It is below the corpus build's CORPUS_BUILD_BYTES, which `test_the_land_holds_less_than_the_build_lane_step_before_it` checks, and the land runs after the corpus build in the same lane, so the build lane's reservation (`_conform_build_lane`), which covers the build, covers it too, and no width depends on it. The land row of `make job-costs` checks it against the land step's peak.
+# The peak memory of the land (`engine.review.landing`), the build-lane step after the corpus build that moves the corpus and the store into place. It holds the store whole, which lasts from one accept to the next and holds the verdicts made since, a few hundred records at most, and the new corpus's human unit ids, so its peak is its interpreter's. The constant comes from the land step of cycle pass 65de92ca6254 at 55 runes on the 18-core M5 Pro 48 GiB MacBook Pro, taken on 2026-11-22, when the land streamed stores of up to 332,250 records beside a journal: 0.218 GB peak resident, plus a quarter, rounded up to the next tenth of a gigabyte, 0.3. It is below the corpus build's CORPUS_BUILD_BYTES, which `test_the_land_holds_less_than_the_build_lane_step_before_it` checks, and the land runs after the corpus build in the same lane, so the build lane's reservation (`_conform_build_lane`), which covers the build, covers it too, and no width depends on it. The land row of `make job-costs` checks it against the land step's peak.
 LAND_BYTES = 300_000_000
 # The peak memory of one conformance-sweep unit, the divisor of gate:conform's width (`conform_job_budget`). A unit is one `ams-sweep sweep-font` process (`engine/sweep-rs/`), which a thread of the sweep starts and reaps (`run_build_gates.run_font_conformance`, `sweep_runner.run_units`), over one settlement configuration's texts up to `conform.SWEEP_MAX_LENGTH` that end in one symbol, the ss10 overlay whole, or a cosmetic configuration whole (`run_build_gates.sweep_units`). It holds the binary, the spec dump, the facts file, the font HarfBuzz shapes with, the engine's memos, which it releases every `ENGINE_WINDOWS` settles (`engine/sweep-rs/src/sweep.rs`), the split-buffer check's segment memo, which `SEGMENT_MEMO_LENGTH` there bounds whatever the maximum length, and its walk memo, every window its texts reach but the ones that spell out a whole text, kept to its last text; it maps no settle memo. The sweep's own process, which loads the tables to mint the glyph inventory and then waits on the units' threads, is not a unit and sits inside the reserve, as a pytest controller does.
-# Measured on the 18-core M5 Pro 48 GiB MacBook Pro (`doc/fleet.md`) on the 47-symbol alphabet, in Low Power Mode, on 2026-11-30, by a hand `run_build --conform-only --jobs 9` over the live build beside one other single-core sweep, whose `conform-sweep` pool record in the cycle-timings journal holds each configuration's highest unit: a settlement configuration's units peak at 29.7 to 32.8 MB of footprint, a cosmetic configuration's at 24.1 to 24.5 MB and the ss10 overlay's at 13.7 MB; five settlement units run one at a time peak at 26.8 to 27.2 MB resident and 21.8 to 22.1 MB of footprint. Those readings are of units without the split-buffer check's segment memo, which adds most to a unit whose texts end in a splitter, since such a unit keeps every three-symbol segment and reuses none: on the same machine and alphabet in Low Power Mode on 2026-11-30, run alone five times with the memo and five without, interleaved, `default`'s unit of the space peaked at 38.0 to 38.3 MB of footprint with it against 22.0 to 23.5 MB without, its unit of ·Tea at 24.5 to 25.1 MB against 22.0 to 23.7 MB, and ss06's unit at 21.1 to 21.3 MB against 20.7 to 20.9 MB. The constant is the highest reading above with the largest of those increases beside it, 32.8 MB and 16.0 MB, plus a quarter, rounded up to the tenth of a gigabyte, as `deep_sweep.DEEP_SWEEP_UNIT_BYTES` is. At this figure memory limits no fleet machine's width: a hand run is as wide as the cores, and a cycle's width is `_conform_core_cap`'s. The conform-sweep row of `make job-costs` checks it: `run_build_gates.run_font_conformance` writes one kind:"pool" record per conformance sweep at `conform.SWEEP_MAX_LENGTH`, one observation per configuration (its highest unit). The gate:conform step peak is not used, because `peak_rss.reap_peak_rss_bytes` takes the maximum over the tree and so reads the sweep's own process.
+# Measured on the 18-core M5 Pro 48 GiB MacBook Pro on the 47-symbol alphabet, in Low Power Mode, on 2026-11-30, by a hand `run_build --conform-only --jobs 9` over the live build beside one other single-core sweep, whose `conform-sweep` pool record in the cycle-timings journal holds each configuration's highest unit: a settlement configuration's units peak at 29.7 to 32.8 MB of footprint, a cosmetic configuration's at 24.1 to 24.5 MB and the ss10 overlay's at 13.7 MB; five settlement units run one at a time peak at 26.8 to 27.2 MB resident and 21.8 to 22.1 MB of footprint. Those readings are of units without the split-buffer check's segment memo, which adds most to a unit whose texts end in a splitter, since such a unit keeps every three-symbol segment and reuses none: on the same machine and alphabet in Low Power Mode on 2026-11-30, run alone five times with the memo and five without, interleaved, `default`'s unit of the space peaked at 38.0 to 38.3 MB of footprint with it against 22.0 to 23.5 MB without, its unit of ·Tea at 24.5 to 25.1 MB against 22.0 to 23.7 MB, and ss06's unit at 21.1 to 21.3 MB against 20.7 to 20.9 MB. The constant is the highest reading above with the largest of those increases beside it, 32.8 MB and 16.0 MB, plus a quarter, rounded up to the tenth of a gigabyte, as `deep_sweep.DEEP_SWEEP_UNIT_BYTES` is. At this figure memory limits no fleet machine's width: a hand run is as wide as the cores, and a cycle's width is `_conform_core_cap`'s. The conform-sweep row of `make job-costs` checks it: `run_build_gates.run_font_conformance` writes one kind:"pool" record per conformance sweep at `conform.SWEEP_MAX_LENGTH`, one observation per configuration (its highest unit). The gate:conform step peak is not used, because `peak_rss.reap_peak_rss_bytes` takes the maximum over the tree and so reads the sweep's own process.
 CONFORM_SWEEP_UNIT_BYTES = 100_000_000
 CONFORM_MAX_LENGTH_DEFAULT = 4
 DEEP_SWEEP_MAX_LENGTH_DEFAULT = 5
@@ -246,7 +248,7 @@ MAKE_TEST_RECIPE_PINS = ("FORCE=",)
 def make_test_exempt(path: str) -> bool:
     """Return whether a repo-relative path is outside gate:make-test's input closure. Each exemption follows from what the gate runs: pyright, and pytest test/ site/, whose session publishes the six fonts into site/ before it collects (engine/tools/build_fonts.py).
 
-    Nothing the gate runs reads the exempt trees as files, apart from `MAKE_TEST_ENGINE_FILES`, which the exemption leaves in the closure, and the inputs of the published fonts, which `make_test_font_lines` covers. test/, site/, tools/ and conftest.py read neither a rune file nor the registry (glyph_data/script.yaml), and reach the rest of engine/ through the root conftest's imports of engine/tools/ leaf modules (`CONFTEST_EDGES` in engine/test_contracts_closure.py lists them) and through the publish, which runs in a child. The leaf modules are peak_rss for the summary line, cycle_timings for the pool record, memory_budget for the pool width, suite_fonts for the font paths, and pyright_gate for the type check's own skip; none of them can change what the suite asserts, and the engine suite tests each of them. The publish reads the runes and the pipeline, but the fonts it writes change only with what `make_test_font_lines` keys on (the build's Senior, and Mono's and Junior's code and data), so every other edit under engine/ or glyph_data/runes/ or to the registry stays outside the closure; `make_test_font_lines` keys the registry by its parsed document, so a comment in it does not trigger the gate. Markdown is not an input to any gate. .vscode/ is editor configuration, which no test reads. .github/ is CI, which runs the suite and is not read by it.
+    Nothing the gate runs reads the exempt trees as files, apart from `MAKE_TEST_ENGINE_FILES`, which the exemption leaves in the closure, and the inputs of the published fonts, which `make_test_font_lines` covers. test/, site/, tools/ and conftest.py read neither a rune file nor the registry (glyph_data/script.yaml), and reach the rest of engine/ through the root conftest's imports of engine/tools/ leaf modules (`CONFTEST_EDGES` in engine/test_contracts_closure.py lists them) and through the publish, which runs in a child. The leaf modules are peak_rss for the summary line, cycle_timings for the pool record, memory_budget for the pool width, suite_fonts for the font paths, pyright_gate for the type check's own skip, and pytest_guards for the refusals a session raises before it runs a test; none of them can change what the suite asserts, and the engine suite tests each of them. The publish reads the runes and the pipeline, but the fonts it writes change only with what `make_test_font_lines` keys on (the build's Senior, and Mono's and Junior's code and data), so every other edit under engine/ or glyph_data/runes/ or to the registry stays outside the closure; `make_test_font_lines` keys the registry by its parsed document, so a comment in it does not trigger the gate. Markdown is not an input to any gate. .vscode/ is editor configuration, which no test reads. .github/ is CI, which runs the suite and is not read by it.
 
     reference/csur/ and the reference PDFs and PNGs are human reference material that nothing compiles. reference/DepartureMono-Regular.otf stays in the closure, because engine/pipeline/font_assembly.py bundles it into Mono and test/test_mono_matches_departure_mono.py shapes against it. site/*.svg, site/gear-menu.js and site/shared.css are browser assets the served pages load, and site/print.typ is the source `make all` typesets; nothing the gate runs reads any of them. site/shared.js stays, because test/test_shared.py runs it under node. The dotfile configs and the OFL text are read by git, the linters and the formatters, not by the suite.
 
@@ -400,6 +402,8 @@ BUILD_ARTIFACT_NAMES = (
     "inputs_fingerprint.json",
 )
 ENGINE_GATE_HARNESS_PATHS = (
+    ".claude/hooks/bare_python.py",
+    ".claude/settings.json",
     ".github/workflows/deploy.yml",
     "README.md",
     "doc/glyph-names.md",
@@ -691,7 +695,7 @@ def record_deep_replay_green(
 ) -> int:
     """Write the deep replay's green record (`engine.tools.deep_replay`) and return the maximum length it records. The record holds every rune's prose-insensitive digest as a walk covered it (under `files`, so `moved_inputs_note` can name what changed since), one maximum length for all of them, the structure stamp (`structure`, `deep_replay_structure_stamp`), the walked tables' imported windows (`imports`, `tables_imports_digest`), and a fingerprint over the rune lines so `read_green_record` reads it like every other record. A rune the record does not have counts as changed.
 
-    `walked` holds the runes whose texts this walk settled at `max_length`, at the digests the walk read. `carry` names runes the walk did not cover whose claims in the record on disk the new record keeps, at the record's digests. A walked rune's depth is `max_length`, raised to the recorded maximum length when its digest matches the record's; a carried rune's depth is the recorded maximum length. The record stores the least depth over its runes, so it never claims a depth some rune lacks (a length-6 family walk beside runes walked only to 5 records 5), and never drops a depth every rune still has (a length-5 walk or deep sweep over runes the record holds at 6 records 6). The structure stamp and the imported windows are the record's identity beside the rune digests, so a record under another structure stamp or other imported windows carries no claim and lends no depth: a change to the crate, the semantics tokens, the cross-rune structure or the capability features can change any text's answer, and the imported windows can reshape a configuration's rules for texts that name no edited rune (`doc/engine-design.md` §10, "Imported windows"). Nothing is carried from a record without a maximum length or a digest map.
+    `walked` holds the runes whose texts this walk settled at `max_length`, at the digests the walk read. `carry` names runes the walk did not cover whose claims in the record on disk the new record keeps, at the record's digests. A walked rune's depth is `max_length`, raised to the recorded maximum length when its digest matches the record's; a carried rune's depth is the recorded maximum length. The record stores the least depth over its runes, so it never claims a depth some rune lacks (a length-6 family walk beside runes walked only to 5 records 5), and never drops a depth every rune still has (a length-5 walk or deep sweep over runes the record holds at 6 records 6). The structure stamp and the imported windows are the record's identity beside the rune digests, so a record under another structure stamp or other imported windows carries no claim and lends no depth: a change to the crate, the semantics tokens, the cross-rune structure or the capability features can change any text's answer, and the imported windows can reshape a configuration's rules for texts that name no edited rune. Nothing is carried from a record without a maximum length or a digest map.
     """
     path = path if path is not None else cycle_paths.DEEP_REPLAY_GREEN
     existing = read_green_record(path)
@@ -856,7 +860,7 @@ def deep_sweep_status(root: Path = ROOT, max_length: int = DEEP_SWEEP_MAX_LENGTH
 def engine_gate_closure_files(root: Path) -> list[str] | None:
     """Return every tracked or untracked-unignored repo file on disk that the engine pytest suite can read, the base of the suite's input closure; a tracked file deleted in the working tree has nothing to read, so it is left out. That is engine/ and glyph_data/ (without Markdown and the paths in `cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES`: the JS-only jstests and the contact allow-list), the root conftest.py, pyproject.toml and uv.lock, and the harness list ENGINE_GATE_HARNESS_PATHS. The harness list is what the suite reads outside those trees, and it is why the Markdown filter has an exception: the filter drops prose no test opens, but engine/test_review_enrich.py checks the corpus's letter table against doc/glyph-names.md.
 
-    The harness list comes from an audit of every file the suite opens over a green run, not from the tree, and every entry has a named reader. engine/pipeline/manual_pins.py and the checker's tests collect pins from the three site corpora through engine/validation/corpus.py, and the grammar (engine/validation/expect.py) reads postscript_glyph_names.yaml at the repo root when it is imported. Its one tools/ entry is the runes' reflow, which engine/test_review_kern_writer.py imports to hold the kern editor's form to it; the font compile's modules are under engine/pipeline/, which the tree covers. The Mono builds in engine/test_build_family.py read reference/DepartureMono-Regular.otf, whose glyphs and layout tables engine/pipeline/font_assembly.py copies into Mono. engine/test_review_build.py checks the review corpus's feature descriptions against README.md's stylistic-set list, and engine/test_release_fonts.py holds .github/workflows/deploy.yml's calls of the release upload tool (`engine/tools/release_fonts.py`) to the names the tool uses.
+    The harness list comes from an audit of every file the suite opens over a green run, not from the tree, and every entry has a named reader. engine/pipeline/manual_pins.py and the checker's tests collect pins from the three site corpora through engine/validation/corpus.py, and the grammar (engine/validation/expect.py) reads postscript_glyph_names.yaml at the repo root when it is imported. Its one tools/ entry is the runes' reflow, which engine/test_review_kern_writer.py imports to hold the kern editor's form to it; the font compile's modules are under engine/pipeline/, which the tree covers. The Mono builds in engine/test_build_family.py read reference/DepartureMono-Regular.otf, whose glyphs and layout tables engine/pipeline/font_assembly.py copies into Mono. engine/test_review_build.py checks the review corpus's feature descriptions against README.md's stylistic-set list, and engine/test_release_fonts.py holds .github/workflows/deploy.yml's calls of the release upload tool (`engine/tools/release_fonts.py`) to the names the tool uses. engine/test_bare_python_hook.py loads .claude/hooks/bare_python.py, the Claude Code hook that refuses a bare `python`, and reads .claude/settings.json for the line that runs it.
 
     The allow-list is exempt because no test reads the live file (only a fake repo writes one), so a bless would re-run the whole suite for nothing. None when git is unavailable, in which case the caller must run the gate.
     """
@@ -1199,6 +1203,7 @@ class Plan:
     log_dir: Path | None = None
     scratch_dir: Path | None = None
     steps: list[Step] = field(default_factory=list)
+    owed: list[str] = field(default_factory=list)
 
     @property
     def gates_queue(self) -> bool:
@@ -1321,7 +1326,7 @@ def _wave_cap(ncores: int | None) -> int:
 
 
 def kernel_threads_budget(*, ncores: int | None = None, total_bytes: int | None = None) -> int:
-    """Return the kernel fan-out's width for this cycle, the `--kernel-threads` the plan passes run_build. Memory limits this width because a live delta holds its whole working set until it emits, and every configuration's prepared fold product stays resident, parked and compact, from its preparation through the cross-configuration exchange and its finish, which read it in that form. `kernel_exec.kernel_threads_default` does the arithmetic over the settlement configurations: the widest width whose booking (`kernel_exec.table_build_booking_bytes`: the memo snapshot `default` keeps alive for the wave, one parked product per configuration, what each delta in flight adds beyond its own, and `default`'s fold preparation in a slot of its own once every delta has one, and no less than what every configuration holds from the rendezvous on) fits the machine's memory less the reserve. On the fleet (`doc/fleet.md`) this gives the whole wave, every configuration at once, on both 48 GiB machines. Nothing else is subtracted: gate:make-test starts only once the build gate has passed, so no pytest pool runs beside the table build. AMS_KERNEL_THREADS overrides the arithmetic, as it does for a bare run_build.
+    """Return the kernel fan-out's width for this cycle, the `--kernel-threads` the plan passes run_build. Memory limits this width because a live delta holds its whole working set until it emits, and every configuration's prepared fold product stays resident, parked and compact, from its preparation through the cross-configuration exchange and its finish, which read it in that form. `kernel_exec.kernel_threads_default` does the arithmetic over the settlement configurations: the widest width whose booking (`kernel_exec.table_build_booking_bytes`: the memo snapshot `default` keeps alive for the wave, one parked product per configuration, what each delta in flight adds beyond its own, and `default`'s fold preparation in a slot of its own once every delta has one, and no less than what every configuration holds from the rendezvous on) fits the machine's memory less the reserve. On the fleet this gives the whole wave, every configuration at once, on both 48 GiB machines. Nothing else is subtracted: gate:make-test starts only once the build gate has passed, so no pytest pool runs beside the table build. AMS_KERNEL_THREADS overrides the arithmetic, as it does for a bare run_build.
 
     The result is capped at the configuration count and the usable cores, as in `replay_threads_budget`. The memory result never exceeds the configuration count, but a stated AMS_KERNEL_THREADS can, and a machine can have fewer cores than configurations, so without the cap the plan line could name a width the build never takes. With it, the plan line, the argv and `cycle_summary.json`'s `plan.kernel_threads` show the real width, and `run_build._table_build_threads`'s own `min()` changes nothing. A stated AMS_KERNEL_THREADS above the configuration count is cut to it here, as `run_build._table_build_threads` would cut it. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine.
     """
@@ -2989,7 +2994,7 @@ def _gate_make_test_task(
 
 
 def _spawn_with_env(spawn, env: dict[str, str]):
-    """Return a spawn callable that overlays `env` on one child's environment. Setting the variables in os.environ would pass them to every child this process spawns (run_build, the corpus build, the engine suite), so one gate's pytest width would also apply to the others' `-n auto` pools. The wrapper changes only the environment, never the argv, so the plan stays the only source of each child's command, and it passes any other keyword through, so a line hook (`_spawn_with_line_hook`) can wrap it."""
+    """Return a spawn callable that overlays `env` on one child's environment. Setting the variables in os.environ would pass them to every child this process spawns (run_build, the corpus build, the engine suite), so one gate's pytest width would also apply to the others' `-n auto` pools. The wrapper changes only the environment, never the argv, so the plan stays the only source of each child's command, and it passes any other keyword through."""
 
     def spawn_with_env(name, argv, *, emit, registry, stream, **passthrough):
         return spawn(name, argv, emit=emit, registry=registry, stream=stream, env=env, **passthrough)
@@ -3821,6 +3826,41 @@ def _preflight(
     return False
 
 
+# The plan steps that can each run for minutes, a full run_build among them but not its gates-only or kern-only rerun, which take seconds (`make cycle-timings ARGS='--by-step'` reports each step's cost on each machine).
+HEAVY_STEPS = ("build", "corpus-build", "gate:make-test", "gate:conform", "gate:engine-contracts")
+
+
+def heavy_stages(plan: Plan | None) -> list[str]:
+    """Return the stages of a pass that can each run for minutes: the plan's `HEAVY_STEPS` that it runs or decides only after run_build, or, before a plan is resolved, the accepted snapshot's remake when the pass would start with it (`install_accepted_snapshot`), which is a whole table build."""
+    if plan is None:
+        missing = cycle_paths.SNAPSHOT_INSTALL_ENABLED and missing_accepted_snapshot() is not None
+        return ["the accepted snapshot's remake"] if missing else []
+    stages: list[str] = []
+    for name in HEAVY_STEPS:
+        if name == "build" and (plan.rerun_gates_only or plan.rerun_kern_only):
+            continue
+        if plan.runs(name):
+            stages.append("run_build" if name == "build" else name)
+    return stages
+
+
+def foreground_refusal(args: argparse.Namespace, plan: Plan | None = None) -> str | None:
+    """Return the refusal of a pass started on the command line in the foreground of an agent harness's shell whose stages include one that can run for minutes (`heavy_stages`), and None for any other pass. Only `main`'s command-line entry sets `args.foreground_guard`, and `--foreground` clears it; `engine.tools.cycle_control`'s module docstring says what counts as a harness's foreground."""
+    if not getattr(args, "foreground_guard", False) or args.dry_run:
+        return None
+    from engine.tools import cycle_control
+
+    harness = cycle_control.foreground_harness()
+    if harness is None:
+        return None
+    heavy = heavy_stages(plan)
+    if not heavy:
+        return None
+    return cycle_control.foreground_refusal_text(
+        harness, heavy, getattr(args, "cycle_args", []), recipe_serves=args.recipe_serves
+    )
+
+
 def prune_build_logs(root: Path, keep: int) -> list[Path]:
     """Delete every run directory under `root` except the newest `keep`, and return the deleted paths. Run directories are named `<UTC stamp>-<short sha>`, so a lexical sort is chronological and mtime is not read. The `latest` symlink is skipped; it points at the newest run, which is kept."""
     if not root.is_dir():
@@ -3888,6 +3928,55 @@ def pass_lock(*, blocking: bool = True) -> Iterator[None]:
             _held_pass_lock.remove(fd)
 
 
+@contextlib.contextmanager
+def gate_lock(gate: str) -> Iterator[bool]:
+    """Hold the machine's gate lock for one gate, `make test`, `make test-engine` or a cycle pass, and yield whether this gate had to wait for it. Every gate sizes its pool to the whole machine, so two at once oversubscribe it. The lock is an exclusive `flock` on `cycle_paths.GATE_LOCK`, one file per user outside every checkout, so every clone and worktree on the machine shares it, and the file records the holder's pid, gate and checkout. A gate that finds the lock held prints that record once and waits; Ctrl-C stops the wait. The kernel releases the lock when its holder exits, `kill -9` included.
+
+    The holder sets `cycle_paths.GATE_LOCK_HOLDER_ENV` to its pid while it holds the lock, so its children inherit it, and a gate whose inherited pid is the one the lock records runs under that holder's lock without taking it, as the cycle's gate:make-test runs `make test`. A lock file that cannot be opened, as under a sandbox that refuses the path, leaves the gate to run without the lock, and the gate says so.
+    """
+    path = cycle_paths.GATE_LOCK
+    inherited = os.environ.get(cycle_paths.GATE_LOCK_HOLDER_ENV)
+    if inherited:
+        record = store_lock.holder(path)
+        if record is not None and record.split()[0] == inherited:
+            yield False
+            return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o644))
+    except OSError as error:
+        print(
+            f"{gate}: running without the machine's gate lock, because {path} cannot be opened ({error})",
+            flush=True,
+        )
+        yield False
+        return
+    waited = False
+
+    def waiting(fd: int) -> None:
+        nonlocal waited
+        waited = True
+        pid, _, what = os.pread(fd, 4096, 0).decode("utf-8", "replace").strip().partition("\n")
+        holder = f"pid {pid} ({what})" if pid else "another gate"
+        print(
+            f"{gate}: waiting for {holder} to finish, because one gate runs at a time on this machine and each sizes its pool to the whole machine ({path} is held; Ctrl-C stops waiting)",
+            flush=True,
+        )
+
+    with store_lock.hold_flock(path, on_wait=waiting) as fd:
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f"{os.getpid()}\n{gate} in {ROOT}\n".encode(), 0)
+        previous = os.environ.get(cycle_paths.GATE_LOCK_HOLDER_ENV)
+        os.environ[cycle_paths.GATE_LOCK_HOLDER_ENV] = str(os.getpid())
+        try:
+            yield waited
+        finally:
+            if previous is None:
+                os.environ.pop(cycle_paths.GATE_LOCK_HOLDER_ENV, None)
+            else:
+                os.environ[cycle_paths.GATE_LOCK_HOLDER_ENV] = previous
+
+
 def sweep_run_dirs() -> list[Path]:
     """Delete the per-run scratch directories and the counts files (`cycle_timings.CycleTimings.open_output_counts`) under `cycle_paths.CYCLE_VAR` that earlier passes left, and return them. Each pass deletes its own when it ends, so only a pass killed outright leaves one. It runs under the pass lock and before this pass opens its counts file, so no running pass owns any of them, and after `recover_land`, so no unfinished land still needs one. A child that outlived the killed pass appends nothing once its counts file is gone, since `output_sink` never creates one."""
     root = cycle_paths.CYCLE_VAR
@@ -3904,7 +3993,8 @@ def sweep_run_dirs() -> list[Path]:
     return doomed + counts
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> int:
+    """Parse the command line and run a pass under the pass lock, or start one detached (`--detach`). `guard_foreground`, which only the command-line entry sets, has a pass refuse to run in the foreground of an agent harness's shell (`foreground_refusal`)."""
     from engine.pipeline import spec_load
 
     refusal = spec_load.small_alphabet_refusal("the artifact cycle")
@@ -3966,7 +4056,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print the resolved step plan and exit without executing anything",
     )
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--detach",
+        action="store_true",
+        help="start the pass detached from this shell, in a session of its own under nohup (and caffeinate -i on macOS), and return at once, printing its log and the commands that wait for it (make cycle-wait) and stop it (make cycle-stop)",
+    )
+    parser.add_argument(
+        "--foreground",
+        action="store_true",
+        help="run the pass here even in the foreground of an agent harness's shell, where a pass with a stage that can run for minutes otherwise refuses and gives the --detach command",
+    )
+    cycle_args = sys.argv[1:] if argv is None else list(argv)
+    args = parser.parse_args(cycle_args)
+    if args.detach and not args.dry_run:
+        from engine.tools import cycle_control
+
+        kept = [arg for arg in cycle_args if not (arg.startswith("--de") and "--detach".startswith(arg))]
+        return cycle_control.detach(kept, recipe_serves=args.recipe_serves)
+    args.cycle_args = cycle_args
+    args.foreground_guard = guard_foreground and not args.foreground
     if args.fresh:
         args.force_make_test = True
     if args.dry_run:
@@ -3979,7 +4087,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return _run_pass(args, recover=False)
             return _run_pass(args)
-    with pass_lock():
+    with gate_lock("the artifact cycle"), pass_lock():
         return _run_pass(args)
 
 
@@ -4041,6 +4149,9 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
         sweep_run_dirs()
     kept_next = recover_next_corpus(delete=not args.dry_run) if recover else None
     if recover and args.review_out is None:
+        if (refusal := foreground_refusal(args)) is not None:
+            print(refusal)
+            return 2
         install_accepted_snapshot(dry_run=args.dry_run)
     first_run = not (REVIEW_OUT / "manifest.json").exists()
 
@@ -4181,6 +4292,13 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
     if args.dry_run:
         print("\n".join(render_plan(plan)))
         return 0
+    if (refusal := foreground_refusal(args, plan)) is not None:
+        print(refusal)
+        return 2
+    if cycle_paths.READINESS_ENABLED and args.review_out is None:
+        from engine.tools import owed_gates
+
+        plan.owed = owed_gates.summary_lines(ROOT)
 
     plan.stamp = stamp
     plan.log_dir = cycle_paths.BUILD_LOGS_ROOT / f"{plan.stamp}-{plan.short_id}"
@@ -4260,7 +4378,7 @@ def _finish(
     timings: CycleTimings | None = None,
     emit: console.CycleConsole | None = None,
 ) -> int:
-    """Finish the pass and return its exit status: run retention on a green pass, write the cycle summary, then print the summary block, with the table-diff corpus's diff line and ending with the readiness checklist on a green pass (`readiness_block`). Retention runs before the table is printed so its row has an outcome and detail. The engine suite sets `cycle_paths.RETENTION_ENABLED` False so a test that reaches a green finish does not prune the live repo; retention then counts as run with no lines. `cycle_paths.READINESS_ENABLED` switches the checklist off the same way."""
+    """Finish the pass and return its exit status: run retention on a green pass, write the cycle summary, then print the summary block, with the table-diff corpus's diff line and ending, on a green pass, with the gates the pass owes outside the cycle (`Plan.owed`) and the readiness checklist (`readiness_block`). Retention runs before the table is printed so its row has an outcome and detail. The engine suite sets `cycle_paths.RETENTION_ENABLED` False so a test that reaches a green finish does not prune the live repo; retention then counts as run with no lines. `cycle_paths.READINESS_ENABLED` switches the checklist off the same way."""
     cycle_console = console.CycleConsole() if emit is None else emit
     retention_lines: list[str] = []
     retention_ran = False
@@ -4284,6 +4402,7 @@ def _finish(
     cycle_console.summary(
         summary_rows(report, plan, retention_ran=retention_ran),
         summary_cycle_lines(report, plan, retention_lines, diff_line)
+        + (plan.owed if readiness else [])
         + (["", *readiness] if readiness else []),
         console.VERDICT_FAILED if failures else console.VERDICT_OK,
         failures,
@@ -4314,4 +4433,4 @@ def _finish_interrupted(
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(guard_foreground=True))

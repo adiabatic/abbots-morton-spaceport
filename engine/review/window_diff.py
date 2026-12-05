@@ -1,4 +1,4 @@
-"""The accept's window diff (doc/review-design.md §2.3): every settlement window the new build settles differently from the accepted snapshot, and witness texts for each cell change those windows make.
+"""The accept's window diff: every settlement window the new build settles differently from the accepted snapshot, and witness texts for each cell change those windows make.
 
 A configuration's windows rows (`engine/pipeline/table.py`) key each reachable settlement window, (input, left, right1 … right4), to the cell it settles to, where the left is the cell settled before the input and the right slots are raw tokens. In a text the two builds settle differently, the first position that differs follows a prefix both settle alike, so it has the same left cell in both, and its right slots are the text's own, so it is one window that both tables hold with two outcomes. Every visible settlement change therefore has a window in both tables whose outcome differs, and diffing the rows finds each one whatever the length of the text that shows it. A window only one table holds, behind a left cell only one build reaches, follows a first difference, so it is not compared.
 

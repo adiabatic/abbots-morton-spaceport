@@ -78,13 +78,8 @@ policy:
         family:
         - qsPea
         - qsTea
-        - qsHe
-  - entry: x-height
-    by: 1
-    when:
-      left:
-        family:
         - qsThey_qsUtter
+        - qsHe
         - qsNo
         - qsLow
         - qsAt

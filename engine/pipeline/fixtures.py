@@ -4,7 +4,7 @@ Bitmaps, anchors, bindings, pairings, and policy records are transcribed from gl
 
 Each rune transcribes spec_load's resolved output for this rune set, not the raw YAML. Left-facing family transparency (spec_load's `_expand_ligature_lefts`) is therefore applied throughout, over this fixture's own ligatures. A `when.left` or entry `from:` scope naming qsUtter also names qsDay_qsUtter. Adding a ligature to this fixture means updating the left-facing conditions of every rune already here.
 
-There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests the plain type-4 formation lookup. qsDay, qsUtter, qsLow, qsSee, and qsDay_qsUtter carry the design section 5.7 late-formation guard example, so the guard's FEA rows and the raw labels it changes can be tested without the loaded spec. That second set leaves out every policy record whose `when:` has a `then:` chain. A chained record opens a depth-3 or depth-4 window, and the mini spec stays at depth 2 so its table builds stay cheap; engine/test_conform.py's deep-slot tests use the real spec. The records that are kept carry their real YAML indices in `Provenance.path`, so gaps in the indices show which were left out.
+There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests the plain type-4 formation lookup. qsDay, qsUtter, qsLow, qsSee, and qsDay_qsUtter carry the late-formation guard's worked example, so the guard's FEA rows and the raw labels it changes can be tested without the loaded spec. That second set leaves out every policy record whose `when:` has a `then:` chain. A chained record opens a depth-3 or depth-4 window, and the mini spec stays at depth 2 so its table builds stay cheap; engine/test_conform.py's deep-slot tests use the real spec. The records that are kept carry their real YAML indices in `Provenance.path`, so gaps in the indices show which were left out. Apart from those chained records, a record is left out of `mini_spec` only where it is vacuous over its alphabet: without qsTea's full-baseline-entry refusal, ·Tea·Tea, ·Pea·Tea and an entered ·It·Tea would join, contradicting the rune files.
 
 `synthetic_spec` and `prospect_spec` are a different kind of fixture: three and four invented letters with no rendered geometry, each built to isolate one ranking stage that the real records leave unexercised. They live here because the crate has matching fixtures (`ranking_spec` and `prospect_spec` in `engine.rs`) and because several test modules settle them.
 """
@@ -755,7 +755,7 @@ def _utter() -> Rune:
                     x=0,
                     stroke="horizontal",
                     joined="reaches-way-back",
-                    scope=(Condition(family=("qsMay", "qsFee", "qsNo", "qsUtter", "qsDay_qsUtter")),),
+                    scope=(Condition(family=("qsFee", "qsMay", "qsNo", "qsUtter", "qsDay_qsUtter")),),
                 ),
             },
             exits={"baseline": SurfaceRow("baseline", x=5, stroke="horizontal")},

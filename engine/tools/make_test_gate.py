@@ -4,6 +4,8 @@ The closure and its fingerprint come from artifact_cycle. The closure is every t
 
 The suite child gets POOL_UNIT in AMS_POOL_UNIT, which makes its xdist controller append a kind:"pool" line to the cycle-timings journal with every worker's peak. `make job-costs` compares that measurement with FONT_SUITE_WORKER_BYTES. The variable is set on the child's own environment, not on this process's, so nothing spawned later inherits it and records its pool under the font suite's name. This applies to the cycle's gate:make-test too, because that step runs `make test`.
 
+The run holds the machine's gate lock (`artifact_cycle.gate_lock`), so it waits for a gate any checkout on the machine is running, and it decides the skip again once it has waited, since the gate it waited for may have recorded the green it needs; a skip takes no lock. The cycle's gate:make-test runs under the cycle's own lock.
+
 Each run is also recorded as a kind:"check" line in the same journal, under the name the cycle's step uses: green or red from `make_test_result`, or skipped when the green record matched. When AMS_CYCLE_RUN (CYCLE_RUN_ENV) is set, a cycle spawned this process as gate:make-test and records the check line itself, so this process records nothing on any path, the skip included. Otherwise each suite run would be counted twice in `--by-outcome`.
 """
 
@@ -22,6 +24,7 @@ if str(ROOT) not in sys.path:
 
 from engine.tools import cycle_paths
 from engine.tools.artifact_cycle import (
+    gate_lock,
     make_test_closure_fingerprint,
     make_test_skippable,
     read_make_test_green,
@@ -69,15 +72,32 @@ def main(argv: list[str] | None = None) -> int:
 
     before = make_test_closure_fingerprint(ROOT)
     recorded = read_make_test_green()
-    if recorded is not None and make_test_skippable(before, recorded["fingerprint"], force=args.force):
-        print(
-            f"make test: SKIPPED — input closure unchanged since its last green run ({recorded.get('finished_at')}). "
-            "Nothing the suite reads has changed (make_test_exempt and make_test_font_lines in engine/tools/artifact_cycle.py are the authority on its closure: the exempt trees and files, Markdown, and the Makefile beyond what `make -n test` prints, are outside it, and the published fonts are in it by what they are published from). "
-            "Run `make test FORCE=1` to run it anyway."
-        )
-        _record(CheckResult(check=CHECK, outcome="skipped", status="skipped", failures=[], failed_ids=[]))
+    if _skipped(before, recorded, args.force):
         return 0
+    with gate_lock("make test") as waited:
+        if waited:
+            before = make_test_closure_fingerprint(ROOT)
+            recorded = read_make_test_green()
+            if _skipped(before, recorded, args.force):
+                return 0
+        return _run(before, recorded)
 
+
+def _skipped(before: str | None, recorded: dict | None, force: bool) -> bool:
+    """Print and record the skip, and return True, when the green record matches the closure."""
+    if recorded is None or not make_test_skippable(before, recorded["fingerprint"], force=force):
+        return False
+    print(
+        f"make test: SKIPPED — input closure unchanged since its last green run ({recorded.get('finished_at')}). "
+        "Nothing the suite reads has changed (make_test_exempt and make_test_font_lines in engine/tools/artifact_cycle.py are the authority on its closure: the exempt trees and files, Markdown, and the Makefile beyond what `make -n test` prints, are outside it, and the published fonts are in it by what they are published from). "
+        "Run `make test FORCE=1` to run it anyway."
+    )
+    _record(CheckResult(check=CHECK, outcome="skipped", status="skipped", failures=[], failed_ids=[]))
+    return True
+
+
+def _run(before: str | None, recorded: dict | None) -> int:
+    """Run the suite under the gate lock, and record its green when the closure held still while it ran."""
     started = time.perf_counter()
     returncode = subprocess.run(
         PYTEST_ARGV, cwd=ROOT, env={**os.environ, POOL_UNIT_ENV: POOL_UNIT}

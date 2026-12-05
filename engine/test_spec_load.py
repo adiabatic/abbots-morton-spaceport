@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import conform, fixtures, model, spec_load
+from engine.pipeline import conform, emit_gpos, fixtures, geometry, model, spec_load
 from engine.pipeline.model import Condition, PolicyRecord
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec, load_spec
 
@@ -118,6 +118,13 @@ def test_registry_contents(spec):
     assert registry.families["qsTea_qsOy"].sequence == ("qsTea", "qsOy")
 
 
+def test_the_letters_are_the_whole_quikscript_alphabet(spec):
+    """The runes with a code point are the 44 Quikscript letters, U+E650 to U+E66C and U+E670 to U+E67E, so the set of characters is complete and a rune file that goes missing fails here instead of narrowing the sweep alphabet."""
+    letters = {*range(0xE650, 0xE66D), *range(0xE670, 0xE67F)}
+    assert len(letters) == 44
+    assert {rune.codepoint for rune in spec.runes.values() if rune.codepoint is not None} == letters
+
+
 def _resolved_stance_satisfies(expression: dict, rune: model.Rune, stance: model.Stance) -> bool:
     if "can_enter_at" in expression:
         row = stance.surface.entries.get(expression["can_enter_at"])
@@ -221,7 +228,21 @@ def test_provenance_and_record_parsing(spec):
     assert any(
         record.entry == "x-height"
         and record.by == 1
-        and record.when.left == Condition(family=("qsPea", "qsTea", "qsHe", "qsOut_qsTea"))
+        and record.when.left
+        == Condition(
+            family=(
+                "qsPea",
+                "qsTea",
+                "qsThey_qsUtter",
+                "qsHe",
+                "qsNo",
+                "qsLow",
+                "qsAt",
+                "qsI",
+                "qsFoot",
+                "qsOut_qsTea",
+            )
+        )
         for record in spec.runes["qsJai"].policy.contract
     )
 
@@ -563,6 +584,327 @@ def test_unknown_family(tmp_path):
     assert any("unknown family 'qsBogus'" in issue.message for issue in error.issues)
 
 
+ORDER_REGISTRY = MINIMAL_REGISTRY + "  qsDay_qsIt: {sequence: [qsDay, qsIt]}\n"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "{family: [qsDay, qsDay_qsIt, qsMay, qsIt]}",
+        "{family: qsMay, except: [{family: qsDay}, {family: qsDay_qsIt}, {class: can-enter-at-baseline}]}",
+        "{family: [qsDay, qsIt], then: {family: [qsMay, qsIt]}}",
+    ],
+)
+def test_family_lists_in_code_point_order_load(tmp_path, condition):
+    text = MINIMAL_RUNE + textwrap.dedent(f"""\
+        policy:
+          prefer:
+          - {{stance: sole, when: {{right: {condition}}}}}
+        """)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        load_tmp_spec(tmp_path, {"qsIt": text}, ORDER_REGISTRY)
+
+
+@pytest.mark.parametrize(
+    ("condition", "path", "message"),
+    [
+        (
+            "{family: [qsMay, qsDay]}",
+            "policy.prefer[0].when.right.family",
+            "qsDay belongs before qsMay; write [qsDay, qsMay]",
+        ),
+        (
+            "{family: [qsDay_qsIt, qsDay]}",
+            "policy.prefer[0].when.right.family",
+            "qsDay belongs before qsDay_qsIt; write [qsDay, qsDay_qsIt]",
+        ),
+        (
+            "{family: [qsIt, qsDay_qsIt]}",
+            "policy.prefer[0].when.right.family",
+            "qsDay_qsIt belongs before qsIt; write [qsDay_qsIt, qsIt]",
+        ),
+        (
+            "{family: qsIt, then: {family: [qsIt, qsMay]}}",
+            "policy.prefer[0].when.right.then.family",
+            "qsMay belongs before qsIt",
+        ),
+        (
+            "{family: qsIt, except: [{family: qsMay}, {class: can-enter-at-baseline}, {family: qsDay}]}",
+            "policy.prefer[0].when.right.except",
+            "the entry naming qsDay belongs before the one naming qsMay",
+        ),
+    ],
+)
+def test_a_family_list_out_of_code_point_order_is_refused(tmp_path, condition, path, message):
+    text = MINIMAL_RUNE + textwrap.dedent(f"""\
+        policy:
+          prefer:
+          - {{stance: sole, when: {{right: {condition}}}}}
+        """)
+    error = load_tmp_error(tmp_path, {"qsIt": text}, ORDER_REGISTRY)
+    issue = next(issue for issue in error.issues if "code-point order" in issue.message)
+    assert issue.path == path
+    assert message in issue.message
+    assert issue.line == text.splitlines().index(f"  - {{stance: sole, when: {{right: {condition}}}}}") + 1
+
+
+def test_entry_scopes_and_groups_keep_families_in_code_point_order(tmp_path):
+    text = MINIMAL_RUNE.replace(
+        "        baseline: {x: 0}\n", "        baseline: {x: 0, from: [{family: qsMay}, {family: qsDay}]}\n"
+    ) + textwrap.dedent(
+        """\
+        policy:
+          groups:
+            pair: {union: [{family: [qsMay, qsDay]}]}
+        """
+    )
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    assert {issue.path for issue in error.issues if "code-point order" in issue.message} == {
+        "stances.sole.surface.entries.baseline.from",
+        "policy.groups.pair.union[0].family",
+    }
+
+
+def test_a_ligature_sequence_keeps_its_letters_order(tmp_path):
+    ligature = textwrap.dedent("""\
+        rune: qsIt_qsDay
+        sequence: [qsIt, qsDay]
+        ductus:
+          sole: |
+            A stroke.
+        stances:
+          sole:
+            motion: sole
+            outgoing: {exception: The drawing keeps no trailing stroke.}
+            bitmap: ["#", "#", "#", "#", "#", "#"]
+        """)
+    registry = MINIMAL_REGISTRY + "  qsIt_qsDay: {sequence: [qsIt, qsDay]}\n"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        assert load_tmp_spec(tmp_path, {"qsIt": MINIMAL_RUNE, "qsIt_qsDay": ligature}, registry).runes[
+            "qsIt_qsDay"
+        ].sequence == ("qsIt", "qsDay")
+
+
+def _ligature_rune(entries: str = "baseline: {x: 0}") -> str:
+    """A ligature that begins with ·Day, joined into at the heights `entries` lists."""
+    surface = f"    surface:\n      entries: {{{entries}}}\n" if entries else ""
+    return textwrap.dedent("""\
+        rune: qsDay_qsIt
+        sequence: [qsDay, qsIt]
+        ductus:
+          sole: |
+            A stroke.
+        stances:
+          sole:
+            motion: sole
+            outgoing: {exception: The drawing keeps no trailing stroke.}
+            bitmap: ["#", "#", "#", "#", "#", "#"]
+        """) + surface
+
+
+def _omission_rune(policy: str = "", toward: str = "", unlocks: str = "") -> str:
+    text = MINIMAL_RUNE
+    if toward:
+        text = text.replace(
+            "baseline: {x: 1, unjoined: safe}", f"baseline: {{x: 1, unjoined: safe, toward: {toward}}}"
+        )
+    if unlocks:
+        text = text.replace("      exits:\n", f"      unlocks: {unlocks}\n      exits:\n")
+    return text + (f"policy:\n{textwrap.indent(policy, '  ')}" if policy else "")
+
+
+def load_with_ledger(tmp_path: Path, rune: str, ledger: str, ligature: str | None = None):
+    runes_dir, registry_path = write_spec(
+        tmp_path, {"qsIt": rune, "qsDay_qsIt": ligature or _ligature_rune()}, ORDER_REGISTRY
+    )
+    ledger_path = tmp_path / "ligature-omissions.yaml"
+    ledger_path.write_text(ledger)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        return load_spec(runes_dir, registry_path, spec_load.DEFAULT_SCHEMA_DIR, omissions_path=ledger_path)
+
+
+def ledger_error(tmp_path: Path, rune: str, ledger: str = "", ligature: str | None = None) -> SpecError:
+    with pytest.raises(SpecError) as caught:
+        load_with_ledger(tmp_path, rune, ledger, ligature)
+    return caught.value
+
+
+CONTRACT_BEFORE_DAY = "contract:\n- {exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}\n"
+CONTRACT_LEDGER_LINE = "- {rune: qsIt, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}"
+
+
+def test_a_right_facing_list_that_leaves_out_a_ligature_of_its_letter_is_refused(tmp_path):
+    """A record that names ·Day reaches no ligature that begins with ·Day, so the loader refuses it until the ligature joins the list or the ledger records the omission as the author's decision. The message alone says which record, which letter, which ligatures, and both ways out, with the ledger line to paste."""
+    rune = _omission_rune(CONTRACT_BEFORE_DAY)
+    error = ledger_error(tmp_path, rune)
+    (issue,) = error.issues
+    assert issue.path == "policy.contract[0].when.right.family"
+    assert (
+        issue.line
+        == rune.splitlines().index("  - {exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}") + 1
+    )
+    assert "names qsDay but leaves out qsDay_qsIt, the ligature that begins with it" in issue.message
+    assert "add it to this list right after qsDay" in issue.message
+    assert (
+        "as it usually does for a ligature that enters with qsDay's own stroke at that height"
+        in issue.message
+    )
+    assert "the author's decision, add this line to" in issue.message
+    assert issue.message.endswith(f"ligature-omissions.yaml:\n{CONTRACT_LEDGER_LINE}")
+    assert load_with_ledger(tmp_path, rune, CONTRACT_LEDGER_LINE + "\n").runes["qsIt"].policy.contract
+    named = _omission_rune(CONTRACT_BEFORE_DAY.replace("[qsDay, qsMay]", "[qsDay, qsDay_qsIt, qsMay]"))
+    assert load_with_ledger(tmp_path, named, "").runes["qsIt"].policy.contract
+
+
+@pytest.mark.parametrize(
+    ("rune", "path", "line"),
+    [
+        (
+            _omission_rune(toward="[{family: qsDay}]"),
+            "stances.sole.surface.exits.baseline.toward[0].family",
+            "{rune: qsIt, record: {kind: toward, stance: sole, exit: baseline}, selector: toward.family, lead: qsDay, ligature: qsDay_qsIt}",
+        ),
+        (
+            _omission_rune(unlocks="[{feature: ss04, exit: baseline, when: {right: {family: qsDay}}}]"),
+            "stances.sole.surface.unlocks[0].when.right.family",
+            "{rune: qsIt, record: {kind: unlock, stance: sole, feature: ss04, exit: baseline}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}",
+        ),
+        (
+            _omission_rune(
+                "prefer:\n- {cell: {exit: none}, over: {exit: baseline}, when: {right: {family: qsMay, then: {family: qsDay}}}}\n"
+            ),
+            "policy.prefer[0].when.right.then.family",
+            "{rune: qsIt, record: {kind: prefer, cell: {exit: none}, over: {exit: baseline}}, selector: when.right.then.family, lead: qsDay, ligature: qsDay_qsIt}",
+        ),
+        (
+            _omission_rune("refuse:\n- {entry: baseline, when: {right: {family: qsDay}}}\n"),
+            "policy.refuse[0].when.right.family",
+            "{rune: qsIt, record: {kind: refuse, entry: baseline}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}",
+        ),
+    ],
+)
+def test_every_right_facing_selector_is_held_to_the_ledger(tmp_path, rune, path, line):
+    """`toward:`, an unlock's or a policy record's `when.right`, and a `then:` hop each match only the families they name; the ledger line names the record by its kind and its keys outside `when:`."""
+    (issue,) = ledger_error(tmp_path, rune).issues
+    assert issue.path == path
+    assert issue.message.endswith(f"\n- {line}")
+    load_with_ledger(tmp_path, rune, f"- {line}\n")
+
+
+def test_an_except_that_drops_a_letter_but_not_its_ligature_is_refused(tmp_path):
+    """An `except:` that drops ·Day leaves a ligature that begins with ·Day matched by the condition it narrows, here a class the ligature belongs to."""
+    rune = _omission_rune(
+        "refuse:\n- {exit: baseline, when: {right: {class: can-enter-at-baseline, except: [{family: qsDay}]}}}\n"
+    )
+    (issue,) = ledger_error(tmp_path, rune).issues
+    assert issue.path == "policy.refuse[0].when.right.except[0].family"
+    assert "this except: drops qsDay but not qsDay_qsIt" in issue.message
+    assert "so the record still applies to it" in issue.message
+    assert "add an entry for it right after the one naming qsDay" in issue.message
+    assert issue.message.endswith(
+        "\n- {rune: qsIt, record: {kind: refuse, exit: baseline}, selector: when.right.except, lead: qsDay, ligature: qsDay_qsIt}"
+    )
+    dropped = rune.replace("[{family: qsDay}]", "[{family: qsDay}, {family: qsDay_qsIt}]")
+    assert load_with_ledger(tmp_path, dropped, "").runes["qsIt"].policy.refuse
+
+
+@pytest.mark.parametrize(
+    "toward",
+    ["[{family: qsDay}, {family: qsDay_qsIt}]", "[{family: qsDay}, {class: can-enter-at-baseline}]"],
+)
+def test_a_ligature_any_alternative_reaches_is_not_left_out(tmp_path, toward):
+    """A `toward:` list's conditions are alternatives, so a ligature another entry names, or a class it belongs to, is reached."""
+    assert load_with_ledger(tmp_path, _omission_rune(toward=toward), "").runes["qsIt"]
+
+
+@pytest.mark.parametrize(
+    ("policy", "entries", "refused"),
+    [
+        (CONTRACT_BEFORE_DAY, "x-height: {x: 0}", False),
+        ("refuse:\n- {entry: baseline, when: {right: {family: qsDay}}}\n", "x-height: {x: 0}", True),
+        ("refuse:\n- {entry: baseline, when: {right: {family: qsDay}}}\n", "", False),
+        ("prefer:\n- {stance: sole, when: {right: {family: qsMay, then: {family: qsDay}}}}\n", "", False),
+    ],
+)
+def test_only_a_ligature_that_can_join_into_that_place_counts(tmp_path, policy, entries, refused):
+    """A record that joins its right neighbor at the baseline cannot reach a ligature with no baseline entry, so leaving it out is no omission. A record that names no height, or a `then:` hop, counts every ligature some letter can join into, and none that no letter can."""
+    rune = _omission_rune(policy)
+    ligature = _ligature_rune(entries)
+    if refused:
+        assert ledger_error(tmp_path, rune, ligature=ligature).issues
+    else:
+        assert load_with_ledger(tmp_path, rune, "", ligature).runes["qsIt"]
+
+
+@pytest.mark.parametrize(
+    ("ledger", "message"),
+    [
+        (CONTRACT_LEDGER_LINE + "\n", "this entry matches no omission"),
+        (
+            "- {rune: qsIt, lead: qsDay, ligature: qsDay_qsIt}\n",
+            "an entry is a mapping of exactly rune, record, selector, lead, ligature",
+        ),
+        ("rune: qsIt\n", "is a YAML list of entries"),
+    ],
+)
+def test_a_ledger_entry_that_matches_no_omission_is_refused(tmp_path, ledger, message):
+    """Once the ligature is on the list, or the record changes, the entry vouches for nothing and the loader says to delete it, so the ledger cannot outlive the records it lists."""
+    rune = _omission_rune(CONTRACT_BEFORE_DAY.replace("[qsDay, qsMay]", "[qsDay, qsDay_qsIt, qsMay]"))
+    (issue,) = ledger_error(tmp_path, rune, ledger).issues
+    assert issue.file.endswith("ligature-omissions.yaml")
+    assert issue.line == 1
+    assert message in issue.message
+
+
+def test_a_changed_record_is_reported_under_its_new_line(tmp_path):
+    """The ledger names a record by its keys outside `when:`, so changing one of them (here `by:`) asks again whether the ligature belongs on the record: the old entry vouches for nothing, and the record is refused with its new line."""
+    error = ledger_error(
+        tmp_path, _omission_rune(CONTRACT_BEFORE_DAY), CONTRACT_LEDGER_LINE.replace("by: 1", "by: 2") + "\n"
+    )
+    stale, unlisted = sorted(error.issues, key=lambda issue: issue.file.endswith("qsIt.yaml"))
+    assert (stale.path, stale.line) == ("[0]", 1)
+    assert "no {kind: contract, exit: baseline, by: 2} record of qsIt names qsDay" in stale.message
+    assert unlisted.path == "policy.contract[0].when.right.family"
+    assert unlisted.message.endswith(f"\n{CONTRACT_LEDGER_LINE}")
+
+
+def test_the_rune_store_matches_its_ligature_omission_ledger():
+    """Every right-facing ligature omission in the checked-in runes is a decision the checked-in ledger lists, and every entry it lists is still one."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        load_spec(
+            spec_load.DEFAULT_RUNES_DIR,
+            spec_load.DEFAULT_REGISTRY_PATH,
+            spec_load.DEFAULT_SCHEMA_DIR,
+            omissions_path=spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH,
+        )
+
+
+def test_a_repeated_ledger_entry_is_refused(tmp_path):
+    error = ledger_error(
+        tmp_path, _omission_rune(CONTRACT_BEFORE_DAY), f"{CONTRACT_LEDGER_LINE}\n{CONTRACT_LEDGER_LINE}\n"
+    )
+    (issue,) = error.issues
+    assert (issue.path, issue.line) == ("[1]", 2)
+    assert "repeats [0]" in issue.message
+
+
+def test_only_the_checkouts_own_store_is_held_to_a_ledger_by_default(tmp_path):
+    """A fixture store, or an accepted snapshot's, is held to a ledger only when the caller names one; the checkout's own store is held to `DEFAULT_LIGATURE_OMISSIONS_PATH`."""
+    runes_dir, registry_path = write_spec(
+        tmp_path,
+        {"qsIt": _omission_rune(CONTRACT_BEFORE_DAY), "qsDay_qsIt": _ligature_rune()},
+        ORDER_REGISTRY,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        assert load_spec(runes_dir, registry_path, spec_load.DEFAULT_SCHEMA_DIR).runes["qsDay_qsIt"]
+    assert spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH.is_file()
+
+
 def test_unknown_class(tmp_path):
     text = MINIMAL_RUNE + textwrap.dedent("""\
         policy:
@@ -584,6 +926,51 @@ def test_closed_when_vocabulary(tmp_path):
         "unknown key 'left2'" in issue.message and "closed vocabulary" in issue.message
         for issue in error.issues
     )
+
+
+def test_an_extend_split_is_not_in_the_grammar(tmp_path):
+    text = MINIMAL_RUNE + textwrap.dedent("""\
+        policy:
+          extend:
+          - {exit: baseline, by: 1, split: [1, 0], when: {right: {family: qsDay}}}
+        """)
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    assert any(
+        issue.path == "policy.extend[0].split" and "unknown key 'split'" in issue.message
+        for issue in error.issues
+    )
+
+
+WORD_RECORDS = (
+    ("policy.refuse[0]", "policy:\n  refuse:\n  - {exit: baseline, when: {word: initial}%s}\n"),
+    ("policy.prefer[0]", "policy:\n  prefer:\n  - {stance: sole, when: {word: final}%s}\n"),
+    ("policy.contract[0]", "policy:\n  contract:\n  - {exit: baseline, by: 1, when: {word: medial}%s}\n"),
+    ("stances.sole.surface.unlocks[0]", "UNLOCK"),
+)
+
+
+def _word_rune(template: str, why: str) -> str:
+    if template == "UNLOCK":
+        return MINIMAL_RUNE.replace(
+            "      exits:\n",
+            f"      unlocks:\n      - {{feature: ss04, exit: baseline, when: {{word: isolated}}{why}}}\n      exits:\n",
+        )
+    return MINIMAL_RUNE + template % why
+
+
+@pytest.mark.parametrize(("path", "template"), WORD_RECORDS)
+def test_a_word_position_record_without_the_users_why_is_refused(tmp_path, path, template):
+    error = load_tmp_error(tmp_path, {"qsIt": _word_rune(template, "")})
+    issue = next(issue for issue in error.issues if issue.path == f"{path}.when.word")
+    assert "decided by the two letters that bound it" in issue.message
+    assert "The Manual mandates" in issue.message
+
+
+@pytest.mark.parametrize(("path", "template"), WORD_RECORDS)
+def test_a_word_position_record_with_a_why_loads(tmp_path, path, template):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        load_tmp_spec(tmp_path, {"qsIt": _word_rune(template, ", why: The Manual mandates it.")})
 
 
 def test_unlock_requires_exactly_one_grant(tmp_path):
@@ -656,6 +1043,155 @@ def test_codepoint_must_match_registry(tmp_path):
     text = MINIMAL_RUNE.replace("codepoint: 0xE670", "codepoint: 0xE671")
     error = load_tmp_error(tmp_path, {"qsIt": text})
     assert any("disagrees with the registry" in issue.message for issue in error.issues)
+
+
+def test_the_engines_height_tables_are_the_registrys(spec):
+    """`geometry.HEIGHT_Y` and `emit_gpos.CURS_HEIGHT_YS` copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
+    assert geometry.HEIGHT_Y == dict(spec.registry.heights)
+    assert emit_gpos.CURS_HEIGHT_YS == tuple(sorted(spec.registry.heights.values()))
+
+
+def _drawn(rows: int, y_offset: int = 0) -> str:
+    offset = f"\n    y_offset: {y_offset}" if y_offset else ""
+    return "\n".join(["    bitmap:"] + ['    - "#"'] * rows) + offset + "\n"
+
+
+@pytest.mark.parametrize(("rows", "y_offset"), [(6, 0), (9, 0), (9, -3)])
+def test_each_height_class_loads(tmp_path, rows, y_offset):
+    text = MINIMAL_RUNE.replace("    bitmap:\n" + '    - "#"\n' * 6, _drawn(rows, y_offset))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        stance = load_tmp_spec(tmp_path, {"qsIt": text}).runes["qsIt"].stances["sole"]
+    assert (len(stance.bitmap.rows), stance.bitmap.y_offset) == (rows, y_offset)
+
+
+@pytest.mark.parametrize(("rows", "y_offset"), [(5, 0), (7, 0), (6, -3), (9, -2), (12, -3)])
+def test_a_drawing_outside_the_height_classes_is_refused(tmp_path, rows, y_offset):
+    text = MINIMAL_RUNE.replace("    bitmap:\n" + '    - "#"\n' * 6, _drawn(rows, y_offset))
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    issue = next(issue for issue in error.issues if issue.path == "stances.sole.bitmap")
+    assert f"a drawing of {rows} rows at y_offset {y_offset} has no height class" in issue.message
+    assert "Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)" in issue.message
+    assert issue.line == text.splitlines().index("    bitmap:") + 1
+
+
+def test_a_mono_drawing_outside_the_height_classes_is_refused(tmp_path):
+    text = MINIMAL_RUNE.replace("stances:\n", 'mono:\n  bitmap: ["#", "#", "#"]\nstances:\n')
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    assert any(
+        issue.path == "mono.bitmap" and "3 rows at y_offset 0 has no height class" in issue.message
+        for issue in error.issues
+    )
+
+
+def test_a_sibling_drawing_keeps_its_stances_rows_and_y_offset(tmp_path):
+    deep = MINIMAL_RUNE.replace("    bitmap:\n" + '    - "#"\n' * 6, _drawn(9, -3))
+    sibling = '    bitmaps:\n      reach: {bitmap: ["#", "#", "#", "#", "#", "#", "#", "#", "#"]}\n'
+    text = deep.replace("    surface:\n", sibling + "    surface:\n")
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    issue = next(issue for issue in error.issues if issue.path == "stances.sole.bitmaps.reach.bitmap")
+    assert "redraws stance 'sole' and keeps its 9 rows and y_offset -3" in issue.message
+    assert "this one has 9 rows at y_offset 0" in issue.message
+
+
+SHAPE_REGISTRY = MINIMAL_REGISTRY + "  qsTea: {codepoint: 0xE652}\n  qsNo: {codepoint: 0xE666}\n"
+
+
+def _records(kind: str, *records: str) -> str:
+    return MINIMAL_RUNE + f"policy:\n  {kind}:\n" + "".join(f"  - {record}\n" for record in records)
+
+
+@pytest.mark.parametrize(
+    ("kind", "first", "second", "path", "added"),
+    [
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, when: {right: {family: [qsTea, qsMay]}}}",
+            "policy.contract[1].when.right.family",
+            "add qsTea, qsMay to policy.contract[0].when.right.family",
+        ),
+        (
+            "extend",
+            "{entry: baseline, by: 2, when: {left: {family: [qsDay, qsMay]}, right: {family: qsIt}}}",
+            "{entry: baseline, by: 2, when: {right: {family: qsIt}, left: {family: qsTea}}}",
+            "policy.extend[1].when.left.family",
+            "add qsTea to policy.extend[0].when.left.family",
+        ),
+        (
+            "extend",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay, then: {family: qsMay}}}}",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay, then: {family: qsNo}}}}",
+            "policy.extend[1].when.right.then.family",
+            "add qsNo to policy.extend[0].when.right.then.family",
+        ),
+    ],
+)
+def test_a_record_that_repeats_another_but_for_one_family_list_is_refused(
+    tmp_path, kind, first, second, path, added
+):
+    error = load_tmp_error(tmp_path, {"qsIt": _records(kind, first, second)}, SHAPE_REGISTRY)
+    issue = next(issue for issue in error.issues if issue.path == path)
+    assert "a rune keeps one record per shape" in issue.message
+    assert f"{added} and delete this record" in issue.message
+
+
+def test_a_record_that_repeats_another_is_refused(tmp_path):
+    record = "{exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}"
+    twin = "{when: {right: {family: [qsMay, qsDay]}}, by: 1, exit: baseline}"
+    error = load_tmp_error(tmp_path, {"qsIt": _records("contract", record, twin)}, SHAPE_REGISTRY)
+    assert any(
+        issue.path == "policy.contract[1]"
+        and issue.message == "policy.contract[1] repeats policy.contract[0]; delete it"
+        for issue in error.issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "first", "second"),
+    [
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 2, when: {right: {family: qsMay}}}",
+        ),
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, trim: 1, when: {right: {family: qsMay}}}",
+        ),
+        (
+            "extend",
+            "{exit: baseline, by: 1, when: {left: {family: qsDay}, right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, when: {left: {family: qsMay}, right: {family: qsMay}}}",
+        ),
+        (
+            "extend",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, when: {right: {family: qsMay}, feature: ss04}}",
+        ),
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {class: can-enter-at-baseline, except: [{family: qsDay}]}}}",
+            "{exit: baseline, by: 1, when: {right: {class: can-enter-at-baseline, except: [{family: qsMay}]}}}",
+        ),
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, when: {right: {family: qsMay}}, why: A reason of its own.}",
+        ),
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, id: own-id, when: {right: {family: qsMay}}}",
+        ),
+    ],
+)
+def test_records_that_differ_beyond_one_family_list_load(tmp_path, kind, first, second):
+    """Records that differ in an amount, a second family list, a feature, an `except:` (where a wider list narrows the match), a `why:` or an `id:` are not one record split in two."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        load_tmp_spec(tmp_path, {"qsIt": _records(kind, first, second)}, SHAPE_REGISTRY)
 
 
 def test_ambiguous_extend_target(tmp_path):
