@@ -5,9 +5,6 @@
 - Ask clarifying questions when there are multiple valid ways to do something.
 - Never commit without explicit user approval: show the changes and wait for the go-ahead.
 - No worktrees in this repository unless explicitly asked.
-- When creating a GitHub tracking issue with sub-issues, add the sub-issues in the order that suits the set (priority or dependency order, whichever fits) and do not repeat the list in the tracking issue body; the sub-issue list is the list.
-- Never write a machine's hostname in code, docs, commit messages, or GitHub issues and pull requests. Name a machine by its `doc/fleet.md` row instead ("the M4 Pro Mac mini").
-- `tmp/` is scratch and may be wiped between change sets; `var/` (gitignored too) holds what outlives a run: the cycle's build logs and hand-kept archives under `var/keep/`. Anything that must survive a `tmp/` wipe goes under `var/`.
 
 ## The letters and the rune files
 
