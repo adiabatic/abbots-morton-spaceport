@@ -1,6 +1,6 @@
 """The `data-expect` corpus: the pages that carry pins (`PIN_PAGES`), the HTML collector that reads each pin with its text split into runs (`DataExpectCollector`), the split of a pin's tokens among its runs (`partition_by_runs`), and the pins of a page as records (`collect_pins`).
 
-`doc/data-expect.md` says what a pin asserts and how a page marks one pending (`PENDING_ATTRIBUTE`). The checker (`engine/validation/check.py`) checks what this module collects, for the root conftest's pin items and for the build's pin gate (`engine/pipeline/manual_pins.py`). It is a leaf: it imports nothing from `engine/pipeline/`, `engine/review/`, `tools/` or `test/`.
+A page marks a pin pending the author's ruling by giving the reason in `PENDING_ATTRIBUTE`. The checker (`engine/validation/check.py`), whose module docstring says what a pin asserts, checks what this module collects, for the root conftest's pin items and for the build's pin gate (`engine/pipeline/manual_pins.py`). It is a leaf: it imports nothing from `engine/pipeline/`, `engine/review/`, `tools/` or `test/`.
 """
 
 from __future__ import annotations

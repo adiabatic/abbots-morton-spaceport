@@ -9,7 +9,7 @@ What the checker reads, and from where:
 - **A glyph's base, stance, entry and exit heights, adjustments and copy** from its name, which is a cell label (`engine/pipeline/settle.py` `cell_label`) or the name of a raw cmap glyph or one of its copies (`parse_glyph_name`).
 - **A trait, a bound bitmap, and whether the glyph draws the isolated cell** from the glyph-facts sidecar (`read_glyph_facts`) the build writes beside the font when it mints the cells (`engine/pipeline/glyph_facts.py`).
 
-`MODIFIER_FORMS` lists the modifier vocabulary, which `doc/data-expect.md` documents. A modifier outside it is an error (`UnknownModifier`), never a pass, and a pending pin does not excuse one.
+`MODIFIER_FORMS` lists the modifier vocabulary. A modifier outside it is an error (`UnknownModifier`), never a pass, and a pending pin does not excuse one.
 
 A `|` between two Quikscript letters asserts a break and, on a font with cursive lookups, that each letter beside it shapes as it does when the text is split there into separate buffers (`_check_break_isolation`): the same outline at the same offsets and advance, both shaped with `kern` off, since a kern pair is the space the font puts between the two letters at that break. A `?` between two letters that do not join asserts the same, and `|?|` asserts the break alone. A run of a font with no cursive lookups (Junior) is checked for glyph identity only: every connection is a maybe.
 """
@@ -256,9 +256,7 @@ def modifier_holds(font: CheckFont, glyph: GlyphName, modifier: str) -> bool:
     if modifier in font.bitmaps:
         facts = font.glyph_facts(glyph.name)
         return facts is not None and facts.bitmap == modifier
-    raise UnknownModifier(
-        f"unknown modifier .{modifier}: doc/data-expect.md lists the vocabulary (`check.MODIFIER_FORMS`)"
-    )
+    raise UnknownModifier(f"unknown modifier .{modifier}: `check.MODIFIER_FORMS` lists the vocabulary")
 
 
 def _expected_base(token: ExpectToken) -> str:
