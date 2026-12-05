@@ -14,7 +14,3 @@
 
 - After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
-
-## Dev servers and the review app
-
-- When the user asks whether everything is ready to verdict, run `make verdict-ready` — never reason it out from the git log. The app’s banner shows the same status.
