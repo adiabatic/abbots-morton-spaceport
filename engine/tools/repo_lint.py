@@ -499,6 +499,29 @@ def rule_british_spelling(tree: Tree) -> Iterator[Violation]:
                 )
 
 
+# --- note-files -----------------------------------------------------------------------------------
+
+
+def rule_note_files(tree: Tree) -> Iterator[Violation]:
+    """A milestone's forward plan is a `*-PLAN.md` under engine/, and nothing is a `*-REPORT.md`."""
+    for rel in tree.files():
+        name = posixpath.basename(rel)
+        if name.upper().endswith("-REPORT.MD"):
+            yield Violation(
+                rel,
+                1,
+                "note-files",
+                "a milestone's record on landing is the commit history and the runes' `why:` fields, never a report; delete this file and put what it says that git lacks in the commit message",
+            )
+        elif name.upper().endswith("-PLAN.MD") and not rel.startswith("engine/"):
+            yield Violation(
+                rel,
+                1,
+                "note-files",
+                "a milestone's forward plan lives under engine/; `git mv` this file there",
+            )
+
+
 RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "markdownlint": rule_markdownlint,
     "md-hard-wrap": rule_md_hard_wrap,
@@ -510,6 +533,7 @@ RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "bare-tilde": rule_bare_tilde,
     "dated-stamp": rule_dated_stamp,
     "british-spelling": rule_british_spelling,
+    "note-files": rule_note_files,
 }
 
 

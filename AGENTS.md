@@ -9,7 +9,6 @@
 
 Git holds the history, so a checked-in note earns its place only by recording the live frontier, a durable design fact, or the user’s rationale. `doc/note-taking.md` is the full form of these rules, with the homes each kind of record goes to.
 
-- A milestone gets a forward `*-PLAN.md` under `engine/`, never a `*-REPORT.md`. Its record on landing is the commit history and the runes’ `why:` fields.
 - An in-flight batch keeps at most one progress file, and it stays bounded.
   - It holds only what is parked and why, design overrides, the verification recipe, and the resume commands; commit lists and verification tallies belong to git.
   - Delete it when the batch closes, lifting any surviving forward pointer into a GitHub issue.

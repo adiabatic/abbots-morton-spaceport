@@ -421,7 +421,37 @@ def test_reader_facing_pages_the_changelog_and_rune_rationales_may_be_british(tm
     assert _found(tree, "british-spelling") == [("site/shared.js", 1)]
 
 
+# --- note-files ---
+
+
+def test_a_report_anywhere_and_a_plan_outside_engine_are_found(tmp_path):
+    tree = _tree(
+        tmp_path,
+        {
+            "engine/SETTLE-PLAN.md": "x\n",
+            "engine/SETTLE-REPORT.md": "x\n",
+            "doc/SWEEP-PLAN.md": "x\n",
+            "doc/sweep-report.md": "x\n",
+            "doc/plan.md": "x\n",
+        },
+    )
+    found = rl.lint(tree, ["note-files"])
+    assert [violation.path for violation in found] == [
+        "doc/SWEEP-PLAN.md",
+        "doc/sweep-report.md",
+        "engine/SETTLE-REPORT.md",
+    ]
+    assert "under engine/" in found[0].message
+    assert "commit message" in found[1].message
+
+
 # --- lint, main and the hook ---
+
+
+def test_lint_returns_the_rules_in_order(tmp_path):
+    tree = _tree(tmp_path, {"doc/a.md": "Para\ngraph about iso.\n", "doc/X-REPORT.md": "x\n"})
+    found = rl.lint(tree, ["note-files", "md-hard-wrap", "iso-abbrev"])
+    assert [violation.rule for violation in found] == ["md-hard-wrap", "iso-abbrev", "note-files"]
 
 
 def test_main_exits_1_and_prints_each_violation(tmp_path, monkeypatch, capsys):

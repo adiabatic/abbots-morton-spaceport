@@ -15,8 +15,6 @@ Git holds the history. A checked-in note is justified only when it records one o
 | An in-flight batch’s parked state         | One bounded progress file under `engine/`, deleted when the batch closes |
 | Evidence for a still-open decision        | Checked in only as § Reconnaissance and evidence allows                  |
 
-There is no `*-REPORT.md`. When a milestone is committed, its record is the commit history plus the runes’ `why:` fields. A report that restates counts, gate tallies, and edits duplicates what git already keeps.
-
 ## The progress file
 
 An in-flight batch keeps at most one scratch progress file. It may hold only:
