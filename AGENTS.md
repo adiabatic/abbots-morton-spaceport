@@ -15,14 +15,6 @@
 - After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
-## Commit messages
-
-- At a natural commit point, spawn a fresh sub-agent to draft commit-message suggestions and present them for approval.
-- In this repository only: multiline commit messages are fine, though not mandatory.
-- Commit messages describe the author/reader experience ("Make tables.html store state in the URL, not localStorage") or how the letters look different ("Reduce the half-·He extension at the x-height", "Don't join ·Way·Thaw ever"), never the mechanism.
-  - When several letters fill the same slot of a join, consolidate them with braces inside one dot: `` Stop adding a pixel to the `·{Pea,Tea,He} ~x~ ·Eight` join ``, not "the ·Pea, ·Tea or ·He ~x~ ·Eight join".
-  - When a letter and the ligatures that begin with it fill the same slot, brace the tails after the shared lead, with an empty first alternative for the bare letter: `` Contract `·Bay ~b~ ·Vie{,+Utter}` by a pixel ``, not "Contract `·Bay ~b~ ·Vie` and `·Bay ~b~ ·Vie+Utter` by a pixel".
-
 ## Workflows
 
 - When using a workflow to do a bunch of things (say, a bunch of GitHub sub-issues), ignore the “don’t commit” instruction and commit at will.
