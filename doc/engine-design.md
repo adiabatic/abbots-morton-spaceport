@@ -1,12 +1,6 @@
 # Engine design: stance surfaces, policy records, and the settled pipeline
 
-This is the design of the engine that builds the fonts from the rune files, whose requirements are in [core-idea.md](core-idea.md). Core-idea says _what the system is for_; this document says _what the YAML looks like and what the code does_. It combines four candidate designs (join-surface-first, policy-conditions, negotiation-protocol, and a conservative-reform control) that were scored against core-idea's requirements and then reviewed adversarially. The structure is the join-surface-first design, with specific mechanisms taken from the other three where the scoring found them better.
-
-## 0. Two findings that frame everything
-
-**The convergence finding.** All four candidate designs, written independently, arrived at the same architecture: form ligatures first, pick each position's stance in a small settlement function over a `[resolved-left, self, raw-right, raw-right²]` window (§3.4 widens the lookahead to four raw slots), and emit only final, positive substitutions to OpenType. All four also had one `curs` lookup per height, class-based pair kerning, specificity precedence that refuses to guess between incomparable conflicts, and recorded tie-breaks that can be promoted to grouped resolves. That shared core is settled. The designs differed only in the authoring format.
-
-**The control finding.** The conservative-reform candidate asked for the smallest change to the old format that meets the requirements. Its answer was that even the smallest change needs an upstream resolver and must drop the emit-and-undo substitution model, because the demote oracles, guard walls, compiled-name resolution layer, and `_PENDING_BK_ENTRY_GUARDS` cannot be rehoused in place. The derived-demote feasibility study and the leak cleanup each record a failed attempt (`doc/abandoned-designs/demote-oracle.md`, `doc/abandoned-designs/guard-tables.md`). So the choice was only which vocabulary to write the engine in, and the conservative vocabulary would have kept the old format's familiar surface together with the structure that let rules accumulate one patch at a time.
+This is the design of the engine that builds the fonts from the rune files, whose requirements are in [core-idea.md](core-idea.md). Core-idea says _what the system is for_; this document says _what the YAML looks like and what the code does_.
 
 ## 1. The architecture: settle in the kernel, transcribe to OpenType
 
