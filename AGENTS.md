@@ -102,8 +102,6 @@ Git holds the history, so a checked-in note earns its place only by recording th
 ## HTML/CSS/JS
 
 - Prefer nested CSS over flat CSS.
-- Prefer for-of loops to `.forEach()`.
-- Use modern range syntax for media/container queries: `(width > 40em)` not `(max-width: 40em)`.
 
 ## Prose and Markdown style
 

@@ -236,6 +236,44 @@ def test_a_file_the_tokenizer_refuses_is_still_read_line_by_line(tmp_path):
     assert _found(tree, "pyright-ignore") == [("m.py", 2)]
 
 
+# --- js-foreach and css-range-query ---
+
+
+def test_for_each_calls_are_found_in_scripts_and_pages(tmp_path):
+    tree = _tree(
+        tmp_path,
+        {
+            "site/a.js": "for (const x of xs) {}\nxs.forEach((x) => x);\n",
+            "site/b.html": "<script>\nitems .forEach (f);\n</script>\n",
+            "notes.md": "Never `.forEach(`.\n",
+        },
+    )
+    found = rl.lint(tree, ["js-foreach"])
+    assert [(violation.path, violation.line) for violation in found] == [("site/a.js", 2), ("site/b.html", 2)]
+    assert "for-of" in found[0].message
+
+
+def test_a_query_condition_must_use_range_syntax(tmp_path):
+    css = (
+        ".card { max-width: 40em; min-height: 3em; }\n"
+        "@media (width > 40em) { a { color: red; } }\n"
+        "@media screen and (max-width: 600px) { a {} }\n"
+        "@container sidebar (min-width: 30ch) { a {} }\n"
+        "@supports (min-width: fit-content) { a {} }\n"
+    )
+    script = "const q = window.matchMedia('(min-resolution: 2dppx)');\nconst r = matchMedia('(prefers-color-scheme: dark)');\n"
+    tree = _tree(tmp_path, {"site/a.css": css, "site/b.js": script})
+    found = rl.lint(tree, ["css-range-query"])
+    assert [(violation.path, violation.line) for violation in found] == [
+        ("site/a.css", 3),
+        ("site/a.css", 4),
+        ("site/b.js", 1),
+    ]
+    assert "`(width <= 600px)`" in found[0].message
+    assert "`(width >= 30ch)`" in found[1].message
+    assert "`(resolution >= 2dppx)`" in found[2].message
+
+
 # --- lint, main and the hook ---
 
 

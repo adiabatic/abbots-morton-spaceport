@@ -68,6 +68,28 @@ class Tree:
         return self._texts[rel]
 
 
+def _line_of(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
+def _grep(
+    tree: Tree,
+    files: Iterable[str],
+    pattern: re.Pattern[str],
+    rule: str,
+    message: Callable[[re.Match[str]], str],
+    *,
+    needle: str | None = None,
+) -> Iterator[Violation]:
+    """Yield a violation for each match of `pattern` in each file, located by the line it starts on. `needle`, a lowercase substring every match contains, skips a file without it before the regex runs."""
+    for rel in files:
+        text = tree.text(rel)
+        if text is None or (needle is not None and needle not in text.lower()):
+            continue
+        for match in pattern.finditer(text):
+            yield Violation(rel, _line_of(text, match.start()), rule, message(match))
+
+
 # --- markdownlint ---------------------------------------------------------------------------------
 
 MARKDOWNLINT_LINE = re.compile(
@@ -279,11 +301,51 @@ def rule_pyright_ignore(tree: Tree) -> Iterator[Violation]:
                 )
 
 
+# --- js-foreach and css-range-query ---------------------------------------------------------------
+
+_FOREACH = re.compile(r"\.forEach\s*\(")
+_QUERY_PRELUDE = re.compile(r"@(?:media|container)\b(?P<prelude>[^{;]*)")
+_MATCH_MEDIA = re.compile(r"matchMedia\(\s*(?P<quote>['\"`])(?P<prelude>.*?)(?P=quote)")
+_LEGACY_FEATURE = re.compile(
+    r"\b(?P<bound>min|max)-(?P<feature>width|height|inline-size|block-size|aspect-ratio|resolution)\s*:\s*(?P<value>[^)]*)"
+)
+
+
+def rule_js_foreach(tree: Tree) -> Iterator[Violation]:
+    yield from _grep(
+        tree,
+        tree.matching("*.js", "*.mjs", "*.html"),
+        _FOREACH,
+        "js-foreach",
+        lambda match: "`.forEach()` call; use a for-of loop (`for (const item of items) { … }`)",
+        needle="foreach",
+    )
+
+
+def rule_css_range_query(tree: Tree) -> Iterator[Violation]:
+    """Media and container queries use range syntax. Only a query's condition is read: `@media`/`@container` preludes and `matchMedia` arguments, never a `max-width:` declaration."""
+    for rel in tree.matching("*.css", "*.html", "*.js", "*.mjs"):
+        text = tree.text(rel)
+        if text is None or ("min-" not in text and "max-" not in text):
+            continue
+        for query in (*_QUERY_PRELUDE.finditer(text), *_MATCH_MEDIA.finditer(text)):
+            for legacy in _LEGACY_FEATURE.finditer(query["prelude"]):
+                operator = ">=" if legacy["bound"] == "min" else "<="
+                yield Violation(
+                    rel,
+                    _line_of(text, query.start("prelude") + legacy.start()),
+                    "css-range-query",
+                    f"`{legacy['bound']}-{legacy['feature']}:` in a query condition; use range syntax: `({legacy['feature']} {operator} {legacy['value'].strip()})`",
+                )
+
+
 RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "markdownlint": rule_markdownlint,
     "md-hard-wrap": rule_md_hard_wrap,
     "black": rule_black,
     "pyright-ignore": rule_pyright_ignore,
+    "js-foreach": rule_js_foreach,
+    "css-range-query": rule_css_range_query,
 }
 
 
