@@ -268,6 +268,188 @@ mod tests {
         );
     }
 
+    /// The position of the `qsTea` rule of `fixtures::deep_classes`' table whose third slot, or fourth when `third` is false, holds exactly the class of `qsIt` and `qsPea`.
+    fn class_rule(rules: &[Rule], third: bool) -> usize {
+        rules
+            .iter()
+            .position(|rule| {
+                let slot = if third { &rule.look3 } else { &rule.look4 };
+                &*rule.input_glyph == "qsTea"
+                    && slot.as_ref().is_some_and(|members| {
+                        members.iter().map(|member| &**member).eq(["qsIt", "qsPea"])
+                    })
+            })
+            .expect("the table names the class at the slot")
+    }
+
+    /// Every rule of the two tables whose rules read the third and fourth right slots fires on its certificate: `fixtures::deep_classes`, whose `look3` rule and `look4` rule name the class of `qsIt` and `qsPea`, and the prospect fixture (`liveness::tests::prospect_spec`), whose third slot is live only through the simulated prospect.
+    #[test]
+    fn every_rule_of_a_table_that_reads_the_deep_slots_fires_on_its_certificate() {
+        let (rules, _) = folded(&fixtures::deep_classes());
+        assert_ne!(class_rule(&rules, true), class_rule(&rules, false));
+        for (name, index) in [
+            ("deep classes", fixtures::deep_classes()),
+            ("prospect", crate::liveness::tests::prospect_spec()),
+        ] {
+            let (rules, certificates) = folded(&index);
+            assert!(rules.iter().any(|rule| rule.look3.is_some()), "{name}");
+            let report = checked(&index, &rules, &certificates);
+            assert_eq!(report.failures, Vec::<String>::new(), "{name}");
+            assert_eq!(
+                (report.rules, report.witnessed),
+                (rules.len(), rules.len()),
+                "{name}"
+            );
+        }
+    }
+
+    /// A rule of `fixtures::deep_classes`' table that loses its window at a deep slot is reported, and no other rule is. Moved behind the rule after it, the same rule with the fourth slot open, the `look4` rule over the class of `qsIt` and `qsPea` is shadowed: its certificate fires the open rule in its place. With the member its certificate carries dropped from its class, the `look3` rule or the `look4` rule does not match its certificate's window.
+    #[test]
+    fn a_rule_shadowed_or_mismatched_at_a_deep_slot_is_reported() {
+        let index = fixtures::deep_classes();
+        let (rules, certificates) = folded(&index);
+        let fourth = class_rule(&rules, false);
+        let open = &rules[fourth + 1];
+        assert!(
+            open.input_glyph == rules[fourth].input_glyph
+                && open.look3 == rules[fourth].look3
+                && open.look4.is_none(),
+            "the rule after the look4 rule is that rule with the fourth slot open"
+        );
+        let (mut swapped, mut swapped_certificates) = (rules.clone(), certificates.clone());
+        swapped.swap(fourth, fourth + 1);
+        swapped_certificates.swap(fourth, fourth + 1);
+        let report = checked(&index, &swapped, &swapped_certificates);
+        assert_eq!(report.witnessed, rules.len() - 1);
+        assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
+        assert!(
+            report.failures[0].starts_with(&format!("default rule {} (", fourth + 1))
+                && report.failures[0].contains(&format!("fires rules [{fourth}, ")),
+            "{}",
+            report.failures[0]
+        );
+
+        for third in [true, false] {
+            let position = class_rule(&rules, third);
+            let mut narrowed = rules.clone();
+            let rule = &mut narrowed[position];
+            let slot = if third {
+                &mut rule.look3
+            } else {
+                &mut rule.look4
+            };
+            let members = slot.as_mut().expect("the rule names the class");
+            members.retain(|member| {
+                !certificates[position]
+                    .iter()
+                    .any(|token| token == &**member)
+            });
+            assert_eq!(
+                members.len(),
+                1,
+                "its certificate carries one member of the class"
+            );
+            let report = checked(&index, &narrowed, &certificates);
+            assert_eq!(report.witnessed, rules.len() - 1, "{third}");
+            assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
+            assert!(
+                report.failures[0].starts_with(&format!("default rule {position} ("))
+                    && report.failures[0].ends_with("and never this one"),
+                "{}",
+                report.failures[0]
+            );
+        }
+    }
+
+    /// A rule's class at the third or fourth right slot fires on a certificate whose window carries a member there, and on no window that carries `#EDGE`, `#NA` or a boundary there. The rules are built by hand over the mini fixture's `qsTea` after `qsMay qsMay`: the class of `qsIt` and `qsPea` at the third slot, the same class at the fourth, `qsIt` alone at the third, which the first rule shadows, and copies of the first two whose certificates put `#EDGE`, `#NA` or a boundary at the class's slot. The two class rules are witnessed, the second through its fourth slot alone, and every other rule is reported with the rules its certificate fires instead.
+    #[test]
+    fn a_class_at_a_deep_slot_fires_on_its_members_and_never_past_a_stop() {
+        let index = fixtures::mini();
+        let class = |members: &[&str]| -> Option<Vec<std::rc::Rc<str>>> {
+            Some(members.iter().map(|member| (*member).into()).collect())
+        };
+        let rule = |third: bool, members: &[&str]| Rule {
+            input_glyph: "qsTea".into(),
+            backtrack: None,
+            look1: class(&["qsMay"]),
+            look2: class(&["qsMay"]),
+            look3: if third { class(members) } else { None },
+            look4: if third { None } else { class(members) },
+            outcome: "qsTea.class".into(),
+            provenance: Vec::new(),
+            joint: false,
+        };
+        let pair: &[&str] = &["qsIt", "qsPea"];
+        let stopped = "[none, none, none, none]";
+        let cases: [(Rule, &[&str], Option<&str>); 8] = [
+            (
+                rule(true, pair),
+                &["qsTea", "qsMay", "qsMay", "qsPea"],
+                None,
+            ),
+            (
+                rule(false, pair),
+                &["qsTea", "qsMay", "qsMay", "qsMay", "qsIt"],
+                None,
+            ),
+            (
+                rule(true, &["qsIt"]),
+                &["qsTea", "qsMay", "qsMay", "qsIt"],
+                Some("[0, none, none, none]"),
+            ),
+            (
+                rule(true, pair),
+                &["qsTea", "qsMay", "qsMay"],
+                Some("[none, none, none]"),
+            ),
+            (
+                rule(true, pair),
+                &["qsTea", "qsMay", "qsMay", "space", "qsPea"],
+                Some(stopped),
+            ),
+            (
+                rule(false, pair),
+                &["qsTea", "qsMay", "qsMay", "qsMay"],
+                Some(stopped),
+            ),
+            (
+                rule(false, pair),
+                &["qsTea", "qsMay", "qsMay", "uni200C", "qsIt"],
+                Some(stopped),
+            ),
+            (
+                rule(false, pair),
+                &["qsTea", "qsMay", "qsMay", "qsMay", "periodcentered"],
+                Some(stopped),
+            ),
+        ];
+        let rules: Vec<Rule> = cases.iter().map(|(rule, _, _)| rule.clone()).collect();
+        let certificates: Vec<Vec<String>> = cases
+            .iter()
+            .map(|(_, tokens, _)| tokens.iter().map(|token| (*token).to_owned()).collect())
+            .collect();
+        let report = checked(&index, &rules, &certificates);
+        assert_eq!(report.witnessed, 2);
+        let expected: Vec<(usize, &str)> = cases
+            .iter()
+            .enumerate()
+            .filter_map(|(position, (_, _, fired))| fired.map(|fired| (position, fired)))
+            .collect();
+        assert_eq!(
+            report.failures.len(),
+            expected.len(),
+            "{:?}",
+            report.failures
+        );
+        for (failure, (position, fired)) in report.failures.iter().zip(expected) {
+            assert!(
+                failure.starts_with(&format!("default rule {position} ("))
+                    && failure.ends_with(&format!("fires rules {fired} and never this one")),
+                "{failure}"
+            );
+        }
+    }
+
     #[test]
     fn certificates_that_are_not_one_a_rule_vouch_for_nothing() {
         let index = fixtures::mini();
@@ -339,5 +521,98 @@ mod tests {
         assert_eq!((raw[1], raw[2]), (SPACE, ZWNJ));
         assert!(raw_tokens(&index, &named(&["qsNowhere"])).is_err());
         assert!(raw_tokens(&index, &named(&["#guard"])).is_err());
+    }
+
+    /// A rule over `input` and at most its first right slot, with an outcome no cell has: the check reads only which rule fires.
+    fn rule_before(input: &str, look1: Option<&str>) -> Rule {
+        use std::rc::Rc;
+        Rule {
+            input_glyph: Rc::from(input),
+            backtrack: None,
+            look1: look1.map(|label| vec![Rc::from(label)]),
+            look2: None,
+            look3: None,
+            look4: None,
+            outcome: Rc::from(format!("{input}.fired").as_str()),
+            provenance: Vec::new(),
+            joint: false,
+        }
+    }
+
+    /// [`check`] of `rules` as the table of the configuration at `receiver` of the fixture's `default` and `ss03`, where `ss03` unlocks a `qsMay` entry, so `qsMay` is a marker rune the two spell differently.
+    fn checked_beside_ss03(
+        index: &SpecIndex,
+        receiver: usize,
+        rules: &[Rule],
+        certificates: &[Vec<String>],
+    ) -> Report {
+        let ss03 = [fixtures::sym(index, "ss03")];
+        let configs: [(&str, &[Sym]); 2] = [("default", &[]), ("ss03", &ss03)];
+        let spellings = Spellings::new(index, configs);
+        check(
+            index,
+            &configs,
+            &spellings,
+            receiver,
+            EngineModes::default(),
+            rules,
+            certificates,
+        )
+    }
+
+    fn tokens(tokens: &[&str]) -> Vec<String> {
+        tokens.iter().map(|token| (*token).to_owned()).collect()
+    }
+
+    /// Under a configuration's features a marker rune's raw label is that configuration's marker copy, so a guard certificate's window, spelled in the receiver's labels, names the source's copy of `qsMay` as a tag: `qsMay@ss03` in `default`'s labels and `qsMay@` in `ss03`'s. The tag fires the receiver's rule that names it, and the same text settled under the receiver fires the rule that names the receiver's own copy, the raw `qsMay`, and never the tag's.
+    #[test]
+    fn a_guard_certificate_reads_a_marker_rune_as_its_source_s_copy() {
+        let index = fixtures::mini();
+        for (receiver, source, tag) in [(0, "ss03", "qsMay@ss03"), (1, "default", "qsMay@")] {
+            let rules = [
+                rule_before("qsPea", Some("qsMay")),
+                rule_before("qsPea", Some(tag)),
+            ];
+            let own = tokens(&["qsPea", "qsMay"]);
+            let guard = tokens(&[GUARD_MARKER, source, "qsPea", "qsMay"]);
+            let report = checked_beside_ss03(&index, receiver, &rules, &[own.clone(), guard]);
+            assert_eq!(report.failures, Vec::<String>::new(), "{tag}");
+            assert_eq!((report.witnessed, report.guards), (2, 1), "{tag}");
+            let unguarded = checked_beside_ss03(&index, receiver, &rules, &[own.clone(), own]);
+            assert_eq!(unguarded.witnessed, 1, "{tag}");
+            assert!(
+                unguarded.failures.len() == 1
+                    && unguarded.failures[0].contains(" rule 1 (")
+                    && unguarded.failures[0].contains("fires rules [0, none]"),
+                "{:?}",
+                unguarded.failures
+            );
+        }
+    }
+
+    /// The marker renaming and the ZWNJ lock compose: after a ZWNJ the walk reads `qsMay` under its locked name, and a guard certificate's window, spelled in the receiver's labels, names the source's locked copy as a tag, `qsMay.noentry@ss03` in `default`'s labels and `qsMay.noentry@` in `ss03`'s. The tag fires the receiver's rule whose input it is, and the same text settled under the receiver fires the rule whose input is the receiver's own locked copy, `qsMay.noentry`.
+    #[test]
+    fn a_guard_certificate_reads_a_locked_marker_rune_as_its_source_s_locked_copy() {
+        let index = fixtures::mini();
+        for (receiver, source, tag) in [
+            (0, "ss03", "qsMay.noentry@ss03"),
+            (1, "default", "qsMay.noentry@"),
+        ] {
+            let rules = [rule_before("qsMay.noentry", None), rule_before(tag, None)];
+            let own = tokens(&["uni200C", "qsMay"]);
+            let guard = tokens(&[GUARD_MARKER, source, "uni200C", "qsMay"]);
+            let report = checked_beside_ss03(&index, receiver, &rules, &[own.clone(), guard]);
+            assert_eq!(report.failures, Vec::<String>::new(), "{tag}");
+            assert_eq!((report.witnessed, report.guards), (2, 1), "{tag}");
+            let unguarded = checked_beside_ss03(&index, receiver, &rules, &[own.clone(), own]);
+            assert_eq!(unguarded.witnessed, 1, "{tag}");
+            assert!(
+                unguarded.failures.len() == 1
+                    && unguarded.failures[0].contains(" rule 1 (")
+                    && unguarded.failures[0].contains("fires rules [0]"),
+                "{:?}",
+                unguarded.failures
+            );
+        }
     }
 }

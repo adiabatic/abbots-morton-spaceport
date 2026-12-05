@@ -1050,4 +1050,202 @@ mod tests {
         assert!(wanted[pea] && wanted[tea]);
         assert_eq!(wanted.iter().filter(|wanted| **wanted).count(), 2);
     }
+
+    /// A fixture's folded table and the deep classes its product minted, each a token and its members.
+    fn folded_with_classes(index: &SpecIndex) -> (Vec<Rule>, Vec<(String, Vec<String>)>) {
+        let product = enumerate_transitions(index, &[], EnumerationModes::default())
+            .expect("the fixture's fixpoint closes");
+        let decision = fold_product(index, product).expect("and folds").decision;
+        (decision.rules, decision.deep_classes)
+    }
+
+    /// Whether a rule's slot holds exactly the members of a deep class of two or more, which is how a folded rule names a class.
+    fn names_a_class(slot: &Option<Vec<Rc<str>>>, classes: &[(String, Vec<String>)]) -> bool {
+        let Some(members) = slot else {
+            return false;
+        };
+        let mut members: Vec<&str> = members.iter().map(|member| &**member).collect();
+        members.sort_unstable();
+        classes.iter().any(|(_, class)| {
+            let mut class: Vec<&str> = class.iter().map(String::as_str).collect();
+            class.sort_unstable();
+            class.len() > 1 && class == members
+        })
+    }
+
+    /// The tables of the two fixtures whose rules read the third and fourth right slots agree with their engines over every text up to six tokens, which reaches each deep slot after a ZWNJ: `fixtures::deep_classes`, whose table names the class of `qsIt` and `qsPea` in a `look3` rule and in a `look4` rule, and the prospect fixture (`liveness::tests::prospect_spec`), whose third slot is live only through the simulated prospect. Every rule that constrains the third or fourth slot is the first match of some window the walk checked, so the agreement covers each deep-slot rule.
+    #[test]
+    fn the_deep_slot_fixtures_tables_agree_with_their_engines_over_every_text() {
+        let (rules, classes) = folded_with_classes(&fixtures::deep_classes());
+        assert!(
+            rules
+                .iter()
+                .any(|rule| names_a_class(&rule.look3, &classes))
+        );
+        assert!(
+            rules
+                .iter()
+                .any(|rule| names_a_class(&rule.look4, &classes))
+        );
+        for (name, index) in [
+            ("deep classes", fixtures::deep_classes()),
+            ("prospect", crate::liveness::tests::prospect_spec()),
+        ] {
+            let (rules, classes) = folded_with_classes(&index);
+            assert!(!classes.is_empty(), "{name}");
+            let deep: Vec<usize> = (0..rules.len())
+                .filter(|position| {
+                    rules[*position].look3.is_some() || rules[*position].look4.is_some()
+                })
+                .collect();
+            assert!(!deep.is_empty(), "{name}");
+            let mut walk = replay(&index, &rules);
+            let report = walk
+                .walk_texts(TextSet::all(6))
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(report.texts, 6 + 36 + 216 + 1296 + 7776 + 46656, "{name}");
+            let by_input = crate::fold::rules_by_input(&rules);
+            let fired: HashSet<usize> = walk
+                .settled
+                .iter()
+                .filter_map(|(window, _)| {
+                    crate::fold::first_match(
+                        &by_input,
+                        window.map(|label| walk.walk.labels.text(label)),
+                    )
+                })
+                .collect();
+            let unfired: Vec<usize> = deep
+                .into_iter()
+                .filter(|position| !fired.contains(position))
+                .collect();
+            assert_eq!(
+                unfired,
+                Vec::<usize>::new(),
+                "{name}: deep-slot rules no checked window first-matches"
+            );
+        }
+    }
+
+    /// A class at a deep slot that loses or gains a member is caught, and the error names the window the change misanswers. In `fixtures::deep_classes`' table, the `look3` rule and the `look4` rule over the class of `qsIt` and `qsPea` give `qsTea.full`. Dropping `qsPea` from either class sends the window with `qsPea` at that slot to a later rule that gives `qsTea.half`, and adding `qsTea` to the `look3` rule's class, or `qsMay` to the `look4` rule's, sends a window that settles to `qsTea.half` to the class's rule.
+    #[test]
+    fn a_class_changed_at_a_deep_slot_is_caught_and_its_window_named() {
+        let index = fixtures::deep_classes();
+        let (rules, classes) = folded_with_classes(&index);
+        let at = |third: bool| {
+            rules
+                .iter()
+                .position(|rule| {
+                    &*rule.input_glyph == "qsTea"
+                        && names_a_class(if third { &rule.look3 } else { &rule.look4 }, &classes)
+                })
+                .expect("the table names the class at the slot")
+        };
+        let full_to_half = "settlement says qsTea.full, rules say qsTea.half";
+        let half_to_full = "settlement says qsTea.half, rules say qsTea.full";
+        for (third, member, added, window, verdict) in [
+            (
+                true,
+                "qsPea",
+                false,
+                "(qsTea, #EDGE, qsMay, qsMay, qsPea, ",
+                full_to_half,
+            ),
+            (
+                false,
+                "qsPea",
+                false,
+                "(qsTea, #EDGE, qsMay, qsMay, qsMay, qsPea)",
+                full_to_half,
+            ),
+            (
+                true,
+                "qsTea",
+                true,
+                "(qsTea, #EDGE, qsMay, qsMay, qsTea, ",
+                half_to_full,
+            ),
+            (
+                false,
+                "qsMay",
+                true,
+                "(qsTea, #EDGE, qsMay, qsMay, qsMay, qsMay)",
+                half_to_full,
+            ),
+        ] {
+            let mut changed = rules.clone();
+            let rule = &mut changed[at(third)];
+            let slot = if third {
+                &mut rule.look3
+            } else {
+                &mut rule.look4
+            };
+            let members = slot.as_mut().expect("the rule names the class");
+            if added {
+                members.push(Rc::from(member));
+            } else {
+                members.retain(|kept| &**kept != member);
+            }
+            let error = replay(&index, &changed)
+                .walk_texts(TextSet::all(5))
+                .expect_err("the changed class disagrees");
+            assert!(
+                error
+                    .split("; ")
+                    .any(|named| named.contains(window) && named.ends_with(verdict)),
+                "{window}: {error}"
+            );
+        }
+    }
+
+    /// A rule's class at the third or fourth right slot admits its members there and nothing else: no other letter, no label the rules never name, and none of `#EDGE`, `#NA` and the three boundaries, which a window carries where its reach stops. The rules are built by hand over `qsTea` after `qsMay qsMay`: the class of `qsIt` and `qsPea` at the third slot, the same class at the fourth, `qsIt` alone at the third, which the first rule shadows, and a fallback. A window whose third slot is outside the class matches the second rule through its fourth slot alone, and an input with no rule keeps its own label.
+    #[test]
+    fn a_class_at_a_deep_slot_admits_its_members_and_nothing_else() {
+        let class = |members: &[&str]| -> Option<Vec<Rc<str>>> {
+            Some(members.iter().map(|member| Rc::from(*member)).collect())
+        };
+        let rule = |look3: Option<Vec<Rc<str>>>, look4: Option<Vec<Rc<str>>>, outcome: &str| Rule {
+            input_glyph: Rc::from("qsTea"),
+            backtrack: None,
+            look1: class(&["qsMay"]),
+            look2: class(&["qsMay"]),
+            look3,
+            look4,
+            outcome: Rc::from(outcome),
+            provenance: Vec::new(),
+            joint: false,
+        };
+        let pair: &[&str] = &["qsIt", "qsPea"];
+        let rules = [
+            rule(class(pair), None, "third"),
+            rule(None, class(pair), "fourth"),
+            rule(class(&["qsIt"]), None, "shadowed"),
+            rule(None, None, "fallback"),
+        ];
+        let mut labels = Labels::new();
+        let index = RuleIndex::new(&mut labels, &rules);
+        let mut answer = |input: &str, third: &str, fourth: &str| -> String {
+            let window =
+                ["#EDGE", "qsMay", "qsMay", third, fourth].map(|label| labels.intern(label));
+            let input = labels.intern(input);
+            labels.text(index.predict(input, window)).to_owned()
+        };
+        for (third, fourth, expected) in [
+            ("qsIt", "#EDGE", "third"),
+            ("qsPea", "qsMay", "third"),
+            ("qsIt", "qsPea", "third"),
+            ("qsMay", "qsIt", "fourth"),
+            ("qsTea", "qsPea", "fourth"),
+            ("qsTea", "qsMay", "fallback"),
+            ("qsMay", "qsTea", "fallback"),
+            ("qsNowhere", "qsNowhere", "fallback"),
+        ] {
+            assert_eq!(answer("qsTea", third, fourth), expected, "{third} {fourth}");
+        }
+        for stop in ["#EDGE", "#NA", "space", "uni200C", "periodcentered"] {
+            assert_eq!(answer("qsTea", stop, "#NA"), "fallback", "{stop} third");
+            assert_eq!(answer("qsTea", "qsMay", stop), "fallback", "{stop} fourth");
+        }
+        assert_eq!(answer("qsPea", "qsIt", "qsIt"), "qsPea");
+    }
 }

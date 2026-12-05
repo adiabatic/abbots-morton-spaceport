@@ -1138,6 +1138,95 @@ pub mod fixtures {
             ("families", &map(families)),
         ])
     }
+
+    /// A spec whose folded table holds a deep class at the third and at the fourth right slot. `qsTea` prefers its `full` stance where `qsMay qsMay` is followed by `qsIt` or `qsPea`, and where `qsMay qsMay qsMay` is, so the fixpoint mints the class of `qsIt` and `qsPea` at both slots and the class of `qsMay` and `qsTea` at the fourth, and the fold writes a `look3` rule and a `look4` rule over the first class's two members. The stances are plain ones over the mini fixture's families: `qsPea` enters at the baseline and exits at the x-height, `qsTea`'s `half` enters at the baseline and exits at either height and its `full` neither enters nor exits, `qsMay` exits at the baseline, and `qsIt` neither enters nor exits. The registry is [`four_family_registry`], so a walk's alphabet holds the space and the ZWNJ beside the four letters.
+    pub fn deep_classes() -> SpecIndex {
+        let side = |heights: &[&str]| -> String {
+            let rows: Vec<String> = heights.iter().map(|height| row(height, &[])).collect();
+            let entries: Vec<(&str, &str)> = heights
+                .iter()
+                .zip(&rows)
+                .map(|(height, text)| (*height, text.as_str()))
+                .collect();
+            map(&entries)
+        };
+        let plain = |name: &str, entries: &[&str], exits: &[&str]| -> String {
+            stance(
+                name,
+                &[(
+                    "surface",
+                    &surface(&[("entries", &side(entries)), ("exits", &side(exits))]),
+                )],
+            )
+        };
+        let prefer_full = |hops: &[&[&str]]| -> String {
+            let chain = hops.iter().rev().fold(String::new(), |then, families| {
+                let family = names(families);
+                if then.is_empty() {
+                    condition(&[("family", &family)])
+                } else {
+                    condition(&[("family", &family), ("then", &then)])
+                }
+            });
+            record(&[
+                ("kind", "\"prefer\""),
+                ("stance", "\"full\""),
+                ("when", &when(&[("right", &chain)])),
+            ])
+        };
+        let (may, pair): (&[&str], &[&str]) = (&["qsMay"], &["qsIt", "qsPea"]);
+        let third = prefer_full(&[may, may, pair]);
+        let fourth = prefer_full(&[may, may, may, pair]);
+        let runes = map(&[
+            (
+                "qsPea",
+                &rune(
+                    "qsPea",
+                    &[(
+                        "stances",
+                        &map(&[("half", &plain("half", &["baseline"], &["x-height"]))]),
+                    )],
+                ),
+            ),
+            (
+                "qsTea",
+                &rune(
+                    "qsTea",
+                    &[
+                        (
+                            "stances",
+                            &map(&[
+                                (
+                                    "half",
+                                    &plain("half", &["baseline"], &["x-height", "baseline"]),
+                                ),
+                                ("full", &plain("full", &[], &[])),
+                            ]),
+                        ),
+                        ("policy", &policy(&[("prefer", &seq(&[&third, &fourth]))])),
+                    ],
+                ),
+            ),
+            (
+                "qsMay",
+                &rune(
+                    "qsMay",
+                    &[(
+                        "stances",
+                        &map(&[("bare", &plain("bare", &[], &["baseline"]))]),
+                    )],
+                ),
+            ),
+            (
+                "qsIt",
+                &rune(
+                    "qsIt",
+                    &[("stances", &map(&[("solo", &plain("solo", &[], &[]))]))],
+                ),
+            ),
+        ]);
+        index_of(&dump(&runes, &four_family_registry()))
+    }
 }
 
 #[cfg(test)]

@@ -355,7 +355,7 @@ def _formation_lines(
 
 
 def _lock_input_members(spec: ResolvedSpec) -> list[str]:
-    """The ZWNJ lock's input class: every rune, ligature runes included, and every marker copy of one, whether or not it has an entry. The crate files every input's rows after a ZWNJ under its lock output (`engine/kernel-rs/src/fixpoint.rs`), `labels.formed_labels` renames it there, and `run_build.mint_raw_glyphs` mints the copy."""
+    """The ZWNJ lock's input class: every rune, ligature runes included, and every marker copy of one, whether or not it has an entry. The crate files every input's rows after a ZWNJ under its lock output (`engine/kernel-rs/src/fixpoint.rs`), and `run_build.mint_raw_glyphs` mints the copy."""
     members: list[str] = []
     for rune_name in spec.runes:
         members.append(rune_name)

@@ -141,11 +141,11 @@ def test_every_module_in_width_and_telemetry_is_on_disk():
     ), f"WIDTH_AND_TELEMETRY_MODULES names modules that are not on disk: {', '.join(missing)}"
 
 
-LABELS_LEAF_IMPORTS = frozenset({"engine.pipeline.model", "engine.pipeline.settle"})
+LABELS_LEAF_IMPORTS = frozenset({"engine.pipeline.model"})
 
 
 def test_the_labels_leaf_imports_nothing_that_would_regrow_the_closure():
-    """`engine/pipeline/labels.py` gives the corpus build the sweep's vocabulary without importing the sweep, so it may import only `model` and `settle`. A new import there would add its module to the build's closure. This test pins the import list so the change fails here with that diagnosis."""
+    """`engine/pipeline/labels.py` gives the corpus build the sweep's vocabulary without importing the sweep, so it may import only `model`. A new import there would add its module to the build's closure. This test pins the import list so the change fails here with that diagnosis."""
     imports = {
         name
         for name in _imports(PIPELINE_DIR / "labels.py")

@@ -528,7 +528,7 @@ impl<'i> Walk<'i> {
         label
     }
 
-    /// The label an input has immediately after a ZWNJ: its locked copy's label, which is the label the enumeration keys its rows under (`fixpoint`'s locked input). The ZWNJ lock replaces every rune, with or without an entry. This is the `.noentry` rename in `labels.formed_labels`, applied to the input slot only, because every right slot after a ZWNJ is `#NA`, so a letter after a ZWNJ never appears in one.
+    /// The label an input has immediately after a ZWNJ: its locked copy's label, which is the label the enumeration keys its rows under (`fixpoint`'s locked input). The ZWNJ lock replaces every rune, with or without an entry. The `.noentry` rename applies to the input slot only, because every right slot after a ZWNJ is `#NA`, so a letter after a ZWNJ never appears in one.
     fn locked_label(&mut self, rune: Sym) -> u32 {
         if let Some(&label) = self.locked_labels.get(&rune) {
             return label;
@@ -608,7 +608,7 @@ mod tests {
     use super::*;
     use crate::index::fixtures;
     use crate::replay::alphabet;
-    use crate::types::SPACE;
+    use crate::types::{NAMER_DOT, SPACE};
 
     fn walk(index: &SpecIndex) -> Walk<'_> {
         Walk::new(index, Vec::new(), EngineModes::default())
@@ -747,5 +747,53 @@ mod tests {
             [pea, pea, pea, pea]
         );
         assert_eq!(walk.window_rights(&[pea], 0), [edge, na, na, na]);
+    }
+
+    /// The namer dot is a boundary that does not lock: the letter after it keeps its raw label as the input a rule reads, where after a ZWNJ the same letter reads as its locked name, for a rune with an entry and for one without. Either boundary is the letter's left, and nothing reaches past the edge after the letter. The input is the same in the window [`Walk::walk_text_with`] hands its hook and in [`Walk::rule_windows`].
+    #[test]
+    fn the_namer_dot_does_not_lock_the_letter_after_it() {
+        let index = fixtures::mini();
+        assert!(
+            !index.is_entry_bearing(fixtures::sym(&index, "qsIt")),
+            "the fixture stopped being the one this case needs"
+        );
+        let mut walk = walk(&index);
+        let mut formed = Vec::new();
+        for (boundary, left, inputs) in [
+            (
+                NAMER_DOT,
+                "periodcentered",
+                [("qsPea", "qsPea"), ("qsIt", "qsIt")],
+            ),
+            (
+                ZWNJ,
+                "uni200C",
+                [("qsPea", "qsPea.noentry"), ("qsIt", "qsIt.noentry")],
+            ),
+        ] {
+            for (name, input) in inputs {
+                let raw = [boundary, fixtures::letter(&index, name)];
+                let mut hooked: Vec<(String, String)> = Vec::new();
+                walk.walk_text_with(&raw, &mut formed, |labels, fresh| {
+                    hooked.push((
+                        labels.text(fresh.input).to_owned(),
+                        labels.text(fresh.left).to_owned(),
+                    ));
+                })
+                .expect("the fixture's texts settle");
+                let at = spell_text(&index, &raw);
+                assert_eq!(hooked, [(input.to_owned(), left.to_owned())], "{at}");
+                let windows = walk.rule_windows(&formed);
+                let spelled: Vec<[&str; 6]> = windows
+                    .iter()
+                    .map(|window| window.map(|label| walk.labels.text(label)))
+                    .collect();
+                assert_eq!(
+                    spelled,
+                    [[input, left, "#EDGE", "#NA", "#NA", "#NA"]],
+                    "{at}"
+                );
+            }
+        }
     }
 }
