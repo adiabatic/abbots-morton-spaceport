@@ -97,7 +97,7 @@ It raises `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE`, and `E-KERN-NARROWER`, and 
 
 ## 6. The editor
 
-The editor is the `#view=kern` view of the review app. `engine/review/README.md` describes it as its user sees it; this section is the contract. A text box that settles typed text through the kernel on the server is designed and not built.
+The editor is the `#view=kern` view of the review app. The app's help overlay (`?`) lists its keys, and the opening comment of `engine/review/static/kern-view.js` describes it as its user sees it; this section is the contract. A text box that settles typed text through the kernel on the server is designed and not built.
 
 **It draws pixels and shapes nothing.** The client loads `kern-inventory.json` and draws each witness as squares at the inventory's pen positions, every break moved by its facing pair's value. A kern is a whole-pixel shift of everything after the junction, so a keypress redraws from data the client already holds, with no shaping, before the request that writes it. Browser shaping cannot serve here: a span or a margin inside a run breaks the contextual substitutions, and the browser cannot say which glyphs it drew.
 

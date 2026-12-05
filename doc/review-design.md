@@ -2,7 +2,7 @@
 
 This is the design of the review app, which shows what an edit changed against the accepted build: why its corpus has its shape, and the contracts the build and the frontend share. `doc/engine-design.md` §11 is its summary there, and a bare “design §N” here points into that file. The app is built under `engine/out/review/` and served on port 7294.
 
-`engine/review/README.md` describes the app as a reviewer uses it: the commands, the keyboard map, the triage flow, and what each machine-approval mechanism does for the reviewer, with pointers to the module docstrings that hold the detail. The checkers in `engine/review/build.py` are the executable contract. Counts are not kept here: a build's totals (`totals`, `machine_approved`, `table_rows` and `font_changes`) are in `engine/out/review/manifest.json`, and `make verdict-ready` reports adjudication status. The `engine/review/*.py` module docstrings and the README cite this file's section numbers, so sections are never renumbered.
+The help overlay (`?`) describes the app as a reviewer uses it, and the module docstrings hold the detail. The checkers in `engine/review/build.py` are the executable contract. Counts are not kept here: a build's totals (`totals`, `machine_approved`, `table_rows` and `font_changes`) are in `engine/out/review/manifest.json`, and `make verdict-ready` reports adjudication status. The `engine/review/*.py` module docstrings cite this file's section numbers, so sections are never renumbered.
 
 ## 1. Architecture
 
@@ -32,7 +32,7 @@ A class's shard is one file, a JSON array of its fragments in id order, which th
 
 ### 1.3 CLI surface
 
-The everyday commands (`make review-build` and `make review-serve`) are in the README's Commands block. These commands serve the table diff:
+The everyday commands are `make review-build` and `make review-serve`. These commands serve the table diff:
 
 | Task                         | Command                                                                                                      |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -97,7 +97,7 @@ The build (`build.build_table_diff`) builds a corpus of what an edit changes aga
 
 ## 3. Page UX
 
-The app is a tool for one person triaging an edit's changes over several hours. Its chrome follows the `site/` style (`light-dark()`, system fonts, Menlo for code), and the samples use the fonts under test. A reviewer should be able to clear a batch from the keyboard alone. The README's “Quick start for triage” describes the page as the reviewer uses it (the keyboard map, the explain panel, the triage flow, and the exports), and the modules under `static/` are the authority on how it does so. This section keeps the design decisions that neither states.
+The app is a tool for one person triaging an edit's changes over several hours. Its chrome follows the `site/` style (`light-dark()`, system fonts, Menlo for code), and the samples use the fonts under test. A reviewer should be able to clear a batch from the keyboard alone. The help overlay describes the page as the reviewer uses it, and the modules under `static/` are the authority on how it does so. This section keeps the design decisions that neither states.
 
 ### 3.1 Rendering (design §11 requirements, with the proven mechanics)
 
@@ -113,11 +113,13 @@ The app is a tool for one person triaging an edit's changes over several hours. 
 
 ### 3.3 URL state (and what stays out of it)
 
-View state lives in `location.hash` (`parseHash`, `writeHash`, and `STATE_KEYS` in `state.js`), so every view can be bookmarked and a reload mid-batch returns to the same cursor. **Verdicts are not in the URL, and localStorage holds only the outbox of changes the server has not yet acknowledged** (`outbox.js`). The page holds them in memory keyed by unit id, the server's `/autosave` endpoint keeps them across reloads, writing the store before it answers each save (the README's triage flow and the docstring of `verdict_store.py` describe both), and a downloaded export in the §4.1 format is the durable copy of the verdicts recorded since the last accept (§4.1).
+View state lives in `location.hash` (`parseHash`, `writeHash`, and `STATE_KEYS` in `state.js`), so every view can be bookmarked and a reload mid-batch returns to the same cursor. **Verdicts are not in the URL, and localStorage holds only the outbox of changes the server has not yet acknowledged** (`outbox.js`). The page holds them in memory keyed by unit id, the server's `/autosave` endpoint keeps them across reloads, writing the store before it answers each save (the docstring of `verdict_store.py` describes both), and a downloaded export in the §4.1 format is the durable copy of the verdicts recorded since the last accept (§4.1).
 
 ## 4. Verdicts
 
 The page exports `verdicts.json` (download or copy), the re-importable record of the reviewer's work since the last accept. Nothing is applied to the corpus or the rune files automatically: the just-verdicted-now-what skill reads a review's rejects from the store and the corpus and turns them into rune edits.
+
+Identical means the reviewer cannot see the flagged difference in the highlighted portion; that is feedback for the ink comparator and highlight tooling, not a judgment on either font.
 
 ### 4.1 `verdicts.json`
 

@@ -592,6 +592,7 @@ def build_table_diff(
         )
         for cls in present
     }
+    # The classes in the sidebar's order, so batches, `[` and `]`, and the first unverdicted unit follow the sidebar. A class's section depends on no verdict, so no sidebar entry moves as verdicts land.
     present.sort(key=lambda cls: SECTIONS.index(sections[cls.id]))
     rank = family_ranks(dict(LETTERS))
     human = sorted(
