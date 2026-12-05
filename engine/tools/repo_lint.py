@@ -1,6 +1,6 @@
 """`make lint`: the repository's text rules, checked in a few seconds over every tracked or untracked-unignored file.
 
-Each rule in `RULES` takes a `Tree` and yields `Violation`s, which print as `path:line: rule-id: message`, where the message says what to do instead. `make test` runs the lint before the suite, so its failures show even when the suite skips on its green record.
+Each rule in `RULES` takes a `Tree` and yields `Violation`s, which print as `path:line: rule-id: message`, where the message says what to do instead. `make test` runs the lint before the suite, so its failures show even when the suite skips on its green record, and `.github/workflows/lint.yml` runs it on every push and pull request.
 """
 
 from __future__ import annotations
