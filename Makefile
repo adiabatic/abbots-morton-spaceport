@@ -50,7 +50,7 @@ serve:
 review-build:
 	uv run python -m engine.review.build
 
-# Serves the review app, engine/out/review/, on http://localhost:7294/, beside `make serve` on port 7293 (engine/review/serve.py). In the app, `?` lists the keys; the module docstrings under engine/review/ say how it works, and doc/review-design.md holds its design decisions.
+# Serves the review app, engine/out/review/, on http://localhost:7294/, beside `make serve` on port 7293 (engine/review/serve.py). In the app, `?` lists the keys; the module docstrings under engine/review/ say how it works.
 review-serve:
 	uv run python -m engine.review.serve
 

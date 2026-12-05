@@ -1,4 +1,4 @@
-"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, with the units `engine/review/diff_units.py` finds, written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json. The doc/review-design.md §7 contract checker (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus, the one the build has just written included. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
+"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, with the units `engine/review/diff_units.py` finds, written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json. The engine-to-frontend contract checker (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus, the one the build has just written included. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
 
 Usage:
     uv run python -m engine.review.build [--snapshot <dir>] [--new engine/out/build] [--out <dir>]
@@ -743,7 +743,7 @@ def build_table_diff(
     return manifest
 
 
-# --- the §7 contract checker (shared between the build's self-check and the tests) ------
+# --- the contract checker (shared between the build's self-check and the tests) ---------
 
 # The junction vocabulary a unit's `before.junctions` and `after.junctions` take: `break`, `lig`, `absent`, or `y` followed by a height.
 _JUNCTION_TOKENS = ("break", "lig", "absent")
@@ -757,7 +757,7 @@ def is_junction_token(token) -> bool:
 
 
 def check_manifest(manifest: dict) -> list[str]:
-    """The manifest's half of the §7 contract check: its stamps, the triage index, the inputs fingerprint (`fingerprint.TABLE_DIFF_COMPONENTS`, with `snapshot` null exactly when no snapshot is present), the configurations (every settled one, the universe the badges are resolved against), the totals and the machine-approval record, the fonts, the snapshot it was built against (`baseline`, which says when none is present, in which case the corpus holds no units), the redrawn glyphs and moved kern pairs (`font_changes`), and each class's record, in section order, every class one of `diff_units.CLASS_IDS` and taking no verdict exactly when it is one of `diff_units.NO_VERDICT_CLASS_IDS`."""
+    """The manifest's half of the contract check: its stamps, the triage index, the inputs fingerprint (`fingerprint.TABLE_DIFF_COMPONENTS`, with `snapshot` null exactly when no snapshot is present), the configurations (every settled one, the universe the badges are resolved against), the totals and the machine-approval record, the fonts, the snapshot it was built against (`baseline`, which says when none is present, in which case the corpus holds no units), the redrawn glyphs and moved kern pairs (`font_changes`), and each class's record, in section order, every class one of `diff_units.CLASS_IDS` and taking no verdict exactly when it is one of `diff_units.NO_VERDICT_CLASS_IDS`."""
     errors: list[str] = []
 
     def need(condition: object, message: str) -> None:
@@ -926,7 +926,7 @@ CONTRACT_ERRORS_SHOWN = 20
 
 
 def check_unit(unit: dict) -> list[str]:
-    """The per-unit half of the §7 contract check, over one fragment: the identity and its stamp, the machine flags, the class and the group, the row key, the text, the junctions, the highlight, the notation, the summary and explain, the config badge, and the cluster. `check_shards` and `check_output_dir` run it over a corpus held in memory or read back from disk."""
+    """The per-unit half of the contract check, over one fragment: the identity and its stamp, the machine flags, the class and the group, the row key, the text, the junctions, the highlight, the notation, the summary and explain, the config badge, and the cluster. `check_shards` and `check_output_dir` run it over a corpus held in memory or read back from disk."""
     errors: list[str] = []
     identifier = unit.get("id", "<missing>")
 
@@ -1158,7 +1158,7 @@ def check_unit(unit: dict) -> list[str]:
 
 
 class _CorpusCheck:
-    """The per-unit and cross-unit parts of the §7 contract check as an accumulator fed one fragment at a time: `class_start` with the manifest's class record, `unit` for each fragment in shard order, `class_end` after the class's last fragment, and `finish` with the manifest for the predicates that read its totals. Per unit it keeps only what the cross-unit predicates read (its id and, for a human unit, its class, group and codepoints), never the fragment. `unit` runs `check_unit` on every fragment. Per-unit errors are recorded as each fragment is fed in, and cross-unit errors at `finish`."""
+    """The per-unit and cross-unit parts of the contract check as an accumulator fed one fragment at a time: `class_start` with the manifest's class record, `unit` for each fragment in shard order, `class_end` after the class's last fragment, and `finish` with the manifest for the predicates that read its totals. Per unit it keeps only what the cross-unit predicates read (its id and, for a human unit, its class, group and codepoints), never the fragment. `unit` runs `check_unit` on every fragment. Per-unit errors are recorded as each fragment is fed in, and cross-unit errors at `finish`."""
 
     def __init__(self, *, descriptions: Mapping, batch_size: object) -> None:
         self._descriptions = descriptions
@@ -1301,7 +1301,7 @@ class _CorpusCheck:
 
 
 def check_shards(manifest: dict, shards_by_class: dict[str, list[dict]]) -> list[str]:
-    """Run the per-unit and cross-unit §7 checks over shard payloads held in memory, keyed by class id. The build passes the dicts it serialized and `check_output_dir` passes the shards it re-parsed from disk. A class missing from the mapping is skipped here and reported by the caller.
+    """Run the per-unit and cross-unit contract checks over shard payloads held in memory, keyed by class id. The build passes the dicts it serialized and `check_output_dir` passes the shards it re-parsed from disk. A class missing from the mapping is skipped here and reported by the caller.
 
     The cross-unit predicates check what no single fragment can: every unit id is unique, each class's counts and machine checks are the manifest's, the manifest's `human_unit_ids` lists the human units in `audit.triage_key` order, and every class's `batches` are the slices its units occupy in it.
     """
@@ -1350,7 +1350,7 @@ def _check_output_files(out_dir: Path, manifest: dict, repo_root: Path | None = 
 
 
 def check_output_dir(out_dir: Path, repo_root: Path | None = None) -> list[str]:
-    """Run the whole §7 contract check over the corpus written at `out_dir`: the manifest (`check_manifest`), every fragment read back from its shard (`check_shards`), and the files beside the manifest (`_check_output_files`)."""
+    """Run the whole contract check over the corpus written at `out_dir`: the manifest (`check_manifest`), every fragment read back from its shard (`check_shards`), and the files beside the manifest (`_check_output_files`)."""
     out_dir = Path(out_dir)
     manifest_path = out_dir / "manifest.json"
     if not manifest_path.exists():
