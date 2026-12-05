@@ -20,7 +20,7 @@ import sys
 import time
 import tokenize
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,15 +41,17 @@ class Violation:
 
 
 class Tree:
-    """The files one run reads, repo-relative: the ones `files` names, or every tracked or untracked-unignored file that exists in the checkout at `root`. Texts are read once and cached; a file that is not UTF-8 has no text."""
+    """The files one run reads, repo-relative: the ones `files` names, or every file of the checkout at `root` (`checkout`). Texts are read once and cached; a file that is not UTF-8 has no text."""
 
     def __init__(self, root: Path, files: Iterable[str] | None = None) -> None:
         self.root = root
         self._files = sorted(files) if files is not None else None
+        self._checkout: list[str] | None = None
         self._texts: dict[str, str | None] = {}
 
-    def files(self) -> list[str]:
-        if self._files is None:
+    def checkout(self) -> list[str]:
+        """Every tracked or untracked-unignored file that exists in the checkout, whichever files the run reads: what a reference in them may name."""
+        if self._checkout is None:
             listed = subprocess.run(
                 ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
                 cwd=self.root,
@@ -57,7 +59,14 @@ class Tree:
                 text=True,
                 check=True,
             ).stdout
-            self._files = sorted({rel for rel in listed.split("\0") if rel and (self.root / rel).is_file()})
+            self._checkout = sorted(
+                {rel for rel in listed.split("\0") if rel and (self.root / rel).is_file()}
+            )
+        return self._checkout
+
+    def files(self) -> list[str]:
+        if self._files is None:
+            self._files = self.checkout()
         return self._files
 
     def matching(self, *patterns: str) -> list[str]:
@@ -526,6 +535,19 @@ def rule_note_files(tree: Tree) -> Iterator[Violation]:
             )
 
 
+# --- doc-refs -------------------------------------------------------------------------------------
+
+
+def rule_doc_refs(tree: Tree) -> Iterator[Violation]:
+    """Every path, section citation, code symbol, name and make target that prose names resolves, as engine/tools/doc_refs.py (`make doc-refs`) checks it: the references written in the files the run reads, against every file of the checkout. The check is CPU-bound Python, so it runs in a process of its own; on a thread it would hold the interpreter lock against the other rules."""
+    from engine.tools import doc_refs
+
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        report = pool.submit(doc_refs.check, tree.root, tree.checkout(), tree.files()).result()
+    for problem in report.problems:
+        yield Violation(problem.path, problem.line, "doc-refs", problem.message)
+
+
 # --- fontlog-released -----------------------------------------------------------------------------
 # The base `fontlog-released` compares FONTLOG.md with, when set; `HEAD` otherwise.
 BASE_ENV = "AMS_LINT_BASE"
@@ -627,6 +649,7 @@ RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "dated-stamp": rule_dated_stamp,
     "british-spelling": rule_british_spelling,
     "note-files": rule_note_files,
+    "doc-refs": rule_doc_refs,
     "fontlog-released": rule_fontlog_released,
     "rune-reflow": rule_rune_reflow,
 }

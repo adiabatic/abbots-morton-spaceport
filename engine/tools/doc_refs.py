@@ -1,6 +1,6 @@
 """Checks that every reference between prose and code resolves: a path names a tracked file, a section citation names a section of the doc it cites, a code symbol prose names is defined, a `make` target exists, and the fault kit's rows name rows of the fault table. A doc can then be cut down, or code renamed, without leaving a dangling pointer behind.
 
-Run it from the repository root as `uv run python -m engine.tools.doc_refs` (`make doc-refs`). It reads the files `git ls-files` lists, prints `path:line: message` for each reference that names nothing, then a line counting the references it checked by kind, and exits 1 when it printed a problem. `--unchecked` also lists the section citations that name no doc. It reads no build output.
+Run it from the repository root as `uv run python -m engine.tools.doc_refs` (`make doc-refs`). It reads the files `git ls-files` lists, prints `path:line: message` for each reference that names nothing, then a line counting the references it checked by kind, and exits 1 when it printed a problem. `--unchecked` also lists the section citations that name no doc. It reads no build output. `make lint` runs the same check as its `doc-refs` rule (`engine/tools/repo_lint.py`), over the files the lint reads, and prints no counts.
 
 What it reads as prose: Markdown outside fenced code blocks, and the whole of every Python, Rust, JavaScript, YAML and TOML file, every JSON schema, the Makefile and the workflows, with two exceptions. In a Python test module (`test_*.py`, `conftest.py`, and the fixture trees) only docstrings and comments count, since its other strings are fixtures, and a path its own code also names is a fixture it makes. In JavaScript a backtick opens a template literal, so backticked references count only in comments. `FONTLOG.md` is not read: its released entries are never edited. A line is the unit of context, since no prose here is hard-wrapped.
 
@@ -26,7 +26,7 @@ import sys
 import time
 import urllib.parse
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -604,8 +604,9 @@ def prose_lines(tree: Tree, path: str) -> list[str]:
 
 
 class _Checker:
-    def __init__(self, tree: Tree):
+    def __init__(self, tree: Tree, scan: frozenset[str] | None = None):
         self.tree = tree
+        self.scan = scan
         self.report = Report()
         self.fixture_text: tuple[str, str] | None = None
         self.reported: set[tuple[str, int, str]] = set()
@@ -615,7 +616,7 @@ class _Checker:
 
     def run(self) -> Report:
         for path in self.tree.files:
-            if not _scanned(path):
+            if not _scanned(path) or (self.scan is not None and path not in self.scan):
                 continue
             lines = prose_lines(self.tree, path)
             markdown = path.endswith(".md")
@@ -632,7 +633,8 @@ class _Checker:
                 # A backtick in JavaScript code opens a template literal, so only its comments hold backticked references.
                 if "`" in line and (not path.endswith(".js") or line.lstrip().startswith(("//", "*", "/*"))):
                     self.check_backticks(path, lineno, line)
-        self.check_fault_rows()
+        if self.scan is None or FAULTS_MANIFEST in self.scan:
+            self.check_fault_rows()
         return self.report
 
     # --- paths
@@ -1087,10 +1089,10 @@ def _expand_braces(pattern: str) -> list[str]:
     return out
 
 
-def check(root: Path, files: Sequence[str] | None = None) -> Report:
-    """Check every reference in the tracked files under `root`; `files` overrides `git ls-files`."""
+def check(root: Path, files: Sequence[str] | None = None, scan: Collection[str] | None = None) -> Report:
+    """Check every reference in the tracked files under `root`; `files` overrides `git ls-files`. `scan` limits the check to the references written in the files it names, which still resolve against every file."""
     tree = Tree(root, tracked_files(root) if files is None else files)
-    return _Checker(tree).run()
+    return _Checker(tree, None if scan is None else frozenset(scan)).run()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

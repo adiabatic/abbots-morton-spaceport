@@ -446,6 +446,34 @@ def test_a_report_anywhere_and_a_plan_outside_engine_are_found(tmp_path):
     assert "commit message" in found[1].message
 
 
+# --- doc-refs ---
+
+
+def test_a_reference_that_names_nothing_is_found_where_it_is_written(tmp_path):
+    root = _repo(
+        tmp_path,
+        {
+            "Makefile": "lint:\n\ttrue\n",
+            "doc/a.md": "# A\n\nSee `doc/b.md` and `make lint`.\n\nSee `doc/gone.md` and `make nothing`.\n",
+            "doc/b.md": "# B\n\n## Usage\n\nSee doc/a.md § A, and doc/b.md § Nowhere.\n",
+        },
+    )
+    found = rl.lint(rl.Tree(root), ["doc-refs"])
+    assert [(violation.path, violation.line) for violation in found] == [
+        ("doc/a.md", 5),
+        ("doc/a.md", 5),
+        ("doc/b.md", 5),
+    ]
+    assert {violation.rule for violation in found} == {"doc-refs"}
+    assert any("`make nothing` names no target of the Makefile" in violation.message for violation in found)
+
+
+def test_a_run_over_some_files_resolves_their_references_against_the_whole_checkout(tmp_path):
+    root = _repo(tmp_path, {"doc/a.md": "See `doc/b.md`.\n", "doc/b.md": "See `doc/gone.md`.\n"})
+    assert rl.lint(rl.Tree(root, ["doc/a.md"]), ["doc-refs"]) == []
+    assert _found(rl.Tree(root, ["doc/b.md"]), "doc-refs") == [("doc/b.md", 1)]
+
+
 # --- fontlog-released ---
 
 FONTLOG = "# Fontlog\n\n## Changelog\n\n### 1.002\n\n- Newer\n\n### 1.001\n\n- First\n\n#### Detail\n\n- More\n\n### 1.000\n\n- Oldest\n"
