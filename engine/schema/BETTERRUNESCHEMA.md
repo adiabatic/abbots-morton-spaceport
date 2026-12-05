@@ -24,7 +24,7 @@ Each `description` string has two parts: a short lead that says what the thing _
 
 ### D2 — Delivery surface: editor-hover tooltips
 
-The descriptions are read as **hover tooltips in VS Code** while editing a rune YAML file. The Red Hat YAML extension resolves `$schema` to `rune.schema.json` and shows the matching key’s `description`. Writing for one editor sets these limits:
+The descriptions are read as **hover tooltips in VS Code** while editing a rune YAML file. Writing for one editor sets these limits:
 
 - **Use Markdown.** VS Code renders the `description` as Markdown in the hover, so backticks, **bold**, and bullet lists display correctly. There is no need to write for a plain-text fallback. Keep it short, because a hover is a small floating box: a lead sentence plus the reason, and perhaps a short bullet list.
 - **Keep each description self-contained.** It should need no scrolling or clicking through.
@@ -92,4 +92,4 @@ The reasoning behind each hover is in the `git log` of `rune.schema.json`.
 
 ## Health note
 
-Don’t investigate `engine/` suite failures unrelated to the schema here. `make test` does not cover `engine/`, so run the schema-loading tests directly (`uv run pytest engine/test_spec_load.py -n auto --dist worksteal`) or run `make test-engine`.
+Don’t investigate `engine/` suite failures unrelated to the schema here.
