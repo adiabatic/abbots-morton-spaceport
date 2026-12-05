@@ -123,8 +123,6 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 - Sentence case for titles.
 - No hard-wrapping: each paragraph or list item is one line.
-- Tables formatted for humans, with lined-up columns.
-- `markdownlint-cli2` must pass; `.markdownlint-cli2.yaml` is the config.
 
 ## Commit messages
 

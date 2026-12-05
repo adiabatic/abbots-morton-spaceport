@@ -18,8 +18,13 @@ prettier:
 doc-refs:
 	uv run python -m engine.tools.doc_refs
 
+# Checks the repository-wide text rules over every tracked or untracked-unignored file in a few seconds (engine/tools/repo_lint.py, whose `RULES` lists them); each failure names its fix. `make test` runs it first, and it never skips.
+.PHONY: lint
+lint:
+	uv run python -m engine.tools.repo_lint
+
 # Runs the font suite through engine/tools/make_test_gate.py, and pyright with it; each skips when nothing it reads has changed since its last green run (the wrapper's module docstring, engine/tools/pyright_gate.py). FORCE=1 runs both regardless, and the `typecheck` target runs pyright alone. The suite's session first publishes the six fonts into site/ through the command `all` runs, without `--build`, and checks them there: the data-expect pins, the any-of regression checks and the engine-neutral tests. It never starts the Senior's build, so it fails, naming the build command, while the build's Senior is stale.
-test:
+test: lint
 	AMS_RUN_PYRIGHT=$(if $(FORCE),force,1) uv run python -m engine.tools.make_test_gate $(if $(FORCE),--force)
 
 # Runs the engine suite through engine/tools/engine_gate.py, with pyright beside it, which is what type-checks engine/; the wrapper's module docstring and engine/tools/pyright_gate.py say what each skips. FORCE=1 runs both regardless.

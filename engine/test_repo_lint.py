@@ -1,0 +1,154 @@
+"""Tests for engine/tools/repo_lint.py, `make lint`: each rule runs against a synthetic tree under `tmp_path`, never the live checkout. A rule that shells out runs its tool for real where the tool is installed, and a stub stands in for the child where a test needs a given answer."""
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from engine.tools import repo_lint as rl
+
+
+def _tree(root: Path, files: dict[str, str]) -> rl.Tree:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return rl.Tree(root, files)
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=lint",
+            "-c",
+            "user.email=lint@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            *args,
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def _repo(root: Path, files: dict[str, str]) -> Path:
+    _git(root, "init", "-q")
+    _git(root, "config", "core.excludesFile", "/dev/null")
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    return root
+
+
+def test_a_violation_prints_as_path_line_rule_and_message():
+    assert str(rl.Violation("doc/a.md", 3, "md-hard-wrap", "join it")) == "doc/a.md:3: md-hard-wrap: join it"
+
+
+def test_the_tree_lists_tracked_and_untracked_files_but_not_ignored_or_deleted_ones(tmp_path):
+    _repo(tmp_path, {".gitignore": "tmp/\n", "kept.md": "x\n", "gone.md": "x\n"})
+    (tmp_path / "gone.md").unlink()
+    (tmp_path / "new.md").write_text("x\n")
+    (tmp_path / "tmp").mkdir()
+    (tmp_path / "tmp" / "scratch.md").write_text("x\n")
+    assert rl.Tree(tmp_path).files() == [".gitignore", "kept.md", "new.md"]
+
+
+# --- markdownlint ---
+
+
+def _markdownlint_stub(monkeypatch, *, which: dict[str, str], returncode: int = 0, output: str = ""):
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(rl.shutil, "which", lambda name: which.get(name))
+
+    def fake_run(argv, **kwargs):
+        spawned.append(argv)
+        return SimpleNamespace(returncode=returncode, stdout="", stderr=output)
+
+    monkeypatch.setattr(rl.subprocess, "run", fake_run)
+    return spawned
+
+
+def test_markdownlint_reads_each_markdown_file_as_a_literal_path(tmp_path, monkeypatch):
+    tree = _tree(tmp_path, {"a.md": "# A\n", "doc/b.md": "# B\n", "c.py": "x = 1\n"})
+    spawned = _markdownlint_stub(monkeypatch, which={"markdownlint-cli2": "/bin/markdownlint-cli2"})
+    assert list(rl.rule_markdownlint(tree)) == []
+    assert spawned == [["/bin/markdownlint-cli2", "--no-globs", ":a.md", ":doc/b.md"]]
+
+
+def test_markdownlint_falls_back_to_npx(tmp_path, monkeypatch):
+    tree = _tree(tmp_path, {"a.md": "# A\n"})
+    spawned = _markdownlint_stub(monkeypatch, which={"npx": "/bin/npx"})
+    assert list(rl.rule_markdownlint(tree)) == []
+    assert spawned[0][:4] == ["/bin/npx", "--yes", "markdownlint-cli2", "--no-globs"]
+
+
+def test_markdownlint_without_markdownlint_or_npx_says_how_to_install_it(tmp_path, monkeypatch):
+    tree = _tree(tmp_path, {"a.md": "# A\n"})
+    _markdownlint_stub(monkeypatch, which={})
+    (violation,) = rl.rule_markdownlint(tree)
+    assert violation.rule == "markdownlint"
+    assert "npm install --global markdownlint-cli2" in violation.message
+
+
+def test_markdownlint_output_becomes_violations_with_the_rules_documentation(tmp_path, monkeypatch):
+    tree = _tree(tmp_path, {"doc/a.md": "# A\n"})
+    output = (
+        "markdownlint-cli2 v0.24.2 (markdownlint v0.42.2)\n"
+        "Summary: 2 issues in 1 file\n"
+        'doc/a.md:4:3 error MD060/table-column-style Table column style [Table pipe does not align with header for style "aligned"]\n'
+        "doc/a.md:9 MD022/blanks-around-headings Headings should be surrounded by blank lines\n"
+    )
+    _markdownlint_stub(monkeypatch, which={"markdownlint-cli2": "mdl"}, returncode=1, output=output)
+    first, second = rl.rule_markdownlint(tree)
+    assert (first.path, first.line, second.line) == ("doc/a.md", 4, 9)
+    assert first.message.startswith("MD060/table-column-style")
+    assert "every `|` lines up" in first.message
+    assert first.message.endswith("doc/md060.md")
+    assert second.message.endswith("doc/md022.md")
+
+
+def test_a_markdownlint_failure_that_names_no_violation_is_still_a_violation(tmp_path, monkeypatch):
+    tree = _tree(tmp_path, {"a.md": "# A\n"})
+    _markdownlint_stub(
+        monkeypatch, which={"markdownlint-cli2": "mdl"}, returncode=2, output="Error: bad config\n"
+    )
+    (violation,) = rl.rule_markdownlint(tree)
+    assert "exited 2" in violation.message
+    assert "bad config" in violation.message
+
+
+@pytest.mark.skipif(shutil.which("markdownlint-cli2") is None, reason="markdownlint-cli2 is not installed")
+def test_markdownlint_runs_for_real_and_catches_an_unaligned_table(tmp_path):
+    config = "config:\n  table-column-style:\n    style: aligned\n"
+    table = "# Title\n\n| A | B |\n| - | - |\n| long cell | x |\n"
+    tree = _tree(tmp_path, {".markdownlint-cli2.yaml": config, "a.md": table, "ok.md": "# Fine\n"})
+    found = rl.lint(tree, ["markdownlint"])
+    assert found and {violation.path for violation in found} == {"a.md"}
+    assert all("MD060" in violation.message for violation in found)
+
+
+# --- lint, main and the hook ---
+
+
+def test_the_module_runs_as_a_script_entry_point():
+    result = subprocess.run(
+        [sys.executable, "-m", "engine.tools.repo_lint", "--help"],
+        cwd=rl.ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+    assert "--rule" in result.stdout

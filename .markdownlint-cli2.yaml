@@ -19,3 +19,5 @@ config:
     style: underscore
   strong-style:
     style: asterisk
+  table-column-style:
+    style: aligned
