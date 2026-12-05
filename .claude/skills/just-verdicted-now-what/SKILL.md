@@ -4,7 +4,7 @@ description: Turn the reject and neither verdicts of a finished review of the ta
 argument-hint: "[unit ids]"
 ---
 
-The user has verdicted the review app's table diff, the accepted build against the working tree's (`doc/review-cycle.md` § The table-diff accept and the snapshot), and wants its rejects turned into rune changes under `glyph_data/runes/`. A reject says the accepted build's drawing should come back; a neither says both drawings are wrong, so it needs new authoring. The design decisions are the user's, recorded in the verdicts and their notes.
+The user has verdicted the review app's table diff, the accepted build against the working tree's (`doc/review-design.md` §2.3), and wants its rejects turned into rune changes under `glyph_data/runes/`. A reject says the accepted build's drawing should come back; a neither says both drawings are wrong, so it needs new authoring. The design decisions are the user's, recorded in the verdicts and their notes.
 
 ## Hard rules
 

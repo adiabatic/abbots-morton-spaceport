@@ -25,7 +25,7 @@ Open `site/index.html` (through `make serve`) to test the fonts interactively. F
 
 ## Reviewing an edit
 
-`make review-cycle` rebuilds what an edit touches, runs the gates, and serves the review app on `http://localhost:7294/`, whose Queue shows what the edit changed against the accepted build; `make review-accept ARGS=--apply` accepts the changes once each has a verdict. `doc/review-cycle.md` is the runbook, and `make artifact-cycle` is the same verification without the server, for commit time.
+`make review-cycle` rebuilds what an edit touches, runs the gates, and serves the review app on `http://localhost:7294/`, whose Queue shows what the edit changed against the accepted build; `make review-accept ARGS=--apply` accepts the changes once each has a verdict. The module docstring of `engine/tools/artifact_cycle.py` is the runbook, and `make artifact-cycle` is the same verification without the server, for commit time.
 
 ## Cutting a release
 

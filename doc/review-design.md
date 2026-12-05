@@ -135,7 +135,7 @@ The page exports `verdicts.json` (download or copy), the re-importable record of
 
 `verdict` is one of `approve`, `reject`, `either`, `identical`, `neither`, or `skip`. A verdict covers all of the unit's configs.
 
-The store, `verdicts-autosave.json`, is a document of the same format with one more top-level field, which a reader of `verdicts` alone passes over: `cleared`, its tombstones. It holds the verdicts made since the last accept, which empties it (`doc/review-cycle.md` § The verdict store). An Export carries no `cleared` field.
+The store, `verdicts-autosave.json`, is a document of the same format with one more top-level field, which a reader of `verdicts` alone passes over: `cleared`, its tombstones. It holds the verdicts made since the last accept, which empties it (`engine/review/verdict_store.py`). An Export carries no `cleared` field.
 
 ## 5. Testing strategy
 
