@@ -119,7 +119,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Specific background information
 
-- See @doc/glyph-names.md for the map between a letter’s name (·Pea), PostScript family name (qsPea), and code point (U+E650).
+- A letter’s PostScript family name is `qs` and its name without the `·` (·Pea, qsPea), but ·J’ai’s is qsJai and ·-ing’s qsIng; the `codepoint:` of its rune file (`glyph_data/runes/qsPea.yaml`) is its code point.
 
 ## Dev servers and the review app
 
