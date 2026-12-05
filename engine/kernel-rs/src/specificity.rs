@@ -1,4 +1,4 @@
-//! The §6.2 extensional specificity order, and its only implementation. Settlement uses it for every ranking question: the order prefers apply in, which extend or contract record supplies a window's adjustment, and whether two records that match the same window conflict, when they are extend or contract records of one rune or prefers gathered at one junction position. A conflict between prefers gathered at the two positions, a doubled letter's own records at both included, is never settled by this order (`Engine::other_position_causes` in [`crate::engine`]).
+//! The extensional specificity order, and its only implementation. Settlement uses it for every ranking question: the order prefers apply in, which extend or contract record supplies a window's adjustment, and whether two records that match the same window conflict, when they are extend or contract records of one rune or prefers gathered at one junction position. A conflict between prefers gathered at the two positions, a doubled letter's own records at both included, is never settled by this order (`Engine::other_position_causes` in [`crate::engine`]).
 //!
 //! A record's specificity is its match set: every combination of axis values its `when:` admits, in a product space with one axis per [`AxisKey`]. Record A outranks B when A's set is a strict subset of B's. Equal sets are [`Ordering::Equal`], and every other pair is [`Ordering::Incomparable`], two records with disjoint sets included. Extend or contract records that match the same window, overlap without nesting, and demand different things raise E-INCOMPARABLE ([`pick_most_specific`]), because the kernel does not guess which one the author meant.
 //!
@@ -568,7 +568,7 @@ mod tests {
         fixtures::when(&[("right", &fixtures::condition(overrides))])
     }
 
-    /// The spec every test here reads: one rune, `qsHost`, whose `extend` list holds the conditions the §6.2 cases use, over the shared four-family registry with its one predicate class and one ligature family.
+    /// The spec every test here reads: one rune, `qsHost`, whose `extend` list holds the conditions the cases below use, over the shared four-family registry with its one predicate class and one ligature family.
     fn host_spec() -> SpecIndex {
         let halves = fixtures::names(&["halves-that-exit-at-x-height"]);
         let tea = fixtures::names(&["qsTea"]);

@@ -314,7 +314,7 @@ impl TraceCeiling {
 /// The modes an engine is built with. The crate reads no environment, so the caller passes them. [`Default`] gives the default modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EngineModes {
-    /// The follower prefer's slots past `right1` when `follower_prefer_slots` is off. `UNKNOWN` is the optimistic comparison state. The section 5.7 guard's engines set it to `EDGE`, so a follower prefer that needs a letter past the guard's two raw slots never fires there, and one the text edge satisfies, such as an `is: boundary` hop, fires definitely.
+    /// The follower prefer's slots past `right1` when `follower_prefer_slots` is off. `UNKNOWN` is the optimistic comparison state. The late-formation guard's engines set it to `EDGE`, so a follower prefer that needs a letter past the guard's two raw slots never fires there, and one the text edge satisfies, such as an `is: boundary` hop, fires definitely.
     pub follower_prefer_deep_slot: RightToken,
     /// Whether the third join-count term is the follower's simulated transition (the default) or the optimistic candidacy estimate.
     pub simulated_prospect: bool,
@@ -2093,7 +2093,7 @@ impl<'i> Engine<'i> {
         }
         if cond.then.is_some() {
             return Err(SettleError::Plain(
-                "left conditions cannot carry then: (window depth, design section 3.4)".to_owned(),
+                "left conditions cannot carry then: (only a right condition chains, up to the window depth)".to_owned(),
             ));
         }
         for excepted in &cond.except_ {
@@ -2133,7 +2133,7 @@ impl<'i> Engine<'i> {
         }
         if !cond.stance.is_empty() || cond.joined_at.is_some() {
             return Err(SettleError::Plain(
-                "right conditions are raw: stance/joined_at are left-only axes (design section 3.4)"
+                "right conditions are raw: stance/joined_at are left-only axes, so only a left condition may name them"
                     .to_owned(),
             ));
         }
@@ -2903,7 +2903,7 @@ impl<'i> Engine<'i> {
         )
     }
 
-    /// Step 2's lookahead closure (design section 6.1): whether some cell of the follower survives its own pairings, require, unlocks, row scopes and every window-decidable refusal, with this candidate as the follower's resolved left and the raw slot past it as the follower's right. An exit with no refusal-aware acceptor is never a candidate, and slots past the window are treated optimistically.
+    /// The lookahead closure, the second step of settling a position: whether some cell of the follower survives its own pairings, require, unlocks, row scopes and every window-decidable refusal, with this candidate as the follower's resolved left and the raw slot past it as the follower's right. An exit with no refusal-aware acceptor is never a candidate, and slots past the window are treated optimistically.
     fn acceptor_exists(
         &mut self,
         candidate: &Candidate,
@@ -3010,7 +3010,7 @@ impl<'i> Engine<'i> {
 
     /// What the junction past this one is worth given this candidate: the join count's third term, in either of its modes.
     ///
-    /// With `simulated_prospect` on (the default), the term is the follower's simulated transition: the follower's full settlement run one position over, with this candidate as the follower's left and the window shifted right. It scores 1 when the simulated winner has a junction. The recursion only moves right, over strictly fewer slots, and stops at the window edge, where a non-letter slot scores 0, so text past the window stays unknown. With the mode off (the section 5.7 guard's setting and the comparison state), the term is the optimistic candidacy estimate: 1 when any junction-bearing follower cell survives enumeration. That estimate respects refusals but ignores the follower's prefers and ordering.
+    /// With `simulated_prospect` on (the default), the term is the follower's simulated transition: the follower's full settlement run one position over, with this candidate as the follower's left and the window shifted right. It scores 1 when the simulated winner has a junction. The recursion only moves right, over strictly fewer slots, and stops at the window edge, where a non-letter slot scores 0, so text past the window stays unknown. With the mode off (the late-formation guard's setting and the comparison state), the term is the optimistic candidacy estimate: 1 when any junction-bearing follower cell survives enumeration. That estimate respects refusals but ignores the follower's prefers and ordering.
     ///
     /// A replayed settlement can raise where real settlement never would, for example on a prefer conflict in a window whose candidate never wins. A raising replay falls back to the candidacy estimate and counts in [`Engine::simulated_prospect_fallbacks`]. The fallback catches every [`SettleError`], including the unresolvable-class spec defect, which `spec_load` rejects long before settlement. It reads none of them, so the replay runs with [`Engine::replay_errors_discarded`] set.
     ///
@@ -3905,7 +3905,7 @@ impl<'i> Engine<'i> {
             .collect()
     }
 
-    /// The design section 5.8 resolution against a named record: a conflict between the prefers of two positions resolves without an error when a `resolve:` on either record's rune names the other record in `against:` and its own `when:` does not definitely refuse this window. Unknown deep slots count as matching, as they do for refusals and unlocks. Every resolve's `when:` reads the current letter's window, and its `pick:` constrains the current letter's cell.
+    /// The resolution against a named record: a conflict between the prefers of two positions resolves without an error when a `resolve:` on either record's rune names the other record in `against:` and its own `when:` does not definitely refuse this window. Unknown deep slots count as matching, as they do for refusals and unlocks. Every resolve's `when:` reads the current letter's window, and its `pick:` constrains the current letter's cell.
     ///
     /// At a doubled letter both records are one rune's. Only the current position's copy holds the resolve then: its `against:` names its own rune and the record the follower's position gathered, so it never matches a record at its own position.
     ///
@@ -4061,7 +4061,7 @@ impl<'i> Engine<'i> {
         }
         let rune_text = index.resolve(rune_name);
         format!(
-            "E-INCOMPARABLE: prefer records at two positions demand different outcomes: {} vs {}.\n  example window: {}\n  conflicted candidates on {rune_text}: {}\n  paste-ready resolve for glyph_data/runes/{rune_text}.yaml policy.resolve (design section 5.8):\n  - against: {{rune: {}, id: {against_id}}}\n{when_clause}    pick: {{exit: <the winning cell>}}\n    why: <author rationale, mandatory>",
+            "E-INCOMPARABLE: prefer records at two positions demand different outcomes: {} vs {}.\n  example window: {}\n  conflicted candidates on {rune_text}: {}\n  paste-ready resolve for glyph_data/runes/{rune_text}.yaml policy.resolve:\n  - against: {{rune: {}, id: {against_id}}}\n{when_clause}    pick: {{exit: <the winning cell>}}\n    why: <author rationale, mandatory>",
             gathered_text(index, rune_name, a),
             gathered_text(index, rune_name, b),
             window.join(" "),
@@ -4072,7 +4072,7 @@ impl<'i> Engine<'i> {
 
     // --- extensions and the commit -----------------------------------------------------
 
-    /// The extend or contract record that shapes one side of the winning cell: records naming this side's height and nothing on the other side, limited to the candidate's stance, whose `when:` holds definitely. An adjustment moves pixels, so an unknown slot is not enough. Several matches go to the design section 6.2 order, where tied records with the same demand collapse to one and tied records with different demands raise E-INCOMPARABLE.
+    /// The extend or contract record that shapes one side of the winning cell: records naming this side's height and nothing on the other side, limited to the candidate's stance, whose `when:` holds definitely. An adjustment moves pixels, so an unknown slot is not enough. Several matches go to the specificity order (`specificity::pick_most_specific`), where tied records with the same demand collapse to one and tied records with different demands raise E-INCOMPARABLE.
     fn pick_adjustment(
         &mut self,
         kind: AdjustmentKind,
@@ -4522,7 +4522,7 @@ impl<'i> Engine<'i> {
         let mut sink = NoteSink {
             list: whole.then_some(&mut notes),
         };
-        // Design section 6.3 compensation (b): the pointer of every record that eliminated a candidate here goes into the notes, so the decision-rule TSVs and the emitted FEA carry per-rule provenance comments.
+        // The pointer of every record that eliminated a candidate here goes into the notes, so the decision-rule TSVs and the emitted FEA carry per-rule provenance comments.
         let eliminated = match pooled {
             Some(id) => self.candidates_cache.eliminations.get(id),
             None => eliminations.as_slice(),
@@ -5943,7 +5943,7 @@ mod tests {
             .expect_err("a left condition may not reach into the window");
         assert_eq!(
             error.message(),
-            "left conditions cannot carry then: (window depth, design section 3.4)"
+            "left conditions cannot carry then: (only a right condition chains, up to the window depth)"
         );
     }
 
@@ -5981,7 +5981,7 @@ mod tests {
             .expect_err("stance is a left-only axis");
         assert_eq!(
             error.message(),
-            "right conditions are raw: stance/joined_at are left-only axes (design section 3.4)"
+            "right conditions are raw: stance/joined_at are left-only axes, so only a left condition may name them"
         );
     }
 
@@ -8750,7 +8750,7 @@ mod tests {
                 "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[0].\n",
                 "  example window: qsPea qsTea qsMay\n",
                 "  conflicted candidates on qsPea: (stroke, entry none, exit x-height), (stroke, entry none, exit none), (flourish, entry none, exit none)\n",
-                "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve (design section 5.8):\n",
+                "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve:\n",
                 "  - against: {rune: qsTea, id: <give that record an id: first>}\n",
                 "    when: {right: {family: qsTea, then: {family: qsMay}}}\n",
                 "    pick: {exit: <the winning cell>}\n",
@@ -8857,7 +8857,7 @@ mod tests {
                 "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[0] vs .yaml:policy.prefer[0].\n",
                 "  example window: qsPea qsPea\n",
                 "  conflicted candidates on qsPea: (bare, entry none, exit none), (bare, entry none, exit x-height)\n",
-                "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve (design section 5.8):\n",
+                "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve:\n",
                 "  - against: {rune: , id: <give that record an id: first>}\n",
                 "    when: {right: {family: qsPea, then: {family: }}}\n",
                 "    pick: {exit: <the winning cell>}\n",
@@ -9180,7 +9180,7 @@ mod tests {
         let tail = concat!(
             "  example window: qsPea qsPea\n",
             "  conflicted candidates on qsPea: (stroke, entry none, exit baseline), (stroke, entry none, exit none), (flourish, entry none, exit none)\n",
-            "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve (design section 5.8):\n",
+            "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve:\n",
             "  - against: {rune: qsPea, id: after-pea}\n",
             "    when: {right: {family: qsPea}}\n",
             "    pick: {exit: <the winning cell>}\n",
