@@ -475,7 +475,7 @@ def bump(tree: Tree, kind: str, lock: Lock = run_uv_lock) -> tuple[bool, list[st
         *lines,
         f"{LOCK}: {tree.lock.value} -> {locked.value}",
         opened,
-        f"Next: fill the {new} entry with what changed for the font's users since {tag} (the summarize-for-FONTLOG command drafts it); HACKING.md § Cutting a release gives the rest of the release.",
+        f"Next: fill the {new} entry with what changed for the font's users since {tag}; HACKING.md § Cutting a release gives the rest of the release.",
     ]
 
 

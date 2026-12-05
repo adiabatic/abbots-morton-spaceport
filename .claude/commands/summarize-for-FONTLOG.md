@@ -1,1 +1,0 @@
-Help me fill up the @FONTLOG.md entry that `uv run python -m engine.tools.bump_version --entry` names (stop if it refuses) with everything that’s font-user-visible that’s changed since the tag it names. Use multiple agents to look in what’s actually changed in each commit and not just what the Git commits say — Git commits can miss lots of important things.

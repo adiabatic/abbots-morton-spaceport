@@ -32,7 +32,7 @@ Open `site/index.html` (through `make serve`) to test the fonts interactively. F
 The fonts are built here and GitHub publishes them: the Senior's table build needs more memory than a GitHub-hosted runner has, so `.github/workflows/deploy.yml` builds nothing and publishes the fonts a draft release holds.
 
 1. Bump the version with `make bump-minor` or `make bump-major`, which opens a `### <version>` heading in `FONTLOG.md`.
-2. Fill that section with what changed for the fonts' users (the summarize-for-FONTLOG command drafts it). It becomes the release notes.
+2. Fill that section with what changed for the fonts' users. It becomes the release notes.
 3. Commit, with the commit-time gates (`make artifact-cycle`), and push `master`.
 4. Run `make all`, so that `site/` holds the six fonts of that commit, then `make draft-release`, a dry run that prints its checks and what it would upload. `make draft-release ARGS=--apply` uploads the six fonts and their manifest, `fonts.json`, to a draft release for `release/<version>`, replacing any draft for that tag; `engine/tools/release_fonts.py`'s module docstring lists what it refuses.
 5. Run the two commands it prints, `git tag release/<version> <commit>` and `git push origin release/<version>`. The push runs the workflow, which deploys the site and publishes the release with the `FONTLOG.md` section as its notes.
