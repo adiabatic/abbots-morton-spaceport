@@ -55,7 +55,7 @@ An edit confined to engine/review/static/ also has its own mode. The copied app 
 
 A corpus promotion is the opposite case under the same skip: the land swaps the staged corpus in, the stamp changes with it, and the land carries the store onto it by unit id.
 
-Every pass holds the pass lock (`pass_lock`, var/cycle/pass.lock) from before it recovers a superseded corpus and resolves its plan until it ends, so a second pass waits for the first instead of planning against a tree the first is still writing. The land inherits the lock, so a driver killed while its land runs still holds the next pass back until the land has finished. A staging pass holds it too, because a live pass's promotion reads the corpus a staging pass writes. A dry run takes it without waiting, and when another pass holds it the dry run skips the recovery, which could rename a tree that pass is landing. Each non-staging pass gets a scratch directory under var/cycle/ named like its build-log run directory and deletes it when it ends; the next pass deletes any that a killed pass left (`sweep_run_dirs`). A staging pass and a dry run get no scratch directory.
+Every pass but a dry run holds the machine's gate lock (`gate_lock`), which `make test` and `make test-engine` take too, so it waits for a gate any checkout on the machine is running, and its own gate:make-test runs under it. Every pass holds the pass lock (`pass_lock`, var/cycle/pass.lock) from before it recovers a superseded corpus and resolves its plan until it ends, so a second pass waits for the first instead of planning against a tree the first is still writing. The land inherits the lock, so a driver killed while its land runs still holds the next pass back until the land has finished. A staging pass holds it too, because a live pass's promotion reads the corpus a staging pass writes. A dry run takes it without waiting, and when another pass holds it the dry run skips the recovery, which could rename a tree that pass is landing. Each non-staging pass gets a scratch directory under var/cycle/ named like its build-log run directory and deletes it when it ends; the next pass deletes any that a killed pass left (`sweep_run_dirs`). A staging pass and a dry run get no scratch directory.
 
 A green finish ends with a retention pass, which deletes the build-log run directories beyond the newest `cycle_paths.BUILD_LOGS_KEEP` (`run_retention`). Failed, interrupted, first-run, and staging passes never prune, --keep-history turns retention off, and a retention error prints a warning and never turns a green cycle red.
 
@@ -3928,6 +3928,55 @@ def pass_lock(*, blocking: bool = True) -> Iterator[None]:
             _held_pass_lock.remove(fd)
 
 
+@contextlib.contextmanager
+def gate_lock(gate: str) -> Iterator[bool]:
+    """Hold the machine's gate lock for one gate, `make test`, `make test-engine` or a cycle pass, and yield whether this gate had to wait for it. Every gate sizes its pool to the whole machine, so two at once oversubscribe it. The lock is an exclusive `flock` on `cycle_paths.GATE_LOCK`, one file per user outside every checkout, so every clone and worktree on the machine shares it, and the file records the holder's pid, gate and checkout. A gate that finds the lock held prints that record once and waits; Ctrl-C stops the wait. The kernel releases the lock when its holder exits, `kill -9` included.
+
+    The holder sets `cycle_paths.GATE_LOCK_HOLDER_ENV` to its pid while it holds the lock, so its children inherit it, and a gate whose inherited pid is the one the lock records runs under that holder's lock without taking it, as the cycle's gate:make-test runs `make test`. A lock file that cannot be opened, as under a sandbox that refuses the path, leaves the gate to run without the lock, and the gate says so.
+    """
+    path = cycle_paths.GATE_LOCK
+    inherited = os.environ.get(cycle_paths.GATE_LOCK_HOLDER_ENV)
+    if inherited:
+        record = store_lock.holder(path)
+        if record is not None and record.split()[0] == inherited:
+            yield False
+            return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o644))
+    except OSError as error:
+        print(
+            f"{gate}: running without the machine's gate lock, because {path} cannot be opened ({error})",
+            flush=True,
+        )
+        yield False
+        return
+    waited = False
+
+    def waiting(fd: int) -> None:
+        nonlocal waited
+        waited = True
+        pid, _, what = os.pread(fd, 4096, 0).decode("utf-8", "replace").strip().partition("\n")
+        holder = f"pid {pid} ({what})" if pid else "another gate"
+        print(
+            f"{gate}: waiting for {holder} to finish, because one gate runs at a time on this machine and each sizes its pool to the whole machine ({path} is held; Ctrl-C stops waiting)",
+            flush=True,
+        )
+
+    with store_lock.hold_flock(path, on_wait=waiting) as fd:
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f"{os.getpid()}\n{gate} in {ROOT}\n".encode(), 0)
+        previous = os.environ.get(cycle_paths.GATE_LOCK_HOLDER_ENV)
+        os.environ[cycle_paths.GATE_LOCK_HOLDER_ENV] = str(os.getpid())
+        try:
+            yield waited
+        finally:
+            if previous is None:
+                os.environ.pop(cycle_paths.GATE_LOCK_HOLDER_ENV, None)
+            else:
+                os.environ[cycle_paths.GATE_LOCK_HOLDER_ENV] = previous
+
+
 def sweep_run_dirs() -> list[Path]:
     """Delete the per-run scratch directories and the counts files (`cycle_timings.CycleTimings.open_output_counts`) under `cycle_paths.CYCLE_VAR` that earlier passes left, and return them. Each pass deletes its own when it ends, so only a pass killed outright leaves one. It runs under the pass lock and before this pass opens its counts file, so no running pass owns any of them, and after `recover_land`, so no unfinished land still needs one. A child that outlived the killed pass appends nothing once its counts file is gone, since `output_sink` never creates one."""
     root = cycle_paths.CYCLE_VAR
@@ -4038,7 +4087,7 @@ def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> in
                 )
                 return _run_pass(args, recover=False)
             return _run_pass(args)
-    with pass_lock():
+    with gate_lock("the artifact cycle"), pass_lock():
         return _run_pass(args)
 
 

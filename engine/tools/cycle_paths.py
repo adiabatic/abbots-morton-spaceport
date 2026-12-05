@@ -1,6 +1,6 @@
 """The paths the artifact cycle, the gate wrappers, and the interactive entry points write to or delete, the two green-finish switches, the review-reload switch, and the snapshot-install switch, in a module that imports nothing from the repo.
 
-The paths are the green records each keyed stage skips on, the cycle summary, the run_build and conform summaries the driver unlinks before it spawns those steps, the build-log root each pass creates a run directory under, and the cycle's own directory, `CYCLE_VAR`, which holds the pass lock, each pass's scratch directory, and the pass's fold claim (`FOLD_CLAIM_NAME`, `row_delta.claim_fold`), which says which output held as a base and segments folds this pass. The autouse fixture `_redirect_cycle_writes` in `engine/conftest.py` points them under `tmp_path` for every engine test, except the deep sweep and deep replay green records, which the tests that use them redirect. Writers read them as `cycle_paths.BUILD_GREEN` at call time, never through a copy bound at import or in a default argument, so the redirect reaches every write. `ENGINE_GATE_EXEMPT_PREFIXES` is here because the same conftest derives its forbidden trees from it.
+The paths are the green records each keyed stage skips on, the cycle summary, the run_build and conform summaries the driver unlinks before it spawns those steps, the build-log root each pass creates a run directory under, and the cycle's own directory, `CYCLE_VAR`, which holds the pass lock, each pass's scratch directory, and the pass's fold claim (`FOLD_CLAIM_NAME`, `row_delta.claim_fold`), which says which output held as a base and segments folds this pass. The autouse fixture `_redirect_cycle_writes` in `engine/conftest.py` points them under `tmp_path` for every engine test, except the deep sweep and deep replay green records, which the tests that use them redirect. Writers read them as `cycle_paths.BUILD_GREEN` at call time, never through a copy bound at import or in a default argument, so the redirect reaches every write. `ENGINE_GATE_EXEMPT_PREFIXES` is here because the same conftest derives its forbidden trees from it. `GATE_LOCK` is the one path outside the checkout: the machine's gate lock, one file per user that every clone and worktree shares (`artifact_cycle.gate_lock`), whose holder names itself to its children in `GATE_LOCK_HOLDER_ENV`; the redirect points it under `tmp_path` too and clears the variable.
 
 The module imports nothing from the repo because `closure_of` in `engine.tools.contracts_closure` adds both conftests' static import closures to every test's closure. A conftest that imported the cycle driver to patch these paths would put engine/pipeline/ and engine/review/ into every closure, and no pipeline edit could let a test be skipped. `engine/test_contracts_closure.py` checks the conftests' imports.
 
@@ -13,6 +13,7 @@ The module imports nothing from the repo because `closure_of` in `engine.tools.c
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +32,9 @@ BUILD_LOGS_ROOT = ROOT / "var" / "build-logs"
 BUILD_LOGS_KEEP = 10
 CYCLE_VAR = ROOT / "var" / "cycle"
 FOLD_CLAIM_NAME = "fold-claim.json"
+# The machine's gate lock, per user and outside every checkout, so every clone and worktree on the machine waits on the same file. It is under /tmp rather than $TMPDIR, because a harness may point $TMPDIR at a directory of its own.
+GATE_LOCK = Path("/tmp") / f"abbots-morton-spaceport-gate-{os.getuid()}.lock"
+GATE_LOCK_HOLDER_ENV = "AMS_GATE_LOCK_HOLDER"
 
 BUILD_SUMMARY_FILES = {
     "pipeline": BUILD_OUT / "pipeline_summary.json",

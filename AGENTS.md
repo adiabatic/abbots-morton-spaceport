@@ -93,13 +93,11 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 - The Python and Rust here run against hard CPU and RAM limits: a routine that holds a little more per unit narrows a fan-out and lengthens every cycle after it. `doc/parallelism.md` has the policy and the coding guidance.
   - A change that moves a per-unit peak revises the `*_BYTES` constant and the docstring that argues it at the same call site; nothing else checks the widths derived from it.
-- Every gate sizes its pool to the whole box, so two gates running at once oversubscribe it. When a workflow fans work out across agents, parallelize the editing and serialize the testing: one `make test` / `make test-engine` / cycle pass at a time across all agents, never one per agent. `doc/parallelism.md` says why.
 
 ## Python
 
 - Codex sessions run no Claude Code hook, so there prefix `python` and `python3` with `uv run` yourself. `[tool.uv] cache-dir` in `pyproject.toml` keeps the cache inside the repo so sandboxes can write it.
   - uv resolves that `cache-dir` against the working directory, so a `uv run` started in a subdirectory starts a separate cache there. A Claude Code session gets `UV_CACHE_DIR` pinned to the checkout root's `.uv-cache` by the `SessionStart` hook in `.claude/settings.json`; any other agent runs `uv` from the repository root.
-- When delegating test runs to sub-agents, tell them that only one of them runs a gate at a time.
 - Fan-out widths derive from the box at run time; `engine/tools/memory_budget.py` is the authority on the arithmetic and `doc/parallelism.md` maps each width to its constant, its call site, and the environment variable that overrides it — never edit the checked-in values for a one-off run.
 - IMPORTANT: After any Python change, run `make prettier`.
 - Pyright covers the whole Python tree, `engine/` included. Run it bare, with no paths — `[tool.pyright] include` in `pyproject.toml` is the single authority for what is checked.
