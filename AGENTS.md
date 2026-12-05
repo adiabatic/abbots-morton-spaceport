@@ -16,6 +16,11 @@
 - Use as many sub-agents as you like in a workflow, but no more than 12 total runnning concurrently at a time (I don’t want to run out of my 5h limit and get paused). Don’t skimp on testing/judging/verifying-type agents. If that means the best idea is to fix sub-issues one at a time, then do that.
 - Don’t forget closing keywords in the body of a commit that’s designed to fix a GitHub Issue.
 
+## General background information
+
+- “Orthodox” is Quikscript-speak for “English written in the Latin script”.
+- Quikscript letters, when they’re being referred to as letters, are prefixed with `·`.
+
 ## Specific background information
 
 - A letter’s PostScript family name is `qs` and its name without the `·` (·Pea, qsPea), but ·J’ai’s is qsJai and ·-ing’s qsIng; the `codepoint:` of its rune file (`glyph_data/runes/qsPea.yaml`) is its code point.
