@@ -7,6 +7,11 @@
 - After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
+## Python
+
+- Codex sessions run no Claude Code hook, so there prefix `python` and `python3` with `uv run` yourself, and run `uv` from the repository root (`[tool.uv] cache-dir` in `pyproject.toml` says why).
+- `engine/tools/fanouts.py` maps each fan-out width to its constant, its call site, and the environment variable that overrides it — never edit the checked-in values for a one-off run.
+
 ## Prose and Markdown style
 
 - Say what you mean: mannered prose substitutes metaphor and flourish for direct statement ("a dial worth turning" for "a parameter worth varying"), makes the reader work harder, and drags in connotations the writer did not choose. When a literal phrase is available, use it.
