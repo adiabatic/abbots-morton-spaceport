@@ -221,7 +221,21 @@ def test_provenance_and_record_parsing(spec):
     assert any(
         record.entry == "x-height"
         and record.by == 1
-        and record.when.left == Condition(family=("qsPea", "qsTea", "qsHe", "qsOut_qsTea"))
+        and record.when.left
+        == Condition(
+            family=(
+                "qsPea",
+                "qsTea",
+                "qsThey_qsUtter",
+                "qsHe",
+                "qsNo",
+                "qsLow",
+                "qsAt",
+                "qsI",
+                "qsFoot",
+                "qsOut_qsTea",
+            )
+        )
         for record in spec.runes["qsJai"].policy.contract
     )
 
@@ -853,6 +867,106 @@ def test_a_sibling_drawing_keeps_its_stances_rows_and_y_offset(tmp_path):
     issue = next(issue for issue in error.issues if issue.path == "stances.sole.bitmaps.reach.bitmap")
     assert "redraws stance 'sole' and keeps its 9 rows and y_offset -3" in issue.message
     assert "this one has 9 rows at y_offset 0" in issue.message
+
+
+SHAPE_REGISTRY = MINIMAL_REGISTRY + "  qsTea: {codepoint: 0xE652}\n  qsNo: {codepoint: 0xE666}\n"
+
+
+def _records(kind: str, *records: str) -> str:
+    return MINIMAL_RUNE + f"policy:\n  {kind}:\n" + "".join(f"  - {record}\n" for record in records)
+
+
+@pytest.mark.parametrize(
+    ("kind", "first", "second", "path", "added"),
+    [
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, when: {right: {family: [qsTea, qsMay]}}}",
+            "policy.contract[1].when.right.family",
+            "add qsTea, qsMay to policy.contract[0].when.right.family",
+        ),
+        (
+            "extend",
+            "{entry: baseline, by: 2, when: {left: {family: [qsDay, qsMay]}, right: {family: qsIt}}}",
+            "{entry: baseline, by: 2, when: {right: {family: qsIt}, left: {family: qsTea}}}",
+            "policy.extend[1].when.left.family",
+            "add qsTea to policy.extend[0].when.left.family",
+        ),
+        (
+            "extend",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay, then: {family: qsMay}}}}",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay, then: {family: qsNo}}}}",
+            "policy.extend[1].when.right.then.family",
+            "add qsNo to policy.extend[0].when.right.then.family",
+        ),
+    ],
+)
+def test_a_record_that_repeats_another_but_for_one_family_list_is_refused(
+    tmp_path, kind, first, second, path, added
+):
+    error = load_tmp_error(tmp_path, {"qsIt": _records(kind, first, second)}, SHAPE_REGISTRY)
+    issue = next(issue for issue in error.issues if issue.path == path)
+    assert "a rune keeps one record per shape" in issue.message
+    assert f"{added} and delete this record" in issue.message
+
+
+def test_a_record_that_repeats_another_is_refused(tmp_path):
+    record = "{exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}"
+    twin = "{when: {right: {family: [qsMay, qsDay]}}, by: 1, exit: baseline}"
+    error = load_tmp_error(tmp_path, {"qsIt": _records("contract", record, twin)}, SHAPE_REGISTRY)
+    assert any(
+        issue.path == "policy.contract[1]"
+        and issue.message == "policy.contract[1] repeats policy.contract[0]; delete it"
+        for issue in error.issues
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "first", "second"),
+    [
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 2, when: {right: {family: qsMay}}}",
+        ),
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, trim: 1, when: {right: {family: qsMay}}}",
+        ),
+        (
+            "extend",
+            "{exit: baseline, by: 1, when: {left: {family: qsDay}, right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, when: {left: {family: qsMay}, right: {family: qsMay}}}",
+        ),
+        (
+            "extend",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, when: {right: {family: qsMay}, feature: ss04}}",
+        ),
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {class: can-enter-at-baseline, except: [{family: qsDay}]}}}",
+            "{exit: baseline, by: 1, when: {right: {class: can-enter-at-baseline, except: [{family: qsMay}]}}}",
+        ),
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, when: {right: {family: qsMay}}, why: A reason of its own.}",
+        ),
+        (
+            "contract",
+            "{exit: baseline, by: 1, when: {right: {family: qsDay}}}",
+            "{exit: baseline, by: 1, id: own-id, when: {right: {family: qsMay}}}",
+        ),
+    ],
+)
+def test_records_that_differ_beyond_one_family_list_load(tmp_path, kind, first, second):
+    """Records that differ in an amount, a second family list, a feature, an `except:` (where a wider list narrows the match), a `why:` or an `id:` are not one record split in two."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        load_tmp_spec(tmp_path, {"qsIt": _records(kind, first, second)}, SHAPE_REGISTRY)
 
 
 def test_ambiguous_extend_target(tmp_path):

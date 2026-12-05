@@ -1,4 +1,4 @@
-"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, every drawing in a height class, families in code-point order, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
+"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, every drawing in a height class, families in code-point order, one extend or contract record per shape, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out (doc/kerning-design.md §4). Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
 
@@ -1145,6 +1145,8 @@ class _Linter:
             for index, record in enumerate(policy.get(kind, ())):
                 record_path = f"policy.{kind}[{index}]"
                 self._lint_record(kind, record, record_path, stances)
+        for kind in ("extend", "contract"):
+            self._lint_one_record_per_shape(kind, policy.get(kind) or ())
         for index, record in enumerate(policy.get("pad_left", ())):
             record_path = f"policy.pad_left[{index}]"
             self._lint_record("pad_left", record, record_path, stances)
@@ -1177,6 +1179,31 @@ class _Linter:
         when = record.get("when")
         if isinstance(when, dict) and "word" in when and not (record.get("why") or "").strip():
             self.context.error(f"{record_path}.when.word", _WORD_RULE)
+
+    def _lint_one_record_per_shape(self, kind: str, records: Sequence[dict]) -> None:
+        """Refuse a record that repeats an earlier one of its kind, or repeats it but for the families at one place outside an `except:`. The two match the windows one record naming both lists' families would, so the rune keeps that one record."""
+        seen: list[tuple[int, dict[tuple[str | int, ...], frozenset[str]], object]] = []
+        for index, record in enumerate(records):
+            slots = dict(_family_slots(record))
+            shape = _without_families(record)
+            for earlier, earlier_slots, earlier_shape in seen:
+                if shape != earlier_shape or slots.keys() != earlier_slots.keys():
+                    continue
+                differing = [slot for slot in slots if slots[slot] != earlier_slots[slot]]
+                if len(differing) > 1:
+                    continue
+                path = f"policy.{kind}[{index}]"
+                if not differing:
+                    self.context.error(path, f"{path} repeats policy.{kind}[{earlier}]; delete it")
+                    break
+                where = ".".join(str(part) for part in differing[0])
+                added = sorted(slots[differing[0]] - earlier_slots[differing[0]], key=self._family_order_key)
+                self.context.error(
+                    f"{path}.{where}",
+                    f"{path} repeats policy.{kind}[{earlier}] but for its {where}: a rune keeps one record per shape, so add {', '.join(added)} to policy.{kind}[{earlier}].{where} and delete this record",
+                )
+                break
+            seen.append((index, slots, shape))
 
     def _lint_record(self, kind: str, record: dict, record_path: str, stances: set[str]) -> None:
         when = record.get("when") or {}
@@ -1246,6 +1273,33 @@ class _Linter:
                 record_path,
                 f"pad_left re-places {stance_name!r}'s anchors by convention, so its rows may not set {', '.join(keys)}",
             )
+
+
+def _family_slots(
+    node: object, path: tuple[str | int, ...] = ()
+) -> Iterable[tuple[tuple[str | int, ...], frozenset[str]]]:
+    """Yield the key path and the families of each `family:` a record names outside an `except:`, where a wider family list widens the record's match."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "family":
+                yield (*path, key), frozenset(_as_tuple(value))
+            elif key != "except":
+                yield from _family_slots(value, (*path, key))
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from _family_slots(item, (*path, index))
+
+
+def _without_families(node: object) -> object:
+    """Return a copy of a record with the families `_family_slots` yields blanked, so two records that differ only there compare equal."""
+    if isinstance(node, dict):
+        return {
+            key: None if key == "family" else value if key == "except" else _without_families(value)
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_without_families(item) for item in node]
+    return node
 
 
 def _left_facing_conditions(raw: dict):

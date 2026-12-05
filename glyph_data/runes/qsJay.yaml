@@ -83,14 +83,11 @@ policy:
   - exit: baseline
     by: 1
     when:
-      right: {family: qsIt}
-  - exit: baseline
-    by: 1
-    when:
       right:
         family:
         - qsYe
         - qsExam
+        - qsIt
         - qsI
   contract:
   - entry: x-height
@@ -99,10 +96,7 @@ policy:
       left:
         family:
         - qsPea
+        - qsTea
         - qsHe
-  - entry: x-height
-    by: 1
-    when:
-      left: {family: qsTea}
   resolve: []
   groups: {}

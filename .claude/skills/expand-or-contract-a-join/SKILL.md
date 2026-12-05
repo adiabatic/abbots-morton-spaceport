@@ -1,6 +1,6 @@
 ---
 name: expand-or-contract-a-join
-description: Lengthen or shorten one already-joining pair by N pixels. Pick one side, add the family to an existing extend or contract list with the same `by` when one matches, probe, and run the gates. Use when the user asks to extend, contract, lengthen, shorten, or add a pixel to a ·X·Y join, or runs /expand-or-contract-a-join.
+description: Lengthen or shorten one already-joining pair by N pixels. Pick one side, write the extend or contract record, probe, and run the gates. Use when the user asks to extend, contract, lengthen, shorten, or add a pixel to a ·X·Y join, or runs /expand-or-contract-a-join.
 argument-hint: "[·X·Y] [by N] [baseline|x-height]"
 ---
 
@@ -13,7 +13,7 @@ This skill makes a pixel change on one pair that already joins. The record goes 
 - In the pair `·X·Y`, ·X is the left letter and ·Y the right. The height is probably `baseline` or `x-height`; a probe of the pair shows the current junction. The amount defaults to 1.
 - Look up the codepoints in `doc/glyph-names.md`. Confirm that both runes already list each other at that height (`toward:` / `from:`).
 
-## 2 — look for an opposing adjustment first, then pick one side and add to an existing record
+## 2 — look for an opposing adjustment first, then pick one side
 
 An extend on one side of a junction and a contract on the other both apply; they do not cancel out. Before adding a contract, search **both** runes' `policy.extend` for a record that already covers this pair at this height with the same `feature:` / `self:` / `then:` guards the user scoped (pair-wide means no extra guards). If one exists, reduce that extend by N. Either drop the family from its list (delete the record when the list becomes empty, and write a single remaining family back in flow style, `{family: qsGay}`), or, if its `by` is larger than N, lower `by`. Author a new contract only for any amount left over. Do the same in reverse when the user asks to extend and a covering contract already exists.
 
@@ -23,8 +23,6 @@ When adding, use the side the user names ("·Key's foot", "like the other ·Key 
 - **Contract `·X·Y`:** qsY, `entry: <height>`, `when.left` includes qsX.
 
 If that side already has a record at this height with a **different** `by`, put the new `by` on the other side of the junction instead.
-
-Then look in that rune's `policy.extend` / `policy.contract` for a record with this side, this height, and this `by`. If one exists, add the family to its `family:` list. Do not add a second record with the same shape. qsEt's two `exit: baseline, by: 1` contract records (one for qsGay, one for qsMay) are the split not to copy; qsJai's contract record with `left: [qsPea, qsTea]` is the combined form to follow.
 
 A single family stays in flow style (`{family: qsGay}`), and two or more go in block style. Rune YAML follows the structural rule; run `uv run python tools/reflow_yaml.py` on the edited rune and expect a no-op.
 
