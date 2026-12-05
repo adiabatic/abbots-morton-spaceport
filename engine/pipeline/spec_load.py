@@ -1,4 +1,4 @@
-"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
+"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, families in code-point order, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out (doc/kerning-design.md §4). Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
 
@@ -82,6 +82,8 @@ FORBIDDEN_ID_PATTERN = re.compile(r"(before|after|noentry|noexit|nonjoining|ss[0
 
 SOLE_NAME = "sole"
 _KEY_TYPE_ERROR = "keys must be strings"
+# Past every code point, so a family the registry lacks sorts after every family it has (`_Linter._family_order_key`).
+_NO_CODEPOINT = 0x110000
 
 _NAMING_RULE = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features (doc/engine-design.md section 3.1), except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
 _WINDOW_RULE = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them (doc/engine-design.md section 3.3)"
@@ -759,6 +761,54 @@ class _Linter:
         self._lint_stances()
         self._lint_policy()
         self._lint_cosmetic()
+        self._lint_family_order(self.raw, "")
+
+    def _family_order_key(self, name: object) -> tuple[int, ...]:
+        """Return the registry code points of a family's letters, so families sort in code-point order with each ligature right after its lead letter. A name the registry lacks sorts last; `_check_family` reports it."""
+        info = self.families.get(name) if isinstance(name, str) else None
+        if not isinstance(info, dict):
+            return (_NO_CODEPOINT,)
+        parts = info.get("sequence") or [name]
+        return tuple(int((self.families.get(part) or {}).get("codepoint", _NO_CODEPOINT)) for part in parts)
+
+    def _out_of_order(self, names: Sequence[object]) -> tuple[object, object] | None:
+        """Return the first adjacent pair of `names` in descending code-point order, or None when they are in order."""
+        for earlier, later in itertools.pairwise(names):
+            if self._family_order_key(later) < self._family_order_key(earlier):
+                return earlier, later
+        return None
+
+    def _lint_family_order(self, node: object, path: str) -> None:
+        """Check that every family list is in code-point order, each ligature right after its lead letter, and that every list of conditions orders the entries that name a family by their first family. `sequence:` spells a ligature and keeps its letters' order."""
+        if isinstance(node, dict):
+            for key, value in node.items():
+                child = f"{path}.{key}" if path else str(key)
+                if key == "sequence":
+                    continue
+                if key == "family" and isinstance(value, list):
+                    pair = self._out_of_order(value)
+                    if pair is not None:
+                        ordered = sorted(value, key=self._family_order_key)
+                        self.context.error(
+                            child,
+                            f"family list out of code-point order: {pair[1]} belongs before {pair[0]}; write [{', '.join(map(str, ordered))}], each ligature right after its lead letter",
+                        )
+                    continue
+                self._lint_family_order(value, child)
+        elif isinstance(node, list):
+            leads = [
+                item["family"] if isinstance(item["family"], str) else item["family"][0]
+                for item in node
+                if isinstance(item, dict) and item.get("family")
+            ]
+            pair = self._out_of_order(leads)
+            if pair is not None:
+                self.context.error(
+                    path,
+                    f"entries out of code-point order: the entry naming {pair[1]} belongs before the one naming {pair[0]}; order the entries that name a family by their first family, each ligature right after its lead letter",
+                )
+            for index, item in enumerate(node):
+                self._lint_family_order(item, f"{path}[{index}]")
 
     def _stances(self) -> dict[str, dict]:
         stances = self.raw.get("stances")

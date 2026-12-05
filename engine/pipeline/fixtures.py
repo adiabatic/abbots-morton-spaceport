@@ -755,7 +755,7 @@ def _utter() -> Rune:
                     x=0,
                     stroke="horizontal",
                     joined="reaches-way-back",
-                    scope=(Condition(family=("qsMay", "qsFee", "qsNo", "qsUtter", "qsDay_qsUtter")),),
+                    scope=(Condition(family=("qsFee", "qsMay", "qsNo", "qsUtter", "qsDay_qsUtter")),),
                 ),
             },
             exits={"baseline": SurfaceRow("baseline", x=5, stroke="horizontal")},

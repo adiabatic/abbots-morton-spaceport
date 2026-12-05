@@ -24,7 +24,7 @@ When adding, use the side the user names ("·Key's foot", "like the other ·Key 
 
 If that side already has a record at this height with a **different** `by`, put the new `by` on the other side of the junction instead.
 
-Then look in that rune's `policy.extend` / `policy.contract` for a record with this side, this height, and this `by`. If one exists, add the family to its `family:` list in code-point order (`postscript_glyph_names.yaml`). Do not add a second record with the same shape. qsEt's two `exit: baseline, by: 1` contract records (one for qsGay, one for qsMay) are the split not to copy; qsJai's contract record with `left: [qsPea, qsTea]` is the combined form to follow.
+Then look in that rune's `policy.extend` / `policy.contract` for a record with this side, this height, and this `by`. If one exists, add the family to its `family:` list. Do not add a second record with the same shape. qsEt's two `exit: baseline, by: 1` contract records (one for qsGay, one for qsMay) are the split not to copy; qsJai's contract record with `left: [qsPea, qsTea]` is the combined form to follow.
 
 A single family stays in flow style (`{family: qsGay}`), and two or more go in block style. Rune YAML follows the structural rule; run `uv run python tools/reflow_yaml.py` on the edited rune and expect a no-op.
 

@@ -64,8 +64,8 @@ stances:
           joined: reaches-way-back
           from:
           - family:
-            - qsMay
             - qsFee
+            - qsMay
             - qsNo
             - qsUtter
       exits:

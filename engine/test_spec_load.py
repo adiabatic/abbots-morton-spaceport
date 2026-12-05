@@ -563,6 +563,109 @@ def test_unknown_family(tmp_path):
     assert any("unknown family 'qsBogus'" in issue.message for issue in error.issues)
 
 
+ORDER_REGISTRY = MINIMAL_REGISTRY + "  qsDay_qsIt: {sequence: [qsDay, qsIt]}\n"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "{family: [qsDay, qsDay_qsIt, qsMay, qsIt]}",
+        "{family: qsMay, except: [{family: qsDay}, {family: qsDay_qsIt}, {class: can-enter-at-baseline}]}",
+        "{family: [qsDay, qsIt], then: {family: [qsMay, qsIt]}}",
+    ],
+)
+def test_family_lists_in_code_point_order_load(tmp_path, condition):
+    text = MINIMAL_RUNE + textwrap.dedent(f"""\
+        policy:
+          prefer:
+          - {{stance: sole, when: {{right: {condition}}}}}
+        """)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        load_tmp_spec(tmp_path, {"qsIt": text}, ORDER_REGISTRY)
+
+
+@pytest.mark.parametrize(
+    ("condition", "path", "message"),
+    [
+        (
+            "{family: [qsMay, qsDay]}",
+            "policy.prefer[0].when.right.family",
+            "qsDay belongs before qsMay; write [qsDay, qsMay]",
+        ),
+        (
+            "{family: [qsDay_qsIt, qsDay]}",
+            "policy.prefer[0].when.right.family",
+            "qsDay belongs before qsDay_qsIt; write [qsDay, qsDay_qsIt]",
+        ),
+        (
+            "{family: [qsIt, qsDay_qsIt]}",
+            "policy.prefer[0].when.right.family",
+            "qsDay_qsIt belongs before qsIt; write [qsDay_qsIt, qsIt]",
+        ),
+        (
+            "{family: qsIt, then: {family: [qsIt, qsMay]}}",
+            "policy.prefer[0].when.right.then.family",
+            "qsMay belongs before qsIt",
+        ),
+        (
+            "{family: qsIt, except: [{family: qsMay}, {class: can-enter-at-baseline}, {family: qsDay}]}",
+            "policy.prefer[0].when.right.except",
+            "the entry naming qsDay belongs before the one naming qsMay",
+        ),
+    ],
+)
+def test_a_family_list_out_of_code_point_order_is_refused(tmp_path, condition, path, message):
+    text = MINIMAL_RUNE + textwrap.dedent(f"""\
+        policy:
+          prefer:
+          - {{stance: sole, when: {{right: {condition}}}}}
+        """)
+    error = load_tmp_error(tmp_path, {"qsIt": text}, ORDER_REGISTRY)
+    issue = next(issue for issue in error.issues if "code-point order" in issue.message)
+    assert issue.path == path
+    assert message in issue.message
+    assert issue.line == text.splitlines().index(f"  - {{stance: sole, when: {{right: {condition}}}}}") + 1
+
+
+def test_entry_scopes_and_groups_keep_families_in_code_point_order(tmp_path):
+    text = MINIMAL_RUNE.replace(
+        "        baseline: {x: 0}\n", "        baseline: {x: 0, from: [{family: qsMay}, {family: qsDay}]}\n"
+    ) + textwrap.dedent(
+        """\
+        policy:
+          groups:
+            pair: {union: [{family: [qsMay, qsDay]}]}
+        """
+    )
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    assert {issue.path for issue in error.issues if "code-point order" in issue.message} == {
+        "stances.sole.surface.entries.baseline.from",
+        "policy.groups.pair.union[0].family",
+    }
+
+
+def test_a_ligature_sequence_keeps_its_letters_order(tmp_path):
+    ligature = textwrap.dedent("""\
+        rune: qsIt_qsDay
+        sequence: [qsIt, qsDay]
+        ductus:
+          sole: |
+            A stroke.
+        stances:
+          sole:
+            motion: sole
+            outgoing: {exception: The drawing keeps no trailing stroke.}
+            bitmap: ["#", "#", "#", "#", "#", "#"]
+        """)
+    registry = MINIMAL_REGISTRY + "  qsIt_qsDay: {sequence: [qsIt, qsDay]}\n"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        assert load_tmp_spec(tmp_path, {"qsIt": MINIMAL_RUNE, "qsIt_qsDay": ligature}, registry).runes[
+            "qsIt_qsDay"
+        ].sequence == ("qsIt", "qsDay")
+
+
 def test_unknown_class(tmp_path):
     text = MINIMAL_RUNE + textwrap.dedent("""\
         policy:

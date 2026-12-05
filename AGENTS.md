@@ -41,7 +41,6 @@ Git holds the history, so a checked-in note earns its place only by recording th
   - The rule is scoped exactly that narrowly: the `why:` fields in `engine/contact-allow.yaml` are agent-written.
     - Draft them yourself in the pattern of the surrounding entries; "Human-reviewed" there means the user decides whether the entry belongs, not who drafts the sentence.
   - The allow-list's hash ignores prose, so rewording a `why:` re-runs no gate.
-- Keep family entries in code-point order (qsPea … qsOoze, per `postscript_glyph_names.yaml`) wherever a rune record or a group lists families. Ligatures sort by the lead family, bare lead first.
 - When a request names a letter ("after ·Pea") and the letter has several stances (half/full, alt, …), don't default to the whole letter: enumerate the stances from its rune file (`glyph_data/runes/qsX.yaml`) and ask which subset is meant.
 
 ### Adding glyphs
