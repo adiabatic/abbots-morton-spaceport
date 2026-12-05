@@ -335,7 +335,7 @@ def test_finish_defaults_missing_summary_keys_to_null(tmp_path):
     )
 
 
-# What `pmset -g` prints on the M5 Pro MacBook Pro (`doc/fleet.md`) in Low Power Mode. The other shapes swap its `powermode` line (`_POWERMODE_LINE`) for another.
+# What `pmset -g` prints on the M5 Pro MacBook Pro in Low Power Mode. The other shapes swap its `powermode` line (`_POWERMODE_LINE`) for another.
 PMSET_TEXT = """System-wide power settings:
 Currently in use:
  standby              1

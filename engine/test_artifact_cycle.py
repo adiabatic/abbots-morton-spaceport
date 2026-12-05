@@ -37,7 +37,7 @@ MACHINE_44_GB = 44_000_000_000
 MACHINE_33_6_GB = 33_600_000_000
 MACHINE_32_GB = 32_000_000_000
 MACHINE_36_GB = 36_000_000_000
-# The fleet's RAM size (`doc/fleet.md`), for the fleet machines' width assertions.
+# The fleet's RAM size, for the fleet machines' width assertions.
 MACHINE_48_GIB = 51_539_607_552
 # A stated machine smaller than any fleet machine, for the plan and width tests that are not about a fleet member's width; most pair it with ten cores.
 MACHINE_32_GIB = 34_359_738_368
@@ -1759,7 +1759,7 @@ class TestTheConformSweepWidth:
         assert ac._conform_build_lane(**machine, skip_corpus=True) == ("", 0)
 
     def test_every_fleet_machine_runs_the_conform_sweep_as_wide_as_its_cores_allow(self):
-        """On the fleet machines (`doc/fleet.md`), the 48 GiB machines at twelve and eighteen cores, under either pool policy, the conformance sweep runs as many units as the machine has cores with the corpus build skipped, and beside a corpus build the cores less the build's process, never fewer than the acceptance configurations; under the overlap policy both widths also lose gate:make-test's pool. The division never limits the width before the cap does. The capped budget cannot distinguish the cap from a division that equals it, so the uncapped division is also checked, and a change to the constant that narrows a fleet machine fails here. The suite does not catch a constant that is too low: only the conform-sweep row of `make job-costs` compares it with the units that ran."""
+        """On the fleet machines, the 48 GiB machines at twelve and eighteen cores, under either pool policy, the conformance sweep runs as many units as the machine has cores with the corpus build skipped, and beside a corpus build the cores less the build's process, never fewer than the acceptance configurations; under the overlap policy both widths also lose gate:make-test's pool. The division never limits the width before the cap does. The capped budget cannot distinguish the cap from a division that equals it, so the uncapped division is also checked, and a change to the constant that narrows a fleet machine fails here. The suite does not catch a constant that is too low: only the conform-sweep row of `make job-costs` compares it with the units that ran."""
         from engine.pipeline.conform import ACCEPTANCE_CONFIGS
         from engine.tools import memory_budget
 

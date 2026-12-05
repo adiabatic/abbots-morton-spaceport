@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The crate's fmt, clippy and test gate, on each platform the fleet builds on (doc/fleet.md). One platform's failure leaves the other's run to finish, so a run says which of them fail.
+  # The crate's fmt, clippy and test gate, on each platform the fleet builds on. One platform's failure leaves the other's run to finish, so a run says which of them fail.
   gate:
     strategy:
       fail-fast: false
