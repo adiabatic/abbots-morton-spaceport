@@ -38,6 +38,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Prose and Markdown style
 
+- Use American English in code and comments, even though The Manual and other parts of the project are British.
 - Say what you mean: mannered prose substitutes metaphor and flourish for direct statement ("a dial worth turning" for "a parameter worth varying"), makes the reader work harder, and drags in connotations the writer did not choose. When a literal phrase is available, use it.
 - Capitalize **Tall**, **Deep**, and **Short** wherever they name the height classes of letters. Lowercase them only in an ordinary, non-class sense.
 - Don't hard-wrap comments or docstrings; one long line per paragraph.
