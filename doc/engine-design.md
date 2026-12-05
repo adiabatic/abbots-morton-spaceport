@@ -64,9 +64,9 @@ Reading resolved right state, or reading past the fourth token, would be a schem
 
 Core-idea calls this line the central question of the design: **a stance is a motion the hand makes to write the rune; everything that varies with the neighbors instead of with the hand belongs to the surface, the parametric layer, or policy.** Four checks enforce it:
 
-1. **Ductus parity**: every stance draws a named motion, and every realized motion has a stance (`spec_load` lints both). A stance cannot be added until the motion it draws is written in the ductus.
+1. **Ductus parity** (§3.1): a stance cannot be added until the motion it draws is written in the ductus.
 2. **One unique hand-drawn bitmap**: the comparison runs anchor-normalized over all of a rune's hand-drawn bitmaps, `bitmaps:` siblings included. Two drawings whose ink differs only by connector or stub pixels at declared attachment rows are a build error that names the mechanism already expressing the difference (a surface row, an extension, or a stub), which keeps bound shapes from becoming free-form. The `padded-left-N` bitmaps that `pad_left` derives are not hand-drawn and stay out of the comparison. No build check implements this yet.
-3. **Context-free identity**: stance IDs and motion names contain no neighbor, boundary, or feature reference (`spec_load.FORBIDDEN_ID_PATTERN`). The triggering context lives in policy records that reference the stance.
+3. **Context-free identity** (§3.1): the triggering context lives in policy records that reference the stance.
 4. **Complete in itself**: the surface states everything the stance can do, so reading the stance answers "what can this motion do?" with nothing outside the rune's own policy block.
 
 The five-step decision procedure from the reform design classifies any record:
@@ -79,7 +79,7 @@ The five-step decision procedure from the reform design classifies any record:
 
 The discriminator between steps 3 and 5 is the ductus: a join-summoned redraw of the same motion is a binding, and a different motion (·Fee's reversed loop) is a stance.
 
-Applied to the old font's stances, the procedure keeps the shape and taste stances with the context stripped from their names, makes the anchor stances cells, the suppress stances refusals, the context stances prefers, row scopes, or nothing (most are emergent; see ·No below), the stylistic-set stances unlock rows with their contexts intact, and the extension stances extend records, parametric or bound. Each rune's file shows what it uses. The readability test still applies: entries may be long, but every line is one of a fixed set of explainable kinds, scatter is impossible because there is no third place, and `why:` one-liners explain what structure alone cannot.
+The readability test still applies: entries may be long, but every line is one of a fixed set of explainable kinds, scatter is impossible because there is no third place, and `why:` one-liners explain what structure alone cannot.
 
 Prefers, bound junction shapes, refusals, and resolves are the policy records that could accumulate again. The per-rune capability report is designed to show per-rune counts of each, and a linter is designed to flag pileups. These add visibility on top of the structural checks. Neither is built yet (§3.2).
 
