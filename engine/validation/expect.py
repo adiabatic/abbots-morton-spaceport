@@ -1,4 +1,4 @@
-"""The `data-expect` grammar: `parse_expect` turns an expect string into tokens and the connections between them, `expand_maybe_ligatures` gives each reading of its maybe-ligatures, and `token_char_spans` maps each token onto the characters of the text it describes.
+"""The `data-expect` grammar (`doc/data-expect.md`): `parse_expect` turns an expect string into tokens and the connections between them, `expand_maybe_ligatures` gives each reading of its maybe-ligatures, and `token_char_spans` maps each token onto the characters of the text it describes.
 
 This module is the grammar's authority. The checker (`engine/validation/check.py`) and the corpus collector (`engine/validation/corpus.py`) import it. It is a leaf: it imports nothing from `engine/pipeline/`, `engine/review/`, `tools/` or `test/`.
 

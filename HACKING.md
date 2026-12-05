@@ -19,7 +19,7 @@ make all
 
 ## Testing
 
-The artifact cycle plans the gates a change needs (`make artifact-cycle ARGS=--dry-run` prints the plan), and a green pass names those outside the cycle that the change still owes. In short: `make test` checks the published fonts, the `data-expect` pins on the site pages among them (`parse_expect` in `engine/validation/expect.py` is their grammar); `make test-engine` checks the pipeline under `engine/`; and `uv run python -m engine.pipeline.run_build` rebuilds Senior's tables and font after a rune or pipeline edit.
+The artifact cycle plans the gates a change needs (`make artifact-cycle ARGS=--dry-run` prints the plan), and a green pass names those outside the cycle that the change still owes. In short: `make test` checks the published fonts, the `data-expect` pins on the site pages among them (`doc/data-expect.md`); `make test-engine` checks the pipeline under `engine/`; and `uv run python -m engine.pipeline.run_build` rebuilds Senior's tables and font after a rune or pipeline edit.
 
 Open `site/index.html` (through `make serve`) to test the fonts interactively.
 
