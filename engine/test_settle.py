@@ -781,6 +781,32 @@ def test_resolve_record_flips_both_nos_before_gay(real_labels):
     )
 
 
+# Cells that no record names a context for: capability, the window join count, and yielding prefers decide them. Each row is (sequence, position, the settled cell at that position).
+EMERGENT_CELL_ROWS = (
+    # qsNo's one yielding prefer for `flipped` after a baseline-joined ·It gives three behaviors. Alone, both junction heights score one join, so the prefer breaks the tie.
+    ("qsIt qsNo", 1, "qsNo.flipped.en-y0"),
+    # Before ·Owe the x-height path scores a second join, so `loop` wins before the prefer is consulted.
+    ("qsIt qsNo qsOwe", 1, "qsNo.loop.en-y5.ex-y5"),
+    # A baseline join into ·It leaves ·It only its x-height exit, so capability decides, not preference.
+    ("qsDay qsIt qsNo", 2, "qsNo.loop.en-y5"),
+    # ·They+Utter's entry row does not accept ·May, so the lookahead closure leaves ·May no exit before anything commits.
+    ("qsMay qsThey qsUtter", 0, "qsMay.loop"),
+    # ·Gay's (x-height entry, baseline exit) cell is the only one that takes ·Utter's x-height exit and joins ·Low, so it beats the exit-declined cell on window join count.
+    ("qsUtter qsGay qsLow qsIt", 1, "qsGay.sole.en-y5.ex-y0"),
+    # qsHe's cell-grain prefer, gathered at ·Day's position as a follower prefer, breaks the one-join tie toward ·He's forward join.
+    ("qsDay qsHe qsDay", 1, "qsHe.full.ex-y0"),
+    # ·-ing does not accept ·He, so ·He's forward join scores nothing and the window join count has ·Day join ·He.
+    ("qsDay qsHe qsIng", 1, "qsHe.full.en-y0"),
+)
+
+
+@pytest.mark.parametrize(
+    ("sequence", "position", "expected"), EMERGENT_CELL_ROWS, ids=[row[0] for row in EMERGENT_CELL_ROWS]
+)
+def test_emergent_cells(real_labels, sequence, position, expected):
+    assert real_labels[(sequence, ())][position] == expected
+
+
 # Every window the real-spec tables above name, settled in one batch: one guard sweep and one `settle_sequences` call, six positions deep. A test that asks `real_labels` for a window not listed here gets a KeyError.
 REAL_WINDOWS = tuple(
     dict.fromkeys(
@@ -802,6 +828,7 @@ REAL_WINDOWS = tuple(
             *((names, ()) for names, _expected in LIGATURE_TRANSPARENT_PEA_ROWS),
             ("qsTea qsOy qsIt qsNo qsAh", ()),
             ("qsNo qsNo qsGay", ()),
+            *((names, ()) for names, _position, _expected in EMERGENT_CELL_ROWS),
             ("qsBay qsMay", ()),
             *(
                 (names, features)
