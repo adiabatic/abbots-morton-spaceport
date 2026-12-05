@@ -15,11 +15,6 @@
 - After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
-## General background information
-
-- “Orthodox” is Quikscript-speak for “English written in the Latin script”.
-- Quikscript letters, when they’re being referred to as letters, are prefixed with `·`.
-
 ## Specific background information
 
 - A letter’s PostScript family name is `qs` and its name without the `·` (·Pea, qsPea), but ·J’ai’s is qsJai and ·-ing’s qsIng; the `codepoint:` of its rune file (`glyph_data/runes/qsPea.yaml`) is its code point.
