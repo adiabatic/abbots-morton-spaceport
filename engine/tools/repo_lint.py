@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import io
+import posixpath
 import re
 import shutil
 import subprocess
@@ -339,6 +340,165 @@ def rule_css_range_query(tree: Tree) -> Iterator[Violation]:
                 )
 
 
+# --- prose: iso-abbrev, bare-tilde, dated-stamp, british-spelling ---------------------------------
+
+# The lint's own source and tests spell out what the prose rules forbid, so those rules skip them.
+SELF = frozenset(("engine/tools/repo_lint.py", "engine/test_repo_lint.py"))
+# Text the prose rules read: code, comments, docs and data an agent writes. reference/ holds third-party material.
+PROSE_SUFFIXES = (
+    ".md",
+    ".py",
+    ".pyi",
+    ".rs",
+    ".js",
+    ".mjs",
+    ".css",
+    ".html",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".lean",
+    ".swift",
+    ".ps1",
+    ".sh",
+    ".typ",
+    ".txt",
+)
+PROSE_NAMES = ("Makefile",)
+PROSE_EXEMPT_PREFIXES = ("reference/", "LICENSE")
+# `iso` or `Iso` as a word or as one part of a snake_case or camelCase identifier, not followed by a number (ISO 8601). The pattern starts with a character class so the regex engine skips ahead quickly; `_iso_part` checks the character before. The uppercase `ISO` is the standard's name and is left alone.
+_ISO = re.compile(r"[Ii]so(?![a-z])(?![-_ ]?\d)")
+# A `~` after a letter name and before another that is not a data-expect height operator (`~b~`, `~x~`, `~t~`, `~6~`).
+_BARE_TILDE = re.compile(r"·[^\s·~]+\s*~(?![xbt6]~)\s*·")
+_UPDATE_STAMP = re.compile(r"\bUpdated?\s*\([^)\n]*\d{4}")
+_DATE_STAMP = re.compile(r"\(20\d\d-\d\d")
+# British spellings as whole words, matched case-insensitively against each word or camelCase part, and the substitutions that give the American spelling, tried in order.
+_BRITISH = re.compile(
+    r"(?:col|behavi|fav|hon|neighb|lab|flav|hum|harb|rum|arm|sav|endeav|vap)our(?:s|ed|ing|ite|ites|able|ful|hood|less|ly|er|ers)?"
+    r"|(?:cent|met|lit|fib|theat|calib|lust|spect)re[sd]?"
+    r"|(?:organi|recogni|normali|initiali|seriali|deseriali|optimi|minimi|maximi|prioriti|summari|reali|utili|emphasi|categori|customi|visuali|tokeni|standardi|speciali|synchroni|parametri|parameteri|authori|finali|generali|memori|stabili|centrali|canonicali|penali|saniti|randomi|materiali|characteri|capitali|apologi|critici|legitimi|modulari|vectori|locali)s(?:e|es|ed|ing|ation|ations|er|ers)"
+    r"|analys(?:e|ed|ing|er|ers)|catalogues?|artefacts?|whilst|amongst|licence[sd]?|defence|offence|pretence|programmes?|grey(?:s|ed|ish)?"
+    r"|(?:travel|label|model|signal|level|fuel|total|counsel|channel|tunnel|marshal|funnel|dial)l(?:ed|ing|er|ers)",
+    re.IGNORECASE,
+)
+_AMERICANIZE = (
+    (re.compile(r"our"), "or"),
+    (re.compile(r"tred$"), "tered"),
+    (re.compile(r"tre(s?)$"), r"ter\1"),
+    (re.compile(r"ys(e|ed|ing|er|ers)$"), r"yz\1"),
+    (re.compile(r"is(e|es|ed|ing|ation|ations|er|ers)$"), r"iz\1"),
+    (re.compile(r"ll(ed|ing|er|ers)$"), r"l\1"),
+    (re.compile(r"^grey"), "gray"),
+    (re.compile(r"^whilst$"), "while"),
+    (re.compile(r"^amongst$"), "among"),
+    (re.compile(r"^artefact"), "artifact"),
+    (re.compile(r"^catalogue"), "catalog"),
+    (re.compile(r"ence"), "ense"),
+    (re.compile(r"^programme"), "program"),
+)
+_WORD = re.compile(r"[A-Za-z]+")
+_WORD_PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
+# The pages under site/ are written for readers, The Manual's British among them, FONTLOG.md is the users' changelog, and a rune's `why:` is the user's own voice.
+BRITISH_EXEMPT = ("site/*.html", "FONTLOG.md", "glyph_data/runes/*")
+
+
+def prose_files(tree: Tree, *, exempt: tuple[str, ...] = ()) -> list[str]:
+    """The files the prose rules read, less the lint's own and those matching an `exempt` pattern."""
+    return [
+        rel
+        for rel in tree.files()
+        if (rel.endswith(PROSE_SUFFIXES) or posixpath.basename(rel) in PROSE_NAMES)
+        and rel not in SELF
+        and not rel.startswith(PROSE_EXEMPT_PREFIXES)
+        and not any(fnmatch.fnmatchcase(rel, pattern) for pattern in exempt)
+    ]
+
+
+def american(word: str) -> str:
+    """The American spelling of a word `_BRITISH` matches, in lowercase."""
+    lower = word.lower()
+    for pattern, replacement in _AMERICANIZE:
+        changed = pattern.sub(replacement, lower, count=1)
+        if changed != lower:
+            return changed
+    return lower
+
+
+def _iso_part(text: str, match: re.Match[str]) -> bool:
+    """Whether a `_ISO` match starts a word or a part of one: `iso` after anything but a letter, `Iso` after anything but an uppercase letter (`leftIso`)."""
+    before = text[match.start() - 1] if match.start() else " "
+    return not before.isalpha() if match.group()[0] == "i" else not before.isupper()
+
+
+def rule_iso_abbrev(tree: Tree) -> Iterator[Violation]:
+    for rel in prose_files(tree):
+        text = tree.text(rel)
+        if text is None:
+            continue
+        for match in _ISO.finditer(text):
+            if _iso_part(text, match):
+                yield Violation(
+                    rel,
+                    _line_of(text, match.start()),
+                    "iso-abbrev",
+                    "`iso` abbreviates “isolated” or “isolation”; spell the word out, in identifiers and keys too (`isolated_form`, `isolated_left`, “in isolation”)",
+                )
+
+
+def rule_bare_tilde(tree: Tree) -> Iterator[Violation]:
+    yield from _grep(
+        tree,
+        prose_files(tree),
+        _BARE_TILDE,
+        "bare-tilde",
+        lambda match: f"`{match.group()}`: a bare `~` is not a data-expect operator; spell the height (`·Tea ~b~ ·Utter`, `~x~`), or when the sentence means only the pair, say so in prose (“the ·Tea·Utter junction”)",
+        needle="~",
+    )
+
+
+def rule_dated_stamp(tree: Tree) -> Iterator[Violation]:
+    """No note carries a dated `Update (…)` stamp, and no Markdown note a `(2026-…)` one: a note states what exists, and the before-and-after goes in the commit message. FONTLOG.md, a changelog by design, is exempt."""
+    message = "a dated stamp narrates history; rewrite the note in place to state what exists now, and put the before-and-after in the commit message"
+    yield from _grep(
+        tree,
+        prose_files(tree, exempt=("FONTLOG.md",)),
+        _UPDATE_STAMP,
+        "dated-stamp",
+        lambda match: message,
+        needle="update",
+    )
+    yield from _grep(
+        tree,
+        [rel for rel in prose_files(tree, exempt=("FONTLOG.md",)) if rel.endswith(".md")],
+        _DATE_STAMP,
+        "dated-stamp",
+        lambda match: message,
+        needle="(20",
+    )
+
+
+def rule_british_spelling(tree: Tree) -> Iterator[Violation]:
+    """Code, comments and agent-written docs use American spelling, checked against `_BRITISH`'s word list. Each file's distinct words are matched first, since a regex over every position of the tree's text would take seconds."""
+    for rel in prose_files(tree, exempt=BRITISH_EXEMPT):
+        text = tree.text(rel)
+        if text is None:
+            continue
+        words = set(_WORD.findall(text))
+        found = {
+            part.lower() for word in words for part in _WORD_PART.findall(word) if _BRITISH.fullmatch(part)
+        }
+        if not found:
+            continue
+        for match in _WORD_PART.finditer(text):
+            if match.group().lower() in found:
+                yield Violation(
+                    rel,
+                    _line_of(text, match.start()),
+                    "british-spelling",
+                    f"`{match.group()}` is British; write American English in code, comments and docs (`{american(match.group())}`)",
+                )
+
+
 RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "markdownlint": rule_markdownlint,
     "md-hard-wrap": rule_md_hard_wrap,
@@ -346,6 +506,10 @@ RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "pyright-ignore": rule_pyright_ignore,
     "js-foreach": rule_js_foreach,
     "css-range-query": rule_css_range_query,
+    "iso-abbrev": rule_iso_abbrev,
+    "bare-tilde": rule_bare_tilde,
+    "dated-stamp": rule_dated_stamp,
+    "british-spelling": rule_british_spelling,
 }
 
 

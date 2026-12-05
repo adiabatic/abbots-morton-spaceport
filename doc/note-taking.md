@@ -54,7 +54,6 @@ When a note has turned into a changelog, rewrite it in place to describe the cur
 
 Signs that a note has become a changelog:
 
-- dated `Update (…)` or `(2026-…)` stamps inside a note
 - “used to”, “no longer”, “retired”, “moved here from”
 - “now” paired with a past tense
 - an issue number cited as a date (“since issue #78”)

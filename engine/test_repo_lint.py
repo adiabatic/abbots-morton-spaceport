@@ -274,6 +274,153 @@ def test_a_query_condition_must_use_range_syntax(tmp_path):
     assert "`(resolution >= 2dppx)`" in found[2].message
 
 
+# --- iso-abbrev ---
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "iso_form = 1",
+        "left_iso = 2",
+        "isoForm = 3",
+        "leftIso = 4",
+        "class IsoCell: ...",
+        "# the iso cell",
+        "iso: true",
+        "an iso-form glyph",
+    ],
+)
+def test_iso_as_an_abbreviation_is_found(tmp_path, line):
+    tree = _tree(tmp_path, {"a.py": f"{line}\n"})
+    (violation,) = rl.lint(tree, ["iso-abbrev"])
+    assert violation.line == 1
+    assert "isolated_form" in violation.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "stamp = now.isoformat()",
+        "datetime.fromisoformat(text)",
+        "new Date().toISOString()",
+        "an ISO 8601 time",
+        "the ISO-Z stamp",
+        "iso8601 and iso-8601",
+        "the isolated form, in isolation",
+        "isometric isotopes",
+    ],
+)
+def test_iso_that_is_not_an_abbreviation_passes(tmp_path, line):
+    tree = _tree(tmp_path, {"a.py": f"{line}\n"})
+    assert rl.lint(tree, ["iso-abbrev"]) == []
+
+
+def test_the_prose_rules_skip_reference_material_and_the_lints_own_files(tmp_path):
+    tree = _tree(
+        tmp_path,
+        {
+            "reference/csur/x.html": "iso\n",
+            "engine/tools/repo_lint.py": "iso\n",
+            "doc/a.md": "iso\n",
+            "a.png": "iso\n",
+        },
+    )
+    assert _found(tree, "iso-abbrev") == [("doc/a.md", 1)]
+
+
+# --- bare-tilde ---
+
+
+def test_a_bare_tilde_between_letter_names_is_found(tmp_path):
+    text = (
+        "·Tea~·Utter\n"
+        "the ·Tea ~ ·Utter pair\n"
+        "·Day.half~·Utter\n"
+        "·Tea ~b~ ·Utter and ·Tea~x~·Utter\n"
+        "·It ~t~ ·Eat, ·May ~6~ ·No\n"
+        "~/path and a~b\n"
+    )
+    tree = _tree(tmp_path, {"doc/a.md": text})
+    found = rl.lint(tree, ["bare-tilde"])
+    assert [violation.line for violation in found] == [1, 2, 3]
+    assert "~b~" in found[0].message
+
+
+# --- dated-stamp ---
+
+
+def test_a_dated_update_stamp_is_found(tmp_path):
+    tree = _tree(
+        tmp_path,
+        {
+            "doc/a.md": "Update (2026-12-01): the sweep is exact.\nSee (2026-11-04) above.\nAn Update (to the doc) without a year.\n",
+            "engine/x.py": "# Updated (Dec 2026): faster\nprint('green run (2026-09-04T12:00:00Z)')\n",
+            "FONTLOG.md": "Update (2026-12-01)\n",
+        },
+    )
+    assert _found(tree, "dated-stamp") == [("doc/a.md", 1), ("doc/a.md", 2), ("engine/x.py", 1)]
+
+
+# --- british-spelling ---
+
+
+def test_british_spellings_are_found_with_their_american_form(tmp_path):
+    text = "colour = 1\nbgColour = 2\n# normalised and centred\nwhilst = 3\nthe programme was modelled\n"
+    tree = _tree(tmp_path, {"engine/a.py": text})
+    found = rl.lint(tree, ["british-spelling"])
+    assert [(violation.line, violation.message.split("`")[1]) for violation in found] == [
+        (1, "colour"),
+        (2, "Colour"),
+        (3, "centred"),
+        (3, "normalised"),
+        (4, "whilst"),
+        (5, "modelled"),
+        (5, "programme"),
+    ]
+    assert [violation.message.split("`")[3] for violation in found] == [
+        "color",
+        "color",
+        "centered",
+        "normalized",
+        "while",
+        "modeled",
+        "program",
+    ]
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "color",
+        "behavior",
+        "emphasis",
+        "analyses",
+        "analysis",
+        "hour",
+        "genre",
+        "cancelled",
+        "licensed",
+        "theory",
+    ],
+)
+def test_american_and_neutral_words_pass(tmp_path, word):
+    tree = _tree(tmp_path, {"a.py": f"{word}\n"})
+    assert rl.lint(tree, ["british-spelling"]) == []
+
+
+def test_reader_facing_pages_the_changelog_and_rune_rationales_may_be_british(tmp_path):
+    tree = _tree(
+        tmp_path,
+        {
+            "site/the-manual.html": "colour\n",
+            "site/shared.js": "// colour\n",
+            "FONTLOG.md": "colour\n",
+            "glyph_data/runes/qsNo.yaml": "why: colour\n",
+        },
+    )
+    assert _found(tree, "british-spelling") == [("site/shared.js", 1)]
+
+
 # --- lint, main and the hook ---
 
 

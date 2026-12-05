@@ -19,7 +19,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 - `FONTLOG.md` is a log of what changed for the font's users, not a list of rulings: no entry in it constrains a later change, which may reverse what an entry describes.
   - An entry says how its version differs from the release before it, never the history behind that: no recap of what earlier releases did or how they looked (“stays where 17.004 put it”, “in 17.004 the hyphen touched ·Tea”).
 - Notes, docstrings, and code comments state what exists, in present tense.
-  - No dated `Update (…)` stamps, no “used to” / “no longer” / “retired” / “now” narration; rewrite the current state in place.
+  - No “used to” / “no longer” / “retired” / “now” narration; rewrite the current state in place.
   - The before-and-after belongs in the commit message.
 
 ## General
@@ -105,13 +105,11 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Prose and Markdown style
 
-- Use American English in code and comments, even though The Manual and other parts of the project are British.
 - Say what you mean: mannered prose substitutes metaphor and flourish for direct statement ("a dial worth turning" for "a parameter worth varying"), makes the reader work harder, and drags in connotations the writer did not choose. When a literal phrase is available, use it.
 - Capitalize **Tall**, **Deep**, and **Short** wherever they name the height classes of letters. Lowercase them only in an ordinary, non-class sense.
-- Never abbreviate "isolated" / "isolation" to "iso" in any casing — in prose, identifiers, dataclass fields, or YAML keys. Spell it out: `isolated_form`, `isolated_left`, "in isolation".
 - Don't hard-wrap comments or docstrings; one long line per paragraph.
 - Write joins between letter names in `data-expect` notation and no other: `~b~` for a baseline join, `~x~` for an x-height join, `|` for a break, `+` for a ligature, stance suffixes on the letter (`·It ~b~ ·Day.half`). `doc/data-expect.md` documents the grammar; `parse_expect` in `engine/validation/expect.py` is the authority.
-  - A bare `~` is not an operator — never write `·Tea~·Utter`. Spell the height out, or when the sentence only means the pair or the junction, say that in prose ("the ·Tea·Utter junction").
+  - When a sentence only means the pair or the junction, say that in prose ("the ·Tea·Utter junction") rather than joining the two names with a bare `~`.
 - Always present suggested commit messages and join notation in inline code or fenced code blocks so Markdown preserves every literal character, including tildes.
   - When presenting several candidate commit messages, give each its own fenced block under a second-level heading that holds only its number in parentheses (`## (1)`, `## (2)`, …), numbered straight through every candidate, with no other label. Any comment on a candidate goes after its block.
 
