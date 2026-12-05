@@ -353,7 +353,10 @@ class WindowsRoute:
         return row_delta.base_name(self.output, 0 if self.prior is None else self.prior.generation + 1)
 
     def prior_parts(self) -> list[kernel_exec.PriorPart]:
-        """The parts the crate merges this configuration's rows against, base first, each fed from its open handle with its header lines dropped by the same check the plan ran on it (`_header_checks`); none off the segment route."""
+        """The parts the crate merges this configuration's rows against, base first, each fed from its open handle with its header lines dropped by the same check the plan ran on it (`_header_checks`); none off the segment route.
+
+        Each part gets a feeder thread of its own for the crate's whole run (`kernel_exec._InheritedPipes`). Blocked feeders over six bases with an 8.7 MB head line each add 0.006 GB to their process's footprint, 0.060 GB with sixteen segments a configuration and 0.073 GB at the widest, twenty, about 0.6 MB a feeder, and the freed blocks stay in the footprint once the feeders end. No constant books them, as decision 45 and comment 07 of #618 have it: they sit in run_build's own process beside the payloads' readers, which the build-parent row of `make job-costs` reports.
+        """
         if self.route != SEGMENT_ROUTE:
             return []
         assert self.prior is not None and self.opened is not None

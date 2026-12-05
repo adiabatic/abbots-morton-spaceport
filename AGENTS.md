@@ -69,13 +69,13 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Performance
 
-- The Python and Rust here run against hard CPU and RAM limits: a routine that holds a little more per unit narrows a fan-out and lengthens every cycle after it. `doc/parallelism.md` has the policy and the coding guidance.
+- The Python and Rust here run against hard CPU and RAM limits: a routine that holds a little more per unit narrows a fan-out and lengthens every cycle after it. `engine/tools/memory_budget.py` has the width policy, and `doc/parallelism.md` the coding guidance.
   - A change that moves a per-unit peak revises the `*_BYTES` constant and the docstring that argues it at the same call site; nothing else checks the widths derived from it.
 
 ## Python
 
 - Codex sessions run no Claude Code hook, so there prefix `python` and `python3` with `uv run` yourself, and run `uv` from the repository root (`[tool.uv] cache-dir` in `pyproject.toml` says why).
-- `doc/parallelism.md` maps each fan-out width to its constant, its call site, and the environment variable that overrides it — never edit the checked-in values for a one-off run.
+- `engine/tools/fanouts.py` maps each fan-out width to its constant, its call site, and the environment variable that overrides it — never edit the checked-in values for a one-off run.
 
 ## HTML/CSS/JS
 
