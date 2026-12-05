@@ -28,7 +28,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Performance
 
-- The Python and Rust here run against hard CPU and RAM limits: a routine that holds a little more per unit narrows a fan-out and lengthens every cycle after it. `engine/tools/memory_budget.py` has the width policy.
+- The Python and Rust here run against hard CPU and RAM limits: a routine that holds a little more per unit narrows a fan-out and lengthens every cycle after it. `engine/tools/memory_budget.py` has the width policy, and `doc/parallelism.md` the coding guidance.
   - A change that moves a per-unit peak revises the `*_BYTES` constant and the docstring that argues it at the same call site; nothing else checks the widths derived from it.
 
 ## Python
