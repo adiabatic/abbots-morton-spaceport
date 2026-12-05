@@ -19,6 +19,10 @@ def _tree(root: Path, files: dict[str, str]) -> rl.Tree:
     return rl.Tree(root, files)
 
 
+def _found(tree: rl.Tree, rule: str) -> list[tuple[str, int]]:
+    return [(violation.path, violation.line) for violation in rl.lint(tree, [rule])]
+
+
 def _git(root: Path, *args: str) -> str:
     return subprocess.run(
         [
@@ -202,6 +206,34 @@ def test_black_names_a_file_it_cannot_parse(tmp_path):
     (violation,) = rl.lint(tree, ["black"])
     assert violation.path == "broken.py"
     assert "cannot parse" in violation.message
+
+
+# --- pyright-ignore ---
+
+
+def test_a_pyright_suppression_must_name_its_rule(tmp_path):
+    source = (
+        "a = f()  # pyright: ignore[reportAttributeAccessIssue]\n"
+        "b = f()  # pyright: ignore[reportArgumentType, reportCallIssue]\n"
+        "c = f()  # pyright: ignore\n"
+        "d = f()  # pyright: ignore[]\n"
+        "e = f()  # pyright: ignore[attribute]\n"
+        "f = f()  # type: ignore[attr-defined]\n"
+        'g = "# type: ignore and # pyright: ignore in a string are not comments"\n'
+    )
+    tree = _tree(tmp_path, {"m.py": source, "stub.pyi": "def h() -> int: ...  # type: ignore\n"})
+    assert _found(tree, "pyright-ignore") == [
+        ("m.py", 3),
+        ("m.py", 4),
+        ("m.py", 5),
+        ("m.py", 6),
+        ("stub.pyi", 1),
+    ]
+
+
+def test_a_file_the_tokenizer_refuses_is_still_read_line_by_line(tmp_path):
+    tree = _tree(tmp_path, {"m.py": 'x = """unterminated\n# pyright: ignore\n'})
+    assert _found(tree, "pyright-ignore") == [("m.py", 2)]
 
 
 # --- lint, main and the hook ---

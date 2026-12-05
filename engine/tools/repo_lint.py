@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import io
 import re
 import shutil
 import subprocess
 import sys
 import time
+import tokenize
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -229,10 +231,59 @@ def rule_black(tree: Tree) -> Iterator[Violation]:
         )
 
 
+# --- pyright-ignore -------------------------------------------------------------------------------
+
+_PYRIGHT_IGNORE = re.compile(r"#\s*pyright:\s*ignore(?P<bracket>\[(?P<rules>[^\]]*)\])?")
+_PYRIGHT_RULES = re.compile(r"report[A-Z]\w*(?:\s*,\s*report[A-Z]\w*)*")
+_TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b")
+
+
+def _comments(text: str) -> Iterator[tuple[int, str]]:
+    """Yield each comment's line number and text. A file the tokenizer refuses yields every line instead, so a check still sees the comment it holds."""
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.COMMENT:
+                yield token.start[0], token.string
+    except tokenize.TokenError, SyntaxError:
+        yield from enumerate(text.splitlines(), 1)
+
+
+def rule_pyright_ignore(tree: Tree) -> Iterator[Violation]:
+    """Every pyright suppression names the rules it suppresses, and no `# type: ignore` stands in for one. `enableTypeIgnoreComments = false` in `[tool.pyright]` makes pyright ignore a `# type: ignore`."""
+    for rel in tree.matching("*.py", "*.pyi"):
+        text = tree.text(rel)
+        if text is None or ("pyright:" not in text and "type:" not in text):
+            continue
+        for number, comment in _comments(text):
+            for match in _PYRIGHT_IGNORE.finditer(comment):
+                if match["bracket"] is None:
+                    yield Violation(
+                        rel,
+                        number,
+                        "pyright-ignore",
+                        "a bare `# pyright: ignore` suppresses every rule on the line; name the one pyright reports, as in `# pyright: ignore[reportAttributeAccessIssue]`",
+                    )
+                elif not _PYRIGHT_RULES.fullmatch(match["rules"].strip()):
+                    yield Violation(
+                        rel,
+                        number,
+                        "pyright-ignore",
+                        f"`{match.group()}` names no pyright rule; write the rule pyright reports, as in `# pyright: ignore[reportAttributeAccessIssue]`",
+                    )
+            if _TYPE_IGNORE.search(comment):
+                yield Violation(
+                    rel,
+                    number,
+                    "pyright-ignore",
+                    "pyright does not honor `# type: ignore` here (`enableTypeIgnoreComments = false`); suppress with `# pyright: ignore[<rule>]`, naming the rule pyright reports",
+                )
+
+
 RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "markdownlint": rule_markdownlint,
     "md-hard-wrap": rule_md_hard_wrap,
     "black": rule_black,
+    "pyright-ignore": rule_pyright_ignore,
 }
 
 

@@ -42,3 +42,4 @@ pythonVersion = "3.14"
 typeCheckingMode = "standard"
 include = ["tools", "test", "conftest.py", "engine"]
 stubPath = "typings"
+enableTypeIgnoreComments = false
