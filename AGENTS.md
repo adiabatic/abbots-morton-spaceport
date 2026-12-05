@@ -32,27 +32,23 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## The letters and the rune files
 
-- Each Quikscript letter and ligature is a rune file under `glyph_data/runes/`, whose grammar is `engine/schema/rune.schema.json`: its `mono:` block is the Mono drawing, and its `stances:` are the proportional shapes, each a `bitmap` with its join surface.
-  - Keep `traits: [alt]` and `traits: [half]` when those concepts are real; anything else that distinguishes a stance lives in named bitmaps or policy records.
-- The other glyphs, the metadata and the Latin kern rules are the other `glyph_data/*.yaml` files but one: `glyph_data/script.yaml` is the registry, which holds the variation sequences and stylistic sets.
+- Each Quikscript letter and ligature is a rune file under `glyph_data/runes/`, whose grammar is `engine/schema/rune.schema.json`.
+  - Keep `traits: [alt]` and `traits: [half]` when those concepts are real.
 - Never write a `why:` in `glyph_data/runes/qs*.yaml`.
   - There, `why:` is the user's rationale in the user's voice, and its durable home: other files may point at a `why:` but never re-narrate it.
   - The rule is scoped exactly that narrowly: the `why:` fields in `engine/contact-allow.yaml` are agent-written.
     - Draft them yourself in the pattern of the surrounding entries; "Human-reviewed" there means the user decides whether the entry belongs, not who drafts the sentence.
-  - The allow-list's hash ignores prose, so rewording a `why:` re-runs no gate.
 - When a request names a letter ("after ·Pea") and the letter has several stances (half/full, alt, …), don't default to the whole letter: enumerate the stances from its rune file (`glyph_data/runes/qsX.yaml`) and ask which subset is meant.
 
 ### Adding glyphs
 
 - Keep all glyphs alphabetized by code point (`uniXXXX`).
-- “Ink” is a filled bitmap pixel — a `#` cell. The cursive-attachment tooling’s vocabulary (a row’s “leftmost-ink column”, “no ink at y=N”, an exit row's `ink_y`) follows from it.
 - Bitmap rows are double-quoted strings, with a bare trailing `#` comment marker on the rows whose glyph-space `y` is 5 and 0; which rows those are depends on `y_offset`.
 
 ### Ductus
 
 `ductus` says how a letter is drawn by hand: pen direction, stroke order, where the stroke enters and exits. `notes` records join constraints, never how-to-draw.
 
-- A rune's `ductus:` is its top-level map of motions, one entry each, and every stance names the motion it draws with `motion:`; `spec_load` checks that every motion has a stance and every stance a motion.
 - Several valid drawing orders for one motion go in that motion's prose as `-` bullets (see `qsIt`).
 - A stance gets a motion of its own only when it is drawn differently; ink that changes only at a join is a binding on the same motion (`doc/engine-design.md` §3.1, which also gives the `# DRAFT` sign-off rule for drafted prose). Join constraints are never ductus: they are `pairings` and `unlocks` data.
 
