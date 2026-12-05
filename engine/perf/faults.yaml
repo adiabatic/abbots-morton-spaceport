@@ -1,4 +1,4 @@
-# The fault kit's manifest: every injected fault that some gate catches, as a patch against the current head, with the gates that catch it and the steps that reach them. engine/tools/fault_kit.py's docstring describes the format and how a row runs; each row's slug says what its fault does. Each row's alphabet is the smallest the kit, run on the row, found to keep the row's rule shape and what every unfaulted build needs (doc/perf-check.md § The fault kit).
+# The fault kit's manifest: every injected fault that some gate catches, as a patch against the current head, with the gates that catch it and the steps that reach them. engine/tools/fault_kit.py's docstring describes the format and how a row runs; each row's slug says what its fault does. Each row's alphabet is the smallest the kit, run on the row, found to keep the row's rule shape and what every unfaulted build needs.
 format: ams-fault-kit/1
 gates:
   enumeration: {modules: [engine.pipeline.kernel_exec], crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py]}

@@ -652,7 +652,7 @@ def _misfits(patch_text: str, root: Path) -> list[str]:
 
 @pytest.mark.parametrize("row", fault_kit.load_manifest().rows, ids=lambda row: row.id)
 def test_every_rows_patch_applies_to_the_work_tree(row):
-    """The kit applies each row's patch to its tree, a copy of this work tree, and reports a patch that does not apply as `stale-patch`, so the fault the row stands for goes unexercised; but the kit runs only by hand. This applies each row's patch to the work tree's files as `git apply --check` does (`_misfits`), so an edit that moves the lines a patch names fails here, in a gate that runs on that edit, and the patch is re-authored in the same change (`doc/perf-check.md` § The fault kit). It reads the patch and the files it patches in this process, where a spawned `git apply` would leave the test's inputs untraced, so the contracts lane reruns it on an edit to either."""
+    """The kit applies each row's patch to its tree, a copy of this work tree, and reports a patch that does not apply as `stale-patch`, so the fault the row stands for goes unexercised; but the kit runs only by hand. This applies each row's patch to the work tree's files as `git apply --check` does (`_misfits`), so an edit that moves the lines a patch names fails here, in a gate that runs on that edit, and the patch is re-authored in the same change, by redoing the old patch's edit by hand and writing `git diff` over the row's patch file. It reads the patch and the files it patches in this process, where a spawned `git apply` would leave the test's inputs untraced, so the contracts lane reruns it on an edit to either."""
     assert _misfits(row.patch_file.read_text(encoding="utf-8"), fault_kit.ROOT) == []
 
 
