@@ -1,5 +1,6 @@
 """Tests for engine/tools/repo_lint.py, `make lint`: each rule runs against a synthetic tree under `tmp_path`, never the live checkout. A rule that shells out runs its tool for real where the tool is installed, and a stub stands in for the child where a test needs a given answer."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -548,6 +549,50 @@ def test_main_exits_1_and_prints_each_violation(tmp_path, monkeypatch, capsys):
     (tmp_path / "doc" / "a.md").write_text("Paragraph.\n")
     assert rl.main(["--rule", "md-hard-wrap"]) == 0
     assert "make lint: clean" in capsys.readouterr().out
+
+
+def _hook(root: Path, rel: str) -> str:
+    return json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(root / rel)}})
+
+
+def test_the_hook_formats_an_edited_python_file_quietly(tmp_path, capsys):
+    _repo(tmp_path, {"engine/a.py": "x = 1\n"})
+    (tmp_path / "engine" / "a.py").write_text("x=1\n")
+    assert rl.run_hook(_hook(tmp_path, "engine/a.py"), tmp_path) == 0
+    assert (tmp_path / "engine" / "a.py").read_text() == "x = 1\n"
+    assert capsys.readouterr().err == ""
+
+
+def test_the_hook_reflows_an_edited_rune(tmp_path):
+    _repo(tmp_path, {"glyph_data/runes/qsNo.yaml": "rune: qsNo\n"})
+    rune = tmp_path / "glyph_data" / "runes" / "qsNo.yaml"
+    rune.write_text("rune: qsNo\npolicy: {order: [loop, flipped]}\n")
+    assert rl.run_hook(_hook(tmp_path, "glyph_data/runes/qsNo.yaml"), tmp_path) == 0
+    assert rune.read_text() == "rune: qsNo\npolicy:\n  order:\n  - loop\n  - flipped\n"
+
+
+def test_the_hook_reports_what_it_cannot_fix_on_stderr_with_exit_2(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(rl.shutil, "which", lambda name: None)
+    _repo(tmp_path, {"doc/a.md": "# A\n"})
+    (tmp_path / "doc" / "a.md").write_text("# A\n\nPara\ngraph.\n")
+    assert rl.run_hook(_hook(tmp_path, "doc/a.md"), tmp_path) == 2
+    err = capsys.readouterr().err
+    assert "doc/a.md:4: md-hard-wrap:" in err
+    assert "markdownlint" in err
+
+
+def test_the_hook_leaves_ignored_files_and_files_outside_the_checkout_alone(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _repo(root, {".gitignore": "tmp/\n"})
+    (root / "tmp").mkdir()
+    (root / "tmp" / "a.py").write_text("x=1\n")
+    (tmp_path / "outside.py").write_text("x=1\n")
+    assert rl.run_hook(_hook(root, "tmp/a.py"), root) == 0
+    assert rl.run_hook(json.dumps({"tool_input": {"file_path": str(tmp_path / "outside.py")}}), root) == 0
+    assert rl.run_hook("not json", root) == 0
+    assert (root / "tmp" / "a.py").read_text() == "x=1\n"
+    assert (tmp_path / "outside.py").read_text() == "x=1\n"
 
 
 def test_the_module_runs_as_a_script_entry_point():

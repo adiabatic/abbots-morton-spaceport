@@ -1,6 +1,8 @@
 """`make lint`: the repository's text rules, checked in a few seconds over every tracked or untracked-unignored file.
 
 Each rule in `RULES` takes a `Tree` and yields `Violation`s, which print as `path:line: rule-id: message`, where the message says what to do instead. `make test` runs the lint before the suite, so its failures show even when the suite skips on its green record, and `.github/workflows/lint.yml` runs it on every push and pull request.
+
+`--hook` is the Claude Code PostToolUse hook in `.claude/settings.json`. It reads the hook's JSON on stdin, formats the edited file (black on Python, the reflow on a rune), runs every other rule on that file alone, and exits 2 with the violations on stderr, which the agent reads.
 """
 
 from __future__ import annotations
@@ -8,6 +10,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import io
+import json
 import os
 import posixpath
 import re
@@ -638,6 +641,48 @@ def lint(tree: Tree, names: Iterable[str] = RULES) -> list[Violation]:
     return [violation for result in results for violation in result]
 
 
+# --- the PostToolUse hook -------------------------------------------------------------------------
+
+
+def run_hook(payload: str, root: Path = ROOT) -> int:
+    """Format the file an Edit or Write named and lint it alone: black on a Python file, the reflow on a rune, then every rule but `black`. Returns 2 with the violations on stderr, which Claude Code shows the agent, and 0, silently, otherwise. A file outside the checkout or ignored by git is left alone."""
+    try:
+        file_path = json.loads(payload).get("tool_input", {}).get("file_path")
+    except ValueError, AttributeError:
+        return 0
+    if not isinstance(file_path, str) or not file_path:
+        return 0
+    path = Path(file_path)
+    path = (path if path.is_absolute() else root / path).resolve()
+    try:
+        rel = path.relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return 0
+    if not path.is_file() or _git(root, "check-ignore", "--quiet", rel).returncode == 0:
+        return 0
+    problems: list[str] = []
+    if rel.endswith((".py", ".pyi")):
+        formatted = subprocess.run(
+            [sys.executable, "-m", "black", "--quiet", rel], cwd=root, capture_output=True, text=True
+        )
+        if formatted.returncode != 0:
+            problems.append(f"{rel}:1: black: {formatted.stderr.strip() or 'black failed'}")
+    if fnmatch.fnmatchcase(rel, "glyph_data/runes/*.yaml"):
+        from tools import reflow_yaml
+
+        try:
+            reflow_yaml.reflow(path)
+        except Exception as error:  # a rune mid-edit may not parse; the agent sees why
+            problems.append(f"{rel}:1: rune-reflow: the reflow failed: {error}")
+    problems += [
+        str(violation) for violation in lint(Tree(root, [rel]), [name for name in RULES if name != "black"])
+    ]
+    if not problems:
+        return 0
+    print("\n".join(problems), file=sys.stderr)
+    return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check the repository's text rules over every tracked or untracked-unignored file."
@@ -645,7 +690,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--rule", action="append", choices=list(RULES), help="run only this rule; repeat for several"
     )
+    parser.add_argument(
+        "--hook",
+        action="store_true",
+        help="act as the Claude Code PostToolUse hook: read the hook's JSON on stdin, format the edited file and lint it alone",
+    )
     args = parser.parse_args(argv)
+    if args.hook:
+        return run_hook(sys.stdin.read())
     started = time.perf_counter()
     tree = Tree(ROOT)
     violations = lint(tree, args.rule or RULES)
