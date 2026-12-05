@@ -806,6 +806,49 @@ def test_codepoint_must_match_registry(tmp_path):
     assert any("disagrees with the registry" in issue.message for issue in error.issues)
 
 
+def _drawn(rows: int, y_offset: int = 0) -> str:
+    offset = f"\n    y_offset: {y_offset}" if y_offset else ""
+    return "\n".join(["    bitmap:"] + ['    - "#"'] * rows) + offset + "\n"
+
+
+@pytest.mark.parametrize(("rows", "y_offset"), [(6, 0), (9, 0), (9, -3)])
+def test_each_height_class_loads(tmp_path, rows, y_offset):
+    text = MINIMAL_RUNE.replace("    bitmap:\n" + '    - "#"\n' * 6, _drawn(rows, y_offset))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SpecWarning)
+        stance = load_tmp_spec(tmp_path, {"qsIt": text}).runes["qsIt"].stances["sole"]
+    assert (len(stance.bitmap.rows), stance.bitmap.y_offset) == (rows, y_offset)
+
+
+@pytest.mark.parametrize(("rows", "y_offset"), [(5, 0), (7, 0), (6, -3), (9, -2), (12, -3)])
+def test_a_drawing_outside_the_height_classes_is_refused(tmp_path, rows, y_offset):
+    text = MINIMAL_RUNE.replace("    bitmap:\n" + '    - "#"\n' * 6, _drawn(rows, y_offset))
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    issue = next(issue for issue in error.issues if issue.path == "stances.sole.bitmap")
+    assert f"a drawing of {rows} rows at y_offset {y_offset} has no height class" in issue.message
+    assert "Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)" in issue.message
+    assert issue.line == text.splitlines().index("    bitmap:") + 1
+
+
+def test_a_mono_drawing_outside_the_height_classes_is_refused(tmp_path):
+    text = MINIMAL_RUNE.replace("stances:\n", 'mono:\n  bitmap: ["#", "#", "#"]\nstances:\n')
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    assert any(
+        issue.path == "mono.bitmap" and "3 rows at y_offset 0 has no height class" in issue.message
+        for issue in error.issues
+    )
+
+
+def test_a_sibling_drawing_keeps_its_stances_rows_and_y_offset(tmp_path):
+    deep = MINIMAL_RUNE.replace("    bitmap:\n" + '    - "#"\n' * 6, _drawn(9, -3))
+    sibling = '    bitmaps:\n      reach: {bitmap: ["#", "#", "#", "#", "#", "#", "#", "#", "#"]}\n'
+    text = deep.replace("    surface:\n", sibling + "    surface:\n")
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    issue = next(issue for issue in error.issues if issue.path == "stances.sole.bitmaps.reach.bitmap")
+    assert "redraws stance 'sole' and keeps its 9 rows and y_offset -3" in issue.message
+    assert "this one has 9 rows at y_offset 0" in issue.message
+
+
 def test_ambiguous_extend_target(tmp_path):
     text = textwrap.dedent("""\
         rune: qsIt

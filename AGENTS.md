@@ -112,7 +112,7 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 - Use American English in code and comments, even though The Manual and other parts of the project are British.
 - Say what you mean: mannered prose substitutes metaphor and flourish for direct statement ("a dial worth turning" for "a parameter worth varying"), makes the reader work harder, and drags in connotations the writer did not choose. When a literal phrase is available, use it.
-- Capitalize **Tall**, **Deep**, and **Short** wherever they name the height classes of letters (defined under “Specific background information”). Lowercase them only in an ordinary, non-class sense.
+- Capitalize **Tall**, **Deep**, and **Short** wherever they name the height classes of letters. Lowercase them only in an ordinary, non-class sense.
 - Never abbreviate "isolated" / "isolation" to "iso" in any casing — in prose, identifiers, dataclass fields, or YAML keys. Spell it out: `isolated_form`, `isolated_left`, "in isolation".
 - Don't hard-wrap comments or docstrings; one long line per paragraph.
 - Write joins between letter names in `data-expect` notation and no other: `~b~` for a baseline join, `~x~` for an x-height join, `|` for a break, `+` for a ligature, stance suffixes on the letter (`·It ~b~ ·Day.half`). `doc/data-expect.md` documents the grammar; `parse_expect` in `engine/validation/expect.py` is the authority.
@@ -151,7 +151,6 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Specific background information
 
-- Height classes by bitmap rows: Tall is 9, Short is 6, Deep is 9 with `y_offset: -3`.
 - See @doc/glyph-names.md for the map between a letter’s name (·Pea), PostScript family name (qsPea), and code point (U+E650).
 
 ## Dev servers and the review app

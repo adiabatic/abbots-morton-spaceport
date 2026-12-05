@@ -1,4 +1,4 @@
-"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, families in code-point order, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
+"""Load the rune files and the script registry into a `ResolvedSpec` (`doc/engine-design.md` §14.2). Loading runs schema validation, the Python lints (stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, `kern:` as the file's last key, every drawing in a height class, families in code-point order, no `word:` condition without a `why:`, registry and reference checks), left-condition `bitmap:` resolution, predicate-class evaluation, rune-local group resolution, the kern records' reference checks (`_check_kern`), ligature outgoing inheritance, and left-facing ligature expansion.
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out (doc/kerning-design.md §4). Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); `engine/pipeline/kern.py` applies them.
 
@@ -84,6 +84,8 @@ SOLE_NAME = "sole"
 _KEY_TYPE_ERROR = "keys must be strings"
 # Past every code point, so a family the registry lacks sorts after every family it has (`_Linter._family_order_key`).
 _NO_CODEPOINT = 0x110000
+# Each height class's drawing: its row count and `y_offset`. A Short letter spans y 0 to 5, a Tall one y 0 to 8, and a Deep one y -3 to 5. The `height_class` predicate classes read it, and `_Linter._lint_height_class` holds each drawing a rune authors to one of them.
+HEIGHT_CLASSES = {"short": (6, 0), "tall": (9, 0), "deep": (9, -3)}
 
 _NAMING_RULE = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features (doc/engine-design.md section 3.1), except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
 _WORD_RULE = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it"
@@ -761,6 +763,33 @@ class _Linter:
         self._lint_policy()
         self._lint_cosmetic()
         self._lint_family_order(self.raw, "")
+        self._lint_height_class()
+
+    def _lint_height_class(self) -> None:
+        """Check that every drawing of the rune, its `mono:` and each stance's `bitmap`, has a height class's row count and `y_offset` (`HEIGHT_CLASSES`), and that each named sibling in a stance's `bitmaps:` has the stance's own, as `_lint_cosmetic` holds a cosmetic drawing to its stance's."""
+        named = {shape: name.capitalize() for name, shape in HEIGHT_CLASSES.items()}
+
+        def shape(drawing: dict) -> tuple[int, int]:
+            return len(drawing.get("bitmap") or ()), drawing.get("y_offset", 0)
+
+        drawings = [(f"stances.{name}", stance) for name, stance in self._stances().items()]
+        if isinstance(self.raw.get("mono"), dict):
+            drawings.insert(0, ("mono", self.raw["mono"]))
+        for path, drawing in drawings:
+            rows, y_offset = shape(drawing)
+            if (rows, y_offset) not in named:
+                self.context.error(
+                    f"{path}.bitmap",
+                    f"a drawing of {rows} rows at y_offset {y_offset} has no height class: draw it Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)",
+                )
+        for stance_name, stance_raw in self._stances().items():
+            for bitmap_name, drawing in (stance_raw.get("bitmaps") or {}).items():
+                if shape(drawing) != shape(stance_raw):
+                    rows, y_offset = shape(stance_raw)
+                    self.context.error(
+                        f"stances.{stance_name}.bitmaps.{bitmap_name}.bitmap",
+                        f"a sibling drawing redraws stance {stance_name!r} and keeps its {rows} rows and y_offset {y_offset}; this one has {shape(drawing)[0]} rows at y_offset {shape(drawing)[1]}",
+                    )
 
     def _family_order_key(self, name: object) -> tuple[int, ...]:
         """Return the registry code points of a family's letters, so families sort in code-point order with each ligature right after its lead letter. A name the registry lacks sorts last; `_check_family` reports it."""
@@ -1296,14 +1325,8 @@ def _stance_satisfies(expression: dict, rune_raw: dict, stance_raw: dict, is_lig
     if "height_class" in expression:
         if is_ligature:
             return False
-        rows = len(stance_raw.get("bitmap") or ())
-        y_offset = stance_raw.get("y_offset", 0)
-        wanted = expression["height_class"]
-        if wanted == "tall":
-            return rows == 9 and y_offset == 0
-        if wanted == "short":
-            return rows == 6 and y_offset == 0
-        return rows == 9 and y_offset == -3
+        shape = (len(stance_raw.get("bitmap") or ()), stance_raw.get("y_offset", 0))
+        return shape == HEIGHT_CLASSES[expression["height_class"]]
     if "kind" in expression:
         return expression["kind"] == ("ligature" if is_ligature else "letter")
     if "stroke_at" in expression:
