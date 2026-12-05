@@ -157,7 +157,7 @@ conform-deep:
 replay-deep:
 	uv run python -m engine.tools.deep_replay $(ARGS)
 
-# Runs the fault kit (engine/tools/fault_kit.py) as a one-shot launchd job (engine/tools/job_launch.py), under its meter gate, following its log in tmp/fault-kit.log and exiting with its status; ARGS takes the kit's flags, and ARGS=--help lists them. The job runs the venv's interpreter, which the `uv run` that starts the launcher has synced, rather than `uv run`, so that the kit is the job's own process: the kit refuses unless the write meter's first reading is in the own basis, and under `uv run` the child that `caffeinate` forks to hold the job's sleep assertion would be uv's other child, outside the kit's tree. doc/perf-check.md § The fault kit describes the gate.
+# Runs the fault kit (engine/tools/fault_kit.py) as a one-shot launchd job (engine/tools/job_launch.py), under its meter gate, following its log in tmp/fault-kit.log and exiting with its status; ARGS takes the kit's flags, and ARGS=--help lists them. The job runs the venv's interpreter, which the `uv run` that starts the launcher has synced, rather than `uv run`, so that the kit is the job's own process: the kit refuses unless the write meter's first reading is in the own basis, and under `uv run` the child that `caffeinate` forks to hold the job's sleep assertion would be uv's other child, outside the kit's tree. The kit's module docstring describes the gate.
 fault-kit:
 	uv run python -m engine.tools.job_launch --kind fault-kit --log tmp/fault-kit.log -- .venv/bin/python -m engine.tools.fault_kit $(ARGS)
 
