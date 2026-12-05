@@ -8,25 +8,7 @@
 
 ## The letters and the rune files
 
-- Each Quikscript letter and ligature is a rune file under `glyph_data/runes/`, whose grammar is `engine/schema/rune.schema.json`.
-  - Keep `traits: [alt]` and `traits: [half]` when those concepts are real.
-- Never write a `why:` in `glyph_data/runes/qs*.yaml`.
-  - There, `why:` is the user's rationale in the user's voice, and its durable home: other files may point at a `why:` but never re-narrate it.
-  - The rule is scoped exactly that narrowly: the `why:` fields in `engine/contact-allow.yaml` are agent-written.
-    - Draft them yourself in the pattern of the surrounding entries; "Human-reviewed" there means the user decides whether the entry belongs, not who drafts the sentence.
-- When a request names a letter ("after ·Pea") and the letter has several stances (half/full, alt, …), don't default to the whole letter: enumerate the stances from its rune file (`glyph_data/runes/qsX.yaml`) and ask which subset is meant.
-
-### Adding glyphs
-
-- Keep all glyphs alphabetized by code point (`uniXXXX`).
-- Bitmap rows are double-quoted strings, with a bare trailing `#` comment marker on the rows whose glyph-space `y` is 5 and 0; which rows those are depends on `y_offset`.
-
-### Ductus
-
-`ductus` says how a letter is drawn by hand: pen direction, stroke order, where the stroke enters and exits. `notes` records join constraints, never how-to-draw.
-
-- Several valid drawing orders for one motion go in that motion's prose as `-` bullets (see `qsIt`).
-- A stance gets a motion of its own only when it is drawn differently; ink that changes only at a join is a binding on the same motion (`doc/engine-design.md` §3.1, which also gives the `# DRAFT` sign-off rule for drafted prose). Join constraints are never ductus: they are `pairings` and `unlocks` data.
+- Never write a `why:` in `glyph_data/runes/qs*.yaml`: there it is the user's rationale in the user's voice.
 
 ## Joins and ligatures
 
