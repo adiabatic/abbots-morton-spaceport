@@ -3,11 +3,11 @@
 Every handwritten Quikscript letter in `reference/Quikscript Manual.pdf`, cropped from the scan with its neighbors in view and filed by letter and form.
 
 - `index.html` is the review page: a section per letter, a subsection per form (full, half, alt), and within a form a group per pair of joins (`| ·Pea.half ~x~`).
-- `crops/<family>/<form>/<word id>-<letter number>.png` are the crops, at the scan's own resolution.
+- `crops/<family>/<form>/<word id>-<letter number>.png` are the crops, at the scan's own resolution, and `crops/ligatures/<family>_<family>/<word id>-<letter number>.png` the crops of the pairs the pixel font draws as one ligature.
 - `crops.json` describes each crop: the letter, its form and joins, the word it comes from, where the letter sits inside the crop (`letter_x`), the baseline (`baseline_y`), the Short height (`short`), and whether its line is written at a slant (`slanted`).
-- `words/pNN.json` is the source of all three: per PDF page, the handwritten words in reading order and where their letters sit on the scan. `tools/manual_letters_words.py` documents the format.
+- `words/pNN.json` are the word lists all three are built from, in the format `tools/manual_letters_words.py` documents.
 
-`tools/manual_letters_prefill.py` writes the word lists from `site/the-manual.html`, and `tools/manual_letters.py build` regenerates `crops/`, `crops.json`, and `index.html` from them. The build recompresses the crops with `oxipng -o max`, so rebuild on a machine that has oxipng or every crop shows as changed. Page numbers are PDF pages throughout; the Manual's printed number is two lower from PDF page 5 on.
+Page numbers are PDF pages throughout; the Manual's printed number is two lower from PDF page 5 on.
 
 ## What a word list starts with and what the eye supplies
 
@@ -21,7 +21,7 @@ The positions are always supplied by eye: the page's `lines`, and each word's `l
 
 ## Reading the scan
 
-Coordinates are pixels of the page's embedded scan, origin at the top left. `tools/manual_letters.py view` draws a region with a ruler along the top and left: a tick every 10 pixels, and labeled grid lines whose spacing follows the scale (every 50 pixels below `--scale 2`, every 20 from 2, every 10 from 4, with a faint line every 10 from 2 up). Without `--scale` a view fills about 1,450 pixels, up to a scale of 4. With `--boxes` it draws what the word list records on top, and `--mark-x` and `--mark-y` draw a red line at each coordinate given, to test a reading before recording it.
+`tools/manual_letters.py view` draws a region with a ruler along the top and left: a tick every 10 pixels, and labeled grid lines whose spacing follows the scale (every 100 pixels below `--scale 0.6`, every 50 from 0.6, every 20 from 2, every 10 from 4, with a faint line every 10 from 2 up).
 
 ```sh
 uv run tools/manual_letters.py view 16 -o tmp/ml/p16/page.png                              # whole page, to find the handwriting lines
@@ -69,5 +69,3 @@ The typed colons, dots, and equals signs that separate examples are not letters.
 ## Checking
 
 Every stretch gets a second view with `--boxes` after its commands run. The tinted cells alternate from letter to letter, each with its name above; the green line is the baseline and the orange line the upper parallel; a red join code sits under each cut, and the word's number under its left edge. Read every name against the shape under it (PDF page 2 is the alphabet chart), and move any cut, edge, or baseline that is off.
-
-`uv run tools/manual_letters.py check` validates the structure of every word list and counts the words still without a position.
