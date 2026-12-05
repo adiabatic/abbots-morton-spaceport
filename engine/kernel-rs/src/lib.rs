@@ -27,6 +27,7 @@ pub mod parse;
 pub mod replay;
 pub mod row_merge;
 pub mod rulefold;
+pub mod settle_memo;
 pub(crate) mod sha256;
 pub mod shipped_order;
 pub mod specificity;

@@ -1538,7 +1538,7 @@ REPLAY_FORMAT = "ams-replay/1"
 REPLAY_SUMMARY = "replay_summary.json"
 # The pool unit a replay that walked any text records its walks' peaks under: on a full replay each walk's own crate process's resident peak, one observation a configuration (`report_replay`), and on a narrowed one its one process's peak over the walks it ran at once (`_record_replay_walk`). The replay-walk row of `make job-costs` holds them against `kernel_exec.REPLAY_PEAK_BYTES`.
 REPLAY_POOL_UNIT = "replay-walk"
-# The pool unit a full replay's absorb workers record their peak footprints under (`report_replay`), one reading a worker, each taken beside its own walk. The replay-absorb row of `make job-costs` reports them without a constant, since `kernel_exec.REPLAY_PEAK_BYTES` books each with its walk.
+# The pool unit a full replay's absorb workers record their peak footprints under (`report_replay`), one reading a worker, each taken beside its own walk, with the peak of the crate process its compare probed the standing memo in added to it (`ReplayAbsorb.probe`), since that process runs while the worker holds the refill's columns. The replay-absorb row of `make job-costs` reports them without a constant, since `kernel_exec.REPLAY_PEAK_BYTES` books each with its walk.
 REPLAY_ABSORB_POOL_UNIT = "replay-absorb"
 # How often a full replay's parent looks for an absorb worker that ended without reporting its walk while it waits for the reports, and how often an absorb worker whose parent has gone sends itself SIGTERM again until it has ended (`_stop_when_orphaned`), in seconds.
 REPLAY_REPORT_POLL_S = 0.2
@@ -1722,7 +1722,7 @@ class ReplayWalkReport:
 
 @dataclass(frozen=True)
 class ReplayAbsorb:
-    """What a full replay's absorb worker returns once the verdict has reached it, or once it has written or discarded its part while a walk still waited for a slot (`_walk_and_absorb`): the part it wrote under its final name, which no head lists until the parent commits it (None when it discarded the part or wrote none), the windows its refill holds and the seconds its read and its index or compare took, or the warning the parent prints instead, its own resident peak, peak footprint and CPU seconds, the route its part takes (`route`: the one the parent planned, or that route as an `unusable` base when the compare found the standing memo would not read, `conform.SettleMemoRoute.unusable`), through which the parent commits, and, when asked, its part's size and sha256 as laid out. `wrote` says what the absorb's route leaves (`head`, `segment` or `base`), `rows_written` the rows its part holds, `named` the standing rows its dead bitmaps name, `compare_seconds` the seconds its compare with the standing memo took on the segment route, and `segments` the segments the head the parent committed lists."""
+    """What a full replay's absorb worker returns once the verdict has reached it, or once it has written or discarded its part while a walk still waited for a slot (`_walk_and_absorb`): the part it wrote under its final name, which no head lists until the parent commits it (None when it discarded the part or wrote none), the windows its refill holds and the seconds its read and its index or compare took, or the warning the parent prints instead, its own resident peak, peak footprint and CPU seconds, the route its part takes (`route`: the one the parent planned, or that route as an `unusable` base when the compare found the standing memo would not read, `conform.SettleMemoRoute.unusable`), through which the parent commits, and, when asked, its part's size and sha256 as laid out. `wrote` says what the absorb's route leaves (`head`, `segment` or `base`), `rows_written` the rows its part holds, `named` the standing rows its dead bitmaps name, `compare_seconds` the seconds its compare with the standing memo took on the segment route, `segments` the segments the head the parent committed lists, and `probe` the peak footprint of the crate process that compare probed the standing memo in (`conform.ReplayCompare.probe`), its resident peak where no footprint can be read and 0 where no such process answered with its flags, which that process reached while this worker held the refill's columns."""
 
     config: str
     part: row_delta.Part | None
@@ -1739,6 +1739,7 @@ class ReplayAbsorb:
     named: int = 0
     compare_seconds: float = 0.0
     segments: int = 0
+    probe: int = 0
 
 
 @dataclass(frozen=True)
@@ -1855,7 +1856,7 @@ def _walk_and_absorb(
     part: row_delta.Part | None = None
     wrote = ""
     entries: int | None = None
-    rows_written = named = 0
+    rows_written = named = probe = 0
     compare_seconds = 0.0
     with state.gate:
         with state.admitted.get_lock():
@@ -1900,6 +1901,8 @@ def _walk_and_absorb(
                 wrote = "head" if finished is None else conform.SEGMENT_ROUTE
                 entries, rows_written, named = compared.entries, compared.rows, compared.named
                 compare_seconds = compared.seconds
+                if compared.probe is not None:
+                    probe = compared.probe.footprint or compared.probe.resident or 0
             else:
                 finished = absorbed.finish(memo)
                 wrote, entries, rows_written = conform.BASE_ROUTE, finished.rows, finished.rows
@@ -1930,6 +1933,7 @@ def _walk_and_absorb(
         rows_written,
         named,
         compare_seconds,
+        probe=probe,
     )
 
 
@@ -2089,7 +2093,7 @@ def report_replay(replayed: FullReplay, memos: Mapping[str, conform.SettleMemoFi
             controller_peak_bytes=peak_rss_self_bytes(),
         )
     absorbed = {
-        f"{config} absorb": absorb.footprint
+        f"{config} absorb": absorb.footprint + absorb.probe
         for config, absorb in replayed.absorbs.items()
         if absorb.entries is not None
     }

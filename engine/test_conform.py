@@ -3,7 +3,9 @@
 import itertools
 import json
 import os
+import operator
 import pickle
+import random
 import shutil
 import struct
 import subprocess
@@ -671,6 +673,36 @@ def _replay(memo: conform.SettleMemoFile, spec, items) -> row_delta.Head:
             return route.commit(memo, part, restamp=True)
         route = route.unusable()
     return route.commit(memo, route.write(refill.finish(memo)), restamp=True)
+
+
+def _reference_probe(
+    store: conform._MemoStore,
+    refill: conform.ReplayMemoRows,
+    label_map: Sequence[int],
+    outcome_map: Sequence[int],
+) -> tuple[bytearray, bytearray]:
+    """The flags `conform._probe_refill` must return, found with the probe a walk makes (`_MemoStore._locate`): each refill row in turn, its ids moved through the maps, kept at the newest live standing row of its window when that row settles alike, and taken, with that row named, when it does not; taken too where a label has no standing id, no live row holds the window, or its row is already named. Then every live standing row no refill row kept is named."""
+    dead = store.dead
+    named = bytearray(len(dead))
+    kept = bytearray(len(dead))
+    taken = bytearray(refill.rows)
+    keys = zip(*(map(label_map.__getitem__, column) for column in refill.columns))
+    for row, (key, value) in enumerate(zip(keys, map(outcome_map.__getitem__, refill.values))):
+        if -1 in key:
+            taken[row] = 1
+            continue
+        found = store._locate(key, dead)
+        if found is None or named[found[0]]:
+            taken[row] = 1
+            continue
+        at, part = found
+        if part.values[at - part.offset] == value:
+            kept[at] = 1
+        else:
+            named[at] = 1
+            kept[at] = 0
+            taken[row] = 1
+    return taken, bytearray(map(operator.not_, map(operator.or_, dead, kept)))
 
 
 def _memo_files(memo: conform.SettleMemoFile) -> dict[str, tuple[bytes, int]]:
@@ -1551,9 +1583,9 @@ class TestSettleMemoFile:
         whole = _base_bytes(memo)
         header = self._header(memo)
         index_bytes = header["slots"] * 4
-        for filler, problem in (
-            (1, "a probe chain past its rows"),
-            (header["rows"] + 5, "an id past its tables"),
+        for filler, problem, unreadable in (
+            (1, "a probe chain past its rows", "a probe chain past its rows"),
+            (header["rows"] + 5, "an id past its tables", "an index slot naming a row past its columns"),
         ):
             seeded()
             _rebased(memo, whole[:-index_bytes] + struct.pack("<I", filler) * header["slots"])
@@ -1564,8 +1596,52 @@ class TestSettleMemoFile:
             assert f"[warn] settle memo: {memo.path} retired ({problem})" in capsys.readouterr().err
             head = _replay(memo, spec, itertools.islice(_held(walker).items(), 1, None))
             assert head.generation == 1 and not head.segments
+            assert (
+                f"[warn] settle memo: {memo.path} did not read for the replay's compare ({unreadable}); the refill is written whole"
+                in capsys.readouterr().err
+            )
             after = conform._SettledWindowWalk(spec, frozenset(), {}, guard, memo=memo)
             assert after.walk_many(texts) == walked and after.fresh_windows == 1
+
+    def test_the_crates_compare_flags_the_rows_a_probe_of_the_store_flags(self, spec, guard, tmp_path):
+        """The crate's compare (`conform._probe_refill`, `kernel_exec.memo_compare`) returns, for every refill of a run of them, the flags a row-by-row probe of the mapped store gives (`_reference_probe`), over a memo that grows a segment a refill. The base holds no window naming one label, so a refill names a label the standing tables lack, and a later part lists it past the base's labels. Each refill holds a random share of the walk's windows in a random order, some settled to another outcome and some listed twice, the second time settled otherwise, so the compares meet rows a segment names dead, windows two parts hold, windows no part holds and windows the refill repeats."""
+        walk = conform._SettledWindowWalk(spec, frozenset(), {}, guard)
+        walk.walk_many(self._texts(spec, 3))
+        items = list(_held(walk).items())
+        outcomes = list(dict.fromkeys(outcome for _window, outcome in items))
+        absent = max({label for window, _outcome in items for label in window})
+        rng = random.Random(618)
+        memo = self._memo(tmp_path)
+        assert conform._write_settle_memo_base(
+            memo, *conform._memo_columns(item for item in items if absent not in item[0])
+        )
+        widest = lacking = flagged = 0
+        for _step in range(10):
+            chosen = rng.sample(items, rng.randrange(len(items) // 2, len(items)))
+            refilled = [
+                (window, rng.choice(outcomes) if rng.random() < 0.08 else outcome)
+                for window, outcome in chosen
+            ]
+            refilled += [(window, rng.choice(outcomes)) for window, _outcome in rng.sample(chosen, 5)]
+            refill = _replay_refill(refilled)
+            store = conform._MemoStore()
+            store.load(memo, spec, None, lambda item: (item, "", ""), every_stamp=True)
+            try:
+                label_map = [store.label_ids.get(label, -1) for label in refill.tables.table]
+                standing = {outcome[0]: outcome_id for outcome_id, outcome in enumerate(store.outcomes)}
+                outcome_map = [standing.get(item, -1) for item in refill.tables.items]
+                expected = _reference_probe(store, refill, label_map, outcome_map)
+                probed = conform._probe_refill(store, refill, label_map, outcome_map)
+                assert (probed.taken, probed.named) == expected
+                assert len(probed.taken) == refill.rows and len(probed.named) == len(store.dead)
+                assert probed.peaks.resident
+                widest = max(widest, len(store.parts))
+                lacking += -1 in label_map
+                flagged += probed.taken.count(1) + probed.named.count(1)
+            finally:
+                store.close()
+            _replay(memo, spec, refilled)
+        assert widest >= 4 and lacking and flagged
 
     def test_a_miss_through_a_full_run_of_rows_does_not_retire_a_valid_store(
         self, spec, guard, tmp_path, capsys

@@ -66,6 +66,7 @@ from engine.pipeline.model import (
     raw_rename_map,
 )
 from engine.tools import console
+from engine.tools.peak_rss import ReapedPeaks
 
 ZWNJ = "\u200c"
 ZWNJ_SENTINEL = "<zwnj>"
@@ -1864,7 +1865,7 @@ def read_replay_memo(stream: IO[bytes], spec: ResolvedSpec, config: str, name: o
 
 @dataclass(frozen=True)
 class ReplayCompare:
-    """What a full replay's absorb found comparing its refill with the standing content of its configuration's memo on the segment route (`compare_replay`): the segment to write (`segment`, None when the refill matches the standing content row for row, so the head alone is written), the rows it holds, the standing rows its dead bitmaps name, the windows the refill holds once a repeated one merges (`entries`), whether the columns compared whole (`fast`), and the seconds the compare took."""
+    """What a full replay's absorb found comparing its refill with the standing content of its configuration's memo on the segment route (`compare_replay`): the segment to write (`segment`, None when the refill matches the standing content row for row, so the head alone is written), the rows it holds, the standing rows its dead bitmaps name, the windows the refill holds once a repeated one merges (`entries`), whether the columns compared whole (`fast`), the seconds the compare took, and, when the crate probed the standing memo (`_probe_refill`), that process's own peaks (`probe`), which it reached while this process held the refill's columns."""
 
     segment: FinishedSettleMemo | None
     rows: int
@@ -1872,6 +1873,7 @@ class ReplayCompare:
     entries: int
     fast: bool
     seconds: float
+    probe: ReapedPeaks | None = None
 
 
 def compare_replay(
@@ -1881,7 +1883,7 @@ def compare_replay(
 
     The standing content is every row no dead bitmap names, whatever stamp or keys its part records (`_MemoStore.load` with `every_stamp`). A standing row whose window the refill settles to the same outcome is kept in place; every other standing row, changed, not in the refill, or an older row at a window a newer row holds, is named in the segment's dead bitmaps, a window several parts hold counting by the row a probe returns; the segment holds the refill's rows whose window no kept row holds, a later refill row at a window winning as `_memo_index` merges it. The head then records every part under the current stamp and keys (`SettleMemoRoute.commit` with `restamp`), so the memo serves the refill's windows, as a whole file of the refill would. A refill whose rows match the standing content row for row writes no segment.
 
-    When the standing memo is one part with nothing named and as many rows as the refill, the refill's columns are compared with its columns in order, a column at a time, each refill column moved into the standing id space (`_same_column`) (`fast`): equal key columns leave only the value column to compare, and a full replay over unchanged texts and crate, the landing pass's, compares equal and writes the head alone. Otherwise each refill row probes the standing memo (`_MemoStore._locate`). The compare holds the refill's columns, the standing memo's mapped pages, which are the page cache's, its `dead` and `reached` flags, and a named flag a standing row, with a kept flag a standing row and a taken flag a refill row on the probe path: where every window settles alike, the landing pass's case, that is 3 bytes a standing row where a base route holds an index of 2 to 4 slots of 4 bytes a row. To lay the segment out it copies the rows it takes out of the refill's columns, releasing each refill column once it is copied, so the caller must not read the refill afterward, and then indexes and filters the copy (`_refill_rows`, `_settle_memo_segment`): where nearly every window changed, the segment's columns and index stand where a base route's refill and index stand, with the flags and the filter beside them, so that route holds 4 to 6 bytes a row more than a base route.
+    When the standing memo is one part with nothing named and as many rows as the refill, the refill's columns are compared with its columns in order, a column at a time, each refill column moved into the standing id space (`_same_column`) (`fast`): equal key columns leave only the value column to compare, and a full replay over unchanged texts and crate, the landing pass's, compares equal and writes the head alone. Otherwise each refill row probes the standing memo, in a crate process (`_probe_refill`, `kernel_exec.memo_compare`), which makes the probe a walk's makes (`_MemoStore._locate`). The compare holds the refill's columns, the standing memo's mapped pages, which are the page cache's, its `dead` flags, and a named flag a standing row and a taken flag a refill row, with the crate's answer and its two copies while `kernel_exec.memo_compare` reads the flags out of it; on the probe path the crate process holds, beside it, every standing part's columns and index in its own heap, 22 to 30 bytes a standing row at the `H` width (`_write_settle_memo`), each segment's filter, with three flags a standing row and one a refill row, from its start until it has answered. To lay the segment out it copies the rows it takes out of the refill's columns, releasing each refill column once it is copied, so the caller must not read the refill afterward, and then indexes and filters the copy (`_refill_rows`, `_settle_memo_segment`): where nearly every window changed, the segment's columns and index stand where a base route's refill and index stand, with the flags and the filter beside them, so that route holds 4 to 6 bytes a row more than a base route.
     """
     started = time.perf_counter()
     store = _MemoStore()
@@ -1909,6 +1911,7 @@ def compare_replay(
         standing = len(store.dead)
         named = bytearray(standing)
         taken: bytearray | None = None
+        probe: ReapedPeaks | None = None
         fast = False
         if len(store.parts) == 1 and store.live == standing == rows and missing not in label_map:
             part = store.parts[0]
@@ -1924,17 +1927,18 @@ def compare_replay(
                 taken = named
         if taken is None:
             try:
-                taken, named = _probe_refill(store, refill, label_map, outcome_map)
-            except (IndexError, _ChainPastRows) as error:
+                probed = _probe_refill(store, refill, label_map, outcome_map)
+            except kernel_exec.MemoUnreadable as error:
                 print(
-                    f"[warn] settle memo: {memo.path} did not read for the replay's compare ({type(error).__name__}); the refill is written whole",
+                    f"[warn] settle memo: {memo.path} did not read for the replay's compare ({error}); the refill is written whole",
                     file=sys.stderr,
                     flush=True,
                 )
                 return None
+            taken, named, probe = probed.taken, probed.named, probed.peaks
         count = taken.count(1)
         if not count and not any(named):
-            return ReplayCompare(None, 0, 0, store.live, fast, time.perf_counter() - started)
+            return ReplayCompare(None, 0, 0, store.live, fast, time.perf_counter() - started, probe)
         kept = sum(map(operator.gt, map(operator.not_, store.dead), named))
         merged, columns, values = _refill_rows(store, refill, label_map, outcome_map, taken, count)
         del taken
@@ -1947,6 +1951,7 @@ def compare_replay(
             kept + segment.rows,
             fast,
             time.perf_counter() - started,
+            probe,
         )
     finally:
         store.close()
@@ -1964,34 +1969,46 @@ def _unnamed_outcome(spec: ResolvedSpec, outcomes: Iterable[_Outcome]) -> str | 
 
 def _probe_refill(
     store: _MemoStore, refill: ReplayMemoRows, label_map: Sequence[int], outcome_map: Sequence[int]
-) -> tuple[bytearray, bytearray]:
-    """`compare_replay`'s row-by-row compare: each refill row's window probed in the standing memo, the newest row no dead bitmap names at it kept when it settles alike, and named, with the refill row taken into the segment, when it does not; a refill row whose window no standing row holds, or whose standing row is already named, goes into the segment. Then every standing row no refill row kept is named. Returns a flag a refill row on the rows the segment takes, and the names, a flag a standing row."""
-    dead = store.dead
-    named = bytearray(len(dead))
-    kept = bytearray(len(dead))
-    taken = bytearray(refill.rows)
-    keys = zip(*(map(label_map.__getitem__, column) for column in refill.columns))
-    for row, (key, value) in enumerate(zip(keys, map(outcome_map.__getitem__, refill.values))):
-        if -1 in key:
-            taken[row] = 1
-            continue
-        found = store._locate(key, dead)
-        if found is None or named[found[0]]:
-            taken[row] = 1
-            continue
-        at, part = found
-        if part.values[at - part.offset] == value:
-            kept[at] = 1
-        else:
-            named[at] = 1
-            kept[at] = 0
-            taken[row] = 1
-    named = bytearray(map(operator.not_, map(operator.or_, dead, kept)))
-    return taken, named
+) -> kernel_exec.MemoCompared:
+    """`compare_replay`'s row-by-row compare, which the crate makes (`kernel_exec.memo_compare`, `engine/kernel-rs/src/settle_memo.rs`): each refill row's window probed in the standing memo, the newest row no dead bitmap names at it kept when it settles alike, and named, with the refill row taken into the segment, when it does not; a refill row whose window no standing row holds, or whose standing row is already named, goes into the segment. Then every standing row no refill row kept is named. Returns a flag a refill row on the rows the segment takes, and the names, a flag a standing row, beside the crate process's peaks. The crate reads the sections a probe reads, each part's columns, index and filter, through views over the store's mappings, with the store's dead flags, and the refill's columns through views over them; it makes the probe `_MemoStore._locate` makes. A standing memo whose index does not read, or a refill id past its map, raises `kernel_exec.MemoUnreadable`."""
+    dead = memoryview(store.dead)
+    parts = [
+        kernel_exec.MemoPartSections(
+            part.rows,
+            _width_of(part.columns[0]),
+            _width_of(part.values),
+            part.mask + 1,
+            part.labels,
+            part.blocks,
+            (
+                *(_memo_view(cast(_MemoColumn, column)) for column in part.columns),
+                _memo_view(cast(_MemoColumn, part.values)),
+                _memo_view(cast(_MemoColumn, part.index)),
+                b"" if part.filter is None else part.filter,
+                dead[part.offset : part.offset + part.rows],
+            ),
+        )
+        for part in store.parts
+    ]
+    return kernel_exec.memo_compare(
+        parts,
+        [*map(_memo_view, refill.columns), _memo_view(refill.values)],
+        rows=refill.rows,
+        width=_width_of(refill.columns[0]),
+        value_width=_width_of(refill.values),
+        label_map=label_map,
+        outcome_map=outcome_map,
+        block_rows=_ABSORB_BLOCK_ROWS,
+    )
 
 
 def _typecode_of(column: Sequence[int]) -> str:
     return column.format if isinstance(column, memoryview) else cast(array, column).typecode
+
+
+def _width_of(column: Sequence[int]) -> int:
+    """The bytes an id of `column` takes in a part: 2 for an `H` column, 4 for an `I` one."""
+    return array(_typecode_of(column)).itemsize
 
 
 def _same_column(mine: Sequence[int], theirs: Sequence[int], id_map: Sequence[int], rows: int) -> bool:

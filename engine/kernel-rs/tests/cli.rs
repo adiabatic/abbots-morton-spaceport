@@ -2062,3 +2062,150 @@ fn a_replay_with_a_memo_ceiling_answers_the_texts_an_uncapped_walk_answers() {
         "a refused command line writes nothing"
     );
 }
+
+/// Little-endian narrow ids, as a settle memo part and a refill's stream hold a column at the narrow width.
+fn narrow(ids: &[u16]) -> Vec<u8> {
+    ids.iter().flat_map(|id| id.to_le_bytes()).collect()
+}
+
+/// A base part's stream for `memo-compare` over `rows`, two-byte keys and values and an index of four slots, as `settle_memo::Part::read` takes it: the six key columns, the value column, the index, and a dead flag a row, none set. With `index`, the stream carries those slots in place of the ones the rows hash to.
+fn memo_part(rows: &[([u32; 6], u16)], index: Option<[u32; 4]>) -> Vec<u8> {
+    let mut stream = Vec::new();
+    for column in 0..6 {
+        let ids: Vec<u16> = rows
+            .iter()
+            .map(|(key, _)| u16::try_from(key[column]).expect("a narrow id"))
+            .collect();
+        stream.extend(narrow(&ids));
+    }
+    let values: Vec<u16> = rows.iter().map(|(_, value)| *value).collect();
+    stream.extend(narrow(&values));
+    let slots = index.unwrap_or_else(|| {
+        let mut slots = [0u32; 4];
+        for (row, (key, _)) in rows.iter().enumerate() {
+            let mut slot = (ams_kernel::settle_memo::key_hash(key) >> 62) as usize;
+            while slots[slot] != 0 {
+                slot = (slot + 1) & 3;
+            }
+            slots[slot] = u32::try_from(row + 1).expect("a small part");
+        }
+        slots
+    });
+    for slot in slots {
+        stream.extend(slot.to_le_bytes());
+    }
+    stream.extend(std::iter::repeat_n(0u8, rows.len()));
+    stream
+}
+
+/// A refill's stream for `memo-compare` over `rows` as one block: the six key columns' ids, then the values.
+fn memo_rows(rows: &[([u32; 6], u16)]) -> Vec<u8> {
+    let mut stream = Vec::new();
+    for column in 0..6 {
+        let ids: Vec<u16> = rows
+            .iter()
+            .map(|(key, _)| u16::try_from(key[column]).expect("a narrow id"))
+            .collect();
+        stream.extend(narrow(&ids));
+    }
+    let values: Vec<u16> = rows.iter().map(|(_, value)| *value).collect();
+    stream.extend(narrow(&values));
+    stream
+}
+
+fn run_fed(arguments: &[&str], input: &Path) -> Output {
+    Command::new(KERNEL)
+        .args(arguments)
+        .stdin(std::fs::File::open(input).expect("the input file opens"))
+        .output()
+        .expect("the binary runs on a pipe")
+}
+
+/// `memo-compare` reads its plan, each standing part from the path its plan line names and the refill from standard input, and answers one JSON line and the two flag arrays: here a base of two windows against a refill that settles the first alike, the second otherwise, and a third the base lacks. A base whose index holds no empty slot answers `unreadable` and exits 0 once it has read the refill to its end. A plan that names no readable part, a plan that does not parse and a refill shorter than its plan counts exit 1, and any other command line than one plan exits 2.
+#[test]
+fn a_memo_compare_answers_its_flags_or_that_the_memo_does_not_read() {
+    let root = scratch("cli-memo-compare");
+    let first = ([1, 2, 3, 4, 5, 6], 0);
+    let second = ([6, 5, 4, 3, 2, 1], 1);
+    let third = ([1, 1, 1, 1, 1, 1], 1);
+    let part = root.join("base.part");
+    std::fs::write(&part, memo_part(&[first, second], None)).expect("the scratch takes a part");
+    let rows = root.join("refill.rows");
+    std::fs::write(&rows, memo_rows(&[first, (second.0, 0), third]))
+        .expect("the scratch takes a refill");
+    let plan_over = |part: &Path, refill_rows: usize| {
+        format!(
+            "# ams-memo-compare/1\nrefill\t{refill_rows}\t2\t2\t8\nlabels\t0\t1\t2\t3\t4\t5\t6\noutcomes\t0\t1\npart\t{}\t2\t2\t2\t4\t7\t0\n",
+            word(part)
+        )
+    };
+    let plan = root.join("plan.tsv");
+    std::fs::write(&plan, plan_over(&part, 3)).expect("the scratch takes a plan");
+    let compared = run_fed(&["memo-compare", word(&plan)], &rows);
+    assert_eq!(compared.status.code(), Some(0), "{}", stderr_of(&compared));
+    assert!(compared.stderr.is_empty(), "{}", stderr_of(&compared));
+    let mut expected = b"{\"rows\":3,\"standing\":2,\"taken\":2,\"named\":1}\n".to_vec();
+    expected.extend([0, 1, 1, 0, 1]);
+    assert_eq!(compared.stdout, expected);
+
+    let full = root.join("full.part");
+    std::fs::write(&full, memo_part(&[first, second], Some([1, 1, 1, 1])))
+        .expect("the scratch takes a part");
+    std::fs::write(&plan, plan_over(&full, 3)).expect("the scratch takes a plan");
+    let unreadable = run_fed(&["memo-compare", word(&plan)], &rows);
+    assert_eq!(
+        unreadable.status.code(),
+        Some(0),
+        "{}",
+        stderr_of(&unreadable)
+    );
+    assert!(unreadable.stderr.is_empty(), "{}", stderr_of(&unreadable));
+    assert_eq!(
+        String::from_utf8_lossy(&unreadable.stdout),
+        "{\"unreadable\":\"a probe chain past its rows\"}\n"
+    );
+
+    std::fs::write(&plan, plan_over(&root.join("absent.part"), 3))
+        .expect("the scratch takes a plan");
+    let absent = run_fed(&["memo-compare", word(&plan)], &rows);
+    assert_eq!(absent.status.code(), Some(1));
+    assert!(
+        stderr_of(&absent).contains("absent.part"),
+        "the error names the part that does not open: {}",
+        stderr_of(&absent)
+    );
+    std::fs::write(&plan, plan_over(&part, 4)).expect("the scratch takes a plan");
+    let short = run_fed(&["memo-compare", word(&plan)], &rows);
+    assert_eq!(short.status.code(), Some(1));
+    assert!(
+        stderr_of(&short).contains("the refill ends inside the block at row 0 of 4"),
+        "{}",
+        stderr_of(&short)
+    );
+    assert!(short.stdout.is_empty(), "a failed compare answers nothing");
+    std::fs::write(&plan, "# ams-memo-compare/1\nrefill\t3\t2\t2\n")
+        .expect("the scratch takes a plan");
+    let malformed = run_fed(&["memo-compare", word(&plan)], &rows);
+    assert_eq!(malformed.status.code(), Some(1));
+    assert!(
+        stderr_of(&malformed).contains("a malformed plan line"),
+        "{}",
+        stderr_of(&malformed)
+    );
+    for tail in [
+        vec![],
+        vec![word(&plan), word(&plan)],
+        vec!["--timings"],
+        vec![word(&plan), "--timings"],
+    ] {
+        let mut arguments = vec!["memo-compare"];
+        arguments.extend(&tail);
+        let output = run_fed(&arguments, &rows);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{tail:?} is a usage error: {}",
+            stderr_of(&output)
+        );
+    }
+}
