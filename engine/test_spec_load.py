@@ -689,6 +689,19 @@ def test_closed_when_vocabulary(tmp_path):
     )
 
 
+def test_an_extend_split_is_not_in_the_grammar(tmp_path):
+    text = MINIMAL_RUNE + textwrap.dedent("""\
+        policy:
+          extend:
+          - {exit: baseline, by: 1, split: [1, 0], when: {right: {family: qsDay}}}
+        """)
+    error = load_tmp_error(tmp_path, {"qsIt": text})
+    assert any(
+        issue.path == "policy.extend[0].split" and "unknown key 'split'" in issue.message
+        for issue in error.issues
+    )
+
+
 def test_unlock_requires_exactly_one_grant(tmp_path):
     text = MINIMAL_RUNE.replace(
         "      exits:\n",

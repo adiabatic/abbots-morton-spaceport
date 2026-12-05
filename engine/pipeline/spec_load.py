@@ -609,7 +609,6 @@ def _stance_rows(raw: dict) -> dict[str, dict[str, set[str]]]:
 
 def _policy_record(kind: str, raw: dict, provenance: Provenance) -> PolicyRecord:
     ok = raw.get("ok")
-    split = raw.get("split")
     return PolicyRecord(
         kind=kind,
         when=_when(raw.get("when")),
@@ -624,7 +623,6 @@ def _policy_record(kind: str, raw: dict, provenance: Provenance) -> PolicyRecord
         ok=(ok[0], ok[1]) if ok else None,
         bind=raw.get("bind"),
         trim=raw.get("trim"),
-        split=(split[0], split[1]) if split else None,
         why=raw.get("why"),
         provenance=provenance,
     )
