@@ -1,4 +1,4 @@
-"""Tests for `engine/tools/bump_version.py`, over synthetic git trees: the X.YYY and X.Y.0 forms, what `--check` finds wrong in the version files and FONTLOG.md's newest entry, and what a bump writes and each refusal. `uv lock` is replaced by a stand-in that copies pyproject.toml's version into uv.lock."""
+"""Tests for `engine/tools/bump_version.py`, over synthetic git trees: the X.YYY and X.Y.0 forms, what `--check` finds wrong in the version files, FONTLOG.md's newest entry and the released entries, what a bump writes and each refusal, and what `--entry` names or refuses. `uv lock` is replaced by a stand-in that copies pyproject.toml's version into uv.lock."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def _commit(root: Path, *tags: str) -> None:
 
 @pytest.fixture
 def root(tmp_path) -> Path:
-    """A tree at 17.007, released, as is 17.006."""
+    """A tree at 17.007, released, whose release tag holds the FONTLOG.md it has, as does 17.006's."""
     root = tmp_path / "root"
     root.mkdir()
     _git(root, "init", "-q")
@@ -198,6 +198,67 @@ class TestCheck:
         assert "cannot list the release tags" in out
 
 
+class TestReleasedEntries:
+    def test_a_line_added_to_a_released_entry_is_named_with_its_line_and_tag(self, root, capsys):
+        _write(root, fontlog=FONTLOG.replace("Older.\n", "Older.\n\nA later thought.\n"))
+        code, out = _run(root, "--check", capsys=capsys)
+        assert code == 1
+        assert (
+            "FONTLOG.md:11: the 17.006 entry differs from its text at release/17.006, and a released entry never changes"
+            in out
+        )
+        assert "put what changed for the font's users in the commit message" in out
+
+    def test_a_removed_released_entry_is_named(self, root, capsys):
+        _write(root, fontlog=FONTLOG.split("### 17.006")[0])
+        code, out = _run(root, "--check", capsys=capsys)
+        assert code == 1
+        assert "FONTLOG.md: the 17.006 entry is missing" in out
+        assert "`git show release/17.006:FONTLOG.md`" in out
+
+    def test_the_text_outside_the_entries_and_the_blank_lines_after_one_may_change(self, root, capsys):
+        _write(root, fontlog=FONTLOG.replace("Much of it", "Most of it") + "\n\n")
+        assert _run(root, "--check", capsys=capsys)[0] == 0
+
+    def test_an_entry_is_compared_with_its_text_at_its_own_tag(self, root, capsys):
+        """17.006's tag holds an older FONTLOG.md, without the 17.007 entry, and the 17.007 entry is held to its own tag."""
+        _git(root, "tag", "-d", "release/17.006", "release/17.007")
+        _write(
+            root,
+            version="17.006",
+            fontlog=FONTLOG.split("### 17.007\n\nNewest.\n\n")[0] + FONTLOG.split("Newest.\n\n")[1],
+        )
+        _commit(root, "17.006")
+        _write(root)
+        _commit(root, "17.007")
+        assert _run(root, "--check", capsys=capsys)[0] == 0
+        _write(root, fontlog=FONTLOG.replace("Newest.", "Newest, edited."))
+        code, out = _run(root, "--check", capsys=capsys)
+        assert code == 1
+        assert "the 17.007 entry differs from its text at release/17.007" in out
+        assert "17.006" not in out
+
+    def test_an_entry_edited_after_its_release_is_held_to_its_recorded_digest(
+        self, root, capsys, monkeypatch
+    ):
+        _write(root, fontlog=FONTLOG.replace("Older.", "Older, edited before the freeze."))
+        changelog = bump_version.changelog_entries((root / "FONTLOG.md").read_text())
+        assert changelog is not None
+        edited = next(entry for entry in changelog[1] if entry.version == "17.006")
+        monkeypatch.setattr(
+            bump_version, "EDITED_AFTER_RELEASE", {"17.006": bump_version.entry_digest(edited)}
+        )
+        assert _run(root, "--check", capsys=capsys)[0] == 0
+        _write(root, fontlog=FONTLOG.replace("Older.", "Older, edited again."))
+        code, out = _run(root, "--check", capsys=capsys)
+        assert code == 1
+        assert "FONTLOG.md:11: the 17.006 entry has changed, and a released entry never changes" in out
+
+    def test_a_released_version_the_tag_logged_nowhere_needs_no_entry(self, root, capsys):
+        _git(root, "tag", "release/16.000")
+        assert _run(root, "--check", capsys=capsys)[0] == 0
+
+
 class TestBump:
     def test_minor_writes_the_three_files_and_opens_an_empty_entry_under_the_changelog_heading(
         self, root, capsys
@@ -278,6 +339,32 @@ class TestBump:
         out = capsys.readouterr().err
         assert code == 1
         assert "uv.lock: `uv lock` did not bring the project's version to 17.8.0 (no network)" in out
+
+
+class TestEntry:
+    def test_a_released_newest_entry_is_refused_with_what_to_do_instead(self, root, capsys):
+        code, out = _run(root, "--entry", capsys=capsys)
+        assert code == 1
+        assert (
+            "FONTLOG.md:7: the newest entry, `### 17.007`, is released (release/17.007), and a released entry never changes"
+            in out
+        )
+        assert "`make bump-minor`" in out
+
+    def test_an_unreleased_newest_entry_is_named_with_the_release_it_follows(self, root, capsys):
+        _run(root, "minor", capsys=capsys)
+        code, out = _run(root, "--entry", capsys=capsys)
+        assert code == 0
+        assert out.startswith(
+            "FONTLOG.md:7: `### 17.008` is unreleased; write what changed for the font's users since release/17.007 under it."
+        )
+
+    def test_a_check_problem_refuses(self, root, capsys):
+        _run(root, "minor", capsys=capsys)
+        _write(root, version="17.008", lock="17.7.0", fontlog=(root / "FONTLOG.md").read_text())
+        code, out = _run(root, "--entry", capsys=capsys)
+        assert code == 1
+        assert "run `uv lock`" in out
 
 
 class TestOpenEntry:
