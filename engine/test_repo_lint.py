@@ -140,7 +140,64 @@ def test_markdownlint_runs_for_real_and_catches_an_unaligned_table(tmp_path):
     assert all("MD060" in violation.message for violation in found)
 
 
+# --- md-hard-wrap ---
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "One paragraph on one line.\n\nAnother.\n",
+        "- an item\n- another\n  - nested\n1. numbered\n",
+        "Text:\n\n```sh\nline one\nline two\n```\n",
+        "~~~\na\nb\n~~~\n",
+        "| a | b |\n| - | - |\n| c | d |\n",
+        "# Heading\nText right under it.\n",
+        "Text\n---\n",
+        "---\nname: skill\ndescription: x\n---\n\nBody.\n",
+        "<details>\n<summary>More</summary>\nhidden text\n</details>\n",
+        "> a quoted\n> poem\n",
+        "A line with a hard break  \ncontinues here.\n",
+        "A line with a backslash break\\\ncontinues here.\n",
+        "[ref]: https://example.com\n[other]: https://example.org\n",
+        "- item\n\n  A second paragraph of the item.\n",
+    ],
+)
+def test_markdown_with_no_wrapped_paragraph_passes(text):
+    assert list(rl.hard_wrapped_lines(text)) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        ("A paragraph that goes on\nonto a second line.\n", [2]),
+        ("- an item that goes on\n  onto a second line\n- next\n", [2]),
+        ("1. a step\n   that wraps\n   twice\n", [2, 3]),
+        ("Intro.\n\n- item\n  - nested\n  Lazy continuation of the nested item.\n", [5]),
+        ("```\ncode\n```\nText that\nwraps.\n", [5]),
+    ],
+)
+def test_a_wrapped_paragraph_or_list_item_is_found_at_its_continuation_line(text, lines):
+    assert list(rl.hard_wrapped_lines(text)) == lines
+
+
+def test_the_hard_wrap_rule_names_the_line_to_join(tmp_path):
+    tree = _tree(tmp_path, {"doc/a.md": "Para\ngraph.\n", "b.py": "x = 1\ny = 2\n"})
+    (violation,) = rl.lint(tree, ["md-hard-wrap"])
+    assert (violation.path, violation.line) == ("doc/a.md", 2)
+    assert "on line 1" in violation.message
+
+
 # --- lint, main and the hook ---
+
+
+def test_main_exits_1_and_prints_each_violation(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, {"doc/a.md": "Para\ngraph.\n"})
+    monkeypatch.setattr(rl, "ROOT", tmp_path)
+    assert rl.main(["--rule", "md-hard-wrap"]) == 1
+    assert "doc/a.md:2: md-hard-wrap:" in capsys.readouterr().out
+    (tmp_path / "doc" / "a.md").write_text("Paragraph.\n")
+    assert rl.main(["--rule", "md-hard-wrap"]) == 0
+    assert "make lint: clean" in capsys.readouterr().out
 
 
 def test_the_module_runs_as_a_script_entry_point():

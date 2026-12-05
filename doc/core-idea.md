@@ -91,6 +91,7 @@ No single source decides correctness. Correctness has **tiers**, and each tier h
 2. **Objective defects: joins that are broken.** Even within the permitted rules, shaping can produce results that are plainly wrong, for example:
    - Two near-vertical runes set immediately adjacent, so the join reads as one thick stroke instead of two runes.
    - A rune drawn in a stance _shaped to join_ its neighbor at a particular height, when the neighbor can’t accept a join at that height. The join reaches for an attachment that does not exist.
+
    These are not matters of taste. A good design makes them structurally impossible or detects them automatically. The author should never have to find them by eye.
 
 3. **Discretionary joins: taste.** Many joins are _permitted_ by the rules, but the author **disallows** them because they would be awkward to write by hand or look ugly. The author’s judgment decides these. The to-do-list verdicts map onto the tiers: “wrong” is a violated mandatory join or an objective defect; “right” and “fine either way” are discretionary calls that match taste or are acceptable.

@@ -122,7 +122,6 @@ Git holds the history, so a checked-in note earns its place only by recording th
 ### Markdown documents
 
 - Sentence case for titles.
-- No hard-wrapping: each paragraph or list item is one line.
 
 ## Commit messages
 

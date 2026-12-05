@@ -128,8 +128,75 @@ def rule_markdownlint(tree: Tree) -> Iterator[Violation]:
         )
 
 
+# --- md-hard-wrap ---------------------------------------------------------------------------------
+
+_FENCE = re.compile(r"^ *(`{3,}|~{3,})")
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
+_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+_RULE_LINE = re.compile(r"^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|=+\s*)$")
+_LINK_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:")
+
+
+def hard_wrapped_lines(text: str) -> Iterator[int]:
+    """Yield the 1-based number of each line that continues the paragraph or list item on the line before it. A line ending in a hard break (two spaces or a backslash) is a deliberate break, not a wrap. Fenced code, HTML blocks, tables, headings, link definitions and YAML front matter hold no paragraph text, and a blockquote keeps the lines of what it quotes."""
+    lines = text.split("\n")
+    start = 0
+    if lines and lines[0].strip() == "---":
+        for index in range(1, len(lines)):
+            if lines[index].strip() in ("---", "..."):
+                start = index + 1
+                break
+    fence: str | None = None
+    in_html = False
+    open_paragraph = False
+    for index in range(start, len(lines)):
+        line = lines[index]
+        stripped = line.strip()
+        if fence is not None:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+            continue
+        if not stripped:
+            open_paragraph = in_html = False
+            continue
+        if in_html:
+            continue
+        if (opened := _FENCE.match(line)) is not None:
+            fence = opened.group(1)
+            open_paragraph = False
+        elif stripped.startswith("<"):
+            in_html = True
+            open_paragraph = False
+        elif (
+            stripped.startswith(("|", ">"))
+            or _HEADING.match(line)
+            or _RULE_LINE.match(line)
+            or _LINK_DEFINITION.match(line)
+        ):
+            open_paragraph = False
+        else:
+            if open_paragraph and not _LIST_ITEM.match(line):
+                yield index + 1
+            open_paragraph = not line.endswith(("  ", "\\"))
+
+
+def rule_md_hard_wrap(tree: Tree) -> Iterator[Violation]:
+    for rel in tree.matching("*.md"):
+        text = tree.text(rel)
+        if text is None:
+            continue
+        for number in hard_wrapped_lines(text):
+            yield Violation(
+                rel,
+                number,
+                "md-hard-wrap",
+                f"this line continues the paragraph or list item on line {number - 1}; join the two lines with a space, since every Markdown paragraph and list item here is one line",
+            )
+
+
 RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "markdownlint": rule_markdownlint,
+    "md-hard-wrap": rule_md_hard_wrap,
 }
 
 
