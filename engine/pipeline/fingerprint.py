@@ -12,9 +12,9 @@ The human-reviewed contact allow-list has a prose-insensitive digest, like the r
 
 The full font compile reads the non-Quikscript part of the font beside the runes (`font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. They reach the run_build skip key alone, one line per file (`font_data_lines`, labeled `<label>#font`), and a moved font-data line, like a moved kern line, makes the cycle recompile the font over the tables on disk (`artifact_cycle.kern_only_rebuild`). glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to it, the angle parentheses and `space` among its records, rebuilds the tables. The review corpus's `font_inputs` component holds the font-data lines, so a Latin glyph edit rebuilds the corpus.
 
-A rune's `kern` block reaches no table, no settlement and nothing the review corpus shows, so it is in no key built from `rune_file_digest`: not the `data` component, the tables' stamp, the settle memo's family keys (`rune_digests`), or the string replay's and deep replay's narrowing. It reaches the run_build skip key alone, through one line per rune (`kern_lines`, `rune_kern_digest`: the records less their `why`), so a kern edit rebuilds the font and nothing else (`artifact_cycle.kern_only_rebuild`). The engine suite's input closure hashes rune files whole, kern block included (`rune_document_digest`), because a test can read any part of a file.
+A rune's `kern` block reaches no table, no settlement and nothing the review corpus shows, so it is in no key built from `rune_file_digest`: not the `data` component, the tables' stamp, or the string replay's and deep replay's narrowing (`rune_digests`). It reaches the run_build skip key alone, through one line per rune (`kern_lines`, `rune_kern_digest`: the records less their `why`), so a kern edit rebuilds the font and nothing else (`artifact_cycle.kern_only_rebuild`). The engine suite's input closure hashes rune files whole, kern block included (`rune_document_digest`), because a test can read any part of a file.
 
-The other data inputs have prose-insensitive digests too, chosen by `_data_digest`. A schema under engine/schema/ is hashed by `schema_file_digest`: its parsed JSON with key order kept and every `title` and `description` annotation removed from the positions where a schema sits. `spec_load._SchemaValidator._ANNOTATIONS` declares these as annotations, and its standard validator's `VALIDATORS` dispatch does not evaluate them. A property named `description` stays, because the projection removes keywords from schemas and never names from `properties`; engine/schema/script.schema.json declares one. The `$schema` and `$id` metadata stay too, because they identify the dialect and reference scope. The registry, glyph_data/script.yaml, and glyph_data/punctuation.yaml are hashed by `yaml_data_digest`, their parsed documents with key order kept, which drops comments and formatting and nothing else. Key order stays because no reader of these files has been shown not to depend on it, so a pure reorder still moves the digest. A file that fails to parse is hashed raw. `data_path_lines` hashes every data input this way wherever one reaches a key: the `data` component and the run_build skip key, `tables_value` and `run_build.locality_lines`, and the `data` line of the settle memo's stamp (`settle_memo_keys.stamped_data_paths`). Rewording a schema hover or a comment in one of these files therefore moves none of them.
+The other data inputs have prose-insensitive digests too, chosen by `_data_digest`. A schema under engine/schema/ is hashed by `schema_file_digest`: its parsed JSON with key order kept and every `title` and `description` annotation removed from the positions where a schema sits. `spec_load._SchemaValidator._ANNOTATIONS` declares these as annotations, and its standard validator's `VALIDATORS` dispatch does not evaluate them. A property named `description` stays, because the projection removes keywords from schemas and never names from `properties`; engine/schema/script.schema.json declares one. The `$schema` and `$id` metadata stay too, because they identify the dialect and reference scope. The registry, glyph_data/script.yaml, and glyph_data/punctuation.yaml are hashed by `yaml_data_digest`, their parsed documents with key order kept, which drops comments and formatting and nothing else. Key order stays because no reader of these files has been shown not to depend on it, so a pure reorder still moves the digest. A file that fails to parse is hashed raw. `data_path_lines` hashes every data input this way wherever one reaches a key: the `data` component and the run_build skip key, `tables_value` and `run_build.locality_lines`. Rewording a schema hover or a comment in one of these files therefore moves none of them.
 
 `code_file_digest` projects code files the same way. A `.py` file is hashed as its syntax tree with every docstring's text set to None, and a `.rs` file with its whole-line `//` comments removed, so rewording either moves no key built by `path_lines` or `hash_paths`. Everything the interpreter or compiler sees stays in: every identifier, every non-docstring string constant (matchers compare against error text), every annotation, default, and decorator, and every Rust code line including its trailing comment. The presence of each docstring stays too. A file that fails to parse or decode is hashed as raw bytes, as `_projected_digest` does, so the failure stays visible. Every other file type that reaches `path_lines`, such as the app's static files and the crate's manifest and lock, is hashed raw by `file_sha256`.
 
@@ -33,7 +33,6 @@ import functools
 import hashlib
 import json
 import struct
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -334,20 +333,6 @@ def kern_only_lookups(table: Any) -> frozenset[int]:
         for i in record.Feature.LookupListIndex
     ]
     return frozenset(reached(kern_roots) - reached(other_roots))
-
-
-@dataclass(frozen=True)
-class EnvironmentStamp:
-    """A whole-store stamp kept as `label\\tdigest` lines, one for each input it covers. `value`, the digest of `lines`, is what a store records.
-
-    The settle memo's stamp takes this form (`settle_memo_keys.settle_memo_stamp`).
-    """
-
-    lines: tuple[str, ...]
-
-    @property
-    def value(self) -> str:
-        return digest_lines(self.lines)
 
 
 def cursive_anchor_map(font) -> dict[str, list]:
@@ -655,7 +640,7 @@ def _data_digest(root: Path, path: Path, runes: set[Path]) -> str:
 
 
 def data_path_lines(repo_root: Path, paths: Iterable[Path]) -> list[str]:
-    """Return the sorted `label\\tdigest` lines for `paths`, one per existing file, each hashed as `_data_digest` says. `data_lines` passes every data input; the settle memo's stamp passes the subset it covers (`settle_memo_keys.stamped_data_paths`)."""
+    """Return the sorted `label\\tdigest` lines for `paths`, one per existing file, each hashed as `_data_digest` says. `data_lines` passes every data input."""
     root = Path(repo_root)
     runes = set(rune_paths(root))
     return sorted(
@@ -675,7 +660,7 @@ def data_value(repo_root: Path) -> str:
 
 
 def rune_digests(repo_root: Path) -> dict[str, str]:
-    """Return every rune file's `rune_file_digest`, keyed by family name (the file stem, which spec_load checks against the `rune:` field). The settle memo invalidates per family on these (`settle_memo_keys.settle_family_keys`)."""
+    """Return every rune file's `rune_file_digest`, keyed by family name (the file stem, which spec_load checks against the `rune:` field). The string replay narrows its walk on these (`run_build.replay_families`)."""
     return {path.stem: rune_file_digest(path) for path in rune_paths(Path(repo_root)) if path.is_file()}
 
 

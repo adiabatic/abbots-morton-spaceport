@@ -1,12 +1,12 @@
 """Checks that `fingerprint.GATE_SIDE_CODE_MODULES` and `run_build.TABLE_BUILD_CODE_MODULES` match the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes.
 
-`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`). Reusing the tables and Senior-Regular.otf on disk, as `run_build --gates-only` and `--conform-only` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list. Like `engine/test_settle_memo_code_closure.py`, it works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run`, or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
+`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`). Reusing the tables and Senior-Regular.otf on disk, as `run_build --gates-only` and `--conform-only` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run`, or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
 
-The reverse also holds: every entry on the list must be a module the driver reaches, so the list names only modules the gates run. The list is also checked against `settle_memo_keys.SETTLE_MEMO_CODE_PATHS`, because a gate-side module named there would drop every settle memo on a gate edit for no benefit.
+The reverse also holds: every entry on the list must be a module the driver reaches, so the list names only modules the gates run.
 
 The font compile's generic assembly (`font_assembly`, `glyph_records`, `departure_mono_import`) is package modules under engine/pipeline, which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline and engine/validation) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash.
 
-`TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES` as engine/test_settle_memo_code_closure.py does, with the same check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
+`TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, with a check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from engine.pipeline import fingerprint, run_build, settle_memo_keys
+from engine.pipeline import fingerprint, run_build
 from engine.test_review_code_closure import BUILD_ENTRY_MODULES as CORPUS_ENTRY_MODULES
 from engine.test_review_code_closure import WIDTH_AND_TELEMETRY_MODULES
 
@@ -269,15 +269,6 @@ def test_every_roster_entry_is_reached_from_the_driver():
     assert (
         strays == []
     ), f"named in GATE_SIDE_CODE_MODULES but unreachable from {BUILD_DRIVER.name}: {', '.join(strays)}"
-
-
-def test_the_gate_side_is_outside_the_settle_memo_stamp():
-    named = {REPO_ROOT / relative for relative in settle_memo_keys.SETTLE_MEMO_CODE_PATHS}
-    inside = sorted(str(path.relative_to(REPO_ROOT)) for path in _gate_side_paths() & named)
-    assert inside == [], (
-        "these gate-side modules ride SETTLE_MEMO_CODE_PATHS, so every edit to one drops every settle memo for "
-        f"nothing, since no settlement runs them: {', '.join(inside)}"
-    )
 
 
 def _table_build_reach() -> tuple[set[Path], set[str]]:

@@ -5,11 +5,9 @@ No test skips. On a machine without `cargo` these tests fail with the remedy `Ke
 
 import ast
 import fcntl
-import io
 import itertools
 import json
 import os
-import re
 import shutil
 import signal
 import stat
@@ -33,7 +31,6 @@ from engine.pipeline import (
     run_build,
     run_build_gates,
     settle,
-    settle_memo_keys,
     spec_load,
 )
 from engine.pipeline import table as table_module
@@ -88,56 +85,6 @@ except KeyboardInterrupt:
     for reader in readers:
         reader.join(10)
     print("interrupted", sum(reader.is_alive() for reader in readers), flush=True)
-"""
-
-
-_ORPHANED_WORKERS = """
-import multiprocessing
-import os
-import signal
-import time
-
-from engine.pipeline import kernel_exec, run_build
-
-
-def park(where):
-    state = run_build._REPLAY_WORKER
-    state.reports.put((where, os.getpid()))
-    if where == "slot":
-        state.gate.acquire()
-    elif where == "verdict":
-        state.decided.wait()
-    elif where == "walk":
-        spawn = kernel_exec._spawn_kernel
-
-        def spawned(arguments, **rest):
-            process = spawn(arguments, **rest)
-            state.reports.put(("crate", process.pid))
-            return process
-
-        kernel_exec._spawn_kernel = spawned
-        kernel_exec.stream_payloads(
-            ["memo"],
-            lambda _name, source: source.read(),
-            lambda pipes: kernel_exec._run_kernel_reaped(
-                ["/bin/sleep", "120"], "replay-strings", timeout=600, payloads=pipes
-            ),
-        )
-
-
-if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    context = multiprocessing.get_context("spawn")
-    gate, reports, decided = context.Semaphore(0), context.Queue(), context.Event()
-    shared = (gate, reports, decided, context.Value("b", 0), context.Value("i", 0), 4, False)
-    pool = run_build._spawn_pool(4, 4, initializer=run_build._replay_worker_init, initargs=(False, "spec.json", *shared))
-    for where in ("slot", "verdict", "walk"):
-        pool.submit(park, where)
-    for _ in range(4):
-        print(*reports.get(), flush=True)
-    pool.submit(park, "idle").result()
-    print(*reports.get(), flush=True)
-    time.sleep(600)
 """
 
 
@@ -2048,65 +1995,6 @@ class TestTheStringReplay:
             with pytest.raises(ValueError, match="one symbol"):
                 walk(last=refused)
 
-    def test_the_builds_walk_hands_each_configuration_its_window_memo(self, tables_dir):
-        """`replay_memo_walk` hands each configuration's reader that configuration's window memo, under the head `conform.absorb_replay_memo` reads, whose row count is the walk's window count. The counts match a walk through `replay_strings`, which writes no memo, and neither walk leaves a memo beside the tables."""
-        answered = kernel_exec.replay_strings(
-            SPEC, tables_dir, conform.SETTLEMENT_CONFIGS, max_length=3, families=None, threads=2
-        )
-        for config in conform.SETTLEMENT_CONFIGS:
-            walked = kernel_exec.replay_memo_walk(
-                kernel_exec._spec_dump(SPEC),
-                tables_dir,
-                config,
-                max_length=3,
-                symbols=len(conform.spec_alphabet(SPEC)),
-                read=lambda source: source.read(),
-            )
-            marker, _, head = walked.memo.split(b"\n", 1)[0].decode().partition("\t")
-            assert marker == f"# {kernel_exec.REPLAY_MEMO_FORMAT}"
-            assert json.loads(head)["config"] == config
-            assert json.loads(head)["rows"] == walked.counts["windows"]
-            assert walked.counts == answered[config]
-        assert not list(tables_dir.glob("replay-windows-*.bin"))
-
-    def test_the_builds_walk_reads_its_window_memo_from_a_pipe(self, tables_dir, monkeypatch):
-        """`replay_memo_walk`, the build's walk of one configuration, names its window memo to the crate as `--memo-file=` on a pipe the crate inherits: while the walk's reader reads, nothing stands in the tables directory at the configuration's memo path (`replay_memo_dump`) or as a FIFO, and the reader receives the memo from its head line on, beside the counts a walk without a memo answers."""
-        reaped = kernel_exec._run_kernel_reaped
-        arguments: list[list[str]] = []
-        monkeypatch.setattr(
-            kernel_exec,
-            "_run_kernel_reaped",
-            lambda command, verb, **rest: (arguments.append(list(command)), reaped(command, verb, **rest))[1],
-        )
-        seen: list[list[str]] = []
-
-        def read(source):
-            first = source.read(1)
-            seen.append(
-                sorted(
-                    entry.name
-                    for entry in tables_dir.iterdir()
-                    if entry.name.startswith("replay-windows-") or stat.S_ISFIFO(entry.lstat().st_mode)
-                )
-            )
-            return first + source.read()
-
-        walked = kernel_exec.replay_memo_walk(
-            kernel_exec._spec_dump(SPEC),
-            tables_dir,
-            "ss03",
-            max_length=3,
-            symbols=len(conform.spec_alphabet(SPEC)),
-            read=read,
-        )
-        bare = kernel_exec.replay_strings(SPEC, tables_dir, ["ss03"], max_length=3, families=None, threads=1)
-        walk, _bare = arguments
-        (memo_flag,) = [argument for argument in walk if argument.startswith("--memo-")]
-        assert memo_flag.startswith("--memo-file=/dev/fd/"), memo_flag
-        assert seen == [[]]
-        assert walked.memo.startswith(f"# {kernel_exec.REPLAY_MEMO_FORMAT}\t".encode())
-        assert walked.counts == bare["ss03"]
-
     def test_a_memo_ceiling_reaches_the_verb_and_moves_only_the_settle_count(self, tables_dir, monkeypatch):
         """`memo_windows` is passed as `--memo-windows=`. A capped walk covers the same texts and skips as the uncapped walk and settles more windows, because a window met again after the memo is released is settled again. A ceiling below one window raises `ValueError` before any process starts."""
         uncapped = kernel_exec.replay_strings(
@@ -2304,210 +2192,6 @@ class TestTheReplayStage:
             (run_build.REPLAY_POOL_UNIT, 3, {"per walk": 3_000_000_000})
         ]
 
-    @staticmethod
-    def _in_threads(monkeypatch):
-        """Run a full replay's absorb workers as threads of this process, so a stubbed walk and footprint reach them: the spawn pool becomes a thread pool that runs the same initializer, whose marks this undoes when the test ends."""
-        from concurrent.futures import ThreadPoolExecutor
-
-        monkeypatch.setattr(kernel_exec, "_BUILT", kernel_exec._BUILT)
-        monkeypatch.setattr(run_build, "_REPLAY_WORKER", None)
-        monkeypatch.setattr(
-            run_build,
-            "_spawn_pool",
-            lambda jobs, units, *, initializer=None, initargs=(): ThreadPoolExecutor(
-                max_workers=units, initializer=initializer, initargs=initargs
-            ),
-        )
-
-    @staticmethod
-    def _walked(asked: list, peak: int = 400_000_000, refused: str | None = None):
-        """A stubbed `kernel_exec.replay_memo_walk` that records each call's spec dump and configuration and hands the worker's reader an empty window memo, or for `refused` a stream with no head, as a walk the crate never wrote a memo for gives."""
-        from engine.tools.peak_rss import ReapedPeaks
-
-        def walk(spec_path, out_dir, config, *, max_length, symbols, read, cache_stats=False):
-            asked.append((spec_path, config))
-            head = json.dumps(
-                {"config": config, "max_length": max_length, "rows": 0, "labels": 0, "records": 0, "width": 2}
-            )
-            memo = b"" if config == refused else f"# {kernel_exec.REPLAY_MEMO_FORMAT}\t{head}\n".encode()
-            return kernel_exec.ReplayWalk(
-                {"texts": 1, "windows": 1, "skipped": 0},
-                (f"[t] replay[{config}] 0.1s", "[t] replay_total 0.1s"),
-                ReapedPeaks(peak, peak - 1, 1.0),
-                read(io.BytesIO(memo)),
-            )
-
-        return walk
-
-    def test_each_walk_and_each_absorb_that_answers_records_its_own_peak(self, monkeypatch, tmp_path, capsys):
-        """A full replay records one `replay-walk` observation a configuration, that walk's own crate peak, and one `<config> absorb` observation of the `replay-absorb` record a worker that read its memo whole, its peak footprint, the row `make job-costs` reads it under; an absorb whose memo the crate never wrote, here the last configuration's, warns, records nothing and writes no file, and the other configurations' files move into place. Each walk's `[t]` lines come out tagged with its configuration where they carry no bracket. The workers run as threads, so the stubbed walk and footprint reach them."""
-        from engine.tools import calibrate_budgets, cycle_timings
-
-        self._in_threads(monkeypatch)
-        asked: list = []
-        refused = conform.SETTLEMENT_CONFIGS[-1]
-        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
-        monkeypatch.setattr(kernel_exec, "replay_memo_walk", self._walked(asked, refused=refused))
-        monkeypatch.setattr(run_build, "peak_footprint_self_bytes", lambda: 315_000_000)
-        digests = {name: f"d-{name}" for name in SPEC.runes}
-        inputs = settle_memo_keys.SettleMemoInputs(rune_digests=dict(digests), code="code", data="data")
-        assert run_build.run_replay_strings(SPEC, tmp_path, None, memo_inputs=inputs)["pass"]
-        records = cycle_timings.load_pool_records(cycle_timings.JOURNAL)
-        assert [
-            record["worker_peak_rss_bytes"]
-            for record in records
-            if record["unit"] == run_build.REPLAY_POOL_UNIT
-        ] == [dict.fromkeys(conform.SETTLEMENT_CONFIGS, 400_000_000)]
-        absorbs = [record for record in records if record["unit"] == run_build.REPLAY_ABSORB_POOL_UNIT]
-        assert [record["worker_peak_rss_bytes"] for record in absorbs] == [
-            {f"{config} absorb": 315_000_000 for config in conform.SETTLEMENT_CONFIGS if config != refused}
-        ]
-        assert [record["worker_reading"] for record in absorbs] == ["footprint"]
-        assert any(run_build.REPLAY_ABSORB_POOL_UNIT in unit.pool_units for unit in calibrate_budgets.UNITS)
-        memos = conform.settle_memo_files(tmp_path, SPEC, inputs)
-        assert [config for config, memo in memos.items() if conform.settle_memo_standing(memo)] == [
-            config for config in conform.SETTLEMENT_CONFIGS if config != refused
-        ]
-        captured = capsys.readouterr()
-        assert "not absorbed" in captured.out and f"replay-windows-{refused}.bin" in captured.out
-        assert "[t] replay[ss03] 0.1s" in captured.err and "[t] replay_total[ss03] 0.1s" in captured.err
-        assert not list(tmp_path.glob("replay-windows-*")) and not list(tmp_path.glob("*.tmp"))
-
-    def test_a_second_full_replay_that_settles_every_window_alike_commits_each_head_alone(
-        self, monkeypatch, tmp_path, capsys
-    ):
-        """The parent commits each configuration's settle memo head once every walk has passed: the first full replay over a tree with no memo writes each configuration's refill as generation 0's base (`wrote=base reason=first`), and a second whose refill settles every window as the memo holds it commits each head alone (`wrote=head`), the base keeping its inode and modification time, with the plan's route counts on `[t] settle_memo_plan`. That line's seconds are the time the plan really took, so the match takes any value in the form `console.timing` writes and the whole of the rest of the line."""
-        self._in_threads(monkeypatch)
-        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
-        monkeypatch.setattr(kernel_exec, "replay_memo_walk", self._walked([]))
-        inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-        memos = conform.settle_memo_files(tmp_path, SPEC, inputs)
-        assert run_build.run_replay_strings(SPEC, tmp_path, None, memo_inputs=inputs)["pass"]
-        first = capsys.readouterr().out
-        assert re.search(
-            rf"^\[t\] settle_memo_plan \d+\.\ds segment_routes=0 base_routes={len(memos)} first={len(memos)} unusable=0 fold=0$",
-            first,
-            re.MULTILINE,
-        )
-        bases = {}
-        for config, memo in memos.items():
-            assert f"[t] settle_memo_emit {config} " in first and conform.settle_memo_standing(memo)
-            head = row_delta.read_head(tmp_path, memo.path.name)
-            assert head is not None and not head.segments
-            status = (tmp_path / head.base.name).stat()
-            bases[config] = (head.base.name, status.st_ino, status.st_mtime_ns)
-        assert first.count("wrote=base reason=first") == len(memos)
-        assert run_build.run_replay_strings(SPEC, tmp_path, None, memo_inputs=inputs)["pass"]
-        second = capsys.readouterr().out
-        assert f"segment_routes={len(memos)} base_routes=0 first=0 unusable=0 fold=0" in second
-        assert second.count("wrote=head") == len(memos)
-        for config, memo in memos.items():
-            head = row_delta.read_head(tmp_path, memo.path.name)
-            assert head is not None and not head.segments and conform.settle_memo_standing(memo)
-            status = (tmp_path / head.base.name).stat()
-            assert (head.base.name, status.st_ino, status.st_mtime_ns) == bases[config]
-
-    def test_the_workers_take_the_parents_build_and_spec_dump(self, monkeypatch, tmp_path):
-        """The parent builds the kernel and dumps the spec once, and its workers' initializer marks the kernel built only from the parent's word: every walk gets the parent's spec dump, no worker dumps one of its own, and an initializer told the parent never built leaves `_BUILT` as it was, so a worker cannot skip cargo after a crate edit."""
-        self._in_threads(monkeypatch)
-        asked: list = []
-        built: list = []
-        dumps: list = []
-        dump = tmp_path / "parent-spec.json"
-        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: built.append("built"))
-        monkeypatch.setattr(kernel_exec, "_spec_dump", lambda spec: (dumps.append(spec), dump)[1])
-        monkeypatch.setattr(kernel_exec, "replay_memo_walk", self._walked(asked))
-        memos = conform.settle_memo_files(
-            tmp_path, SPEC, settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-        )
-        replayed = run_build.replay_and_absorb(SPEC, tmp_path, memos, 2)
-        assert replayed.passed and built == ["built"] and dumps == [SPEC]
-        assert sorted(asked) == sorted((dump, config) for config in conform.SETTLEMENT_CONFIGS)
-        assert kernel_exec._BUILT
-        monkeypatch.setattr(kernel_exec, "_BUILT", False)
-        run_build._replay_worker_init(False, str(dump), None, None, None, None, None, 0, False)
-        assert not kernel_exec._BUILT
-        run_build._replay_worker_init(True, str(dump), None, None, None, None, None, 0, False)
-        assert kernel_exec._BUILT
-
-    def test_a_narrow_replay_stages_a_file_at_once_while_a_walk_waits_and_a_red_one_removes_it(
-        self, monkeypatch, tmp_path
-    ):
-        """Below the configuration count a worker whose part is laid out while a walk still waits for a slot writes it at once under its final name, which no head lists, and waits for the verdict holding no part, so the walks running and the parts held never outnumber the width, and a red replay removes every part written that way and commits no head; at the configuration count no worker writes before the verdict, so a red replay writes nothing. The workers run as threads with a disagreement in the last configuration's walk; at width 1 every worker but the last to take the slot stages early, the disagreeing walk's own excepted."""
-        self._in_threads(monkeypatch)
-        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
-        monkeypatch.setattr(run_build, "usable_cores", lambda: 64)
-        walked = self._walked([])
-        disagreeing = conform.SETTLEMENT_CONFIGS[-1]
-
-        def walk(spec_path, out_dir, config, **rest):
-            if config == disagreeing:
-                raise kernel_exec.ReplayDisagreement(f"{disagreeing}: a window settles two ways")
-            return walked(spec_path, out_dir, config, **rest)
-
-        staged: list = []
-        write = conform.SettleMemoRoute.write
-        monkeypatch.setattr(
-            conform.SettleMemoRoute,
-            "write",
-            lambda self, finished: (staged.append(self.part_name()), write(self, finished))[1],
-        )
-        monkeypatch.setattr(kernel_exec, "replay_memo_walk", walk)
-        memos = conform.settle_memo_files(
-            tmp_path, SPEC, settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-        )
-        configs = len(conform.SETTLEMENT_CONFIGS)
-        for width, early in ((1, {configs - 2, configs - 1}), (configs, {0})):
-            staged.clear()
-            replayed = run_build.replay_and_absorb(SPEC, tmp_path, memos, width)
-            assert not replayed.passed and replayed.failure().config == disagreeing
-            assert len(staged) in early, width
-            assert not list(tmp_path.glob("settle-memo-*")) and not list(tmp_path.glob("*.tmp"))
-
-    def test_a_worker_whose_parent_has_gone_stops_wherever_it_waits(self, tmp_path):
-        """A stop that ends a full replay's parent alone, as the artifact cycle's driver's SIGTERM to `uv run` ends run_build, leaves no absorb worker behind, wherever the worker waits: for a slot, for the verdict, idle in its pool after its task, or inside a walk, whose crate, which holds the write end of its memo's pipe, it kills and reaps before it ends. A real spawn pool under the replay's initializer stands in for the replay, a parent that never sets the verdict and never frees a slot, and a `sleep` for the crate; the parent ends at SIGTERM's default action, with no cleanup of its own."""
-        script = tmp_path / "orphaned_workers.py"
-        script.write_text(_ORPHANED_WORKERS)
-        log = tmp_path / "orphaned_workers.log"
-        pids: dict[str, int] = {}
-        with log.open("w") as errors:
-            parent = subprocess.Popen(
-                [sys.executable, str(script)],
-                cwd=kernel_exec.REPO_ROOT,
-                env={**os.environ, "PYTHONPATH": str(kernel_exec.REPO_ROOT)},
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=errors,
-                text=True,
-            )
-            try:
-                assert parent.stdout is not None
-                for _ in range(5):
-                    where, pid = parent.stdout.readline().split()
-                    pids[where] = int(pid)
-                time.sleep(0.5)
-                parent.terminate()
-                parent.wait(timeout=60)
-            finally:
-                if parent.poll() is None:
-                    parent.kill()
-                    parent.wait()
-
-        def alive(pid: int) -> bool:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return False
-            return True
-
-        assert sorted(pids) == ["crate", "idle", "slot", "verdict", "walk"], log.read_text()
-        deadline = time.monotonic() + 30
-        while (left := [where for where, pid in pids.items() if alive(pid)]) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        for where in left:
-            os.kill(pids[where], signal.SIGKILL)
-        assert not left, log.read_text()
-
     def test_the_stage_walks_at_its_own_width_and_a_stated_one_is_only_ever_narrowed(
         self, monkeypatch, tmp_path
     ):
@@ -2541,24 +2225,8 @@ class TestTheReplayStage:
         assert run_build._replay_threads(None) == min(kernel_exec.replay_threads_default(), count, 2)
         assert run_build._replay_threads(count) == min(count, 2)
 
-    @staticmethod
-    def _absorbing(asked: list):
-        """A stubbed `run_build.replay_and_absorb` that records the configurations it was asked to walk and absorb and passes them all."""
-
-        def replay_and_absorb(spec, out_dir, memos, threads, **rest):
-            asked.append(("absorbed", tuple(memos)))
-            walks = {
-                config: run_build.ReplayWalkReport(
-                    config, {"texts": 1, "windows": 1, "skipped": 0}, None, False, (), None, 0
-                )
-                for config in memos
-            }
-            return run_build.FullReplay(walks, {}, True)
-
-        return replay_and_absorb
-
-    def test_a_memo_file_absent_or_restamped_widens_the_walk_and_asks_for_a_dump(self, monkeypatch, tmp_path):
-        """When a configuration's settle memo file is absent or has another stamp while the replay's structure stamp still matches, a build that would otherwise walk nothing walks every text, each configuration beside the absorb that refills its file (`run_build.replay_and_absorb`). A rune edit walks that rune's families in one crate process and asks for no memo, and a pass where every memo file is current and nothing moved walks nothing."""
+    def test_a_narrowed_replay_walks_only_the_configurations_it_names(self, monkeypatch, tmp_path):
+        """With `configs=["default"]`, the stage walks `default` alone. With no `configs` it walks every settlement configuration."""
         asked: list = []
 
         def replay_strings(
@@ -2572,51 +2240,15 @@ class TestTheReplayStage:
             timings=False,
             on_peak=None,
         ):
-            asked.append(families)
+            asked.append(tuple(configs))
             return {config: {"texts": 1, "windows": 1, "skipped": 0} for config in configs}
 
         monkeypatch.setattr(kernel_exec, "replay_strings", replay_strings)
-        monkeypatch.setattr(run_build, "replay_and_absorb", self._absorbing(asked))
-        monkeypatch.setattr(run_build, "replay_structure_stamp", lambda spec, root=None: "s1")
-        digests = {name: f"d-{name}" for name in SPEC.runes}
-        monkeypatch.setattr(run_build.fingerprint, "rune_digests", lambda root: dict(digests))
-        inputs = settle_memo_keys.SettleMemoInputs(rune_digests=dict(digests), code="code", data="data")
-        memos = conform.settle_memo_files(tmp_path, SPEC, inputs)
-
-        first = run_build.run_replay_strings(SPEC, tmp_path, "stamp", memo_inputs=inputs)
-        assert first["pass"] and first["families"] is None
-        assert asked == [("absorbed", tuple(conform.SETTLEMENT_CONFIGS))]
-        for memo in memos.values():
-            assert conform._write_settle_memo_base(memo, *conform._memo_columns([]))
-        again = run_build.run_replay_strings(SPEC, tmp_path, "stamp", memo_inputs=inputs)
-        assert again["families"] == [] and not again["walked"] and len(asked) == 1
-
-        digests["qsPea"] = "d-qsPea-2"
-        edited = run_build.run_replay_strings(SPEC, tmp_path, "stamp", memo_inputs=inputs)
-        assert edited["families"] and "qsPea" in edited["families"]
-        assert asked[-1] == edited["families"]
-
-        restamped = replace(memos["ss03"], stamp="another")
-        assert conform._write_settle_memo_base(restamped, *conform._memo_columns([]))
-        assert not conform.settle_memo_standing(memos["ss03"])
-        widened = run_build.run_replay_strings(SPEC, tmp_path, "stamp", memo_inputs=inputs)
-        assert widened["families"] is None and asked[-1] == ("absorbed", tuple(conform.SETTLEMENT_CONFIGS))
-        assert not list(tmp_path.glob("replay-windows-*.bin"))
-
-    def test_a_narrowed_replay_walks_and_keys_only_the_configurations_it_names(self, monkeypatch, tmp_path):
-        """With `configs=["default"]`, the stage walks and absorbs `default` alone. With no `configs` it walks and absorbs every settlement configuration. `conform.settle_memo_files` returns every configuration either way, so the filtering happens in this stage."""
-        asked: list = []
-        monkeypatch.setattr(run_build, "replay_and_absorb", self._absorbing(asked))
-        digests = {name: f"d-{name}" for name in SPEC.runes}
-        inputs = settle_memo_keys.SettleMemoInputs(rune_digests=dict(digests), code="code", data="data")
-        assert set(conform.settle_memo_files(tmp_path, SPEC, inputs)) == set(conform.SETTLEMENT_CONFIGS)
-
-        narrowed = run_build.run_replay_strings(SPEC, tmp_path, None, memo_inputs=inputs, configs=["default"])
-        assert asked == [("absorbed", ("default",))]
+        narrowed = run_build.run_replay_strings(SPEC, tmp_path, None, configs=["default"])
+        assert asked == [("default",)]
         assert list(narrowed["configs"]) == ["default"]
-
-        whole = run_build.run_replay_strings(SPEC, tmp_path, None, memo_inputs=inputs)
-        assert asked[-1] == ("absorbed", tuple(conform.SETTLEMENT_CONFIGS))
+        whole = run_build.run_replay_strings(SPEC, tmp_path, None)
+        assert asked[-1] == tuple(conform.SETTLEMENT_CONFIGS)
         assert list(whole["configs"]) == list(conform.SETTLEMENT_CONFIGS)
 
     @pytest.fixture(scope="class")
@@ -2627,25 +2259,23 @@ class TestTheReplayStage:
 
     @staticmethod
     def _tables(tables_dir, out_dir):
-        """A copy of every configuration's settlement table under `out_dir`, which the replay reads and beside which it writes the settle memo files."""
+        """A copy of every configuration's settlement table under `out_dir`, which the replay reads."""
         out_dir.mkdir(parents=True)
         for config in conform.SETTLEMENT_CONFIGS:
             name = f"settlement-{config}.tsv"
             (out_dir / name).write_text((tables_dir / name).read_text())
         return out_dir
 
-    def test_a_full_replay_walks_each_configuration_in_a_crate_of_its_own_beside_its_absorb(
+    def test_a_full_replay_walks_every_configuration_in_one_crate_and_records_its_share_of_the_peak(
         self, tables_dir, tmp_path, capsys
     ):
-        """A full replay with memo inputs runs one `replay-strings` process a configuration, each writing its own `spec_parse[<config>]` line, and one absorb worker beside each, at widths 1 and 2 alike: it answers the counts the one-process walk answers, writes every configuration's settle memo file, leaves nothing at any window memo path and no staged file, and records each walk's own peak and each absorb's footprint, one observation a configuration."""
+        """A full replay runs one `replay-strings` process over every configuration, at widths 1 and 2 alike: it answers the counts a direct walk answers, writes nothing beside the tables, and records one `replay-walk` pool observation a replay, the process's peak divided by the walks it ran at once."""
         from engine.tools import cycle_timings
 
-        inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
         for width in (1, 2):
             out_dir = self._tables(tables_dir, tmp_path / f"w{width}")
-            summary = run_build.run_replay_strings(
-                SPEC, out_dir, None, replay_threads=width, memo_inputs=inputs
-            )
+            before = sorted(path.name for path in out_dir.iterdir())
+            summary = run_build.run_replay_strings(SPEC, out_dir, None, replay_threads=width)
             assert summary["pass"] and list(summary["configs"]) == list(conform.SETTLEMENT_CONFIGS)
             assert summary["configs"] == kernel_exec.replay_strings(
                 SPEC,
@@ -2657,106 +2287,14 @@ class TestTheReplayStage:
             )
             err = capsys.readouterr().err
             assert [
-                config for config in conform.SETTLEMENT_CONFIGS if f"[t] spec_parse[{config}] " in err
+                config for config in conform.SETTLEMENT_CONFIGS if f"[t] replay[{config}] " in err
             ] == list(conform.SETTLEMENT_CONFIGS)
-            memos = conform.settle_memo_files(out_dir, SPEC, inputs)
-            assert all(conform.settle_memo_standing(memo) for memo in memos.values())
-            assert not list(out_dir.glob("replay-windows-*")) and not list(out_dir.glob("*.tmp"))
+            assert sorted(path.name for path in out_dir.iterdir()) == before
         records = cycle_timings.load_pool_records(cycle_timings.JOURNAL)
         walks = [record for record in records if record["unit"] == run_build.REPLAY_POOL_UNIT]
         assert [(record["width"], sorted(record["worker_peak_rss_bytes"])) for record in walks] == [
-            (width, sorted(conform.SETTLEMENT_CONFIGS)) for width in (1, 2)
+            (width, ["per walk"]) for width in (1, 2)
         ]
-        absorbs = [record for record in records if record["unit"] == run_build.REPLAY_ABSORB_POOL_UNIT]
-        assert [sorted(record["worker_peak_rss_bytes"]) for record in absorbs] == [
-            sorted(f"{config} absorb" for config in conform.SETTLEMENT_CONFIGS)
-        ] * 2
-
-    def test_a_red_walk_in_any_configuration_writes_no_settle_memo_byte(
-        self, tables_dir, tmp_path, monkeypatch
-    ):
-        """A disagreement in one configuration's walk, not the first's, makes a replay at the configuration count red with that walk's message and no counts, every absorb discards its file, so no settle memo file appears and a standing one keeps its bytes and its inode, and nothing is left at a window memo path and no staged file."""
-        monkeypatch.setattr(run_build, "usable_cores", lambda: 64)
-        out_dir = self._tables(tables_dir, tmp_path / "red")
-        table = out_dir / "settlement-ss04.tsv"
-        lines = table.read_text().splitlines()
-        fields = lines[2].split("\t")
-        fields[6] = f"{fields[0]}.perturbed"
-        lines[2] = "\t".join(fields)
-        table.write_text("\n".join(lines) + "\n")
-        inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-        standing = conform.settle_memo_files(out_dir, SPEC, inputs)["default"]
-        assert conform._write_settle_memo_base(standing, *conform._memo_columns([]))
-
-        def memo_files() -> dict[str, tuple[bytes, int]]:
-            return {
-                path.name: (path.read_bytes(), path.stat().st_ino) for path in out_dir.glob("settle-memo-*")
-            }
-
-        before = memo_files()
-        assert sorted(before) == sorted(
-            [row_delta.head_name(standing.path.name), row_delta.base_name(standing.path.name, 0)]
-        )
-        summary = run_build.run_replay_strings(
-            SPEC, out_dir, None, replay_threads=len(conform.SETTLEMENT_CONFIGS), memo_inputs=inputs
-        )
-        assert not summary["pass"] and summary["configs"] == {}
-        assert "ss04" in summary["error"] and ".perturbed" in summary["error"]
-        assert memo_files() == before
-        assert not list(out_dir.glob("replay-windows-*")) and not list(out_dir.glob("*.tmp"))
-
-    def test_a_settle_memo_file_that_cannot_be_moved_into_place_is_a_warning_and_the_others_move(
-        self, tables_dir, tmp_path, capsys
-    ):
-        """A configuration whose settle memo head cannot be committed, here because a directory stands at its head's path, is a warning on a passing replay; every other configuration's head is committed over its base, and the base the blocked configuration's worker wrote, which no head lists, is removed."""
-        out_dir = self._tables(tables_dir, tmp_path / "blocked")
-        inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-        memos = conform.settle_memo_files(out_dir, SPEC, inputs)
-        blocked = row_delta.head_path(out_dir, memos["ss03"].path.name)
-        blocked.mkdir()
-        summary = run_build.run_replay_strings(SPEC, out_dir, None, replay_threads=2, memo_inputs=inputs)
-        assert summary["pass"]
-        assert f"{memos['ss03'].path} not written" in capsys.readouterr().out
-        assert [config for config, memo in memos.items() if conform.settle_memo_standing(memo)] == [
-            config for config in conform.SETTLEMENT_CONFIGS if config != "ss03"
-        ]
-        assert sorted(path.name for path in out_dir.glob(f"{memos['ss03'].path.name}*")) == [blocked.name]
-        assert not list(out_dir.glob("replay-windows-*")) and not list(out_dir.glob("*.partial"))
-
-    def test_a_settle_memo_whose_tables_do_not_read_is_rewritten_whole_from_the_refill(
-        self, tables_dir, tmp_path, capsys
-    ):
-        """A base whose header reads and whose tables do not, which a code change that renames a pickled class leaves, under a head that records its size and sha256, passes the plan's checks onto the segment route. The compare's load refuses it, so the worker lays its refill out whole as an `unusable` base and the parent commits it through that route as the next generation's base: the old base is gone, the memo stands, and its base is the file a replay into an empty tree writes, byte for byte."""
-        inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-        clean = self._tables(tables_dir, tmp_path / "clean")
-        assert run_build.run_replay_strings(SPEC, clean, None, memo_inputs=inputs, configs=["default"])[
-            "pass"
-        ]
-        out_dir = self._tables(tables_dir, tmp_path / "damaged")
-        memo = conform.settle_memo_files(out_dir, SPEC, inputs)["default"]
-        assert conform._write_settle_memo_base(memo, *conform._memo_columns([]))
-        written = row_delta.read_head(out_dir, memo.path.name)
-        assert written is not None
-        base = out_dir / written.base.name
-        whole = base.read_bytes()
-        header, start = conform._memo_part_header(memoryview(whole))
-        base.write_bytes(whole[:start] + bytes(header["tables"]) + whole[start + header["tables"] :])
-        row_delta.commit(
-            out_dir, replace(written, base=replace(written.base, sha256=row_delta.file_sha256(base)))
-        )
-        capsys.readouterr()
-        summary = run_build.run_replay_strings(SPEC, out_dir, None, memo_inputs=inputs, configs=["default"])
-        assert summary["pass"]
-        printed = "".join(capsys.readouterr())
-        assert "settle_memo_plan" in printed and "segment_routes=1" in printed
-        assert "wrote=base reason=unusable" in printed
-        head = row_delta.read_head(out_dir, memo.path.name)
-        clean_head = row_delta.read_head(clean, memo.path.name)
-        assert head is not None and clean_head is not None
-        assert (head.generation, head.segments) == (1, ())
-        assert not base.exists()
-        assert conform.settle_memo_standing(memo)
-        assert (out_dir / head.base.name).read_bytes() == (clean / clean_head.base.name).read_bytes()
 
     def test_a_narrowed_replay_with_a_stamp_is_refused_before_it_walks(self, monkeypatch, tmp_path):
         """A narrowed `configs` with an `inputs` stamp raises before the crate is called or any record is written. `replay_families` reads a stamped record as a passing walk of every text in every settlement configuration, which a narrowed walk is not."""

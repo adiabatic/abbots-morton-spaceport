@@ -36,10 +36,10 @@ pub const ENGINE_WINDOWS: u64 = 16_384;
 /// ZWNJ, the one splitter whose slots the checks hide.
 const ZWNJ: u32 = 0x200C;
 
-/// The name a ZWNJ slot is compared under on both sides, `conform.ZWNJ_SENTINEL`.
+/// The name a ZWNJ slot is compared under on both sides.
 const ZWNJ_SENTINEL: &str = "<zwnj>";
 
-/// The expected names that compare as the sentinel, as `conform.normalize_expected` turns them into it.
+/// The expected names that compare as the sentinel.
 const ZWNJ_NAMES: [&str; 3] = ["uni200C", "zwnj", "\u{200c}"];
 
 /// The comparison mode [`check_glyph_names`] records when the two streams match once their ZWNJ slots are dropped.
@@ -470,7 +470,7 @@ impl Names {
         id
     }
 
-    /// An expected name's id after `conform.normalize_expected`: the sentinel for a ZWNJ name.
+    /// An expected name's id as it is compared: the sentinel for a ZWNJ name.
     pub fn expected(&mut self, text: &str) -> u32 {
         if ZWNJ_NAMES.contains(&text) {
             return SENTINEL;

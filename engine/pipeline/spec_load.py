@@ -2673,7 +2673,7 @@ def switch_runes() -> tuple[str, ...] | None:
 
 
 def alphabet_token() -> str | None:
-    """Return the alphabet token, the switch's rune names (`switch_runes`) joined by commas, or None when the switch is unset. While the switch is set, the token joins every stamp over a build's enumeration or the artifacts beside it: the tables' stamp (`run_build.tables_inputs`), the run_build skip key (`artifact_cycle.run_build_skip_lines`), the Stage A record (`fingerprint.stage_a`) and the settle memo's stamp (`settle_memo_keys.settle_memo_stamp`), so an enumeration or record made over the whole alphabet never reads current to a process on a small one, nor the reverse. While it is unset, no stamp carries anything for it."""
+    """Return the alphabet token, the switch's rune names (`switch_runes`) joined by commas, or None when the switch is unset. While the switch is set, the token joins every stamp over a build's enumeration or the artifacts beside it: the tables' stamp (`run_build.tables_inputs`), the run_build skip key (`artifact_cycle.run_build_skip_lines`) and the Stage A record (`fingerprint.stage_a`), so an enumeration or record made over the whole alphabet never reads current to a process on a small one, nor the reverse. While it is unset, no stamp carries anything for it."""
     runes = switch_runes()
     return None if runes is None else ",".join(runes)
 
@@ -2704,7 +2704,7 @@ def narrowed(spec: ResolvedSpec, names: Iterable[str]) -> ResolvedSpec:
 
 
 def small_alphabet_refusal(what: str) -> str | None:
-    """Return why `what`, an entry point that writes the live tree's builds, corpus or verdict store, refuses to run, or None when it may. It refuses while the alphabet switch (`RUNES_ENV`) is set, unless `CYCLE_RUN_ENV` says the fault kit started it (`FAULT_KIT_RUN`), so a shell that leaks the switch cannot build a small alphabet into the live tree. The artifact cycle, run_build's command line, the review build and the land each call it first. `CYCLE_RUN_ENV` restates `cycle_timings.CYCLE_RUN_ENV` and `FAULT_KIT_RUN` `fault_kit.CYCLE_RUN_VALUE`, because this module is in the settle memo's code closure (`settle_memo_keys.SETTLE_MEMO_CODE_PATHS`), whose walk stops only at modules that import nothing outside its stop-set, and cycle_timings does."""
+    """Return why `what`, an entry point that writes the live tree's builds, corpus or verdict store, refuses to run, or None when it may. It refuses while the alphabet switch (`RUNES_ENV`) is set, unless `CYCLE_RUN_ENV` says the fault kit started it (`FAULT_KIT_RUN`), so a shell that leaks the switch cannot build a small alphabet into the live tree. The artifact cycle, run_build's command line, the review build and the land each call it first. `CYCLE_RUN_ENV` restates `cycle_timings.CYCLE_RUN_ENV` and `FAULT_KIT_RUN` `fault_kit.CYCLE_RUN_VALUE`, because importing either module would put its imports into every code closure that holds this one."""
     if RUNES_ENV not in os.environ or os.environ.get(CYCLE_RUN_ENV) == FAULT_KIT_RUN:
         return None
     return (
@@ -2722,7 +2722,7 @@ def load_default_spec() -> ResolvedSpec:
 
 
 def spec_structure_digest(spec: ResolvedSpec) -> str:
-    """Return a hash of the resolved-spec facts that cross rune boundaries, which can change a result even when none of the rune files it names changed: the alphabet and its ligature sequences (which determine formation pairs, the enumeration set, and `_expand_ligature_lefts`' rewrite of other runes' left conditions), the registry predicate classes (whose membership depends on every rune's surface), and the resolved rune-local groups (whose membership can change through class atoms and ligature expansion). A change to any of these invalidates everything stamped with it: the settle memo's stamp, `run_build.locality_lines`, and the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`)."""
+    """Return a hash of the resolved-spec facts that cross rune boundaries, which can change a result even when none of the rune files it names changed: the alphabet and its ligature sequences (which determine formation pairs, the enumeration set, and `_expand_ligature_lefts`' rewrite of other runes' left conditions), the registry predicate classes (whose membership depends on every rune's surface), and the resolved rune-local groups (whose membership can change through class atoms and ligature expansion). A change to any of these invalidates everything stamped with it: `run_build.locality_lines` and the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`)."""
     payload = {
         "runes": {name: list(rune.sequence) if rune.sequence else None for name, rune in spec.runes.items()},
         "classes": {name: sorted(members) for name, members in spec.registry.predicate_classes.items()},

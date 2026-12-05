@@ -64,13 +64,12 @@ FANOUTS: tuple[Fanout, ...] = (
         flags=(f"{GATES} --kernel-threads",),
     ),
     Fanout(
-        name="the string replay: a walk per settlement configuration, on a full replay each a crate process beside its absorb worker",
+        name="the string replay: a walk per settlement configuration, each a thread of one crate process",
         width=(
             f"{KERNEL}:replay_threads_default",
             f"{CYCLE}:replay_threads_budget",
             f"{RUN_BUILD}:_replay_threads",
         ),
-        pools=(f"{RUN_BUILD}:_spawn_pool", f"{RUN_BUILD}:replay_and_absorb"),
         constants=(f"{KERNEL}:REPLAY_PEAK_BYTES",),
         overrides=("AMS_REPLAY_THREADS",),
         flags=(f"{GATES} --replay-threads",),
@@ -162,11 +161,6 @@ FANOUTS: tuple[Fanout, ...] = (
         name="the windows plan: a thread per configuration the build names",
         width=(f"{RUN_BUILD}:_plan_windows",),
         pools=(f"{RUN_BUILD}:_plan_windows",),
-    ),
-    Fanout(
-        name="the settle memo plan: a thread per configuration whose settle memo a writer step writes",
-        width=(f"{CONFORM}:plan_settle_memos",),
-        pools=(f"{CONFORM}:plan_settle_memos",),
     ),
     Fanout(
         name="the artifact cycle's gate lane: the steps a pass runs beside its build lane",

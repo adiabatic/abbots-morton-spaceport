@@ -355,10 +355,10 @@ def test_execution_numbers_follow_concurrent_starts_and_match_logs_and_summary(t
 def test_an_alias_reports_under_the_plan_row_it_stands_for(capsys):
     cycle_console = _cycle_console(aliases={"build:gates-only": "build"})
     cycle_console.step_start("build:gates-only", ["true"], "")
-    cycle_console.child_line("build:gates-only", console.STDOUT, "[warn] settle memo reused")
+    cycle_console.child_line("build:gates-only", console.STDOUT, "[warn] tables reused")
     out = capsys.readouterr().out
     assert "---- step 1  build  step" in out
-    assert _bodies(out, "build") == ["warn settle memo reused"]
+    assert _bodies(out, "build") == ["warn tables reused"]
 
 
 def test_every_surfaced_line_carries_the_step_and_both_clocks(capsys):

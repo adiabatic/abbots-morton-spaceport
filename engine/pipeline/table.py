@@ -121,7 +121,7 @@ class DecisionTable:
     deep_classes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     certificates: tuple[tuple[str, ...], ...] = (
         ()
-    )  # one token stream per rule, in rule order, built by the crate to make that rule fire (certificate.rs); `witness.check_rule_certificates` settles each and checks that its rule fires
+    )  # one token stream per rule, in rule order, built by the crate to make that rule fire (certificate.rs); the crate's `witness-rules` settles each and checks that its rule fires (`run_build.run_rule_witnesses`)
     imports: tuple[tuple[str, ...], ...] = (
         ()
     )  # the windows the crate imported from other configurations (crossconfig.rs), in key order: six labels, the outcome, and the configuration each is live in

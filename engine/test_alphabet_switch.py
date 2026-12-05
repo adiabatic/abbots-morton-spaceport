@@ -18,7 +18,6 @@ from engine.pipeline import (
     kernel_exec,
     run_build,
     run_build_gates,
-    settle_memo_keys,
     spec_load,
 )
 from engine.review import build, landing
@@ -99,23 +98,20 @@ def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_sw
 
 def _stamps(root: Path, record_dir: str) -> dict:
     """Every stamp the switch reaches, over `root` and fixed stand-ins for what the live checkout would feed them."""
-    spec = fixtures.mini_spec()
     records = root / record_dir
     records.mkdir()
     fingerprint.write_stage_a(records, fingerprint.stage_a(root))
-    inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="C", data="D")
     return {
         "tables": run_build.tables_inputs(),
         "skip": artifact_cycle.run_build_skip_lines(root),
         "skip_value": artifact_cycle.run_build_skip_fingerprint(root),
         "stage_a": (records / fingerprint.STAGE_A_FILENAME).read_text(),
         "records": records,
-        "settle": settle_memo_keys.settle_memo_stamp(inputs, spec, "ss03", ["ss03"]),
     }
 
 
 def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monkeypatch, tmp_path):
-    """With the switch unset, the tables' stamp, the run_build skip key, the Stage A record and the settle memo's stamp are byte for byte what the code before the switch computed over the same inputs, the values pinned here. With it set, each carries the alphabet token and nothing else changes, and a Stage A record from either side never reads current to a process on the other."""
+    """With the switch unset, the tables' stamp, the run_build skip key and the Stage A record are byte for byte what the code before the switch computed over the same inputs, the values pinned here. With it set, each carries the alphabet token and nothing else changes, and a Stage A record from either side never reads current to a process on the other."""
     monkeypatch.setattr(fingerprint, "tables_value", lambda root: "T")
     monkeypatch.setattr(fingerprint, "FORMAT", "stage-a-format")
     monkeypatch.setattr(kernel_exec, "enumeration_tokens", lambda: ["simulated-prospect"])
@@ -131,7 +127,6 @@ def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monke
         '  "data": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",\n'
         '  "pipeline_code": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"\n}\n'
     )
-    assert whole["settle"].value == "d7de3032c782a2627fa15f96f74c16b4ffbe0e254072278fb1d63466bbc092c1"
 
     monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
     small = _stamps(tmp_path, "small")
@@ -139,7 +134,6 @@ def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monke
     assert small["tables"] == f"{whole['tables']}+alphabet={SMALL_TOKEN}"
     assert small["skip"] == [*whole["skip"], line]
     assert json.loads(small["stage_a"]) == {**json.loads(whole["stage_a"]), "alphabet": SMALL_TOKEN}
-    assert small["settle"].lines == (*whole["settle"].lines, line)
     assert fingerprint.read_stage_a(small["records"]) == fingerprint.stage_a(tmp_path)
     assert fingerprint.read_stage_a(whole["records"]) != fingerprint.stage_a(tmp_path)
 

@@ -1,24 +1,18 @@
-//! The string replay behind the `replay-strings` subcommand. It walks every text up to the sweep's maximum length window by window through the settled-window walk ([`crate::walk`]), applies the folded rules first-match with each settled left fed forward, and checks each window's rule outcome against this engine's settlement of the same window. It restates `conform._SettledWindowWalk` and `witness._first_matching_rule` over the persisted rules instead of the compiled font. After read-back and the fold's partition assertion, the one data-dependent property left to check is completeness: a live raw window that the fixpoint left at `#NA` or never reached gets a wildcard or default rule in the font, and this walk compares that rule's result with the engine's.
+//! The string replay behind the `replay-strings` subcommand. It walks every text up to the sweep's maximum length window by window through the settled-window walk ([`crate::walk`]), applies the folded rules first-match with each settled left fed forward, and checks each window's rule outcome against this engine's settlement of the same window. It applies the persisted rules as the emitted lookup does, without the compiled font. After read-back and the fold's partition assertion, the one data-dependent property left to check is completeness: a live raw window that the fixpoint left at `#NA` or never reached gets a wildcard or default rule in the font, and this walk compares that rule's result with the engine's.
 //!
 //! The walk forms ligatures and keys each window as [`crate::walk`] describes, the conformance sweep's way. A rule's input slot reads the formed token's raw label, or after a ZWNJ the ZWNJ lock's locked name, and its other five slots read the window's key.
 //!
-//! The walk's memo is also the build's settle memo. A walk asked for it keeps a row store ([`RowStore`]): one row a distinct window, filed when the walk first settles the window, keyed on the input rune, the settled left, and the four raw rights, beside the settled record. That is the key `conform._SettledWindowWalk` uses, in this crate's labels. The input is its `right_token_label`, or after a ZWNJ the ZWNJ lock's locked name. The rights are raw labels. The left is a boundary label where the reach stops and otherwise an index into the record table, because `cell_label` and `geometry.display_name` are two formats of one function of the cell and the Python side converts an index to its own label. The marker renaming also happens on the Python side (`conform.read_replay_memo`, over `model.raw_rename_map`), so the crate never needs a configuration's marker names and the memo holds only raw labels and record indexes. After a passing walk, [`Replay::write_window_memo`] writes the store at the path it is given, uncompressed like every file this crate writes. On a full replay `kernel_exec.replay_memo_walk` names a pipe the process inherits as that path, read by the configuration's absorb worker as the rows arrive (`run_build.replay_and_absorb`), so the memo never reaches the disk; a reader that closes the pipe early ends the write and not the walk.
-//!
-//! The walk is partitioned by last symbol. With no last symbol given, each symbol of the alphabet in turn is a unit: the texts ending in it, lengths 1 through the maximum, in the order a walk narrowed to that symbol walks them. Within a unit each window key is settled once and every later occurrence is a memo lookup, and after each unit the walk releases its memo and its engine's memos, so it holds one unit's memos at a time. A window whose key can recur in a text ending in another symbol stays in a side memo that the unit releases leave alone, so no window is settled twice and a walk's window count is its count of distinct windows. The key alone decides that at the window's first settle ([`crate::walk::Walk::crosses`]): a window crosses units when a boundary in its rights, or four letters there, leave room for another raw token within the maximum length, a superset of the windows that do cross. When the text set sets a ceiling, the walk also clears its memos, the side memo with them, before any text that could exceed it. A window met again after a ceiling release is settled again with the same result, because every memo here is a pure cache and a left label names one left state. A walk can write its memo only if it never released it under a ceiling. A miss costs one engine call in the same process, with no batched round trip and no shaper, which is why walking every text is affordable here and not in Python. The cost still grows with the number of distinct raw windows, which is the alphabet size to the power of the maximum length, so each build walks to the conformance sweep's maximum length (`run_build.REPLAY_MAX_LENGTH`) and deeper walks belong to the periodic sweep. Under the window locality rule, a rune edit needs only the texts naming an edited family or a rune whose records read one, so `run_build` passes those families and the walk skips every other text. A walk can also be narrowed to the texts ending in one alphabet symbol ([`TextSet::last`]), one unit with no unit release, which is how the deep replay (`engine/tools/deep_replay.py`) runs in units of one configuration and one last symbol.
+//! The walk is partitioned by last symbol. With no last symbol given, each symbol of the alphabet in turn is a unit: the texts ending in it, lengths 1 through the maximum, in the order a walk narrowed to that symbol walks them. Within a unit each window key is settled once and every later occurrence is a memo lookup, and after each unit the walk releases its memo and its engine's memos, so it holds one unit's memos at a time. A window whose key can recur in a text ending in another symbol stays in a side memo that the unit releases leave alone, so no window is settled twice and a walk's window count is its count of distinct windows. The key alone decides that at the window's first settle ([`crate::walk::Walk::crosses`]): a window crosses units when a boundary in its rights, or four letters there, leave room for another raw token within the maximum length, a superset of the windows that do cross. When the text set sets a ceiling, the walk also clears its memos, the side memo with them, before any text that could exceed it. A window met again after a ceiling release is settled again with the same result, because every memo here is a pure cache and a left label names one left state. A miss costs one engine call in the same process, with no batched round trip and no shaper, which is why walking every text is affordable here and not in Python. The cost still grows with the number of distinct raw windows, which is the alphabet size to the power of the maximum length, so each build walks to the conformance sweep's maximum length (`run_build.REPLAY_MAX_LENGTH`) and deeper walks belong to the periodic sweep. Under the window locality rule, a rune edit needs only the texts naming an edited family or a rune whose records read one, so `run_build` passes those families and the walk skips every other text. A walk can also be narrowed to the texts ending in one alphabet symbol ([`TextSet::last`]), one unit with no unit release, which is how the deep replay (`engine/tools/deep_replay.py`) runs in units of one configuration and one last symbol.
 
-use std::collections::VecDeque;
-use std::io::Write;
-use std::path::Path;
 use std::rc::Rc;
 
-use crate::emit::json_string;
 use crate::engine::{CacheSize, EngineModes};
 use crate::fixpoint::resident_kb;
 use crate::fold::Rule;
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::model::Sym;
-use crate::types::{RightToken, SettledId, TokenKind, settled_json};
+use crate::types::{RightToken, TokenKind};
 use crate::walk::{Labels, Walk, WindowKey, spell_text, spell_window};
 
 /// One configuration's walk totals: the texts walked, the window settles made and checked, and the texts the family filter left out. `windows` counts each distinct window once, unit releases and the side memo notwithstanding, on a walk that never releases its memos under a ceiling, and again each time a window is met after a ceiling release.
@@ -207,169 +201,13 @@ impl RuleIndex {
     }
 }
 
-/// The head token of the window memo file `write_window_memo` writes. `kernel_exec.REPLAY_MEMO_FORMAT` is the Python copy.
-pub const MEMO_FORMAT: &str = "ams-replay-memo/1";
-
-/// How many rows are encoded between writes, so the writer holds one block's bytes beyond the row store chunk it is writing.
-const MEMO_BLOCK_ROWS: usize = 1 << 14;
-
-/// The ids one row store row holds: the input label, the left label, the four right labels, and the record id.
-const ROW_IDS: usize = 7;
-
-/// The bytes one narrow row store chunk takes. macOS's allocator keeps a freed block of up to 2.0 MB resident in the process and returns one of 2.2 MB or more to the system (`var/keep/ram-inventory/v2/skeptic-wa/medium_threshold_probe.py`), so a chunk this size, and a widened one at twice it, goes back to the system as soon as the writer frees it.
-const ROW_CHUNK_BYTES: usize = 4 << 20;
-
-/// What became of a window memo [`Replay::write_window_memo`] wrote.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Filed {
-    /// The reader took every row.
-    Whole,
-    /// The reader closed the file before the end, as an absorb worker that stops reading its pipe does. The walk's answer stands, and the reader reports its own failure.
-    ReaderGone,
-}
-
-/// One chunk of a [`RowStore`], at the store's width, allocated whole and never grown.
-enum RowChunk {
-    Narrow(Vec<u16>),
-    Wide(Vec<u32>),
-}
-
-impl RowChunk {
-    fn ids(&self) -> usize {
-        match self {
-            Self::Narrow(ids) => ids.len(),
-            Self::Wide(ids) => ids.len(),
-        }
-    }
-
-    fn bytes(&self) -> usize {
-        match self {
-            Self::Narrow(ids) => ids.capacity() * std::mem::size_of::<u16>(),
-            Self::Wide(ids) => ids.capacity() * std::mem::size_of::<u32>(),
-        }
-    }
-
-    /// The `at`th row's ids.
-    fn row(&self, at: usize) -> [u32; ROW_IDS] {
-        let mut row = [0; ROW_IDS];
-        let start = at * ROW_IDS;
-        for (slot, id) in row.iter_mut().enumerate() {
-            *id = match self {
-                Self::Narrow(ids) => u32::from(ids[start + slot]),
-                Self::Wide(ids) => ids[start + slot],
-            };
-        }
-        row
-    }
-}
-
-/// The rows of a walk that writes its memo: one row a distinct window, filed when the walk first settles the window, in that order across every unit. A row is [`ROW_IDS`] raw ids, the integers [`Replay::write_window_memo`] compacts: the input label, the left label, the four right labels, and the record id. The ids are `u16` while every id fits and `u32` from the first that does not, when the store widens every chunk it holds. The chunks hold a fixed number of rows each, [`ROW_CHUNK_BYTES`] at the narrow width, and are shared by every unit, so the store allocates a chunk at a time and frees one at a time as the writer takes them ([`RowStore::take_chunk`]). It also marks every label a row references, so the compaction the writer applies is known when the walk ends.
-pub(crate) struct RowStore {
-    chunks: VecDeque<RowChunk>,
-    chunk_rows: usize,
-    rows: usize,
-    wide: bool,
-    referenced: Vec<bool>,
-}
-
-impl RowStore {
-    pub(crate) fn new() -> Self {
-        Self::with_chunk_rows(ROW_CHUNK_BYTES / (ROW_IDS * std::mem::size_of::<u16>()))
-    }
-
-    fn with_chunk_rows(chunk_rows: usize) -> Self {
-        Self {
-            chunks: VecDeque::new(),
-            chunk_rows,
-            rows: 0,
-            wide: false,
-            referenced: Vec::new(),
-        }
-    }
-
-    /// Files one row. `left_is_label` says the left is a label the file's table holds, a boundary or the edge, rather than a record's label, which the file writes as the record's id.
-    pub(crate) fn push(&mut self, row: [u32; ROW_IDS], left_is_label: bool) {
-        if !self.wide && row.iter().any(|id| u16::try_from(*id).is_err()) {
-            self.widen();
-        }
-        let full = self
-            .chunks
-            .back()
-            .is_none_or(|chunk| chunk.ids() == self.chunk_rows * ROW_IDS);
-        if full {
-            let capacity = self.chunk_rows * ROW_IDS;
-            self.chunks.push_back(if self.wide {
-                RowChunk::Wide(Vec::with_capacity(capacity))
-            } else {
-                RowChunk::Narrow(Vec::with_capacity(capacity))
-            });
-        }
-        match self.chunks.back_mut().expect("a chunk with room") {
-            RowChunk::Narrow(ids) => ids.extend(
-                row.iter()
-                    .map(|id| u16::try_from(*id).expect("a narrow store holds only narrow ids")),
-            ),
-            RowChunk::Wide(ids) => ids.extend_from_slice(&row),
-        }
-        self.rows += 1;
-        for (slot, label) in row[..ROW_IDS - 1].iter().enumerate() {
-            if slot == 1 && !left_is_label {
-                continue;
-            }
-            let label = *label as usize;
-            if label >= self.referenced.len() {
-                self.referenced.resize(label + 1, false);
-            }
-            self.referenced[label] = true;
-        }
-    }
-
-    fn widen(&mut self) {
-        for chunk in &mut self.chunks {
-            if let RowChunk::Narrow(ids) = chunk {
-                let mut wide = Vec::with_capacity(self.chunk_rows * ROW_IDS);
-                wide.extend(ids.iter().map(|id| u32::from(*id)));
-                *chunk = RowChunk::Wide(wide);
-            }
-        }
-        self.wide = true;
-    }
-
-    /// The oldest chunk the store holds, now the caller's, so it is freed when the caller drops it.
-    fn take_chunk(&mut self) -> Option<RowChunk> {
-        self.chunks.pop_front()
-    }
-
-    /// Whether a row references this label.
-    fn references(&self, label: u32) -> bool {
-        self.referenced
-            .get(label as usize)
-            .copied()
-            .unwrap_or(false)
-    }
-
-    /// How many rows the store has filed.
-    pub(crate) fn rows(&self) -> usize {
-        self.rows
-    }
-
-    /// How many bytes its chunks hold allocated.
-    pub(crate) fn bytes(&self) -> usize {
-        self.chunks.iter().map(RowChunk::bytes).sum()
-    }
-
-    /// How many chunks it holds.
-    pub(crate) fn chunks(&self) -> usize {
-        self.chunks.len()
-    }
-}
-
 /// One configuration's walk over its text set, with the disagreements it has found.
 pub struct Replay<'i> {
     walk: Walk<'i>,
     rules: RuleIndex,
-    /// For a walk that writes its memo ([`Replay::keep_rows`]), every window it has settled, one row each.
-    rows: Option<RowStore>,
+    /// In tests, every window the walk has settled, in the order it settled them: the six labels a rule reads at it and its record's id.
+    #[cfg(test)]
+    settled: Vec<([u32; 6], crate::types::SettledId)>,
     disagreements: Vec<String>,
     /// Every window a disagreement has been named for, so a window met again after a ceiling release is not named twice.
     disagreed: HashSet<WindowKey>,
@@ -394,7 +232,8 @@ impl<'i> Replay<'i> {
         Self {
             walk,
             rules,
-            rows: None,
+            #[cfg(test)]
+            settled: Vec::new(),
             disagreements: Vec::new(),
             disagreed: HashSet::default(),
             releases: 0,
@@ -408,12 +247,7 @@ impl<'i> Replay<'i> {
         self.cache_stats = Some((config.to_owned(), Vec::new()));
     }
 
-    /// Has this walk file every window it settles in a row store from here on, which [`Replay::write_window_memo`] writes. A walk that writes its memo calls it before it walks.
-    pub fn keep_rows(&mut self) {
-        self.rows = Some(RowStore::new());
-    }
-
-    /// The cache stats' `[c]` lines: the ones gathered at unit and ceiling releases, then the current state of the walk memo, the side memo and the walk's other tables, every engine memo, the elimination text they hold, the ceiling release and unit counts, what the row store holds, and the process's resident size. Empty when the cache stats are off or were already taken.
+    /// The cache stats' `[c]` lines: the ones gathered at unit and ceiling releases, then the current state of the walk memo, the side memo and the walk's other tables, every engine memo, the elimination text they hold, the ceiling release and unit counts, and the process's resident size. Empty when the cache stats are off or were already taken.
     pub fn take_cache_stats(&mut self) -> Vec<String> {
         let Some((config, mut lines)) = self.cache_stats.take() else {
             return Vec::new();
@@ -455,12 +289,6 @@ impl<'i> Replay<'i> {
         ));
         lines.push(format!("[c] {config} releases count={}", self.releases));
         lines.push(format!("[c] {config} units count={}", self.units));
-        let (rows, bytes, chunks) = self.rows.as_ref().map_or((0, 0, 0), |store| {
-            (store.rows(), store.bytes(), store.chunks())
-        });
-        lines.push(format!(
-            "[c] {config} row_store rows={rows} bytes={bytes} chunks={chunks}"
-        ));
         lines.push(format!(
             "[c] {config} resident_after_walk kb={}",
             resident_kb()
@@ -468,14 +296,14 @@ impl<'i> Replay<'i> {
         lines
     }
 
-    /// Clears the walk memo, the side memo and the engine's memos under the text set's ceiling, a release `releases` counts. The pool, the labels, the row store and the named disagreements stay. A window settled again afterward gets the same record under the same label, because the walk memo keys a window on its left's label and, by the fixpoint's partition premise (`fixpoint`'s `partition_error`), a label names one left state. Clearing keeps the walk memo's allocated buckets, so the memo does not grow through every capacity doubling again after each release. With the cache stats on, it records the memo's and the engine's sizes and the resident size before the release, and the resident size after it, under `release=<k>`.
+    /// Clears the walk memo, the side memo and the engine's memos under the text set's ceiling, a release `releases` counts. The pool, the labels and the named disagreements stay. A window settled again afterward gets the same record under the same label, because the walk memo keys a window on its left's label and, by the fixpoint's partition premise (`fixpoint`'s `partition_error`), a label names one left state. Clearing keeps the walk memo's allocated buckets, so the memo does not grow through every capacity doubling again after each release. With the cache stats on, it records the memo's and the engine's sizes and the resident size before the release, and the resident size after it, under `release=<k>`.
     fn release(&mut self) {
         let release = self.releases + 1;
         self.clear_memos(&format!("release={release}"), true);
         self.releases = release;
     }
 
-    /// Clears the walk memo and the engine's memos once a unit's texts are walked, keeping the side memo, which holds every window a later unit can meet. It is not a ceiling release: `releases` does not count it and [`Replay::write_window_memo`] files after it, since every window the unit settled is in the row store and none is settled again. With the cache stats on, it records what [`Replay::release`] records, under `unit=<k>`.
+    /// Clears the walk memo and the engine's memos once a unit's texts are walked, keeping the side memo, which holds every window a later unit can meet. It is not a ceiling release: `releases` does not count it. With the cache stats on, it records what [`Replay::release`] records, under `unit=<k>`.
     fn release_unit(&mut self) {
         let unit = self.units + 1;
         self.clear_memos(&format!("unit={unit}"), false);
@@ -580,7 +408,7 @@ impl<'i> Replay<'i> {
         }
     }
 
-    /// Forms one text's ligatures, then settles it left to right through the walk's memos ([`Walk::walk_text_with`]). Each memo miss is checked against the rules when it is settled and filed in the row store when the walk keeps one. A disagreeing window is named only the first time it is met.
+    /// Forms one text's ligatures, then settles it left to right through the walk's memos ([`Walk::walk_text_with`]). Each memo miss is checked against the rules when it is settled. A disagreeing window is named only the first time it is met.
     pub fn walk_text(
         &mut self,
         raw: &[RightToken],
@@ -590,7 +418,8 @@ impl<'i> Replay<'i> {
         let Self {
             walk,
             rules,
-            rows,
+            #[cfg(test)]
+            settled,
             disagreements,
             disagreed,
             ..
@@ -612,168 +441,12 @@ impl<'i> Replay<'i> {
                     labels.text(predicted)
                 ));
             }
-            if let Some(rows) = rows.as_mut() {
-                rows.push(
-                    [
-                        fresh.input,
-                        fresh.left,
-                        right1,
-                        right2,
-                        right3,
-                        right4,
-                        u32::try_from(fresh.outcome.id.index()).expect("an id is a u32"),
-                    ],
-                    labels.stops_reach(fresh.left),
-                );
-            }
-        })
-    }
-
-    /// Writes the row store to `path` for the Python side to absorb, and says whether its reader took every row. The file has:
-    ///
-    /// 1. A `# ams-replay-memo/1<tab><head json>` line naming the configuration, the maximum length, the row count, the label and record counts, and the column width.
-    /// 2. The label table, one referenced label per line in id order.
-    /// 3. One `settled_json` line per interned record, in id order.
-    /// 4. The rows, seven little-endian integers each, `u16` when every index fits and `u32` otherwise.
-    ///
-    /// A row is the input label, the left, the four rights, and the record index. The input is the rune's raw label, or its locked name when the left is the ZWNJ. The left alone decides this, because every right slot after a ZWNJ is `#NA`, so a letter after a ZWNJ never appears in one. The left is a label index when its label stops the reach (the edge and the three boundaries), and otherwise the record's id plus the label count, so both kinds share one column and the reader tells them apart by the label count in the head. Two ids with the same `cell_label` are written as the first, as the walk's own key already merged them. The rows come in the order the walk first settled their windows, unit by unit, a block at a time, and each row store chunk is freed once its rows are written, so the writer holds one block beyond the chunks still to write.
-    ///
-    /// `path` may name `/dev/fd/N`, a pipe the process inherits, which `File::create` opens without truncating. A reader that closes it before the end breaks the pipe: the write stops, the row store is freed, and this returns [`Filed::ReaderGone`], not an error, because the walk passed and only its reader is gone. Any other write error is an error. A walk that kept no rows ([`Replay::keep_rows`]) or released its memos under a ceiling returns an error before creating the file, because its rows are not every window it settled.
-    pub fn write_window_memo(
-        &mut self,
-        path: &Path,
-        config: &str,
-        max_length: usize,
-    ) -> Result<Filed, String> {
-        let fail = |error: std::io::Error| format!("{}: {error}", path.display());
-        if let Some(reason) = self.memo_refusal() {
-            return Err(format!("{}: {reason}", path.display()));
-        }
-        let file = std::fs::File::create(path).map_err(fail)?;
-        self.send_window_memo(file, config, max_length)
-            .map_err(fail)
-    }
-
-    /// Why this walk cannot file its memo, or `None` when it can.
-    fn memo_refusal(&self) -> Option<String> {
-        if self.releases > 0 {
-            return Some(format!(
-                "the walk released its memo {} time(s) under its ceiling, so it settled some windows more than once and holds only those settled since the last release; a walk that writes its memo walks with no ceiling",
-                self.releases
+            #[cfg(test)]
+            settled.push((
+                [fresh.input, fresh.left, right1, right2, right3, right4],
+                fresh.outcome.id,
             ));
-        }
-        if self.rows.is_none() {
-            return Some(
-                "the walk kept no rows; a walk that writes its memo keeps them from its start"
-                    .to_owned(),
-            );
-        }
-        None
-    }
-
-    /// [`Replay::write_window_memo`]'s write into any sink, taking the row store, which is freed however the write ends.
-    fn send_window_memo<W: Write>(
-        &mut self,
-        sink: W,
-        config: &str,
-        max_length: usize,
-    ) -> std::io::Result<Filed> {
-        if let Some(reason) = self.memo_refusal() {
-            return Err(std::io::Error::other(reason));
-        }
-        let mut store = self.rows.take().expect("a walk that may file has rows");
-        match self.encode_window_memo(&mut store, sink, config, max_length) {
-            Ok(()) => Ok(Filed::Whole),
-            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(Filed::ReaderGone),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn encode_window_memo<W: Write>(
-        &self,
-        store: &mut RowStore,
-        sink: W,
-        config: &str,
-        max_length: usize,
-    ) -> std::io::Result<()> {
-        let walk = &self.walk;
-        let mut id_of_label: HashMap<u32, usize> = HashMap::default();
-        for (id, label) in walk.id_labels.iter().enumerate() {
-            id_of_label.entry(*label).or_insert(id);
-        }
-        let mut compact: Vec<u32> = vec![u32::MAX; walk.labels.len()];
-        let mut table: Vec<u32> = Vec::new();
-        for (label, slot) in (0u32..).zip(compact.iter_mut()) {
-            if store.references(label) {
-                *slot = u32::try_from(table.len()).expect("fewer labels than ids");
-                table.push(label);
-            }
-        }
-        let labels = table.len();
-        let records = walk.pool.len();
-        let rows = store.rows();
-        let wide = labels + records > usize::from(u16::MAX) + 1;
-        let width: usize = if wide { 4 } else { 2 };
-        let mut out = std::io::BufWriter::with_capacity(1 << 20, sink);
-        writeln!(
-            out,
-            "# {MEMO_FORMAT}\t{{\"config\":{},\"max_length\":{max_length},\"rows\":{rows},\"labels\":{labels},\"records\":{records},\"width\":{width}}}",
-            json_string(config)
-        )?;
-        for id in &table {
-            writeln!(out, "{}", walk.labels.text(*id))?;
-        }
-        for id in 0..records {
-            writeln!(
-                out,
-                "{}",
-                settled_json(walk.index, walk.pool.get(SettledId::at(id)))
-            )?;
-        }
-        let label_count = u32::try_from(labels).expect("fewer labels than ids");
-        let mut block: Vec<u8> = Vec::with_capacity(MEMO_BLOCK_ROWS * ROW_IDS * width);
-        let push = |block: &mut Vec<u8>, value: u32| {
-            if wide {
-                block.extend_from_slice(&value.to_le_bytes());
-            } else {
-                block.extend_from_slice(
-                    &u16::try_from(value)
-                        .expect("a narrow file holds only narrow indexes")
-                        .to_le_bytes(),
-                );
-            }
-        };
-        let mut pending = 0;
-        while let Some(chunk) = store.take_chunk() {
-            for at in 0..chunk.ids() / ROW_IDS {
-                let [input, left, right1, right2, right3, right4, record] = chunk.row(at);
-                let left_column = if walk.labels.stops_reach(left) {
-                    compact[left as usize]
-                } else {
-                    let id = id_of_label.get(&left).copied().ok_or_else(|| {
-                        std::io::Error::other(format!(
-                            "the settled left {} names no interned record",
-                            walk.labels.text(left)
-                        ))
-                    })?;
-                    label_count + u32::try_from(id).expect("an id is a u32")
-                };
-                push(&mut block, compact[input as usize]);
-                push(&mut block, left_column);
-                for right in [right1, right2, right3, right4] {
-                    push(&mut block, compact[right as usize]);
-                }
-                push(&mut block, record);
-                pending += 1;
-                if pending == MEMO_BLOCK_ROWS {
-                    out.write_all(&block)?;
-                    block.clear();
-                    pending = 0;
-                }
-            }
-        }
-        out.write_all(&block)?;
-        out.flush()
+        })
     }
 
     fn error_message(&self) -> String {
@@ -788,11 +461,10 @@ impl<'i> Replay<'i> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixpoint::EDGE_LABEL;
     use crate::fixpoint::{EnumerationModes, enumerate_transitions};
     use crate::fold::fold_product;
     use crate::index::fixtures;
-    use crate::types::{SPACE, Settled, ZWNJ, cell_label};
+    use crate::types::{SPACE, Settled, SettledId, ZWNJ, cell_label};
 
     fn folded_rules(index: &SpecIndex) -> Vec<Rule> {
         let product = enumerate_transitions(index, &[], EnumerationModes::default())
@@ -875,7 +547,7 @@ mod tests {
         assert!(error.contains("at position"), "{error}");
     }
 
-    /// One walk of the fixture over `text_set` under `ceiling`, keeping its rows. The fixture's table has no disagreement at any ceiling.
+    /// One walk of the fixture over `text_set` under `ceiling`. The fixture's table has no disagreement at any ceiling.
     fn capped<'i>(
         index: &'i SpecIndex,
         rules: &[Rule],
@@ -883,7 +555,6 @@ mod tests {
         ceiling: usize,
     ) -> (Replay<'i>, Report) {
         let mut walk = replay(index, rules);
-        walk.keep_rows();
         let report = walk
             .walk_texts(TextSet {
                 memo_windows: Some(ceiling),
@@ -917,7 +588,7 @@ mod tests {
     /// A window as text: its input's label, its left's, and its four rights', which two walks that interned their labels in different orders spell alike.
     type Spelled = (String, String, [String; 4]);
 
-    /// A memo key as the row store files it: the input's raw label, or its locked one after the ZWNJ.
+    /// A memo key as a rule reads its window: the input's raw label, or its locked one after the ZWNJ.
     fn spelled_key(walk: &Replay<'_>, (rune, left, rights): &WindowKey) -> Spelled {
         let raw = walk.walk.input_labels[rune];
         let input = if walk.walk.labels.text(*left) == "uni200C" {
@@ -929,25 +600,21 @@ mod tests {
         (text(input), text(*left), rights.map(text))
     }
 
-    /// Every window `walk`'s row store holds, spelled, with the record filed beside it, asserting that no window is filed twice.
+    /// Every window `walk` has settled ([`Replay::settled`]), spelled, with the record it settled to, asserting that no window is settled twice.
     fn filed_windows(walk: &Replay<'_>) -> HashMap<Spelled, Settled> {
-        let store = walk.rows.as_ref().expect("the walk kept rows");
         let text = |label: u32| walk.walk.labels.text(label).to_owned();
         let mut filed: HashMap<Spelled, Settled> = HashMap::default();
-        for chunk in &store.chunks {
-            for at in 0..chunk.ids() / ROW_IDS {
-                let row = chunk.row(at);
-                let key = (
-                    text(row[0]),
-                    text(row[1]),
-                    [text(row[2]), text(row[3]), text(row[4]), text(row[5])],
-                );
-                let record = walk.walk.pool.get(SettledId::at(row[6] as usize)).clone();
-                assert!(
-                    filed.insert(key.clone(), record).is_none(),
-                    "{key:?} is filed twice"
-                );
-            }
+        for ([input, left, right1, right2, right3, right4], id) in &walk.settled {
+            let key = (
+                text(*input),
+                text(*left),
+                [text(*right1), text(*right2), text(*right3), text(*right4)],
+            );
+            let record = walk.walk.pool.get(*id).clone();
+            assert!(
+                filed.insert(key.clone(), record).is_none(),
+                "{key:?} is settled twice"
+            );
         }
         filed
     }
@@ -967,7 +634,7 @@ mod tests {
         }
     }
 
-    /// A walk under a memo ceiling returns what the uncapped walk returns: the same texts and skipped count, the same records interned in the same order under the same labels, and the record and label the uncapped walk filed for every window left in its memos. The ceilings tested release before every text (1), now and then (7), a few times (half a unit's share of the windows, which the largest unit's memos pass), and never (the window count plus the maximum length, a ceiling at which the release rule never fires). Every walk takes its texts a unit a last symbol and releases its memos after each unit, which is not a ceiling release: the uncapped walk counts none, and its window count is the count of windows its row store files. A white-box pass walks each text from released memos, in length order rather than by unit, and checks that each of its windows settles at the record and label the uncapped walk filed, which covers every window of the text set. Only `windows` differs, because it counts each re-settle. The memos never hold more than the ceiling, or one text's windows when the ceiling is below the maximum length. The cache-stats rows, taken at every ceiling release, every unit release and the end of the walk, show the same bound, and turning the cache stats on does not change when releases happen.
+    /// A walk under a memo ceiling returns what the uncapped walk returns: the same texts and skipped count, the same records interned in the same order under the same labels, and the record and label the uncapped walk settled for every window left in its memos. The ceilings tested release before every text (1), now and then (7), a few times (half a unit's share of the windows, which the largest unit's memos pass), and never (the window count plus the maximum length, a ceiling at which the release rule never fires). Every walk takes its texts a unit a last symbol and releases its memos after each unit, which is not a ceiling release: the uncapped walk counts none, and its window count is the count of windows its log of settled windows holds. A white-box pass walks each text from released memos, in length order rather than by unit, and checks that each of its windows settles at the record and label the uncapped walk settled it at, which covers every window of the text set. Only `windows` differs, because it counts each re-settle. The memos never hold more than the ceiling, or one text's windows when the ceiling is below the maximum length. The cache-stats rows, taken at every ceiling release, every unit release and the end of the walk, show the same bound, and turning the cache stats on does not change when releases happen.
     #[test]
     fn a_capped_walk_answers_every_text_an_uncapped_walk_answers() {
         let index = fixtures::mini();
@@ -975,7 +642,6 @@ mod tests {
         let max_length = 4;
         let text_set = TextSet::all(max_length);
         let mut uncapped = replay(&index, &rules);
-        uncapped.keep_rows();
         let whole = uncapped
             .walk_texts(text_set)
             .expect("the table is complete");
@@ -1054,7 +720,7 @@ mod tests {
         assert!(cold.disagreements.is_empty(), "{:?}", cold.disagreements);
     }
 
-    /// A walk taken a unit a last symbol settles each window once. At maximum lengths 3, 4 and 5 its window count is the count of distinct windows the unpartitioned reference settles, the white-box loop that walks every text in length order through one memo it never releases, and its row store files exactly the windows and records the reference's files, each once. The walk releases its memos after every unit and never under a ceiling, and it keeps the windows that cross units in its side memo.
+    /// A walk taken a unit a last symbol settles each window once. At maximum lengths 3, 4 and 5 its window count is the count of distinct windows the unpartitioned reference settles, the white-box loop that walks every text in length order through one memo it never releases, and its log of settled windows holds exactly the windows and records the reference's holds, each once. The walk releases its memos after every unit and never under a ceiling, and it keeps the windows that cross units in its side memo.
     #[test]
     fn a_walk_by_last_symbol_settles_and_files_each_window_once() {
         let index = fixtures::mini();
@@ -1063,12 +729,10 @@ mod tests {
         for max_length in [3, 4, 5] {
             let at = format!("at {max_length}");
             let mut walk = replay(&index, &rules);
-            walk.keep_rows();
             let report = walk
                 .walk_texts(TextSet::all(max_length))
                 .expect("the table is complete");
             let mut reference = replay(&index, &rules);
-            reference.keep_rows();
             let mut settled = Report::default();
             let mut formed = Vec::new();
             for raw in texts(&tokens, max_length) {
@@ -1086,6 +750,76 @@ mod tests {
                 "{at}"
             );
             assert_eq!(filed_windows(&walk), filed_windows(&reference), "{at}");
+        }
+    }
+
+    /// After a ZWNJ, a letter's window is settled under its locked name, whether or not its rune has an entry, with the ZWNJ's label as its left. Every slot after a boundary or the edge is `#NA`, and a letter after a space has the space as its left.
+    #[test]
+    fn a_post_zwnj_input_settles_locked_and_nothing_reaches_past_a_boundary() {
+        let index = fixtures::mini();
+        let rules = folded_rules(&index);
+        let mut walk = replay(&index, &rules);
+        let pea = fixtures::sym(&index, "qsPea");
+        let it = fixtures::sym(&index, "qsIt");
+        let letter = |rune| index.letter(rune).expect("the fixture models it");
+        let mut report = Report::default();
+        let mut formed = Vec::new();
+        for raw in [
+            vec![ZWNJ, letter(pea)],
+            vec![ZWNJ, letter(it)],
+            vec![letter(pea), SPACE, letter(pea), letter(pea)],
+        ] {
+            walk.walk_text(&raw, &mut formed, &mut report)
+                .expect("the fixture's texts settle");
+        }
+        let filed = filed_windows(&walk);
+        let rows: Vec<&Spelled> = filed.keys().collect();
+        let stopped = |rights: &[String; 4], first: &str| {
+            rights[0] == first && rights[1..].iter().all(|right| right == "#NA")
+        };
+        let after_zwnj: Vec<&&Spelled> = rows
+            .iter()
+            .filter(|(_, left, _)| left == "uni200C")
+            .collect();
+        assert_eq!(after_zwnj.len(), 2, "{rows:?}");
+        assert!(
+            after_zwnj
+                .iter()
+                .any(|(input, _, rights)| input == "qsPea.noentry" && stopped(rights, "#EDGE")),
+            "{rows:?}"
+        );
+        assert!(
+            !index.is_entry_bearing(it),
+            "the fixture stopped being the one this case needs"
+        );
+        assert!(
+            after_zwnj
+                .iter()
+                .any(|(input, _, _)| input == "qsIt.noentry"),
+            "a rune with no entry takes its locked name too: {rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|(input, _, rights)| input == "qsPea" && stopped(rights, "space")),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|(input, left, rights)| input == "qsPea"
+                && left == "space"
+                && rights[0] == "qsPea"),
+            "the letter after the space keys on the space as its left: {rows:?}"
+        );
+        for (input, left, rights) in &rows {
+            let mut reach = true;
+            for right in rights {
+                if !reach {
+                    assert_eq!(right, "#NA", "{rows:?}");
+                }
+                reach = reach
+                    && !["#EDGE", "#NA", "space", "uni200C", "periodcentered"]
+                        .contains(&right.as_str());
+            }
+            assert!(!input.starts_with('#') && left != "#NA", "{rows:?}");
         }
     }
 
@@ -1315,371 +1049,5 @@ mod tests {
             .expect("qsTea is in the alphabet");
         assert!(wanted[pea] && wanted[tea]);
         assert_eq!(wanted.iter().filter(|wanted| **wanted).count(), 2);
-    }
-
-    /// A scratch directory of this module's own under `target/`, cleared first.
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-scratch")
-            .join(name);
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("the scratch directory is makeable");
-        directory
-    }
-
-    /// One written window memo read back whole: the head's JSON, the label table, the record lines, and the rows as seven integers each, decoded at the width the head states.
-    struct FiledMemo {
-        head: serde_json::Value,
-        labels: Vec<String>,
-        records: Vec<String>,
-        rows: Vec<[u32; 7]>,
-    }
-
-    fn read_memo(path: &Path) -> FiledMemo {
-        let bytes = std::fs::read(path).expect("the memo was written");
-        let mut at = 0;
-        let mut line = || {
-            let end = bytes[at..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .expect("a line ends");
-            let text = std::str::from_utf8(&bytes[at..at + end]).expect("text lines are UTF-8");
-            at += end + 1;
-            text.to_owned()
-        };
-        let head_line = line();
-        let (marker, json) = head_line.split_once('\t').expect("the head is two fields");
-        assert_eq!(marker, format!("# {MEMO_FORMAT}"));
-        let head: serde_json::Value = serde_json::from_str(json).expect("the head is JSON");
-        let count = |key: &str| head[key].as_u64().expect("a count") as usize;
-        let labels: Vec<String> = (0..count("labels")).map(|_| line()).collect();
-        let records: Vec<String> = (0..count("records")).map(|_| line()).collect();
-        let width = count("width");
-        let body = &bytes[at..];
-        assert_eq!(
-            body.len(),
-            count("rows") * 7 * width,
-            "the rows fill the tail"
-        );
-        let rows: Vec<[u32; 7]> = body
-            .chunks(7 * width)
-            .map(|row| {
-                let mut values = [0u32; 7];
-                for (slot, value) in row.chunks(width).zip(values.iter_mut()) {
-                    *value = match width {
-                        2 => u32::from(u16::from_le_bytes([slot[0], slot[1]])),
-                        _ => u32::from_le_bytes([slot[0], slot[1], slot[2], slot[3]]),
-                    };
-                }
-                values
-            })
-            .collect();
-        FiledMemo {
-            head,
-            labels,
-            records,
-            rows,
-        }
-    }
-
-    /// The written memo covers everything the walk settled: one row per window the report counted, a head row count that agrees, every input and right inside the label table, every left inside the label table or the record table after it, and every value inside the record table. Writing it hands the row store over, so the walk holds no rows afterward.
-    #[test]
-    fn the_window_memo_files_one_row_per_settled_window_inside_its_tables() {
-        let index = fixtures::mini();
-        let rules = folded_rules(&index);
-        let mut walk = replay(&index, &rules);
-        walk.keep_rows();
-        let report = walk
-            .walk_texts(TextSet::all(3))
-            .expect("the table is complete");
-        let path = scratch("replay-memo-complete").join("replay-windows-default.bin");
-        assert_eq!(
-            walk.write_window_memo(&path, "default", 3),
-            Ok(Filed::Whole)
-        );
-        assert!(walk.rows.is_none());
-        let filed = read_memo(&path);
-        assert_eq!(filed.head["config"], "default");
-        assert_eq!(filed.head["max_length"], 3);
-        assert_eq!(filed.rows.len() as u64, report.windows);
-        assert_eq!(filed.head["rows"], filed.rows.len());
-        assert_eq!(filed.records.len(), walk.walk.pool.len());
-        let labels = filed.labels.len() as u32;
-        let records = filed.records.len() as u32;
-        assert!(labels > 0 && records > 0);
-        for row in &filed.rows {
-            assert!(row[0] < labels, "the input is a label");
-            assert!(
-                row[1] < labels + records,
-                "the left is a label or a record id"
-            );
-            assert!(row[2..6].iter().all(|right| *right < labels));
-            assert!(row[6] < records, "the value is an interned record");
-        }
-        assert!(!filed.labels.iter().any(String::is_empty));
-        assert!(filed.labels.iter().any(|label| label == EDGE_LABEL));
-    }
-
-    /// A walk that released its memo under a ceiling fails to write it and creates no file, because it settled some windows more than once, and so does a walk that kept no rows. A walk whose ceiling never caused a release writes every window it settled, one row per window, as an uncapped walk does, though it released its memos after every unit.
-    #[test]
-    fn a_walk_that_released_its_memo_refuses_to_file_it() {
-        let index = fixtures::mini();
-        let rules = folded_rules(&index);
-        let path = scratch("replay-memo-released").join("replay-windows-default.bin");
-        let (mut released, _) = capped(&index, &rules, TextSet::all(3), 1);
-        assert!(released.releases > 0);
-        let refusal = released
-            .write_window_memo(&path, "default", 3)
-            .expect_err("a released memo is not the whole memo");
-        assert!(refusal.contains("released its memo"), "{refusal}");
-        assert!(!path.exists(), "a refused memo creates no file");
-
-        let mut rowless = replay(&index, &rules);
-        rowless
-            .walk_texts(TextSet::all(3))
-            .expect("the table is complete");
-        let refusal = rowless
-            .write_window_memo(&path, "default", 3)
-            .expect_err("a walk that kept no rows has no memo to file");
-        assert!(refusal.contains("kept no rows"), "{refusal}");
-        assert!(!path.exists(), "a refused memo creates no file");
-
-        let mut uncapped = replay(&index, &rules);
-        let windows = uncapped
-            .walk_texts(TextSet::all(3))
-            .expect("the table is complete")
-            .windows;
-        let ceiling = usize::try_from(windows).expect("a window count fits") + 3;
-        let (mut never, report) = capped(&index, &rules, TextSet::all(3), ceiling);
-        assert_eq!(never.releases, 0);
-        assert!(never.units > 0);
-        assert_eq!(report.windows, windows);
-        never
-            .write_window_memo(&path, "default", 3)
-            .expect("a memo no ceiling release touched files");
-        let filed = read_memo(&path);
-        assert_eq!(filed.rows.len() as u64, report.windows);
-        assert_eq!(filed.head["rows"], filed.rows.len());
-    }
-
-    /// The labels the Python conversion depends on. After a ZWNJ, a letter is written under its locked name, whether or not its rune has an entry, and its left is the ZWNJ's label. The file follows the key in making every slot after a boundary or the edge `#NA`.
-    #[test]
-    fn a_post_zwnj_input_is_filed_locked_and_nothing_reaches_past_a_boundary() {
-        let index = fixtures::mini();
-        let rules = folded_rules(&index);
-        let mut walk = replay(&index, &rules);
-        walk.keep_rows();
-        let pea = fixtures::sym(&index, "qsPea");
-        let it = fixtures::sym(&index, "qsIt");
-        let mut report = Report::default();
-        let mut formed = Vec::new();
-        for raw in [
-            vec![ZWNJ, index.letter(pea).expect("the fixture models it")],
-            vec![ZWNJ, index.letter(it).expect("the fixture models it")],
-            vec![
-                index.letter(pea).expect("the fixture models it"),
-                SPACE,
-                index.letter(pea).expect("the fixture models it"),
-                index.letter(pea).expect("the fixture models it"),
-            ],
-        ] {
-            walk.walk_text(&raw, &mut formed, &mut report)
-                .expect("the fixture's texts settle");
-        }
-        let path = scratch("replay-memo-locked").join("replay-windows-default.bin");
-        walk.write_window_memo(&path, "default", 4)
-            .expect("the memo files");
-        let filed = read_memo(&path);
-        let spelled = |row: &[u32; 7]| -> Vec<String> {
-            let mut words: Vec<String> = vec![filed.labels[row[0] as usize].clone()];
-            words.push(if (row[1] as usize) < filed.labels.len() {
-                filed.labels[row[1] as usize].clone()
-            } else {
-                format!("id:{}", row[1] as usize - filed.labels.len())
-            });
-            words.extend(
-                row[2..6]
-                    .iter()
-                    .map(|right| filed.labels[*right as usize].clone()),
-            );
-            words
-        };
-        let rows: Vec<Vec<String>> = filed.rows.iter().map(spelled).collect();
-        let after_zwnj: Vec<&Vec<String>> = rows.iter().filter(|row| row[1] == "uni200C").collect();
-        assert_eq!(after_zwnj.len(), 2, "{rows:?}");
-        assert!(
-            after_zwnj
-                .iter()
-                .any(|row| row[0] == "qsPea.noentry" && row[2..] == ["#EDGE", "#NA", "#NA", "#NA"]),
-            "{rows:?}"
-        );
-        assert!(
-            !index.is_entry_bearing(it),
-            "the fixture stopped being the one this case needs"
-        );
-        assert!(
-            after_zwnj.iter().any(|row| row[0] == "qsIt.noentry"),
-            "a rune with no entry takes its locked name too: {rows:?}"
-        );
-        assert!(
-            rows.iter()
-                .any(|row| row[0] == "qsPea" && row[2..] == ["space", "#NA", "#NA", "#NA"]),
-            "{rows:?}"
-        );
-        assert!(
-            rows.iter()
-                .any(|row| row[0] == "qsPea" && row[1] == "space" && row[2] == "qsPea"),
-            "the letter after the space keys on the space as its left: {rows:?}"
-        );
-        for row in &rows {
-            let mut reach = true;
-            for right in &row[2..] {
-                if !reach {
-                    assert_eq!(right, "#NA", "{row:?}");
-                }
-                reach = reach
-                    && !["#EDGE", "#NA", "space", "uni200C", "periodcentered"]
-                        .contains(&right.as_str());
-            }
-            assert!(!row[0].starts_with('#') && row[1] != "#NA");
-        }
-    }
-
-    /// A left is written as a label when its label stops the reach and as an id otherwise, and an id's record round-trips through `settled_json` to the record the walk interned under the label it keyed on.
-    #[test]
-    fn a_left_is_a_boundary_label_where_the_reach_stops_and_an_id_otherwise() {
-        let index = fixtures::mini();
-        let rules = folded_rules(&index);
-        let mut walk = replay(&index, &rules);
-        walk.keep_rows();
-        walk.walk_texts(TextSet::all(3))
-            .expect("the table is complete");
-        let path = scratch("replay-memo-lefts").join("replay-windows-default.bin");
-        walk.write_window_memo(&path, "default", 3)
-            .expect("the memo files");
-        let filed = read_memo(&path);
-        let labels = filed.labels.len() as u32;
-        let mut interned = 0;
-        let mut boundaries = 0;
-        for row in &filed.rows {
-            if row[1] < labels {
-                let text = &filed.labels[row[1] as usize];
-                assert!(
-                    [EDGE_LABEL, "space", "uni200C", "periodcentered"].contains(&text.as_str()),
-                    "{text} is not a left that stops the reach"
-                );
-                boundaries += 1;
-            } else {
-                let id = (row[1] - labels) as usize;
-                let value: serde_json::Value =
-                    serde_json::from_str(&filed.records[id]).expect("a record line is JSON");
-                let record = crate::cases::parse_settled_json(&index, &value)
-                    .expect("a record line reads back as a settled record");
-                assert_eq!(&record, walk.walk.pool.get(SettledId::at(id)));
-                assert_eq!(
-                    cell_label(&index, &record.cell),
-                    walk.walk.labels.text(walk.walk.id_labels[id])
-                );
-                interned += 1;
-            }
-        }
-        assert!(interned > 0 && boundaries > 0);
-        for (id, line) in filed.records.iter().enumerate() {
-            let value: serde_json::Value = serde_json::from_str(line).expect("JSON");
-            let record = crate::cases::parse_settled_json(&index, &value).expect("reads back");
-            assert_eq!(&record, walk.walk.pool.get(SettledId::at(id)));
-        }
-    }
-
-    /// The row store holds narrow ids until one passes 65,535, then widens every chunk it holds and keeps every row it filed. It fills a chunk before it starts the next, marks the labels its rows reference (the left only when it is a label, never the record), and hands its chunks over oldest first, holding one fewer chunk and fewer bytes after each.
-    #[test]
-    fn the_row_store_widens_past_sixteen_bits_and_frees_each_chunk_it_hands_over() {
-        let mut store = RowStore::with_chunk_rows(3);
-        let row = |base: u32| -> [u32; ROW_IDS] { std::array::from_fn(|slot| base + slot as u32) };
-        for base in [0, 10, 20, 30] {
-            store.push(row(base), base != 10);
-        }
-        assert_eq!((store.rows(), store.chunks()), (4, 2));
-        assert!(!store.wide);
-        assert_eq!(store.bytes(), 2 * 3 * ROW_IDS * 2);
-        assert!(store.references(1) && store.references(21) && !store.references(11));
-        assert!(!store.references(6) && !store.references(16));
-        store.push(row(65_530), true);
-        assert!(store.wide, "65,536 is past sixteen bits");
-        assert_eq!((store.rows(), store.chunks()), (5, 2));
-        assert_eq!(store.bytes(), 2 * 3 * ROW_IDS * 4);
-        assert!(store.references(65_535) && !store.references(65_536));
-        let mut handed: Vec<[u32; ROW_IDS]> = Vec::new();
-        while let Some(chunk) = store.take_chunk() {
-            assert!(matches!(chunk, RowChunk::Wide(_)));
-            assert_eq!(store.bytes(), store.chunks() * 3 * ROW_IDS * 4);
-            handed.extend((0..chunk.ids() / ROW_IDS).map(|at| chunk.row(at)));
-        }
-        assert_eq!((store.chunks(), store.bytes()), (0, 0));
-        assert_eq!(handed, vec![row(0), row(10), row(20), row(30), row(65_530)]);
-    }
-
-    /// A sink that takes `room` bytes and then answers every write with `refusal`, as a pipe whose reader has gone answers with a broken pipe.
-    struct Refusing {
-        room: usize,
-        refusal: std::io::ErrorKind,
-    }
-
-    impl Write for Refusing {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if self.room == 0 {
-                return Err(self.refusal.into());
-            }
-            let taken = bytes.len().min(self.room);
-            self.room -= taken;
-            Ok(taken)
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// A memo whose reader goes away partway is filed as [`Filed::ReaderGone`], not as an error, and the walk's row store is freed. Any other write error stays an error, and a memo its reader takes whole is [`Filed::Whole`].
-    #[test]
-    fn a_memo_whose_reader_goes_away_frees_its_rows_and_is_no_error() {
-        let index = fixtures::mini();
-        let rules = folded_rules(&index);
-        let walked = || {
-            let mut walk = replay(&index, &rules);
-            walk.keep_rows();
-            walk.walk_texts(TextSet::all(3))
-                .expect("the table is complete");
-            walk
-        };
-        let mut gone = walked();
-        let sink = Refusing {
-            room: 100,
-            refusal: std::io::ErrorKind::BrokenPipe,
-        };
-        assert_eq!(
-            gone.send_window_memo(sink, "default", 3)
-                .expect("a reader gone is no error"),
-            Filed::ReaderGone
-        );
-        assert!(gone.rows.is_none(), "the row store is freed");
-        let mut full = walked();
-        let sink = Refusing {
-            room: 100,
-            refusal: std::io::ErrorKind::StorageFull,
-        };
-        let error = full
-            .send_window_memo(sink, "default", 3)
-            .expect_err("any other write error stays one");
-        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
-        let mut whole = walked();
-        let mut taken: Vec<u8> = Vec::new();
-        assert_eq!(
-            whole
-                .send_window_memo(&mut taken, "default", 3)
-                .expect("a whole memo files"),
-            Filed::Whole
-        );
-        assert!(taken.starts_with(format!("# {MEMO_FORMAT}\t").as_bytes()));
     }
 }

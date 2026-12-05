@@ -6,7 +6,7 @@ The build is `cargo build --release` against the crate's manifest. Release is th
 
 `build_table_files` is what `run_build` calls. It hands the crate the spec dump (`kernel_io.spec_bytes`) through a pipe the crate inherits (`_InheritedPipes`), which the crate reads once, front to back, before it opens any payload, so the dump never reaches the disk. One `build-tables` process enumerates every settlement configuration and folds each in place. It writes each configuration's settlement TSV, join TSV and plain window payload, which for a configuration whose previous windows rows it is handed (`PriorPart`, each part decompressed into a pipe of its own by a thread of this process, headers stripped) holds only the rows that differ from them, merged by key at the configuration's finish (`engine/kernel-rs/src/row_merge.rs`), and returns the table digest of each configuration's pair of tables with the crate's `[t]` lines and the process's own resident peak and peak footprint (`TableBuild`). The configurations after `default` are deltas over it. `default` enumerates first and keeps its trace memo, and each other configuration reads that memo for every window whose key names none of its own unlocking runes and whose settlement read none of them, and traces only the rest; `engine/kernel-rs/src/memo.rs` gives the argument. Where memory has room, the heaviest of them enumerate from scratch beside `default` instead, from the start (`deltas_from_scratch`); when every delta does, `default` keeps no memo. The memo lives only inside the process: every build enumerates cold, and none reads or writes a memo file. Each fourth-slot prospect probe that runs whole groups its sweep: an ask whose token answers every question an earlier ask of the probe recorded alike takes that ask's result instead of settling its own window again, which writes the same tables (`engine/kernel-rs/src/liveness.rs`). Before any table is written, the configurations exchange windows (`engine/kernel-rs/src/crossconfig.rs`): each configuration's table takes in the windows another configuration keeps live where its own rules would answer them wrongly ahead of every right answer in the order the font ships, so a configuration's tables depend on the whole set it was built with. The windows head lists what each table took in (`table.DecisionTable.imports`), and a guard rule that only such a window reaches carries a certificate the witness stage settles under the configuration the window is live in (`witness.GUARD_MARKER`).
 
-The table build's width is limited by memory, because a live configuration holds its whole working set until it has emitted. Each configuration runs on its own thread from its enumeration to its files, and its prepared product waits parked and compact from the end of its preparation until every configuration has parked, so at the end of the delta wave every configuration's parked product is resident beside the last delta's enumeration; from there the cross-configuration exchange and each configuration's finish read the parked products in place (`fold::Parked`). `table_build_booking_bytes` is the memory a build at a given width is booked at: `DEFAULT_MEMO_BYTES` for the `default` memo snapshot kept alive for the wave, `PARKED_FOLD_BYTES` for each configuration's parked product, `DELTA_SLOT_BYTES` for each delta in flight beyond its parked product, and `FOLD_PREPARATION_BYTES` for a slot that runs only `default`'s fold preparation, which a width above the delta count has, and every width is booked at no less than the rendezvous, `RENDEZVOUS_FOLD_BYTES` for each configuration's share of what the build holds from there on. A build in which every configuration enumerates from scratch books each slot at `SCRATCH_PEAK_BYTES` less its parked product instead, and so does each delta a build starts from scratch beside `default`, in place of a delta's slot. A build that shares `default`'s memo is booked at no less than its start, where `default` enumerates alone or beside those deltas: one `SCRATCH_PEAK_BYTES` for each of them and, for `default`, `UNCAPPED_SCRATCH_PEAK_BYTES` while a delta is left to read its memo, or one more `SCRATCH_PEAK_BYTES` once none is. `kernel_threads_default` is the widest width, up to the configuration count, whose booking fits the machine's memory less the reserve that policy states, floored at one; `deltas_from_scratch` then decides how many deltas start from scratch beside `default` at that width, and never narrows it. A larger machine, or a container limited by its cgroup, gets its own width without editing a constant. `AMS_KERNEL_THREADS` overrides the arithmetic in either direction. The artifacts are byte-identical at any width, so the override changes only memory use. Callers cap the width, a stated one included, at the number of settlement configurations (`conform.SETTLEMENT_CONFIGS`; the overlay configuration is never enumerated) and at the usable cores. The string replay after a build has its own divisor, `REPLAY_PEAK_BYTES`, what one configuration's walk and the worker absorbing its window memo hold together. `replay_threads_default` divides by it with nothing subtracted first, because the replay's engines are built after the build process has exited and no memo outlives it, and its answer is how many walks run at once. `AMS_REPLAY_THREADS` overrides it.
+The table build's width is limited by memory, because a live configuration holds its whole working set until it has emitted. Each configuration runs on its own thread from its enumeration to its files, and its prepared product waits parked and compact from the end of its preparation until every configuration has parked, so at the end of the delta wave every configuration's parked product is resident beside the last delta's enumeration; from there the cross-configuration exchange and each configuration's finish read the parked products in place (`fold::Parked`). `table_build_booking_bytes` is the memory a build at a given width is booked at: `DEFAULT_MEMO_BYTES` for the `default` memo snapshot kept alive for the wave, `PARKED_FOLD_BYTES` for each configuration's parked product, `DELTA_SLOT_BYTES` for each delta in flight beyond its parked product, and `FOLD_PREPARATION_BYTES` for a slot that runs only `default`'s fold preparation, which a width above the delta count has, and every width is booked at no less than the rendezvous, `RENDEZVOUS_FOLD_BYTES` for each configuration's share of what the build holds from there on. A build in which every configuration enumerates from scratch books each slot at `SCRATCH_PEAK_BYTES` less its parked product instead, and so does each delta a build starts from scratch beside `default`, in place of a delta's slot. A build that shares `default`'s memo is booked at no less than its start, where `default` enumerates alone or beside those deltas: one `SCRATCH_PEAK_BYTES` for each of them and, for `default`, `UNCAPPED_SCRATCH_PEAK_BYTES` while a delta is left to read its memo, or one more `SCRATCH_PEAK_BYTES` once none is. `kernel_threads_default` is the widest width, up to the configuration count, whose booking fits the machine's memory less the reserve that policy states, floored at one; `deltas_from_scratch` then decides how many deltas start from scratch beside `default` at that width, and never narrows it. A larger machine, or a container limited by its cgroup, gets its own width without editing a constant. `AMS_KERNEL_THREADS` overrides the arithmetic in either direction. The artifacts are byte-identical at any width, so the override changes only memory use. Callers cap the width, a stated one included, at the number of settlement configurations (`conform.SETTLEMENT_CONFIGS`; the overlay configuration is never enumerated) and at the usable cores. The string replay after a build has its own divisor, `REPLAY_PEAK_BYTES`, what one configuration's walk holds. `replay_threads_default` divides by it with nothing subtracted first, because the replay's engines are built after the build process has exited and no memo outlives it, and its answer is how many walks run at once. `AMS_REPLAY_THREADS` overrides it.
 
 `build_tables` is the single-configuration form, and it writes nothing that outlives the call. A single configuration has no other configuration to take windows from, so `build_tables` gives the same windows and joins as a build of the whole set but can give a different settlement table. It hands `build-tables` its spec through a pipe, as `build_table_files` does, runs it into a scratch directory, and reads the two tables back through `table.read_windows` and `table.read_join_tsv`. Only tests call it.
 
@@ -14,11 +14,9 @@ The table build's width is limited by memory, because a live configuration holds
 
 `witness_rules` is the witness stage's check (`run_build.run_rule_witnesses`): it hands the crate's `witness-rules` each configuration's certificates through a pipe and returns how many of its rules fired on them and which did not.
 
-`memo_compare` is the settle memo's compare for a full replay's absorb (`conform.compare_replay`): it hands the crate's `memo-compare` each standing part's columns, index and filter and the refill's rows through pipes, written from views over the caller's mappings and columns, and returns the flags the segment is laid out from. `memo_index` builds a settle memo part's probe index with the crate's `memo-index` (`conform._memo_index`): the part's six key columns go in through a pipe and the index comes back through another, read straight into the caller's memory.
-
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
 
-The settlement and replay functions share the memoized spec dump. `replay_strings` and `replay_memo_walk` are the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement: `replay_strings` walks every named configuration in one process, and `replay_memo_walk` walks one configuration in a process of its own and hands its window memo to a reader through a pipe the crate inherits, which is how a full replay fills the settle memo. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_windows` asks the crate for the settled record alone (seven tab-separated fields under `--settled-only`) and decodes each straight to a `Settled`. The conform walker and the ligature outgoing check use it because they need only outcomes, not traces. Like `settle_sequences`, it takes an `on_error` argument, so a caller prefilling windows it may never read can get `None` for a refused window and keep the rest of the batch, and its `tolerate` argument gives `None` for only the refusal buckets it names. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
+The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement, every named configuration in one process. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_windows` asks the crate for the settled record alone (seven tab-separated fields under `--settled-only`) and decodes each straight to a `Settled`. The conform walker and the ligature outgoing check use it because they need only outcomes, not traces. Like `settle_sequences`, it takes an `on_error` argument, so a caller prefilling windows it may never read can get `None` for a refused window and keep the rest of the batch, and its `tolerate` argument gives `None` for only the refusal buckets it names. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
 
 The codecs between the transport lines and the pipeline's model types live here too, because every settlement caller needs them: `case_line` for case lines, and `trace_of` and `_settled_of_fields` for case results. A window the crate refuses returns `{raise, message}`. That becomes a `settle.SettleError` carrying the crate's error code as its bucket and its message verbatim, so a caller can sort refusals without parsing text. Any other malformed case result means the kernel interface itself is wrong and raises `KernelRunError`.
 
@@ -39,7 +37,6 @@ import json
 import os
 import resource
 import signal
-import struct
 import subprocess
 import sys
 import tempfile
@@ -50,7 +47,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, BinaryIO, cast
+from typing import IO, BinaryIO
 
 from engine.pipeline import kernel_io, labels, row_delta, settle, table
 from engine.pipeline.model import CellId, Provenance, ResolvedSpec, Settled, feature_config_token
@@ -61,9 +58,9 @@ from engine.tools.peak_rss import ReapedPeaks, format_gb, reap_peaks_bytes
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BINARY = REPO_ROOT / "engine" / "kernel-rs" / "target" / "release" / "ams-kernel"
 MANIFEST = REPO_ROOT / "engine" / "kernel-rs" / "Cargo.toml"
-# What `build_table_files`, `replay_strings` and `replay_memo_walk` add to the environment of the `build-tables` and `replay-strings` processes they spawn on macOS (`_allocator_environment`), the pipeline's two kernel verbs whose memos grow through doublings into tables of gigabytes. The string replay runs through `replay_memo_walk` on a full replay and `replay_strings` on a narrowed one, and each deep replay unit (`engine/tools/deep_replay.py`) through `replay_strings`; the spawn workers that absorb a full replay's window memos are Python processes it does not reach. `MallocLargeCache=0` turns off the allocator's cache of freed large allocations, so a table that a memo, the fixpoint's base index or its item table outgrows goes back to the system when it is freed, rather than staying resident and in the footprint until the kernel reclaims it at a time of its own choosing. The tables, a walk's counts and its window memo are the same bytes either way. Every table-build term below, DELTA_SLOT_BYTES through TABLE_BUILD_PEAK_BYTES, is measured with it set (SCRATCH_PEAK_BYTES's comment has the readings without it), and so are REPLAY_PEAK_BYTES and `deep_replay.DEEP_REPLAY_PEAK_BYTES`.
+# What `build_table_files` and `replay_strings` add to the environment of the `build-tables` and `replay-strings` processes they spawn on macOS (`_allocator_environment`), the pipeline's two kernel verbs whose memos grow through doublings into tables of gigabytes. The string replay and each deep replay unit (`engine/tools/deep_replay.py`) run through `replay_strings`. `MallocLargeCache=0` turns off the allocator's cache of freed large allocations, so a table that a memo, the fixpoint's base index or its item table outgrows goes back to the system when it is freed, rather than staying resident and in the footprint until the kernel reclaims it at a time of its own choosing. The tables and a walk's counts are the same either way. Every table-build term below, DELTA_SLOT_BYTES through TABLE_BUILD_PEAK_BYTES, is measured with it set (SCRATCH_PEAK_BYTES's comment has the readings without it), and so are REPLAY_PEAK_BYTES and `deep_replay.DEEP_REPLAY_PEAK_BYTES`.
 KERNEL_ALLOCATOR_ENVIRONMENT = {"MallocLargeCache": "0"}
-# What one delta in flight adds to the table build's peak beyond its own parked product (PARKED_FOLD_BYTES), when it runs over default's memo: the per-slot term of `table_build_booking_bytes`, and the divisor of `kernel_threads_default` below the configuration count. A delta holds its whole product from its enumeration until it parks it compact at the end of its preparation, inside its slot (`fold::Prepared::park`), so the slot counts that whole product beyond the compact one it parks. A delta traces only the windows default's memo cannot answer, so it costs less than a configuration enumerated from scratch (SCRATCH_PEAK_BYTES). Its `--cache-stats` lines show how much: `shared_memo_hits` counts the windows it takes from that memo, and its trace_cache length counts the windows its own memo holds of those it traces beyond it. A delta's trace memo is held to `fixpoint::TABLE_TRACE_CEILING`, so that length leaves out the windows with a concrete third slot and a known fourth, which the memo does not store, and those a shard forgot to make room, which its `memo_clears` line's `trace=` counts the evictions of; it is the count the delta traces only in a build with `--no-trace-memo-skip` at a `--trace-memo-buckets=` no shard reaches. In the wave readings below no delta's trace memo clears a shard, and its length reads 15.66M for `ss03`, 15.43M for `ss03+ss05`, 4.39M for `ss05`, 3.80M for `ss04` and 2.51M for `ss07`, each taking 33.10M to 37.83M windows from default's memo, which holds 65.70M. What a slot costs depends on what runs beside it, so the term is set against the whole wave, not against one configuration built alone. The readings are the memory series' line for one bare `build-tables` over every settlement configuration at 56 runes (`make memory-series ARGS='--holder tables --idle-seconds 5 --after-seconds 5 --interval 0.2 --kernel-threads <W> --scratch-beside-default <S>'`), its outputs through pipes and to the null device, with `--cache-stats` and `--timings` and KERNEL_ALLOCATOR_ENVIRONMENT set, sampled every 0.2 s, on the 18-core M5 Pro 48 GiB MacBook Pro, one line at a time with the desktop open as usual and Low Power Mode on, three runs each: each width from one to six with every delta over default's memo, and six wide with two and five deltas from scratch, the counts whole tiers reach (SCRATCH_PEAK_BYTES), in `var/keep/ram-inventory/v5/r56-c6-packed-readings/` (the `readings/wave-w<W>-r<n>.txt` and `readings/scratch-s<S>-r<n>.txt` lines; its `summarize.py` prints the figures here). Each run's whole-build peak is the higher of its resident and footprint lines, because the resident line under-reads a build by whatever the memory compressor has taken from the process and the footprint leaves out the pages the allocator retains; the compressor held 10.2 to 11.3 GB of the machine's other pages as each line started, the resident line is the higher in every run, and no run swapped. It reads 4.16 GB one wide, 4.38 GB two wide, 5.61 to 5.62 GB three wide, 6.62 to 6.64 GB four wide, 8.16 to 8.20 GB five wide and 8.16 to 8.18 GB six wide, and six wide 6.00 to 6.01 GB with two from scratch and 9.14 to 9.26 GB with five, which is every delta. At 56 runes no run peaks at the rendezvous: from there on, through the exchange and the finishes, which read the parked products in place, the build's resident line reads at most 2.01 to 3.21 GB and its footprint 0.44 to 0.54 GB, which RENDEZVOUS_FOLD_BYTES books. With every delta over default's memo the peak one wide is default's own start, taken while it enumerates alone holding the uncapped memo the deltas read, with the footprint peaking at 174.2 to 174.9 s, before its enumeration ends at 180.1 to 180.6 s; it lies 0.21 GB above default's `resident_before_release` line and 0.16 GB above the UNCAPPED_SCRATCH_PEAK_BYTES the start books, so the wave's own terms book it. From two wide up the peak lies in the wave: two wide it reads 0.04 GB above a delta's `resident_after_sort` line, above a footprint that still peaks at default's start, three wide it is, within 0.01 GB, a delta's `resident_before_release` line, and from three wide up the footprint's peak falls 29 to 77 s before the rendezvous, while the last deltas enumerate. With deltas from scratch the footprint peaks at the start instead, 94.5 to 94.8 s in with two and 100.9 to 101.8 s in with five, while every engine started there still enumerates, which SCRATCH_PEAK_BYTES books. The highest resident line any configuration records before it parks reads 3.95 GB one wide, where it is default's `resident_before_release`, 4.34 GB two wide, 5.61 to 5.62 GB three wide, 6.59 to 6.61 GB four wide, 7.92 to 7.96 GB five wide and 7.03 to 7.05 GB six wide, a delta's `resident_before_release` or `resident_after_sort` from two wide up, and six wide 5.80 to 5.81 GB with two from scratch and 7.55 to 8.88 GB with five; the `[c] <config> resident_parked` line, once every configuration has parked, reads 1.83 to 2.94 GB. From two wide up the whole-build peak is the wave's own, and one wide default's start reads above what the start books, so the readings bound this term: `table_build_booking_bytes` covers every whole-build peak above with it at 1.3 GB or more, the bound one wide sets, where the wave's own terms must reach 4.16 GB. The value is what a slot from scratch books, SCRATCH_PEAK_BYTES less PARKED_FOLD_BYTES, 1.4 GB, above that bound: a delta over default's memo holds no more than the same configuration enumerated from scratch, so it is never booked above one. The recorded resident lines before parking check it. From two wide to five the wave's own terms cover each width's highest such line with this term at 0.72 to 1.01 GB or more, and six wide they book 11.1 GB against 7.05. One wide that line is default's own `resident_before_release`, which no delta's slot holds: the wave's own terms book 4.3 GB there against 3.95, and the start, which no width that leaves a delta over default's memo is booked below, 4.0 GB. The value is at least FOLD_PREPARATION_BYTES, because a width at or below the delta count books the preparation's slot as a delta's, which covers the preparation only while that term is at most this one (`engine/test_memory_budget.py` checks it). At 1.4 GB the booking covers every reading: by 0.14 GB one wide, where the wave's 4.3 GB binds over the start's 4.0 GB, by 1.32 GB two wide, and by 1.48 GB or more from three wide up, at the wave's 7.1 GB three wide, 8.5 GB four wide, 9.9 GB five wide and 11.1 GB six wide, with or without deltas from scratch. It errs high on purpose: a per-unit estimate that is too low puts the machine into swap, while one that is too high only narrows the wave. With the other terms as they stand, a value of 4.13 GB or more costs the 32 GiB machine (at the 32.70 GB it prints) its whole wave, and 7.89 GB or more costs the 48 GiB machines theirs; `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check the 48 GiB machines' width. In Low Power Mode the same build takes 313.1 to 313.7 s six wide, 326.7 to 329.0 s five wide, 355.3 to 356.8 s four wide, 381.3 to 382.9 s three wide, 460.4 to 461.3 s two wide and 678.3 to 682.4 s one wide. On every fleet machine every run_build starts every delta from scratch beside default, which SCRATCH_PEAK_BYTES books, so no build step peak in `engine/out/cycle-timings.ndjson` measures this term. Re-measure this constant, FOLD_PREPARATION_BYTES, SCRATCH_PEAK_BYTES, UNCAPPED_SCRATCH_PEAK_BYTES, DEFAULT_MEMO_BYTES, PARKED_FOLD_BYTES and RENDEZVOUS_FOLD_BYTES together, and TABLE_BUILD_PEAK_BYTES from them, whenever the alphabet grows or a per-configuration working set changes, on a 48 GiB machine with no other build running, one series line at a time with KERNEL_ALLOCATOR_ENVIRONMENT set, at least three runs each, as `var/keep/ram-inventory/v5/r56-c6-packed-readings/`'s `run.zsh` takes them and its `uncapped.py` the last: the whole-wave build the readings above describe, at one wide through the configuration count with every delta over default's memo and at the configuration count with each count of deltas from scratch that whole tiers reach (`--scratch-beside-default <S>`, `fanout::scratch_tiers`), whose `parked_heap` lines give PARKED_FOLD_BYTES, whose `rendezvous` fields give RENDEZVOUS_FOLD_BYTES, whose `default` lines before its release, in the builds with no delta from scratch, read UNCAPPED_SCRATCH_PEAK_BYTES, whose count that starts every delta reads SCRATCH_PEAK_BYTES and whose counts below it check UNCAPPED_SCRATCH_PEAK_BYTES net of a SCRATCH_PEAK_BYTES for each delta from scratch; then each settlement configuration alone at one wide (`--configs <config> --kernel-threads 1`), since the highest reading is not always the same configuration's (SCRATCH_PEAK_BYTES), `default`'s resident lines through its fold and its `parked` line's counts among them (FOLD_PREPARATION_BYTES); and `default` alone again with `--no-trace-memo-skip` at a `--trace-memo-buckets=` no shard reaches (UNCAPPED_SCRATCH_PEAK_BYTES). This term and FOLD_PREPARATION_BYTES are each the smallest value, rounded up to the tenth, at which `table_build_booking_bytes` covers every run's whole-build peak; that rule bounds this term from below, at 1.3 GB at 56 runes, and leaves FOLD_PREPARATION_BYTES unbounded, since only the widest wave books it and this term covers that wave without it. This term is then SCRATCH_PEAK_BYTES less PARKED_FOLD_BYTES, at or above that bound and checked against the floors the recorded resident lines before parking set from two wide up, and FOLD_PREPARATION_BYTES is `default`'s whole product by its `parked` line's counts, rounded up to the tenth, at or above the floor its `resident_after_sort` line sets and at most this term: at 56 runes this term at 1.4 GB over a bound of 1.3 GB and floors of 0.72 to 1.01 GB, and FOLD_PREPARATION_BYTES at 1.2 GB over its 1.1 GB floor.
+# What one delta in flight adds to the table build's peak beyond its own parked product (PARKED_FOLD_BYTES), when it runs over default's memo: the per-slot term of `table_build_booking_bytes`, and the divisor of `kernel_threads_default` below the configuration count. A delta holds its whole product from its enumeration until it parks it compact at the end of its preparation, inside its slot (`fold::Prepared::park`), so the slot counts that whole product beyond the compact one it parks. A delta traces only the windows default's memo cannot answer, so it costs less than a configuration enumerated from scratch (SCRATCH_PEAK_BYTES). Its `--cache-stats` lines show how much: `shared_memo_hits` counts the windows it takes from that memo, and its trace_cache length counts the windows its own memo holds of those it traces beyond it. A delta's trace memo is held to `fixpoint::TABLE_TRACE_CEILING`, so that length leaves out the windows with a concrete third slot and a known fourth, which the memo does not store, and those a shard forgot to make room, which its `memo_clears` line's `trace=` counts the evictions of; it is the count the delta traces only in a build with `--no-trace-memo-skip` at a `--trace-memo-buckets=` no shard reaches. In the wave readings below no delta's trace memo clears a shard, and its length reads 15.66M for `ss03`, 15.43M for `ss03+ss05`, 4.39M for `ss05`, 3.80M for `ss04` and 2.51M for `ss07`, each taking 33.10M to 37.83M windows from default's memo, which holds 65.70M. What a slot costs depends on what runs beside it, so the term is set against the whole wave, not against one configuration built alone. The readings are the memory series' line for one bare `build-tables` over every settlement configuration at 56 runes (`make memory-series ARGS='--idle-seconds 5 --after-seconds 5 --interval 0.2 --kernel-threads <W> --scratch-beside-default <S>'`), its outputs through pipes and to the null device, with `--cache-stats` and `--timings` and KERNEL_ALLOCATOR_ENVIRONMENT set, sampled every 0.2 s, on the 18-core M5 Pro 48 GiB MacBook Pro, one line at a time with the desktop open as usual and Low Power Mode on, three runs each: each width from one to six with every delta over default's memo, and six wide with two and five deltas from scratch, the counts whole tiers reach (SCRATCH_PEAK_BYTES), in `var/keep/ram-inventory/v5/r56-c6-packed-readings/` (the `readings/wave-w<W>-r<n>.txt` and `readings/scratch-s<S>-r<n>.txt` lines; its `summarize.py` prints the figures here). Each run's whole-build peak is the higher of its resident and footprint lines, because the resident line under-reads a build by whatever the memory compressor has taken from the process and the footprint leaves out the pages the allocator retains; the compressor held 10.2 to 11.3 GB of the machine's other pages as each line started, the resident line is the higher in every run, and no run swapped. It reads 4.16 GB one wide, 4.38 GB two wide, 5.61 to 5.62 GB three wide, 6.62 to 6.64 GB four wide, 8.16 to 8.20 GB five wide and 8.16 to 8.18 GB six wide, and six wide 6.00 to 6.01 GB with two from scratch and 9.14 to 9.26 GB with five, which is every delta. At 56 runes no run peaks at the rendezvous: from there on, through the exchange and the finishes, which read the parked products in place, the build's resident line reads at most 2.01 to 3.21 GB and its footprint 0.44 to 0.54 GB, which RENDEZVOUS_FOLD_BYTES books. With every delta over default's memo the peak one wide is default's own start, taken while it enumerates alone holding the uncapped memo the deltas read, with the footprint peaking at 174.2 to 174.9 s, before its enumeration ends at 180.1 to 180.6 s; it lies 0.21 GB above default's `resident_before_release` line and 0.16 GB above the UNCAPPED_SCRATCH_PEAK_BYTES the start books, so the wave's own terms book it. From two wide up the peak lies in the wave: two wide it reads 0.04 GB above a delta's `resident_after_sort` line, above a footprint that still peaks at default's start, three wide it is, within 0.01 GB, a delta's `resident_before_release` line, and from three wide up the footprint's peak falls 29 to 77 s before the rendezvous, while the last deltas enumerate. With deltas from scratch the footprint peaks at the start instead, 94.5 to 94.8 s in with two and 100.9 to 101.8 s in with five, while every engine started there still enumerates, which SCRATCH_PEAK_BYTES books. The highest resident line any configuration records before it parks reads 3.95 GB one wide, where it is default's `resident_before_release`, 4.34 GB two wide, 5.61 to 5.62 GB three wide, 6.59 to 6.61 GB four wide, 7.92 to 7.96 GB five wide and 7.03 to 7.05 GB six wide, a delta's `resident_before_release` or `resident_after_sort` from two wide up, and six wide 5.80 to 5.81 GB with two from scratch and 7.55 to 8.88 GB with five; the `[c] <config> resident_parked` line, once every configuration has parked, reads 1.83 to 2.94 GB. From two wide up the whole-build peak is the wave's own, and one wide default's start reads above what the start books, so the readings bound this term: `table_build_booking_bytes` covers every whole-build peak above with it at 1.3 GB or more, the bound one wide sets, where the wave's own terms must reach 4.16 GB. The value is what a slot from scratch books, SCRATCH_PEAK_BYTES less PARKED_FOLD_BYTES, 1.4 GB, above that bound: a delta over default's memo holds no more than the same configuration enumerated from scratch, so it is never booked above one. The recorded resident lines before parking check it. From two wide to five the wave's own terms cover each width's highest such line with this term at 0.72 to 1.01 GB or more, and six wide they book 11.1 GB against 7.05. One wide that line is default's own `resident_before_release`, which no delta's slot holds: the wave's own terms book 4.3 GB there against 3.95, and the start, which no width that leaves a delta over default's memo is booked below, 4.0 GB. The value is at least FOLD_PREPARATION_BYTES, because a width at or below the delta count books the preparation's slot as a delta's, which covers the preparation only while that term is at most this one (`engine/test_memory_budget.py` checks it). At 1.4 GB the booking covers every reading: by 0.14 GB one wide, where the wave's 4.3 GB binds over the start's 4.0 GB, by 1.32 GB two wide, and by 1.48 GB or more from three wide up, at the wave's 7.1 GB three wide, 8.5 GB four wide, 9.9 GB five wide and 11.1 GB six wide, with or without deltas from scratch. It errs high on purpose: a per-unit estimate that is too low puts the machine into swap, while one that is too high only narrows the wave. With the other terms as they stand, a value of 4.13 GB or more costs the 32 GiB machine (at the 32.70 GB it prints) its whole wave, and 7.89 GB or more costs the 48 GiB machines theirs; `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check the 48 GiB machines' width. In Low Power Mode the same build takes 313.1 to 313.7 s six wide, 326.7 to 329.0 s five wide, 355.3 to 356.8 s four wide, 381.3 to 382.9 s three wide, 460.4 to 461.3 s two wide and 678.3 to 682.4 s one wide. On every fleet machine every run_build starts every delta from scratch beside default, which SCRATCH_PEAK_BYTES books, so no build step peak in `engine/out/cycle-timings.ndjson` measures this term. Re-measure this constant, FOLD_PREPARATION_BYTES, SCRATCH_PEAK_BYTES, UNCAPPED_SCRATCH_PEAK_BYTES, DEFAULT_MEMO_BYTES, PARKED_FOLD_BYTES and RENDEZVOUS_FOLD_BYTES together, and TABLE_BUILD_PEAK_BYTES from them, whenever the alphabet grows or a per-configuration working set changes, on a 48 GiB machine with no other build running, one series line at a time with KERNEL_ALLOCATOR_ENVIRONMENT set, at least three runs each, as `var/keep/ram-inventory/v5/r56-c6-packed-readings/`'s `run.zsh` takes them and its `uncapped.py` the last: the whole-wave build the readings above describe, at one wide through the configuration count with every delta over default's memo and at the configuration count with each count of deltas from scratch that whole tiers reach (`--scratch-beside-default <S>`, `fanout::scratch_tiers`), whose `parked_heap` lines give PARKED_FOLD_BYTES, whose `rendezvous` fields give RENDEZVOUS_FOLD_BYTES, whose `default` lines before its release, in the builds with no delta from scratch, read UNCAPPED_SCRATCH_PEAK_BYTES, whose count that starts every delta reads SCRATCH_PEAK_BYTES and whose counts below it check UNCAPPED_SCRATCH_PEAK_BYTES net of a SCRATCH_PEAK_BYTES for each delta from scratch; then each settlement configuration alone at one wide (`--configs <config> --kernel-threads 1`), since the highest reading is not always the same configuration's (SCRATCH_PEAK_BYTES), `default`'s resident lines through its fold and its `parked` line's counts among them (FOLD_PREPARATION_BYTES); and `default` alone again with `--no-trace-memo-skip` at a `--trace-memo-buckets=` no shard reaches (UNCAPPED_SCRATCH_PEAK_BYTES). This term and FOLD_PREPARATION_BYTES are each the smallest value, rounded up to the tenth, at which `table_build_booking_bytes` covers every run's whole-build peak; that rule bounds this term from below, at 1.3 GB at 56 runes, and leaves FOLD_PREPARATION_BYTES unbounded, since only the widest wave books it and this term covers that wave without it. This term is then SCRATCH_PEAK_BYTES less PARKED_FOLD_BYTES, at or above that bound and checked against the floors the recorded resident lines before parking set from two wide up, and FOLD_PREPARATION_BYTES is `default`'s whole product by its `parked` line's counts, rounded up to the tenth, at or above the floor its `resident_after_sort` line sets and at most this term: at 56 runes this term at 1.4 GB over a bound of 1.3 GB and floors of 0.72 to 1.01 GB, and FOLD_PREPARATION_BYTES at 1.2 GB over its 1.1 GB floor.
 DELTA_SLOT_BYTES = 1_400_000_000
 # What the slot that runs only default's fold preparation holds beyond default's parked product: the last term of `table_build_booking_bytes` at a width above the delta count. Default's preparation (its expansion, row chains and first rules) takes a worker slot when the delta wave starts (`fanout::run_configs_tables`). Above the delta count that slot runs nothing else; at or below it, a delta takes the slot when the preparation ends, so there the slot is booked as a delta's. The preparation consumes default's enumeration product and holds its prepared product whole until it parks it compact at its end, inside the slot (`fold::Prepared::park`), so beyond the parked product PARKED_FOLD_BYTES counts, the slot holds up to that whole product: twenty bytes a class row and eight a label-grain row of the expansion, with the row chains held as stretches from their search on. The enumeration frees its worklist's stack, its item table, its pending rows and its row log's base index before its memo release and holds its rows in a row log whose drain frees one input's chunks at a time (SCRATCH_PEAK_BYTES), and the partition check that runs between the sort and the preparation holds one base's claims at a time (TABLE_BUILD_PEAK_BYTES). No series line records the slot's peak inside the preparation and its parking. One bare `build-tables` of `default` alone at one wide at 56 runes, through the series and on the machine DELTA_SLOT_BYTES's readings use, three runs (the `readings/solo-default-r<n>.txt` lines in `var/keep/ram-inventory/v5/r56-c6-packed-readings/`), records 1.59 GB at its release point, and its resident lines from there read 0.67 GB after the release, 1.35 GB after the sort and 0.55 GB once the product is parked compact, and the build's resident line peaks at 1.63 GB. Only a width above the delta count books this term, and in DELTA_SLOT_BYTES's readings the booking covers every whole-build peak at any value of it, so the covering rule does not bound it. The recorded resident lines before parking set a floor: 1.35 GB after the sort, less PARKED_FOLD_BYTES, is 1.05 GB, or 1.1 GB rounded up to the tenth. The value is that whole product by the counts default's `parked` line reads there, 34.74M class rows at twenty bytes and 47.43M label-grain rows at eight, 1.07 GB, with the 0.1 GB the process holds of the parsed spec (SCRATCH_PEAK_BYTES), 1.17 GB, rounded up to the tenth, 1.2 GB, above that floor. It is at most DELTA_SLOT_BYTES, which `engine/test_memory_budget.py` checks, so a width at or below the delta count, where the preparation and the deltas share the slots, is booked at its deltas alone. `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check the count of deltas from scratch at the shipped value. In every reading DELTA_SLOT_BYTES cites the footprint peaks either at a start, default's own or the one with deltas from scratch beside it, before any preparation starts, or, from three wide up with every delta over default's memo, late in the wave, after default's preparation has ended with its parking, so no reading times the preparation's slot at its peak, and this term errs high. With the other terms as they stand, a value of 14.81 GB or more costs the 32 GiB machine its whole wave, and 33.64 GB or more the 48 GiB machines theirs.
 FOLD_PREPARATION_BYTES = 1_200_000_000
@@ -79,8 +76,8 @@ PARKED_FOLD_BYTES = 300_000_000
 RENDEZVOUS_FOLD_BYTES = 600_000_000
 # The peak `table_build_booking_bytes` books for the one `build-tables` process at the configuration count with every delta started from scratch beside default: the width and the count `kernel_threads_default` and `deltas_from_scratch` give a bare run_build on the 48 GiB machines. A gated cycle there runs the same width and count, since gate:make-test's pytest pool still leaves room for every delta from scratch (SCRATCH_PEAK_BYTES), so it books the same. It is the highest of the wave, DEFAULT_MEMO_BYTES plus PARKED_FOLD_BYTES per configuration plus SCRATCH_PEAK_BYTES less PARKED_FOLD_BYTES for each delta from scratch plus DELTA_SLOT_BYTES for each other delta plus FOLD_PREPARATION_BYTES, the start, a SCRATCH_PEAK_BYTES for each delta from scratch and, for default, UNCAPPED_SCRATCH_PEAK_BYTES while a delta is left to read its memo or one more SCRATCH_PEAK_BYTES once none is, and the rendezvous, RENDEZVOUS_FOLD_BYTES per configuration; with six configurations and every delta from scratch the wave's 11.1 GB binds over the start's 10.2 GB and the rendezvous's 3.6 GB. `engine/test_memory_budget.py` checks that it equals that booking, so it moves whenever a term is re-measured. `make job-costs` compares every build step since its commit with it, and an overrun means a build outgrew what its width books, so the kernel constants need re-measuring. Its reading is the higher of two lines: the step's peak, which is the build process's resident line, and the build's peak footprint, which `build_table_files` reads between the process's exit and its reap and run_build writes on its `[t] kernel_build_tables` line. The resident line leaves out what the memory compressor holds of the build, so the row prints both lines, and an overrun the compressor's share makes can be told apart from a build that grew. A record without a footprint, which includes every build on Linux, where an exited process's footprint cannot be read, reads its resident line alone. At 56 runes no build peaks at the rendezvous: with every delta over default's memo the whole-build peak is default's own start one wide and lies in the wave from two wide up, and with deltas from scratch beside default the footprint peaks at their start (DELTA_SLOT_BYTES). The readings in `var/keep/ram-inventory/v5/r56-c6-packed-readings/` are of this build of six configurations. Every one is inside this bound, the highest, 9.26 GB with every delta from scratch, by 1.84 GB, and inside the booking at its own width and count, each the higher of its resident and footprint lines: 9.14 to 9.26 GB six wide with five from scratch and 6.00 to 6.01 GB with two, booked at 11.1 GB, 8.16 to 8.18 GB six wide with none, booked at 11.1 GB, 8.16 to 8.20 GB five wide, booked at 9.9 GB, 6.62 to 6.64 GB four wide, booked at 8.5 GB, 5.61 to 5.62 GB three wide, booked at 7.1 GB, 4.38 GB two wide, booked at 5.7 GB, and 4.16 GB one wide, booked at the wave's 4.3 GB over the start's 4.0 GB, the narrowest margin, 0.14 GB. Building a snapshot is inside this bound. `Engine::take_memo` releases the other live memos, then drains the trace map into an array one shard at a time, holding the array beside the shards not yet drained and freeing each shard's table once its entries have moved, so the map is gone before the sort. It sorts the array in place with an unstable sort, which allocates nothing beside it, then codes it into blocks held in chunks of 16 MiB beside the fences and the filter, so only those stand beside the drained records until the array is dropped; it holds no source positions and no partition. In the readings above the release sets no peak: one wide the build peaks while `default` still enumerates, 0.21 GB above the `resident_before_release` line it records ahead of the release, a wider build with a delta left to read `default`'s memo peaks in the wave or at a start with deltas from scratch, 0.43 GB or more above that line, and a build with none takes no snapshot. Enumeration and the fold still hold corpus-sized state. An enumeration frees its worklist's stack, its item table, its pending class-grain rows and its row log's base index once its member cross-check has appended the class rows to its row log (after its `--cache-stats` lines, when they are asked for), ahead of its memo release, so everything from there to its return (its snapshot build, its drain, its sort and its partition check) runs without them, and the partition check holds the member claims of one base at a time (`fixpoint::DeepPartitionCheck`). Every engine of the build, `default`'s, each delta's and each delta's started from scratch, holds its trace memo at sixteen bytes a bucket and its prospect and candidate memos to the ceilings SCRATCH_PEAK_BYTES describes (`fixpoint::TABLE_MEMO_CEILINGS`), its rows in a row log, its pending class-grain rows as narrowed ids and its worklist's stack as item ids, and every reading the terms rest on is of that crate.
 TABLE_BUILD_PEAK_BYTES = 11_100_000_000
-# What one configuration's length-4 string replay holds on a full replay, its walk and the absorb of its window memo together, which run at once: the walk is one `replay-strings` process for that configuration alone, and its absorb is the spawn worker that reads the walk's window memo through a pipe as the walk writes it (`replay_memo_walk`, `run_build.run_replay_strings`). `run_build._replay_threads` divides the machine's memory by it for the replay's width, the number of walks that run at once, and each absorb runs beside its own walk. The walk takes its texts a last symbol at a time (`engine/kernel-rs/src/replay.rs`), so it holds one unit's walk memo and engine memos, released after each unit, beside the side memo of the windows that cross units and the row store of every window it has settled, fourteen bytes a row at the narrow width, which it frees a chunk at a time as it writes the memo; its engine keeps its prospect and candidate memos unbounded within the unit, because only the table fixpoint sets `EngineModes::memo_ceilings`. The absorb holds the memo's seven columns, preallocated from its head in anonymous memory whose pages fill only as the rows arrive, so the rows the walk frees a chunk at a time as it writes them are held about once between the two (`conform.read_replay_memo`), and then what its route (`conform.plan_settle_memos`) lays out once the walk has exited, until every walk has passed: on a base route, a configuration's first memo, one that does not read or a fold, the probe index over the refill, which a `memo-index` process of its own builds (`memo_index`), holding its own copy of the refill's six key columns beside the index until it has written the index into the worker's anonymous memory, and the finished base; on the segment route, every other, the standing memo's parts mapped, whose pages are the page cache's, its flags, 3 bytes a standing row, and the segment of the windows that differ, copied out of the refill's columns as it releases them, with its own index, Bloom filter and dead bitmaps (`conform.compare_replay`). A compare over a standing memo of one part with nothing named reads its columns whole, and holds the flags where a base route holds its index, and so less. Every other compare probes the standing memo in a `memo-compare` process of its own (`memo_compare`), which holds every standing part's columns, index and filters in its heap, 22 to 30 bytes a standing row at the narrow width, with four flags a row, from its start until it answers, while the worker holds the refill's columns and the answer's flags: that is more than a base route holds, and it is the term's highest reading below. The segment is laid out once that process has exited: where nearly every window changed, after a crate edit that moves every outcome, the segment's columns and index stand where the refill's and a base's stand, and its flags and filter, 4 to 6 bytes a row, with the heap its copy and its index leave freed, put the layout 0.03 to 0.04 GB above a base route at 45 runes, under the probe. Either route lays its part out once its walk has exited, so that peak stands beside no walk of its own. The replay gates its walks and not its workers: each worker holds its walk's slot until its part is laid out, and it then holds the part in the slot it leaves only once every walk has a slot, while below the configuration count a worker whose part is laid out while a walk still waits for a slot writes it at once under its final name and holds nothing, so the walks running and the parts held never outnumber the width, and this term books an absorb at its peak beside its walk at its own. Below the configuration count the workers not walking also hold their interpreters, which no term books. A narrowed walk writes no memo and walks every configuration it walks as a thread of one process, each a share of this term. Nothing is subtracted before the division: the replay starts after the `build-tables` process has exited, so no configuration's memo is alive, and each walk loads one settlement TSV and builds its own engine. The readings are the memory series' replay holder (`engine/tools/memory_series.py`) at 56 runes on the 18-core M5 Pro 48 GiB MacBook Pro and on the HP OmniDesk desktop, a Linux machine, kept in `var/keep/ram-inventory/v5/replay-56/`, whose `summarize.py` prints the figures here: on each machine, three lines of every settlement configuration at width 6 (`make memory-series ARGS='--holder replay --replay-threads 6 --idle-seconds 5 --after-seconds 5 --interval 0.2 --out <file>'` takes one on a Mac, and the same flags on `.venv/bin/python -m engine.tools.memory_series` take one on Linux, where the launcher does not run) and three of `default` alone at width 1 (the same with `--configs default --replay-threads 1`). Each line runs a full replay as `run_build` runs it, in a tree with no memo, so every absorb takes the base route, with KERNEL_ALLOCATOR_ENVIRONMENT set on the walks where `run_build` sets it, which is on macOS alone, and each absorb discarding its file, and sums each configuration's walk and absorb at each sample, the pair, and the whole step's walks and absorbs, the combined peak. On the MacBook Pro the pair's peak, the higher of resident and footprint, reads 0.304 to 0.306 GB, the resident figure the higher in every configuration, and the wide step's combined peak reads 0.305 a configuration; a walk alone peaks at 0.259 to 0.265 GB and an absorb at 0.304 to 0.305 resident and 0.292 to 0.294 footprint, so there the pair's peak is the absorb's own, reached as it lays out its part once its walk has exited. On the desktop the pair's peak reads 0.393 to 0.447 GB at width 6 and 0.391 to 0.395 alone, and the wide step's combined peak 0.387 to 0.404 a configuration; a walk alone peaks at 0.254 to 0.318 GB resident, the one line Linux gives of a reaped child, and an absorb at 0.300 to 0.301, so there the pair holds more at once than either holds alone. The kept series read neither crate process a worker runs: their tree holds no memo, so no compare probes, and their absorb lines are of workers that build the index themselves. Those two are read from the replay-absorb row of `make job-costs`, each absorb worker's own peak footprint plus the highest among the crate processes it ran (`run_build.ReplayAbsorb.helper`), which bounds what a worker and its crate process hold at once and stands beside no walk, on the MacBook Pro at width 6 at 56 runes: 0.538 GB a configuration on a base route, of which the `memo-index` process is 0.242, and 0.622 to 0.627 GB on a compare that probes, in a `run_build` over memos of a base and seven segments, of which the `memo-compare` process is 0.296; the desktop has no such reading. The constant is the highest of all of those, 0.627, plus a quarter, 0.784, rounded up to the tenth. The sum of each walk's and its absorb's own peaks on a base route, 0.564 to 0.570 GB on the MacBook Pro and 0.554 to 0.618 on the desktop, bounds any moment between the 0.2 s samples and is under the constant in every line; it overstates what the two hold at once, since an absorb reaches its own peak laying out its part once its walk has exited (above). It errs high for the reason DELTA_SLOT_BYTES gives, and the headroom also covers neighbors no term subtracts: the replay shares run_build's process tree with the glyph chain, the window packers and the shipped-order walkers, each a small, flat working set beside it (`run_build._core_bound_threads` sizes the last two). The criterion is that both fleet machines replay every settlement configuration in one round, alone and in a gated cycle with gate:make-test's pytest pool running; `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check it. The replay-walk row of `make job-costs` checks each full replay's walks against it by each walk's own crate peak, and a narrowed replay by its one process's peak over the walks it ran at once (`run_build._record_replay_walk`); the replay-absorb row reports each absorb worker's peak footprint beside it. Re-measure it whenever the alphabet grows, `REPLAY_MAX_LENGTH` changes, or what a unit, a row store row or an absorb holds changes shape.
-REPLAY_PEAK_BYTES = 800_000_000
+# What one configuration's length-4 string replay holds: one walk of the `replay-strings` process that walks every configuration as a thread (`replay_strings`, `run_build.run_replay_strings`). `run_build._replay_threads` divides the machine's memory by it for the replay's width, the number of walks that run at once. The walk takes its texts a last symbol at a time (`engine/kernel-rs/src/replay.rs`), so it holds one unit's walk memo and engine memos, released after each unit, beside the side memo of the windows that cross units; its engine keeps its prospect and candidate memos unbounded within the unit, because only the table fixpoint sets `EngineModes::memo_ceilings`. The walks share the parsed spec, and each loads one settlement TSV and builds its own engine. Nothing is subtracted before the division: the replay starts after the `build-tables` process has exited, so no configuration's memo is alive. The readings are the replay-walk row of `make job-costs`, the crate process's resident peak divided by the walks it ran at once (`run_build._record_replay_walk`), at 56 runes on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode, with KERNEL_ALLOCATOR_ENVIRONMENT set as `run_build` sets it: 0.130 GB for one configuration walked alone, and 0.612 GB for the six walked at once, 0.102 a walk. The HP OmniDesk desktop, a Linux machine, has no such reading; the readings kept of it in `var/keep/ram-inventory/v5/replay-56/` are of walks that also held a row a settled window, fourteen bytes each, which this walk does not, and read 0.254 to 0.318 GB resident a walk, which bounds this walk there from above. The constant is the highest of those, 0.318, plus a quarter, 0.398, rounded up to the tenth. It errs high for the reason DELTA_SLOT_BYTES gives, and the headroom also covers neighbors no term subtracts: the replay shares run_build's process tree with the glyph chain, the window packers and the shipped-order walkers, each a small, flat working set beside it (`run_build._core_bound_threads` sizes the last two). The criterion is that both fleet machines replay every settlement configuration in one round, alone and in a gated cycle with gate:make-test's pytest pool running; `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check it. Re-measure it whenever the alphabet grows, `REPLAY_MAX_LENGTH` changes, or what a unit holds changes shape.
+REPLAY_PEAK_BYTES = 400_000_000
 
 
 def table_build_booking_bytes(
@@ -115,7 +112,7 @@ def kernel_threads_default(
 ) -> int:
     """The number of table-build worker slots this machine has memory for, for a build of `configs` configurations: the widest width up to `configs` whose `table_build_booking_bytes` fits the machine's memory, less the reserve `memory_budget` states, floored at one. `AMS_KERNEL_THREADS` overrides the arithmetic whenever it is set. Each slot runs one delta configuration, and `default`'s fold preparation takes one of them when the wave starts. So the width is `configs` when the whole wave fits, with `default`'s preparation in a slot of its own; otherwise it is `memory_budget.how_many_fit` over `DELTA_SLOT_BYTES`, with `DEFAULT_MEMO_BYTES` and a `PARKED_FOLD_BYTES` per configuration taken off first, capped at the delta count, where the preparation's slot passes to a delta once the preparation ends. `from_scratch` is for a build in which every configuration enumerates from scratch (a set without `default`, which `run_build.build_tables` passes it for, or `default_memo_sharing=False`): its divisor is `SCRATCH_PEAK_BYTES` less `PARKED_FOLD_BYTES`, capped at `configs`. A stated `AMS_KERNEL_THREADS` below the configuration count still starts with `default`'s own enumeration, which keeps its whole trace memo for the deltas, and still parks every configuration's product, so a width of one does not bound the peak near one delta. That start (`UNCAPPED_SCRATCH_PEAK_BYTES`) and the rendezvous (`RENDEZVOUS_FOLD_BYTES` for each configuration) are the same at every width, so a machine whose memory they do not fit fits no width's booking, and the division still gives that machine the widest width whose wave fits below the configuration count, since a narrower one holds the same start and rendezvous.
 
-    A stated width is floored at one and not capped here, because the configuration count and the usable cores are not memory facts. `run_build._table_build_threads` and the cycle's `artifact_cycle.kernel_threads_budget` apply those caps; this module cannot name `conform.SETTLEMENT_CONFIGS`, since `conform` imports it. A value that is not a bare count (a typo, a `GB` suffix, an empty variable) raises instead of falling back to the arithmetic. `AMS_TOTAL_MEMORY_BYTES` ignores such a value, because it only reproduces another machine. This variable is what someone sets to keep a build out of swap, and a width they did not ask for defeats that. `total_bytes` is a keyword so a test can compute the width for an invented machine. The alternative, `importlib.reload`, re-runs module scope, resets `_BUILT` and deletes the live `_SPEC_DUMPS` directories under a caller still holding a `spec_path`. `configs` comes from the caller for the same reason, so no width is computed at import.
+    A stated width is floored at one and not capped here, because the configuration count and the usable cores are not memory facts. `run_build._table_build_threads` and the cycle's `artifact_cycle.kernel_threads_budget` apply those caps, since this module names no configuration. A value that is not a bare count (a typo, a `GB` suffix, an empty variable) raises instead of falling back to the arithmetic. `AMS_TOTAL_MEMORY_BYTES` ignores such a value, because it only reproduces another machine. This variable is what someone sets to keep a build out of swap, and a width they did not ask for defeats that. `total_bytes` is a keyword so a test can compute the width for an invented machine. The alternative, `importlib.reload`, re-runs module scope, resets `_BUILT` and deletes the live `_SPEC_DUMPS` directories under a caller still holding a `spec_path`. `configs` comes from the caller for the same reason, so no width is computed at import.
 
     Nothing runs beside the fan-out, a cycle's table build included, since gate:make-test starts only once the build gate has passed. Callers use this function instead of calling `how_many_fit` themselves, which would duplicate the override branch.
     """
@@ -176,7 +173,7 @@ def describe_kernel_threads(*, configs: int, total_bytes: int | None = None) -> 
 
 
 def replay_threads_default(*, total_bytes: int | None = None) -> int:
-    """The number of settlement configurations the string replay walks at once, as far as memory decides: on a full replay how many walk processes run beside their absorb workers, and on a narrowed one how many walks its one crate process runs. `AMS_REPLAY_THREADS` overrides the arithmetic whenever it is set. Otherwise `memory_budget.how_many_fit` divides the machine's memory, less the reserve that policy states, by `REPLAY_PEAK_BYTES`, floored at one. Nothing else is subtracted: a replay loads one settlement TSV and builds its own engine after the `build-tables` process has exited, so no `default` memo is alive. The configuration-count and usable-core caps are applied by `run_build._replay_threads` and the cycle's `artifact_cycle.replay_threads_budget`, because this module cannot name `conform.SETTLEMENT_CONFIGS`, since `conform` imports it. A stated width is floored at one and not capped here, and a value that is not a bare count raises, for the same reason as with `AMS_KERNEL_THREADS`.
+    """The number of settlement configurations the string replay walks at once, as far as memory decides: how many walks its one crate process runs. `AMS_REPLAY_THREADS` overrides the arithmetic whenever it is set. Otherwise `memory_budget.how_many_fit` divides the machine's memory, less the reserve that policy states, by `REPLAY_PEAK_BYTES`, floored at one. Nothing else is subtracted: a replay loads one settlement TSV and builds its own engine after the `build-tables` process has exited, so no `default` memo is alive. The configuration-count and usable-core caps are applied by `run_build._replay_threads` and the cycle's `artifact_cycle.replay_threads_budget`, since this module names no configuration. A stated width is floored at one and not capped here, and a value that is not a bare count raises, for the same reason as with `AMS_KERNEL_THREADS`.
 
     `total_bytes` is a keyword so a test can compute the width for an invented machine. On every fleet machine the configuration count is smaller than the memory answer, so the memory term only matters on a smaller machine.
     """
@@ -207,7 +204,7 @@ REPLAY_TEXT_SECONDS = 542.3 / 71_270_177
 LOCK_PATH = MANIFEST.parent / "target" / ".ams-kernel-relink.lock"
 # How many lines of a failed build's stderr the exception includes: cargo reports the error in its last few lines, after the full compilation log.
 BUILD_TAIL_LINES = 20
-# On by default: the third join-count term is scored by the follower's simulated transition instead of junction-bearing candidacy. `AMS_SIMULATED_PROSPECT=0` turns it off for a comparison run, and run_build's spawn-pool workers inherit that through the environment. It is read at call time, so a test may monkeypatch it; a caller that wants one named mode set regardless passes `SettlementModes`.
+# On by default: the third join-count term is scored by the follower's simulated transition instead of junction-bearing candidacy. `AMS_SIMULATED_PROSPECT=0` turns it off for a comparison run. It is read at call time, so a test may monkeypatch it; a caller that wants one named mode set regardless passes `SettlementModes`.
 SIMULATED_PROSPECT_DEFAULT = os.environ.get("AMS_SIMULATED_PROSPECT", "1") != "0"
 # On by default: follower prefers are evaluated over the settled position's real shifted slots (follower prefer right1 = position right2, right2 = position right3, right3 = position right4) instead of pinning every slot past the follower prefer's own right1 to UNKNOWN, so a chained follower prefer resolves inside the window instead of firing optimistically wherever its then: hop read the pin. `AMS_FOLLOWER_PREFER_SLOTS=0` is the comparison state. It is a module attribute read at call time, like SIMULATED_PROSPECT_DEFAULT.
 FOLLOWER_PREFER_SLOTS_DEFAULT = os.environ.get("AMS_FOLLOWER_PREFER_SLOTS", "1") != "0"
@@ -253,7 +250,7 @@ def build_tables_timeout(symbols: int) -> float:
 
 
 def replay_timeout(*, symbols: int, max_length: int, configs: int, threads: int, last: bool) -> float:
-    """How long one `replay-strings` call is waited for: `KERNEL_TIMEOUT_MARGIN` times what its walks take at `REPLAY_TEXT_SECONDS` a text, and at least `TIMEOUT`. A walk covers every text of length 1 to `max_length` over `symbols` symbols, or with `last` the texts ending in one of them; a family list only narrows that, so the limit counts every text. A call's workers each walk their configurations one after another, so it takes as many walks' time as the most configurations one worker walks: `configs` over the width, rounded up, where the width is the smallest of `threads`, `configs` and the usable cores, as the crate caps it. A call of `replay_memo_walk` walks one configuration one wide, so its limit is one walk's; the time its process waits for the replay's gate before it starts is not counted, because the call starts after it."""
+    """How long one `replay-strings` call is waited for: `KERNEL_TIMEOUT_MARGIN` times what its walks take at `REPLAY_TEXT_SECONDS` a text, and at least `TIMEOUT`. A walk covers every text of length 1 to `max_length` over `symbols` symbols, or with `last` the texts ending in one of them; a family list only narrows that, so the limit counts every text. A call's workers each walk their configurations one after another, so it takes as many walks' time as the most configurations one worker walks: `configs` over the width, rounded up, where the width is the smallest of `threads`, `configs` and the usable cores, as the crate caps it."""
     texts = sum(symbols ** (length - 1 if last else length) for length in range(1, max_length + 1))
     width = max(1, min(threads, configs, memory_budget.usable_cores()))
     rounds = -(-configs // width)
@@ -376,7 +373,7 @@ def _run_kernel(
 
 
 def _allocator_environment() -> dict[str, str] | None:
-    """The environment `build_table_files`, `replay_strings` and `replay_memo_walk` spawn their crate process with: on macOS this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT`, elsewhere None, which leaves the child this process's own."""
+    """The environment `build_table_files` and `replay_strings` spawn their crate process with: on macOS this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT`, elsewhere None, which leaves the child this process's own."""
     return {**os.environ, **KERNEL_ALLOCATOR_ENVIRONMENT} if sys.platform == "darwin" else None
 
 
@@ -949,7 +946,7 @@ def _stop_signals_interrupt() -> Iterator[None]:
 def stream_payloads[R, T](
     names: Iterable[str], read: Callable[[str, IO[bytes]], T], run: Callable[[PayloadPipes[T]], R]
 ) -> tuple[R, dict[str, T]]:
-    """Run `run`, which runs a crate process that writes a payload for each of `names`, with a pipe for each and a thread reading it as `read(name, stream)` (`PayloadPipes`), so each payload goes from the crate to its reader without reaching the disk or standing at a path, and return what `run` returned beside what each reader returned, keyed as `names` is. `run` takes the pipes: it spawns the crate with their write ends inherited (`pass_fds`) and names each to the crate by its path (`path`, or `windows_flags` for a table build), as `build_table_files` and `replay_memo_walk` do. However `run` ends, this process's write ends are closed and every reader is waited for, so a payload the crate never opened gives its reader an empty stream. A reader's failure is raised after a clean `run`, and otherwise set as the cause of `run`'s own failure, since a reader that stops early breaks the crate's pipe; an interrupt is raised as it came. `run` must not end while its crate still runs, so on an interrupt it kills and reaps the crate first, as `_run_kernel_reaped` does: a crate left running holds its write ends, and the wait for the readers would not end.
+    """Run `run`, which runs a crate process that writes a payload for each of `names`, with a pipe for each and a thread reading it as `read(name, stream)` (`PayloadPipes`), so each payload goes from the crate to its reader without reaching the disk or standing at a path, and return what `run` returned beside what each reader returned, keyed as `names` is. `run` takes the pipes: it spawns the crate with their write ends inherited (`pass_fds`) and names each to the crate by its path (`path`, or `windows_flags` for a table build), as `build_table_files` does. However `run` ends, this process's write ends are closed and every reader is waited for, so a payload the crate never opened gives its reader an empty stream. A reader's failure is raised after a clean `run`, and otherwise set as the cause of `run`'s own failure, since a reader that stops early breaks the crate's pipe; an interrupt is raised as it came. `run` must not end while its crate still runs, so on an interrupt it kills and reaps the crate first, as `_run_kernel_reaped` does: a crate left running holds its write ends, and the wait for the readers would not end.
 
     Called on the main thread, it makes a SIGTERM or SIGHUP that would end the process at once raise an interrupt instead for its length (`_stop_signals_interrupt`), so a stop that reaches only this process still kills and reaps the crate. A SIGKILL skips all of this: the crate it leaves running fails at its first write into a pipe whose reader is gone, and nothing is left on disk.
     """
@@ -974,66 +971,6 @@ class ReplayDisagreement(KernelRunError):
     """`replay-strings` found a window its rules and its engine settle differently, or one the engine refuses. The message is the crate's, naming the configuration, the window and the text it was reached in. A separate class lets a build tell this finding, a failed build naming a text, from a kernel interface failure."""
 
 
-# The head token of the window memo `replay-strings` writes at `--memo-file` (`engine/kernel-rs/src/replay.rs`'s `MEMO_FORMAT`); `conform.read_replay_memo` and `conform.absorb_replay_memo` reject a memo with any other token.
-REPLAY_MEMO_FORMAT = "ams-replay-memo/1"
-
-
-def replay_memo_dump(out_dir: Path, config: str) -> Path:
-    """The name the build's own walks give one configuration's window memo stream in a message, a path beside the tables under `out_dir`, where a test that keeps a walk's memo on disk files it. The build's walks write no file here: `replay_memo_walk` hands each walk a pipe, so the memo goes from the crate to its reader and never reaches the disk. It is a build input, not an artifact."""
-    return Path(out_dir) / f"replay-windows-{config}.bin"
-
-
-@dataclass(frozen=True)
-class ReplayWalk[T]:
-    """What `replay_memo_walk` returns for its one configuration: the walk's `{texts, windows, skipped}`, the `[t]` lines the crate wrote, and its `[c]` lines when asked, untagged and not yet copied anywhere, the `replay-strings` process's own peaks (`_run_kernel_reaped`), and what the caller's `read` returned for the window memo."""
-
-    counts: dict[str, int]
-    lines: tuple[str, ...]
-    peaks: ReapedPeaks
-    memo: T
-
-
-def replay_memo_walk[T](
-    spec_path: Path,
-    out_dir: Path,
-    config: str,
-    *,
-    max_length: int,
-    symbols: int,
-    read: Callable[[IO[bytes]], T],
-    cache_stats: bool = False,
-) -> ReplayWalk[T]:
-    """Walk one configuration's persisted rules under `out_dir` over every text up to `max_length`, as `replay_strings` walks one, in a `replay-strings` process of its own at `--threads=1` with `--timings`, and hand its window memo to `read` through a pipe the crate inherits and is named as `--memo-file=` as the crate writes it (`stream_payloads`), so the memo never reaches the disk and stands at no path. `spec_path` is the spec dump the caller already wrote (`_spec_dump`), and `symbols` the size of its alphabet, which sets the limit (`replay_timeout`). With `cache_stats` the crate also writes its `[c]` lines, which come back beside the `[t]` lines. It returns the walk (`ReplayWalk`) beside what `read` returned.
-
-    `read` runs on a thread of its own while the crate walks; its first read waits for the crate's first write, at the walk's end, and the crate's exit gives it end of file. A walk that fails never opens the pipe, so `read` gets an empty stream. A reader that stops early breaks the crate's pipe, which the crate takes as its reader gone: it still answers and exits 0 with nothing on stderr. So `read` should report its own failure in what it returns rather than raise, since a raise fails the call after a clean walk as `stream_payloads` raises it. A disagreement raises `ReplayDisagreement` with the crate's message, and every other failure the CLI contract distinguishes `KernelRunError`, each after the reader has finished. The crate runs with `KERNEL_ALLOCATOR_ENVIRONMENT` on macOS. A process whose `_BUILT` its pool initializer set runs no cargo here.
-    """
-    ensure_built()
-    arguments = [
-        str(BINARY),
-        "replay-strings",
-        str(spec_path),
-        str(out_dir),
-        f"--configs={config}",
-        f"--max-length={max_length}",
-        "--threads=1",
-        *settlement_flags(),
-        "--timings",
-    ]
-    if cache_stats:
-        arguments.append("--cache-stats")
-    timeout = replay_timeout(symbols=symbols, max_length=max_length, configs=1, threads=1, last=False)
-
-    def walk(pipes: PayloadPipes[T]) -> tuple[subprocess.CompletedProcess, ReapedPeaks]:
-        arguments.append(f"--memo-file={pipes.path(config)}")
-        return _run_kernel_reaped(
-            arguments, "replay-strings", timeout=timeout, env=_allocator_environment(), payloads=pipes
-        )
-
-    (finished, peaks), memos = stream_payloads([config], lambda _name, source: read(source), walk)
-    answered, lines = _replay_answer(finished, arguments, [config], cache_stats=cache_stats)
-    return ReplayWalk(answered[config], tuple(lines), peaks, memos[config])
-
-
 def replay_strings(
     spec: ResolvedSpec,
     out_dir: Path,
@@ -1051,9 +988,9 @@ def replay_strings(
 
     A disagreement or a refused window raises `ReplayDisagreement` with the crate's message. Every other failure the CLI contract distinguishes raises `KernelRunError`, as does a clean exit whose output names a different set of configurations from the one requested. An empty `families` raises `ValueError` before anything is spawned, because the subcommand treats it as a usage error and a caller with nothing to walk has nothing to ask.
 
-    A walk here writes no window memo: the build's full replay walks through `replay_memo_walk`, one configuration a process with its memo through a pipe. The deep walk (`engine/tools/deep_replay.py`) passes `memo_windows`, which reaches the subcommand as `--memo-windows=`: the most windows a walk keeps memoized before it releases its memos and continues. A ceiling below one window raises `ValueError` before anything is spawned.
+    The walk writes no file. The deep walk (`engine/tools/deep_replay.py`) passes `memo_windows`, which reaches the subcommand as `--memo-windows=`: the most windows a walk keeps memoized before it releases its memos and continues. A ceiling below one window raises `ValueError` before anything is spawned.
 
-    `on_peak`, when given, is called with the crate process's own peak RSS in bytes once a walk has answered cleanly (`_run_kernel_reaped`), before this returns. The walks are threads of that one process, so the figure covers every walk it ran at once. The build's narrowed replay (`run_build.run_replay_strings`) and the deep replay (`engine/tools/deep_replay.py`) record it for `make job-costs`. On macOS the process runs with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`_allocator_environment`), so the tables the trace memo and the walk memo outgrow go back to the system as they are freed.
+    `on_peak`, when given, is called with the crate process's own peak RSS in bytes once a walk has answered cleanly (`_run_kernel_reaped`), before this returns. The walks are threads of that one process, so the figure covers every walk it ran at once. The build's replay (`run_build.run_replay_strings`) and the deep replay (`engine/tools/deep_replay.py`) record it for `make job-costs`. On macOS the process runs with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`_allocator_environment`), so the tables the trace memo and the walk memo outgrow go back to the system as they are freed.
     """
     if families is not None and not families:
         raise ValueError("replay_strings takes a non-empty family list or None for every text")
@@ -1104,7 +1041,6 @@ def _replay_answer(
     configs: Sequence[str],
     *,
     timings: bool = True,
-    cache_stats: bool = False,
 ) -> tuple[dict[str, dict[str, int]], list[str]]:
     """Hold one `replay-strings` result to the CLI contract and return `{config: {texts, windows, skipped}}` beside its stderr lines (`_stderr_lines`). Exit 2 raises `KernelRunError` as a usage error, a disagreement or a refused window `ReplayDisagreement`, and any other failure, a clean exit whose stderr holds a stray line, or one that answers for another set of configurations `KernelRunError`."""
     errors = finished.stderr.decode(errors="replace").strip()
@@ -1116,7 +1052,7 @@ def _replay_answer(
         if "replay disagreement" in errors or "the engine refused the window" in errors:
             raise ReplayDisagreement(errors)
         raise KernelRunError(f"the kernel exited {finished.returncode} on replay-strings: {errors}")
-    lines = _stderr_lines(errors, timings, arguments, verb="replay-strings", cache_stats=cache_stats)
+    lines = _stderr_lines(errors, timings, arguments, verb="replay-strings")
     try:
         text = finished.stdout.decode().splitlines()
     except UnicodeDecodeError as error:
@@ -1304,241 +1240,6 @@ def witness_rules(
     )
 
 
-MEMO_COMPARE_FORMAT = "ams-memo-compare/1"
-
-
-class MemoUnreadable(KernelRunError):
-    """`memo-compare` answered that the standing memo's probe index, or a refill id, does not read. The message is the crate's reason."""
-
-
-@dataclass(frozen=True)
-class MemoPartSections:
-    """One standing part of a settle memo as `memo_compare` hands it to the crate: its row count, the byte widths of its key and value columns, its index's slot count, how many labels the memo's tables list through it, its Bloom filter's block count, and `sections`, the pieces of its stream in order, each little-endian bytes: the six key columns, the value column, the index, the filter, and a byte a row that is nonzero where the row is dead to the compare."""
-
-    rows: int
-    width: int
-    value_width: int
-    slots: int
-    labels: int
-    blocks: int
-    sections: Sequence[bytes | bytearray | memoryview]
-
-
-@dataclass(frozen=True)
-class MemoCompared:
-    """What `memo_compare` returns: a byte a refill row, one where the segment takes the row (`taken`), a byte a standing row in part order, one where the segment's dead bitmaps name it (`named`), and the crate process's own peaks."""
-
-    taken: bytearray
-    named: bytearray
-    peaks: ReapedPeaks
-
-
-def _feed_sections(sections: Sequence[bytes | bytearray | memoryview]) -> Callable[[int], None]:
-    """An `_InheritedPipes` input that writes `sections` one after another, each through a view of it, so none is copied."""
-
-    def write(descriptor: int) -> None:
-        for section in sections:
-            _write_all(descriptor, memoryview(section).cast("B"))
-
-    return write
-
-
-def _feed_row_blocks(
-    columns: Sequence[memoryview], widths: Sequence[int], rows: int, block_rows: int
-) -> Callable[[int], None]:
-    """An `_InheritedPipes` input that writes `rows` rows of `columns`, each a view of one column's bytes at its width in `widths`, `block_rows` rows at a time: each block every column's slice in turn, so the reader holds one block."""
-
-    def write(descriptor: int) -> None:
-        for start in range(0, rows, block_rows):
-            stop = min(start + block_rows, rows)
-            for column, width in zip(columns, widths, strict=True):
-                _write_all(descriptor, column[start * width : stop * width])
-
-    return write
-
-
-def memo_compare(
-    parts: Sequence[MemoPartSections],
-    columns: Sequence[bytes | bytearray | memoryview],
-    *,
-    rows: int,
-    width: int,
-    value_width: int,
-    label_map: Sequence[int],
-    outcome_map: Sequence[int],
-    block_rows: int,
-) -> MemoCompared:
-    """Compare a full replay's refill with the standing parts of its configuration's settle memo, with the crate's `memo-compare` subcommand (`engine/kernel-rs/src/settle_memo.rs`), and return the flags `conform.compare_replay` lays its segment out from (`MemoCompared`). `parts` are the standing parts, base first, as the caller mapped them. `columns` are the refill's six key columns and its value column, `rows` rows each, as little-endian bytes of `width` and `value_width` bytes an id. `label_map` and `outcome_map` give the standing id of each refill label and outcome id, or -1 for one the standing tables lack.
-
-    Every input reaches the crate through a pipe it inherits (`_InheritedPipes`): the plan, each part's sections on a pipe of its own, and the refill's rows on its standard input, `block_rows` rows at a time, each written through views, so nothing is copied here and nothing reaches the disk. The crate holds the parts' sections in its heap and the refill one block at a time, and answers two flag arrays, a byte a row.
-
-    A standing memo whose index does not read, or a refill id past its map, raises `MemoUnreadable` with the crate's reason, after which the caller writes the refill whole. Any other failure the CLI contract distinguishes, and an answer that is not the two arrays the plan sizes, raises `KernelRunError`.
-    """
-    ensure_built()
-    views = [memoryview(column).cast("B") for column in columns]
-    widths = [width] * 6 + [value_width]
-    if len(views) != len(widths) or any(
-        view.nbytes != rows * size for view, size in zip(views, widths, strict=True)
-    ):
-        raise ValueError("memo_compare takes six key columns and a value column of its row count")
-    plan: list[bytes] = []
-    inputs: dict[str, Callable[[int], None]] = {
-        "plan": lambda descriptor: _write_all(descriptor, memoryview(plan[0]))
-    }
-    for number, part in enumerate(parts):
-        inputs[f"part {number}"] = _feed_sections(part.sections)
-    inputs["rows"] = _feed_row_blocks(views, widths, rows, block_rows)
-    with _InheritedPipes(inputs, stdin="rows") as pipes:
-        lines = [
-            f"# {MEMO_COMPARE_FORMAT}",
-            "\t".join(("refill", str(rows), str(width), str(value_width), str(block_rows))),
-            "\t".join(("labels", *map(str, label_map))),
-            "\t".join(("outcomes", *map(str, outcome_map))),
-        ]
-        for number, part in enumerate(parts):
-            lines.append(
-                "\t".join(
-                    (
-                        "part",
-                        pipes.path(f"part {number}"),
-                        str(part.rows),
-                        str(part.width),
-                        str(part.value_width),
-                        str(part.slots),
-                        str(part.labels),
-                        str(part.blocks),
-                    )
-                )
-            )
-        plan.append(("\n".join(lines) + "\n").encode())
-        arguments = [str(BINARY), "memo-compare", pipes.path("plan")]
-        finished, peaks = _run_kernel_reaped(arguments, "memo-compare", timeout=TIMEOUT, pipes=pipes)
-    errors = finished.stderr.decode(errors="replace").strip()
-    if finished.returncode == 2:
-        raise KernelRunError(
-            f"kernel does not support memo-compare yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
-        )
-    if finished.returncode != 0:
-        raise KernelRunError(f"the kernel exited {finished.returncode} on memo-compare: {errors}")
-    _forward_stderr(errors, False, arguments, verb="memo-compare")
-    head, _, body = finished.stdout.partition(b"\n")
-    try:
-        answer = json.loads(head.decode())
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise KernelRunError(
-            f"the kernel's memo-compare answer does not start with one JSON line: {error}"
-        ) from None
-    if isinstance(answer, dict) and set(answer) == {"unreadable"}:
-        raise MemoUnreadable(str(answer["unreadable"]))
-    standing = sum(part.rows for part in parts)
-    if (
-        not isinstance(answer, dict)
-        or set(answer) != {"rows", "standing", "taken", "named"}
-        or (answer["rows"], answer["standing"]) != (rows, standing)
-        or len(body) != rows + standing
-    ):
-        raise KernelRunError(
-            f"memo-compare answered {head!r} and {len(body)} flag bytes where {rows} refill rows and {standing} standing rows were asked for"
-        )
-    flags = memoryview(body)
-    taken, named = bytearray(flags[:rows]), bytearray(flags[rows:])
-    if (taken.count(1), named.count(1)) != (answer["taken"], answer["named"]):
-        raise KernelRunError(
-            f"memo-compare's flag arrays do not hold the counts its answer line states: {head!r}"
-        )
-    return MemoCompared(taken, named, peaks)
-
-
-@dataclass(frozen=True)
-class MemoIndexed:
-    """What `memo_index` returns beside the index it filled: the index's slot count, each row whose key an earlier row holds with that first row, in row order (`merged`), and the crate process's own peaks."""
-
-    slots: int
-    merged: tuple[tuple[int, int], ...]
-    peaks: ReapedPeaks
-
-
-def memo_index_slots(rows: int) -> int:
-    """The slots of a settle memo part's probe index over `rows` rows: the smallest power of two at least twice them, and none for no row. The crate's `settle_memo::index_slots` is the same count."""
-    return 1 << (2 * rows - 1).bit_length() if rows else 0
-
-
-def memo_index(
-    columns: Sequence[bytes | bytearray | memoryview], *, rows: int, width: int, index: memoryview
-) -> MemoIndexed:
-    """Build the probe index of a settle memo part with the crate's `memo-index` subcommand (`engine/kernel-rs/src/settle_memo.rs`), for `conform._memo_index`. `columns` are the part's six key columns, `rows` rows each, as little-endian bytes of `width` bytes an id. `index` is a writable view of `memo_index_slots(rows)` slots of four bytes, which this fills with the index as the file stores it, little-endian, a slot row + 1 or 0 for empty. A row whose key an earlier row holds takes no slot and comes back in `MemoIndexed.merged`, and the index numbers the rows as they stand once the caller has dropped every such row.
-
-    The columns reach the crate on its standard input, written through views (`_InheritedPipes`), and the index comes back through a pipe the crate inherits (`stream_payloads`), read straight into `index`, so neither is copied here and nothing reaches the disk. The crate holds the six columns and the index in its heap while it builds, and frees the columns before it writes the index.
-
-    Any failure the CLI contract distinguishes, and an answer or an index that is not the size `rows` gives, raises `KernelRunError`.
-    """
-    ensure_built()
-    views = [memoryview(column).cast("B") for column in columns]
-    target = memoryview(index).cast("B")
-    slots = memo_index_slots(rows)
-    if (
-        len(views) != 6
-        or any(view.nbytes != rows * width for view in views)
-        or target.readonly
-        or target.nbytes != slots * 4
-    ):
-        raise ValueError(
-            "memo_index takes six key columns of its row count and a writable index of its slots"
-        )
-
-    def read(_name: str, source: IO[bytes]) -> tuple[int, bool]:
-        filled = 0
-        while filled < target.nbytes:
-            count = cast(io.BufferedReader, source).readinto(target[filled:])
-            if not count:
-                break
-            filled += count
-        return filled, bool(source.read(1))
-
-    arguments: list[str] = []
-
-    def run(payloads: PayloadPipes[tuple[int, bool]]) -> tuple[subprocess.CompletedProcess, ReapedPeaks]:
-        with _InheritedPipes({"columns": _feed_sections(views)}, stdin="columns") as pipes:
-            arguments[:] = [str(BINARY), "memo-index", str(rows), str(width), payloads.path("index")]
-            return _run_kernel_reaped(
-                arguments, "memo-index", timeout=TIMEOUT, pipes=pipes, payloads=payloads
-            )
-
-    (finished, peaks), read_back = stream_payloads(["index"], read, run)
-    errors = finished.stderr.decode(errors="replace").strip()
-    if finished.returncode == 2:
-        raise KernelRunError(
-            f"kernel does not support memo-index yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
-        )
-    if finished.returncode != 0:
-        raise KernelRunError(f"the kernel exited {finished.returncode} on memo-index: {errors}")
-    _forward_stderr(errors, False, arguments, verb="memo-index")
-    head, _, body = finished.stdout.partition(b"\n")
-    try:
-        answer = json.loads(head.decode())
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise KernelRunError(
-            f"the kernel's memo-index answer does not start with one JSON line: {error}"
-        ) from None
-    filled, past = read_back["index"]
-    if (
-        not isinstance(answer, dict)
-        or set(answer) != {"rows", "slots", "merged"}
-        or (answer["rows"], answer["slots"]) != (rows, slots)
-        or type(answer["merged"]) is not int
-        or len(body) != 8 * answer["merged"]
-        or filled != target.nbytes
-        or past
-    ):
-        raise KernelRunError(
-            f"memo-index answered {head!r}, {len(body)} bytes of merged rows and {filled} index bytes{' and more' if past else ''} where an index of {slots} slots over {rows} rows was asked for"
-        )
-    merged = tuple(struct.iter_unpack("<II", body))
-    if any(not first < row < rows for row, first in merged):
-        raise KernelRunError(f"memo-index merged a row onto one that does not come before it: {head!r}")
-    return MemoIndexed(slots, cast(tuple[tuple[int, int], ...], merged), peaks)
-
-
 def _forward_stderr(
     errors: str,
     timings: bool,
@@ -1560,18 +1261,16 @@ def _stderr_lines(
     tag: str | None = None,
     *,
     verb: str,
-    cache_stats: bool = False,
 ) -> list[str]:
-    """The kernel's stderr lines on a clean exit, tagged and checked, raising `KernelRunError` on anything else. Of the flags this module passes, `--timings` is the only one that writes to stderr on a clean exit unless `cache_stats` says `--cache-stats` was passed too, and they write only `[t] <label> <secs>s` and `[c] <config> …` lines, buffered and written in `--configs` order. A `tag` in brackets is appended to each `[t]` label that does not already end in one, so a fan-out that runs one process per configuration stays attributable."""
+    """The kernel's stderr lines on a clean exit, tagged and checked, raising `KernelRunError` on anything else. Of the flags this module passes, `--timings` is the only one that writes to stderr on a clean exit, and it writes only `[t] <label> <secs>s` lines, buffered and written in `--configs` order. A `tag` in brackets is appended to each `[t]` label that does not already end in one, so a fan-out that runs one process per configuration stays attributable."""
     if not errors:
         return []
     lines = errors.split("\n")
-    if not timings and not cache_stats:
+    if not timings:
         raise KernelRunError(
             f"the kernel wrote to stderr on a clean {verb} exit: {errors} ({' '.join(arguments)})"
         )
-    allowed = ("[t] ", "[c] ") if cache_stats else ("[t] ",)
-    stray = [line for line in lines if not line.startswith(allowed)]
+    stray = [line for line in lines if not line.startswith("[t] ")]
     if stray:
         raise KernelRunError(
             f"the kernel wrote {len(stray)} non-timing lines to stderr on a clean {verb} exit: {stray[0]}"
@@ -1775,7 +1474,7 @@ def _elimination_of(row) -> settle.Elimination:
 
 
 def settled_of_row(row) -> Settled:
-    """Decode one settled record in the crate's JSON form (`types::settled_json`), `{"cell": [rune, stance, entry, exit, [adjustments]], "junction": …, "extension": …}`, to an interned `Settled`. A `settle-cases` trace carries this shape under `settled`, and the replay's window memo carries one per line, so both decode here. The interning key is `(rune, stance, entry, exit, adjustments, junction, extension)` with each absent height `None`. `_settled_of_fields` builds the same key from the tab-separated form, so a record read from either result shape is the same object."""
+    """Decode one settled record in the crate's JSON form (`types::settled_json`), `{"cell": [rune, stance, entry, exit, [adjustments]], "junction": …, "extension": …}`, to an interned `Settled`. A `settle-cases` trace carries this shape under `settled`. The interning key is `(rune, stance, entry, exit, adjustments, junction, extension)` with each absent height `None`. `_settled_of_fields` builds the same key from the tab-separated form, so a record read from either result shape is the same object."""
     if not isinstance(row, Mapping) or set(row) != {"cell", "junction", "extension"}:
         raise KernelRunError(f"the kernel spelled a malformed settled record: {row!r}")
     cell_row = row["cell"]

@@ -305,62 +305,6 @@ pub(crate) fn parse_settled(
     })
 }
 
-/// Reads the JSON record format of [`settled_json`] through [`parse_settled`]. The replay's window memo writes one such record per line, and tests use this to check a written memo against the walk that wrote it. No shipped code in the crate reads this format; `kernel_exec.settled_of_row` reads it in Python.
-#[cfg(test)]
-pub(crate) fn parse_settled_json(
-    index: &SpecIndex,
-    value: &serde_json::Value,
-) -> Result<Settled, String> {
-    let text = |value: &serde_json::Value, what: &str| -> Result<String, String> {
-        if value.is_null() {
-            return Ok(String::new());
-        }
-        value
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| format!("{what} is not a string"))
-    };
-    let raw = value
-        .as_object()
-        .ok_or("the settled record is not an object")?;
-    let cell = raw
-        .get("cell")
-        .and_then(serde_json::Value::as_array)
-        .ok_or("the record's cell is not an array")?;
-    let [rune, stance, entry, exit, adjustments] = cell.as_slice() else {
-        return Err(format!(
-            "a cell is five fields, and this one has {}",
-            cell.len()
-        ));
-    };
-    let adjustments: Vec<String> = adjustments
-        .as_array()
-        .ok_or("the cell's adjustments are not an array")?
-        .iter()
-        .map(|token| text(token, "an adjustments token"))
-        .collect::<Result<_, _>>()?;
-    let junction = text(
-        raw.get("junction").ok_or("no junction field")?,
-        "the junction",
-    )?;
-    let extension = raw
-        .get("extension")
-        .and_then(serde_json::Value::as_i64)
-        .ok_or("the record's extension is not an integer")?;
-    parse_settled(
-        index,
-        [
-            &text(rune, "the cell's rune")?,
-            &text(stance, "the cell's stance")?,
-            &text(entry, "the cell's entry")?,
-            &text(exit, "the cell's exit")?,
-            &adjustments.join(","),
-            &junction,
-            &extension.to_string(),
-        ],
-    )
-}
-
 /// Reads one adjustments token into the closed grammar, refusing everything `model.parse_adjustment` refuses. A left cell's adjustments affect only one output: the trace memo ignores them, but an unaccepted-exit window's E-UNACCEPTED-EXIT message includes the left's full `cell_label`, which lists every adjustment. A misread token here would show up only as a different message.
 ///
 /// This reader differs from `model.parse_adjustment` in ways no case line reaches, because a case line's tokens are ones this kernel's own adjustment and unjoined-binding formatting wrote. Python reads the count with `int()`, which accepts underscore grouping (`en-ext-1_0`), surrounding whitespace, and non-ASCII decimal digits; Rust's `i64` parse refuses all three. `+1` and leading zeros parse the same on both sides. Python's `bind` accepts any string, including the empty one `ex-bind-` yields; this reader requires a name the spec interned, the same check the feature flags make, because a token naming a bitmap the spec never mentions means the case was written against another spec. Finally, the count is parsed here, not kept as text, so `en-ext-01` is written back as `en-ext-1` in a `cell_label`, where Python's tuple of raw token strings prints it unchanged.

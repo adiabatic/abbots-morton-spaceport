@@ -1,4 +1,4 @@
-"""Tests for the end of `run_build.run`: the table-only branch (the string replay, the witness stage, the shipped-order walks) running beside the glyph chain, the window packing, which reads each payload through a pipe while the crate writes it, writes its part, and commits its windows head after the crate's clean exit, and the join that decides the gate. The build reports the first failure in serial order, whatever the glyph chain made of the tables. The witness stage runs after the replay that fills the settle memo it loads. The Manual-pin gate runs on the calling thread while the branch is still running, and the branch's first failure decides the build even when every summary on disk passes. Every stage that runs the crate, spawns a process or compiles a font is stubbed with a barrier or a recorder; the packing tests build the mini fixture's real tables, because the packer is what they test."""
+"""Tests for the end of `run_build.run`: the table-only branch (the string replay, the witness stage, the shipped-order walks) running beside the glyph chain, the window packing, which reads each payload through a pipe while the crate writes it, writes its part, and commits its windows head after the crate's clean exit, and the join that decides the gate. The build reports the first failure in serial order, whatever the glyph chain made of the tables. The witness stage runs after the replay. The Manual-pin gate runs on the calling thread while the branch is still running, and the branch's first failure decides the build even when every summary on disk passes. Every stage that runs the crate, spawns a process or compiles a font is stubbed with a barrier or a recorder; the packing tests build the mini fixture's real tables, because the packer is what they test."""
 
 import dataclasses
 import functools
@@ -136,7 +136,7 @@ def _stub_gates(
         ),
     )
 
-    def run_replay_strings(spec, out_dir, inputs, replay_threads=None, memo_inputs=None, imports=None):
+    def run_replay_strings(spec, out_dir, inputs, replay_threads=None, imports=None):
         events.append("replay:start")
         if on_replay is not None:
             on_replay()
@@ -208,7 +208,7 @@ class TestTheBranches:
         assert [(path.stat().st_ino, path.stat().st_mtime_ns) for path in summaries] == kept
 
     def test_the_witness_stage_starts_after_the_replay_has_returned(self, monkeypatch, tmp_path):
-        """The replay writes the settle memo file and the witness stage loads it, so the witness stage waits for the replay even though the walk runs beside both."""
+        """The witness stage waits for the replay, so a table the replay finds incomplete fails on that finding, even though the walk runs beside both."""
         events: list = []
         _stub_chain(monkeypatch, events)
         _stub_gates(monkeypatch, events, on_replay=lambda: time.sleep(0.2))
@@ -488,7 +488,6 @@ def _stub_main(monkeypatch, tmp_path, events, **gates):
     monkeypatch.setattr(run_build, "OUT_DIR", tmp_path)
     monkeypatch.setattr(run_build.fingerprint, "stage_a", lambda root: {"data": "d", "pipeline_code": "p"})
     monkeypatch.setattr(run_build, "tables_inputs", lambda: STAMP)
-    monkeypatch.setattr(run_build, "settle_memo_inputs", lambda: None)
     monkeypatch.setattr(run_build, "load_default_spec", lambda: SPEC)
     monkeypatch.setattr(run_build, "run_ligature_outgoing", lambda spec: {})
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-tail")
@@ -771,7 +770,7 @@ class TestThePacking:
         run_build.build_tables(narrow, tmp_path, inputs=STAMP)
         run_build.build_tables(SPEC, tmp_path, inputs=STAMP)
         assert all(len(table_module.windows_head(tmp_path, config).segments) == 1 for config in CONFIGS)
-        assert row_delta.claim_fold("settle-memo-default.bin")
+        assert row_delta.claim_fold("another-output.tsv.gz")
         before = _windows_bytes(tmp_path)
         if failure == "a reader fails":
             real = run_build._stage_head_file
@@ -809,7 +808,7 @@ class TestThePacking:
         narrow = spec_load.narrowed(SPEC, ("qsTea", "qsMay", "qsIt"))
         run_build.build_tables(narrow, tmp_path, inputs=STAMP)
         run_build.build_tables(SPEC, tmp_path, inputs=STAMP)
-        assert row_delta.claim_fold("settle-memo-default.bin")
+        assert row_delta.claim_fold("another-output.tsv.gz")
         if route == "base":
             base = tmp_path / table_module.windows_head(tmp_path, "default").base.name
             raw = bytearray(base.read_bytes())
@@ -1002,7 +1001,7 @@ class TestThePacking:
                     head.output, 0, head.content, head.stamps, head.base, tuple(segments), head.merge
                 ),
             )
-        assert row_delta.claim_fold("settle-memo-default.bin")
+        assert row_delta.claim_fold("another-output.tsv.gz")
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
         try:
             resource.setrlimit(resource.RLIMIT_NOFILE, (256, hard))

@@ -4,7 +4,7 @@ The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s c
 
 `sweep_font` runs one unit of an acceptance configuration's conformance sweep in the binary, a settlement configuration's, a cosmetic configuration's or the isolated overlay's, over every text up to a maximum length or over a list of texts, a targeted unit of a settlement configuration, and returns its `conform.ConformanceConfigResult`. `sweep_font_reaped` returns the process's peaks beside it, which gate:conform's sweep and `make conform-deep` record for each of their units (`engine/tools/sweep_runner.py`, `engine/tools/deep_sweep.py`). The binary reads the font only through HarfBuzz; everything else its checks read that is neither settlement nor shaping comes from the facts file `sweep_facts` writes for the font, the overlay's labels and the cosmetic configurations' renames among them.
 
-The module lives under `engine/tools` because the sweep is gate-side code: a module under `engine/pipeline` is in the tables' stamp (`fingerprint.pipeline_code_paths`), conform.py in the settle memo's key too, and nothing here feeds a table.
+The module lives under `engine/tools` because the sweep is gate-side code: a module under `engine/pipeline` is in the tables' stamp (`fingerprint.pipeline_code_paths`), and nothing here feeds a table.
 """
 
 from __future__ import annotations

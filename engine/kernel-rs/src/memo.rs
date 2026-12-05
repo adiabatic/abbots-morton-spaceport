@@ -106,7 +106,7 @@ const KEY_BYTES: usize = 9;
 /// The bits of a later record's header that count its shared byte fields; the four bits above them flag its ids.
 const SHARED_MASK: u8 = 0x0f;
 
-/// The filter's bits a key, its probes a key, the bits of the mixed hash each probe reads, and the odd constant the hash is mixed by, `row_delta.py`'s `BLOOM_*` values.
+/// The filter's bits a key, its probes a key, the bits of the mixed hash each probe reads, and the odd constant the hash is mixed by.
 const FILTER_BITS_PER_KEY: usize = 10;
 const FILTER_PROBES: u32 = 7;
 const FILTER_FIELD: u32 = 9;

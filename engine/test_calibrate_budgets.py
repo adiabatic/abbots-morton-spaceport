@@ -469,9 +469,9 @@ def test_the_unmeasured_lane_is_reported_and_never_checked(tmp_path, capsys):
     assert "40.00 GB" in out
 
 
-@pytest.mark.parametrize("name", ["build-parent", "replay-absorb"])
-def test_footprint_pools_no_constant_books_are_reported_and_never_checked(tmp_path, capsys, name):
-    """run_build's own process and the string replay's settle-memo absorbs record their peak footprints under units of their own, and only their own rows read them. No constant books either, so `--check` passes at any reading and the row reports the figure."""
+def test_a_footprint_pool_no_constant_books_is_reported_and_never_checked(tmp_path, capsys):
+    """run_build's own process records its peak footprint under a unit of its own, and only its own row reads it. No constant books it, so `--check` passes at any reading and the row reports the figure."""
+    name = "build-parent"
     assert _unit(name).constant is None
     assert [unit.name for unit in cb.UNITS if name in unit.pool_units] == [name]
     path = _journal(tmp_path, [_pool(name, [40_000_000_000])])

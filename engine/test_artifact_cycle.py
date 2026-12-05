@@ -5204,7 +5204,7 @@ def test_classify_engine_suite_recordable_whenever_it_is_green():
 
 
 def test_the_summary_says_what_the_pass_wrote_and_when_it_went_over_its_ceiling():
-    """One line gives the pass's figure with its basis, the review server's share, the machine-wide device and swap counts, and the write class with its ceiling; a `rewritten whole: <output>` line follows for each output held as a base and segments that the pass rewrote whole outside a fold, the share rule or an alphabet change, and a last line a pass over its ceiling. A pass that lost its first or last reading says it was not measured, and a pass without a meter gets no line."""
+    """One line gives the pass's figure with its basis, the review server's share, the machine-wide device and swap counts, and the write class with its ceiling; a `rewritten whole: <output>` line follows for each output held as a base and segments that the pass rewrote whole outside a fold or an alphabet change, and a last line a pass over its ceiling. A pass that lost its first or last reading says it was not measured, and a pass without a meter gets no line."""
     own = {"basis": "own", "bytes": 46_300_000, "review_server_bytes": 1_200}
     own |= {"device_bytes": 410_000_000, "swap_bytes": 0}
     assert ac.written_lines(PassWrites(own, "narrowed", None)) == [

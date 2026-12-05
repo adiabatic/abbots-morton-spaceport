@@ -178,7 +178,7 @@ def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in
     monkeypatch.setattr(
         run_build,
         "run",
-        lambda spec, inputs, kernel_threads=None, memo_inputs=None, replay_threads=None, scratch_beside_default=None, reuse=None: (
+        lambda spec, inputs, kernel_threads=None, replay_threads=None, scratch_beside_default=None, reuse=None: (
             {"defect_errors": list(defect_errors), "notes": []},
             _JoinedGates(),
         ),
@@ -206,7 +206,7 @@ def test_main_runs_the_outgoing_check_then_the_build_then_the_pin_gate(monkeypat
     monkeypatch.setattr(
         run_build,
         "run",
-        lambda spec, inputs, kernel_threads=None, memo_inputs=None, replay_threads=None, scratch_beside_default=None, reuse=None: events.append(
+        lambda spec, inputs, kernel_threads=None, replay_threads=None, scratch_beside_default=None, reuse=None: events.append(
             "run"
         )
         or ({"defect_errors": [], "notes": []}, _JoinedGates()),
@@ -521,7 +521,6 @@ def test_a_conform_only_refusal_files_why_and_clears_a_matching_green_unless_a_c
     ac.record_green(store, "fp-conform")
     green = store.read_bytes()
     monkeypatch.setattr(run_build, "tables_inputs", lambda: "fp")
-    monkeypatch.setattr(run_build, "settle_memo_inputs", lambda: None)
     monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: object())
     monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: None)
     if cycle:
@@ -627,20 +626,6 @@ def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypat
     run_build_gates.main(["--conform-only", "--jobs", "1"])
     run_build_gates.main(["--conform-only", "--jobs", "4"])
     assert handed == [max(1, conform_jobs), 1, 4]
-
-
-def test_a_spawn_pool_is_never_wider_than_the_tasks_it_is_given():
-    """A width can be any number, so `_spawn_pool` caps the pool at one process per task the caller submits, and a smaller number narrows it."""
-    wide = run_build._spawn_pool(64, 5)
-    try:
-        assert wide._max_workers == 5  # pyright: ignore[reportAttributeAccessIssue]
-    finally:
-        wide.shutdown(wait=False)
-    narrow = run_build._spawn_pool(2, 15)
-    try:
-        assert narrow._max_workers == 2  # pyright: ignore[reportAttributeAccessIssue]
-    finally:
-        narrow.shutdown(wait=False)
 
 
 class TestTheConformanceSweep:

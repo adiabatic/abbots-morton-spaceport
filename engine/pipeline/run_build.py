@@ -24,24 +24,19 @@ import glob
 import gzip
 import hashlib
 import json
-import multiprocessing
 import os
-import queue
 import re
-import resource
 import shutil
-import signal
 import subprocess
 import tempfile
 import threading
 import time
 import zlib
-from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field, replace
-from multiprocessing.process import BaseProcess
 from pathlib import Path
-from typing import IO, Any, Callable, Mapping, Protocol, Sequence
+from typing import Callable, Mapping, Protocol, Sequence
 
 import yaml
 
@@ -61,12 +56,10 @@ from engine.pipeline import (
     output_sink,
     readback,
     row_delta,
-    settle_memo_keys,
     spec_load,
     surface,
 )
 from engine.pipeline import table as table_module
-from engine.pipeline.labels import features_for_config
 from engine.pipeline.model import (
     CellId,
     GlyphRecord,
@@ -101,23 +94,6 @@ CONTACT_ALLOW_YAML = REPO_ROOT / "engine" / "contact-allow.yaml"
 RAW_STANCE = "cmap"
 BOLD_FONT = "Senior-Bold.otf"
 FEA_FILE = "Senior.fea"
-
-
-def _spawn_pool(
-    jobs: int,
-    units: int,
-    *,
-    initializer: Callable[..., None] | None = None,
-    initargs: tuple = (),
-) -> ProcessPoolExecutor:
-    """Return a spawn pool of at most `jobs` workers and at most `units`, the number of tasks the caller submits. A full string replay submits one task per configuration to a pool as wide, with an `initializer` that hands each worker the replay's shared state (`_replay_worker_init`)."""
-    workers = max(1, min(jobs, units))
-    return ProcessPoolExecutor(
-        max_workers=workers,
-        mp_context=multiprocessing.get_context("spawn"),
-        initializer=initializer,
-        initargs=initargs,
-    )
 
 
 def memo_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
@@ -252,7 +228,7 @@ def _table_build_threads(
 
 
 def _replay_threads(replay_threads: int | None) -> int:
-    """Return the string replay's width, the number of walks that run at once: `replay_threads`, or `kernel_exec.replay_threads_default()` (the machine's memory divided by `REPLAY_PEAK_BYTES`, one walk and its absorb, with nothing co-resident subtracted), capped at the settlement configuration count and the cores this process may run on, the same three terms as `_table_build_threads`. A full replay gates its walks' crate processes to this width (`replay_and_absorb`), and a narrowed one runs this many walks in its one crate process. The replay does not reuse the table build's width because the two stages have different memory costs. The build's width subtracts `default`'s live memo and divides by a delta's peak during enumeration, while each replay walk and its absorb hold a fraction of a delta and start after the build process has exited. Where the build's width is below the configuration count, reusing it would split the replay into two rounds. `AMS_REPLAY_THREADS` and `--replay-threads` set this width; `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it. The caps only narrow a width and never widen one."""
+    """Return the string replay's width, the number of walks that run at once: `replay_threads`, or `kernel_exec.replay_threads_default()` (the machine's memory divided by `REPLAY_PEAK_BYTES`, one walk, with nothing co-resident subtracted), capped at the settlement configuration count and the cores this process may run on, the same three terms as `_table_build_threads`. The replay runs this many walks at once in its one crate process. The replay does not reuse the table build's width because the two stages have different memory costs. The build's width subtracts `default`'s live memo and divides by a delta's peak during enumeration, while each replay walk holds a fraction of a delta and starts after the build process has exited. Where the build's width is below the configuration count, reusing it would split the replay into two rounds. `AMS_REPLAY_THREADS` and `--replay-threads` set this width; `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it. The caps only narrow a width and never widen one."""
     return max(
         1,
         min(
@@ -1205,13 +1181,12 @@ def _run_table_gates(
     out_dir: Path,
     inputs: str | None,
     packing: Packing,
-    memo_inputs: settle_memo_keys.SettleMemoInputs | None,
     replay_threads: int | None,
     state: _TableGateState,
 ) -> None:
-    """Run the table-only branch on one background thread beside the glyph chain. The string replay runs first, at its own width (`replay_threads`, or the width `_replay_threads` derives from `kernel_exec.REPLAY_PEAK_BYTES`), and the witness stage runs after it, in one crate process this thread waits on (`run_rule_witnesses`), so a table the replay finds incomplete fails on that finding. A full replay also refills each configuration's settle memo, writing a segment of what its refill changed, the head alone when nothing changed, or a whole base (`replay_and_absorb`, `conform.read_replay_memo`, `conform.compare_replay`). The `[t] replay_strings` line names the walk's scope, `scope=full` when it walked every text and `scope=narrowed` when `replay_families` narrowed it to the texts of the changed runes (or to none, when nothing changed), before the process's peak (`rss_token`); the timings journal keeps it (`cycle_timings.REPLAY_TOKENS`).
+    """Run the table-only branch on one background thread beside the glyph chain. The string replay runs first, at its own width (`replay_threads`, or the width `_replay_threads` derives from `kernel_exec.REPLAY_PEAK_BYTES`), and the witness stage runs after it, in one crate process this thread waits on (`run_rule_witnesses`), so a table the replay finds incomplete fails on that finding. The `[t] replay_strings` line names the walk's scope, `scope=full` when it walked every text and `scope=narrowed` when `replay_families` narrowed it to the texts of the changed runes (or to none, when nothing changed), before the process's peak (`rss_token`); the timings journal keeps it (`cycle_timings.REPLAY_TOKENS`).
 
-    The witness stage is the crate's (`kernel_exec.witness_rules`): one `witness-rules` process reads every configuration's settlement table from `out_dir` and its certificates from a pipe, and checks the configurations on threads of its own, up to the cores (`_core_bound_threads`), each with its own engine. It reads no settle memo and writes nothing, and this thread writes `witness_summary.json` once it has answered. Its `[t] rule_witnesses[<config>]` lines are copied to this process's stderr, and the `[t] rule_witnesses` line this thread prints carries the rules it checked, how many fired and how many of those are guard rules, with the process's peak memory (`rss_token`).
+    The witness stage is the crate's (`kernel_exec.witness_rules`): one `witness-rules` process reads every configuration's settlement table from `out_dir` and its certificates from a pipe, and checks the configurations on threads of its own, up to the cores (`_core_bound_threads`), each with its own engine. It writes nothing, and this thread writes `witness_summary.json` once it has answered. Its `[t] rule_witnesses[<config>]` lines are copied to this process's stderr, and the `[t] rule_witnesses` line this thread prints carries the rules it checked, how many fired and how many of those are guard rules, with the process's peak memory (`rss_token`).
 
     When `inputs` is given, the shipped-order walks run on a thread of their own beside that sequence, one walk per configuration up to the cores (`_core_bound_threads`, from the configuration count and the cores, not from the build's width), each waiting for its own configuration's pack (`Packing.wait`). The packing is closed here after the last walk. Nothing is raised from this thread: each stage's exception is stored in `state`, and `TableGates` raises the first one in serial order.
     """
@@ -1227,7 +1202,6 @@ def _run_table_gates(
                 out_dir,
                 inputs,
                 replay_threads=replay_threads,
-                memo_inputs=memo_inputs,
                 imports=imports_digest(tables),
             )
             walked = "every text" if replay["families"] is None else f"{len(replay['families'])} families"
@@ -1332,14 +1306,13 @@ def run(
     spec: ResolvedSpec | None = None,
     inputs: str | None = None,
     kernel_threads: int | None = None,
-    memo_inputs: settle_memo_keys.SettleMemoInputs | None = None,
     replay_threads: int | None = None,
     scratch_beside_default: int | None = None,
     reuse: TableReuse | None = None,
 ) -> tuple[dict, TableGates]:
-    """Build the tables, then run two branches over them. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay, the witness stage (in a spawned process of its own) and the shipped-order walks. The glyph chain (minting, the defect gates, the emission, the compile and read-back) runs on the calling thread and writes `pipeline_summary.json`. Once it has returned, `run` collects its cyclic garbage once (`_collect_glyph_chain`), since `cli` runs the whole batch with the collector frozen and off and feaLib's and fontTools' cycles would otherwise stay for the rest of the run, and returns the chain's summary with the branch's `TableGates` handle without joining the branch. The caller joins it: `full_run` calls `join` after the Manual-pin gate so the gate covers both branches, and calls `close` in a `finally`. When the glyph chain raises, the branch's first failure is raised in its place if there is one, so a failed replay is reported as incomplete tables and not as whatever the glyph chain made of them.
+    """Build the tables, then run two branches over them. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay, the witness stage and the shipped-order walks. The glyph chain (minting, the defect gates, the emission, the compile and read-back) runs on the calling thread and writes `pipeline_summary.json`. Once it has returned, `run` collects its cyclic garbage once (`_collect_glyph_chain`), since `cli` runs the whole batch with the collector frozen and off and feaLib's and fontTools' cycles would otherwise stay for the rest of the run, and returns the chain's summary with the branch's `TableGates` handle without joining the branch. The caller joins it: `full_run` calls `join` after the Manual-pin gate so the gate covers both branches, and calls `close` in a `finally`. When the glyph chain raises, the branch's first failure is raised in its place if there is one, so a failed replay is reported as incomplete tables and not as whatever the glyph chain made of them.
 
-    `inputs` is `tables_inputs` over the sources `spec` was loaded from, computed before the load so it can only name content the tables are at least as new as. Passing it keeps the window enumeration under `out_dir` for the conformance sweep and the shipped-order walk. A caller running its own spec omits it, and the walk does not run. `memo_inputs` is `settle_memo_inputs`, computed at the same moment. It names the settle memos the string replay fills and the witness stage then loads; without it the replay writes no memo, the witness stage settles every certificate, and nothing is shared. `kernel_threads` applies only to the table build, whose per-configuration memory cost that width was derived from, and so does `scratch_beside_default` (`build_tables`). `reuse` reaches the table build too, which reuses the tables on disk instead of running the crate when the table-reuse record allows it, and leaves in it what `full_run` records once the run goes green (`TableReuse`). `replay_threads` applies only to the string replay, whose memory cost is `kernel_exec.REPLAY_PEAK_BYTES` and which derives its own width (`_replay_threads`) when none is given. The packing and the shipped-order walks run one task per configuration up to the cores (`_core_bound_threads`) regardless of either width.
+    `inputs` is `tables_inputs` over the sources `spec` was loaded from, computed before the load so it can only name content the tables are at least as new as. Passing it keeps the window enumeration under `out_dir` for the conformance sweep and the shipped-order walk. A caller running its own spec omits it, and the walk does not run. `kernel_threads` applies only to the table build, whose per-configuration memory cost that width was derived from, and so does `scratch_beside_default` (`build_tables`). `reuse` reaches the table build too, which reuses the tables on disk instead of running the crate when the table-reuse record allows it, and leaves in it what `full_run` records once the run goes green (`TableReuse`). `replay_threads` applies only to the string replay, whose memory cost is `kernel_exec.REPLAY_PEAK_BYTES` and which derives its own width (`_replay_threads`) when none is given. The packing and the shipped-order walks run one task per configuration up to the cores (`_core_bound_threads`) regardless of either width.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     commit = head_commit()
@@ -1381,7 +1354,6 @@ def run(
             out_dir,
             inputs,
             packing,
-            memo_inputs,
             replay_threads,
             state,
         ),
@@ -1548,12 +1520,8 @@ def _run_glyph_chain(
 REPLAY_MAX_LENGTH = conform.SWEEP_MAX_LENGTH
 REPLAY_FORMAT = "ams-replay/1"
 REPLAY_SUMMARY = "replay_summary.json"
-# The pool unit a replay that walked any text records its walks' peaks under: on a full replay each walk's own crate process's resident peak, one observation a configuration (`report_replay`), and on a narrowed one its one process's peak over the walks it ran at once (`_record_replay_walk`). The replay-walk row of `make job-costs` holds them against `kernel_exec.REPLAY_PEAK_BYTES`.
+# The pool unit a replay that walked any text records its walks' peaks under: its one crate process's peak over the walks it ran at once (`_record_replay_walk`). The replay-walk row of `make job-costs` holds them against `kernel_exec.REPLAY_PEAK_BYTES`.
 REPLAY_POOL_UNIT = "replay-walk"
-# The pool unit a full replay's absorb workers record their peak footprints under (`report_replay`), one reading a worker, each taken beside its own walk, with the highest peak among the crate processes it ran added to it (`ReplayAbsorb.helper`), since the worker waits on each while it holds the columns it hands it. The replay-absorb row of `make job-costs` reports them without a constant, since `kernel_exec.REPLAY_PEAK_BYTES` books each with its walk.
-REPLAY_ABSORB_POOL_UNIT = "replay-absorb"
-# How often a full replay's parent looks for an absorb worker that ended without reporting its walk while it waits for the reports, and how often an absorb worker whose parent has gone sends itself SIGTERM again until it has ended (`_stop_when_orphaned`), in seconds.
-REPLAY_REPORT_POLL_S = 0.2
 # The pool unit a bare run records its own process's peak footprint under (`full_run`), which the build-parent row of `make job-costs` reports without a constant.
 PARENT_POOL_UNIT = "build-parent"
 RUNE_LABEL_PREFIX = "glyph_data/runes/"
@@ -1632,7 +1600,6 @@ def run_replay_strings(
     out_dir: Path,
     inputs: str | None,
     replay_threads: int | None = None,
-    memo_inputs: settle_memo_keys.SettleMemoInputs | None = None,
     configs: Sequence[str] = conform.SETTLEMENT_CONFIGS,
     imports: str | None = None,
 ) -> dict:
@@ -1640,9 +1607,9 @@ def run_replay_strings(
 
     On a rune edit only some of the texts are walked. `replay_families` reads the last passing record beside the tables, and while `replay_structure_stamp` and the tables' imported windows (`imports`, the build's `imports_digest`) match, only the texts naming a changed rune, or a rune whose records read one, are walked. A build with no passing record or a changed structure walks everything, and a build where nothing changed walks nothing and carries the record forward. A caller with no stamp (its own spec, whose rune files are not the repository's) walks every text and writes no record.
 
-    The walk also produces the settle memo. With `memo_inputs` (`settle_memo_inputs`, computed before the spec was loaded), every full replay walks each configuration in a crate process of its own beside the spawn worker that absorbs its window memo as the walk writes it (`replay_and_absorb`), on the route its plan gave its configuration before the pool started (`conform.plan_settle_memos`). On the segment route the absorb compares its refill with the standing memo and writes a segment of what differs, or nothing when every window settled as the memo holds it (`conform.compare_replay`), and the refill whole as an `unusable` base when the standing memo does not read or its tables list an outcome the spec cannot name; on a base route it writes the refill whole as the next generation's base, today's file byte for byte. Once every walk has passed, the parent commits each configuration's head under the stamp and family keys `conform.settle_memo_files` computes, every part recorded under them. So the witness stage loads what the replay settled instead of settling it again. A red replay commits no head and writes no part at a width of the configuration count, and removes the parts its workers wrote early at a narrower one (`replay_and_absorb`), and a failed absorb is a warning, not a failure, since every reader settles what the memo lacks. When any configuration's memo is missing or fails `conform.settle_memo_standing`, a head that does not read, a part missing or not its size, or a part recording another stamp, every text is walked to refill it, which can widen the walk beyond what the structure stamp requires. The code `settle_memo_keys.settle_memo_stamp` hashes (`settle_memo_keys.settle_memo_code_paths`: the modules `settle_memo_keys.SETTLE_MEMO_CODE_PATHS` names and the crate) is inside the build-side code `locality_lines` hashes, so an edit that moves that stamp's `code` line also moves the structure stamp. A narrowed walk (a rune edit), or a full walk with no `memo_inputs`, writes no memo and runs every configuration it walks in one crate process (`kernel_exec.replay_strings`), and leaves the existing memos to drop their own stale entries.
+    Every configuration the walk covers is a thread of one crate process (`kernel_exec.replay_strings`), at the replay's width.
 
-    The record written beside the tables is what the next build's walk is narrowed against, so it carries the structure stamp and every rune digest as well as the counts. It is written whether the walk passed or failed: a disagreement is recorded with the crate's message, and `_run_table_gates` raises it as `SystemExit`. The width is `_replay_threads`: `replay_threads` when given, else the machine's memory divided by `kernel_exec.REPLAY_PEAK_BYTES` (what one configuration's walk and its absorb hold together), capped at the configuration count and the cores, so every text replays in one round on both fleet machines. On a full replay that width gates the walks' crate processes, and `report_replay` records each walk's own peak as one reading of the `replay-walk` record and each absorb worker's peak footprint as one of the `REPLAY_ABSORB_POOL_UNIT` record. A narrowed replay records its one process's peak over the walks it ran at once (`_record_replay_walk`).
+    The record written beside the tables is what the next build's walk is narrowed against, so it carries the structure stamp and every rune digest as well as the counts. It is written whether the walk passed or failed: a disagreement is recorded with the crate's message, and `_run_table_gates` raises it as `SystemExit`. The width is `_replay_threads`: `replay_threads` when given, else the machine's memory divided by `kernel_exec.REPLAY_PEAK_BYTES` (what one configuration's walk holds), capped at the configuration count and the cores, so every text replays in one round on both fleet machines. `_record_replay_walk` records the process's peak, a walk's share of it, as one reading of the `replay-walk` record. A narrowed replay records its one process's peak over the walks it ran at once (`_record_replay_walk`).
     """
     configs = tuple(configs)
     if inputs is not None and set(configs) != set(conform.SETTLEMENT_CONFIGS):
@@ -1658,14 +1625,6 @@ def run_replay_strings(
         if recordable and structure is not None
         else None
     )
-    memos = {
-        config: memo
-        for config, memo in conform.settle_memo_files(out_dir, spec, memo_inputs).items()
-        if config in configs
-    }
-    if memos and not all(conform.settle_memo_standing(memo) for memo in memos.values()):
-        families = None
-    emitting = families is None and bool(memos)
     summary: dict = {
         "format": REPLAY_FORMAT,
         "max_length": REPLAY_MAX_LENGTH,
@@ -1678,18 +1637,7 @@ def run_replay_strings(
         "pass": True,
         "error": None,
     }
-    if emitting:
-        replayed = replay_and_absorb(spec, out_dir, memos, threads)
-        report_replay(replayed, memos, threads)
-        if replayed.passed:
-            summary["configs"] = {config: replayed.walks[config].counts for config in memos}
-        else:
-            failed = replayed.failure()
-            if not failed.disagreement:
-                raise kernel_exec.KernelRunError(failed.error)
-            summary["pass"] = False
-            summary["error"] = failed.error
-    elif families is None or families:
+    if families is None or families:
         try:
             summary["configs"] = kernel_exec.replay_strings(
                 spec,
@@ -1710,419 +1658,13 @@ def run_replay_strings(
 
 
 def _record_replay_walk(peak: int, *, walks: int) -> None:
-    """Record a narrowed replay's walks as one observation of the `replay-walk` pool (`cycle_timings.record_pool`): the crate process's own peak RSS (`kernel_exec.replay_strings`'s `on_peak`) divided by the walks it ran at once. The walks are threads of that one process, so no figure per walk exists. A full replay records each walk's own peak instead (`report_replay`)."""
+    """Record a replay's walks as one observation of the `replay-walk` pool (`cycle_timings.record_pool`): the crate process's own peak RSS (`kernel_exec.replay_strings`'s `on_peak`) divided by the walks it ran at once. The walks are threads of that one process, so no figure per walk exists."""
     record_pool(
         REPLAY_POOL_UNIT,
         width=walks,
         worker_peaks={"per walk": peak // walks},
         controller_peak_bytes=peak_rss_self_bytes(),
     )
-
-
-@dataclass(frozen=True)
-class ReplayWalkReport:
-    """What a full replay's absorb worker sends the parent as soon as its walk has ended, before it waits for the verdict (`_walk_and_absorb`): the configuration, the walk's `{texts, windows, skipped}` or its failure's message (`error`), whether that failure is a disagreement, the crate's `[t]` lines (and `[c]` lines when asked) untagged, the crate's own peaks and CPU seconds, and the worker's pid."""
-
-    config: str
-    counts: dict[str, int] | None
-    error: str | None
-    disagreement: bool
-    lines: tuple[str, ...]
-    peaks: ReapedPeaks | None
-    worker: int
-
-
-@dataclass(frozen=True)
-class ReplayAbsorb:
-    """What a full replay's absorb worker returns once the verdict has reached it, or once it has written or discarded its part while a walk still waited for a slot (`_walk_and_absorb`): the part it wrote under its final name, which no head lists until the parent commits it (None when it discarded the part or wrote none), the windows its refill holds and the seconds its read and its index or compare took, or the warning the parent prints instead, its own resident peak, peak footprint and CPU seconds, the route its part takes (`route`: the one the parent planned, or that route as an `unusable` base when the compare found the standing memo would not read, `conform.SettleMemoRoute.unusable`), through which the parent commits, and, when asked, its part's size and sha256 as laid out. `wrote` says what the absorb's route leaves (`head`, `segment` or `base`), `rows_written` the rows its part holds, `named` the standing rows its dead bitmaps name, `compare_seconds` the seconds its compare with the standing memo took on the segment route, `segments` the segments the head the parent committed lists, and `helper` the highest peak footprint among the absorb's crate processes that answered, the one its compare probed the standing memo in (`conform.ReplayCompare.probe`) and the one that built its part's index (`conform.FinishedSettleMemo.indexed`), each its resident peak where no footprint can be read, and 0 where neither answered; the worker waits on each while it holds the columns it hands it."""
-
-    config: str
-    part: row_delta.Part | None
-    entries: int | None
-    seconds: float
-    warning: str | None
-    resident: int
-    footprint: int
-    cpu: float
-    route: conform.SettleMemoRoute
-    digest: tuple[int, str] | None = None
-    wrote: str = ""
-    rows_written: int = 0
-    named: int = 0
-    compare_seconds: float = 0.0
-    segments: int = 0
-    helper: int = 0
-
-
-@dataclass(frozen=True)
-class FullReplay:
-    """What `replay_and_absorb` did: each configuration's walk as its worker reported it and each worker's absorb, keyed in the order the memos were named, and whether every walk passed. A worker that ended without a result has no absorb."""
-
-    walks: dict[str, ReplayWalkReport]
-    absorbs: dict[str, ReplayAbsorb]
-    passed: bool
-
-    def failure(self) -> ReplayWalkReport:
-        """The earliest failed walk in the memos' order, whose error the replay reports, as the crate's own fan-out picks the earliest configuration."""
-        return next(walk for walk in self.walks.values() if walk.error is not None)
-
-
-@dataclass
-class _ReplayWorker:
-    """What a full replay's absorb worker holds from its pool's initializer (`_replay_worker_init`): the parent's spec dump, the gate on walks, the report queue, the verdict and whether it keeps the files, how many walks have taken a slot, how many the replay runs, and whether its width is below that count."""
-
-    spec_path: Path
-    gate: Any
-    reports: Any
-    decided: Any
-    kept: Any
-    admitted: Any
-    walks: int
-    narrow: bool
-
-
-_REPLAY_WORKER: _ReplayWorker | None = None
-
-
-def _replay_worker_init(
-    built: bool,
-    spec_path: str,
-    gate: Any,
-    reports: Any,
-    decided: Any,
-    kept: Any,
-    admitted: Any,
-    walks: int,
-    narrow: bool,
-) -> None:
-    """Initialize a full replay's absorb worker: mark the kernel built (`kernel_exec._BUILT`) only when the parent's own `ensure_built()` succeeded, which `built` says, so a worker never runs the no-op `cargo build` under the relink lock and one whose parent never built cannot skip cargo after a crate edit; and keep the parent's spec dump path, so no worker writes a `spec.json`, beside the replay's gate on walks, its report queue, its verdict, its count of walks that have taken a slot, its walk count and whether its width is below it (`replay_and_absorb`). In a spawned worker it also starts the thread that stops the worker once its parent has gone (`_stop_when_orphaned`)."""
-    global _REPLAY_WORKER
-    if built:
-        kernel_exec._BUILT = True
-    _REPLAY_WORKER = _ReplayWorker(Path(spec_path), gate, reports, decided, kept, admitted, walks, narrow)
-    parent = multiprocessing.parent_process()
-    if parent is not None:
-        threading.Thread(
-            target=_stop_when_orphaned, args=(parent,), name="replay parent", daemon=True
-        ).start()
-
-
-def _stop_when_orphaned(parent: BaseProcess) -> None:
-    """Wait for the process that started this full replay's absorb worker to end, as a stop that reached run_build alone ends it, and then stop the worker wherever it is: waiting for a slot, walking, waiting for the verdict, or idle in its pool. Nothing is left to read its report or set its verdict. It sends the worker's main thread SIGTERM, and again every `REPLAY_REPORT_POLL_S` until the worker has ended. At its default action a SIGTERM ends the worker at once; inside a walk, where it raises an interrupt instead (`kernel_exec.stream_payloads`), the first one kills and reaps the walk's crate, and a later one ends the worker once the walk's handlers are gone. A slot the worker held is not given back, which no worker misses, since every worker of the replay stops the same way. A file it staged stays at its staged path until the next replay's plan deletes it (`conform.plan_settle_memos`, through `row_delta.remove_staging`)."""
-    parent.join()
-    main = threading.main_thread().ident
-    assert main is not None
-    while True:
-        signal.pthread_kill(main, signal.SIGTERM)
-        time.sleep(REPLAY_REPORT_POLL_S)
-
-
-def _helper_peak(peaks: ReapedPeaks | None) -> int:
-    """The peak one crate process an absorb ran reads at for `ReplayAbsorb.helper`: its peak footprint, its resident peak where no footprint can be read, and 0 where it has neither or no process ran."""
-    return 0 if peaks is None else peaks.footprint or peaks.resident or 0
-
-
-def _write_finished(
-    finished: conform.FinishedSettleMemo | None,
-    memo: conform.SettleMemoFile,
-    route: conform.SettleMemoRoute,
-    warning: str | None,
-) -> tuple[row_delta.Part | None, str | None]:
-    """Write a full replay's finished part, its segment or its base, under its final name, which no head lists until the parent commits it (`conform.SettleMemoRoute.write`), and return it, beside the warning the result carries: the absorb's own, or, for a memo that changed after the plan or a part it could not write, that one."""
-    if finished is None:
-        return None, warning
-    if conform.settle_memo_source(memo) != route.signature:
-        return (
-            None,
-            f"settle memo: {memo.path} changed after the replay's plan; nothing is written, and the readers settle instead",
-        )
-    try:
-        return route.write(finished), warning
-    except OSError as error:
-        return None, f"settle memo: {memo.path} not written ({error}); the readers settle instead"
-
-
-def _walk_and_absorb(
-    out_dir: Path,
-    config: str,
-    memo: conform.SettleMemoFile,
-    spec: ResolvedSpec,
-    symbols: int,
-    route: conform.SettleMemoRoute,
-    cache_stats: bool = False,
-    digest: bool = False,
-    keep: bool = True,
-) -> ReplayAbsorb:
-    """One configuration's walk and absorb, in a full replay's absorb worker. Holding a slot of the replay's gate, it runs the walk, a `replay-strings` process for `config` alone, reading its window memo from a pipe into the settle memo's columns as it arrives (`kernel_exec.replay_memo_walk`, `conform.read_replay_memo`). Once the crate has exited it sends the parent its walk (`ReplayWalkReport`) and lays out its part as `route`, which the parent planned, says: on a base route the refill's whole file, its index built (`conform.ReplayMemoRows.finish`); on the segment route the refill compared with the standing memo (`conform.compare_replay`), which gives a segment of what differs, or nothing when the refill settles every window as the memo holds it, so the parent commits the head alone, or, when the standing memo does not read or its tables list an outcome the spec cannot name, the refill's whole file as an `unusable` base (`conform.SettleMemoRoute.unusable`), the route it returns for the parent to commit through. With `digest` it hashes the part's bytes in order. Where the width is below the walk count and a walk has yet to take a slot, the slot it is about to leave goes to that walk, so it writes the part at once under its final name with `keep`, which no head lists until the parent commits it on a pass and which the parent removes on a red replay, or discards it without, and then waits for the verdict holding no part; a red replay at such a width can therefore write parts it then removes. Otherwise it leaves the slot and holds the part until the parent's verdict: on a pass with the parts kept it writes it under its final name, and on a red replay it discards it. Either way it returns only once the verdict is set, so no worker takes a second walk. A memo the absorb could not read, a standing memo that changed after the plan, or a part it could not write, is a warning on the result rather than a failure, as a memo the crate never wrote is."""
-    state = _REPLAY_WORKER
-    assert state is not None, "a full replay's worker runs under _replay_worker_init"
-    name = kernel_exec.replay_memo_dump(out_dir, config)
-    read_seconds: list[float] = []
-
-    def read(source: IO[bytes]) -> conform.ReplayMemoRows | str:
-        started = time.perf_counter()
-        try:
-            return conform.read_replay_memo(source, spec, config, name)
-        except (kernel_exec.KernelRunError, OSError) as error:
-            return f"settle memo: {name} not absorbed ({error}); the readers settle instead"
-        finally:
-            read_seconds.append(time.perf_counter() - started)
-
-    absorbed: conform.ReplayMemoRows | str | None = None
-    finished: conform.FinishedSettleMemo | None = None
-    part: row_delta.Part | None = None
-    wrote = ""
-    entries: int | None = None
-    rows_written = named = helper = 0
-    compare_seconds = 0.0
-    with state.gate:
-        with state.admitted.get_lock():
-            state.admitted.value += 1
-        try:
-            walk = kernel_exec.replay_memo_walk(
-                state.spec_path,
-                out_dir,
-                config,
-                max_length=REPLAY_MAX_LENGTH,
-                symbols=symbols,
-                read=read,
-                cache_stats=cache_stats,
-            )
-        except kernel_exec.KernelRunError as error:
-            report = ReplayWalkReport(
-                config,
-                None,
-                str(error),
-                isinstance(error, kernel_exec.ReplayDisagreement),
-                (),
-                None,
-                os.getpid(),
-            )
-        else:
-            report = ReplayWalkReport(config, walk.counts, None, False, walk.lines, walk.peaks, os.getpid())
-            absorbed = walk.memo
-            del walk
-        state.reports.put(report)
-        warning = absorbed if isinstance(absorbed, str) else None
-        started = time.perf_counter()
-        if isinstance(absorbed, conform.ReplayMemoRows):
-            compared: conform.ReplayCompare | str | None = None
-            if route.route == conform.SEGMENT_ROUTE:
-                compared = conform.compare_replay(memo, spec, absorbed, route)
-                if compared is None:
-                    route = route.unusable()
-            if isinstance(compared, str):
-                warning, entries = compared, absorbed.rows
-            elif compared is not None:
-                finished = compared.segment
-                wrote = "head" if finished is None else conform.SEGMENT_ROUTE
-                entries, rows_written, named = compared.entries, compared.rows, compared.named
-                compare_seconds = compared.seconds
-                helper = _helper_peak(compared.probe)
-            else:
-                finished = absorbed.finish(memo)
-                wrote, entries, rows_written = conform.BASE_ROUTE, finished.rows, finished.rows
-        if finished is not None:
-            helper = max(helper, _helper_peak(finished.indexed))
-        seconds = sum(read_seconds) + time.perf_counter() - started
-        del absorbed
-        hashed = finished.digest() if digest and finished is not None else None
-        early = state.narrow and state.admitted.value < state.walks
-        if early:
-            part, warning = _write_finished(finished if keep else None, memo, route, warning)
-            finished = None
-    state.decided.wait()
-    if not early:
-        part, warning = _write_finished(finished if state.kept.value else None, memo, route, warning)
-        finished = None
-    usage = resource.getrusage(resource.RUSAGE_SELF)
-    return ReplayAbsorb(
-        config,
-        part,
-        entries,
-        seconds,
-        warning,
-        peak_rss_self_bytes(),
-        peak_footprint_self_bytes(),
-        usage.ru_utime + usage.ru_stime,
-        route,
-        hashed,
-        wrote,
-        rows_written,
-        named,
-        compare_seconds,
-        helper=helper,
-    )
-
-
-def replay_and_absorb(
-    spec: ResolvedSpec,
-    out_dir: Path,
-    memos: Mapping[str, conform.SettleMemoFile],
-    threads: int,
-    *,
-    cache_stats: bool = False,
-    keep: bool = True,
-    digest: bool = False,
-    spec_path: Path | None = None,
-) -> FullReplay:
-    """Walk every configuration of `memos` over every text up to `REPLAY_MAX_LENGTH`, each in a crate process of its own, at most `threads` crate processes at once, each beside the spawn worker that absorbs its window memo (`_walk_and_absorb`), and commit each configuration's settle memo head once every walk has passed.
-
-    Before the pool starts, the parent plans each configuration's settle memo route (`conform.plan_settle_memos`, printed as `[t] settle_memo_plan`): a base for a configuration with no memo, one that does not read or whose fold this pass holds, and otherwise the segment route over its head. It builds the kernel (`kernel_exec.ensure_built`) and dumps the spec once (`kernel_exec._spec_dump`), then starts a spawn pool with one worker a configuration, whose initializer marks the kernel built from the parent's word, keeps the spec dump's path and starts the thread that stops the worker, wherever it waits, once the parent has gone (`_replay_worker_init`, `_stop_when_orphaned`). Each worker gets its route, never rows. The width gates the walks through a semaphore and not the workers: a worker holds its slot from its walk's start until its part is laid out, then leaves it and holds the part until the verdict, so a worker waiting with its part never holds a slot another walk needs and a width of one cannot deadlock. Where the width is below the configuration count, a worker whose part is laid out while a walk has yet to take a slot writes it at once under its final name, which no head lists, or discards it without `keep`, before it leaves its slot, and then waits for the verdict holding no part: so the walks running and the parts held never outnumber the width. No worker returns before the verdict, so each runs one walk. Each worker reports its walk on a queue as soon as its crate has exited; a worker that ends without reporting counts as a failed walk. Once every walk has reported, the replay passes if every walk passed. The parent then sets the verdict: on a pass with `keep` each worker still holding its part writes it, and the parent commits each configuration's head over it, or alone where the refill settled every window as the memo held it, with every part recorded under the current stamp and family keys, through the route the worker returns (`conform.SettleMemoRoute.commit`), one writer a configuration; otherwise every worker still holding its part discards it, and the parent removes every part a worker wrote early, so a red replay commits no head and leaves no part. With `digest` each worker hashes its part before the verdict, which the memory series reads with `keep` off. Every message between the parent and a worker is counts, lines, peaks, a route and a part's name, size and sha256, never rows or the part. `cache_stats` passes `--cache-stats` to each crate. `spec_path` names a dump of `spec` the caller already wrote, in place of this process's own (`kernel_exec._spec_dump`).
-    """
-    configs = list(memos)
-    plan = conform.plan_settle_memos(memos)
-    plan.report()
-    kernel_exec.ensure_built()
-    spec_path = kernel_exec._spec_dump(spec) if spec_path is None else spec_path
-    symbols = len(conform.spec_alphabet(spec))
-    context = multiprocessing.get_context("spawn")
-    gate = context.Semaphore(max(1, threads))
-    reports = context.Queue()
-    decided = context.Event()
-    kept = context.Value("b", 0)
-    admitted = context.Value("i", 0)
-    walks: dict[str, ReplayWalkReport] = {}
-    absorbs: dict[str, ReplayAbsorb] = {}
-    committed: set[str] = set()
-    passed = False
-    try:
-        with _spawn_pool(
-            len(configs),
-            len(configs),
-            initializer=_replay_worker_init,
-            initargs=(
-                True,
-                str(spec_path),
-                gate,
-                reports,
-                decided,
-                kept,
-                admitted,
-                len(configs),
-                max(1, threads) < len(configs),
-            ),
-        ) as pool:
-            try:
-                futures = {
-                    config: pool.submit(
-                        _walk_and_absorb,
-                        out_dir,
-                        config,
-                        memos[config],
-                        spec,
-                        symbols,
-                        plan.routes[config],
-                        cache_stats,
-                        digest,
-                        keep,
-                    )
-                    for config in configs
-                }
-                while len(walks) < len(futures):
-                    try:
-                        report = reports.get(timeout=REPLAY_REPORT_POLL_S)
-                    except queue.Empty:
-                        for config, future in futures.items():
-                            if config not in walks and future.done():
-                                walks[config] = ReplayWalkReport(
-                                    config,
-                                    None,
-                                    f"{config}: the replay's absorb worker ended before its walk reported ({future.exception()!r})",
-                                    False,
-                                    (),
-                                    None,
-                                    0,
-                                )
-                        continue
-                    walks[report.config] = report
-                passed = all(walk.error is None for walk in walks.values())
-                kept.value = 1 if passed and keep else 0
-            finally:
-                decided.set()
-            for config, future in futures.items():
-                try:
-                    absorbs[config] = future.result()
-                except Exception as error:
-                    console.warn(
-                        f"settle memo: the absorb worker for {config} failed ({error!r}); the readers settle instead"
-                    )
-        for config in configs:
-            absorb = absorbs.get(config)
-            if not (passed and keep) or absorb is None or absorb.warning is not None or not absorb.wrote:
-                continue
-            try:
-                head = absorb.route.commit(memos[config], absorb.part, restamp=True)
-            except OSError as error:
-                absorbs[config] = replace(
-                    absorb,
-                    warning=f"settle memo: {memos[config].path} not written ({error}); the readers settle instead",
-                )
-                continue
-            committed.add(config)
-            absorbs[config] = replace(absorb, segments=len(head.segments))
-    finally:
-        for config in configs:
-            absorb = absorbs.get(config)
-            if config not in committed and absorb is not None and absorb.part is not None:
-                (memos[config].path.parent / absorb.part.name).unlink(missing_ok=True)
-    return FullReplay({config: walks[config] for config in configs}, absorbs, passed)
-
-
-def report_replay(replayed: FullReplay, memos: Mapping[str, conform.SettleMemoFile], threads: int) -> None:
-    """Print what a full replay did and record its pools: each walk's crate lines, the `[t]` ones tagged with its configuration where a label carries none, in the memos' order, then, on a passing replay, each absorb's `[t] settle_memo_emit <config>` line or its warning in the same order. The line keeps `entries=`, the windows the refill holds, and says what the absorb wrote (`wrote=head|segment|base`), a base's `reason=`, `overrun=true` where it holds, the rows its part holds (`rows_written=`), the standing rows its dead bitmaps name (`named=`), its part's bytes (`part_bytes=`), the segments the committed head lists and, on the segment route, the compare's seconds (`compare_seconds=`). Then one `replay-walk` record with each passing walk's own crate resident peak as one observation, and one `REPLAY_ABSORB_POOL_UNIT` record with the peak footprint of each absorb worker that read its memo whole, whatever the verdict, since the verdict moves no absorb's peak."""
-    for config, walk in replayed.walks.items():
-        kernel_exec._write_lines(
-            [kernel_exec._tagged(line, config) if line.startswith("[t] ") else line for line in walk.lines]
-        )
-    for config in memos:
-        absorb = replayed.absorbs.get(config)
-        if absorb is None or not replayed.passed:
-            continue
-        if absorb.warning is not None:
-            console.warn(absorb.warning)
-        elif absorb.entries is not None:
-            route = absorb.route
-            tokens = [f"entries={absorb.entries}", f"wrote={absorb.wrote}"]
-            if route.route == conform.BASE_ROUTE:
-                tokens.append(f"reason={route.reason}")
-            if route.forced:
-                tokens.append("overrun=true")
-            tokens += [
-                f"rows_written={absorb.rows_written}",
-                f"named={absorb.named}",
-                f"part_bytes={0 if absorb.part is None else absorb.part.size}",
-                f"segments={absorb.segments}",
-            ]
-            if route.route == conform.SEGMENT_ROUTE:
-                tokens.append(f"compare_seconds={absorb.compare_seconds:.2f}")
-            console.timing(f"settle_memo_emit {config}", absorb.seconds, " ".join(tokens))
-    width = min(threads, len(memos))
-    walked = {
-        config: walk.peaks.resident
-        for config, walk in replayed.walks.items()
-        if walk.error is None and walk.peaks is not None and walk.peaks.resident
-    }
-    if walked:
-        record_pool(
-            REPLAY_POOL_UNIT,
-            width=width,
-            worker_peaks=walked,
-            controller_peak_bytes=peak_rss_self_bytes(),
-        )
-    absorbed = {
-        f"{config} absorb": absorb.footprint + absorb.helper
-        for config, absorb in replayed.absorbs.items()
-        if absorb.entries is not None
-    }
-    if absorbed:
-        record_pool(
-            REPLAY_ABSORB_POOL_UNIT,
-            width=len(absorbed),
-            worker_peaks=absorbed,
-            controller_peak_bytes=peak_rss_self_bytes(),
-            worker_reading="footprint",
-        )
 
 
 def run_rule_witnesses(
@@ -2254,11 +1796,6 @@ def tables_inputs() -> str:
     return inputs
 
 
-def settle_memo_inputs() -> settle_memo_keys.SettleMemoInputs:
-    """Return the disk-derived half of the settle memo's keys (`settle_memo_keys.SettleMemoInputs`). Call it where `tables_inputs` is called, before `load_default_spec`, so a key can only name content the settlements are at least as new as. Every entry point that shares a memo between phases takes this beside the tables' stamp and passes both to `conform.settle_memo_files` once the spec is loaded."""
-    return settle_memo_keys.settle_memo_inputs(REPO_ROOT)
-
-
 def full_run(
     *,
     started: float,
@@ -2282,7 +1819,6 @@ def full_run(
 
     stage = fingerprint.stage_a(REPO_ROOT)
     inputs = tables_inputs()
-    memo_inputs = settle_memo_inputs()
     spec = load_default_spec()
     before = run_build_key()
     reuse = TableReuse(force=fresh_tables)
@@ -2297,7 +1833,6 @@ def full_run(
             spec=spec,
             inputs=inputs,
             kernel_threads=kernel_threads,
-            memo_inputs=memo_inputs,
             replay_threads=replay_threads,
             scratch_beside_default=scratch_beside_default,
             reuse=reuse,

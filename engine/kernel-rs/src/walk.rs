@@ -1,12 +1,12 @@
-//! The settled-window walk: one text's raw tokens formed into ligatures, labeled, and settled left to right a window at a time through a memo, with each settled left fed forward. It restates `conform._SettledWindowWalk` over this crate's engine, and two walks hold it: the string replay ([`crate::replay::Replay`]), which checks each freshly settled window against the folded rules and files it in a row store, and the font-versus-settlement sweep (`engine/sweep-rs`), which compares each text's settled stream with what HarfBuzz shapes for it. Settlement happens here and in the engine and nowhere else, so the two read one settlement of every text.
+//! The settled-window walk: one text's raw tokens formed into ligatures, labeled, and settled left to right a window at a time through a memo, with each settled left fed forward. Three walks hold it: the string replay ([`crate::replay::Replay`]), which checks each freshly settled window against the folded rules, the witness check ([`crate::witness`]), which first-matches the rules at each letter of a certificate, and the font-versus-settlement sweep (`engine/sweep-rs`), which compares each text's settled stream with what HarfBuzz shapes for it. Settlement happens here and in the engine and nowhere else, so the three read one settlement of every text.
 //!
 //! Ligatures form first, greedy and longest-first over the modeled sequences, and a match is skipped when the late-formation guard blocks it over the two raw tokens after it. This restates `settle.form_ligatures` over [`GuardState`], so the walk settles the token stream the emitted formation lookup produces.
 //!
-//! A window is keyed as the conformance sweep's `conform._window_rights` reads one. The right slots are the raw labels of the formed token stream, out to the fourth slot. The first slot past the end is `#EDGE`, and every slot after a boundary, the edge, or `#NA` is `#NA`, because no record reads past a boundary. The engine receives the raw tokens themselves, padded with the edge, as `_SettledWindowWalk._rights` passes them. The left slot is the settled cell's label ([`cell_label`]), or the boundary's own label where the reach stops. The fixpoint's partition premise is that each such label names one left state, and `fixpoint`'s `partition_error` fails the build when it does not, so a window keyed this way settles the same however it was reached, and the memo is a pure cache. The labels are raw: the marker renaming a configuration applies is a bijection on the runes it renames, so keying on raw labels merges exactly the windows the renamed labels merge.
+//! A window is keyed as the conformance sweep reads one. The right slots are the raw labels of the formed token stream, out to the fourth slot. The first slot past the end is `#EDGE`, and every slot after a boundary, the edge, or `#NA` is `#NA`, because no record reads past a boundary. The engine receives the raw tokens themselves, padded with the edge. The left slot is the settled cell's label ([`cell_label`]), or the boundary's own label where the reach stops. The fixpoint's partition premise is that each such label names one left state, and `fixpoint`'s `partition_error` fails the build when it does not, so a window keyed this way settles the same however it was reached, and the memo is a pure cache. The labels are raw: the marker renaming a configuration applies is a bijection on the runes it renames, so keying on raw labels merges exactly the windows the renamed labels merge.
 //!
 //! Each window the memos miss costs one engine call in this process, with the engine's own trace memo on, so the windows settled beneath it (a follower's prospect, its candidates) are cached across windows too. A caller sees each such settle through a hook ([`Walk::walk_text_with`]), which is where the replay checks the rules. After a text, [`Walk::stream`] holds the settled record of each formed token, and nothing for a boundary.
 //!
-//! Two memos keep the windows. The walk memo holds every window a walk taken by unit can meet only in the current unit, and the side memo the windows a later unit can meet again ([`Walk::crosses`]), so the replay releases the walk memo after each unit and keeps the side memo; a walk not taken by unit keeps everything in the walk memo. A walk can also name a horizon ([`Walk::with_horizon`]), the length in raw tokens of its longest text, as `_SettledWindowWalk`'s `horizon` does. A window then pinned to its text, one whose key spells out the whole text ([`Walk::pins`]), is settled without entering either memo or the engine's trace memo, because no other text can ask for it; at the sweep's maximum length such windows are nearly two a text, so a walk that kept them would grow with its text count. The replay names no horizon.
+//! Two memos keep the windows. The walk memo holds every window a walk taken by unit can meet only in the current unit, and the side memo the windows a later unit can meet again ([`Walk::crosses`]), so the replay releases the walk memo after each unit and keeps the side memo; a walk not taken by unit keeps everything in the walk memo. A walk can also name a horizon ([`Walk::with_horizon`]), the length in raw tokens of its longest text. A window then pinned to its text, one whose key spells out the whole text ([`Walk::pins`]), is settled without entering either memo or the engine's trace memo, because no other text can ask for it; at the sweep's maximum length such windows are nearly two a text, so a walk that kept them would grow with its text count. The replay names no horizon.
 //!
 //! [`Walk::release`] clears both memos and the engine's, which every caller uses to bound its memory: the replay under its text set's ceiling, the sweep under its unit's. A window met again afterward is settled again with the same result, because every memo here is a pure cache and a left label names one left state. [`Walk::release_engine`] clears the engine's memos alone, which the sweep does between ceiling releases, because what the engine keeps of the windows beneath the pinned windows would otherwise grow with the text count as the pinned windows would.
 
@@ -160,7 +160,7 @@ impl Labels {
         self.ids.capacity()
     }
 
-    /// Whether a slot holding this label ends the window's reach, so that every later slot is `#NA` (`conform._window_rights`). True for a boundary, the edge, and `#NA`.
+    /// Whether a slot holding this label ends the window's reach, so that every later slot is `#NA` ([`Walk::window_rights`]). True for a boundary, the edge, and `#NA`.
     pub(crate) fn stops_reach(&self, id: u32) -> bool {
         self.boundaryish[id as usize]
     }
@@ -460,7 +460,7 @@ impl<'i> Walk<'i> {
         tokens < max_length
     }
 
-    /// `_SettledWindowWalk._is_pinned`: whether the window at formed position `at` of a text of `raw_length` raw tokens, whose formed labels are `labels`, spells out the whole text under the walk's horizon, so that no other text the walk can reach asks for it. Its right slots must reach the text's last token with no boundary before it, the slot after that token must be `#EDGE` or the text must be at the horizon, and the window must sit at position 0, or at position 1 of a text at the horizon. The key then names every token: the left is the edge at position 0, and at position 1 a boundary's label or a settled cell's label, which names the letter before. A text that met the same key with more tokens before or after the window would be longer than the horizon, and formation keeps one formed stream per raw text, so no other text the walk reaches meets it. A walk with no horizon pins nothing.
+    /// Whether the window at formed position `at` of a text of `raw_length` raw tokens, whose formed labels are `labels`, spells out the whole text under the walk's horizon, so that no other text the walk can reach asks for it. Its right slots must reach the text's last token with no boundary before it, the slot after that token must be `#EDGE` or the text must be at the horizon, and the window must sit at position 0, or at position 1 of a text at the horizon. The key then names every token: the left is the edge at position 0, and at position 1 a boundary's label or a settled cell's label, which names the letter before. A text that met the same key with more tokens before or after the window would be longer than the horizon, and formation keeps one formed stream per raw text, so no other text the walk reaches meets it. A walk with no horizon pins nothing.
     pub(crate) fn pins(
         &self,
         raw_length: usize,
@@ -540,7 +540,7 @@ impl<'i> Walk<'i> {
         label
     }
 
-    /// `conform._window_rights`: the four raw slots past `at`, `#EDGE` past the end of the stream and `#NA` from the first slot after a boundary on.
+    /// The four raw slots past `at`: `#EDGE` past the end of the stream and `#NA` from the first slot after a boundary on.
     pub(crate) fn window_rights(&self, labels: &[u32], at: usize) -> [u32; 4] {
         let mut rights = [self.labels.na; 4];
         let mut reach = true;
@@ -699,7 +699,7 @@ mod tests {
         assert!(error.contains("past the walk's horizon"), "{error}");
     }
 
-    /// A walk whose memos are released before every text settles every text as one that never releases, though it settles windows again, and a release leaves its memos empty. A walk whose engine alone is released before every text settles every text alike too, and settles no window again, because its own memo keeps every window.
+    /// A walk whose memos are released before every text settles every text as one that never releases, though it settles windows again, and a release leaves its memos empty. A walk whose engine alone is released before every text settles every text alike too, and settles no window again, because its own memo keeps every window. The texts run to length 5, an input and four rights, so the walk that never releases serves a window from its memo where the released walk settles every raw window that shares its key, the tokens past a boundary included, and the two agree on each.
     #[test]
     fn a_released_walk_settles_every_text_alike() {
         let index = fixtures::mini();
@@ -708,7 +708,7 @@ mod tests {
         let mut released = walk(&index);
         let mut engine_released = walk(&index);
         let mut formed = Vec::new();
-        for raw in texts(&tokens, 3) {
+        for raw in texts(&tokens, 5) {
             kept.walk_text(&raw, &mut formed)
                 .expect("the fixture's texts settle");
             released.release();
@@ -728,7 +728,7 @@ mod tests {
         assert_eq!(engine_released.settles(), kept.settles());
     }
 
-    /// `_window_rights`: a boundary at the first slot makes every deeper one `#NA`, the edge does the same, and a letter run reads all four.
+    /// [`Walk::window_rights`]: a boundary at the first slot makes every deeper one `#NA`, the edge does the same, and a letter run reads all four.
     #[test]
     fn the_right_slots_stop_reaching_past_a_boundary_or_the_edge() {
         let index = fixtures::mini();

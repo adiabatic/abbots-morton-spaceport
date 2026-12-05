@@ -113,7 +113,7 @@ UNITS: tuple[Unit, ...] = (
         pool_units=("build-parent",),
         step_names=(),
         step_caveat="",
-        note="These pool records come from `run_build.full_run`: one record per bare run_build that joined its table-only branch, whatever its gate decided, with one observation, run_build's own process's lifetime peak footprint (`peak_rss.peak_footprint_self_bytes`), never a child's. No constant books it: it runs beside the table build's crate and the string replay's crate and absorbs, and none of their widths subtracts it, so it comes out of the reserve. The build step peak is deliberately not admitted: that step's widest process is the table build's child, which the kernel-build row reads. A `--gates-only` or `--conform-only` run writes nothing here, since its process holds a different collection. The figure follows the spec and the merged rules, so read it beside the alphabet a pass ran at.",
+        note="These pool records come from `run_build.full_run`: one record per bare run_build that joined its table-only branch, whatever its gate decided, with one observation, run_build's own process's lifetime peak footprint (`peak_rss.peak_footprint_self_bytes`), never a child's. No constant books it: it runs beside the table build's crate and the string replay's crate, and none of their widths subtracts it, so it comes out of the reserve. The build step peak is deliberately not admitted: that step's widest process is the table build's child, which the kernel-build row reads. A `--gates-only` or `--conform-only` run writes nothing here, since its process holds a different collection. The figure follows the spec and the merged rules, so read it beside the alphabet a pass ran at.",
     ),
     Unit(
         name="replay-walk",
@@ -122,18 +122,9 @@ UNITS: tuple[Unit, ...] = (
         pool_units=("replay-walk",),
         step_names=(),
         step_caveat="",
-        note="These pool records come from `run_build.run_replay_strings`: one record per replay that walked any text, at whatever width run_build ran it. A full replay walks each configuration in a `replay-strings` process of its own, and its record holds one observation a configuration that passed, that walk's own crate peak RSS (`kernel_exec.replay_memo_walk` reaps it with `os.wait4`). A narrowed replay after a rune edit walks the configurations as threads of one process, and its record holds one observation, that process's peak RSS (`kernel_exec.replay_strings`) divided by the walks it ran at once; it walks fewer texts and reads lower. The constant books each full replay's walk with the absorb worker beside it, whose peak the replay-absorb row reports, so a walk's own reading sits under the constant by that worker's share. The build step peak is deliberately not admitted: that step's widest process is the table build's child, which the kernel-build row measures. Nothing subtracts this constant or divides by it beside the replay, because the replay starts after the table build's process has exited.",
+        note="These pool records come from `run_build.run_replay_strings`: one record per replay that walked any text, at whatever width run_build ran it. A replay walks the configurations as threads of one `replay-strings` process, and its record holds one observation, that process's peak RSS (`kernel_exec.replay_strings`) divided by the walks it ran at once. A narrowed replay after a rune edit walks fewer texts and reads lower. The build step peak is deliberately not admitted: that step's widest process is the table build's child, which the kernel-build row measures. Nothing subtracts this constant or divides by it beside the replay, because the replay starts after the table build's process has exited.",
         headroom=1.25,
         quantum=100_000_000,
-    ),
-    Unit(
-        name="replay-absorb",
-        constant=None,
-        source=None,
-        pool_units=("replay-absorb",),
-        step_names=(),
-        step_caveat="",
-        note="These pool records come from `run_build.run_replay_strings`: one record per full replay, with one observation per absorb worker that read its configuration's window memo whole, labeled `<config> absorb`, its peak footprint (`peak_rss.peak_footprint_self_bytes`) plus the highest among the crate processes it ran, its compare's probe of the standing memo and its part's index build (`run_build.ReplayAbsorb.helper`), which overstates what the two hold at once wherever the worker reaches its own peak outside that process, a red replay's among them, since the verdict moves no absorb's peak. The workers run on a spawn pool with one worker a walked configuration, each beside its own walk, reading the walk's memo from a pipe the walk's crate inherits as it arrives, and holding the finished file from the walk's end until the verdict, or at a width below the configuration count staging or discarding it at once while a walk still waits for a slot, so each reading is one absorb's own. No constant books them apart: `kernel_exec.REPLAY_PEAK_BYTES` books each with its walk, which the replay-walk row checks. A narrowed replay writes no memo and so no record. The conformance sweep's absorbs are among the conform-sweep row's readings.",
     ),
     Unit(
         name="conform-sweep",
@@ -676,7 +667,7 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
     if unit.name == "replay-walk":
         configs = _settlement_config_count(root / CONFORM_SOURCE)
         fit = memory_budget.describe_fit(constant_bytes, cap=min(configs, cores), total_bytes=total_bytes)
-        return f"a bare run_build walks {fit}, nothing co-resident since the table build's process has exited, each walk of a full replay beside the absorb worker that reads its window memo, which the constant books with it, and a cycle's replay the same, since gate:make-test starts after run_build (`artifact_cycle.replay_threads_budget`)"
+        return f"a bare run_build walks {fit}, nothing co-resident since the table build's process has exited, and a cycle's replay the same, since gate:make-test starts after run_build (`artifact_cycle.replay_threads_budget`)"
     if unit.name == "deep-replay-walk":
         fit = memory_budget.describe_fit(constant_bytes, cap=cores, total_bytes=total_bytes)
         return f"`make replay-deep` walks {fit}, one unit a crate process, each one settlement configuration over the texts ending in one symbol (`deep_replay.replay_threads`)"

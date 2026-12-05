@@ -1,10 +1,10 @@
-"""The memory series: measure what the table build or the string replay holds in memory, takes in CPU time and writes to disk on the whole alphabet, the spec `spec_load.load_default_spec` loads. A run measures one holder once, which `--holder` picks: the table build (`tables`, the default), whose step the paragraphs up to "The replay step" describe, or the string replay (`replay`), whose step "The replay step" describes.
+"""The memory series: measure what the table build holds in memory, takes in CPU time and writes to disk on the whole alphabet, the spec `spec_load.load_default_spec` loads, once a run.
 
-The table step is one `build-tables` over the configurations named (every settlement configuration unless `--configs` narrows them) on the whole alphabet, at the flags a bare run_build derives on this machine (`bare_flags`, as `run_build.build_tables` derives them with nothing beside the build: the width and how many deltas start from scratch beside `default`), unless `--kernel-threads` or `--scratch-beside-default` states one.
+The step is one `build-tables` over the configurations named (every settlement configuration unless `--configs` narrows them) on the whole alphabet, at the flags a bare run_build derives on this machine (`bare_flags`, as `run_build.build_tables` derives them with nothing beside the build: the width and how many deltas start from scratch beside `default`), unless `--kernel-threads` or `--scratch-beside-default` states one.
 
 The step's build writes no file. Each configuration's windows payload goes through a pipe the crate inherits, named to it as `--windows=<config>=/dev/fd/<number>`, and is counted as it arrives (`scan`, through `kernel_exec.stream_payloads`, in `run_piped`), so it stands at no path; the bytes counted must be the bytes the crate answers it wrote (`counts`). The settlement and joins paths are symbolic links to the null device, which the crate opens with `File::create`, which does not truncate it. The crate's stdout and stderr come back through pipes. The `--inputs` stamp is `STAMP_PREFIX` and the rune count, so the same alphabet hashes the same from run to run.
 
-A table line holds, beside `step` (`tables`), the alphabet's size (`runes`, and of them `letters` and `ligs`), `configs`, the two flags and `modes`, the settlement modes `kernel_exec.mode_flags` passes:
+A line holds, beside `step` (`tables`), the alphabet's size (`runes`, and of them `letters` and `ligs`), `configs`, the two flags and `modes`, the settlement modes `kernel_exec.mode_flags` passes:
 
 - `wall_s` and `cpu_s`: the child's wall time and its own user and system time, from the rusage `os.wait4` reaps it with.
 - `peak_resident` and `peak_footprint`: the child's resident peak from that rusage and its lifetime peak footprint, read between its exit and its reap as `peak_rss.reap_peaks_bytes` reads it. This module reaps the child itself, because that function discards the rusage the CPU figure comes from.
@@ -17,39 +17,27 @@ A table line holds, beside `step` (`tables`), the alphabet's size (`runes`, and 
 
 A line's writes read in the own basis only when nothing outside the run shares its resource coalition, which is what `make memory-series` gives it: it runs the series as a one-shot launchd job's own process (`engine/tools/job_launch.py`), as `make fault-kit` runs the kit, and follows its log in `tmp/memory-series.log`. Run another way, the series still runs, and the line's basis says what its figure is.
 
-The series works in its own tree, `TREE_PATH` under this checkout's `var/perf/`, never in the live tree, and empties it as a run starts (`empty_tree`). For the table holder `prepare_tree` then copies the crate's release binary into it once `kernel_exec.cargo_build` has built it, so a crate rebuilt elsewhere during the run changes nothing it measures, and the spec dump (`SPEC_DUMP`) is written there before the step, so a rune edited during the run changes nothing either. The table step's directory, `tables`, holds only its links to the null device and is removed when the step ends. A run holds `<tree>.lock` beside the tree (`store_lock.hold_flock`) and refuses when another run holds it, since two runs would share the tree and each other's memory. It refuses too while the alphabet switch (`spec_load.RUNES_ENV`) is set, because the switch narrows the spec `load_default_spec` loads, so the line would measure the switch's small alphabet and take the place of the whole alphabet's line in the record; it never sets the switch. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`artifact_cycle.stop_signals`), which matters because `job_launch` forwards each to the series alone: the running step's child is killed, the step's directory is removed, the lock is released, and the run exits with 128 plus the signal's number.
+The series works in its own tree, `TREE_PATH` under this checkout's `var/perf/`, never in the live tree, and empties it as a run starts (`empty_tree`). `prepare_tree` then copies the crate's release binary into it once `kernel_exec.cargo_build` has built it, so a crate rebuilt elsewhere during the run changes nothing it measures, and the spec dump (`SPEC_DUMP`) is written there before the step, so a rune edited during the run changes nothing either. The step's directory, `tables`, holds only its links to the null device and is removed when the step ends. A run holds `<tree>.lock` beside the tree (`store_lock.hold_flock`) and refuses when another run holds it, since two runs would share the tree and each other's memory. It refuses too while the alphabet switch (`spec_load.RUNES_ENV`) is set, because the switch narrows the spec `load_default_spec` loads, so the line would measure the switch's small alphabet and take the place of the whole alphabet's line in the record; it never sets the switch. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`artifact_cycle.stop_signals`), which matters because `job_launch` forwards each to the series alone: the running step's child is killed, the step's directory is removed, the lock is released, and the run exits with 128 plus the signal's number.
 
-The line prints to stdout once measured and goes to `--out`, `OUT_PATH` by default, under `var/keep/`, which git does not track and which holds what outlives a run; the run makes the record's directory when it is missing. The record holds each holder's last line. A run drops its own holder's earlier line there before it measures and writes its own once measured, and keeps the other holder's line as the file held it, holders in `HOLDERS` order (`Record`). The readings a constant's comment argues from are kept under `var/keep/` too, in the files the comment cites.
+The line prints to stdout once measured and goes to `--out`, `OUT_PATH` by default, under `var/keep/`, which git does not track and which holds what outlives a run; the run makes the record's directory when it is missing. The record holds the last run's line: a run empties it before it measures and writes its line once measured (`Record`). The readings a constant's comment argues from are kept under `var/keep/` too, in the files the comment cites.
 
-The replay step measures a full string replay as run_build runs one (`run_build.replay_and_absorb`): every configuration named (every settlement configuration unless `--configs` narrows them) walked over every text to `run_build.REPLAY_MAX_LENGTH`, one `replay-strings` process a configuration at most `--replay-threads` at once (the width a bare run_build derives, `run_build._replay_threads`, by default), each beside the spawn worker that absorbs its window memo from a pipe the crate inherits into the settle memo's columns, builds its index and holds the finished part until every walk has passed, or below the configuration count drops it at once while a walk still waits for a slot. The series' tree holds no settle memo, so every absorb takes the `first` route and lays its refill out as a whole base, today's file byte for byte (`conform.SettleMemoRoute`). The run first writes the spec dump and a pickle of the spec into the tree (`SPEC_DUMP`, `SPEC_PICKLE`) and builds the tables once, unmeasured (`build_replay_tables`): one `build-tables` at the table holder's flags whose settlement and joins tables are written plain under `<tree>/replay/`, since the walks read them, about 0.07 GB, and whose windows payloads are drained from pipes (`run_piped`); it removes the tables as the run ends, however it ends. The line then runs the replay in a child, `engine/tools/memory_series_child.py`'s `replay` entry, so the absorb workers import run_build's modules and the child's and not this module's. The child runs in `child_environment`, without the allocator setting, and takes this process's built kernel as its own (`--built`), so no `cargo build` runs inside the line. KERNEL_ALLOCATOR_ENVIRONMENT reaches the walks alone, as in run_build, since `kernel_exec.replay_memo_walk` adds it to each crate's environment and the absorb workers are Python processes: each crate runs with `--cache-stats`, and each absorb hashes its finished part's bytes in order and then discards it, as a red replay does, so a line writes no settle memo and commits no head. The walks and absorbs run the checkout's crate binary and code, as run_build's do.
-
-A replay line holds, beside `step` (`replay`), the alphabet (`runes`, `letters`, `ligs`, `alphabet`), `configs`, `width`, `max_length` and `modes` (the settlement flags the walks take):
-
-- `walks`: for each configuration, the walk's `counts`; its crate process's `peak_resident`, `peak_footprint` and `cpu_s` under `walk`, from the rusage `os.wait4` reaps it with and its footprint read before the reap (`peak_rss.ReapedPeaks`); its absorb worker's own `peak_resident`, `peak_footprint` and `cpu_s` under `absorb`, which the worker reads of itself as it ends, beside the absorbed file's `rows`, `bytes` and `sha256`, the seconds its read and index took and any warning; `pair`, the walk's crate, its absorb worker and each crate process that worker runs for its compare or its index summed at each sample, the highest resident sum and the highest footprint sum; `phases`, the walk's `[t]` lines; and `cache`, from its `[c]` lines (`replay_cache`): the unit count, the largest unit's tables and its resident size after its release, the side memo, the row store and `resident_after_walk`.
-- `combined`: every walk's crate, every absorb worker and every crate process a worker runs summed at each sample, the highest resident sum and the highest footprint sum, and `start`, `peak` and `end` as a table line holds them, the peak being the sample of the highest combined footprint, with `compressor_max`, `swap_used_max`, `samples`, `interval_s` and `wall_s`. The sampler reads the machine and every process below the child every `--interval` seconds (`_ReplayTree`), and tells each walk's crate by the configuration its command line names, each absorb worker by the pid its walk reports, and each crate process a worker runs by its parent (`helper_configs`).
-- `written`, as a table line holds it, and `cpus`, `ram`, `head` and `finished_at`.
-
-Run as: make memory-series ARGS='[--holder tables] [--configs a,b] [--kernel-threads N] [--scratch-beside-default N] [--idle-seconds S] [--after-seconds S] [--interval S] [--out FILE]' or ARGS='--holder replay [--configs a,b] [--replay-threads W] [--idle-seconds S] [--after-seconds S] [--interval S] [--out FILE]'.
+Run as: make memory-series ARGS='[--configs a,b] [--kernel-threads N] [--scratch-beside-default N] [--idle-seconds S] [--after-seconds S] [--interval S] [--out FILE]'.
 """
 
 from __future__ import annotations
 
 import argparse
-import ctypes
-import functools
 import json
 import os
-import pickle
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import ExitStack, suppress
-from dataclasses import asdict, dataclass, field
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, NamedTuple
@@ -66,7 +54,6 @@ TREE_PATH = "var/perf/series"
 OUT_PATH = "var/keep/memory-series.txt"
 BINARY_NAME = "ams-kernel"
 SPEC_DUMP = "spec.json"
-SPEC_PICKLE = "spec.pickle"
 IDLE_S = 60.0
 AFTER_S = 300.0
 SETTLE_S = 10.0
@@ -74,19 +61,11 @@ INTERVAL_S = 0.5
 STAMP_PREFIX = "memory-series-r"
 VM_STAT = "/usr/bin/vm_stat"
 READ_CHUNK_BYTES = 1 << 20
-# A `[c]` line's fields that say which instance of a collection it reports, such as `shared_memo_hits id=0` or a replay walk's `walk_memo unit=3`, rather than a figure.
-CACHE_QUALIFIERS = ("id", "release", "unit")
+# A `[c]` line's fields that say which instance of a collection it reports, such as `shared_memo_hits id=0`, rather than a figure.
+CACHE_QUALIFIERS = ("id",)
 _CACHE_LINE = re.compile(r"^\[c\] (\S+) (.+)$", re.MULTILINE)
 
 TABLES = "tables"
-REPLAY = "replay"
-HOLDERS = (TABLES, REPLAY)
-REPLAY_STEP = "replay"
-HOLDER_OF_STEP = {
-    TABLES: TABLES,
-    REPLAY_STEP: REPLAY,
-}
-CHILD_PIDS_MAX = 4096
 
 
 @dataclass(frozen=True)
@@ -105,9 +84,6 @@ class Machine:
     compressor: int | None
     swapouts: int | None
     device: int | None
-
-
-QUIET = Machine(None, None, None, None)
 
 
 @dataclass(frozen=True)
@@ -201,21 +177,13 @@ def read_machine() -> Machine:
 
 
 class Sampler:
-    """A daemon thread that samples one child (`Sample`) every `interval` seconds, from `start` until `stop`, which returns the samples. `tick`, when given, is called after each sample with its time, which the replay step reads the child's descendants on (`_ReplayTree`)."""
+    """A daemon thread that samples one child (`Sample`) every `interval` seconds, from `start` until `stop`, which returns the samples."""
 
-    def __init__(
-        self,
-        pid: int,
-        interval: float,
-        machine: Callable[[], Machine],
-        origin: float,
-        tick: Callable[[float], None] | None = None,
-    ) -> None:
+    def __init__(self, pid: int, interval: float, machine: Callable[[], Machine], origin: float) -> None:
         self._pid = pid
         self._interval = interval
         self._machine = machine
         self._origin = origin
-        self._tick = tick
         self._stopped = threading.Event()
         self._samples: list[Sample] = []
         self._thread = threading.Thread(target=self._run, name=f"sampler {pid}", daemon=True)
@@ -229,8 +197,6 @@ class Sampler:
             resident = peak_rss.resident_bytes(self._pid)
             footprint = peak_rss.footprint_bytes(self._pid)
             self._samples.append(Sample(at, resident, footprint, self._machine()))
-            if self._tick is not None:
-                self._tick(at)
             if self._stopped.wait(self._interval):
                 return
 
@@ -596,507 +562,25 @@ def prepare_tree(tree: Path, binary: Path) -> Path:
     return copy
 
 
-def child_environment(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
-    """A replay child's environment: this process's, without the cycle's run id, which a measured child should not see."""
-    from engine.tools import cycle_timings
-
-    return {key: value for key, value in environ.items() if key != cycle_timings.CYCLE_RUN_ENV}
-
-
-@functools.cache
-def _proc_listchildpids() -> Callable[..., int] | None:
-    if sys.platform != "darwin":
-        return None
-    call = ctypes.CDLL(None, use_errno=True).proc_listchildpids
-    call.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
-    call.restype = ctypes.c_int
-    return call
-
-
-def child_pids(pid: int) -> list[int]:
-    """The pids whose parent is `pid`: libproc's `proc_listchildpids` on Darwin, `/proc`'s children list elsewhere, and none where neither answers."""
-    call = _proc_listchildpids()
-    if call is None:
-        try:
-            return [int(word) for word in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()]
-        except OSError:
-            return []
-    buffer = (ctypes.c_int * CHILD_PIDS_MAX)()
-    count = call(pid, buffer, ctypes.sizeof(buffer))
-    return [value for value in buffer[: max(0, count)] if value > 0]
-
-
-def parents_below(pid: int) -> dict[int, int]:
-    """Every process below `pid`, its children's children included, each with its parent's pid."""
-    found: dict[int, int] = {}
-    frontier = [pid]
-    while frontier:
-        parent = frontier.pop()
-        for child in child_pids(parent):
-            if child not in found:
-                found[child] = parent
-                frontier.append(child)
-    return found
-
-
-def _command(pid: int) -> str:
-    done = subprocess.run(
-        ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False
-    )
-    return done.stdout.strip()
-
-
-def build_replay_tables(
-    spec_path: Path,
-    out_dir: Path,
-    configs: Sequence[str],
-    flags: Flags,
-    stamp: str,
-    *,
-    env: Mapping[str, str] | None,
-) -> None:
-    """Build the tables, unmeasured, for the replay holder's line to walk: one `build-tables` at the flags the table holder's step takes, its settlement and joins tables written plain into `out_dir`, which must not exist, and each windows payload drained from a pipe the crate inherits (`run_piped`), so no payload reaches the disk. A build that fails stops the run (`check_child`)."""
-    out_dir.mkdir(parents=True)
-    arguments = [
-        str(kernel_exec.BINARY),
-        "build-tables",
-        str(spec_path),
-        str(out_dir),
-        f"--configs={','.join(configs)}",
-        f"--inputs={stamp}",
-        f"--threads={flags.threads}",
-        *kernel_exec.mode_flags(),
-    ]
-    if flags.scratch_beside_default:
-        arguments.append(f"--scratch-beside-default={flags.scratch_beside_default}")
-    arguments, child, _drained = run_piped(
-        arguments, configs, _discard, env=env, interval=INTERVAL_S, machine=lambda: QUIET
-    )
-    check_child(child, configs, arguments)
-
-
-def _discard(source: IO[bytes]) -> None:
-    while source.read(READ_CHUNK_BYTES):
-        pass
-
-
-@dataclass(frozen=True)
-class ReplayReading:
-    """One reading of a replay line's processes: seconds since the child's spawn and each process's resident set and footprint, by pid."""
-
-    at: float
-    readings: dict[int, tuple[int | None, int | None]]
-
-
-class _ReplayTree:
-    """The processes below a replay line's child, as the sampler's `tick` reads them: every process's resident set and footprint at each tick (`ReplayReading`), each one's parent, and each one's command, read again until it names the crate or multiprocessing, since a process caught between its fork and its exec still shows its parent's."""
-
-    def __init__(self, pid: int) -> None:
-        self._pid = pid
-        self.readings: list[ReplayReading] = []
-        self.commands: dict[int, str] = {}
-        self.parents: dict[int, int] = {}
-
-    def scan(self, at: float) -> None:
-        seen: dict[int, tuple[int | None, int | None]] = {}
-        below = parents_below(self._pid)
-        self.parents.update(below)
-        for pid in below:
-            command = self.commands.get(pid, "")
-            if BINARY_NAME not in command and "multiprocessing" not in command:
-                self.commands[pid] = _command(pid) or command
-            seen[pid] = (peak_rss.resident_bytes(pid), peak_rss.footprint_bytes(pid))
-        self.readings.append(ReplayReading(at, seen))
-
-
-@dataclass(frozen=True)
-class ReplayRun:
-    """What `run_replay_child` returns: the child as `run_child` returns one, every reading of the processes below it, their commands, what the child printed about the replay (`memory_series_child.replay_main`), and each process's parent."""
-
-    child: ChildRun
-    readings: tuple[ReplayReading, ...]
-    commands: dict[int, str]
-    replay: dict[str, Any]
-    parents: dict[int, int] = field(default_factory=dict)
-
-
-def run_replay_child(
-    arguments: Sequence[str],
-    *,
-    env: Mapping[str, str] | None,
-    interval: float,
-    machine: Callable[[], Machine] = read_machine,
-) -> ReplayRun:
-    """Run one replay child in a session of its own, with its stdout and stderr drained and the `interval` sampler, which reads the child and the machine, also reading every process below it (`_ReplayTree`). Once both pipes close and the child has exited, unreaped, the sampler stops, the child's peak footprint is read, and it is reaped. A child that exits nonzero, or prints no replay, stops the run. An exception while it runs kills the child's whole process group, its walks and absorb workers with it, and reaps the child before it propagates."""
-    begin = machine()
-    origin = time.perf_counter()
-    process = subprocess.Popen(
-        list(arguments),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-        start_new_session=True,
-    )
-    assert process.stdout is not None and process.stderr is not None
-    drained: dict[str, bytes] = {}
-    readers = [
-        threading.Thread(target=_drain, args=(drained, name, stream), daemon=True)
-        for name, stream in (("stdout", process.stdout), ("stderr", process.stderr))
-    ]
-    tree = _ReplayTree(process.pid)
-    sampler = Sampler(process.pid, interval, machine, origin, tick=tree.scan)
-    try:
-        for reader in readers:
-            reader.start()
-        sampler.start()
-        for reader in readers:
-            reader.join()
-        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
-        wall = time.perf_counter() - origin
-        samples = sampler.stop()
-        footprint = peak_rss.peak_footprint_bytes(process.pid)
-        _pid, status, usage = os.wait4(process.pid, 0)
-    except BaseException:
-        sampler.stop()
-        with suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-        raise
-    process.returncode = os.waitstatus_to_exitcode(status)
-    stderr = drained["stderr"].decode(errors="replace")
-    lines = [line for line in drained["stdout"].decode(errors="replace").splitlines() if line.strip()]
-    if process.returncode != 0 or not lines or not lines[-1].startswith("{"):
-        raise SystemExit(
-            f"the replay child exited {process.returncode}: {stderr.strip() or 'it printed no replay'}"
-        )
-    child = ChildRun(
-        process.returncode,
-        drained["stdout"],
-        stderr,
-        wall,
-        usage.ru_utime + usage.ru_stime,
-        peak_rss.maxrss_to_bytes(usage.ru_maxrss),
-        footprint,
-        begin,
-        samples,
-        machine(),
-    )
-    return ReplayRun(
-        child, tuple(tree.readings), dict(tree.commands), json.loads(lines[-1]), dict(tree.parents)
-    )
-
-
-def replay_child_arguments(
-    spec: Path, spec_dump: Path, out: Path, configs: Sequence[str], width: int, *, built: bool
-) -> list[str]:
-    """The command line of one replay line's child (`memory_series_child.replay_main`). `built` says this process's own `kernel_exec.ensure_built()` has succeeded, which the child then takes as its own, so it runs no `cargo build` inside the line it measures."""
-    return [
-        sys.executable,
-        "-m",
-        "engine.tools.memory_series_child",
-        "replay",
-        "--spec",
-        str(spec),
-        "--spec-dump",
-        str(spec_dump),
-        "--out",
-        str(out),
-        "--configs",
-        ",".join(configs),
-        "--width",
-        str(width),
-        *(["--built"] if built else []),
-    ]
-
-
-def crate_configs(commands: Mapping[int, str]) -> dict[int, str]:
-    """Each walk's crate process, by pid, with the configuration its command line names (`--configs=`)."""
-    found: dict[int, str] = {}
-    for pid, command in commands.items():
-        words = command.split()
-        if "replay-strings" not in words or not any(word.endswith(BINARY_NAME) for word in words):
-            continue
-        for word in words:
-            if word.startswith("--configs="):
-                found[pid] = word.removeprefix("--configs=")
-    return found
-
-
-def helper_configs(
-    commands: Mapping[int, str], parents: Mapping[int, int], workers: Mapping[int, str]
-) -> dict[int, str]:
-    """Each crate process an absorb worker runs, by pid, with that worker's configuration: a process whose parent is one of `workers` and whose command names the crate, as the `memo-compare` and `memo-index` processes of an absorb do (`conform.compare_replay`, `conform._memo_index`)."""
-    found: dict[int, str] = {}
-    for pid, parent in parents.items():
-        config = workers.get(parent)
-        if config is not None and any(word.endswith(BINARY_NAME) for word in commands.get(pid, "").split()):
-            found[pid] = config
-    return found
-
-
-def _pair_sums(
-    reading: ReplayReading, crates: Mapping[int, str], workers: Mapping[int, str]
-) -> dict[str, tuple[int, int]]:
-    """Each configuration's walk crate and absorb worker summed in one reading, as resident and footprint, a process missing from the reading or a figure it could not read counting nothing."""
-    sums: dict[str, tuple[int, int]] = {}
-    for pid, (resident, footprint) in reading.readings.items():
-        config = crates.get(pid) or workers.get(pid)
-        if config is not None:
-            held = sums.get(config, (0, 0))
-            sums[config] = (held[0] + (resident or 0), held[1] + (footprint or 0))
-    return sums
-
-
-def _combined(sums: Mapping[str, tuple[int, int]]) -> tuple[int, int]:
-    return sum(resident for resident, _ in sums.values()), sum(footprint for _, footprint in sums.values())
-
-
-def replay_peaks(
-    readings: Sequence[ReplayReading], crates: Mapping[int, str], workers: Mapping[int, str]
-) -> tuple[dict[str, dict[str, int]], dict[str, int], tuple[float, int, int] | None]:
-    """Each configuration's pair peak, its walk's crate and its absorb worker summed at each reading (`_pair_sums`), as the highest resident sum and the highest footprint sum; the step's combined peak, every crate and absorb worker summed the same way; and the reading whose combined footprint, or combined resident set where no footprint was read, is highest, as its time and its combined resident and footprint."""
-    pairs = {config: {"resident": 0, "footprint": 0} for config in (*crates.values(), *workers.values())}
-    combined = {"resident": 0, "footprint": 0}
-    top: tuple[float, int, int] | None = None
-    for reading in readings:
-        sums = _pair_sums(reading, crates, workers)
-        for config, (resident, footprint) in sums.items():
-            pairs[config]["resident"] = max(pairs[config]["resident"], resident)
-            pairs[config]["footprint"] = max(pairs[config]["footprint"], footprint)
-        resident, footprint = _combined(sums)
-        combined["resident"] = max(combined["resident"], resident)
-        combined["footprint"] = max(combined["footprint"], footprint)
-        if top is None or (footprint or resident) > (top[2] or top[1]):
-            top = (reading.at, resident, footprint)
-    return pairs, combined, top
-
-
-def replay_cache(lines: Sequence[str], config: str) -> dict[str, Any]:
-    """One walk's `[c]` lines as a replay line keeps them (`cache_lines`): the unit count, the largest unit, the one whose walk memo held the most windows when it was released, with every table its release reported and its resident size after the release, and at the walk's end the side memo, the row store and the resident size after the walk."""
-    kinds = cache_lines("\n".join(lines))
-    tables = kinds["tables"].get(config, {})
-    resident = kinds["resident"].get(config, {})
-    stats = kinds["stats"].get(config, {})
-    released = {
-        name: value[0]
-        for name, value in tables.items()
-        if name.startswith("walk_memo unit=") and isinstance(value, list)
-    }
-    largest = max(released, key=released.__getitem__, default=None)
-    unit = None
-    if largest is not None:
-        qualifier = largest.removeprefix("walk_memo ")
-        unit = {
-            "unit": int(qualifier.removeprefix("unit=")),
-            "tables": {
-                name.removesuffix(f" {qualifier}"): value
-                for name, value in tables.items()
-                if name.endswith(f" {qualifier}")
-            },
-            "resident_after_release": resident.get(f"resident_after_release {qualifier}"),
-        }
-    units = stats.get("units", {})
-    return {
-        "units": units.get("count") if isinstance(units, dict) else None,
-        "largest_unit": unit,
-        "side_memo": tables.get("side_memo"),
-        "row_store": stats.get("row_store"),
-        "resident_after_walk": resident.get("resident_after_walk"),
-    }
-
-
-def measure_replay_line(
-    arguments: Sequence[str],
-    configs: Sequence[str],
-    *,
-    idle_s: float = IDLE_S,
-    after_s: float = AFTER_S,
-    interval_s: float = INTERVAL_S,
-    env: Mapping[str, str] | None = None,
-    meter: Callable[[], write_meter.WriteReading] = write_meter.read,
-    machine: Callable[[], Machine] = read_machine,
-    sleep: Callable[[float], None] = time.sleep,
-    run: Callable[..., ReplayRun] = run_replay_child,
-) -> dict[str, Any]:
-    """Run one replay line's child (`run_replay_child`) between the write meter's readings, as `measure_step` runs a table step, and return its measured fields (the module docstring's "The replay step"). A walk that fails stops the run. `meter`, `machine`, `sleep` and `run` are the write meter, the machine reading, the wait and the child, which a test replaces."""
-    idle = None
-    if idle_s > 0:
-        idle = meter()
-        sleep(idle_s)
-    start = meter()
-    ran = run(arguments, env=env, interval=interval_s, machine=machine)
-    end = meter()
-    rate = None if idle is None else idle_rate(idle, start)
-    replay = ran.replay
-    walks: Mapping[str, Mapping[str, Any]] = replay["walks"]
-    absorbs: Mapping[str, Mapping[str, Any]] = replay["absorbs"]
-    failed = [walk["error"] for walk in walks.values() if walk["error"] is not None]
-    if failed or not replay["passed"]:
-        raise SystemExit(f"the replay failed: {failed[0] if failed else 'not every walk passed'}")
-    crates = crate_configs(ran.commands)
-    workers = {walk["worker"]: config for config, walk in walks.items() if walk["worker"]}
-    workers.update(helper_configs(ran.commands, ran.parents, workers))
-    pairs, combined, top = replay_peaks(ran.readings, crates, workers)
-    child = ran.child
-    machines = {sample.at: sample.machine for sample in child.samples}
-    readings = [child.begin, *(sample.machine for sample in child.samples), child.end]
-    last = _combined(_pair_sums(ran.readings[-1], crates, workers)) if ran.readings else None
-    lines: dict[str, Any] = {}
-    for config in configs:
-        walk = walks[config]
-        absorb = absorbs.get(config, {})
-        resident, footprint, cpu = walk["peaks"] or (None, None, None)
-        digest = absorb.get("digest") or (None, None)
-        lines[config] = {
-            "counts": walk["counts"],
-            "walk": {
-                "peak_resident": resident,
-                "peak_footprint": footprint,
-                "cpu_s": None if cpu is None else round(cpu, 3),
-            },
-            "absorb": {
-                "peak_resident": absorb.get("resident"),
-                "peak_footprint": absorb.get("footprint"),
-                "cpu_s": None if absorb.get("cpu") is None else round(absorb["cpu"], 3),
-                "seconds": None if absorb.get("seconds") is None else round(absorb["seconds"], 3),
-                "rows": absorb.get("entries"),
-                "bytes": digest[0],
-                "sha256": digest[1],
-                "warning": absorb.get("warning"),
-            },
-            "pair": pairs.get(config),
-            "phases": {
-                match.group(1): float(match.group(2))
-                for match in INNER_LINE.finditer("\n".join(walk["lines"]))
-            },
-            "cache": replay_cache(walk["lines"], config),
-        }
-    after: dict[str, object] | None = None
-    if after_s > 0:
-        sleep(after_s)
-        later = meter()
-        swapouts = _difference(child.begin.swapouts, machine().swapouts)
-        after = write_fields(start, later, rate, swapouts)
-    return {
-        "wall_s": round(child.wall, 3),
-        "samples": len(ran.readings),
-        "interval_s": interval_s,
-        "start": _moment(0.0, None, None, child.begin),
-        "peak": None if top is None else _moment(top[0], top[1], top[2], machines.get(top[0], child.end)),
-        "end": _moment(
-            child.wall, None if last is None else last[0], None if last is None else last[1], child.end
-        ),
-        "compressor_max": _highest(reading.compressor for reading in readings),
-        "swap_used_max": _highest(reading.swap_used for reading in readings),
-        "combined": combined,
-        "configs_measured": lines,
-        "written": {
-            "idle_s": idle_s,
-            "idle_rate": None if rate is None else round(rate),
-            "end": write_fields(start, end, rate, _difference(child.begin.swapouts, child.end.swapouts)),
-            "after_s": after_s,
-            "after": after,
-        },
-    }
-
-
 def _alphabet_size(spec: ResolvedSpec) -> dict[str, int]:
     """The line's `runes`, `letters` and `ligs`: how many runes `spec` holds, and how many of them are letters and how many ligatures."""
     letters = sum(1 for rune in spec.runes.values() if not rune.sequence)
     return {"runes": len(spec.runes), "letters": letters, "ligs": len(spec.runes) - letters}
 
 
-def run_replay(args: argparse.Namespace, tree: Path) -> int:
-    """Run the replay holder's line (the module docstring's "The replay step") under the held lock: build the kernel, empty the tree, write the spec dump and pickle and build the tables once, unmeasured (`build_replay_tables`), then measure the replay and record its line. The tables, about 0.07 GB, are removed as the run ends, however it ends."""
-    configs = configs_from(args.configs) if args.configs else list(conform.SETTLEMENT_CONFIGS)
-    spec = spec_load.load_default_spec()
-    size = _alphabet_size(spec)
-    width = run_build._replay_threads(args.replay_threads)
-    kernel_exec.ensure_built()
-    empty_tree(tree)
-    tables_env = (
-        {**os.environ, **kernel_exec.KERNEL_ALLOCATOR_ENVIRONMENT} if sys.platform == "darwin" else None
-    )
-    env = child_environment()
-    tables = tree / REPLAY
-    try:
-        dump = tree / SPEC_DUMP
-        pickled = tree / SPEC_PICKLE
-        kernel_io.write_spec(spec, dump)
-        with pickled.open("wb") as handle:
-            pickle.dump(spec, handle, protocol=pickle.HIGHEST_PROTOCOL)
-        _progress(f"{size['runes']} runes: building the tables the replay walks, unmeasured")
-        stamp = f"{STAMP_PREFIX}{size['runes']}"
-        build_replay_tables(dump, tables, configs, bare_flags(configs), stamp, env=tables_env)
-        arguments = replay_child_arguments(pickled, dump, tables, configs, width, built=True)
-        head = _head()
-        record = Record(args.out, REPLAY)
-        os.sync()
-        time.sleep(SETTLE_S)
-        _progress(
-            f"{size['runes']} runes: {args.idle_seconds:g} s idle, the replay, then {args.after_seconds:g} s before the meter's last reading"
-        )
-        measured = measure_replay_line(
-            arguments,
-            configs,
-            idle_s=args.idle_seconds,
-            after_s=args.after_seconds,
-            interval_s=args.interval,
-            env=env,
-        )
-        _warn_meter(REPLAY, measured["written"])
-        walks = measured.pop("configs_measured")
-        line: dict[str, Any] = {
-            "step": REPLAY_STEP,
-            **size,
-            "configs": list(configs),
-            "width": width,
-            "max_length": run_build.REPLAY_MAX_LENGTH,
-            "modes": " ".join(kernel_exec.settlement_flags()) or "default modes",
-            **measured,
-            "walks": walks,
-            "alphabet": sorted(spec.runes),
-            "cpus": memory_budget.usable_cores(),
-            "ram": memory_budget.total_memory_bytes(),
-            "head": head,
-            "finished_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-        text = json.dumps(line)
-        print(text, flush=True)
-        record.add(text)
-        return 0
-    finally:
-        shutil.rmtree(tables, ignore_errors=True)
-
-
-def holder_sections(text: str) -> dict[str, list[str]]:
-    """Split a record's lines, each a JSON line, by the holder each belongs to, which its `step` names (`HOLDER_OF_STEP`)."""
-    sections: dict[str, list[str]] = {holder: [] for holder in HOLDERS}
-    for line in text.splitlines():
-        sections[HOLDER_OF_STEP[json.loads(line)["step"]]].append(line)
-    return sections
-
-
 class Record:
-    """The record at `path` as one holder's run rewrites it: the other holder's lines as the file held them, and this run's line in place of the holder's earlier ones, holders in `HOLDERS` order. Making one drops the holder's earlier lines and rewrites the file, and `add` rewrites it with the run's line. Each write makes the file's directory when it is missing."""
+    """The record at `path` as a run rewrites it: making one empties the file, and `add` writes the run's line as its one line. Each write makes the file's directory when it is missing."""
 
-    def __init__(self, path: Path, holder: str) -> None:
+    def __init__(self, path: Path) -> None:
         self._path = path
-        self._holder = holder
-        self._sections = holder_sections(path.read_text(encoding="utf-8") if path.is_file() else "")
-        self._sections[holder] = []
-        self._write()
+        self._write("")
 
     def add(self, line: str) -> None:
-        self._sections[self._holder].append(line)
-        self._write()
+        self._write(f"{line}\n")
 
-    def _write(self) -> None:
+    def _write(self, text: str) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(
-            "".join(f"{line}\n" for holder in HOLDERS for line in self._sections[holder]), encoding="utf-8"
-        )
+        self._path.write_text(text, encoding="utf-8")
 
 
 def _head() -> str | None:
@@ -1120,50 +604,39 @@ def _progress(text: str) -> None:
 def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m engine.tools.memory_series",
-        description="Measure what the table build or the string replay holds in memory, takes in CPU time and writes to disk on the whole alphabet, once a run, writing nothing but its record.",
-    )
-    parser.add_argument(
-        "--holder",
-        choices=HOLDERS,
-        default=TABLES,
-        help="the build to measure: the table build (the default) or the string replay with its settle-memo absorbs",
+        description="Measure what the table build holds in memory, takes in CPU time and writes to disk on the whole alphabet, once a run, writing nothing but its record.",
     )
     parser.add_argument(
         "--configs",
-        help="the settlement configurations to build or replay, comma-separated; every one by default",
-    )
-    parser.add_argument(
-        "--replay-threads",
-        type=int,
-        help="how many walks run at once; by default the width run_build derives, `run_build._replay_threads(None)` (replay holder)",
+        help="the settlement configurations to build, comma-separated; every one by default",
     )
     parser.add_argument(
         "--kernel-threads",
         type=int,
-        help="the table build's width; by default the one a bare run_build derives (table holder)",
+        help="the table build's width; by default the one a bare run_build derives",
     )
     parser.add_argument(
         "--scratch-beside-default",
         type=int,
-        help="at most how many deltas start from scratch beside default; by default as a bare run_build decides (table holder)",
+        help="at most how many deltas start from scratch beside default; by default as a bare run_build decides",
     )
     parser.add_argument(
         "--idle-seconds",
         type=float,
         default=IDLE_S,
-        help=f"how long the device is read idle before the measured build or replay, for device_net (default {IDLE_S:g}; 0 reads none)",
+        help=f"how long the device is read idle before the measured build, for device_net (default {IDLE_S:g}; 0 reads none)",
     )
     parser.add_argument(
         "--after-seconds",
         type=float,
         default=AFTER_S,
-        help=f"how long after the measured build or replay the meter is read again (default {AFTER_S:g}; 0 reads it only at the end)",
+        help=f"how long after the measured build the meter is read again (default {AFTER_S:g}; 0 reads it only at the end)",
     )
     parser.add_argument(
         "--interval",
         type=float,
         default=INTERVAL_S,
-        help=f"seconds between the sampler's readings of the machine and, for the replay holder, of each walk's crate and absorb worker, whose sums give the pair and combined peaks (default {INTERVAL_S:g})",
+        help=f"seconds between the sampler's readings of the build and the machine (default {INTERVAL_S:g})",
     )
     parser.add_argument(
         "--out",
@@ -1172,22 +645,8 @@ def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
         help=f"the record to write, its directory made when missing (default {OUT_PATH})",
     )
     args = parser.parse_args(argv)
-    other = {
-        TABLES: (("--replay-threads", args.replay_threads),),
-        REPLAY: (
-            ("--kernel-threads", args.kernel_threads),
-            ("--scratch-beside-default", args.scratch_beside_default),
-        ),
-    }[args.holder]
-    stated = [flag for flag, value in other if value is not None]
-    if stated:
-        parser.error(f"{', '.join(stated)} do not apply to the {args.holder} holder")
-    for flag, value in (
-        ("--kernel-threads", args.kernel_threads),
-        ("--replay-threads", args.replay_threads),
-    ):
-        if value is not None and value < 1:
-            parser.error(f"{flag} must be at least 1")
+    if args.kernel_threads is not None and args.kernel_threads < 1:
+        parser.error("--kernel-threads must be at least 1")
     if args.scratch_beside_default is not None and args.scratch_beside_default < 0:
         parser.error("--scratch-beside-default must be zero or more")
     if args.idle_seconds < 0 or args.after_seconds < 0:
@@ -1223,7 +682,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def run_series(args: argparse.Namespace) -> int:
-    """Hold the series' lock (`store_lock.hold_flock` on `<tree>.lock`), refusing when another run holds it, and run the holder `args` names: the replay holder's line (`run_replay`), or the table holder's step."""
+    """Hold the series' lock (`store_lock.hold_flock` on `<tree>.lock`), refusing when another run holds it, then build the crate, prepare the tree and its spec dump, measure the step and record its line."""
     configs = configs_from(args.configs) if args.configs else list(conform.SETTLEMENT_CONFIGS)
     tree = ROOT / TREE_PATH
     lock = store_lock.lock_path_for(tree)
@@ -1232,8 +691,6 @@ def run_series(args: argparse.Namespace) -> int:
             held.enter_context(store_lock.hold_flock(lock, blocking=False))
         except store_lock.LockBusy:
             raise SystemExit(f"another memory series holds {lock} and is using {tree}") from None
-        if args.holder == REPLAY:
-            return run_replay(args, tree)
         spec = spec_load.load_default_spec()
         size = _alphabet_size(spec)
         kernel_exec.cargo_build()
@@ -1247,7 +704,7 @@ def run_series(args: argparse.Namespace) -> int:
         )
         env = {**os.environ, **kernel_exec.KERNEL_ALLOCATOR_ENVIRONMENT} if sys.platform == "darwin" else None
         head = _head()
-        record = Record(args.out, TABLES)
+        record = Record(args.out)
         os.sync()
         time.sleep(SETTLE_S)
         _progress(
