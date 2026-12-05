@@ -1,6 +1,6 @@
-"""The fault kit: inject each fault of `doc/engine-design.md` §10 that some gate catches, as a patch against the tree under test, into the kit's own tree, build on the row's small alphabet, and check that its catching gates still catch it. A change that touches a catching gate's files runs it for the rows those gates decide (`doc/perf-check.md`); nothing in the build imports the kit.
+"""The fault kit: inject each fault of its manifest, each one that some gate catches, as a patch against the tree under test, into the kit's own tree, build on the row's small alphabet, and check that its catching gates still catch it. A change that touches a catching gate's files runs it for the rows those gates decide (`doc/perf-check.md`); nothing in the build imports the kit.
 
-The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the authority on the rows. Its `gates` mapping is the closed vocabulary of catching gates: each names the modules whose code decides it (`modules`), the files that call it (`files`), and whether the crate's output feeds it (`crate`). Each row names its §10 row (`section10`), a `slug` saying what the fault does (§10 describes it), its patch (`faults/<id>.patch`, relative to the manifest), its `alphabet`, the runes its builds run on through the alphabet switch (`spec_load.RUNES_ENV`), the smallest that keeps the row's rule shape and what an unfaulted build needs, or another row's that holds it (`doc/perf-check.md` § The fault kit), the effect files a faulted build rewrites (`effect`), the gates that catch the fault but that no step can reach (`unreached`), and its steps. A step is an argv run at the tree's root, the gate it reaches (none for a step that only builds what a later step reads), the exit status a catch gives (`exit`), the substrings a catch must show (`require`), and the substrings it is expected to show (`detail`). Both take `output`, searched in the step's merged stdout and stderr, and `files`, a map from a root-relative path to the substrings searched in that file after the step. The required part is small on purpose, the gate's fixed message prefix and the faulted glyph where the message names one, because stance names, rule texts and positions move with ordinary rune edits; `detail` is reported as matched or missing and never decides a result. A row's gates are its steps' gates followed by its `unreached` ones.
+The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the authority on the rows. Its `gates` mapping is the closed vocabulary of catching gates: each names the modules whose code decides it (`modules`), the files that call it (`files`), and whether the crate's output feeds it (`crate`). Each row names a `slug` saying what the fault does, its patch (`faults/<id>.patch`, relative to the manifest), its `alphabet`, the runes its builds run on through the alphabet switch (`spec_load.RUNES_ENV`), the smallest that keeps the row's rule shape and what an unfaulted build needs, or another row's that holds it (`doc/perf-check.md` § The fault kit), the effect files a faulted build rewrites (`effect`), the gates that catch the fault but that no step can reach (`unreached`), and its steps. A step is an argv run at the tree's root, the gate it reaches (none for a step that only builds what a later step reads), the exit status a catch gives (`exit`), the substrings a catch must show (`require`), and the substrings it is expected to show (`detail`). Both take `output`, searched in the step's merged stdout and stderr, and `files`, a map from a root-relative path to the substrings searched in that file after the step. The required part is small on purpose, the gate's fixed message prefix and the faulted glyph where the message names one, because stance names, rule texts and positions move with ordinary rune edits; `detail` is reported as matched or missing and never decides a result. A row's gates are its steps' gates followed by its `unreached` ones.
 
 Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), and, for a `crate` gate, the crate's `Cargo.toml`, `Cargo.lock` and `src/`. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
 
@@ -18,7 +18,7 @@ A run:
 6. With `--base`, the rows not caught run again on the base, each on its own alphabet: the kit checks out that commit, runs the controls of those rows' alphabets into `<store>/base-<alphabet digest>`, kept and reused as the tree's are, runs the rows the same way with logs under `<log-dir>/base/`, then checks out the commit it found and restores the tree's snapshot. A base whose `engine/pipeline/spec_load.py` lacks the alphabet switch would build the whole alphabet for every row, so the kit does not run it; then, and when the base's control fails, each row keeps its first result and `base_control` holds the reason. A row inert on both sides is `not-covered` (`NOT_COVERED_NOTE`): its alphabet shows the fault on neither tree, so the run says nothing about its gates. A row the base catches becomes `lost` when the tree under test gave `missed` or `wrong-catch`, since the change lost or altered the catch, and `re-author` when it gave `inert` or `stale-patch`, since the change moved the injection site and the patch is re-authored against it in the same change. Any other row the base does not catch is `drifted`: it no longer fits the head, which is not the change's doing.
 7. It writes `--out` and exits 0 when every selected row is caught (or none is selected), else 1, or `WRITE_CAP_STATUS` when the meter gate stopped it.
 
-`--out` holds `format`, `root`, `tree` (the root's HEAD), `base` (the base commit or null), `selected`, `unreached`, `control` and `base_control` (each argv's alphabet, exit, elapsed time, effect digests and log, and whether an earlier run's control was `reused`), and per row its id, `section10`, `slug`, `alphabet`, `gates`, `patch`, `result`, `on_candidate`, `on_base`, `elapsed_s`, `note` (git's message for a `stale-patch`, `NOT_COVERED_NOTE` for a `not-covered` row), and `steps` and `base_steps`, each step with its gate, argv, expected and actual exit, whether it timed out, its elapsed time, the required substrings missing, the detail matched and missing, the effect files changed (null after a nonzero exit, when nothing is compared) and its log. A refused run writes `refused` with the reason, and a run an error, a signal or the meter gate stopped writes `error`. `writes` is the meter gate's record, null for a run it refused: `basis`, `bytes` (the kit's writes over the run), `diskio_bytes`, `device_bytes` and `swap_bytes` from `write_meter.delta` between the first reading and the last, `cap_bytes` and `watermark_bytes`, `poll_s`, `polls`, `unread_polls` (the polls that gave no figure), `peak_rate_bytes_s` (the fastest the coalition wrote between two polls), `seconds`, `warning` (the meter's, in the device basis), `failure` (why a poll failed, null when none did), and `stopped`, null unless the gate stopped the run, else the writes at the poll that reached the watermark, the seconds since the first reading, the writes once every member was stopped (`held_bytes`), and each stopped member's pid, parent and own writes.
+`--out` holds `format`, `root`, `tree` (the root's HEAD), `base` (the base commit or null), `selected`, `unreached`, `control` and `base_control` (each argv's alphabet, exit, elapsed time, effect digests and log, and whether an earlier run's control was `reused`), and per row its id, `slug`, `alphabet`, `gates`, `patch`, `result`, `on_candidate`, `on_base`, `elapsed_s`, `note` (git's message for a `stale-patch`, `NOT_COVERED_NOTE` for a `not-covered` row), and `steps` and `base_steps`, each step with its gate, argv, expected and actual exit, whether it timed out, its elapsed time, the required substrings missing, the detail matched and missing, the effect files changed (null after a nonzero exit, when nothing is compared) and its log. A refused run writes `refused` with the reason, and a run an error, a signal or the meter gate stopped writes `error`. `writes` is the meter gate's record, null for a run it refused: `basis`, `bytes` (the kit's writes over the run), `diskio_bytes`, `device_bytes` and `swap_bytes` from `write_meter.delta` between the first reading and the last, `cap_bytes` and `watermark_bytes`, `poll_s`, `polls`, `unread_polls` (the polls that gave no figure), `peak_rate_bytes_s` (the fastest the coalition wrote between two polls), `seconds`, `warning` (the meter's, in the device basis), `failure` (why a poll failed, null when none did), and `stopped`, null unless the gate stopped the run, else the writes at the poll that reached the watermark, the seconds since the first reading, the writes once every member was stopped (`held_bytes`), and each stopped member's pid, parent and own writes.
 
 The meter gate. A run reads the write meter (`engine/tools/write_meter.py`) first, with the device, and refuses unless that reading is in the own basis, where the kit's resource coalition holds only the kit, the processes it started and those it runs under; a coalition shared with a terminal's other processes would put their writes in the figure and their processes in the stop's reach. `make fault-kit` runs the kit as a one-shot launchd job's own process (`engine/tools/job_launch.py`), whose coalition holds nothing else, and each run is its own invocation under the gate. A thread then reads the meter without the device every `WRITE_POLL_S` and takes the coalition's logical writes since the first reading. `WRITE_CAP_BYTES` caps them, and the gate stops the run at `WRITE_WATERMARK_BYTES`, the cap less what `WRITE_RATE_MAX_BYTES_S`, the fastest rate the coalition is taken to write at, writes in one poll, so a stop ends under the cap; the records' `peak_rate_bytes_s` revise that rate. At the watermark the gate sends SIGSTOP to every live member of the coalition but the kit and the processes it runs under, scanning again until a scan finds none left running, records the stop, sends each member it stopped SIGKILL, and raises `WriteCapReached` in the main thread, which unwinds the run as a stop signal does and exits with `WRITE_CAP_STATUS`. It signals the coalition's members rather than a step's session, because a process a step starts in a new session leaves the step's process group but stays in the coalition. A poll that raises stops the run through `WriteCapReached` as well, without that stop, since a gate that no longer polls would leave the run uncapped. The gate stops polling before the kit leaves the root as found, so that cleanup runs unwatched and uninterrupted, then reads the meter with the device for the record. Swap is the VM volume's machine-wide figure, so the record reports it beside the cap and never counts it.
 
@@ -26,7 +26,7 @@ Environment: every control and step runs with only `HOME`, `PATH`, `USER`, `LOGN
 
 The kit leaves the root clean, at the commit it found, with `engine/out` restored to the last tree snapshot a row used, even on failure. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`artifact_cycle.stop_signals`): the running step's session is killed, the row is reverted, and the exit status is 128 plus the signal's number. A revert that leaves the tree dirty stops the run with exit 1, after the kit resets the tracked files to the commit it found and removes the untracked files the run made (the tree had none when it started). What a row leaves behind is outside `engine/out` and the tracked files: the crate's release binary under `engine/kernel-rs/target/`, which the next use rebuilds by mtime, and whatever `uv run` synced into the root's `.venv`.
 
-Run as: make fault-kit ARGS='--rows auto|all|ID[,ID...] [--changed FILE] [--base REF] --out FILE --log-dir DIR'. `--list [--rows ...] [--changed FILE] [--root DIR]` prints each row's id, gates, §10 row, patch, whether it is selected and its alphabet, then the unreached gates; it needs no tree, walks the closures on `--root` when given and on this checkout otherwise, and selects `all` unless `--rows` says otherwise.
+Run as: make fault-kit ARGS='--rows auto|all|ID[,ID...] [--changed FILE] [--base REF] --out FILE --log-dir DIR'. `--list [--rows ...] [--changed FILE] [--root DIR]` prints each row's id, gates, patch, whether it is selected and its alphabet, then the unreached gates; it needs no tree, walks the closures on `--root` when given and on this checkout otherwise, and selects `all` unless `--rows` says otherwise.
 """
 
 from __future__ import annotations
@@ -150,7 +150,6 @@ class Step:
 @dataclass(frozen=True)
 class Row:
     id: str
-    section10: int
     slug: str
     patch: str
     patch_file: Path
@@ -295,11 +294,8 @@ def parse_manifest(data: object, directory: Path) -> Manifest:
         where = f"row {row_id}"
         if any(row.id == row_id for row in rows):
             raise ManifestError(f"{where} appears twice")
-        section10 = spec.get("section10")
         slug = spec.get("slug")
         patch = spec.get("patch")
-        if not isinstance(section10, int) or isinstance(section10, bool):
-            raise ManifestError(f"{where}: section10 must be a row number")
         if not isinstance(slug, str) or not slug:
             raise ManifestError(f"{where}: slug must be a string")
         if not isinstance(patch, str) or patch != f"faults/{row_id}.patch":
@@ -348,7 +344,6 @@ def parse_manifest(data: object, directory: Path) -> Manifest:
         rows.append(
             Row(
                 row_id,
-                section10,
                 slug,
                 patch,
                 patch_file,
@@ -460,12 +455,11 @@ def unreached_text(unreached: Mapping[str, Sequence[str]]) -> str:
 
 def list_text(manifest: Manifest, selection: Selection) -> str:
     chosen = {row.id for row in selection.rows}
-    table = [("id", "gates", "section10", "patch", "selected", "alphabet")]
+    table = [("id", "gates", "patch", "selected", "alphabet")]
     table.extend(
         (
             row.id,
             ",".join(row.gates),
-            str(row.section10),
             row.patch_path,
             "yes" if row.id in chosen else "no",
             ",".join(row.alphabet),
@@ -1022,7 +1016,6 @@ def _row_json(row: Row, candidate: RowRun, base: RowRun | None) -> dict[str, obj
     result = row_result(candidate, base)
     return {
         "id": row.id,
-        "section10": row.section10,
         "slug": row.slug,
         "alphabet": list(row.alphabet),
         "gates": list(row.gates),

@@ -78,7 +78,7 @@ def _manifest(directory: Path, rows: list[dict], patches: dict[str, str], gates:
 
 
 def _selection_kit(tmp_path: Path):
-    """A tree whose gates have small import closures, and three rows shaped like §10's: 01 a crate fault caught by the replay and the sweep with the witness unreached, 05 a Python fault caught by read-back and the sweep, 08 a Python fault only read-back catches."""
+    """A tree whose gates have small import closures, and three rows shaped like the manifest's: 01 a crate fault caught by the replay and the sweep with the witness unreached, 05 a Python fault caught by read-back and the sweep, 08 a Python fault only read-back catches."""
     tree = tmp_path / "tree"
     (tree / "engine" / "pipeline").mkdir(parents=True)
     for name, source in MODULES.items():
@@ -87,7 +87,6 @@ def _selection_kit(tmp_path: Path):
     def row(row_id: str, steps: list[dict], **extra) -> dict:
         return {
             "id": row_id,
-            "section10": int(row_id),
             "slug": f"fault-{row_id}",
             "patch": f"faults/{row_id}.patch",
             "alphabet": ["qsAh"],
@@ -240,7 +239,6 @@ def _fault_row(row_id: str, alphabet: list[str], argv: list[str] | None = None) 
     """A row whose step the stub catches, once the patch sets its fault flag, by exiting 1 with a summary naming qsAh."""
     return {
         "id": row_id,
-        "section10": int(row_id),
         "slug": "fault-flag-set",
         "patch": f"faults/{row_id}.patch",
         "alphabet": alphabet,

@@ -2566,7 +2566,6 @@ def test_make_test_exempt_classification():
         "glyph_data/runes/qsDay.yaml",
         "glyph_data/script.yaml",
         "doc/glyph-names.md",
-        "doc/engine-design.md",
         "AGENTS.md",
         "FONTLOG.md",
         "tmp/scratch.txt",
