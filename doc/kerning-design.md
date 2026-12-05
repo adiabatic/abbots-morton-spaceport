@@ -1,6 +1,6 @@
 # Kerning design
 
-This is the design of the engine's kerning: the `kern:` block of a rune file, the stage that resolves it, the GPOS lookup it compiles to, and the editor view of the review app that writes it. `doc/engine-design.md` §12 holds the design facts it rests on, and the kerning section of `doc/core-idea.md` the requirements. A bare “design §N” here points into `doc/engine-design.md`. The module docstrings and the build's error messages cite this file's section numbers, so sections are never renumbered.
+This is the design of the engine's kerning: the `kern:` block of a rune file, the stage that resolves it, the GPOS lookup it compiles to, and the editor view of the review app that writes it. `doc/engine-design.md` §12 holds the design facts it rests on, and the kerning section of `doc/core-idea.md` the requirements. A bare “design §N” here points into `doc/engine-design.md`.
 
 ## 1. The rulings the design rests on
 
@@ -70,7 +70,7 @@ The editor's rows and the coverage table's rows are facing pairs, and every clas
 
 ## 4. The kern stage
 
-`engine/pipeline/kern.py` runs in the glyph chain once the tables exist and the cell glyphs are minted, before the defect gates. It reads the spec's kern records, the break rows of every `joins-<config>.tsv`, the cells each configuration settles beside a ZWNJ, the run edge and the namer dot, the letters' ss10 copies, the kern glyphs' drawings (§9), and the realized bitmaps. No join row crosses a boundary, so the crate records the ZWNJ cells in each configuration's windows head (`zwnj_before` and `zwnj_after`, the crate's `fold::zwnj_cells`), outside both table digests since they follow from the window rows, and the stage takes their product as that configuration's breaks. It writes under `engine/out/build/`:
+`engine/pipeline/kern.py` runs in the glyph chain once the tables exist and the cell glyphs are minted, before the defect gates. It reads the spec's kern records, the break rows of every `joins-<config>.tsv`, the cells each configuration settles beside a ZWNJ, the run edge and the namer dot, the letters' ss10 copies, the kern glyphs' drawings (§9), and the realized bitmaps. No join row crosses a boundary, so the crate records the ZWNJ cells in each configuration's windows head (`zwnj_before` and `zwnj_after`, the crate's `fold::boundary_cells`), outside both table digests since they follow from the window rows, and the stage takes their product as that configuration's breaks. It writes under `engine/out/build/`:
 
 - **`kern.tsv`**, the coverage table: one row per facing pair, with both side names, the value, the record that decides it (file and key path), and the configurations that reach it. It is diff-stable, so a new stance that inherits a letter-wide value shows up as added rows in a commit's diff.
 - **`kern-classes.json`**, the assignment the font is compiled from: each glyph's leading and following side and every facing pair's value, 0 included, so a shaped break whose two sides are no facing pair shows a break missing from the stage's list. The glyph chain writes it once read-back has passed, so it always describes the font beside it, and the conformance sweep checks every shaped break against it (§7).

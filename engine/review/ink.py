@@ -123,7 +123,7 @@ def outline_shape_key(value: tuple) -> tuple[bytes, int, int]:
 
 
 class OutlineIntern:
-    """The outline table the fonts of one comparison share. `place` interns an outline as its shape key and keeps the origin-normalized value, which `value` returns when a delta piece needs its geometry. Interning by shape, not by glyph name, makes keys comparable across fonts. It lets `config_diff` align, subtract, and normalize over small tuples of ints and bytes, building geometry only for the pieces in the returned delta, and lets the enricher's `_segment_pieces` decide whether a divergent position has visible ink without building any geometry."""
+    """The outline table the fonts of one comparison share. `place` interns an outline as its shape key and keeps the origin-normalized value, which `value` returns when a delta piece needs its geometry. Interning by shape, not by glyph name, makes keys comparable across fonts. It lets `config_diff` align, subtract, and normalize over small tuples of ints and bytes, building geometry only for the pieces in the returned delta."""
 
     def __init__(self) -> None:
         self._values: dict[bytes, tuple] = {}

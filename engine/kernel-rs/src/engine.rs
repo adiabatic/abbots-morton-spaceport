@@ -1519,7 +1519,7 @@ impl<'i> Engine<'i> {
         Some(self.reads.get(entry.reads))
     }
 
-    /// Every memo this engine holds, as `--cache-stats` reports them: each one's length and capacity, the trace memo's capacity being its tables' level ([`TraceMemo::level`]). The rows follow the fields' declaration order, each memo's pools after its entries, so two runs' cache stats line up row for row.
+    /// Every memo this engine holds, as `--cache-stats` reports them: each one's length and capacity, the trace memo's capacity being the windows its shards hold before one of them doubles ([`TraceTable::capacity`]). The rows follow the fields' declaration order, each memo's pools after its entries, so two runs' cache stats line up row for row.
     pub fn cache_stats(&self) -> Vec<CacheSize> {
         let mut out = vec![
             CacheSize::of("fired", self.fired.len(), self.fired.capacity()),

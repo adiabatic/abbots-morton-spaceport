@@ -13,6 +13,11 @@ typecheck:
 prettier:
 	uv run black -q .
 
+# Checks that every path, section citation, code symbol and make target that prose names resolves, in a second or two (engine/tools/doc_refs.py, whose module docstring gives the rules).
+.PHONY: doc-refs
+doc-refs:
+	uv run python -m engine.tools.doc_refs
+
 # Runs the font suite through engine/tools/make_test_gate.py, and pyright with it; each skips when nothing it reads has changed since its last green run (the wrapper's module docstring, engine/tools/pyright_gate.py). FORCE=1 runs both regardless, and the `typecheck` target runs pyright alone. The suite's session first publishes the six fonts into site/ through the command `all` runs, without `--build`, and checks them there: the data-expect pins, the any-of regression checks and the engine-neutral tests. It never starts the Senior's build, so it fails, naming the build command, while the build's Senior is stale.
 test:
 	AMS_RUN_PYRIGHT=$(if $(FORCE),force,1) uv run python -m engine.tools.make_test_gate $(if $(FORCE),--force)

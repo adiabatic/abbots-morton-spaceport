@@ -37,7 +37,7 @@ MACHINE_44_GB = 44_000_000_000
 MACHINE_33_6_GB = 33_600_000_000
 MACHINE_32_GB = 32_000_000_000
 MACHINE_36_GB = 36_000_000_000
-# The fleet's RAM size (`doc/fleet.md`), for the fleet machines' width assertions. On both fleet machines the corpus build reaches its cap whether or not the pytest pool's bytes are subtracted, so no total separates the gated and solo cases; the arithmetic of the memory set aside for the pool is asserted through `_corpus_fit_terms`, which takes no total.
+# The fleet's RAM size (`doc/fleet.md`), for the fleet machines' width assertions.
 MACHINE_48_GIB = 51_539_607_552
 # A stated machine smaller than any fleet machine, for the plan and width tests that are not about a fleet member's width; most pair it with ten cores.
 MACHINE_32_GIB = 34_359_738_368
@@ -2527,7 +2527,7 @@ def test_cycle_summary_corpus_nulls_when_manifest_missing(monkeypatch, tmp_path)
 
 
 def _replace_store(path: Path, data: dict) -> None:
-    """Write a verdicts file through a temporary file and a rename, as every writer of the store, of the pass's snapshot and of its prepared store does, so a write never reaches the names `landing.snapshot` linked to the same file."""
+    """Write a verdicts file through a temporary file and a rename, as every writer of the store does."""
     tmp = path.with_name(path.name + ".write")
     tmp.write_text(json.dumps(data))
     os.replace(tmp, path)

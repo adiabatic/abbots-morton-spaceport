@@ -398,7 +398,7 @@ def test_refresh_assets_puts_the_manifest_back_when_the_corpus_is_broken(tmp_pat
 
 
 def test_the_refresh_assets_verb_copies_the_shipped_app(tmp_path):
-    """Runs the `refresh-assets` subcommand the artifact cycle calls, over the real engine/review/static/: the shipped shell is copied onto the corpus, and the `static` component carries the value `fingerprint.stage_b` computes."""
+    """Runs the `refresh-assets` subcommand the artifact cycle calls, over the real engine/review/static/: the shipped shell is copied onto the corpus, and the `static` component carries the value `fingerprint.table_diff_values` computes."""
     corpus = tmp_path / "corpus"
     _seed_refreshable_corpus(corpus, {"static": "OLD"}, tmp_path)
     review_build.main(["refresh-assets", "--out", str(corpus)])

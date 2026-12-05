@@ -99,11 +99,11 @@ The build (`build.build_table_diff`) builds a corpus of what an edit changes aga
 
 The app is a tool for one person triaging an edit's changes over several hours. Its chrome follows the `site/` style (`light-dark()`, system fonts, Menlo for code), and the samples use the fonts under test. A reviewer should be able to clear a batch from the keyboard alone. The README's “Quick start for triage” describes the page as the reviewer uses it (the keyboard map, the explain panel, the triage flow, and the exports), and the modules under `static/` are the authority on how it does so. This section keeps the design decisions that neither states.
 
-### 3.1 Rendering (§11 requirements, with the proven mechanics)
+### 3.1 Rendering (design §11 requirements, with the proven mechanics)
 
 - **The pair highlight is drawn outside the text**: wrapping part of a run in a span breaks shaping, so the highlight is an absolutely positioned band under the changed pair in each sample, placed from the precomputed font-unit x-ranges (§2.2). Its accent color meets the 3:1 non-text contrast rule in both color schemes.
 - **ZWNJ**: emitted as a literal `&#x200C;` inside the run, so the real `uni200C` rules fire; browsers render it invisibly.
-- **Checkered background**: `--font-size: 88px` gives 8 px per font pixel (50 units at upem 550), so check.html's 16 px checker with `background-position: 0 5.6px, 8px 13.6px` applies unchanged. If the size changes, recompute the offsets.
+- **Checkered background**: `--font-size: 88px` gives 8 px per font pixel (50 units at upem 550), so the 16 px checker in `static/app.css`, with `background-position: 0 5.6px, 8px 13.6px`, has one square per font pixel. If the size changes, recompute the offsets.
 
 ### 3.2 Triage flow
 

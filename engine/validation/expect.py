@@ -99,7 +99,7 @@ def _plain_token(base: str) -> ExpectToken:
 def parse_expect(raw: str) -> tuple[list[ExpectToken], list[Connection]]:
     """Parse a data-expect string into tokens and connections, with one connection between each pair of adjacent tokens.
 
-    A token's `lig_mode` is None for a required ligature (`+`), "maybe" for `+?`, and "maybe_break" for `+|`. `variants` and `neg_variants` hold the `.name` and `.!name` assertions, which the checker reads (`check.MODIFIERS`). `exact_glyph` is set by `.∅`, which cannot be combined with another assertion.
+    A token's `lig_mode` is None for a required ligature (`+`), "maybe" for `+?`, and "maybe_break" for `+|`. `variants` and `neg_variants` hold the `.name` and `.!name` assertions, which the checker reads (`check._try_interpretation`). `exact_glyph` is set by `.∅`, which cannot be combined with another assertion.
 
     A connection's `kind` is "join" for whitespace alone, "height" for `~x~`, `~b~`, `~t~`, or `~6~` (with `y` set to that height), "break" for `|`, "maybe" for `?`, and "break_no_isolation" for `|?|`, a break the checker does not hold to the isolation invariant.
     """
