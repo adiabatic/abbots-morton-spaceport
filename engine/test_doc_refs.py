@@ -1,4 +1,4 @@
-"""Tests for the prose-reference check in `engine/tools/doc_refs.py`, each over a small tree written under tmp_path: which paths, section citations, code symbols, names, make targets and fault rows it accepts, and which it reports."""
+"""Tests for the prose-reference check in `engine/tools/doc_refs.py`, each over a small tree written under tmp_path: which paths, section citations, code symbols, names and make targets it accepts, and which it reports."""
 
 from pathlib import Path
 
@@ -6,18 +6,13 @@ import pytest
 
 from engine.tools import doc_refs
 
-ENGINE_DESIGN = """# Engine design
+NUMBERED_DOC = """# The model
 
 ## 3. The rune file
 
 ### 3.4 Conditions
 
 ## 10. Testing
-
-| #  | Fault |
-| -- | ----- |
-| 1  | one   |
-| 2  | two   |
 
 ## 15. Open questions
 
@@ -64,7 +59,7 @@ pub fn boundary_cells() {}
 """,
     "engine/review/static/keyboard.js": "export const KERN_MAP = new Map([]);\n",
     "Makefile": "test:\n\tuv run pytest\n\ndoc-refs:\n\tuv run python -m engine.tools.doc_refs\n",
-    "doc/engine-design.md": ENGINE_DESIGN,
+    "doc/model.md": NUMBERED_DOC,
     "doc/fleet.md": "# The build fleet\n\n## What is Mac-only\n",
 }
 
@@ -185,15 +180,13 @@ def test_fenced_code_and_the_fontlog_are_not_read(tmp_path):
 @pytest.mark.parametrize(
     "citation",
     [
-        "`doc/engine-design.md` §3.4",
-        "doc/engine-design.md §10",
-        "`doc/engine-design.md` §3 and §3.4",
-        "design §15",
-        "design section 3.4",
-        "section 10 of `doc/engine-design.md`",
-        "`doc/engine-design.md` sections 3 and 10",
-        "`doc/engine-design.md` §15, item 2",
-        "`doc/engine-design.md` § Preserved outgoing strokes",
+        "`doc/model.md` §3.4",
+        "doc/model.md §10",
+        "`doc/model.md` §3 and §3.4",
+        "section 10 of `doc/model.md`",
+        "`doc/model.md` sections 3 and 10",
+        "`doc/model.md` §15, item 2",
+        "`doc/model.md` § Preserved outgoing strokes",
         "`doc/fleet.md` § What is Mac-only says",
         "HACKING.md § Cutting a release",
     ],
@@ -206,13 +199,12 @@ def test_a_citation_of_a_section_that_exists_resolves(tmp_path, citation):
 @pytest.mark.parametrize(
     ("citation", "message"),
     [
-        ("`doc/engine-design.md` §16", "`doc/engine-design.md` has no §16 (its sections run §3–§15)"),
-        ("`doc/engine-design.md` §3.4 and §3.5", "`doc/engine-design.md` has no §3.5"),
-        ("design section 4", "`doc/engine-design.md` has no §4"),
-        ("`doc/engine-design.md` sections 3 to 10", "`doc/engine-design.md` has no §4"),
+        ("`doc/model.md` §16", "`doc/model.md` has no §16 (its sections run §3–§15)"),
+        ("`doc/model.md` §3.4 and §3.5", "`doc/model.md` has no §3.5"),
+        ("`doc/model.md` sections 3 to 10", "`doc/model.md` has no §4"),
         (
-            "`doc/engine-design.md` §15, item 3",
-            "§15 of `doc/engine-design.md` has no item 3 (its items: 1, 2)",
+            "`doc/model.md` §15, item 3",
+            "§15 of `doc/model.md` has no item 3 (its items: 1, 2)",
         ),
         (
             "`doc/fleet.md` § What is Linux-only",
@@ -227,17 +219,19 @@ def test_a_citation_of_a_section_that_does_not_exist_is_reported(tmp_path, citat
 
 
 def test_a_bare_citation_in_a_numbered_doc_cites_its_own_sections(tmp_path):
-    numbered = "# Kerning\n\n## 1. Rulings\n\nAs §1 says, and design §3.4.\n\n## 2. The record\n\nNot §3.\n"
+    numbered = (
+        "# Kerning\n\n## 1. Rulings\n\nAs §1 says, and `doc/model.md` §3.4.\n\n## 2. The record\n\nNot §3.\n"
+    )
     problems = _one(tmp_path, numbered, name="doc/kerning-design.md")
     assert len(problems) == 1
     assert problems[0].startswith("doc/kerning-design.md:9: `doc/kerning-design.md` has no §3")
-    assert "write `design §3`" in problems[0]
+    assert "so name the doc it means" in problems[0]
 
 
 def test_a_bare_citation_in_code_cites_the_numbered_doc_named_before_it(tmp_path):
-    text = '"""The stage (`doc/engine-design.md` §10)."""\n\n# The §3.4 window, and §3.9.\n'
+    text = '"""The stage (`doc/model.md` §10)."""\n\n# The §3.4 window, and §3.9.\n'
     problems = _one(tmp_path, text, name="engine/pipeline/stage.py")
-    assert [p.split(": ", 1)[1].split(" (")[0] for p in problems] == ["`doc/engine-design.md` has no §3.9"]
+    assert [p.split(": ", 1)[1].split(" (")[0] for p in problems] == ["`doc/model.md` has no §3.9"]
 
 
 def test_a_bare_citation_with_no_doc_before_it_is_checked_only_against_every_numbered_doc(tmp_path):
@@ -361,19 +355,6 @@ def test_a_make_target_must_exist(tmp_path):
     assert [p.split(": ", 1)[1].split(";")[0] for p in _one(tmp_path, "Run `make lint`.\n")] == [
         "`make lint` names no target of the Makefile"
     ]
-
-
-# --- the fault kit's rows
-
-
-def test_each_fault_row_names_a_row_of_the_fault_table(tmp_path):
-    manifest = "rows:\n  - id: '01'\n    section10: 1\n  - id: '02'\n    section10: 7\n"
-    problems = _problems(tmp_path, {doc_refs.FAULTS_MANIFEST: manifest})
-    assert len(problems) == 1
-    assert problems[0].startswith(
-        f"{doc_refs.FAULTS_MANIFEST}:5: `section10: 7` names no row of the fault table"
-    )
-    assert "(its rows: 1, 2)" in problems[0]
 
 
 # --- the command

@@ -1,4 +1,4 @@
-"""Checks that every reference between prose and code resolves: a path names a tracked file, a section citation names a section of the doc it cites, a code symbol prose names is defined, a `make` target exists, and the fault kit's rows name rows of the fault table. A doc can then be cut down, or code renamed, without leaving a dangling pointer behind.
+"""Checks that every reference between prose and code resolves: a path names a tracked file, a section citation names a section of the doc it cites, a code symbol prose names is defined, and a `make` target exists. A doc can then be cut down, or code renamed, without leaving a dangling pointer behind.
 
 Run it from the repository root as `uv run python -m engine.tools.doc_refs` (`make doc-refs`). It reads the files `git ls-files` lists, prints `path:line: message` for each reference that names nothing, then a line counting the references it checked by kind, and exits 1 when it printed a problem. `--unchecked` also lists the section citations that name no doc. It reads no build output. `make lint` runs the same check as its `doc-refs` rule (`engine/tools/repo_lint.py`), over the files the lint reads, and prints no counts.
 
@@ -7,11 +7,10 @@ What it reads as prose: Markdown outside fenced code blocks, and the whole of ev
 The kinds of reference, and what each accepts:
 
 - **path**: a mention of a path under a tracked top-level directory (`doc/testing.md`, `engine/pipeline/kern.py`) names a tracked file or directory, and a relative Markdown link target names one relative to the linking file. An unquoted mention with no extension and no trailing slash counts only when it exists, since it may be a pair of words. In Markdown, a bare file name with a source extension (`check.html`, `kern.py`) is the name of some tracked file. A glob, a `<placeholder>`, a `{a,b}` alternation, a `{name}` format field or a letter variable (`qsX`, `pNN`) must match a tracked path. `GENERATED` lists the gitignored paths a mention may name, and `UNTRACKED_PATHS` the paths prose names as history or as a rejected alternative.
-- **section**: a citation of a numbered section (`doc/engine-design.md` §3.4, `doc/review-design.md section 2`, `sections 2 to 4`, `section 7 of doc/engine-design.md`) names a numbered heading of that doc, and an `item N` or `item (a)` after it names an item of that section's lists. A heading citation (`HACKING.md § Cutting a release`) starts with the text of one of the doc's headings. `design §N` and `design section N` cite `doc/engine-design.md`. A citation that names no doc continues the citation just before it (in `doc/review-design.md` §3.1, §3.2, both cite that doc); otherwise a bare `§N` in a doc with numbered headings cites that doc, a bare `§ Heading` in Markdown cites its own file, and a bare `§N` anywhere else cites the doc with numbered headings named most recently before it, on its line first and then earlier in its file. A bare `§N` with no doc before it is only checked to be a section some numbered doc has.
+- **section**: a citation of a numbered section (`doc/<name>.md` §N.M, `doc/<name>.md section N`, `sections N to M`, `section N of doc/<name>.md`) names a numbered heading of that doc, and an `item N` or `item (a)` after it names an item of that section's lists. A heading citation (`HACKING.md § Cutting a release`) starts with the text of one of the doc's headings. A citation that names no doc continues the citation just before it (in `doc/<name>.md` §N.1, §N.2, both cite that doc); otherwise a bare `§N` in a doc with numbered headings cites that doc, a bare `§ Heading` in Markdown cites its own file, and a bare `§N` anywhere else cites the doc with numbered headings named most recently before it, on its line first and then earlier in its file. A bare `§N` with no doc before it is only checked to be a section some numbered doc has.
 - **symbol**: a backticked `module.symbol`, `Class.attribute`, `crate::module::item`, `path.py::name` or `engine.tools.doc_refs` names a definition, and backticked names followed by `in` and a backticked file (`` `KEY_MAP` in `static/keyboard.js` ``) are defined in that file, or for a file that is not Python occur in it. A dotted name whose head is no module, Python class or crate module of the tree (a YAML key path, a glyph name, a file name) is not a code reference, nor is a `Class.attribute` whose class Rust or Lean also declares.
 - **name**: a backticked `SCREAMING_CASE` or `_private` name occurs outside backticks in some file other than Markdown, unless `EXTERNAL_NAMES` lists it.
 - **make**: a backticked `make <target>` names a Makefile target.
-- **fault-row**: each `section10:` of `engine/perf/faults.yaml` names a row of the fault table in `doc/engine-design.md` §10.
 """
 
 from __future__ import annotations
@@ -77,12 +76,7 @@ EXTERNAL_NAMES: dict[str, str] = {
     "_exit_noentry_fallback": "the old font's scorer, which the prose cites as history",
 }
 
-FAULTS_MANIFEST = "engine/perf/faults.yaml"
-FAULT_TABLE_DOC = "doc/engine-design.md"
-FAULT_TABLE_SECTION = "10"
-ENGINE_DESIGN = "doc/engine-design.md"
-
-KINDS = ("path", "section", "symbol", "name", "make", "fault-row")
+KINDS = ("path", "section", "symbol", "name", "make")
 
 _SCANNED_SUFFIXES = (".md", ".py", ".rs", ".js", ".yaml", ".yml", ".toml", ".schema.json")
 _SKIPPED = ("FONTLOG.md",)
@@ -100,7 +94,6 @@ _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 _SECTION_NUMBER = r"\d+(?:\.\d+)*"
 _DOC_RE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.md)(?![\w-])")
 _CITE_RE = re.compile(
-    r"(?P<design>(?<![\w/.-])[Dd]esign(?: doc's)?\s+)?"
     r"(?:§\s?(?P<num>" + _SECTION_NUMBER + r")(?![\d])"
     r"|§ (?P<head>[^\s\d§][^§]*)"
     r"|(?<![\w-])[Ss]ections?\s(?P<snum>" + _SECTION_NUMBER + r")(?![\d])"
@@ -309,17 +302,6 @@ class Tree:
                 elif match := re.match(r"\s*(?:[-*]\s+)?(\([a-z]\))\s", line):
                     items.add(match.group(1))
             return items
-        return None
-
-    def table_rows(self, doc: str, number: str) -> set[str] | None:
-        """The first-column numbers of the tables in a numbered section, or None when the doc has no such section."""
-        headings = self.headings(doc)
-        for index, heading in enumerate(headings):
-            if heading.number != number:
-                continue
-            end = next((h.line for h in headings[index + 1 :] if h.level <= heading.level), None)
-            lines = _markdown_prose(self.text(doc))[heading.line : (end - 1) if end else None]
-            return {m.group(1) for line in lines if (m := re.match(r"\|\s*(\d+)\s*\|", line))}
         return None
 
     def resolve(self, mention: str, source: str) -> str | None:
@@ -633,8 +615,6 @@ class _Checker:
                 # A backtick in JavaScript code opens a template literal, so only its comments hold backticked references.
                 if "`" in line and (not path.endswith(".js") or line.lstrip().startswith(("//", "*", "/*"))):
                     self.check_backticks(path, lineno, line)
-        if self.scan is None or FAULTS_MANIFEST in self.scan:
-            self.check_fault_rows()
         return self.report
 
     # --- paths
@@ -737,13 +717,11 @@ class _Checker:
         previous: tuple[int, str | None] | None = None
         own_numbered = markdown and tree.numbered(path)
         for match in _CITE_RE.finditer(line):
-            start = match.start("design") if match.group("design") else match.start()
+            start = match.start()
             doc: str | None = None
             explicit = False
             before = [d for d in docs if d[1] <= start]
-            if match.group("design"):
-                doc, explicit = ENGINE_DESIGN, True
-            elif before and _EXPLICIT_GAP_RE.fullmatch(line[before[-1][1] : start]):
+            if before and _EXPLICIT_GAP_RE.fullmatch(line[before[-1][1] : start]):
                 doc, explicit = before[-1][2], True
                 if doc is None:
                     previous = (match.end(), None)
@@ -775,7 +753,7 @@ class _Checker:
                         self.problem(
                             path,
                             lineno,
-                            f"no numbered doc has a §{number}, and this citation names no doc; name the doc and the section it means (`doc/<name>.md` §N, or `design §N` for `{ENGINE_DESIGN}`)",
+                            f"no numbered doc has a §{number}, and this citation names no doc; name the doc and the section it means (`doc/<name>.md` §N)",
                         )
                 previous = (match.end(), None)
                 continue
@@ -835,7 +813,7 @@ class _Checker:
             self.problem(
                 path,
                 lineno,
-                f"`{doc}` has no §{number} (its sections run {span}); a bare § in a numbered doc cites its own sections, so write `design §{number}` or name the doc it means",
+                f"`{doc}` has no §{number} (its sections run {span}); a bare § in a numbered doc cites its own sections, so name the doc it means",
             )
         else:
             self.problem(
@@ -1016,33 +994,6 @@ class _Checker:
                 lineno,
                 f"`{name}` is not in {target}; name what that file defines, or the file that defines `{name}`",
             )
-
-    # --- the fault kit's rows
-
-    def check_fault_rows(self) -> None:
-        tree = self.tree
-        if FAULTS_MANIFEST not in tree.file_set or FAULT_TABLE_DOC not in tree.file_set:
-            return
-        rows = tree.table_rows(FAULT_TABLE_DOC, FAULT_TABLE_SECTION)
-        for lineno, line in enumerate(tree.text(FAULTS_MANIFEST).split("\n"), 1):
-            match = re.match(r"\s*section10:\s*(\S+)", line)
-            if not match:
-                continue
-            self.report.counts["fault-row"] += 1
-            if rows is None:
-                self.problem(
-                    FAULTS_MANIFEST,
-                    lineno,
-                    f"`{FAULT_TABLE_DOC}` has no §{FAULT_TABLE_SECTION}, where the fault table that `section10:` numbers its rows from lives",
-                )
-                return
-            if match.group(1) not in rows:
-                shown = ", ".join(sorted(rows, key=int)) or "none"
-                self.problem(
-                    FAULTS_MANIFEST,
-                    lineno,
-                    f"`section10: {match.group(1)}` names no row of the fault table in `{FAULT_TABLE_DOC}` §{FAULT_TABLE_SECTION} (its rows: {shown}); give the row the fault is described in, or add the row to the table",
-                )
 
 
 _SYMBOL_ADVICE = "name the symbol as the code spells it now, or drop the reference"
