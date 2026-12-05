@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import conform, fixtures, model, spec_load
+from engine.pipeline import conform, emit_gpos, fixtures, geometry, model, spec_load
 from engine.pipeline.model import Condition, PolicyRecord
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec, load_spec
 
@@ -804,6 +804,12 @@ def test_codepoint_must_match_registry(tmp_path):
     text = MINIMAL_RUNE.replace("codepoint: 0xE670", "codepoint: 0xE671")
     error = load_tmp_error(tmp_path, {"qsIt": text})
     assert any("disagrees with the registry" in issue.message for issue in error.issues)
+
+
+def test_the_engines_height_tables_are_the_registrys(spec):
+    """`geometry.HEIGHT_Y` and `emit_gpos.CURS_HEIGHT_YS` copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
+    assert geometry.HEIGHT_Y == dict(spec.registry.heights)
+    assert emit_gpos.CURS_HEIGHT_YS == tuple(sorted(spec.registry.heights.values()))
 
 
 def _drawn(rows: int, y_offset: int = 0) -> str:

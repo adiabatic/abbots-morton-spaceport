@@ -91,15 +91,12 @@ def _endpoint_index(glyphs: Mapping[CellId, GlyphRecord]) -> dict[str, CellId]:
         index[_cell_label(cell)] = cell
         label = [cell.rune, cell.stance]
         if cell.entry is not None:
-            label.append(f"en-y{_HEIGHT_Y.get(cell.entry, cell.entry)}")
+            label.append(f"en-y{geometry.HEIGHT_Y.get(cell.entry, cell.entry)}")
         if cell.exit is not None:
-            label.append(f"ex-y{_HEIGHT_Y.get(cell.exit, cell.exit)}")
+            label.append(f"ex-y{geometry.HEIGHT_Y.get(cell.exit, cell.exit)}")
         label.extend(cell.adjustments)
         index[".".join(label)] = cell
     return index
-
-
-_HEIGHT_Y = {"baseline": 0, "x-height": 5, "y6": 6, "top": 8}
 
 
 def _resolve_endpoint(value, glyphs: Mapping[CellId, GlyphRecord], index: dict[str, CellId]) -> CellId | None:
