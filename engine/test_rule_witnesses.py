@@ -1,4 +1,4 @@
-"""Tests for rule certificates. The table builder emits each settlement rule with a certificate: a string completed from the shortest row chain that reaches a row the rule first-matches (`certificate.rs`). The build's witness stage (`run_build.run_rule_witnesses`, over `witness.check_rule_certificates`) settles each certificate through the crate and asserts that its rule fires. This is the reachability part of the checks that fail the build on a rule that can never fire. A rule that no string fires is dead code in the emitted FEA, which is a generator defect. The fold cannot check this, because its unreachable-rule check replays only the table's own rows, and a row is reachable only if its left state is. The worked example is the `qsNo.loop qsMay' qsMay …` rules, whose certificates run from ·Out+Tea·No·May·May to ones as long as ·Out+Tea·No·May·May·Gay·At·May. No affordable exhaustive sweep reaches that length (the per-edit sweep stops at `conform.SWEEP_MAX_LENGTH`), so the certificate is what keeps the check exact as the alphabet grows.
+"""Tests for rule certificates. The table builder emits each settlement rule with a certificate: a string completed from the shortest row chain that reaches a row the rule first-matches (`certificate.rs`). The build's witness stage (`run_build.run_rule_witnesses`, over the crate's `witness-rules`) settles each certificate and asserts that its rule fires, and `witness.check_rule_certificates` is the same check over one table in this process. This is the reachability part of the checks that fail the build on a rule that can never fire. A rule that no string fires is dead code in the emitted FEA, which is a generator defect. The fold cannot check this, because its unreachable-rule check replays only the table's own rows, and a row is reachable only if its left state is. The worked example is the `qsNo.loop qsMay' qsMay …` rules, whose certificates run from ·Out+Tea·No·May·May to ones as long as ·Out+Tea·No·May·May·Gay·At·May. No affordable exhaustive sweep reaches that length (the per-edit sweep stops at `conform.SWEEP_MAX_LENGTH`), so the certificate is what keeps the check exact as the alphabet grows.
 
 The stage runs in the build and not in this suite, because a certificate is a fact about the tables it was folded beside, and only the run that folded them can check it without first checking that the tables are current. A failing certificate fails the build gate, and `--gates-only` reuses tables that passed. This module tests the machinery on the mini fixture, without a font or a stamped artifact: both mini tables are certified rule for rule, a certificate that names the wrong text is reported, a table whose certificates do not cover its rules has none of them checked, the stage run in its own process writes what it writes in process, and every row the fold emits names sources among the certified rules, exactly one row per rule.
 
@@ -6,7 +6,6 @@ The emitted lookup is covered by construction: `emit_gsub._assert_fold_sources` 
 """
 
 import dataclasses
-import itertools
 import os
 from collections import Counter
 
@@ -17,25 +16,14 @@ from engine.pipeline import (
     emit_gsub,
     fixtures,
     kernel_exec,
-    row_delta,
     run_build,
     settle,
-    settle_memo_keys,
     witness,
 )
 from engine.pipeline.table import Rule
-from engine.test_conform import _held, _replay, _seed
+from engine.test_conform import _seed
 
 CONFIGS = ("default", "ss03")
-
-
-def _memo_files(memo: conform.SettleMemoFile) -> dict[str, tuple[bytes, int, int]]:
-    """Every file of `memo`'s output, its head and its parts, by name, with its bytes, inode and modification time."""
-    return {
-        path.name: (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns)
-        for path in sorted(memo.path.parent.glob(f"{memo.path.name}*"))
-        if path.is_file()
-    }
 
 
 @pytest.fixture(scope="module")
@@ -46,6 +34,14 @@ def spec():
 @pytest.fixture(scope="module")
 def tables(spec):
     return {config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS}
+
+
+@pytest.fixture(scope="module")
+def built(spec, tmp_path_factory):
+    """The mini tables as a build writes them, with the directory holding their settlement tables."""
+    out_dir = tmp_path_factory.mktemp("tables")
+    tables, _digests = run_build.build_tables(spec, out_dir, inputs="rule-witnesses-test")
+    return out_dir, tables
 
 
 @pytest.fixture(scope="module")
@@ -147,146 +143,79 @@ def test_a_rule_with_no_certificate_vouches_for_nothing(spec, tables, guard):
     assert "certificate(s) for" in report.failures[0]
 
 
-def test_the_witness_stage_writes_a_summary_and_no_settle_memo_byte(spec, tables, guard, tmp_path):
-    """The build stage over the mini tables writes one passing summary with a record per configuration, and no settle memo byte. A run with no file leaves none, so a second run over the same tables settles the same windows fresh again and serves none. A third run writes the second's summary again, so `witness_summary.json` stays in place, keeping its inode and its modification time, here set long ago so that any write would move it. A file another phase wrote, holding every window `default`'s certificates reach, serves them all, and keeps its bytes and its modification time."""
-    inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-    memos = conform.settle_memo_files(tmp_path, spec, inputs)
-    summary = run_build.run_rule_witnesses(spec, tables, tmp_path, inputs)
-    assert summary["pass"]
-    assert summary["failures"] == []
-    assert sorted(summary["configs"]) == sorted(CONFIGS)
-    for config in CONFIGS:
-        record = summary["configs"][config]
-        assert record["rules"] == record["witnessed"] == len(tables[config][0].rules)
-        assert record["fresh_windows"] and not record["served_windows"]
-        assert not memos[config].path.exists()
-    assert (tmp_path / "witness_summary.json").is_file()
-    again = run_build.run_rule_witnesses(spec, tables, tmp_path, inputs)
-    for config in CONFIGS:
-        record = again["configs"][config]
-        assert not record["served_windows"]
-        assert record["fresh_windows"] == summary["configs"][config]["fresh_windows"]
-        assert not _memo_files(memos[config])
-    written = tmp_path / "witness_summary.json"
+def test_the_witness_stage_certifies_every_rule_and_leaves_an_unchanged_summary_in_place(spec, built):
+    """The build stage (`run_build.run_rule_witnesses`) over the mini tables, whose rules the crate reads from the settlement tables the build wrote, writes one passing summary with a record per configuration: every rule fired on its certificate, and none is a guard rule. A second run writes the same summary, so `witness_summary.json` stays in place, keeping its inode and its modification time, here set long ago so that any write would move it."""
+    out_dir, tables = built
+    summary, peak = run_build.run_rule_witnesses(spec, tables, out_dir)
+    assert summary["pass"] and summary["failures"] == []
+    assert list(summary["configs"]) == list(tables)
+    for config, (decision, _joins) in tables.items():
+        assert summary["configs"][config] == {
+            "rules": len(decision.rules),
+            "witnessed": len(decision.rules),
+            "guards": 0,
+            "failures": [],
+        }
+    assert peak
+    written = out_dir / "witness_summary.json"
     os.utime(written, ns=(1_000_000_000, 1_000_000_000))
     inode = written.stat().st_ino
-    assert run_build.run_rule_witnesses(spec, tables, tmp_path, inputs) == again
+    assert run_build.run_rule_witnesses(spec, tables, out_dir)[0] == summary
     assert (written.stat().st_ino, written.stat().st_mtime_ns) == (inode, 1_000_000_000)
 
-    seeded = memos["default"]
-    certificates = sorted({witness._token_text(spec, tokens) for tokens in tables["default"][0].certificates})
-    windows: set = set()
-    for pile in (certificates[::2], certificates):
-        seed = conform._SettledWindowWalk(
-            spec, conform.features_for_config("default"), {}, guard, memo=seeded
-        )
-        seed.walk_many(pile)
-        if windows:
-            _replay(seeded, spec, _held(seed).items())
-        else:
-            assert _seed(seeded, seed)
-        windows |= set(seed.windows)
-    head = row_delta.read_head(seeded.path.parent, seeded.path.name)
-    assert head is not None and len(head.segments) == 1
-    for name in _memo_files(seeded):
-        os.utime(seeded.path.parent / name, ns=(1_000_000_000, 1_000_000_000))
-    standing = _memo_files(seeded)
-    served = run_build.run_rule_witnesses(spec, tables, tmp_path, inputs)["configs"]["default"]
-    assert served["served_windows"] == len(windows) and not served["fresh_windows"]
-    assert _memo_files(seeded) == standing
-    assert not _memo_files(memos["ss03"])
+
+def test_the_witness_stage_names_each_rule_its_certificate_does_not_fire(spec, built):
+    """A certificate replaced by a letter that is not its rule's input fails with that rule's index, under its own configuration, and every other rule is still checked. A table whose certificates are not one a rule has none of them checked. A guard certificate is settled under the configuration it names, which must be one of the stage's."""
+    out_dir, tables = built
+    decision, joins = tables["default"]
+    letters = _letters(spec)
+    index, foreign = next(
+        (index, rune)
+        for index, rule in enumerate(decision.rules)
+        for rune in sorted(letters)
+        if rune not in rule.input_glyph
+    )
+    certificates = list(decision.certificates)
+    certificates[index] = (foreign,)
+    poisoned = dataclasses.replace(decision, certificates=tuple(certificates))
+    summary, _peak = run_build.run_rule_witnesses(spec, {**tables, "default": (poisoned, joins)}, out_dir)
+    assert not summary["pass"] and len(summary["failures"]) == 1
+    assert summary["failures"][0].startswith(f"default rule {index} (")
+    assert summary["configs"]["default"]["witnessed"] == len(decision.rules) - 1
+    assert summary["configs"]["ss03"]["failures"] == []
+
+    short = dataclasses.replace(decision, certificates=decision.certificates[:-1])
+    summary, _peak = run_build.run_rule_witnesses(spec, {**tables, "default": (short, joins)}, out_dir)
+    assert not summary["pass"]
+    assert summary["configs"]["default"]["witnessed"] == 0
+    assert "certificate(s) for" in summary["failures"][0]
+
+    recast = lambda source: dataclasses.replace(
+        decision,
+        certificates=tuple((witness.GUARD_MARKER, source, *tokens) for tokens in decision.certificates),
+    )
+    summary, _peak = run_build.run_rule_witnesses(
+        spec, {**tables, "default": (recast("default"), joins)}, out_dir
+    )
+    assert summary["pass"], summary["failures"]
+    assert summary["configs"]["default"]["guards"] == len(decision.rules)
+    summary, _peak = run_build.run_rule_witnesses(
+        spec, {**tables, "default": (recast("ss09"), joins)}, out_dir
+    )
+    assert summary["configs"]["default"]["witnessed"] == 0
+    assert "names no configuration this check was given" in summary["failures"][0]
 
 
-def test_the_stage_in_a_process_of_its_own_writes_what_it_writes_in_process(
-    spec, tables, tmp_path, monkeypatch
-):
-    """The build runs the stage in one spawned worker (`run_build._spawn_rule_witnesses`), which gets the spec, the guard verdicts and the guard sources once, through its pool's initializer, and then one task a configuration, in the tables' order, each carrying that configuration's decision table without its join table and its read-only settle memo, submitted only once the task before it has returned. Over the mini tables it returns the summary the stage returns in this process, writes the same `witness_summary.json` and nothing else, and reports its own peak memory."""
-    inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-    here, apart = tmp_path / "here", tmp_path / "apart"
-    here.mkdir()
-    apart.mkdir()
-    summary = run_build.run_rule_witnesses(spec, tables, here, inputs)
-    submissions: list[tuple] = []
-    spawn_pool = run_build._spawn_pool
-
-    def recording_pool(*args, **kwargs):
-        pool = spawn_pool(*args, **kwargs)
-        submit = pool.submit
-        futures = []
-
-        def recorded(fn, *task, **rest):
-            assert all(
-                future.done() for future in futures
-            ), "a task was submitted before the one before it returned"
-            submissions.append(task)
-            futures.append(submit(fn, *task, **rest))
-            return futures[-1]
-
-        monkeypatch.setattr(pool, "submit", recorded)
-        return pool
-
-    monkeypatch.setattr(run_build, "_spawn_pool", recording_pool)
-    spawned, peak = run_build._spawn_rule_witnesses(spec, tables, apart, inputs)
-    assert summary["pass"] and spawned == summary
-    assert peak > 0
-    assert (apart / "witness_summary.json").read_bytes() == (here / "witness_summary.json").read_bytes()
-    assert sorted(path.name for path in apart.iterdir()) == sorted(path.name for path in here.iterdir())
-    assert sorted(path.name for path in apart.iterdir()) == ["witness_summary.json"]
-    memos = conform.settle_memo_files(apart, spec, inputs)
-    assert [config for config, _decision, _memo in submissions] == list(tables)
-    for config, decision, memo in submissions:
-        assert decision is tables[config][0]
-        assert memo == memos[config]
-
-
-def _memo_rows(memo, spec) -> set[tuple[str, ...]]:
-    """Return every window the file at `memo.path` holds, as the six-tuples of labels a walk keys on."""
-    store = conform._MemoStore()
-    store.load(memo, spec, None, lambda item: (item, "", ""))
-    try:
-        return {window for window, _outcome in store.items()}
-    finally:
-        store.close()
+def test_the_witness_stage_reads_the_rules_the_build_wrote(spec, built, tmp_path):
+    """The crate reads each configuration's rules from its settlement table under the build's directory, so a directory holding none is the crate's error, not a summary."""
+    _out_dir, tables = built
+    with pytest.raises(kernel_exec.KernelRunError, match="settlement-default.tsv"):
+        run_build.run_rule_witnesses(spec, tables, tmp_path)
+    assert not (tmp_path / "witness_summary.json").exists()
 
 
 def _ask_of(window) -> tuple[str, ...]:
     return (window[0],) + tuple(window[2:])
-
-
-def test_the_stage_loads_only_the_windows_its_certificates_can_ask(spec, tables, guard, tmp_path):
-    """The file is seeded as a full replay over every mini-alphabet string up to length 2 writes it, whole, which holds more windows than the certificates ask. The stage serves exactly the rows whose five settlement-independent slots are among its asks, and witnesses every rule, and afterwards each file holds the bytes it was seeded with. It settles fresh exactly the windows an unrestricted walk over the same file and texts settles, which shows the ask set covers everything the walk asks: a row the load dropped and the walk then needed would be settled again and counted fresh."""
-    inputs = settle_memo_keys.SettleMemoInputs(rune_digests={}, code="code", data="data")
-    memos = conform.settle_memo_files(tmp_path, spec, inputs)
-    alphabet = sorted(conform.spec_alphabet(spec))
-    texts = ["".join(combo) for length in (1, 2) for combo in itertools.product(alphabet, repeat=length)]
-    seeded = {}
-    standing = {}
-    for config in CONFIGS:
-        features = conform.features_for_config(config)
-        seed = conform._SettledWindowWalk(spec, features, {}, guard, memo=memos[config])
-        seed.walk_many(texts)
-        assert _seed(memos[config], seed)
-        seeded[config] = _memo_rows(memos[config], spec)
-        assert seeded[config] == set(seed.windows)
-        standing[config] = _memo_files(memos[config])
-    summary = run_build.run_rule_witnesses(spec, tables, tmp_path, inputs)
-    assert summary["pass"]
-    for config in CONFIGS:
-        decision = tables[config][0]
-        record = summary["configs"][config]
-        assert record["witnessed"] == record["rules"] == len(decision.rules)
-        pile = sorted({witness._token_text(spec, tokens) for tokens in decision.certificates})
-        asker = conform._SettledWindowWalk(spec, conform.features_for_config(config), {}, guard)
-        asks = asker.load_only_asked_by(pile)
-        kept = {window for window in seeded[config] if _ask_of(window) in asks}
-        assert 0 < len(kept) < len(seeded[config])
-        assert record["served_windows"] == len(kept)
-        unrestricted = conform._SettledWindowWalk(
-            spec, conform.features_for_config(config), {}, guard, memo=memos[config]
-        )
-        unrestricted.walk_many(pile)
-        assert record["fresh_windows"] == unrestricted.fresh_windows
-        assert _memo_files(memos[config]) == standing[config]
 
 
 def test_a_restricted_walk_settles_a_text_outside_its_asks_fresh_and_alike(spec, guard, tmp_path):
@@ -306,15 +235,6 @@ def test_a_restricted_walk_settles_a_text_outside_its_asks_fresh_and_alike(spec,
     assert restricted.walk(outside) == expected
     assert restricted.memo_windows == 0 and restricted.unasked_windows == len(seed.windows)
     assert restricted.fresh_windows == len(seed.windows) == len(restricted.windows)
-
-
-def test_the_witness_stage_names_the_failing_rule(spec, tables, tmp_path):
-    decision, joins = tables["default"]
-    poisoned = dataclasses.replace(decision, certificates=decision.certificates[:-1])
-    summary = run_build.run_rule_witnesses(spec, {"default": (poisoned, joins)}, tmp_path, None)
-    assert not summary["pass"]
-    assert summary["configs"]["default"]["witnessed"] == 0
-    assert "certificate(s) for" in summary["failures"][0]
 
 
 def test_mini_spec_emitted_rules_all_fold_from_certified_rules(spec, tables, guard):

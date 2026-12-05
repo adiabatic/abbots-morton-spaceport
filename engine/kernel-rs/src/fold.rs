@@ -2507,7 +2507,7 @@ fn replay<'a, R: KeyedRows<'a>>(
 }
 
 /// One rule as an error message names it: the input it rewrites, its five slots in replay order with `any` for an unconstrained one, the outcome it would write, and the first authored pointer that produced it.
-fn rule_repr(rule: &Rule) -> String {
+pub(crate) fn rule_repr(rule: &Rule) -> String {
     let slots: Vec<String> = rule.slots().iter().map(|slot| slot_repr(slot)).collect();
     let provenance = match rule.provenance.first() {
         Some(line) => python_repr(line),

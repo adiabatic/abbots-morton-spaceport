@@ -27,6 +27,7 @@ use crate::options::WindowOptions;
 use crate::replay;
 use crate::row_merge;
 use crate::stream::FixpointProduct;
+use crate::witness;
 
 /// One configuration to run: the token that names it (the `<config>` in its artifact filenames, its windows head's `config`, and the label on its timing lines) and the features the token resolves to.
 pub struct Configuration<'a> {
@@ -1038,6 +1039,71 @@ pub fn run_config_replay(
     Ok(ReplayAnswer {
         report: walked,
         timed,
+    })
+}
+
+/// One configuration's witness check with the diagnostic lines it produced.
+pub struct WitnessAnswer {
+    pub report: witness::Report,
+    pub timed: Vec<String>,
+}
+
+/// Checks every configuration's rules against their certificates ([`witness::check`]), at most `workers` at a time. Each configuration reads `<outdir>/settlement-<config>.tsv` back and its certificates from the path at its place in `certificates`, and settles under the enumeration's two engine mode flags, as a replay does. Every configuration can name any other as the source of a guard certificate, so each check takes the whole list and its spellings.
+pub fn run_configs_witness(
+    index: &SpecIndex,
+    configs: &[Configuration<'_>],
+    modes: EnumerationModes,
+    outdir: &Path,
+    certificates: &[&Path],
+    workers: usize,
+    report: Report,
+) -> Result<Vec<WitnessAnswer>, String> {
+    let named: Vec<(&str, &[Sym])> = configs
+        .iter()
+        .map(|config| (config.token, config.features.as_slice()))
+        .collect();
+    let spellings = Spellings::new(index, named.iter().copied());
+    let engine_modes = EngineModes {
+        simulated_prospect: modes.simulated_prospect,
+        follower_prefer_slots: modes.follower_prefer_slots,
+        ..EngineModes::default()
+    };
+    claim_all(configs, workers, |config| {
+        let token = config.token;
+        let started = Instant::now();
+        let receiver = named
+            .iter()
+            .position(|(other, _)| *other == token)
+            .expect("a claimed configuration is one of the list");
+        let answer = (|| {
+            let settlement = outdir.join(format!("settlement-{token}.tsv"));
+            let text = std::fs::read_to_string(&settlement)
+                .map_err(|error| format!("{}: {error}", settlement.display()))?;
+            let rules = artifacts::read_settlement_tsv(&text)
+                .map_err(|error| format!("{}: {error}", settlement.display()))?;
+            let certified = witness::read_certificates_at(certificates[receiver])?;
+            Ok(witness::check(
+                index,
+                &named,
+                &spellings,
+                receiver,
+                engine_modes,
+                &rules,
+                &certified,
+            ))
+        })()
+        .map_err(|error: String| format!("{token}: {error}"))?;
+        let mut timed = Vec::new();
+        if report.timings {
+            timed.push(timing_line(
+                &format!("rule_witnesses[{token}]"),
+                started.elapsed(),
+            ));
+        }
+        Ok(WitnessAnswer {
+            report: answer,
+            timed,
+        })
     })
 }
 

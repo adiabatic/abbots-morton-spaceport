@@ -486,6 +486,35 @@ impl<'i> Walk<'i> {
         at_horizon || (last < at + 4 && rights[last - at] == self.labels.edge)
     }
 
+    /// The six labels a rule reads at each letter of the text last walked ([`Walk::walk_text`]), whose formed stream is `formed`, in order: the input's label, or after a ZWNJ its locked copy's ([`Walk::locked_label`]), the left's, which is the edge's, a boundary's own or the settled cell's, and the four rights' ([`Walk::window_rights`]). These are the labels the walk keyed each window by, with the input as a rule's input slot reads it. A boundary has no window.
+    pub(crate) fn rule_windows(&mut self, formed: &[RightToken]) -> Vec<[u32; 6]> {
+        let labels: Vec<u32> = formed
+            .iter()
+            .map(|token| self.token_label(*token))
+            .collect();
+        let mut windows: Vec<[u32; 6]> = Vec::with_capacity(formed.len());
+        for (at, token) in formed.iter().enumerate() {
+            let Some(rune) = token.rune() else {
+                continue;
+            };
+            let left = match at {
+                0 => self.labels.edge,
+                _ => match self.stream[at - 1] {
+                    Some(id) => self.id_labels[id.index()],
+                    None => labels[at - 1],
+                },
+            };
+            let input = if at > 0 && formed[at - 1] == ZWNJ {
+                self.locked_label(rune)
+            } else {
+                labels[at]
+            };
+            let [right1, right2, right3, right4] = self.window_rights(&labels, at);
+            windows.push([input, left, right1, right2, right3, right4]);
+        }
+        windows
+    }
+
     pub(crate) fn token_label(&mut self, token: RightToken) -> u32 {
         if let Some(rune) = token.rune()
             && let Some(&label) = self.input_labels.get(&rune)

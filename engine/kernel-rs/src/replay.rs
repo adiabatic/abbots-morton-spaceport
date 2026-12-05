@@ -112,7 +112,7 @@ fn coded_alphabet(index: &SpecIndex) -> Result<Vec<(i64, RightToken)>, String> {
 }
 
 /// One modeled rune's code point: its own record's, else its registry family's.
-fn codepoint_of(index: &SpecIndex, name: Sym) -> Option<i64> {
+pub(crate) fn codepoint_of(index: &SpecIndex, name: Sym) -> Option<i64> {
     let rune = index.rune(name)?;
     rune.codepoint.or_else(|| {
         index

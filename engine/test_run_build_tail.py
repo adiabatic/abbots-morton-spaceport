@@ -126,7 +126,7 @@ def _stub_gates(
     on_witnesses=None,
     on_emitted=None,
 ):
-    """Stubs the three table-only stages as recorders: each appends its start and end to `events`, calls its hook in between, and returns the summary it was given. The witness stage is stubbed where the branch spawns its process (`_spawn_rule_witnesses`), so no process starts, and its stub reports a peak of zero. The table build is stubbed too, so no crate runs."""
+    """Stubs the three table-only stages as recorders: each appends its start and end to `events`, calls its hook in between, and returns the summary it was given. The witness stage is stubbed where the branch runs it (`run_rule_witnesses`), so no crate process starts, and its stub reports a peak of zero. The table build is stubbed too, so no crate runs."""
     monkeypatch.setattr(
         run_build,
         "build_tables",
@@ -143,7 +143,7 @@ def _stub_gates(
         events.append("replay:done")
         return dict(replay)
 
-    def spawn_rule_witnesses(spec, tables, out_dir, memo_inputs):
+    def run_rule_witnesses(spec, tables, out_dir):
         events.append("witnesses:start")
         if on_witnesses is not None:
             on_witnesses()
@@ -161,7 +161,7 @@ def _stub_gates(
         return dict(emitted)
 
     monkeypatch.setattr(run_build, "run_replay_strings", run_replay_strings)
-    monkeypatch.setattr(run_build, "_spawn_rule_witnesses", spawn_rule_witnesses)
+    monkeypatch.setattr(run_build, "run_rule_witnesses", run_rule_witnesses)
     monkeypatch.setattr(run_build, "run_emitted_order", run_emitted_order)
 
 

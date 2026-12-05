@@ -2296,3 +2296,186 @@ fn a_memo_index_writes_the_index_a_memo_compare_probes() {
         );
     }
 }
+
+/// One configuration's certificates as `witness-rules` reads them, a line a rule with its tokens separated by tabs, taken from the head line of the window file a table build wrote under `outdir`.
+fn certificates_of(outdir: &Path, token: &str) -> Vec<String> {
+    let windows = std::fs::read_to_string(outdir.join(format!("windows-{token}.tsv")))
+        .expect("the build wrote the enumeration");
+    let head = windows
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("# ams-windows/3\t"))
+        .expect("a head line");
+    let head: serde_json::Value = serde_json::from_str(head).expect("the head is JSON");
+    head["certificates"]
+        .as_array()
+        .expect("the head lists its certificates")
+        .iter()
+        .map(|certificate| {
+            let tokens: Vec<&str> = certificate
+                .as_array()
+                .expect("a certificate is a token list")
+                .iter()
+                .map(|token| token.as_str().expect("a token is text"))
+                .collect();
+            tokens.join("\t")
+        })
+        .collect()
+}
+
+/// `witness-rules` reads each configuration's rules from the settlement table a build wrote and its certificates from the path `--certificates=` names, and answers one line a configuration: every rule of the fixture's two tables fires on its certificate. A certificate replaced by another rule's is one failure of its configuration, named by its rule, and leaves the exit status 0. A configuration without its certificates, certificates for a configuration not asked for, and the cache stats are usage errors, and a certificates path that does not open exits 1.
+#[test]
+fn a_witness_check_answers_each_configurations_rules_and_names_the_ones_that_do_not_fire() {
+    let root = scratch("cli-witness");
+    let spec = spec_at(&root);
+    let outdir = root.join("tables");
+    let built = run(&[
+        "build-tables",
+        word(&spec),
+        word(&outdir),
+        "--configs=default,ss03",
+        "--inputs=cli-stamp",
+        "--threads=2",
+    ]);
+    assert!(built.status.success(), "{}", stderr_of(&built));
+    let mut flags: Vec<String> = Vec::new();
+    let mut rules: Vec<usize> = Vec::new();
+    for token in CONFIGS {
+        let certificates = certificates_of(&outdir, token);
+        rules.push(certificates.len());
+        let path = root.join(format!("certificates-{token}.tsv"));
+        std::fs::write(&path, certificates.join("\n") + "\n").expect("the scratch takes them");
+        flags.push(format!("--certificates={token}={}", word(&path)));
+    }
+    let witnessed = run(&[
+        "witness-rules",
+        word(&spec),
+        word(&outdir),
+        "--configs=default,ss03",
+        &flags[0],
+        &flags[1],
+        "--threads=2",
+    ]);
+    assert_eq!(
+        witnessed.status.code(),
+        Some(0),
+        "{}",
+        stderr_of(&witnessed)
+    );
+    assert!(witnessed.stderr.is_empty(), "{}", stderr_of(&witnessed));
+    let expected: String = CONFIGS
+        .iter()
+        .zip(&rules)
+        .map(|(token, rules)| {
+            format!(
+                "{{\"config\":\"{token}\",\"rules\":{rules},\"witnessed\":{rules},\"guards\":0,\"failures\":[]}}\n"
+            )
+        })
+        .collect();
+    assert!(rules.iter().all(|rules| *rules > 0));
+    assert_eq!(String::from_utf8_lossy(&witnessed.stdout), expected);
+
+    let timed = run(&[
+        "witness-rules",
+        word(&spec),
+        word(&outdir),
+        "--configs=default,ss03",
+        &flags[0],
+        &flags[1],
+        "--timings",
+    ]);
+    assert_eq!(timed.stdout, witnessed.stdout);
+    let phases: Vec<String> = stderr_of(&timed)
+        .lines()
+        .map(|line| timing_phase(line).to_owned())
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "spec_parse",
+            "rule_witnesses[default]",
+            "rule_witnesses[ss03]",
+            "rule_witnesses_total"
+        ]
+    );
+
+    let mut swapped = certificates_of(&outdir, "ss03");
+    let last = swapped.len() - 1;
+    let other = (0..last)
+        .find(|position| swapped[*position] != swapped[last])
+        .expect("two rules of the fixture have different certificates");
+    swapped[last] = swapped[other].clone();
+    let poisoned = root.join("certificates-poisoned.tsv");
+    std::fs::write(&poisoned, swapped.join("\n") + "\n").expect("the scratch takes them");
+    let poisoned_flag = format!("--certificates=ss03={}", word(&poisoned));
+    let failed = run(&[
+        "witness-rules",
+        word(&spec),
+        word(&outdir),
+        "--configs=default,ss03",
+        &flags[0],
+        &poisoned_flag,
+    ]);
+    assert_eq!(failed.status.code(), Some(0), "{}", stderr_of(&failed));
+    let answers: Vec<serde_json::Value> = String::from_utf8_lossy(&failed.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("an answer is JSON"))
+        .collect();
+    assert_eq!(answers[0]["failures"].as_array().map(Vec::len), Some(0));
+    let failures = answers[1]["failures"].as_array().expect("a failure list");
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].as_str().is_some_and(|failure| failure
+            .starts_with(&format!("ss03 rule {last} ("))
+            && failure.ends_with("and never this one")),
+        "{failures:?}"
+    );
+    assert_eq!(answers[1]["witnessed"].as_u64(), Some(rules[1] as u64 - 1));
+
+    let absent = format!(
+        "--certificates=ss03={}",
+        word(&root.join("certificates-absent.tsv"))
+    );
+    let unread = run(&[
+        "witness-rules",
+        word(&spec),
+        word(&outdir),
+        "--configs=default,ss03",
+        &flags[0],
+        &absent,
+    ]);
+    assert_eq!(unread.status.code(), Some(1));
+    assert!(
+        stderr_of(&unread).contains("certificates-absent.tsv"),
+        "{}",
+        stderr_of(&unread)
+    );
+    let stray = flags[1].replace("=ss03=", "=ss05=");
+    for tail in [
+        vec!["--configs=default,ss03", flags[0].as_str()],
+        vec!["--configs=default", flags[0].as_str(), flags[1].as_str()],
+        vec!["--configs=default,ss03", flags[0].as_str(), stray.as_str()],
+        vec![
+            "--configs=default,ss03",
+            flags[0].as_str(),
+            flags[1].as_str(),
+            "--cache-stats",
+        ],
+        vec![
+            "--configs=default,ss03",
+            flags[0].as_str(),
+            flags[1].as_str(),
+            "--max-length=2",
+        ],
+    ] {
+        let mut arguments = vec!["witness-rules", word(&spec), word(&outdir)];
+        arguments.extend(&tail);
+        let output = run(&arguments);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{tail:?} is a usage error: {}",
+            stderr_of(&output)
+        );
+    }
+}

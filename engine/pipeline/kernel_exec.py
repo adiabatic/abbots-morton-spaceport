@@ -12,6 +12,8 @@ The table build's width is limited by memory, because a live configuration holds
 
 `guard_sweep` runs `guard-sweep` once and returns the complete mapping from `(ligature, first raw slot, second raw slot)` to the configuration-independent formation verdict. It is memoized per spec identity, so a process sweeps a spec once however many callers ask. `guard_sweep_under` returns the same mapping for one named configuration instead of quantifying over the powerset. It is not memoized, because only tests read it; they compare each configuration's verdicts with the quantified ones.
 
+`witness_rules` is the witness stage's check (`run_build.run_rule_witnesses`): it hands the crate's `witness-rules` each configuration's certificates through a pipe and returns how many of its rules fired on them and which did not.
+
 `memo_compare` is the settle memo's compare for a full replay's absorb (`conform.compare_replay`): it hands the crate's `memo-compare` each standing part's columns, index and filter and the refill's rows through pipes, written from views over the caller's mappings and columns, and returns the flags the segment is laid out from. `memo_index` builds a settle memo part's probe index with the crate's `memo-index` (`conform._memo_index`): the part's six key columns go in through a pipe and the index comes back through another, read straight into the caller's memory.
 
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
@@ -1226,6 +1228,80 @@ def replay_emitted(
 def _strip_segment_header(stream: gzip.GzipFile, *, read: row_delta.Head, number: int) -> None:
     """Read segment `number`'s header line from its decompressed stream and check it against the head that lists it, a merge by key included (`row_delta.check_segment_header`)."""
     row_delta.check_segment_header(stream.readline(), read.output, read.generation, number, read.merge)
+
+
+WITNESS_COUNTS = ("rules", "witnessed", "guards")
+"""The counts the crate's `witness-rules` answer line carries beside the configuration and its failures, in the order it writes them."""
+
+
+def witness_rules(
+    spec: ResolvedSpec,
+    out_dir: Path,
+    certificates: Mapping[str, Sequence[Sequence[str]]],
+    *,
+    threads: int,
+    timings: bool = False,
+) -> tuple[dict[str, dict], ReapedPeaks]:
+    """Check that every rule of each configuration's table under `out_dir` fires on its certificate, with the crate's `witness-rules` subcommand (`engine/kernel-rs/src/witness.rs`), and return each configuration's record, `{rules, witnessed, guards, failures}`, in `certificates`' order, beside the crate process's peaks. `certificates` maps each configuration to its certificates in rule order, each a token stream, as its windows head lists them; they reach the crate on a pipe a configuration (`_InheritedPipes`), a line a rule with its tokens separated by tabs. The crate reads each configuration's `settlement-<config>.tsv` itself, settles each certificate's tokens with its own engine under the settlement flags, a guard rule's under the configuration its certificate names, and first-matches the rules at each letter, `threads` configurations at once.
+
+    A rule that does not fire is one line of its configuration's `failures` and no error here: the caller decides what a failure fails. A failure the CLI contract distinguishes, or an answer that names other configurations than the ones asked for, raises `KernelRunError`. With `timings` the crate's `[t]` lines are copied to this process's stderr.
+    """
+    spec_path = _spec_dump(spec)
+    ensure_built()
+    configs = list(certificates)
+    inputs = {
+        config: _feed_bytes("".join("\t".join(tokens) + "\n" for tokens in certificates[config]).encode())
+        for config in configs
+    }
+    with _InheritedPipes(inputs) as pipes:
+        arguments = [
+            str(BINARY),
+            "witness-rules",
+            str(spec_path),
+            str(out_dir),
+            f"--configs={','.join(configs)}",
+            *(f"--certificates={config}={pipes.path(config)}" for config in configs),
+            f"--threads={threads}",
+            *settlement_flags(),
+        ]
+        if timings:
+            arguments.append("--timings")
+        finished, peaks = _run_kernel_reaped(arguments, "witness-rules", timeout=TIMEOUT, pipes=pipes)
+    errors = finished.stderr.decode(errors="replace").strip()
+    if finished.returncode == 2:
+        raise KernelRunError(
+            f"kernel does not support witness-rules yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
+        )
+    if finished.returncode != 0:
+        raise KernelRunError(f"the kernel exited {finished.returncode} on witness-rules: {errors}")
+    _forward_stderr(errors, timings, arguments, verb="witness-rules")
+    try:
+        answers = [json.loads(line) for line in finished.stdout.decode().splitlines()]
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise KernelRunError(f"the kernel's witness-rules answer is not JSON lines: {error}") from None
+    keys = {"config", *WITNESS_COUNTS, "failures"}
+    if (
+        any(not isinstance(answer, dict) or set(answer) != keys for answer in answers)
+        or [answer["config"] for answer in answers] != configs
+        or any(
+            not isinstance(answer["failures"], list)
+            or any(type(answer[count]) is not int for count in WITNESS_COUNTS)
+            for answer in answers
+        )
+    ):
+        raise KernelRunError(
+            f"witness-rules answered {finished.stdout[:200]!r} where one {{config, {', '.join(WITNESS_COUNTS)}, failures}} line for each of {configs} was asked for"
+        )
+    return (
+        {
+            answer["config"]: {
+                **{count: answer[count] for count in WITNESS_COUNTS},
+                "failures": [str(failure) for failure in answer["failures"]],
+            }
+            for answer in answers
+        },
+        peaks,
+    )
 
 
 MEMO_COMPARE_FORMAT = "ams-memo-compare/1"

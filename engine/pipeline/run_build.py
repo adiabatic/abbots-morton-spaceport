@@ -2,7 +2,7 @@
 
 First, `build_tables` builds the decision and join tables for every settlement configuration (`conform.SETTLEMENT_CONFIGS`) in one kernel-crate process. It enumerates and folds `default` first and each other configuration as a delta over `default`'s memo. As it folds each configuration it checks first-match-wins against the rows, writes the TSVs, writes one certificate per rule built from the table's row chains, and writes the window enumeration stamped with the fingerprint of its sources, as the rows that differ from the previous build's where there is one. `--conform-only` takes its glyph inventory from that enumeration's head file and stops with an error when it is stale or missing. Each configuration's windows head is committed on a background pool once its payload is written. A bare run runs the crate only when its input has moved since the last green run: when the table-reuse record a green run leaves under engine/out/build holds the same key (`table_reuse_lines`: the spec dump, the binary, the crate's sources and the roster, the table build's driver in this file, the configurations and the mode flags) and every table file still has the raw digest it records, the build re-stamps each configuration's head file with this run's sources instead, and its tables are byte for byte what the crate would write (`build_tables`). Every later stage below runs over them as over a build's, the string replay and the shipped-order walk included.
 
-Two branches then run over the tables. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay (`run_replay_strings`, recorded in `replay_summary.json`), which walks every configuration's stored rules over every text up to `REPLAY_MAX_LENGTH` against the crate's own settlement, then the witness stage (`_spawn_rule_witnesses`, in a spawned worker of its own handed one configuration's decision table at a time, the step `run_rule_witnesses` runs in process, recorded in `witness_summary.json`), which settles every certificate and checks that its rule fires. Beside those two it runs the shipped-order walk (`run_emitted_order`), where each configuration's walk waits for that configuration's pack. The glyph chain (`_run_glyph_chain`, on the calling thread) mints the glyphs (settled cells named by their cell labels, the raw cmap glyphs, the marker, locked and ss10 copies, the glyphs the variation sequences select, `mint_variation_glyphs`, and the namer dot pair), runs the kern stage (engine/pipeline/kern.py, which writes `kern.tsv`), runs the defect gates under the reviewed allow-list with every kerned break at its kerned offset, emits GSUB and GPOS (the kern lookup among them, and `behavior_classes.json`, the record key `engine/tools/deep_sweep.py` reads), compiles the font, runs read-back (engine/pipeline/readback.py), and writes `kern-classes.json`, the kern lookup's classes the conformance sweep checks shaped breaks against, and on a build `kern-inventory.json`, the review app's kerning view's data (engine/pipeline/kern_inventory.py). The font is the whole Senior Regular, as `make all` ships it (`compile_font`: the rune glyphs with the Latin, Shavian, punctuation and symbol glyphs, the metadata, the variation sequences and the Latin `kern`, `ccmp` and `mark` features of glyph_data/), and Bold beside it as `BOLD_FONT`, which shares Regular's packed layout tables, so every gate below runs on the bytes that ship. Read-back re-parses the written font, checks it against the emitters' plan, and checks the GSUB's uint16 subtable-offset headroom against its floor and the settlement lookup's largest packed group against its ceiling in the same parse. Its `[t] readback` line ends with HEAD's short commit id and the settlement lookup's size figures (`readback.budget_figures`), so the timings journal keeps them for every build and `make cycle-timings ARGS='--by-commit'` lists them.
+Two branches then run over the tables. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay (`run_replay_strings`, recorded in `replay_summary.json`), which walks every configuration's stored rules over every text up to `REPLAY_MAX_LENGTH` against the crate's own settlement, then the witness stage (`run_rule_witnesses`, one `witness-rules` crate process over every configuration, recorded in `witness_summary.json`), which settles every certificate and checks that its rule fires. Beside those two it runs the shipped-order walk (`run_emitted_order`), where each configuration's walk waits for that configuration's pack. The glyph chain (`_run_glyph_chain`, on the calling thread) mints the glyphs (settled cells named by their cell labels, the raw cmap glyphs, the marker, locked and ss10 copies, the glyphs the variation sequences select, `mint_variation_glyphs`, and the namer dot pair), runs the kern stage (engine/pipeline/kern.py, which writes `kern.tsv`), runs the defect gates under the reviewed allow-list with every kerned break at its kerned offset, emits GSUB and GPOS (the kern lookup among them, and `behavior_classes.json`, the record key `engine/tools/deep_sweep.py` reads), compiles the font, runs read-back (engine/pipeline/readback.py), and writes `kern-classes.json`, the kern lookup's classes the conformance sweep checks shaped breaks against, and on a build `kern-inventory.json`, the review app's kerning view's data (engine/pipeline/kern_inventory.py). The font is the whole Senior Regular, as `make all` ships it (`compile_font`: the rune glyphs with the Latin, Shavian, punctuation and symbol glyphs, the metadata, the variation sequences and the Latin `kern`, `ccmp` and `mark` features of glyph_data/), and Bold beside it as `BOLD_FONT`, which shares Regular's packed layout tables, so every gate below runs on the bytes that ship. Read-back re-parses the written font, checks it against the emitters' plan, and checks the GSUB's uint16 subtable-offset headroom against its floor and the settlement lookup's largest packed group against its ceiling in the same parse. Its `[t] readback` line ends with HEAD's short commit id and the settlement lookup's size figures (`readback.budget_figures`), so the timings journal keeps them for every build and `make cycle-timings ARGS='--by-commit'` lists them.
 
 `full_run` then runs the Manual-pin gate (engine/pipeline/run_build_gates.py) and joins the table-only branch before it decides the build gate. The join raises the first failure in serial order (the packing, the replay, the witnesses, the shipped order), and any of those is raised in place of a glyph-chain failure, so a failing build reports what a serial build would.
 
@@ -64,7 +64,6 @@ from engine.pipeline import (
     settle_memo_keys,
     spec_load,
     surface,
-    witness,
 )
 from engine.pipeline import table as table_module
 from engine.pipeline.labels import features_for_config
@@ -77,7 +76,7 @@ from engine.pipeline.model import (
     relevant_marker_features,
     ss10_copy_name,
 )
-from engine.pipeline.settle import FormationGuard, cell_label
+from engine.pipeline.settle import cell_label
 from engine.pipeline.spec_load import load_default_spec
 from engine.pipeline.table import DecisionTable
 from engine.tools import console
@@ -111,7 +110,7 @@ def _spawn_pool(
     initializer: Callable[..., None] | None = None,
     initargs: tuple = (),
 ) -> ProcessPoolExecutor:
-    """Return a spawn pool of at most `jobs` workers and at most `units`, the number of tasks the caller submits. A full string replay submits one task per configuration to a pool as wide, with an `initializer` that hands each worker the replay's shared state (`_replay_worker_init`). The witness stage submits one task per configuration, one at a time, to a pool of one worker, whose `initializer` hands it what every configuration shares (`_rule_witnesses_init`)."""
+    """Return a spawn pool of at most `jobs` workers and at most `units`, the number of tasks the caller submits. A full string replay submits one task per configuration to a pool as wide, with an `initializer` that hands each worker the replay's shared state (`_replay_worker_init`)."""
     workers = max(1, min(jobs, units))
     return ProcessPoolExecutor(
         max_workers=workers,
@@ -1210,9 +1209,9 @@ def _run_table_gates(
     replay_threads: int | None,
     state: _TableGateState,
 ) -> None:
-    """Run the table-only branch on one background thread beside the glyph chain. The string replay runs first, at its own width (`replay_threads`, or the width `_replay_threads` derives from `kernel_exec.REPLAY_PEAK_BYTES`), and the witness stage runs after it, in one spawned process this thread waits on (`_spawn_rule_witnesses`). The order matters: a full replay refills each configuration's settle memo, writing a segment of what its refill changed, the head alone when nothing changed, or a whole base (`replay_and_absorb`, `conform.read_replay_memo`, `conform.compare_replay`), and the witness stage then loads the rows of that memo its certificates can ask for and writes nothing back (`conform._SettledWindowWalk.load_only_asked_by`). The `[t] replay_strings` line names the walk's scope, `scope=full` when it walked every text and `scope=narrowed` when `replay_families` narrowed it to the texts of the changed runes (or to none, when nothing changed), before the process's peak (`rss_token`); the timings journal keeps it (`cycle_timings.REPLAY_TOKENS`).
+    """Run the table-only branch on one background thread beside the glyph chain. The string replay runs first, at its own width (`replay_threads`, or the width `_replay_threads` derives from `kernel_exec.REPLAY_PEAK_BYTES`), and the witness stage runs after it, in one crate process this thread waits on (`run_rule_witnesses`), so a table the replay finds incomplete fails on that finding. A full replay also refills each configuration's settle memo, writing a segment of what its refill changed, the head alone when nothing changed, or a whole base (`replay_and_absorb`, `conform.read_replay_memo`, `conform.compare_replay`). The `[t] replay_strings` line names the walk's scope, `scope=full` when it walked every text and `scope=narrowed` when `replay_families` narrowed it to the texts of the changed runes (or to none, when nothing changed), before the process's peak (`rss_token`); the timings journal keeps it (`cycle_timings.REPLAY_TOKENS`).
 
-    The witness stage's walk is CPU-bound Python, so it gets a process of its own. On a thread of run_build's process it would hold the interpreter lock that the main thread needs for the glyph chain and slow it. The process runs one serial walk over the configurations. A process per configuration would need a memory-derived width of its own (`doc/parallelism.md`). This thread runs the formation-guard sweep (`kernel_exec.guard_sweep`, one sweep per spec in run_build's process) and keys the settle memos once, and the process gets the spec, the guard verdicts and every configuration's reachable cells once, then one configuration's decision table and read-only settle memo at a time (`_spawn_rule_witnesses`), so it holds one table at a time. It writes no settle memo byte, and this thread writes `witness_summary.json` once the last configuration has returned. Its `[t] rule_witnesses[<config>]` lines go to the stdout it inherits, and the `[t] rule_witnesses` line this thread prints carries its peak memory (`rss_token`).
+    The witness stage is the crate's (`kernel_exec.witness_rules`): one `witness-rules` process reads every configuration's settlement table from `out_dir` and its certificates from a pipe, and checks the configurations on threads of its own, up to the cores (`_core_bound_threads`), each with its own engine. It reads no settle memo and writes nothing, and this thread writes `witness_summary.json` once it has answered. Its `[t] rule_witnesses[<config>]` lines are copied to this process's stderr, and the `[t] rule_witnesses` line this thread prints carries the rules it checked, how many fired and how many of those are guard rules, with the process's peak memory (`rss_token`).
 
     When `inputs` is given, the shipped-order walks run on a thread of their own beside that sequence, one walk per configuration up to the cores (`_core_bound_threads`, from the configuration count and the cores, not from the build's width), each waiting for its own configuration's pack (`Packing.wait`). The packing is closed here after the last walk. Nothing is raised from this thread: each stage's exception is stored in `state`, and `TableGates` raises the first one in serial order.
     """
@@ -1244,8 +1243,21 @@ def _run_table_gates(
 
             console.phase("rule_witnesses")
             start = time.perf_counter()
-            witness_summary, witness_peak = _spawn_rule_witnesses(spec, tables, out_dir, memo_inputs)
-            console.timing("rule_witnesses", time.perf_counter() - start, rss_token(witness_peak))
+            witness_summary, witness_peak = run_rule_witnesses(spec, tables, out_dir)
+            checked = witness_summary["configs"].values()
+            console.timing(
+                "rule_witnesses",
+                time.perf_counter() - start,
+                " ".join(
+                    [
+                        *(
+                            f"{count}={sum(record[count] for record in checked)}"
+                            for count in kernel_exec.WITNESS_COUNTS
+                        ),
+                        *([rss_token(witness_peak)] if witness_peak is not None else []),
+                    ]
+                ),
+            )
             if not witness_summary["pass"]:
                 raise conform.WitnessError(
                     f"{len(witness_summary['failures'])} rule(s) whose certificate does not fire them; see {out_dir / 'witness_summary.json'}"
@@ -2114,130 +2126,30 @@ def report_replay(replayed: FullReplay, memos: Mapping[str, conform.SettleMemoFi
 
 
 def run_rule_witnesses(
-    spec: ResolvedSpec,
-    tables: Mapping[str, tuple | DecisionTable],
-    out_dir: Path,
-    memo_inputs: settle_memo_keys.SettleMemoInputs | None,
-) -> dict:
-    """Run the witness stage in this process: settle every configuration's certificates through the crate and check that each rule fires on its own certificate (`witness.check_rule_certificates`). This is the reachability half of the checks that fail the build on a rule that can never fire: the crate's fold fails on a rule no replayed row first-matches, and this fails on a rule whose replayed row no string reaches, which is what a wrong slot restriction in the worklist would produce. It runs here, on the tables the build just folded, because the certificates describe those tables; `--gates-only` reuses tables this stage already passed.
+    spec: ResolvedSpec, tables: Mapping[str, tuple | DecisionTable], out_dir: Path
+) -> tuple[dict, int | None]:
+    """Run the witness stage: check that each rule of every configuration's table fires on its own certificate, with the crate's `witness-rules` subcommand (`kernel_exec.witness_rules`, `engine/kernel-rs/src/witness.rs`), which settles each certificate with its own engine and first-matches the rules the build wrote at `out_dir`. This is the reachability half of the checks that fail the build on a rule that can never fire: the crate's fold fails on a rule no replayed row first-matches, and this fails on a rule whose replayed row no string reaches, which is what a wrong slot restriction in the worklist would produce. It runs here, on the tables the build just folded, because the certificates describe those tables; `--gates-only` reuses tables this stage already passed.
 
-    Each configuration's walk reads the settle memo that the string replay fills (`conform.settle_memo_files`, keyed per family from `memo_inputs`), so a window the last full replay settled is served from the file while no rune it names has changed since. After a full replay the walk serves the certificate windows the replay's texts reach from the file the replay just wrote, and settles the rest. The certificates ask for a small part of the file, so the walk loads only the rows its certificate texts can ask for (`conform._SettledWindowWalk.load_only_asked_by`). The walk keeps what it settles in its own `windows` for the rest of its configuration's check and writes neither the file nor a part, so this stage writes no settle memo byte. It settles again on every pass the certificate windows that no replay text reaches, and, after a narrowed replay, which writes no memo, the windows that name a family edited since the last full replay. A caller with its own spec has no memo inputs and no memo, and settles everything.
-
-    `tables` maps each configuration to its decision table, alone or with its join table, which this stage never reads. `_witness_inputs` lifts what every configuration shares out of the per-configuration step and computes it once, and `_witness_config` is that step, which the stage's spawned worker runs too (`_rule_witnesses_child`), so this function and `_spawn_rule_witnesses` give the same summary over the same tables and files. The summary is written to `witness_summary.json` (`_witness_summary`); a failure is raised at the join, ahead of any glyph-chain failure. The build runs this stage in a spawned process of its own (`_spawn_rule_witnesses`), which the table-only branch (`_run_table_gates`) starts after the string replay, so it can load the file the replay wrote. Nothing else writes a shared file while this stage runs, so it reads each file as the replay left it.
+    `tables` maps each configuration to its decision table, alone or with its join table, and the stage reads each table's certificates and nothing else of it. One crate process checks every configuration, as many at once as `_core_bound_threads` allows, and its `[t] rule_witnesses[<config>]` lines go to this process's stderr. The summary is written to `witness_summary.json` (`_witness_summary`) and returned beside the crate process's resident peak; a failure is raised at the join, ahead of any glyph-chain failure.
     """
-    shared, decisions, memos = _witness_inputs(spec, tables, out_dir, memo_inputs)
-    records = {
-        config: _witness_config(shared, config, decision, memos.get(config))
-        for config, decision in decisions.items()
+    certificates = {
+        config: (entry[0] if isinstance(entry, (tuple, list)) else entry).certificates
+        for config, entry in tables.items()
     }
-    return _witness_summary(out_dir, records)
-
-
-@dataclass(frozen=True)
-class _WitnessShared:
-    """What every configuration's step of the witness stage reads besides its own decision table and settle memo: the spec, the crate's formation-guard verdicts, and every configuration's reachable cells, which a guard certificate's walk under that configuration reads (`witness.guard_sources`). `_witness_inputs` computes it once, and the stage's worker gets it once, through its pool's initializer (`_rule_witnesses_init`)."""
-
-    spec: ResolvedSpec
-    guard_verdicts: FormationGuard
-    sources: Mapping[str, frozenset[CellId]]
-
-
-def _witness_inputs(
-    spec: ResolvedSpec,
-    tables: Mapping[str, tuple | DecisionTable],
-    out_dir: Path,
-    memo_inputs: settle_memo_keys.SettleMemoInputs | None,
-) -> tuple[_WitnessShared, dict[str, DecisionTable], dict[str, conform.SettleMemoFile]]:
-    """The witness stage's inputs, each computed once in the calling process: what every configuration's step shares (`_WitnessShared`, with the guard verdicts from `kernel_exec.guard_sweep`, one sweep per spec per process), each configuration's decision table without its join table, in `tables` order, and each configuration's settle memo (`conform.settle_memo_files`), none when `memo_inputs` is None."""
-    decisions = {
-        config: entry[0] if isinstance(entry, (tuple, list)) else entry for config, entry in tables.items()
-    }
-    memos = conform.settle_memo_files(out_dir, spec, memo_inputs)
-    shared = _WitnessShared(spec, kernel_exec.guard_sweep(spec), witness.guard_sources(decisions))
-    return shared, decisions, memos
-
-
-def _witness_config(
-    shared: _WitnessShared,
-    config: str,
-    decision: DecisionTable,
-    memo: conform.SettleMemoFile | None,
-) -> dict:
-    """One configuration's step of the witness stage: check its certificates (`witness.check_rule_certificates`) against its decision table under its read-only settle memo, print its `[t] rule_witnesses[<config>]` line, whose `served=`, `unasked=` and `fresh=` count the rows the load kept, the rows it dropped and the windows the crate settled, and return its record for `witness_summary.json`."""
-    started = time.perf_counter()
-    report = witness.check_rule_certificates(
-        shared.spec,
-        features_for_config(config),
-        decision,
-        shared.guard_verdicts,
-        memo=memo,
-        sources=shared.sources,
+    answers, peaks = kernel_exec.witness_rules(
+        spec, out_dir, certificates, threads=_core_bound_threads(len(certificates)), timings=True
     )
-    record = {
-        "rules": report.rules,
-        "witnessed": len(report.witnessed),
-        "guards": report.guards,
-        "failures": list(report.failures),
-        "served_windows": report.served,
-        "unasked_windows": report.unasked,
-        "fresh_windows": report.fresh,
-    }
-    console.timing(
-        f"rule_witnesses[{config}]",
-        time.perf_counter() - started,
-        f"rules={report.rules} witnessed={len(report.witnessed)} guards={report.guards} served={report.served} unasked={report.unasked} fresh={report.fresh}",
-    )
-    return record
+    return _witness_summary(out_dir, answers), peaks.resident
 
 
 def _witness_summary(out_dir: Path, records: Mapping[str, dict]) -> dict:
-    """Assemble the witness stage's summary from each configuration's record (`_witness_config`), in `tables` order, with every configuration's failures in that order and the first 50 of them listed, write it to `witness_summary.json` unless the file already holds its bytes (`output_sink.write_output`), and return it."""
+    """Assemble the witness stage's summary from each configuration's record (`kernel_exec.witness_rules`), in `tables` order, with every configuration's failures in that order and the first 50 of them listed, write it to `witness_summary.json` unless the file already holds its bytes (`output_sink.write_output`), and return it."""
     failures = [failure for record in records.values() for failure in record["failures"]]
     summary = {"pass": not failures, "configs": dict(records), "failures": failures[:50]}
     output_sink.write_output(
         out_dir / "witness_summary.json", json.dumps(summary, indent=2) + "\n", keep_if_equal=True
     )
     return summary
-
-
-def _spawn_rule_witnesses(
-    spec: ResolvedSpec,
-    tables: Mapping[str, tuple],
-    out_dir: Path,
-    memo_inputs: settle_memo_keys.SettleMemoInputs | None,
-) -> tuple[dict, int]:
-    """Run the witness stage (`run_rule_witnesses`' step, over the same inputs) in one spawned worker, block until it has checked every configuration, and return the summary and the worker's peak memory. `_run_table_gates` calls this and says why the stage has a process of its own.
-
-    This process lifts the stage's shared inputs once (`_witness_inputs`). The worker gets the spec, the guard verdicts and the guard sources once, through its pool's initializer (`_rule_witnesses_init`), and then one task a configuration, in `tables` order, each carrying the configuration's name, its decision table without its join table, and its read-only settle memo. This process waits for each result before it submits the next, so the worker and this process's pickler hold one table at a time. A result is small: the configuration's record and the worker's resident peak so far (`peak_rss_self_bytes`), so the stage's peak is the last result's, since that peak only rises. The worker prints each configuration's `[t] rule_witnesses[<config>]` line to the stdout it inherits as that configuration finishes, and this process writes `witness_summary.json` once the last has returned (`_witness_summary`). A task that raises stops the stage with its error. The pool is shut down however the stage ends, and its worker stays in run_build's process group, so a Ctrl-C reaches it.
-    """
-    shared, decisions, memos = _witness_inputs(spec, tables, out_dir, memo_inputs)
-    records: dict[str, dict] = {}
-    peak = 0
-    with _spawn_pool(1, len(decisions), initializer=_rule_witnesses_init, initargs=(shared,)) as pool:
-        for config, decision in decisions.items():
-            records[config], peak = pool.submit(
-                _rule_witnesses_child, config, decision, memos.get(config)
-            ).result()
-    return _witness_summary(out_dir, records), peak
-
-
-_WITNESS_WORKER: _WitnessShared | None = None
-
-
-def _rule_witnesses_init(shared: _WitnessShared) -> None:
-    """Initialize the witness stage's worker: turn its cyclic collector off for the rest of its life, as in run_build's own process, and keep what every configuration's step reads (`_WitnessShared`)."""
-    global _WITNESS_WORKER
-    gc.disable()
-    _WITNESS_WORKER = shared
-
-
-def _rule_witnesses_child(
-    config: str, decision: DecisionTable, memo: conform.SettleMemoFile | None
-) -> tuple[dict, int]:
-    """Run one configuration's step of the witness stage (`_witness_config`) in the worker `_spawn_rule_witnesses` starts, over what its initializer kept and the task's decision table and read-only settle memo, and return the configuration's record and the worker's resident peak so far (`peak_rss_self_bytes`)."""
-    shared = _WITNESS_WORKER
-    assert shared is not None, "the witness stage's worker runs under _rule_witnesses_init"
-    return _witness_config(shared, config, decision, memo), peak_rss_self_bytes()
 
 
 EMITTED_ORDER_SUMMARY = "emitted_order_summary.json"
