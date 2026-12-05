@@ -13,10 +13,10 @@ WORKFLOWS = {
 }
 
 
-@pytest.mark.parametrize(("gate", "globs"), owed_gates.OWED_GATES)
-def test_ci_runs_each_owed_gate_on_the_paths_the_cycle_names_it_for(gate, globs):
+@pytest.mark.parametrize(("gate", "workflow"), WORKFLOWS.items())
+def test_ci_runs_each_owed_gate_on_the_paths_the_cycle_names_it_for(gate, workflow):
     """Each workflow's push and pull-request filters list the map's globs and the workflow's own file, so the cycle names a gate for exactly the changes CI would run it on. Change both together."""
-    workflow = WORKFLOWS[gate]
+    globs = dict(owed_gates.OWED_GATES)[gate]
     document = yaml.safe_load((REPO_ROOT / workflow).read_text())
     triggers = document.get("on", document.get(True))
     for event in ("push", "pull_request"):
@@ -24,6 +24,16 @@ def test_ci_runs_each_owed_gate_on_the_paths_the_cycle_names_it_for(gate, globs)
         assert paths == set(
             globs
         ), f"{workflow} `on.{event}.paths` and `owed_gates.OWED_GATES[{gate!r}]` differ"
+
+
+@pytest.mark.parametrize(
+    ("gate", "globs"), [(gate, globs) for gate, globs in owed_gates.OWED_GATES if gate not in WORKFLOWS]
+)
+def test_a_gate_ci_never_runs_is_owed_for_files_the_tree_holds(gate, globs):
+    """No workflow's filter holds these paths to anything, so each names one file of the tree whole, and a rename or a deletion fails here instead of leaving the gate owed for a path nothing changes."""
+    for glob in globs:
+        assert not any(wildcard in glob for wildcard in "*?"), f"{gate}: {glob} is a glob"
+        assert (REPO_ROOT / glob).is_file(), f"{gate}: {glob} names no file"
 
 
 def test_a_glob_matches_as_a_workflow_paths_filter_does():
@@ -42,6 +52,19 @@ def test_the_owed_gates_follow_the_changed_paths():
     assert owed_gates.owed(["engine/kernel-rs/src/walk.rs", "uv.lock"]) == [
         ("make kernel-gate", ["engine/kernel-rs/src/walk.rs"]),
         ("make sweep-check", ["engine/kernel-rs/src/walk.rs", "uv.lock"]),
+    ]
+    assert owed_gates.owed(
+        ["engine/review/window_diff.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]
+    ) == [
+        ("make review-accept", ["engine/review/window_diff.py"]),
+        ("make all", ["engine/tools/build_fonts.py"]),
+        (
+            "uv run python -m engine.tools.nested_lookup_kit, then its script on Windows",
+            ["engine/tools/nested_lookup_kit.ps1"],
+        ),
+    ]
+    assert owed_gates.owed([".github/workflows/deploy.yml"]) == [
+        ("make draft-release, and with ARGS=--rehearse", [".github/workflows/deploy.yml"])
     ]
 
 
