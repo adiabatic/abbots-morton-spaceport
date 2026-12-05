@@ -149,7 +149,7 @@ Every ES module in `static/` except the two that build the DOM is a pure module 
 
 ## 6. Gates
 
-A review-app change passes the gates the artifact cycle runs, and `doc/testing.md` maps each gate to the change it answers for. The app's own checks run inside them: `gate:js` runs the §5.2 suite, and `make test-engine` runs `node --check` over every shipped script and the HTML sanity check on `index.html` (both in `engine/test_review_build.py`) and checks the `Cache-Control: no-store` header the review server sends on every file (`engine/test_review_autosave.py`). One gate is this design's own:
+A review-app change passes the gates the artifact cycle runs. The app's own checks run inside them: `gate:js` runs the §5.2 suite, and `make test-engine` runs `node --check` over every shipped script and the HTML sanity check on `index.html` (both in `engine/test_review_build.py`) and checks the `Cache-Control: no-store` header the review server sends on every file (`engine/test_review_autosave.py`). One gate is this design's own:
 
 - **Determinism**: two consecutive builds of the same inputs produce a byte-identical manifest and shards, `generated_at` included, because the stamp is the latest input mtime (`build._generated_at`). `test_two_builds_of_the_same_inputs_write_the_same_bytes` in `engine/test_review_diff_units.py` checks it.
 
