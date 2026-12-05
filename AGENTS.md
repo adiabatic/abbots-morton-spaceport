@@ -1,10 +1,5 @@
 # Instructions for agents
 
-## Roadmap and open decisions
-
-- The repository's open GitHub issues are the live frontier: what ought to happen next and the open forks. Read them (`gh issue list`) when a task needs that context.
-  - When work lands, close its issue, or edit the body's state in place and delete what it supersedes. An issue body is never a log.
-
 ## Note-taking
 
 Git holds the history, so a checked-in note earns its place only by recording the live frontier, a durable design fact, or the user’s rationale. `doc/note-taking.md` is the full form of these rules, with the homes each kind of record goes to.
