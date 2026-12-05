@@ -187,6 +187,23 @@ def test_the_hard_wrap_rule_names_the_line_to_join(tmp_path):
     assert "on line 1" in violation.message
 
 
+# --- black ---
+
+
+def test_black_names_a_file_it_would_reformat_and_says_to_run_make_prettier(tmp_path):
+    tree = _tree(tmp_path, {"good.py": "x = 1\n", "pkg/bad.py": "x=1\n"})
+    (violation,) = rl.lint(tree, ["black"])
+    assert (violation.path, violation.line, violation.rule) == ("pkg/bad.py", 1, "black")
+    assert "make prettier" in violation.message
+
+
+def test_black_names_a_file_it_cannot_parse(tmp_path):
+    tree = _tree(tmp_path, {"broken.py": "def f(:\n"})
+    (violation,) = rl.lint(tree, ["black"])
+    assert violation.path == "broken.py"
+    assert "cannot parse" in violation.message
+
+
 # --- lint, main and the hook ---
 
 

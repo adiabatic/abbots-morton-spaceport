@@ -194,9 +194,45 @@ def rule_md_hard_wrap(tree: Tree) -> Iterator[Violation]:
             )
 
 
+# --- black ----------------------------------------------------------------------------------------
+
+_WOULD_REFORMAT = re.compile(r"^would reformat (?P<path>.+)$")
+_CANNOT_FORMAT = re.compile(r"^error: cannot format (?P<path>[^:]+): (?P<reason>.*)$")
+
+
+def rule_black(tree: Tree) -> Iterator[Violation]:
+    """`black --check` passes on every Python file, with the settings in `[tool.black]`."""
+    files = tree.matching("*.py", "*.pyi")
+    if not files:
+        return
+    result = subprocess.run(
+        [sys.executable, "-m", "black", "--check", *files], cwd=tree.root, capture_output=True, text=True
+    )
+    if result.returncode == 0:
+        return
+    found = False
+    for line in result.stderr.splitlines():
+        if (match := _WOULD_REFORMAT.match(line)) is not None:
+            found = True
+            yield Violation(match["path"], 1, "black", "black would reformat this file; run `make prettier`")
+        elif (match := _CANNOT_FORMAT.match(line)) is not None:
+            found = True
+            yield Violation(
+                match["path"], 1, "black", f"black cannot parse this file ({match['reason']}); fix the syntax"
+            )
+    if not found:
+        yield Violation(
+            "pyproject.toml",
+            1,
+            "black",
+            f"`black --check` exited {result.returncode}: {result.stderr.strip()[:500]}",
+        )
+
+
 RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "markdownlint": rule_markdownlint,
     "md-hard-wrap": rule_md_hard_wrap,
+    "black": rule_black,
 }
 
 
