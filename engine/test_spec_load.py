@@ -118,6 +118,13 @@ def test_registry_contents(spec):
     assert registry.families["qsTea_qsOy"].sequence == ("qsTea", "qsOy")
 
 
+def test_the_letters_are_the_whole_quikscript_alphabet(spec):
+    """The runes with a code point are the 44 Quikscript letters, U+E650 to U+E66C and U+E670 to U+E67E, so the set of characters is complete and a rune file that goes missing fails here instead of narrowing the sweep alphabet."""
+    letters = {*range(0xE650, 0xE66D), *range(0xE670, 0xE67F)}
+    assert len(letters) == 44
+    assert {rune.codepoint for rune in spec.runes.values() if rune.codepoint is not None} == letters
+
+
 def _resolved_stance_satisfies(expression: dict, rune: model.Rune, stance: model.Stance) -> bool:
     if "can_enter_at" in expression:
         row = stance.surface.entries.get(expression["can_enter_at"])
