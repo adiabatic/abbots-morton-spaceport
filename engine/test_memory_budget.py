@@ -22,6 +22,7 @@ from engine.pipeline.kernel_exec import DEFAULT_MEMO_BYTES, SCRATCH_PEAK_BYTES
 from engine.tools import memory_budget
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# Hand-written filesystem roots, each one plausible box pruned to the files its case turns on. Nothing under it is generated — no pin, no manifest, no regeneration script — and nothing globs the tree by extension, so the extensionless cgroup filenames are safe to keep as the kernel spells them.
 SAMPLES = REPO_ROOT / "engine" / "fixtures" / "memory_budget"
 
 KERNEL_CONFIG_BYTES = 9_000_000_000
