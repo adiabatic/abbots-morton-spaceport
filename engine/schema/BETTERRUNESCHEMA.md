@@ -18,7 +18,7 @@ This is the plan for adding readable documentation to `rune.schema.json`, the sc
 - Assume fluency in the project’s own vocabulary: ·Letter names, `qsName` families, _stance_, _ductus_, _ink_, _trait_, _half_/_alt_, _anchor_, _junction_. Don’t re-teach font internals the owner already knows.
 - **Do** explain the schema-specific mechanisms the owner does _not_ keep in mind: what an `unlock` does, what `unjoined: safe` promises, what `ok` means on an `extend`, and so on.
 - **Don’t use “drawing” as a noun in prose** (R39). It reads as an undefined term. Say `bitmap` or use a plain verb. The `drawing` `$def` name and its `$ref`s stay, since they are structure and not prose, and verbs such as “redraws” and “draws” are fine.
-- **Put the terse reference first, and put the reason right after it.** The owner does not want to read `model.py` docstrings or the engine design to find out why a key exists, so the reason goes where the owner is already looking.
+- **Put the terse reference first, and put the reason right after it.** The owner does not want to read `model.py` docstrings or another document to find out why a key exists, so the reason goes where the owner is already looking.
 
 Each `description` string has two parts: a short lead that says what the thing _is_, followed in the same string by why it exists and how it works, so both appear together. There is no separate explanation document for the owner to open. This departs from Diátaxis because there is one reader, who prefers convenience to a clean separation.
 
