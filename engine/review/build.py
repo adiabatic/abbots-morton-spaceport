@@ -1,4 +1,4 @@
-"""Build the review app's output directory, engine/out/review/ (doc/review-design.md §1.3): the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, with the units `engine/review/diff_units.py` finds, written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json. The §7 contract checker (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus, the one the build has just written included. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
+"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, with the units `engine/review/diff_units.py` finds, written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json. The doc/review-design.md §7 contract checker (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus, the one the build has just written included. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
 
 Usage:
     uv run python -m engine.review.build [--snapshot <dir>] [--new engine/out/build] [--out <dir>]
@@ -102,7 +102,7 @@ UNIT_ASSEMBLY_EPOCH = "2026-10-11T08:52:00Z"
 
 
 def _generated_at(*inputs: Path) -> str:
-    """Return the manifest's `generated_at` stamp: the latest input mtime as UTC ISO, floored at UNIT_ASSEMBLY_EPOCH. It is the same for consecutive builds of the same inputs (the §6 determinism gate) and changes whenever an input changes. The stamp is the corpus's identity: the app and the server take an ams-review-verdicts/1 document stamped for this corpus as already carried onto it, the land carries the store onto a corpus by unit id only when the stamp moves, and a pass tells the open tabs to move only when the served stamp moves. Bump the epoch whenever a build-code change re-keys units without changing any input: without the floor the stamp would not move, the land would not carry the store, and the store and an open tab's saves still on the old ids would be taken as carried onto the re-keyed corpus, leaving their verdicts on ids the corpus no longer has."""
+    """Return the manifest's `generated_at` stamp: the latest input mtime as UTC ISO, floored at UNIT_ASSEMBLY_EPOCH. It is the same for consecutive builds of the same inputs (the determinism gate, `test_two_builds_of_the_same_inputs_write_the_same_bytes` in engine/test_review_diff_units.py) and changes whenever an input changes. The stamp is the corpus's identity: the app and the server take an ams-review-verdicts/1 document stamped for this corpus as already carried onto it, the land carries the store onto a corpus by unit id only when the stamp moves, and a pass tells the open tabs to move only when the served stamp moves. Bump the epoch whenever a build-code change re-keys units without changing any input: without the floor the stamp would not move, the land would not carry the store, and the store and an open tab's saves still on the old ids would be taken as carried onto the re-keyed corpus, leaving their verdicts on ids the corpus no longer has."""
     latest = max(path.stat().st_mtime for path in inputs if path.exists())
     stamp = (
         datetime.datetime.fromtimestamp(latest, tz=datetime.timezone.utc)
@@ -375,7 +375,7 @@ class ConfigDiff:
 
 
 def load_quiet_spec(repo_root: Path = REPO_ROOT):
-    """The spec under `repo_root`, loaded with its warnings suppressed, as the build loads it (`doc/review-design.md` §1.3)."""
+    """The spec under `repo_root`, loaded with its warnings suppressed, as the build loads it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_spec(repo_root)

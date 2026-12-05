@@ -554,7 +554,7 @@ def test_prune_orphan_shards_no_units_dir_is_noop(tmp_path):
     ),
 )
 def test_write_json_matches_one_shot_dumps_byte_for_byte(tmp_path, payload):
-    """`_write_json` writes a list one element at a time instead of building the whole string, so it assembles around per-element calls the framing and depth-1 indent that one `json.dumps` call would produce. The bytes must match so that two builds of the same inputs write the same shards and manifest (doc/review-design.md §6). This test compares against the one-call form over the shapes a shard or manifest can hold, including empty collections and escaped non-ASCII, where hand-built framing is most likely to differ."""
+    """`_write_json` writes a list one element at a time instead of building the whole string, so it assembles around per-element calls the framing and depth-1 indent that one `json.dumps` call would produce. The bytes must match so that two builds of the same inputs write the same shards and manifest. This test compares against the one-call form over the shapes a shard or manifest can hold, including empty collections and escaped non-ASCII, where hand-built framing is most likely to differ."""
     target = tmp_path / "payload.json"
     _write_json(target, payload)
     assert target.read_bytes() == (json.dumps(payload, indent=1, ensure_ascii=True) + "\n").encode("utf-8")

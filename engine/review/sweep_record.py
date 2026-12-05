@@ -1,4 +1,4 @@
-"""The record of the accept's sweep (`engine/review/accept_sweep.py`, doc/review-design.md §2.3), which carries what the sweep finds to the corpus build.
+"""The record of the accept's sweep (`engine/review/accept_sweep.py`), which carries what the sweep finds to the corpus build.
 
 The accept writes it at `var/review/accept-sweep.json` (`RECORD_RELATIVE`, gitignored like the rest of `var/`): an `ams-review-accept-sweep/2` document holding the key it was swept for (`SweepKey`: the accepted snapshot's digest, the new build's tables' stamp, the new font's sha256, the corpus build's context and the sweep's method, `METHOD`), when it ran and what it cost, `configs`, every settled configuration's texts found, each as its code points the way a unit's `codepoints` writes them (an empty list where nothing was found), `changes`, what each text shows under its configuration, and `unwitnessed`, each cell change the window diff found that no witness and no corpus-build candidate shows, with the window that makes it.
 
