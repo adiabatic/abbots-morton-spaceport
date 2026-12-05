@@ -15,10 +15,6 @@
 - After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
-## HTML/CSS/JS
-
-- Prefer nested CSS over flat CSS.
-
 ## Prose and Markdown style
 
 - Say what you mean: mannered prose substitutes metaphor and flourish for direct statement ("a dial worth turning" for "a parameter worth varying"), makes the reader work harder, and drags in connotations the writer did not choose. When a literal phrase is available, use it.
