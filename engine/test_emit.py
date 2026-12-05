@@ -654,7 +654,7 @@ class TestEmitGpos:
 
 
 class TestLateFormationGuardLines:
-    """The FEA for the §5.7 late-formation guard over the mini fixture spec, whose qsDay_qsUtter ligature is the guard's worked example. qsTea_qsOy is never blocked there, so it stays in the plain type-4 lookup."""
+    """The FEA for the late-formation guard over the mini fixture spec, whose qsDay_qsUtter ligature is the guard's worked example. qsTea_qsOy is never blocked there, so it stays in the plain type-4 lookup."""
 
     def test_guarded_ligature_moves_to_its_own_contextual_lookup(self, spec, guard_verdicts):
         registry = emit_gsub._ClassRegistry()

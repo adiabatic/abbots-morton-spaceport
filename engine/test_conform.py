@@ -42,7 +42,7 @@ def spec():
 
 @pytest.fixture(scope="module")
 def guard(spec):
-    """The crate's section 5.7 formation-guard verdicts for the fixture spec, swept once for the module and passed to the formation calls below."""
+    """The crate's late-formation guard verdicts for the fixture spec, swept once for the module and passed to the formation calls below."""
     return kernel_exec.guard_sweep(spec)
 
 
@@ -370,7 +370,7 @@ class TestConformSummary:
 
 
 class TestRawLabelsLateFormation:
-    """`raw_labels` forms ligatures through `settle.form_ligatures`, so the section 5.7 guard applies to the replayed labels as it does to the kernel's stream. The mini spec's qsDay_qsUtter case carries the guard's worked example."""
+    """`raw_labels` forms ligatures through `settle.form_ligatures`, so the late-formation guard applies to the replayed labels as it does to the kernel's stream. The mini spec's qsDay_qsUtter case carries the guard's worked example."""
 
     def test_guard_keeps_the_pair_unformed_before_low(self, spec, guard):
         day, utter, low = chr(0xE653), chr(0xE67A), chr(0xE667)

@@ -1,4 +1,4 @@
-"""Build-time check that each ligature stance keeps the outgoing joins of the trailing-component stance it maps to (`outgoing.stance`; doc/engine-design.md §5.7, "Preserved outgoing strokes").
+"""Build-time check that each ligature stance keeps the outgoing joins of the trailing-component stance it maps to (`outgoing.stance`).
 
 For each mapped stance, the check settles two single-stance versions of the ligature in the Rust engine: the ligature as authored, and the same ligature carrying the source stance's outgoing exits, unlocks, and applicable policy (with declared replacements standing in for excepted records). Both drop the stance's entry requirement and are settled after a boundary, so incoming requirements and the unformed trailing component's internal left neighbor do not affect the result. A formation guard that leaves the ligature unformed to keep an exit the ligature omits does not satisfy this check. The conformance sweep checks the built font's full contextual stream; this check checks each stance's outgoing declaration before the tables are built.
 

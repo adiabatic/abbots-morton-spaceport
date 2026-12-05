@@ -1,9 +1,9 @@
-"""GSUB emission in the design section 7 shape.
+"""GSUB emission: the settlement tables transcribed as positive rules, whose backtrack matches settled glyphs, since GSUB backtrack sees the glyphs substituted earlier in the pass, and whose lookahead matches raw ones.
 
 Lookups are defined in the order they must apply, because definition order fixes their LookupList indices, and both HarfBuzz and CoreText apply lookups from different features in index order.
 
 1. The ss10 input substitution: single substitutions from each letter's raw cmap glyph to its anchor-free `.ss10` copy. It comes first so that under ss10 it runs before formation. The copies appear in no formation sequence, marker line, ZWNJ lock class, or settlement input, so under ss10 no ligature forms, nothing settles, and each letter keeps its own cluster.
-2. Formation: a type-4 lookup over the registry's ligature sequences. A ligature that the design section 5.7 late-formation guard ever blocks moves into its own chaining-context lookup, `qs_formation_guarded`, which runs first. Its generated `ignore sub` rows implement the guard over the two raw lookahead slots. ZWNJ-explicit forming rows come before them, because HarfBuzz skips a ZWNJ in contextual matching and a guard class could otherwise match across one. The verdicts come from one `guard-sweep` call to the kernel crate, which does not depend on the configuration, so formation can run before the marker substitutions.
+2. Formation: a type-4 lookup over the registry's ligature sequences. A ligature that the late-formation guard (`engine/kernel-rs/src/guard.rs`) ever blocks moves into its own chaining-context lookup, `qs_formation_guarded`, which runs first. Its generated `ignore sub` rows implement the guard over the two raw lookahead slots. ZWNJ-explicit forming rows come before them, because HarfBuzz skips a ZWNJ in contextual matching and a guard class could otherwise match across one. The verdicts come from one `guard-sweep` call to the kernel crate, which does not depend on the configuration, so formation can run before the marker substitutions.
 3. The stylistic-set marker substitutions (unlock sets and policy-only sets): unconditional, one lookup per set, after formation so that turning on a set cannot undo a ligature. Composite markers represent several sets on at once.
 4. The ZWNJ lock: `sub uni200C @qs_lock_input' by @qs_lock_output`. The input class holds every rune, ligature runes included, and every marker copy (`_lock_input_members`), and the output class each one's `.noentry` copy (`model.locked_glyph_name`), so no rune follows a ZWNJ raw. A rune with an entry on some stance settles from its lock output to `.locked` cells, which have no entry anchor; a rune with none settles from it to its ordinary cells.
 5. The settlement rows' outcome lookups, registered in no feature and referenced by name from those rows. Each is a single substitution, and lookup k holds each input glyph's k-th distinct outcome, for the input glyphs whose rows name that many, so there are as many as the most outcomes any input glyph has (`_settle_outcome_lookups`). feaLib resolves `lookup NAME` through a dict, while an inline `by` makes it rescan every rule since the last `subtable;` for a compatible inner lookup, which is quadratic in the rows per family.
@@ -259,7 +259,7 @@ def _formation_lines(
     registry: _ClassRegistry,
     guard_verdicts: Mapping[tuple[str, RightToken, RightToken], bool],
 ) -> tuple[list[str], list[str], list[str], list[FormationRow], list[tuple[tuple[str, ...], str]]]:
-    """Formation lines split by the design section 5.7 late-formation guard. Returns the guarded chaining-context lookup lines, the plain type-4 lookup lines, the generated `ignore sub` statements (exempt from the no-`ignore sub` check), the guarded rows as glyph sets, and the plain (components, ligature) pairs. Each structured row is appended next to the line it describes.
+    """Formation lines split by the late-formation guard. Returns the guarded chaining-context lookup lines, the plain type-4 lookup lines, the generated `ignore sub` statements (exempt from the no-`ignore sub` check), the guarded rows as glyph sets, and the plain (components, ligature) pairs. Each structured row is appended next to the line it describes.
 
     `guard_verdicts` is the crate's full `guard-sweep` result over the two raw slots after the sequence. For each follower of a ligature:
 
@@ -794,7 +794,7 @@ _LOCK_CLASS_FAULT = "the ZWNJ lock's input class is every rune and every marker 
 def _assert_no_match_across_zwnj(
     rules: Iterable, lock_inputs: frozenset[str], lock_outputs: frozenset[str]
 ) -> None:
-    """Raise EmitError wherever HarfBuzz could match a settlement rule across a ZWNJ, which design section 3.4 forbids. In GSUB context matching HarfBuzz skips a ZWNJ at any backtrack or lookahead slot whose class does not name `uni200C` and tries the slot on the glyph beyond it; CoreText does not skip. The ZWNJ lock replaces every member of its input class (`lock_inputs`: every rune and every marker copy) after a ZWNJ with its lock output (`lock_outputs`), so the glyph after a ZWNJ is a lock output, a boundary glyph, or a glyph no settlement rule reads. Four checks, each raising on the first rule that fails it:
+    """Raise EmitError wherever HarfBuzz could match a settlement rule across a ZWNJ, which splits runs, so that the letter after one is word-initial. In GSUB context matching HarfBuzz skips a ZWNJ at any backtrack or lookahead slot whose class does not name `uni200C` and tries the slot on the glyph beyond it; CoreText does not skip. The ZWNJ lock replaces every member of its input class (`lock_inputs`: every rune and every marker copy) after a ZWNJ with its lock output (`lock_outputs`), so the glyph after a ZWNJ is a lock output, a boundary glyph, or a glyph no settlement rule reads. Four checks, each raising on the first rule that fails it:
 
     1. Every lookahead member is a boundary glyph or a member of `lock_inputs`. No lookahead class names a lock output (`_assert_invariants`), so a lookahead class can skip a ZWNJ only onto a boundary glyph.
     2. Every rule's input is a member of `lock_inputs` or of `lock_outputs`. A lock input is its lock output after a ZWNJ, so its own rules never meet a ZWNJ before it, and no input follows a ZWNJ raw.
@@ -814,7 +814,7 @@ def _assert_no_match_across_zwnj(
             bare = sorted(set(members) & {"space", "periodcentered"})
             if bare and "uni200C" not in members:
                 raise EmitError(
-                    f"settlement rule {label}: {slot_name} names {' and '.join(bare)} but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the {bare[0]} after it, across the ZWNJ (design section 3.4) — name uni200C in every class that names a boundary glyph, so that a ZWNJ there is matched rather than skipped"
+                    f"settlement rule {label}: {slot_name} names {' and '.join(bare)} but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the {bare[0]} after it, across the ZWNJ — name uni200C in every class that names a boundary glyph, so that a ZWNJ there is matched rather than skipped"
                 )
         for index, members in enumerate(lookahead, 1):
             unlocked = sorted(set(members) - _BOUNDARY_GLYPHS - lock_inputs)
@@ -823,16 +823,16 @@ def _assert_no_match_across_zwnj(
                 if len(unlocked) > 5:
                     shown += f" and {len(unlocked) - 5} more"
                 raise EmitError(
-                    f"settlement rule {label}: its lookahead slot {index} names {shown}, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ (design section 3.4) — {_LOCK_CLASS_FAULT}"
+                    f"settlement rule {label}: its lookahead slot {index} names {shown}, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ — {_LOCK_CLASS_FAULT}"
                 )
         if rule.input_glyph in lock_outputs:
             if backtrack and "uni200C" not in backtrack:
                 raise EmitError(
-                    f"settlement rule {label}: its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, so HarfBuzz skips that ZWNJ and tries the backtrack on the glyph before it, across the ZWNJ (design section 3.4) — the crate files a lock output's rows with the ZWNJ as their only left, so its rules carry no backtrack, and one here is a fault in the crate's enumeration or its fold"
+                    f"settlement rule {label}: its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, so HarfBuzz skips that ZWNJ and tries the backtrack on the glyph before it, across the ZWNJ — the crate files a lock output's rows with the ZWNJ as their only left, so its rules carry no backtrack, and one here is a fault in the crate's enumeration or its fold"
                 )
         elif rule.input_glyph not in lock_inputs:
             raise EmitError(
-                f"settlement rule {label}: its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the tables' rows for it sit under a lock output the font never makes (design section 3.4) — {_LOCK_CLASS_FAULT}"
+                f"settlement rule {label}: its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the tables' rows for it sit under a lock output the font never makes — {_LOCK_CLASS_FAULT}"
             )
 
 
@@ -856,7 +856,7 @@ def namer_dot_lookup(
     followers_class = f"@{prefix}namer_short_followers"
     lines = [f"{followers_class} = [{' '.join(sorted(set(followers)))}];"]
     body = [
-        # HarfBuzz skips default-ignorables such as ZWNJ in contextual matching unless a rule names them. Without this ignore the dot would lower across a ZWNJ, which must act as a word boundary (design section 3.4).
+        # HarfBuzz skips default-ignorables such as ZWNJ in contextual matching unless a rule names them. Without this ignore the dot would lower across a ZWNJ, which must act as a word boundary.
         f"    ignore sub {dot_glyph}' uni200C;"
     ]
     midword_ignore: str | None = None
@@ -905,7 +905,7 @@ def emit_gsub(
         names_by_cell = {cell: record.name for cell, record in glyphs.items()}
 
     parts: list[str] = []
-    parts.append("# Generated by engine/pipeline/emit_gsub.py — the §7 GSUB encoding. Do not hand-edit.")
+    parts.append("# Generated by engine/pipeline/emit_gsub.py. Do not hand-edit.")
     parts.append("")
     parts.extend(registry.definitions)
     parts.append(f"@qs_lock_input = [{' '.join(lock_inputs)}];")

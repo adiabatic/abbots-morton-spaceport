@@ -59,7 +59,7 @@ class Provenance:
 
 @dataclass(frozen=True)
 class Condition:
-    """One side of a `when:` — the closed static vocabulary of design section 3.4. Axis values are tuples even when authored as scalars; empty tuple means the axis is unconstrained."""
+    """One side of a `when:` — the closed static vocabulary of `$defs.when` in `engine/schema/rune.schema.json`. Axis values are tuples even when authored as scalars; empty tuple means the axis is unconstrained."""
 
     family: tuple[str, ...] = ()
     klass: tuple[str, ...] = ()  # predicate classes or rune-local groups ("class:" in YAML)
@@ -187,7 +187,7 @@ class Stance:
 
 @dataclass(frozen=True)
 class PolicyRecord:
-    """One policy record (refuse, prefer, extend, contract, or resolve), in the record shape of design section 3.3. `id` lets a resolve's `against:` name the record. `against` and `pick` are used only by resolve records (design section 5.8)."""
+    """One policy record (refuse, prefer, extend, contract, or resolve), in the record shape of `$defs.policy` in `engine/schema/rune.schema.json`. `id` lets a resolve's `against:` name the record. `against` and `pick` are used only by resolve records."""
 
     kind: str
     when: When = field(default_factory=When)

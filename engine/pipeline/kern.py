@@ -1,4 +1,4 @@
-"""The kern stage (`doc/engine-design.md` §12): it resolves the runes' `kern:` records over the pairs of settled cells that do not join, and writes the coverage table `kern.tsv`. `emit_gpos.kern_plan` turns the resolution into the font's `kern` lookup, and the defect gates place each kerned break where the font draws it (`member_values`).
+"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, and writes the coverage table `kern.tsv`. `emit_gpos.kern_plan` turns the resolution into the font's `kern` lookup, and the defect gates place each kerned break where the font draws it (`member_values`).
 
 `run_build` calls `run_stage` once the tables exist and the cell glyphs are minted, before the defect gates. Its inputs:
 

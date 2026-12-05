@@ -1,4 +1,4 @@
-"""The explain CLI from design section 6.3, item (a): settle a rune sequence under a stylistic-set configuration and print, per position, the candidate table, every elimination with the file and record that caused it, and the ranking stage that chose the winner.
+"""The explain CLI: settle a rune sequence under a stylistic-set configuration and print, per position, the candidate table, every elimination with the file and record that caused it, and the ranking stage that chose the winner.
 
 Usage: uv run python -m engine.pipeline.explain E665:E670:E665 --features ss03
 

@@ -90,13 +90,13 @@ _NO_CODEPOINT = 0x110000
 # Each height class's drawing: its row count and `y_offset`. A Short letter spans y 0 to 5, a Tall one y 0 to 8, and a Deep one y -3 to 5. The `height_class` predicate classes read it, and `_Linter._lint_height_class` holds each drawing a rune authors to one of them.
 HEIGHT_CLASSES = {"short": (6, 0), "tall": (9, 0), "deep": (9, -3)}
 
-_NAMING_RULE = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features (doc/engine-design.md section 3.1), except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
+_NAMING_RULE = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
 _WORD_RULE = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it"
 _WINDOW_RULE = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them"
 _OVER_RULE = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one"
 _CAP_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
 _KERN_LAST_RULE = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it"
-_CHAIN_RULE = f"a right-side then: chain may reach at most {_CAP_WORDS[RIGHT_CHAIN_CAP]} letters past the immediate right neighbor — the depth-{RIGHT_CHAIN_CAP + 1} window edge, counting hops carried by except: entries (doc/engine-design.md section 3.4)"
+_CHAIN_RULE = f"a right-side then: chain may reach at most {_CAP_WORDS[RIGHT_CHAIN_CAP]} letters past the immediate right neighbor — the depth-{RIGHT_CHAIN_CAP + 1} window edge, counting hops carried by except: entries"
 
 
 @dataclass(frozen=True)
@@ -635,7 +635,7 @@ def _policy_record(kind: str, raw: dict, provenance: Provenance) -> PolicyRecord
 
 
 def _resolve_record(context: _FileContext, raw: dict, path: str, provenance: Provenance) -> PolicyRecord:
-    """Build a resolve record in the §5.8 against-a-named-record form, `{against: {rune, id}, when, pick, why}`. The tiebreak form (`at:`) and grouped resolves are designed but not implemented. A resolve's `when:` may not carry `self:`, because the record is consulted where two prefers collided, before any cell at that position is chosen, so there is no self state to read."""
+    """Build a resolve record in the against-a-named-record form, `{against: {rune, id}, when, pick, why}`. The tiebreak form (`at:`) and grouped resolves are designed but not implemented. A resolve's `when:` may not carry `self:`, because the record is consulted where two prefers collided, before any cell at that position is chosen, so there is no self state to read."""
     against_raw = raw.get("against")
     if "at" in raw or against_raw is None:
         context.error(
@@ -998,7 +998,7 @@ class _Linter:
         for motion in sorted(realized - used):
             self.context.error(
                 f"ductus.{motion}",
-                f"motion {motion!r} is realized in the ductus but no stance names it (ductus parity, doc/engine-design.md section 3.1)",
+                f"motion {motion!r} is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus",
             )
 
     def _lint_registry_consistency(self) -> None:
@@ -2519,7 +2519,7 @@ def _flag_duplicate_groups(contexts: list[_FileContext], runes: dict[str, Rune])
         if len(owners) > 1:
             described = ", ".join(f"{rune}.{group}" for rune, group in owners)
             warnings.warn(
-                f"rune-local groups with identical membership across files: {described}; candidates for a predicate class (doc/engine-design.md section 2)",
+                f"rune-local groups with identical membership across files: {described}; candidates for one predicate class in glyph_data/script.yaml, which holds the only sets shared across runes",
                 SpecWarning,
                 stacklevel=2,
             )

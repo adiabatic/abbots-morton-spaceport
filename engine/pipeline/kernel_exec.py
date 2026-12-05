@@ -1,4 +1,4 @@
-"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the section 5.7 guard verdicts, settles batched windows for explain, review, conform and the tests, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
+"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
 
 The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases`, `settle_windows` or `settle_sequences`.
 
@@ -1772,7 +1772,7 @@ def _guard_verdicts(spec: ResolvedSpec, spec_path: Path, config: str | None = No
 
 
 def guard_sweep(spec: ResolvedSpec) -> FormationGuard:
-    """The crate's complete configuration-independent section 5.7 guard verdicts for `spec`, parsed into Python model tokens. One `guard-sweep` invocation runs per spec identity per process, however many callers ask. The first sweep in a process takes about a fifth of a second and a repeat about a twentieth, and the mapping has one entry per ligature, first-slot rune and second-slot token. Formation comes before every other stage, so a corpus build, an emitter and a walker in one process would otherwise each spawn for the same result. The returned mapping is the memo's own and is shared; treat it as read-only and copy it before changing it."""
+    """The crate's complete configuration-independent late-formation guard verdicts for `spec`, parsed into Python model tokens. One `guard-sweep` invocation runs per spec identity per process, however many callers ask. The first sweep in a process takes about a fifth of a second and a repeat about a twentieth, and the mapping has one entry per ligature, first-slot rune and second-slot token. Formation comes before every other stage, so a corpus build, an emitter and a walker in one process would otherwise each spawn for the same result. The returned mapping is the memo's own and is shared; treat it as read-only and copy it before changing it."""
     key = id(spec)
     with _GUARD_SWEEPS_LOCK:
         held = _GUARD_SWEEPS.get(key)
@@ -1790,7 +1790,7 @@ def guard_sweep(spec: ResolvedSpec) -> FormationGuard:
 
 
 def guard_sweep_under(spec: ResolvedSpec, features: frozenset[str]) -> FormationGuard:
-    """The section 5.7 guard verdicts as one configuration alone produces them, with the same keys as `guard_sweep`'s. Every call is a crate invocation, with no memo, because nothing that ships reads per-configuration verdicts. The engine tests call it once per configuration to compare each configuration's verdicts with the quantified ones."""
+    """The late-formation guard verdicts as one configuration alone produces them, with the same keys as `guard_sweep`'s. Every call is a crate invocation, with no memo, because nothing that ships reads per-configuration verdicts. The engine tests call it once per configuration to compare each configuration's verdicts with the quantified ones."""
     spec_path = _spec_dump(spec)
     ensure_built()
     return _guard_verdicts(spec, spec_path, "+".join(sorted(features)) or "default")

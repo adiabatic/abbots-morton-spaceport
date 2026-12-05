@@ -1,10 +1,10 @@
-"""The settlement vocabulary of doc/engine-design.md §6.1: the types a window and its trace are stated in, boundary semantics, the tokenizer from codepoints to tokens, and ligature formation, which runs before settlement. Settlement itself runs in the crate under `engine/kernel-rs`, reached through `engine.pipeline.kernel_exec`. This module does not import `kernel_exec`.
+"""The settlement vocabulary: the types a window and its trace are stated in, boundary semantics, the tokenizer from codepoints to tokens, and ligature formation, which runs before settlement. Settlement itself runs in the crate under `engine/kernel-rs`, reached through `engine.pipeline.kernel_exec`. This module does not import `kernel_exec`.
 
 A `RightToken` is one raw lookahead slot. A `LeftContext` is the settled neighbor to the left. A `Candidate` is one option ranked at a position: a stance of the rune there, with its entry and the junction toward the next letter. `RankedCandidate` and `Elimination` are the ranked and eliminated candidates an explain trace lists, and a `TransitionTrace` is the full result for one position. `kernel_exec` decodes the crate's results into these types, so explain reports, review units, and conform windows all read the same objects.
 
 Space and ZWNJ split runs and determine word position. The namer dot does not split runs. A condition can address it as `is: namer-dot`, and because it has no join surface it breaks adjacency. A boundary position settles to `boundary_settled`, which this module computes without asking the kernel.
 
-`form_ligatures` runs before every other stage, the stylistic-set markers included. It matches the modeled ligature runes greedily left to right, longest sequence first, and each match is subject to the §5.7 late-formation guard over the two raw tokens after the sequence. The guard verdicts come from the crate through `kernel_exec.guard_sweep`, are passed in as an argument, and are read only in `guard_blocks`.
+`form_ligatures` runs before every other stage, the stylistic-set markers included. It matches the modeled ligature runes greedily left to right, longest sequence first, and each match is subject to the late-formation guard (`engine/kernel-rs/src/guard.rs`) over the two raw tokens after the sequence. The guard verdicts come from the crate through `kernel_exec.guard_sweep`, are passed in as an argument, and are read only in `guard_blocks`.
 """
 
 from __future__ import annotations
@@ -175,7 +175,7 @@ def tokens_from_codepoints(spec: ResolvedSpec, codepoints: Sequence[int]) -> lis
 
 
 def guard_blocks(verdicts: FormationGuard, liga: str, right1: RightToken, right2: RightToken) -> bool:
-    """Whether the §5.7 guard blocks `liga` where the two raw slots after its sequence are `right1` and `right2`. A non-letter first slot never blocks, because the guard keeps formation from costing the following letter a join, and a boundary is not a letter. Every other case is looked up in the crate's verdicts, so a window the verdicts do not cover raises `KeyError` instead of reading as unblocked."""
+    """Whether the late-formation guard blocks `liga` where the two raw slots after its sequence are `right1` and `right2`. A non-letter first slot never blocks, because the guard keeps formation from costing the following letter a join, and a boundary is not a letter. Every other case is looked up in the crate's verdicts, so a window the verdicts do not cover raises `KeyError` instead of reading as unblocked."""
     if right1.kind != "letter":
         return False
     return verdicts[(liga, right1, right2)]
@@ -206,7 +206,7 @@ def _ligature_order(spec: ResolvedSpec) -> dict[str, list[tuple[Sequence[str], s
 def form_ligatures(
     spec: ResolvedSpec, tokens: list[RightToken], guard_verdicts: FormationGuard
 ) -> list[RightToken]:
-    """Apply type-4 formation over the modeled ligature runes, greedy left to right, longest sequence first. Each match is subject to the §5.7 late-formation guard over the two raw tokens after the sequence. `guard_verdicts` is the crate's full verdict map for this spec, from one `kernel_exec.guard_sweep` call. It is required because a caller without it would form, with no error, every ligature the emitted lookup blocks."""
+    """Apply type-4 formation over the modeled ligature runes, greedy left to right, longest sequence first. Each match is subject to the late-formation guard over the two raw tokens after the sequence. `guard_verdicts` is the crate's full verdict map for this spec, from one `kernel_exec.guard_sweep` call. It is required because a caller without it would form, with no error, every ligature the emitted lookup blocks."""
     by_lead = _ligature_order(spec)
     formed: list[RightToken] = []
     i = 0

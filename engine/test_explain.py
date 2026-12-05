@@ -1,4 +1,4 @@
-"""Tests for the explain CLI (`doc/engine-design.md` §6.3, item (a)): sequence parsing, the Rust-backed per-position candidate table, elimination attribution to file and record, and the rank-comparison line."""
+"""Tests for the explain CLI: sequence parsing, the Rust-backed per-position candidate table, elimination attribution to file and record, and the rank-comparison line."""
 
 from engine.pipeline import explain as explain_module
 from engine.pipeline import fixtures, kernel_exec
