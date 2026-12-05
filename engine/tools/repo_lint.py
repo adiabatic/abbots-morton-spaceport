@@ -11,7 +11,6 @@ import argparse
 import fnmatch
 import io
 import json
-import os
 import posixpath
 import re
 import shutil
@@ -548,68 +547,28 @@ def rule_doc_refs(tree: Tree) -> Iterator[Violation]:
         yield Violation(problem.path, problem.line, "doc-refs", problem.message)
 
 
-# --- fontlog-released -----------------------------------------------------------------------------
-# The base `fontlog-released` compares FONTLOG.md with, when set; `HEAD` otherwise.
-BASE_ENV = "AMS_LINT_BASE"
+# --- versions -------------------------------------------------------------------------------------
+
+_VERSION_PROBLEM = re.compile(r"(?P<path>[^\s:]+)(?::(?P<line>\d+))?: (?P<message>.*)", re.DOTALL)
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", *args], cwd=root, capture_output=True)
+def version_violation(problem: str, files: Iterable[str]) -> Violation:
+    """A problem `bump_version`'s check prints, `path:line: message` or `path: message` with the path one of the `files` it reads, as a violation at that line, or at the file's first. A problem that names none of them (the release tags could not be listed or read) is FONTLOG.md's, whose released entries it leaves unchecked."""
+    match = _VERSION_PROBLEM.fullmatch(problem)
+    if match is None or match["path"] not in set(files):
+        return Violation("FONTLOG.md", 1, "versions", problem)
+    return Violation(match["path"], int(match["line"] or 1), "versions", match["message"])
 
 
-def fontlog_sections(text: str) -> dict[str, tuple[int, list[str]]]:
-    """Map each version FONTLOG.md has a `### <version>` heading for to the 1-based line its heading is on and its lines, heading included, line endings kept. A section runs to the next `### ` heading, as the release workflow reads it; a `####` heading does not end one."""
-    sections: dict[str, tuple[int, list[str]]] = {}
-    current: list[str] | None = None
-    for number, line in enumerate(text.splitlines(keepends=True), 1):
-        if line.startswith("### "):
-            version = line[4:].split()[0] if line[4:].split() else ""
-            current = [] if version in sections else sections.setdefault(version, (number, []))[1]
-        if current is not None:
-            current.append(line)
-    return sections
+def rule_versions(tree: Tree) -> Iterator[Violation]:
+    """The version files name one version, FONTLOG.md's newest entry is headed with it, and every released entry is its text at its `release/X.YYY` tag, as `uv run python -m engine.tools.bump_version --check` checks them (engine/tools/bump_version.py, whose module docstring gives the rules). A checkout with no release tags has no released entry to compare. A run over some files (the hook's) runs the check only when one of them is a file it reads, and reports its problems in all of them, since an edit to one version file can leave another disagreeing."""
+    from engine.tools import bump_version
 
-
-def rule_fontlog_released(tree: Tree) -> Iterator[Violation]:
-    """The entry of every released version (one whose `release/X.YYY` tag exists) is byte for byte what it is at the base, `HEAD` or the commit `AMS_LINT_BASE` names, so an edit to a released entry fails before it is committed. A checkout with no release tag, or whose base has no FONTLOG.md, has nothing to compare."""
-    if "FONTLOG.md" not in tree.files():
+    files = (bump_version.METADATA, bump_version.PYPROJECT, bump_version.LOCK, bump_version.FONTLOG)
+    if not set(files) & set(tree.files()):
         return
-    tags = _git(tree.root, "tag", "--list", "release/*").stdout.decode().split()
-    released = {tag.removeprefix("release/") for tag in tags}
-    if not released:
-        return
-    base = os.environ.get(BASE_ENV) or "HEAD"
-    if _git(tree.root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
-        if base != "HEAD":
-            yield Violation(
-                "FONTLOG.md",
-                1,
-                "fontlog-released",
-                f"{BASE_ENV}={base} names no commit in this checkout; fetch the full history (actions/checkout's `fetch-depth: 0`), or unset {BASE_ENV} to compare with HEAD",
-            )
-        return
-    shown = _git(tree.root, "show", f"{base}:FONTLOG.md")
-    if shown.returncode != 0:
-        return
-    before = fontlog_sections(shown.stdout.decode("utf-8", "surrogateescape"))
-    after = fontlog_sections((tree.root / "FONTLOG.md").read_bytes().decode("utf-8", "surrogateescape"))
-    for version in sorted(released & before.keys()):
-        advice = f"`release/{version}` is tagged, so the entry records what that release shipped; restore it as {base} has it (`git diff {base} -- FONTLOG.md` shows the edit), and write what changed for the font's users under an unreleased version's heading, or in the commit message when the newest heading is a released version's"
-        if version not in after:
-            yield Violation("FONTLOG.md", 1, "fontlog-released", f"the {version} entry is missing; {advice}")
-            continue
-        start, lines = after[version]
-        old = before[version][1]
-        if lines != old:
-            first = next(
-                (index for index, (a, b) in enumerate(zip(lines, old)) if a != b), min(len(lines), len(old))
-            )
-            yield Violation(
-                "FONTLOG.md",
-                start + min(first, len(lines) - 1),
-                "fontlog-released",
-                f"the {version} entry differs from {base}; {advice}",
-            )
+    for problem in bump_version.check(bump_version.load(tree.root)):
+        yield version_violation(problem, files)
 
 
 # --- rune-reflow ----------------------------------------------------------------------------------
@@ -650,7 +609,7 @@ RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "british-spelling": rule_british_spelling,
     "note-files": rule_note_files,
     "doc-refs": rule_doc_refs,
-    "fontlog-released": rule_fontlog_released,
+    "versions": rule_versions,
     "rune-reflow": rule_rune_reflow,
 }
 
@@ -665,6 +624,10 @@ def lint(tree: Tree, names: Iterable[str] = RULES) -> list[Violation]:
 
 
 # --- the PostToolUse hook -------------------------------------------------------------------------
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True)
 
 
 def run_hook(payload: str, root: Path = ROOT) -> int:

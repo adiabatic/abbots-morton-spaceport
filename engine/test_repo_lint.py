@@ -474,72 +474,74 @@ def test_a_run_over_some_files_resolves_their_references_against_the_whole_check
     assert _found(rl.Tree(root, ["doc/b.md"]), "doc-refs") == [("doc/b.md", 1)]
 
 
-# --- fontlog-released ---
+# --- versions ---
 
-FONTLOG = "# Fontlog\n\n## Changelog\n\n### 1.002\n\n- Newer\n\n### 1.001\n\n- First\n\n#### Detail\n\n- More\n\n### 1.000\n\n- Oldest\n"
+FONTLOG = (
+    "# Fontlog\n\n## Changelog\n\n### 2.007\n\n- Newer\n\n### 2.006\n\n- First\n\n#### Detail\n\n- More\n"
+)
+VERSIONS = {
+    "glyph_data/metadata.yaml": "metadata:\n  version: 2.007\n",
+    "pyproject.toml": '[project]\nname = "ams"\nversion = "2.7.0"\n',
+    "uv.lock": 'version = 1\n\n[[package]]\nname = "ams"\nversion = "2.7.0"\n',
+    "FONTLOG.md": FONTLOG,
+}
 
 
 @pytest.fixture
-def fontlog_repo(tmp_path, monkeypatch):
-    monkeypatch.delenv(rl.BASE_ENV, raising=False)
-    root = _repo(tmp_path, {"FONTLOG.md": FONTLOG})
-    _git(root, "tag", "release/1.000")
-    _git(root, "tag", "release/1.001")
+def versions_repo(tmp_path):
+    """A tree at 2.007, whose entry is open, and 2.006 released."""
+    root = _repo(tmp_path, VERSIONS)
+    _git(root, "tag", "release/2.006")
     return root
 
 
-def test_an_edit_to_a_released_entry_is_found_at_its_first_changed_line(fontlog_repo):
-    (fontlog_repo / "FONTLOG.md").write_text(FONTLOG.replace("- More\n", "- More, added later\n"))
-    (violation,) = rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"])
-    assert (violation.path, violation.line) == ("FONTLOG.md", 15)
-    assert "the 1.001 entry differs from HEAD" in violation.message
+def test_an_edit_to_the_open_entry_passes(versions_repo):
+    (versions_repo / "FONTLOG.md").write_text(FONTLOG.replace("- Newer\n", "- Newer\n- And more\n"))
+    assert rl.lint(rl.Tree(versions_repo), ["versions"]) == []
+
+
+def test_an_edit_to_a_released_entry_is_found_at_its_heading(versions_repo):
+    (versions_repo / "FONTLOG.md").write_text(FONTLOG.replace("- More\n", "- More, added later\n"))
+    (violation,) = rl.lint(rl.Tree(versions_repo), ["versions"])
+    assert (violation.path, violation.line, violation.rule) == ("FONTLOG.md", 9, "versions")
+    assert violation.message.startswith("the 2.006 entry differs from its text at release/2.006")
     assert "commit message" in violation.message
 
 
-def test_an_edit_to_an_unreleased_entry_or_a_new_heading_passes(fontlog_repo):
-    edited = FONTLOG.replace("- Newer\n", "- Newer\n- And more\n").replace(
-        "## Changelog\n", "## Changelog\n\n### 1.003\n\n- Next\n"
-    )
-    (fontlog_repo / "FONTLOG.md").write_text(edited)
-    assert rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"]) == []
+def test_a_version_the_other_files_do_not_follow_is_found_in_each(versions_repo):
+    (versions_repo / "glyph_data" / "metadata.yaml").write_text("metadata:\n  version: 2.008\n")
+    found = rl.lint(rl.Tree(versions_repo), ["versions"])
+    assert [(violation.path, violation.line) for violation in found] == [
+        ("FONTLOG.md", 5),
+        ("pyproject.toml", 3),
+    ]
+    assert "open `### 2.008`" in found[0].message
+    assert "run `uv lock`" in found[1].message
 
 
-def test_a_removed_released_entry_is_found(fontlog_repo):
-    (fontlog_repo / "FONTLOG.md").write_text(FONTLOG.split("### 1.000")[0])
-    (violation,) = rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"])
-    assert "the 1.000 entry is missing" in violation.message
+def test_a_checkout_without_release_tags_has_no_released_entry_to_compare(tmp_path):
+    root = _repo(tmp_path, VERSIONS)
+    (root / "FONTLOG.md").write_text(FONTLOG.replace("- First\n", "- First, reworded\n"))
+    assert rl.lint(rl.Tree(root), ["versions"]) == []
 
 
-def test_the_base_can_be_an_earlier_commit(fontlog_repo, monkeypatch):
-    base = _git(fontlog_repo, "rev-parse", "HEAD").strip()
-    (fontlog_repo / "FONTLOG.md").write_text(FONTLOG.replace("- Oldest\n", "- Oldest, reworded\n"))
-    _git(fontlog_repo, "commit", "-q", "-am", "reword a released entry")
-    assert rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"]) == []
-    monkeypatch.setenv(rl.BASE_ENV, base)
-    (violation,) = rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"])
-    assert f"the 1.000 entry differs from {base}" in violation.message
+def test_a_run_over_some_files_checks_the_versions_only_when_it_includes_a_version_file(versions_repo):
+    (versions_repo / "glyph_data" / "metadata.yaml").write_text("metadata:\n  version: 2.008\n")
+    assert rl.lint(rl.Tree(versions_repo, ["doc/a.md"]), ["versions"]) == []
+    assert _found(rl.Tree(versions_repo, ["glyph_data/metadata.yaml"]), "versions") == [
+        ("FONTLOG.md", 5),
+        ("pyproject.toml", 3),
+    ]
 
 
-def test_a_base_the_checkout_lacks_is_a_violation(fontlog_repo, monkeypatch):
-    monkeypatch.setenv(rl.BASE_ENV, "0123456789abcdef0123456789abcdef01234567")
-    (violation,) = rl.lint(rl.Tree(fontlog_repo), ["fontlog-released"])
-    assert "fetch-depth: 0" in violation.message
-
-
-def test_a_checkout_without_release_tags_has_nothing_to_compare(tmp_path, monkeypatch):
-    monkeypatch.delenv(rl.BASE_ENV, raising=False)
-    root = _repo(tmp_path, {"FONTLOG.md": FONTLOG})
-    (root / "FONTLOG.md").write_text("rewritten\n")
-    assert rl.lint(rl.Tree(root), ["fontlog-released"]) == []
-
-
-def test_fontlog_sections_run_to_the_next_version_heading():
-    sections = rl.fontlog_sections(FONTLOG)
-    assert list(sections) == ["1.002", "1.001", "1.000"]
-    start, lines = sections["1.001"]
-    assert start == 9
-    assert "#### Detail\n" in lines
-    assert lines[-1] == "\n"
+def test_a_version_problem_that_names_no_file_is_fontlogs():
+    files = ("glyph_data/metadata.yaml", "FONTLOG.md")
+    assert rl.version_violation(
+        "cannot list the release tags: `git rev-parse` failed", files
+    ) == rl.Violation("FONTLOG.md", 1, "versions", "cannot list the release tags: `git rev-parse` failed")
+    assert rl.version_violation(
+        "glyph_data/metadata.yaml: has no `metadata.version` scalar", files
+    ) == rl.Violation("glyph_data/metadata.yaml", 1, "versions", "has no `metadata.version` scalar")
 
 
 # --- rune-reflow ---

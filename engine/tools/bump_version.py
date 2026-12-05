@@ -11,7 +11,7 @@ A version is released once its `release/X.YYY` tag exists, and a released versio
 
 `minor` adds .001 to the version (17.007 to 17.008) and `major` takes the next whole number (17.007 to 18.000). Either writes the new version into glyph_data/metadata.yaml and pyproject.toml, runs `uv lock`, and opens an empty heading for the new version directly under `## Changelog`, keeping one already open for it. It refuses, writing nothing, while `--check` finds a problem in the files or the released entries; while the version is unreleased, since the bump would skip it; while a release tag at or past the new version exists; when the minor part would pass 999; and when the newest entry is headed with neither the version nor the new one.
 
-`--check` writes nothing, prints one line per problem and exits 1 on any: the three files disagree, the newest entry is not headed with the version, or a released entry differs from its text at its release tag. The entries in `EDITED_AFTER_RELEASE` were edited after their release, before released entries were frozen, and each is held to the digest of its text at the freeze instead.
+`--check` writes nothing, prints one line per problem and exits 1 on any: the three files disagree, the newest entry is not headed with the version, or a released entry differs from its text at its release tag. The entries in `EDITED_AFTER_RELEASE` were edited after their release, before released entries were frozen, and each is held to the digest of its text at the freeze instead. `make lint` runs the same check as its `versions` rule (`engine/tools/repo_lint.py`).
 
 `--entry` prints the heading the open entry's release notes go under and the release tag they count from, and refuses while `--check` fails or the newest entry is released.
 

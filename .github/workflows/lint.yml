@@ -15,23 +15,17 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      # The full history and the tags, which the FONTLOG.md rule reads: a release tag marks an entry as released, and the entry is compared with the commit the push or pull request builds on.
+      # The tags, each with its commit's files but none of the history: the lint's version check compares each released FONTLOG.md entry with its text at its `release/X.YYY` tag.
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          fetch-tags: true
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      # `make lint` runs markdownlint-cli2 through npx, which the runner has. A push that opens a branch has no commit before it, and a force push's may be gone from the clone, so those compare FONTLOG.md with the pushed commit itself.
+      # `make lint` runs markdownlint-cli2 through npx, which the runner has.
       - name: Run make lint
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            export AMS_LINT_BASE="$BASE"
-          fi
-          make lint
+        run: make lint
 
       - name: Lint the workflows
         run: uvx --from actionlint-py --with shellcheck-py actionlint
