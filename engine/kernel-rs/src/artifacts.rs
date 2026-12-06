@@ -394,8 +394,8 @@ fn head_into(out: &mut String, index: &SpecIndex, decision: &DecisionTable, inpu
     );
 }
 
-/// One cell as the windows head writes it and `table.read_windows` reads it: the rune, the stance, the two heights with `null` for an absent side, and the adjustment tokens.
-fn cell_json(index: &SpecIndex, cell: &CellId) -> String {
+/// One cell as the windows head writes it and `table.read_windows` reads it: the rune, the stance, the two heights with `null` for an absent side, and the adjustment tokens. `settle-texts` writes a settled letter's cell in the same shape ([`crate::texts`]).
+pub(crate) fn cell_json(index: &SpecIndex, cell: &CellId) -> String {
     let adjustments: Vec<String> = cell
         .adjustments
         .iter()

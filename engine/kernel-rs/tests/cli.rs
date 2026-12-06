@@ -2010,3 +2010,217 @@ fn a_witness_check_answers_each_configurations_rules_and_names_the_ones_that_do_
         );
     }
 }
+
+/// One `settle-texts` answer read back: each text's slots spelled as JSON, `None` for a refused text.
+fn settled_texts(stdout: &[u8]) -> Vec<Option<Vec<String>>> {
+    let text = String::from_utf8_lossy(stdout);
+    assert!(
+        text.ends_with('\n') && text.lines().count() == 1,
+        "the answer is one line: {text}"
+    );
+    let answer: serde_json::Value = serde_json::from_str(&text).expect("the answer is JSON");
+    let slots: Vec<String> = answer["slots"]
+        .as_array()
+        .expect("a slot list")
+        .iter()
+        .map(serde_json::Value::to_string)
+        .collect();
+    let distinct: std::collections::BTreeSet<&String> = slots.iter().collect();
+    assert_eq!(distinct.len(), slots.len(), "each slot is named once");
+    answer["texts"]
+        .as_array()
+        .expect("a text list")
+        .iter()
+        .map(|text| {
+            text.as_array().map(|positions| {
+                positions
+                    .iter()
+                    .map(|position| {
+                        let position = usize::try_from(position.as_u64().expect("an index"))
+                            .expect("a small index");
+                        slots[position].clone()
+                    })
+                    .collect()
+            })
+        })
+        .collect()
+}
+
+/// `settle-texts` answers in one JSON line: the distinct slots, a letter's cell or a boundary's label, and each text's slots as indexes into them, `null` for a text it refuses. Over the mini fixture, the texts read from a file and from standard input give the same answer, a code point no family or boundary has refuses its text alone, and an empty line is a text of no slot. Under `--timings` the answer is the same and stderr holds the three phases, and `--cache-stats` writes the walk's `[c]` lines with the batch's text and refusal counts.
+#[test]
+fn a_text_settlement_answers_each_texts_slots_and_refuses_one_it_cannot_settle() {
+    let root = scratch("cli-texts");
+    let spec = spec_at(&root);
+    let texts = root.join("texts.txt");
+    std::fs::write(&texts, "E650 E652\nE665 200C E670\n41\n\nE650 20 E650\n")
+        .expect("the scratch takes texts");
+    let settled = run(&[
+        "settle-texts",
+        word(&spec),
+        word(&texts),
+        "--config=default",
+    ]);
+    assert_eq!(settled.status.code(), Some(0), "{}", stderr_of(&settled));
+    assert!(settled.stderr.is_empty(), "{}", stderr_of(&settled));
+    let answered = settled_texts(&settled.stdout);
+    assert_eq!(answered.len(), 5);
+    let first = answered[0].as_ref().expect("·Pea ·Tea settles");
+    assert!(
+        first[0].starts_with("[\"qsPea\",") && first[1].starts_with("[\"qsTea\","),
+        "{first:?}"
+    );
+    let second = answered[1].as_ref().expect("·May ZWNJ ·It settles");
+    assert_eq!(second[1], "\"uni200C\"");
+    assert_eq!(answered[2], None, "U+0041 is no symbol of the fixture");
+    assert_eq!(answered[3], Some(Vec::new()));
+    let fifth = answered[4].as_ref().expect("·Pea space ·Pea settles");
+    assert_eq!((fifth[1].as_str(), &fifth[0]), ("\"space\"", &fifth[2]));
+
+    let piped = Command::new(KERNEL)
+        .args(["settle-texts", word(&spec), "-", "--config=default"])
+        .stdin(std::fs::File::open(&texts).expect("the texts open"))
+        .output()
+        .expect("the binary runs on a pipe");
+    assert_eq!(piped.status.code(), Some(0), "{}", stderr_of(&piped));
+    assert_eq!(
+        piped.stdout, settled.stdout,
+        "stdin and the file are one batch"
+    );
+
+    let timed = run(&[
+        "settle-texts",
+        word(&spec),
+        word(&texts),
+        "--config=default",
+        "--timings",
+    ]);
+    assert_eq!(timed.stdout, settled.stdout);
+    let phases: Vec<String> = stderr_of(&timed)
+        .lines()
+        .map(|line| timing_phase(line).to_owned())
+        .collect();
+    assert_eq!(
+        phases,
+        ["spec_parse", "settle_texts[default]", "settle_texts_total"]
+    );
+    let counted = run(&[
+        "settle-texts",
+        word(&spec),
+        word(&texts),
+        "--config=default",
+        "--cache-stats",
+    ]);
+    assert_eq!(counted.stdout, settled.stdout);
+    let stats = stderr_of(&counted);
+    assert!(
+        stats.lines().all(|line| line.starts_with("[c] default "))
+            && stats.contains("[c] default walk_memo len=")
+            && stats.contains("[c] default settle_texts texts=5 refused=1"),
+        "{stats}"
+    );
+}
+
+/// In the spec where `qsIt` before `qsMay` is ambiguous (`fixtures::ambiguous_dump`), the text that holds that window is refused, the others in the batch settle, and the exit status is 0. With the ligature of `qsMay` and `qsIt` modeled, whether it forms before `qsMay` is a question the guard cannot answer, which exits 1 naming the line and writes no answer.
+#[test]
+fn a_text_settlement_refuses_a_refused_window_and_fails_on_a_guard_that_cannot_answer() {
+    let root = scratch("cli-texts-refused");
+    let texts = root.join("texts.txt");
+    std::fs::write(&texts, "E670\nE665 E670 E665\nE670 20 E665\n")
+        .expect("the scratch takes texts");
+    let spec = root.join("ambiguous.json");
+    std::fs::write(&spec, fixtures::ambiguous_dump(false)).expect("the scratch takes a spec");
+    let refused = run(&[
+        "settle-texts",
+        word(&spec),
+        word(&texts),
+        "--config=default",
+    ]);
+    assert_eq!(refused.status.code(), Some(0), "{}", stderr_of(&refused));
+    let refusals: Vec<bool> = settled_texts(&refused.stdout)
+        .iter()
+        .map(Option::is_none)
+        .collect();
+    assert_eq!(refusals, [false, true, false]);
+
+    let guarded = root.join("guarded.json");
+    std::fs::write(&guarded, fixtures::ambiguous_dump(true)).expect("the scratch takes a spec");
+    let failed = run(&[
+        "settle-texts",
+        word(&guarded),
+        word(&texts),
+        "--config=default",
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stdout.is_empty());
+    let stderr = stderr_of(&failed);
+    assert!(
+        stderr.contains("line 2: ") && stderr.contains("E-AMBIGUOUS"),
+        "{stderr}"
+    );
+}
+
+/// A `settle-texts` command line without exactly one canonical `--config=`, with a flag the subcommand does not take, or with a positional too many or too few is a usage error (exit 2). A feature the spec never mentions, a texts path that does not open, and a line that is not code points in hexadecimal each exit 1 with a message naming it.
+#[test]
+fn a_text_settlement_refuses_a_malformed_command_line_and_fails_on_malformed_input() {
+    let root = scratch("cli-texts-usage");
+    let spec = spec_at(&root);
+    let texts = root.join("texts.txt");
+    std::fs::write(&texts, "E650\n").expect("the scratch takes texts");
+    for tail in [
+        vec![word(&texts)],
+        vec![word(&texts), "--config=default", "--config=ss03"],
+        vec![word(&texts), "--config=ss05+ss03"],
+        vec![word(&texts), "--configs=default"],
+        vec![word(&texts), "--config=default", "--features=ss03"],
+        vec![word(&texts), "--config=default", "--deep-classes-off"],
+        vec![word(&texts), "--config=default", "--threads=2"],
+        vec![word(&texts), "--config=default", "--settled-only"],
+        vec!["--config=default"],
+        vec![word(&texts), word(&texts), "--config=default"],
+    ] {
+        let mut arguments = vec!["settle-texts", word(&spec)];
+        arguments.extend(&tail);
+        let output = run(&arguments);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{tail:?} is a usage error: {}",
+            stderr_of(&output)
+        );
+    }
+    let unknown = run(&["settle-texts", word(&spec), word(&texts), "--config=ss05"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(
+        stderr_of(&unknown).contains("ss05"),
+        "{}",
+        stderr_of(&unknown)
+    );
+    let absent = root.join("absent.txt");
+    let unread = run(&[
+        "settle-texts",
+        word(&spec),
+        word(&absent),
+        "--config=default",
+    ]);
+    assert_eq!(unread.status.code(), Some(1));
+    assert!(
+        stderr_of(&unread).contains("absent.txt"),
+        "{}",
+        stderr_of(&unread)
+    );
+    let malformed = root.join("malformed.txt");
+    std::fs::write(&malformed, "E650\nU+E650\n").expect("the scratch takes texts");
+    let failed = run(&[
+        "settle-texts",
+        word(&spec),
+        word(&malformed),
+        "--config=default",
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stdout.is_empty());
+    assert!(
+        stderr_of(&failed).contains("line 2: \"U+E650\""),
+        "{}",
+        stderr_of(&failed)
+    );
+}

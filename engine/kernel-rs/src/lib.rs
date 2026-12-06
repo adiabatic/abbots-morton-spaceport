@@ -31,6 +31,7 @@ pub(crate) mod sha256;
 pub mod shipped_order;
 pub mod specificity;
 pub mod stream;
+pub mod texts;
 pub mod token;
 pub(crate) mod trace_table;
 pub mod types;

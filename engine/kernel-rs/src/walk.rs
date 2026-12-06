@@ -1,4 +1,4 @@
-//! The settled-window walk: one text's raw tokens formed into ligatures, labeled, and settled left to right a window at a time through a memo, with each settled left fed forward. Three walks hold it: the string replay ([`crate::replay::Replay`]), which checks each freshly settled window against the folded rules, the witness check ([`crate::witness`]), which first-matches the rules at each letter of a certificate, and the font-versus-settlement sweep (`engine/sweep-rs`), which compares each text's settled stream with what HarfBuzz shapes for it. Settlement happens here and in the engine and nowhere else, so the three read one settlement of every text.
+//! The settled-window walk: one text's raw tokens formed into ligatures, labeled, and settled left to right a window at a time through a memo, with each settled left fed forward. Four walks hold it: the string replay ([`crate::replay::Replay`]), which checks each freshly settled window against the folded rules, the witness check ([`crate::witness`]), which first-matches the rules at each letter of a certificate, the text settlement ([`crate::texts`]), which answers the kern inventory's batches of texts with their settled slots, and the font-versus-settlement sweep (`engine/sweep-rs`), which compares each text's settled stream with what HarfBuzz shapes for it. Settlement happens here and in the engine and nowhere else, so the four read one settlement of every text.
 //!
 //! Ligatures form first, greedy and longest-first over the modeled sequences, and a match is skipped when the late-formation guard blocks it over the two raw tokens after it. This restates `settle.form_ligatures` over [`GuardState`], so the walk settles the token stream the emitted formation lookup produces.
 //!
@@ -8,7 +8,7 @@
 //!
 //! Two memos keep the windows. The walk memo holds every window a walk taken by unit can meet only in the current unit, and the side memo the windows a later unit can meet again ([`Walk::crosses`]), so the replay releases the walk memo after each unit and keeps the side memo; a walk not taken by unit keeps everything in the walk memo. A walk can also name a horizon ([`Walk::with_horizon`]), the length in raw tokens of its longest text. A window then pinned to its text, one whose key spells out the whole text ([`Walk::pins`]), is settled without entering either memo or the engine's trace memo, because no other text can ask for it; at the sweep's maximum length such windows are nearly two a text, so a walk that kept them would grow with its text count. The replay names no horizon.
 //!
-//! [`Walk::release`] clears both memos and the engine's, which every caller uses to bound its memory: the replay under its text set's ceiling, the sweep under its unit's. A window met again afterward is settled again with the same result, because every memo here is a pure cache and a left label names one left state. [`Walk::release_engine`] clears the engine's memos alone, which the sweep does between ceiling releases, because what the engine keeps of the windows beneath the pinned windows would otherwise grow with the text count as the pinned windows would.
+//! [`Walk::release`] clears both memos and the engine's, which the replay and the sweep use to bound their memory: the replay under its text set's ceiling, the sweep under its unit's. A window met again afterward is settled again with the same result, because every memo here is a pure cache and a left label names one left state. [`Walk::release_engine`] clears the engine's memos alone, which the sweep does between ceiling releases, because what the engine keeps of the windows beneath the pinned windows would otherwise grow with the text count as the pinned windows would.
 
 use std::rc::Rc;
 
@@ -335,8 +335,14 @@ impl<'i> Walk<'i> {
         &mut self,
         raw: &[RightToken],
         formed: &mut Vec<RightToken>,
-        mut on_fresh: impl FnMut(&Labels, &Fresh),
+        on_fresh: impl FnMut(&Labels, &Fresh),
     ) -> Result<(), String> {
+        self.form(raw, formed)?;
+        self.settle_formed_with(raw, formed, on_fresh)
+    }
+
+    /// The first half of [`Walk::walk_text`]: forms one text's ligatures into `formed`, a buffer the caller reuses from text to text. A text longer than the walk's horizon is an error, and so is a formation question the late-formation guard cannot answer because one of its engines refuses the window it settles.
+    pub fn form(&mut self, raw: &[RightToken], formed: &mut Vec<RightToken>) -> Result<(), String> {
         if let Some(horizon) = self.horizon
             && raw.len() > horizon
         {
@@ -346,7 +352,24 @@ impl<'i> Walk<'i> {
                 raw.len()
             ));
         }
-        self.formation.form(raw, formed)?;
+        self.formation.form(raw, formed)
+    }
+
+    /// The second half of [`Walk::walk_text`]: settles `formed`, which [`Walk::form`] has just formed from `raw`, left to right through the memos, leaving each formed token's settled record in [`Walk::stream`]. A window the engine refuses is an error naming the window and the text.
+    pub fn settle_formed(
+        &mut self,
+        raw: &[RightToken],
+        formed: &[RightToken],
+    ) -> Result<(), String> {
+        self.settle_formed_with(raw, formed, |_, _| {})
+    }
+
+    fn settle_formed_with(
+        &mut self,
+        raw: &[RightToken],
+        formed: &[RightToken],
+        mut on_fresh: impl FnMut(&Labels, &Fresh),
+    ) -> Result<(), String> {
         self.stream.clear();
         let mut labels: Vec<u32> = Vec::with_capacity(formed.len());
         for token in formed.iter() {

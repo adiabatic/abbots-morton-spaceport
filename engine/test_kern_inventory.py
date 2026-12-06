@@ -1,6 +1,6 @@
 """Tests for the kern inventory, `engine/pipeline/kern_inventory.py`.
 
-Every test runs over engine/test_kern.py's small hand-written alphabet, loaded through the real loader, with join tables and ZWNJ cells the test names, and settles its texts through a stand-in for the kernel that answers the texts the test lists and refuses the rest, so the witness ladder's choices are the test's. The build's own run of the inventory settles through the kernel and checks every text against HarfBuzz on the compiled font (`check_positions`), which these tests drive through a stand-in shaper. The app's fixture, `engine/review/fixtures/kern-inventory.json`, is a slice of a built inventory, and the last test holds it to the inventory's shape.
+Every test of the ladder runs over engine/test_kern.py's small hand-written alphabet, loaded through the real loader, with join tables and ZWNJ cells the test names, and settles its texts through a stand-in for the kernel that answers the texts the test lists and refuses the rest, so the witness ladder's choices are the test's; one test holds the kernel's own `Settle` (`kernel_settle`) to one crate process a batch over the mini fixture. The build's own run of the inventory settles through the kernel and checks every text against HarfBuzz on the compiled font (`check_positions`), which these tests drive through a stand-in shaper. The app's fixture, `engine/review/fixtures/kern-inventory.json`, is a slice of a built inventory, and the last test holds it to the inventory's shape.
 """
 
 from __future__ import annotations
@@ -437,6 +437,54 @@ class TestWriteInventory:
 def test_the_app_fixture_is_an_inventory():
     """engine/review/fixtures/kern-inventory.json, which the app's node tests read, is a slice of a built inventory to ·No, ·Tea and ·It and what their witnesses need, and must keep the inventory's shape."""
     assert kern_inventory.check_document(json.loads(FIXTURE.read_text(encoding="utf-8"))) == []
+
+
+def test_the_kernel_settles_each_batch_in_one_crate_process(monkeypatch):
+    """`kernel_settle` hands each batch of texts to one `settle-texts` process (`kernel_exec.settle_texts`), whatever its texts' lengths, and returns its answer: over the mini fixture, ·Tea·Oy forms its ligature, a boundary is its label, and a text with a code point the alphabet lacks is None."""
+    from engine.pipeline import fixtures, kernel_exec
+
+    spec = fixtures.mini_spec()
+    spawned = []
+    reaped = kernel_exec._run_kernel_reaped
+
+    def counting(arguments, verb, **rest):
+        spawned.append(verb)
+        return reaped(arguments, verb, **rest)
+
+    monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", counting)
+    settle = kern_inventory.kernel_settle(spec)
+    ligature, mixed, refused = settle(
+        [(0xE652, 0xE679), (0xE650, ZWNJ, 0xE652, 0xE679, 0xE650, 0xE650), (0x41,)], "default"
+    )
+    assert spawned == ["settle-texts"]
+    assert ligature is not None and mixed is not None
+    assert [getattr(slot, "rune", slot) for slot in ligature] == ["qsTea_qsOy"]
+    assert [getattr(slot, "rune", slot) for slot in mixed] == [
+        "qsPea",
+        "uni200C",
+        "qsTea_qsOy",
+        "qsPea",
+        "qsPea",
+    ]
+    assert refused is None
+    assert settle([(0xE665,)], "ss03") and spawned == ["settle-texts", "settle-texts"]
+
+
+def test_the_kernel_sweeps_every_guard_verdict_before_it_settles_a_text(monkeypatch):
+    """`kernel_settle` runs the whole late-formation guard sweep when it is made, so a formation question the guard cannot answer fails the inventory before any text is settled, whether or not a candidate text reaches the question."""
+    from engine.pipeline import fixtures, kernel_exec
+
+    spec = fixtures.mini_spec()
+    settled = []
+
+    def unanswerable(_spec):
+        raise kernel_exec.KernelRunError("the guard cannot answer")
+
+    monkeypatch.setattr(kernel_exec, "guard_sweep", unanswerable)
+    monkeypatch.setattr(kernel_exec, "settle_texts", lambda *arguments, **rest: settled.append(arguments))
+    with pytest.raises(kernel_exec.KernelRunError, match="the guard cannot answer"):
+        kern_inventory.kernel_settle(spec)
+    assert settled == []
 
 
 def test_the_command_line_mints_and_copies_as_the_build_does(tmp_path):

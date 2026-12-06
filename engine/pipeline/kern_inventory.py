@@ -249,40 +249,13 @@ def place(slots: Sequence[Slot], records: Mapping[CellId, GlyphRecord]) -> list[
 
 
 def kernel_settle(spec: ResolvedSpec) -> Settle:
-    """Return a `Settle` that tokenizes each text, forms its ligatures against the guard verdicts and settles it through the kernel in one batch per configuration (`kernel_exec.settle_sequences`), dropping a text the kernel refuses."""
+    """Return a `Settle` that settles each batch of texts in one crate process (`kernel_exec.settle_texts`), which tokenizes each text, forms its ligatures against the late-formation guard and settles it front to back, and answers None for a text with a code point the alphabet lacks or a window the kernel refuses. It first sweeps every late-formation guard verdict of the spec (`kernel_exec.guard_sweep`, which a build's feature emission has already run in the same process), so a formation question the guard cannot answer raises `kernel_exec.KernelRunError` here, before any text is settled, whether or not a candidate text reaches it; the crate asks the guard only what a batch's texts reach."""
     from engine.pipeline import kernel_exec
-    from engine.pipeline import settle as settle_module
 
-    guard = kernel_exec.guard_sweep(spec)
+    kernel_exec.guard_sweep(spec)
 
     def run(texts: Sequence[tuple[int, ...]], config: str) -> list[list[Slot] | None]:
-        features = features_for_config(config)
-        requests = []
-        asked: list[int] = []
-        for index, codepoints in enumerate(texts):
-            try:
-                tokens = settle_module.form_ligatures(
-                    spec, settle_module.tokens_from_codepoints(spec, codepoints), guard
-                )
-            except settle_module.SettleError, KeyError:
-                continue
-            requests.append((tokens, features))
-            asked.append(index)
-        results: list[list[Slot] | None] = [None] * len(texts)
-        if not requests:
-            return results
-        for index, traces in zip(asked, kernel_exec.settle_sequences(spec, requests, on_error="drop")):
-            if traces is None:
-                continue
-            results[index] = [
-                (
-                    cell_label(spec, trace.settled.cell)
-                    if settle_module.is_boundary_settled(trace.settled)
-                    else trace.settled.cell
-                )
-                for trace in traces
-            ]
-        return results
+        return kernel_exec.settle_texts(spec, texts, config)
 
     return run
 

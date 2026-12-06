@@ -1139,6 +1139,51 @@ pub mod fixtures {
         ])
     }
 
+    /// A spec in which one window is refused: `qsIt` has two stances, `solo` and `wide`, each exiting at the baseline, and two prefers with one condition, a following `qsMay`, demand one each, so `qsIt` before `qsMay`, which enters at the baseline, joins it either way and is E-AMBIGUOUS. The registry is [`four_family_registry`], which leaves `qsPea` and `qsTea` registered and unmodeled. With `ligature`, the spec also models `qsMay_qsIt`, the ligature of `qsMay` and `qsIt`, with one plain stance: `qsIt` offers the late-formation guard a junction toward a following `qsMay`, so the guard settles its trail, `qsIt`, before `qsMay`, and whether the ligature forms there is a question the guard cannot answer.
+    pub fn ambiguous_dump(ligature: bool) -> String {
+        let before_may = when(&[("right", &condition(&[("family", &names(&["qsMay"]))]))]);
+        let prefer = |stance: &str, position: usize| {
+            record(&[
+                ("kind", "\"prefer\""),
+                ("stance", &quote(stance)),
+                ("when", &before_may),
+                (
+                    "provenance",
+                    &names(&["qsIt.yaml", &format!("policy.prefer[{position}]")]),
+                ),
+            ])
+        };
+        let baseline = map(&[("baseline", &row("baseline", &[]))]);
+        let exiting = |name: &str| stance(name, &[("surface", &surface(&[("exits", &baseline)]))]);
+        let it = rune(
+            "qsIt",
+            &[
+                (
+                    "stances",
+                    &map(&[("solo", &exiting("solo")), ("wide", &exiting("wide"))]),
+                ),
+                (
+                    "policy",
+                    &policy(&[("prefer", &seq(&[&prefer("solo", 0), &prefer("wide", 1)]))]),
+                ),
+            ],
+        );
+        let bare = stance("bare", &[("surface", &surface(&[("entries", &baseline)]))]);
+        let may = rune("qsMay", &[("stances", &map(&[("bare", &bare)]))]);
+        let joined = rune(
+            "qsMay_qsIt",
+            &[
+                ("sequence", &names(&["qsMay", "qsIt"])),
+                ("stances", &map(&[("joined", &stance("joined", &[]))])),
+            ],
+        );
+        let mut runes = vec![("qsIt", it.as_str()), ("qsMay", may.as_str())];
+        if ligature {
+            runes.push(("qsMay_qsIt", joined.as_str()));
+        }
+        dump(&map(&runes), &four_family_registry())
+    }
+
     /// A spec whose folded table holds a deep class at the third and at the fourth right slot. `qsTea` prefers its `full` stance where `qsMay qsMay` is followed by `qsIt` or `qsPea`, and where `qsMay qsMay qsMay` is, so the fixpoint mints the class of `qsIt` and `qsPea` at both slots and the class of `qsMay` and `qsTea` at the fourth, and the fold writes a `look3` rule and a `look4` rule over the first class's two members. The stances are plain ones over the mini fixture's families: `qsPea` enters at the baseline and exits at the x-height, `qsTea`'s `half` enters at the baseline and exits at either height and its `full` neither enters nor exits, `qsMay` exits at the baseline, and `qsIt` neither enters nor exits. The registry is [`four_family_registry`], so a walk's alphabet holds the space and the ZWNJ beside the four letters.
     pub fn deep_classes() -> SpecIndex {
         let side = |heights: &[&str]| -> String {
