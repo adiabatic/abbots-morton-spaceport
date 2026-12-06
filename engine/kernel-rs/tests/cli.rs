@@ -2766,3 +2766,325 @@ fn a_kern_inventory_refuses_a_malformed_command_line_and_fails_on_malformed_inpu
         "strict.json: the canned answers hold no answer for the text",
     );
 }
+
+/// The ligature outgoing fixture (`fixtures::outgoing_dump`) written under `root`: `qsTea.hook` exits at the baseline, and the ligature's `joined` and `wide` stances do too, with the ligature policy `ligature_policy`.
+fn outgoing_spec(root: &Path, name: &str, ligature_policy: &str) -> PathBuf {
+    let baseline = fixtures::map(&[("baseline", &fixtures::row("baseline", &[]))]);
+    let stance = |name: &str| {
+        fixtures::stance(
+            name,
+            &[("surface", &fixtures::surface(&[("exits", &baseline)]))],
+        )
+    };
+    let stances = fixtures::map(&[("joined", &stance("joined")), ("wide", &stance("wide"))]);
+    let path = root.join(name);
+    std::fs::write(
+        &path,
+        fixtures::outgoing_dump(
+            &[("exits", &baseline)],
+            &fixtures::policy(&[]),
+            &stances,
+            ligature_policy,
+        ),
+    )
+    .expect("the scratch takes a spec");
+    path
+}
+
+/// A ligature outgoing request over `configs` mapping each of the ligature's `stances` to `qsTea`'s first stance.
+fn outgoing_request(configs: &[&str], stances: &[&str]) -> String {
+    let mappings: Vec<String> = stances
+        .iter()
+        .map(|stance| {
+            format!(
+                r#"{{"ligature":"qsPea_qsTea","stance":"{stance}","source":null,"exceptions":[],"replacements":{{}}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"format":"ams-outgoing-request/1","configs":{},"mappings":[{}]}}"#,
+        fixtures::names(configs),
+        mappings.join(",")
+    )
+}
+
+/// A refusal of the baseline exit before `qsMay`, under `ss03` alone when `gated`.
+fn baseline_refusal(stance: &str, gated: bool) -> String {
+    let right = fixtures::condition(&[("family", &fixtures::names(&["qsMay"]))]);
+    let feature = if gated { "\"ss03\"" } else { "null" };
+    fixtures::record(&[
+        ("kind", "\"refuse\""),
+        ("stance", &fixtures::quote(stance)),
+        ("exit", "\"baseline\""),
+        (
+            "when",
+            &fixtures::when(&[("right", &right), ("feature", feature)]),
+        ),
+    ])
+}
+
+/// A clean check answers the mappings it checked and the windows it settled, the same at one thread and at more threads than it has units, with the request in a file or on standard input, and writes nothing to stderr.
+#[test]
+fn a_ligature_outgoing_check_answers_its_counts_the_same_at_any_width() {
+    let root = scratch("cli-outgoing-clean");
+    let spec = outgoing_spec(&root, "spec.json", &fixtures::policy(&[]));
+    let request = root.join("request.json");
+    let text = outgoing_request(&["default", "ss03"], &["joined", "wide"]);
+    std::fs::write(&request, &text).expect("the scratch takes a request");
+    for threads in ["--threads=1", "--threads=8"] {
+        let output = run(&["ligature-outgoing", word(&spec), word(&request), threads]);
+        assert!(output.status.success(), "{}", stderr_of(&output));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "{\"mappings\":2,\"windows\":1296}\n",
+            "two mappings under two configurations, 81 windows after four lefts each"
+        );
+        assert!(output.stderr.is_empty(), "{}", stderr_of(&output));
+    }
+    let mut child = Command::new(KERNEL)
+        .args(["ligature-outgoing", word(&spec), "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    std::io::Write::write_all(
+        &mut child.stdin.take().expect("a pipe to the child"),
+        text.as_bytes(),
+    )
+    .expect("the request goes in");
+    let piped = child.wait_with_output().expect("the binary answers");
+    assert_eq!(
+        String::from_utf8_lossy(&piped.stdout),
+        "{\"mappings\":2,\"windows\":1296}\n"
+    );
+}
+
+/// A check answers the first mismatch in its order, mapping by mapping and then configuration by configuration, whatever the width, and the first refusal outside `E-UNREACHABLE`, with exit status 0 for both.
+#[test]
+fn a_ligature_outgoing_check_answers_its_first_mismatch_and_its_first_refusal() {
+    let root = scratch("cli-outgoing-failing");
+    let lost = fixtures::policy(&[(
+        "refuse",
+        &fixtures::seq(&[
+            &baseline_refusal("joined", true),
+            &baseline_refusal("wide", false),
+        ]),
+    )]);
+    let spec = outgoing_spec(&root, "lost.json", &lost);
+    let request = root.join("request.json");
+    std::fs::write(
+        &request,
+        outgoing_request(&["default", "ss03"], &["joined", "wide"]),
+    )
+    .expect("the scratch takes a request");
+    for threads in ["--threads=1", "--threads=4"] {
+        let output = run(&["ligature-outgoing", word(&spec), word(&request), threads]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "{\"mismatch\":{\"ligature\":\"qsPea_qsTea\",\"stance\":\"joined\",\"source\":\"qsTea\",\"source_stance\":\"hook\",\"config\":\"ss03\",\"left\":\"edge\",\"right\":[\"qsMay\",\"qsPea\",\"edge\",\"edge\"],\"expected\":\"baseline\",\"actual\":null}}\n",
+            "the joined stance's ss03 failure comes before the wide stance's default one"
+        );
+    }
+    let right = fixtures::condition(&[("family", &fixtures::names(&["qsMay"]))]);
+    let prefer = |cell: &str, over: &str| {
+        fixtures::record(&[
+            ("kind", "\"prefer\""),
+            ("cell", &format!("{{\"exit\":\"{cell}\"}}")),
+            ("over", &format!("{{\"exit\":\"{over}\"}}")),
+            ("mode", "\"absolute\""),
+            ("when", &fixtures::when(&[("right", &right)])),
+        ])
+    };
+    let conflicting = fixtures::policy(&[(
+        "prefer",
+        &fixtures::seq(&[&prefer("none", "baseline"), &prefer("baseline", "none")]),
+    )]);
+    let spec = outgoing_spec(&root, "ambiguous.json", &conflicting);
+    let output = run(&["ligature-outgoing", word(&spec), word(&request)]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+    let answer: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the answer is JSON");
+    assert_eq!(answer["refusal"]["bucket"], "E-AMBIGUOUS");
+    assert!(
+        answer["refusal"]["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with("E-AMBIGUOUS: ")),
+        "{answer}"
+    );
+}
+
+/// With `--settle-answers=` the check reads each window's case result from the canned answers, and with `--projections` it settles nothing and answers the windows and each mapping's two projections, each a canonical dump that `spec-echo` writes back byte for byte.
+#[test]
+fn a_ligature_outgoing_check_reads_canned_answers_and_answers_its_projections() {
+    let root = scratch("cli-outgoing-canned");
+    let spec = outgoing_spec(&root, "spec.json", &fixtures::policy(&[]));
+    let request = root.join("request.json");
+    std::fs::write(&request, outgoing_request(&["default"], &["joined"]))
+        .expect("the scratch takes a request");
+    let refused = r#""{\"raise\":\"E-INCOMPARABLE\",\"message\":\"canned\"}""#;
+    let answers = root.join("answers.json");
+    std::fs::write(
+        &answers,
+        format!(
+            r#"{{"format":"ams-outgoing-answers/1","answers":[[[[{}],null]]]}}"#,
+            vec![refused; 81 * 4].join(",")
+        ),
+    )
+    .expect("the scratch takes the answers");
+    let output = run(&[
+        "ligature-outgoing",
+        word(&spec),
+        word(&request),
+        &format!("--settle-answers={}", word(&answers)),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\"refusal\":{\"bucket\":\"E-INCOMPARABLE\",\"message\":\"canned\"}}\n"
+    );
+    let output = run(&[
+        "ligature-outgoing",
+        word(&spec),
+        word(&request),
+        "--projections",
+    ]);
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    let text = String::from_utf8(output.stdout).expect("the answer is UTF-8");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "the windows, then the two projections");
+    let windows: serde_json::Value = serde_json::from_str(lines[0]).expect("the windows are JSON");
+    assert_eq!(windows["windows"].as_array().map(Vec::len), Some(81));
+    assert_eq!(
+        windows["windows"][0],
+        serde_json::json!(["qsPea", "qsPea", "edge", "edge"])
+    );
+    for (position, dump) in lines[1..].iter().enumerate() {
+        let path = root.join(format!("projection-{position}.json"));
+        std::fs::write(&path, dump).expect("the scratch takes a projection");
+        let echoed = run(&["spec-echo", word(&path)]);
+        assert_eq!(
+            String::from_utf8_lossy(&echoed.stdout),
+            format!("{dump}\n"),
+            "projection {position} is a canonical dump"
+        );
+        assert!(dump.contains(r#""qsPea_qsTea":{"name":"qsPea_qsTea""#));
+    }
+}
+
+/// `--timings` writes the check's phases to stderr in the format `cycle_timings.py` parses, and leaves the answer alone.
+#[test]
+fn a_timed_ligature_outgoing_check_names_its_phases() {
+    let root = scratch("cli-outgoing-timed");
+    let spec = outgoing_spec(&root, "spec.json", &fixtures::policy(&[]));
+    let request = root.join("request.json");
+    std::fs::write(&request, outgoing_request(&["default"], &["joined"]))
+        .expect("the scratch takes a request");
+    let output = run(&[
+        "ligature-outgoing",
+        word(&spec),
+        word(&request),
+        "--timings",
+    ]);
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\"mappings\":1,\"windows\":324}\n"
+    );
+    let phases: Vec<String> = stderr_of(&output)
+        .lines()
+        .map(|line| timing_phase(line).to_owned())
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "spec_parse",
+            "outgoing_request",
+            "outgoing_check",
+            "ligature_outgoing_total"
+        ]
+    );
+}
+
+/// A usage mistake exits 2: a missing or extra positional, `-` for the spec or the canned answers, an empty `--settle-answers=`, `--settle-answers=` beside `--projections`, `--cache-stats`, a zero `--threads=`, and the flags of other subcommands. A request that does not parse or does not resolve, a configuration token out of `--configs=` form, canned answers that cannot be read or lack an answer the check reads exit 1, naming what failed, with nothing on stdout.
+#[test]
+fn a_ligature_outgoing_check_refuses_a_malformed_command_line_and_fails_on_malformed_input() {
+    let root = scratch("cli-outgoing-usage");
+    let spec = outgoing_spec(&root, "spec.json", &fixtures::policy(&[]));
+    let request = root.join("request.json");
+    std::fs::write(&request, outgoing_request(&["default"], &["joined"]))
+        .expect("the scratch takes a request");
+    let answers = root.join("answers.json");
+    std::fs::write(
+        &answers,
+        r#"{"format":"ams-outgoing-answers/1","answers":[]}"#,
+    )
+    .expect("the scratch takes the answers");
+    let answer_flag = format!("--settle-answers={}", word(&answers));
+    for tail in [
+        vec![word(&spec)],
+        vec![word(&spec), word(&request), word(&request)],
+        vec!["-", word(&request)],
+        vec![word(&spec), word(&request), "--settle-answers=-"],
+        vec![word(&spec), word(&request), "--settle-answers="],
+        vec![word(&spec), word(&request), &answer_flag, "--projections"],
+        vec![word(&spec), word(&request), "--cache-stats"],
+        vec![word(&spec), word(&request), "--threads=0"],
+        vec![word(&spec), word(&request), "--configs=default"],
+        vec![word(&spec), word(&request), "--features=ss03"],
+        vec![word(&spec), word(&request), "--deep-classes-off"],
+        vec![word(&spec), word(&request), "--settled-only"],
+    ] {
+        let mut arguments = vec!["ligature-outgoing"];
+        arguments.extend(&tail);
+        let output = run(&arguments);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{tail:?} is a usage error: {}",
+            stderr_of(&output)
+        );
+    }
+    let failed = |request: &str, flags: &[&str], named: &str| {
+        let path = root.join("failing.json");
+        std::fs::write(&path, request).expect("the scratch takes it");
+        let mut arguments = vec!["ligature-outgoing", word(&spec), word(&path)];
+        arguments.extend(flags);
+        let output = run(&arguments);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
+        assert!(output.stdout.is_empty());
+        assert!(
+            stderr_of(&output).contains(named),
+            "{named}: {}",
+            stderr_of(&output)
+        );
+    };
+    failed(
+        "{}",
+        &[],
+        "failing.json: not an ams-outgoing-request/1 request",
+    );
+    failed(
+        &outgoing_request(&["default"], &["half"]),
+        &[],
+        "failing.json: mappings[0]: qsPea_qsTea has no stance half",
+    );
+    failed(
+        &outgoing_request(&["ss03+default"], &["joined"]),
+        &[],
+        "failing.json: ss03+default is not a configuration token in --configs= form",
+    );
+    failed(
+        &outgoing_request(&["default"], &["joined"]),
+        &[&answer_flag],
+        "answers.json: the canned answers hold none for the actual projection of qsPea_qsTea.joined under default",
+    );
+    failed(
+        &outgoing_request(&["default"], &["joined"]),
+        &[&format!(
+            "--settle-answers={}",
+            word(&root.join("absent.json"))
+        )],
+        "absent.json",
+    );
+}

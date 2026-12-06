@@ -1195,6 +1195,86 @@ pub mod fixtures {
         ])
     }
 
+    /// The spec the ligature outgoing check is tested over ([`crate::ligature_outgoing`]), the crate's counterpart of `engine/test_ligature_outgoing_check.py`'s scenario: `qsPea`'s `stroke` exits at the x-height; `qsTea`, the trailing component, has one stance, `hook`, which enters at the x-height and has the other surface fields `tea_surface` gives (its exit rows and unlocks), with the policy `tea_policy`; `qsMay`'s `bare` enters at the baseline; `qsIt`'s `both` enters at the baseline and the x-height; and the ligature `qsPea_qsTea` has the stances `ligature_stances` and the policy `ligature_policy`. The registry is [`ligature_family_registry`] with the capability set `ss03`.
+    pub fn outgoing_dump(
+        tea_surface: &[(&str, &str)],
+        tea_policy: &str,
+        ligature_stances: &str,
+        ligature_policy: &str,
+    ) -> String {
+        let pea = stance(
+            "stroke",
+            &[(
+                "surface",
+                &surface(&[("exits", &map(&[("x-height", &row("x-height", &[]))]))]),
+            )],
+        );
+        let entries = map(&[("x-height", &row("x-height", &[]))]);
+        let mut hook_surface = vec![("entries", entries.as_str())];
+        hook_surface.extend_from_slice(tea_surface);
+        let hook = stance("hook", &[("surface", &surface(&hook_surface))]);
+        let bare = stance(
+            "bare",
+            &[(
+                "surface",
+                &surface(&[("entries", &map(&[("baseline", &row("baseline", &[]))]))]),
+            )],
+        );
+        let both = stance(
+            "both",
+            &[(
+                "surface",
+                &surface(&[(
+                    "entries",
+                    &map(&[
+                        ("baseline", &row("baseline", &[])),
+                        ("x-height", &row("x-height", &[])),
+                    ]),
+                )]),
+            )],
+        );
+        let runes = map(&[
+            (
+                "qsPea",
+                &rune("qsPea", &[("stances", &map(&[("stroke", &pea)]))]),
+            ),
+            (
+                "qsTea",
+                &rune(
+                    "qsTea",
+                    &[
+                        ("stances", &map(&[("hook", &hook)])),
+                        ("policy", tea_policy),
+                    ],
+                ),
+            ),
+            (
+                "qsMay",
+                &rune("qsMay", &[("stances", &map(&[("bare", &bare)]))]),
+            ),
+            (
+                "qsIt",
+                &rune("qsIt", &[("stances", &map(&[("both", &both)]))]),
+            ),
+            (
+                "qsPea_qsTea",
+                &rune(
+                    "qsPea_qsTea",
+                    &[
+                        ("sequence", &names(&["qsPea", "qsTea"])),
+                        ("stances", ligature_stances),
+                        ("policy", ligature_policy),
+                    ],
+                ),
+            ),
+        ]);
+        let registry = ligature_family_registry().replace(
+            "\"features\":{}",
+            r#""features":{"ss03":{"kind":"capability","description":"","overlay":null}}"#,
+        );
+        dump(&runes, &registry)
+    }
+
     /// A spec in which one window is refused: `qsIt` has two stances, `solo` and `wide`, each exiting at the baseline, and two prefers with one condition, a following `qsMay`, demand one each, so `qsIt` before `qsMay`, which enters at the baseline, joins it either way and is E-AMBIGUOUS. The registry is [`four_family_registry`], which leaves `qsPea` and `qsTea` registered and unmodeled. With `ligature`, the spec also models `qsMay_qsIt`, the ligature of `qsMay` and `qsIt`, with one plain stance: `qsIt` offers the late-formation guard a junction toward a following `qsMay`, so the guard settles its trail, `qsIt`, before `qsMay`, and whether the ligature forms there is a question the guard cannot answer.
     pub fn ambiguous_dump(ligature: bool) -> String {
         let before_may = when(&[("right", &condition(&[("family", &names(&["qsMay"]))]))]);

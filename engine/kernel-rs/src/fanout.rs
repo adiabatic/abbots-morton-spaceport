@@ -124,12 +124,12 @@ fn claim_all<T: Send>(
         .map(|placed| place_answers(placed, configs.len()))
 }
 
-/// [`claim_all`]'s scheduler over any worklist, `workers` wide. Each worklist item carries the position its result belongs at, and results come back as `(position, result)` pairs, so a caller can order its worklist by cost and still place every result where it was listed ([`place_answers`] turns the pairs into a list). The first failure stops further claims. The error returned is from the failed item with the earliest carried position, which may differ from the earliest claimed.
-fn claim_positions<W: Sync, T: Send>(
+/// [`claim_all`]'s scheduler over any worklist, `workers` wide. Each worklist item carries the position its result belongs at, and results come back as `(position, result)` pairs, so a caller can order its worklist by cost and still place every result where it was listed ([`place_answers`] turns the pairs into a list). The first failure stops further claims. The error returned is from the failed item with the earliest carried position, which may differ from the earliest claimed. Items are claimed in list order and a claimed item always runs to its end, so over a worklist listed in position order every item listed before the reported failure has run, which is what lets the ligature outgoing check ([`crate::ligature_outgoing`]) report the first failure in its own order whatever the width.
+pub(crate) fn claim_positions<W: Sync, T: Send, E: Send>(
     work: &[(usize, W)],
     workers: usize,
-    answer: impl Fn(&W) -> Result<T, String> + Sync,
-) -> Result<Vec<(usize, T)>, String> {
+    answer: impl Fn(&W) -> Result<T, E> + Sync,
+) -> Result<Vec<(usize, T)>, E> {
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let answer = &answer;
@@ -147,7 +147,7 @@ fn claim_positions<W: Sync, T: Send>(
             .collect()
     });
     let mut placed: Vec<(usize, T)> = Vec::with_capacity(work.len());
-    let mut failure: Option<(usize, String)> = None;
+    let mut failure: Option<(usize, E)> = None;
     for outcome in claimed {
         match outcome {
             Ok(answered) => placed.extend(answered),
@@ -177,12 +177,12 @@ fn place_answers<T>(answered: Vec<(usize, T)>, count: usize) -> Vec<T> {
 }
 
 /// One worker's loop: claim the next item, run it, and repeat until the list is exhausted or any worker has failed. Each result is paired with its item's position. A failure sets the stop flag and is returned with its position, which [`claim_positions`] compares to pick the earliest.
-fn claim_items<W, T>(
+fn claim_items<W, T, E>(
     work: &[(usize, W)],
     next: &AtomicUsize,
     stop: &AtomicBool,
-    answer: &(impl Fn(&W) -> Result<T, String> + Sync),
-) -> Result<Vec<(usize, T)>, (usize, String)> {
+    answer: &(impl Fn(&W) -> Result<T, E> + Sync),
+) -> Result<Vec<(usize, T)>, (usize, E)> {
     let mut mine: Vec<(usize, T)> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         let position = next.fetch_add(1, Ordering::Relaxed);

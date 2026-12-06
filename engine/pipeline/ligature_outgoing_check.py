@@ -3,6 +3,8 @@
 For each mapped stance, the check settles two single-stance versions of the ligature in the Rust engine: the ligature as authored, and the same ligature carrying the source stance's outgoing exits, unlocks, and applicable policy (with declared replacements standing in for excepted records). Both drop the stance's entry requirement and are settled after a boundary, so incoming requirements and the unformed trailing component's internal left neighbor do not affect the result. A formation guard that leaves the ligature unformed to keep an exit the ligature omits does not satisfy this check. The conformance sweep checks the built font's full contextual stream; this check checks each stance's outgoing declaration before the tables are built.
 
 The right-hand windows cover every modeled letter and boundary token in the first two slots, plus windows that satisfy each authored right-side condition chain, including each rune's chains shifted one slot right with that rune as the follower. The junction and its height must match, and a yield must stay a yield, so a local record that drops a join, moves it to another height, or joins where the source yields fails the build. Windows are settled through `kernel_exec.settle_windows`, which asks the crate for each window's settled record alone rather than its trace, in batches of `kernel_exec.SETTLE_WINDOW_BATCH`, with one pair of projected specs in memory at a time. A window the source projection refuses as `E-UNREACHABLE` is skipped, one only the ligature as authored refuses that way counts as having no junction, and any other refusal fails the check. Under the isolated overlay the ss10 input substitution runs before formation, so those configurations are not checked and are listed in the returned `overlay_configurations`.
+
+`validate_by_crate` runs the same check in one crate process, `ligature-outgoing` (`engine/kernel-rs/src/ligature_outgoing.rs`), which builds the projections and settles the windows in process across threads, and raises and returns what `validate_ligature_outgoing` does. No build step calls it; `engine/pipeline/ligature_outgoing_parity.py` holds the two equal.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ from dataclasses import replace
 from itertools import batched, product
 from typing import Iterable, Mapping
 
-from engine.pipeline import conform, kernel_exec, spec_load
+from engine.pipeline import conform, kernel_exec, kernel_io, spec_load
 from engine.pipeline.model import (
     Condition,
     Policy,
@@ -23,8 +25,8 @@ from engine.pipeline.model import (
     isolated_overlay_active,
     settlement_features,
 )
-from engine.pipeline.settle import EDGE, NAMER_DOT, SPACE, ZWNJ, LeftContext, RightToken
-from engine.tools import console
+from engine.pipeline.settle import EDGE, NAMER_DOT, SPACE, ZWNJ, LeftContext, RightToken, SettleError
+from engine.tools import console, memory_budget
 
 _BOUNDARIES = (EDGE, SPACE, ZWNJ, NAMER_DOT)
 _TOLERATED = frozenset({"E-UNREACHABLE"})
@@ -253,5 +255,87 @@ def validate_ligature_outgoing(spec: ResolvedSpec, rune_raws: Mapping[str, dict]
         "mappings": len(mappings),
         "windows": checked,
         "configurations": [name for name, _features in configs],
+        "overlay_configurations": overlays,
+    }
+
+
+def outgoing_mappings(spec: ResolvedSpec, rune_raws: Mapping[str, dict]) -> list[kernel_io.OutgoingMapping]:
+    """Each ligature stance whose `outgoing:` declaration in its rune file declares no blanket `exception`, in the spec's rune and stance order, with the declaration as the file states it (`kernel_io.OutgoingMapping`): the source stance it names or None, its exceptions' keys and its replacements."""
+    mappings = []
+    for name, rune in spec.runes.items():
+        if not rune.sequence:
+            continue
+        for stance_name in rune.stances:
+            declaration = dict(rune_raws[name]["stances"][stance_name].get("outgoing", {}))
+            if "exception" in declaration:
+                continue
+            mappings.append(
+                kernel_io.OutgoingMapping(
+                    ligature=name,
+                    stance=stance_name,
+                    source=declaration.get("stance"),
+                    exceptions=tuple(declaration.get("exceptions", {})),
+                    replacements=tuple(dict(declaration.get("replacements", {})).items()),
+                )
+            )
+    return mappings
+
+
+def checked_configurations(spec: ResolvedSpec) -> tuple[list[str], list[str]]:
+    """The configurations of `conform.ACCEPTANCE_CONFIGS` the check visits, in that order: those whose features the spec registers and that settle as themselves, less the ones under the isolated overlay, which come second."""
+    configs: list[str] = []
+    overlays: list[str] = []
+    for config in conform.ACCEPTANCE_CONFIGS:
+        features = frozenset() if config == "default" else frozenset(config.split("+"))
+        if not features.issubset(spec.registry.features) or settlement_features(spec, features) != features:
+            continue
+        (overlays if isolated_overlay_active(spec, features) else configs).append(config)
+    return configs, overlays
+
+
+def mismatch_message(mismatch: kernel_exec.OutgoingMismatch) -> str:
+    """The `LigatureOutgoingError` message for one mismatch the crate answers: the stance, the kind of mismatch, the source, the configuration and the window."""
+    if mismatch.expected is None:
+        kind = "lost outgoing yield"
+    elif mismatch.actual is None:
+        kind = f"lost {mismatch.expected} junction"
+    else:
+        kind = f"moved {mismatch.expected} junction to {mismatch.actual}"
+    return f"{mismatch.ligature}.stances.{mismatch.stance}.outgoing: {kind} from {mismatch.source}.{mismatch.source_stance} under {mismatch.config}; left={mismatch.left}, right=[{' '.join(mismatch.right)}]"
+
+
+def outgoing_threads(units: int) -> int:
+    """How many of the crate's units (one mapping under one configuration) `validate_by_crate` runs at once: one a core this process may run on (`memory_budget.usable_cores`), capped at the unit count, and at least one."""
+    return max(1, min(units, memory_budget.usable_cores()))
+
+
+def validate_by_crate(
+    spec: ResolvedSpec,
+    rune_raws: Mapping[str, dict],
+    *,
+    threads: int | None = None,
+    answers: kernel_io.OutgoingAnswers | None = None,
+    timings: bool = False,
+) -> dict:
+    """`validate_ligature_outgoing` through the crate: one `ligature-outgoing` process (`kernel_exec.ligature_outgoing`) builds the projections, settles every window and compares them, `threads` units at once (`outgoing_threads` when None), over the mappings (`outgoing_mappings`) and the configurations (`checked_configurations`) the Python check visits. It raises `LigatureOutgoingError` with the message the Python check raises for the same first mismatch, and `settle.SettleError` for a refusal outside `E-UNREACHABLE` with the crate's message and bucket, and returns the same summary. With `answers` the crate reads each window's case result from those canned answers instead of settling it. With `timings`, the crate's `[t]` lines are copied to stderr."""
+    mappings = outgoing_mappings(spec, rune_raws)
+    configs, overlays = checked_configurations(spec)
+    answer = kernel_exec.ligature_outgoing(
+        spec,
+        mappings,
+        configs,
+        threads=outgoing_threads(len(mappings) * len(configs)) if threads is None else threads,
+        answers=answers,
+        timings=timings,
+    )
+    if answer.refusal is not None:
+        bucket, message = answer.refusal
+        raise SettleError(message, bucket)
+    if answer.mismatch is not None:
+        raise LigatureOutgoingError(mismatch_message(answer.mismatch))
+    return {
+        "mappings": answer.mappings,
+        "windows": answer.windows,
+        "configurations": configs,
         "overlay_configurations": overlays,
     }

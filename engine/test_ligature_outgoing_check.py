@@ -1,11 +1,12 @@
-"""Tests for `ligature_outgoing_check`, which fails the build when a ligature stance loses a join its trailing component's source stance makes, moves that join to another height, or joins where the source stance yields. They run on a synthetic spec."""
+"""Tests for `ligature_outgoing_check`, which fails the build when a ligature stance loses a join its trailing component's source stance makes, moves that join to another height, or joins where the source stance yields. They run on a synthetic spec, and each check also runs in the crate (`ligature_outgoing_parity`), which must agree."""
 
 import json
+import sys
 from dataclasses import replace
 
 import pytest
 
-from engine.pipeline import fixtures, kernel_exec
+from engine.pipeline import fixtures, kernel_exec, ligature_outgoing_parity
 from engine.pipeline.ligature_outgoing_check import (
     LigatureOutgoingError,
     _projection_pair,
@@ -25,6 +26,13 @@ from engine.pipeline.model import (
     When,
 )
 from engine.pipeline.settle import EDGE, RightToken, SettleError
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _outgoing_parity():
+    """Run every check this module runs in the crate too and hold the two equal (`ligature_outgoing_parity.checking`), so a scenario also fails where the crate's check disagrees with Python's. Where a test puts a stand-in for the kernel process, the crate reads the stand-in's answers."""
+    with ligature_outgoing_parity.checking(sys.modules[__name__]):
+        yield
 
 
 def _scenario(

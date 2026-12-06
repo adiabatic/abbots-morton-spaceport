@@ -2157,6 +2157,176 @@ def kern_inventory(
     )
 
 
+OUTGOING_MISMATCH_KEYS = (
+    "ligature",
+    "stance",
+    "source",
+    "source_stance",
+    "config",
+    "left",
+    "right",
+    "expected",
+    "actual",
+)
+"""The fields of a `ligature-outgoing` mismatch answer, in `OutgoingMismatch`'s order."""
+
+
+@dataclass(frozen=True)
+class OutgoingMismatch:
+    """The first window whose junctions differ, as `ligature-outgoing` answers it: the ligature and its stance, the trailing component and the source stance, the configuration, the window's left boundary and its four right slots (a rune name or a boundary's kind), and the junction the expected projection settles to and the one the ligature as authored settles to, each a height or None. `ligature_outgoing_check.LigatureOutgoingError`'s message names them."""
+
+    ligature: str
+    stance: str
+    source: str
+    source_stance: str
+    config: str
+    left: str
+    right: tuple[str, ...]
+    expected: str | None
+    actual: str | None
+
+
+@dataclass(frozen=True)
+class LigatureOutgoing:
+    """What `ligature_outgoing` answers: for a clean check, how many mappings it checked and how many windows it settled under each projection; for the first mismatch, `mismatch`; for the first refusal outside `E-UNREACHABLE`, `refusal`, its bucket and message, which `settle.SettleError` carries; and in every case the process's resident peak in bytes (`resident`, None where it cannot be read)."""
+
+    mappings: int = 0
+    windows: int = 0
+    mismatch: OutgoingMismatch | None = None
+    refusal: tuple[str, str] | None = None
+    resident: int | None = None
+
+
+def _outgoing_output(
+    spec: ResolvedSpec,
+    mappings: Sequence[kernel_io.OutgoingMapping],
+    configs: Sequence[str],
+    flags: Sequence[str],
+    answers: bytes | None = None,
+    timings: bool = False,
+) -> tuple[bytes, ReapedPeaks]:
+    """Run `ligature-outgoing` over the spec dump (`kernel_io.spec_bytes`) and the request (`kernel_io.outgoing_request_json`, on its standard input), each through a pipe it inherits (`_InheritedPipes`), with the canned-answer document `answers` on a pipe of its own named by `--settle-answers=` and `flags` after the two positionals, and return its standard output beside the process's peaks (`_run_kernel_reaped`). With `timings`, the crate's `[t]` lines are copied to this process's stderr. A failure the CLI contract distinguishes raises `KernelRunError`."""
+    ensure_built()
+    inputs: dict[str, Callable[[int], None]] = {
+        "spec": _feed_bytes(kernel_io.spec_bytes(spec)),
+        "request": _feed_bytes((kernel_io.outgoing_request_json(mappings, configs) + "\n").encode()),
+    }
+    if answers is not None:
+        inputs["answers"] = _feed_bytes(answers)
+    with _InheritedPipes(inputs, stdin="request") as pipes:
+        arguments = [str(BINARY), "ligature-outgoing", pipes.path("spec"), "-", *flags]
+        if answers is not None:
+            arguments.append(f"--settle-answers={pipes.path('answers')}")
+        if timings:
+            arguments.append("--timings")
+        finished, peaks = _run_kernel_reaped(arguments, "ligature-outgoing", timeout=TIMEOUT, pipes=pipes)
+    errors = finished.stderr.decode(errors="replace").strip()
+    if finished.returncode == 2:
+        raise KernelRunError(
+            f"kernel does not support ligature-outgoing yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
+        )
+    if finished.returncode != 0:
+        raise KernelRunError(f"the kernel exited {finished.returncode} on ligature-outgoing: {errors}")
+    _forward_stderr(errors, timings, arguments, verb="ligature-outgoing")
+    return finished.stdout, peaks
+
+
+def _outgoing_mismatch(row: object) -> OutgoingMismatch | None:
+    """A mismatch answer's fields as an `OutgoingMismatch`, or None where they are not the fields `OUTGOING_MISMATCH_KEYS` names with their types."""
+    if not isinstance(row, dict) or set(row) != set(OUTGOING_MISMATCH_KEYS):
+        return None
+    names = [row[key] for key in ("ligature", "stance", "source", "source_stance", "config", "left")]
+    right = row["right"]
+    heights = [row["expected"], row["actual"]]
+    if (
+        not all(isinstance(name, str) for name in names)
+        or not isinstance(right, list)
+        or len(right) != 4
+        or not all(isinstance(slot, str) for slot in right)
+        or not all(height is None or isinstance(height, str) for height in heights)
+        or heights[0] == heights[1]
+    ):
+        return None
+    return OutgoingMismatch(*names, right=tuple(right), expected=heights[0], actual=heights[1])
+
+
+def ligature_outgoing(
+    spec: ResolvedSpec,
+    mappings: Sequence[kernel_io.OutgoingMapping],
+    configs: Sequence[str],
+    *,
+    threads: int = 1,
+    answers: kernel_io.OutgoingAnswers | None = None,
+    modes: SettlementModes | None = None,
+    timings: bool = False,
+) -> LigatureOutgoing:
+    """Check that each mapped ligature stance keeps its source's outgoing joins with the crate's `ligature-outgoing` subcommand (`engine/kernel-rs/src/ligature_outgoing.rs`), and return its answer as plain data (`LigatureOutgoing`), which `ligature_outgoing_check.validate_by_crate` raises from or returns. `mappings` are the mapped stances' declarations in the spec's rune and stance order (`kernel_io.OutgoingMapping`), and `configs` the configurations to check, each a token in `--configs=` form. One process builds each mapping's two projections and settles every window under both, `threads` units of one mapping under one configuration at once; the answer carries the process's resident peak beside it (`_run_kernel_reaped`). With `answers` it reads each window's case result from those canned answers instead (`kernel_io.outgoing_answers_json`, on a pipe of its own). `modes` names the settlement mode set; without it the process's defaults apply. With `timings`, the crate's `[t]` lines are copied to this process's stderr.
+
+    A failure the CLI contract distinguishes, a request the spec does not resolve and canned answers that lack one the check reads among them, or an answer that is not one line of the counts, a mismatch or a refusal, raises `KernelRunError`.
+    """
+    stdout, peaks = _outgoing_output(
+        spec,
+        mappings,
+        configs,
+        [f"--threads={max(1, threads)}", *settlement_flags(modes)],
+        answers=None if answers is None else (kernel_io.outgoing_answers_json(answers) + "\n").encode(),
+        timings=timings,
+    )
+    try:
+        answer = json.loads(stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise KernelRunError(f"the kernel's ligature-outgoing answer is not JSON: {error}") from None
+    if not stdout.endswith(b"\n") or b"\n" in stdout[:-1]:
+        raise KernelRunError("ligature-outgoing answered other than one line")
+    if isinstance(answer, dict) and answer.keys() == {"mappings", "windows"}:
+        counts = [answer["mappings"], answer["windows"]]
+        if all(type(count) is int and count >= 0 for count in counts):
+            return LigatureOutgoing(mappings=counts[0], windows=counts[1], resident=peaks.resident)
+    if isinstance(answer, dict) and answer.keys() == {"mismatch"}:
+        mismatch = _outgoing_mismatch(answer["mismatch"])
+        if mismatch is not None:
+            return LigatureOutgoing(mismatch=mismatch, resident=peaks.resident)
+    if isinstance(answer, dict) and answer.keys() == {"refusal"}:
+        refusal = answer["refusal"]
+        if (
+            isinstance(refusal, dict)
+            and refusal.keys() == {"bucket", "message"}
+            and all(isinstance(part, str) for part in refusal.values())
+        ):
+            return LigatureOutgoing(refusal=(refusal["bucket"], refusal["message"]), resident=peaks.resident)
+    raise KernelRunError(
+        f"ligature-outgoing answered {stdout[:200]!r} where one {{mappings, windows}}, {{mismatch}} or {{refusal}} line was asked for"
+    )
+
+
+def ligature_projections(
+    spec: ResolvedSpec, mappings: Sequence[kernel_io.OutgoingMapping], configs: Sequence[str]
+) -> tuple[list[tuple[str, ...]], list[tuple[str, str]]]:
+    """The windows and the projections `ligature_outgoing` checks, as `ligature-outgoing --projections` answers them without settling anything: each right-hand window as its four slots (a rune name or a boundary's kind), in the check's order, and each mapping's actual and expected projections as their canonical dumps (`kernel_io.spec_json`'s text). A failure the CLI contract distinguishes, or an answer that is not a windows line and two dumps per mapping, raises `KernelRunError`."""
+    stdout, _peaks = _outgoing_output(spec, mappings, configs, ["--projections"])
+    try:
+        lines = stdout.decode().splitlines()
+        head = json.loads(lines[0]) if lines else None
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise KernelRunError(f"the kernel's ligature-outgoing projections are not JSON: {error}") from None
+    windows = head.get("windows") if isinstance(head, dict) and head.keys() == {"windows"} else None
+    if (
+        not isinstance(windows, list)
+        or not all(
+            isinstance(window, list) and len(window) == 4 and all(isinstance(slot, str) for slot in window)
+            for window in windows
+        )
+        or len(lines) != 1 + 2 * len(mappings)
+    ):
+        raise KernelRunError(
+            f"ligature-outgoing --projections answered {stdout[:200]!r} where a windows line and two dumps for each of {len(mappings)} mappings were asked for"
+        )
+    dumps = lines[1:]
+    return [tuple(window) for window in windows], [
+        (dumps[2 * mapping], dumps[2 * mapping + 1]) for mapping in range(len(mappings))
+    ]
+
+
 def _guard_verdicts(spec: ResolvedSpec, spec_path: Path, config: str | None = None) -> FormationGuard:
     """Run `guard-sweep` over one already-dumped spec and parse its complete output. Without `config` the verdicts quantify over the powerset; with one they are that configuration's, named as `conform.ACCEPTANCE_CONFIGS` names it so the no-feature configuration can be named. Completeness and uniqueness are checked here instead of left to a consumer's lookup miss, because a clean kernel exit that omitted or duplicated a row is a kernel interface failure, not an emitter error."""
     arguments = [str(BINARY), "guard-sweep", str(spec_path)]

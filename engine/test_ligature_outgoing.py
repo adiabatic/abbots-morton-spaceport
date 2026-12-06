@@ -1,5 +1,6 @@
-"""Tests, on synthetic runes, for how `spec_load` gives a ligature its trailing component's outgoing stroke (exit rows, exit policy, and exit unlocks) while the ligature keeps its own geometry."""
+"""Tests, on synthetic runes, for how `spec_load` gives a ligature its trailing component's outgoing stroke (exit rows, exit policy, and exit unlocks) while the ligature keeps its own geometry. Every spec a test loads is also checked by the ligature outgoing check in Python and in the crate (`ligature_outgoing_parity.agree`), which must agree on it, whatever the check says of it."""
 
+import sys
 import warnings
 from copy import deepcopy
 from dataclasses import replace
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import model, spec_load
+from engine.pipeline import ligature_outgoing_parity, model, spec_load
 from engine.test_spec_load import MINIMAL_REGISTRY, MINIMAL_RUNE, load_tmp_error, load_tmp_spec
 
 
@@ -41,6 +42,19 @@ def _load(tmp_path: Path, runes: dict) -> model.ResolvedSpec:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", spec_load.SpecWarning)
         return load_tmp_spec(tmp_path, _texts(runes), _registry(runes))
+
+
+@pytest.fixture(autouse=True)
+def _outgoing_parity(monkeypatch):
+    """Hold the ligature outgoing check's Python and crate runs equal over every spec a test loads (`ligature_outgoing_parity.agree`), with the rune files it was loaded from."""
+    load = sys.modules[__name__]._load
+
+    def checked(tmp_path: Path, runes: dict) -> model.ResolvedSpec:
+        spec = load(tmp_path, runes)
+        ligature_outgoing_parity.agree(spec, runes)
+        return spec
+
+    monkeypatch.setattr(sys.modules[__name__], "_load", checked)
 
 
 def _error(tmp_path: Path, runes: dict, text: str) -> None:

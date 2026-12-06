@@ -472,6 +472,35 @@ class TestTheKernRequest:
         assert text == json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=True)
 
 
+class TestTheLigatureOutgoingRequest:
+    def test_the_request_carries_the_configurations_and_each_declaration(self):
+        """The request names its format, the configurations in the order given and each mapping's ligature, stance, source stance or `null`, exception keys in order and replacements, in canonical JSON."""
+        text = kernel_io.outgoing_request_json(
+            [
+                kernel_io.OutgoingMapping("qsDay_qsEat", "full"),
+                kernel_io.OutgoingMapping(
+                    "qsTea_qsOy",
+                    "sole",
+                    source="sole",
+                    exceptions=("surface.exits.baseline", "policy.prefer[0]"),
+                    replacements=(("policy.prefer[0]", "policy.prefer[1]"),),
+                ),
+            ],
+            ["default", "ss03+ss05"],
+        )
+        assert text == (
+            '{"format":"ams-outgoing-request/1","configs":["default","ss03+ss05"],"mappings":['
+            '{"ligature":"qsDay_qsEat","stance":"full","source":null,"exceptions":[],"replacements":{}},'
+            '{"ligature":"qsTea_qsOy","stance":"sole","source":"sole","exceptions":["surface.exits.baseline","policy.prefer[0]"],'
+            '"replacements":{"policy.prefer[0]":"policy.prefer[1]"}}]}'
+        )
+
+    def test_the_canned_answers_hold_a_pair_of_projections_per_configuration(self):
+        """The canned-answer document holds, for each mapping and configuration, the actual projection's case results and the expected one's, a list of strings or `null` each."""
+        text = kernel_io.outgoing_answers_json([[(["a\tb"], None), (None, [])]])
+        assert text == '{"format":"ams-outgoing-answers/1","answers":[[[["a\\tb"],null],[null,[]]]]}'
+
+
 @pytest.mark.parametrize("case", ["mini", "inventory", "live"])
 class TestTheCrateEchoesTheKernRequestByteForByte:
     """Checks that the crate's kern request ingest loses nothing, as the spec-echo test checks the dump's: `kern-echo` parses the request into the crate's model and emits it again from that model alone, so a `KernRecord`, `KernFollower`, `KernGlyph`, `KernGroup` or `GlyphRecord` field the crate does not carry, or a request key it reads otherwise, shows up as a byte difference. The mini case carries a kern record of every key, a kern glyph and a kern group (`_kerned_mini`); the inventory case the same with an inventory section (`INVENTORY`); the live case every kern record of the live alphabet."""

@@ -1285,6 +1285,176 @@ class TestKernInventory:
         )
 
 
+class TestLigatureOutgoing:
+    """`ligature_outgoing` and `ligature_projections`, the crate's ligature outgoing check, as plain data; engine/test_ligature_outgoing_check.py and engine/test_ligature_outgoing_parity.py hold the check to the Python one."""
+
+    MAPPINGS = [kernel_io.OutgoingMapping("AB", "joined", source="hook")]
+    CLEAN = b'{"mappings":1,"windows":384}\n'
+    MISMATCH = b'{"mismatch":{"ligature":"AB","stance":"joined","source":"B","source_stance":"hook","config":"default","left":"zwnj","right":["C","A","edge","edge"],"expected":"baseline","actual":null}}\n'
+
+    @staticmethod
+    def _synthetic(local_refuse=()) -> ResolvedSpec:
+        """The synthetic scenario of engine/test_ligature_outgoing_check.py: the ligature AB of `fixtures.synthetic_spec`'s A and B, whose `joined` stance exits at B's baseline, with the refusals `local_refuse`."""
+        from engine.pipeline.model import FamilyInfo, Policy, Rune, Stance, Surface
+
+        spec = fixtures.synthetic_spec()
+        exits = spec.runes["B"].stances["hook"].surface.exits
+        ligature = Rune(
+            "AB",
+            sequence=("A", "B"),
+            stances={"joined": Stance("joined", "joined", surface=Surface(exits=exits))},
+            policy=Policy(order=("joined",), refuse=tuple(local_refuse)),
+        )
+        return replace(
+            spec,
+            runes={**spec.runes, "AB": ligature},
+            registry=replace(
+                spec.registry, families={**spec.registry.families, "AB": FamilyInfo(sequence=("A", "B"))}
+            ),
+        )
+
+    @classmethod
+    def _answered(cls, monkeypatch, stdout: bytes, returncode: int = 0, answers=None, modes=None):
+        """Run `ligature_outgoing` over the synthetic spec and its one mapping under `default`, at three threads and with `answers` given, against a stubbed `ligature-outgoing` that exits `returncode` with `stdout`. Return what it returns beside the arguments the stub ran with and every input the stub read, by label."""
+        from engine.tools.peak_rss import ReapedPeaks
+
+        calls = []
+
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
+            assert pipes is not None and pipes.stdin is not None
+            descriptors = dict(pipes._read)
+            pipes.start()
+            read = {}
+            for label, descriptor in descriptors.items():
+                with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                    read[label] = handle.read()
+            calls.append((arguments, read))
+            pipes.close_read_ends()
+            pipes.finish(verb, returncode)
+            stderr = b"" if returncode == 0 else b"the stub's failure"
+            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(7, 7, 0.1)
+
+        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
+        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
+        answer = kernel_exec.ligature_outgoing(
+            cls._synthetic(), cls.MAPPINGS, ["default"], threads=3, answers=answers, modes=modes
+        )
+        return answer, calls
+
+    def test_the_inputs_go_in_on_pipes_with_the_width_the_modes_and_the_canned_answers(self, monkeypatch):
+        """The spec and the request reach the crate on pipes, the request on standard input; the width and the mode flags of the mode set asked for follow the two positionals, and canned answers reach the crate on a pipe of their own, which `--settle-answers=` names."""
+        _answer, calls = self._answered(
+            monkeypatch,
+            self.CLEAN,
+            answers=[[(["x"], None)]],
+            modes=kernel_exec.SettlementModes(simulated_prospect=False, follower_prefer_slots=True),
+        )
+        ((arguments, read),) = calls
+        assert arguments[1] == "ligature-outgoing" and arguments[2].startswith("/dev/fd/")
+        assert arguments[3:6] == ["-", "--threads=3", "--candidacy-prospect"]
+        assert arguments[6] == f"--settle-answers=/dev/fd/{arguments[6].rsplit('/', 1)[1]}"
+        assert read["spec"] == kernel_io.spec_bytes(self._synthetic())
+        assert json.loads(read["request"]) == json.loads(
+            kernel_io.outgoing_request_json(self.MAPPINGS, ["default"])
+        )
+        assert json.loads(read["answers"])["answers"] == [[[["x"], None]]]
+        _answer, calls = self._answered(monkeypatch, self.CLEAN)
+        ((arguments, read),) = calls
+        assert "answers" not in read and not any(word.startswith("--settle-answers") for word in arguments)
+
+    def test_each_answer_decodes_into_its_counts_its_mismatch_or_its_refusal(self, monkeypatch):
+        """A clean check's counts, a mismatch's fields and a refusal's bucket and message each come back as data, beside the process's resident peak."""
+        answer, _calls = self._answered(monkeypatch, self.CLEAN)
+        assert (answer.mappings, answer.windows, answer.mismatch, answer.refusal, answer.resident) == (
+            1,
+            384,
+            None,
+            None,
+            7,
+        )
+        answer, _calls = self._answered(monkeypatch, self.MISMATCH)
+        assert answer.mismatch == kernel_exec.OutgoingMismatch(
+            "AB", "joined", "B", "hook", "default", "zwnj", ("C", "A", "edge", "edge"), "baseline", None
+        )
+        assert answer.refusal is None and answer.resident == 7
+        answer, _calls = self._answered(
+            monkeypatch, b'{"refusal":{"bucket":"E-AMBIGUOUS","message":"two"}}\n'
+        )
+        assert answer.refusal == ("E-AMBIGUOUS", "two") and answer.mismatch is None
+
+    @pytest.mark.parametrize(
+        "stdout",
+        [
+            b"not json\n",
+            b"[1]\n",
+            b'{"mappings":1}\n',
+            b'{"mappings":1,"windows":-1}\n',
+            b'{"mappings":true,"windows":1}\n',
+            CLEAN + CLEAN,
+            CLEAN.rstrip(),
+            MISMATCH.replace(b'"actual":null', b'"actual":"baseline"'),
+            MISMATCH.replace(b'"edge","edge"]', b'"edge"]'),
+            MISMATCH.replace(b',"left":"zwnj"', b""),
+            b'{"refusal":{"bucket":"E-AMBIGUOUS"}}\n',
+            b'{"refusal":"E-AMBIGUOUS"}\n',
+        ],
+        ids=[
+            "not JSON",
+            "no object",
+            "no windows",
+            "a negative count",
+            "a count that is no integer",
+            "two lines",
+            "no newline",
+            "a mismatch whose junctions agree",
+            "a window of three slots",
+            "a mismatch without its left",
+            "a refusal without its message",
+            "a refusal that is no object",
+        ],
+    )
+    def test_an_answer_that_is_not_a_verdict_is_refused(self, monkeypatch, stdout):
+        """An answer that does not parse, counts that are not two counts, a mismatch that is not the nine fields with four slots and two different junctions, a refusal that is not a bucket and a message, and an answer that is not one line raise `KernelRunError`."""
+        with pytest.raises(kernel_exec.KernelRunError, match="ligature-outgoing"):
+            self._answered(monkeypatch, stdout)
+
+    def test_a_usage_error_and_a_failed_run_raise_naming_the_verb(self, monkeypatch):
+        """Exit 2 is a usage error and any other nonzero exit the crate's own failure, a request the spec does not resolve among them; each raises `KernelRunError` naming `ligature-outgoing`."""
+        with pytest.raises(
+            kernel_exec.KernelRunError, match="support ligature-outgoing yet, or rejected the invocation"
+        ):
+            self._answered(monkeypatch, b"", returncode=2)
+        with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on ligature-outgoing"):
+            self._answered(monkeypatch, b"", returncode=1)
+
+    def test_the_real_binary_checks_the_synthetic_ligature_and_answers_its_projections(self):
+        """The built binary checks the synthetic ligature clean, and reports the baseline junction a local refusal before C loses; without settling, it answers `_right_windows`' windows and the dumps of `_projection_pair`'s projections. A mapping the spec does not resolve fails the run."""
+        from engine.pipeline.ligature_outgoing_check import _projection_pair, _right_windows
+        from engine.pipeline.model import Condition, PolicyRecord, When
+
+        spec = self._synthetic()
+        clean = kernel_exec.ligature_outgoing(spec, self.MAPPINGS, ["default"], threads=2)
+        assert (clean.mappings, clean.windows) == (1, (len(spec.runes) + 4) ** 2 * 4)
+        assert clean.resident is None or clean.resident > 0
+        refusal = PolicyRecord("refuse", exit="baseline", when=When(right=Condition(family=("C",))))
+        lost = kernel_exec.ligature_outgoing(self._synthetic((refusal,)), self.MAPPINGS, ["default"])
+        assert lost.mismatch is not None
+        assert (lost.mismatch.expected, lost.mismatch.actual, lost.mismatch.right[0]) == (
+            "baseline",
+            None,
+            "C",
+        )
+        windows, dumps = kernel_exec.ligature_projections(spec, self.MAPPINGS, ["default"])
+        assert windows == [
+            tuple(token.rune or token.kind for token in window) for window in _right_windows(spec)
+        ]
+        rune = spec.runes["AB"]
+        projections = _projection_pair(spec, rune, rune.stances["joined"], {"stance": "hook"})
+        assert dumps == [tuple(kernel_io.spec_json(projected) for projected in projections)]
+        with pytest.raises(kernel_exec.KernelRunError, match="AB has no stance wide"):
+            kernel_exec.ligature_outgoing(spec, [kernel_io.OutgoingMapping("AB", "wide")], ["default"])
+
+
 @pytest.mark.parametrize(
     ("deep", "prospect", "follower_prefers", "wanted"),
     [

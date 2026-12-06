@@ -19,9 +19,9 @@ use crate::types::{
 };
 
 /// The three raise buckets, the values `settle.SettleError.bucket` takes. `E-UNREACHABLE` covers both an unaccepted-exit window and every plain settle error, so the message is sent beside the bucket: the bucket alone cannot tell an unaccepted exit from a rune that is not modeled.
-const RAISE_INCOMPARABLE: &str = "E-INCOMPARABLE";
-const RAISE_AMBIGUOUS: &str = "E-AMBIGUOUS";
-const RAISE_UNREACHABLE: &str = "E-UNREACHABLE";
+pub(crate) const RAISE_INCOMPARABLE: &str = "E-INCOMPARABLE";
+pub(crate) const RAISE_AMBIGUOUS: &str = "E-AMBIGUOUS";
+pub(crate) const RAISE_UNREACHABLE: &str = "E-UNREACHABLE";
 
 /// How many tab-separated fields a case line is: the left's kind, its seven record fields, the input rune, and the four right slots.
 pub const CASE_FIELDS: usize = 13;
@@ -139,16 +139,20 @@ fn result_text(
 }
 
 fn raise_text(error: &SettleError) -> String {
-    let bucket = match error.kind() {
+    format!(
+        "{{\"raise\":{},\"message\":{}}}",
+        json_string(raise_bucket(error)),
+        json_string(error.message())
+    )
+}
+
+/// The raise bucket a settlement error is sorted into, the `settle.SettleError.bucket` a case result carries: [`RAISE_INCOMPARABLE`], [`RAISE_AMBIGUOUS`], or [`RAISE_UNREACHABLE`] for an unaccepted exit and for every plain error. The ligature outgoing check ([`crate::ligature_outgoing`]) sorts the windows it settles in process by the same buckets.
+pub(crate) fn raise_bucket(error: &SettleError) -> &'static str {
+    match error.kind() {
         SettleErrorKind::Incomparable => RAISE_INCOMPARABLE,
         SettleErrorKind::Ambiguous => RAISE_AMBIGUOUS,
         SettleErrorKind::UnacceptedExit | SettleErrorKind::Plain => RAISE_UNREACHABLE,
-    };
-    format!(
-        "{{\"raise\":{},\"message\":{}}}",
-        json_string(bucket),
-        json_string(error.message())
-    )
+    }
 }
 
 /// The settled trace, in the key order a case result is read in: the stored row fields and their fired delta first, then the deciding stage, the runner-up, the ranked candidates and the eliminations.
