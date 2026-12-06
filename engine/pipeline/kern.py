@@ -1,14 +1,14 @@
 """The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, and writes the coverage table `kern.tsv`. `emit_gpos.kern_plan` turns the resolution into the font's `kern` lookup, and the defect gates place each kerned break where the font draws it (`member_values`).
 
-`run_build` calls `run_stage` once the tables exist and the cell glyphs are minted, before the defect gates. Its inputs:
+`run_build` calls `run_stage` once the tables exist and the cell glyphs are minted, before the defect gates. The crate collects the breaks from the inputs below (`collect_breaks`, through `kernel_exec.kern_breaks` and the crate's `kern_breaks` module), and this module resolves the records over them. Its inputs:
 
 - The spec's kern records (`model.KernBlock`), which `spec_load` parses and checks, and which the kernel's spec dump leaves out. A rune's `kern:` block sits beside its `policy:`, not in it, because policy shapes settlement and kerning reads settlement's result.
-- The join tables of every settlement configuration, as the build parsed them from `joins-<config>.tsv`. `check_join_rows` asserts over every row the invariant the design rests on: a row is a `break` exactly when its left cell has no live exit and its right cell has no live entry. A violation raises `KernInternalError` naming the row.
-- The pairs a ZWNJ separates, which no join row records. Each configuration's windows head lists the cells settled immediately before a ZWNJ and the cells settled immediately after one (`table.DecisionTable.zwnj_before` and `zwnj_after`, from the crate's `fold::boundary_cells`), and every cell of the first set meets every cell of the second across a ZWNJ in some text, so `zwnj_breaks` takes their product as that configuration's breaks. A cell after a ZWNJ is the `.locked` copy of a word-initial cell (or, for a rune with no entry on any stance, the word-initial cell itself), drawn and spaced as that cell is, so it lands on the following side its twin is on whenever both meet a break. A head that does not list the ZWNJ cells, or lists none on one side although the spec can settle a letter beside a ZWNJ (`zwnj_reachable`), or a cell before a ZWNJ with a live exit or after one with a live entry, raises `KernInternalError`.
-- The letters' ss10 copies (`run_build.mint_raw_glyphs`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`ss10_breaks`). A copy is drawn from its letter's isolated cell (`geometry.isolated_cell`) with its anchors stripped, so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
+- The join tables of every settlement configuration, as the build parsed them from `joins-<config>.tsv`. The collection asserts over every row the invariant the design rests on (`kern_breaks::Collection::check_join_rows`): a row is a `break` exactly when its left cell has no live exit and its right cell has no live entry. A violation raises `KernInternalError` naming the row.
+- The pairs a ZWNJ separates, which no join row records. Each configuration's windows head lists the cells settled immediately before a ZWNJ and the cells settled immediately after one (`table.DecisionTable.zwnj_before` and `zwnj_after`, from the crate's `fold::boundary_cells`), and every cell of the first set meets every cell of the second across a ZWNJ in some text, so the collection takes their product as that configuration's breaks (`kern_breaks::Collection::zwnj_breaks`). A cell after a ZWNJ is the `.locked` copy of a word-initial cell (or, for a rune with no entry on any stance, the word-initial cell itself), drawn and spaced as that cell is, so it lands on the following side its twin is on whenever both meet a break. A head that does not list the ZWNJ cells, or lists none on one side although the spec can settle a letter beside a ZWNJ (`kern_breaks::zwnj_reachable`), or a cell before a ZWNJ with a live exit or after one with a live entry, raises `KernInternalError`.
+- The letters' ss10 copies (`run_build.mint_raw_glyphs`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`kern_breaks::Collection::ss10_breaks`). A copy is drawn from its letter's isolated cell (`geometry.isolated_cell`) with its anchors stripped, so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
 - The realized glyph records, which give each cell its ink and its advance as `engine/pipeline/font_assembly.py` compiles them: the drawing's width plus `INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel (`SENIOR_TIGHTENING`).
 
-- The kern glyphs (`ResolvedSpec.kern_glyphs`): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. `glyph_breaks` gives each its breaks with the letters: the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`mark_pairs`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
+- The kern glyphs (`ResolvedSpec.kern_glyphs`): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. The collection gives each its breaks with the letters (`kern_breaks::Collection::glyph_breaks`): the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`kern_breaks::mark_pairs`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
 - The kern groups (`ResolvedSpec.kern_groups`): named sets of kern glyphs that share a kern list, which each member takes below its own (**Kern groups.**).
 
 **Sides.** A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its advance edge; a following cell's is, for each such row, the x of its leftmost ink, left bearing included (`leading_edge`, `following_edge`). `refine_sides` splits one rune's cells on one side top down, so every side is named by the record grammar: when every cell has one edge, the rune is one side; otherwise each stance whose cells share an edge is a side; otherwise each far-side state of the stance (the entry state for a leading cell, the exit state for a following cell, a height or `none`) whose cells share an edge is a side; otherwise each bound drawing of that state (the drawing the cell's last `bind` adjustment names, a `padded-left-N` copy among them, or none) is a side. A side whose cells still differ after the last split differs only in an extension, contraction or trim amount, which no record can name, and is flagged `mixed`. On a narrowed spec a rune's cells are also split where a record tells them apart (**Errors.**).
@@ -29,7 +29,7 @@
 
 **`kern-classes.json`** (`classes_document`, written by `write_classes` once read-back has passed) is the assignment the font was compiled from, in the form the conformance sweep reads: each glyph's leading side and following side by name, and every facing pair with its value, 0 included, as `[leading side, following side, by]`. The sweep checks every shaped break against it (`conform.KernSides`): a break between two glyphs whose sides form no facing pair there is a break the stage never reached, even when each glyph has its sides from other breaks.
 
-`KernResolution` holds what a GPOS class assignment and the editor's inventory need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, and the records `resolve` realized for overlay source cells no settlement reaches. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the defect gates place the pair at (`defects.run_gates`). `emit_gpos.kern_plan` builds the GPOS lookup's classes from them.
+`KernResolution` holds what a GPOS class assignment and the editor's inventory need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, the records `resolve` realized for overlay source cells no settlement reaches, and the breaks it collected (`Breaks`), whose by-reach maps the kern inventory reads. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the defect gates place the pair at (`defects.run_gates`). `emit_gpos.kern_plan` builds the GPOS lookup's classes from them.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from engine.pipeline import geometry, output_sink, surface
+from engine.pipeline import geometry, kernel_exec, output_sink, surface
 from engine.pipeline.model import (
     NONE_STATE,
     CellId,
@@ -59,12 +59,10 @@ from engine.pipeline.settle import cell_label
 
 KERN_TSV = "kern.tsv"
 KERN_CLASSES_JSON = "kern-classes.json"
-# The registry's name for the ZWNJ boundary token (glyph_data/script.yaml), which `labels` turns into the `uni200C` label the crate's ZWNJ cells are found by.
-ZWNJ_TOKEN = "zwnj"
-# The namer dot's two glyphs (`readback.NAMER_DOT_GLYPHS`): as kern glyphs they stand beside the cells settled beside the namer dot, where every other kern glyph stands beside the cells settled at the run edge (`glyph_breaks`).
+# The namer dot's two glyphs (`readback.NAMER_DOT_GLYPHS`): as kern glyphs they stand beside the cells settled beside the namer dot, where every other kern glyph stands beside the cells settled at the run edge (`kern_breaks::Collection::glyph_breaks`, whose `NAMER_DOT_GLYPH` and `NAMER_DOT_LOWERED_GLYPH` name them too).
 NAMER_DOT_GLYPH = "periodcentered"
 NAMER_DOT_LOWERED_GLYPH = "periodcentered.lowered"
-# The predicate class whose runes the font lowers the namer dot before (`emit_gsub.emit_gsub`'s namer-dot stage).
+# The predicate class whose runes the font lowers the namer dot before (`emit_gsub.emit_gsub`'s namer-dot stage, and the crate's `kern_breaks::SHORTS_CLASS`).
 SHORTS_CLASS = "shorts"
 KERN_CLASSES_FORMAT = "ams-kern-classes/2"
 TSV_COMMENT = "# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)"
@@ -98,7 +96,7 @@ class KernError(Exception):
 
 
 class KernInternalError(AssertionError):
-    """An invariant the kern stage rests on does not hold: a join row that breaks while a facing side is live, or joins while one is not; a join row or a ZWNJ cell naming a cell no glyph was minted for; a windows head that lists no ZWNJ cells; a cell before a ZWNJ with a live exit or after one with a live entry; or an ss10 copy drawn from a cell with a live side."""
+    """An invariant the kern stage rests on does not hold: a join row that breaks while a facing side is live, or joins while one is not; a join row or a ZWNJ cell naming a cell no glyph was minted for; a windows head that lists no ZWNJ cells; a cell before a ZWNJ with a live exit or after one with a live entry; an ss10 copy drawn from a cell with a live side; or a crate whose break collection reads the overlay configurations otherwise than this module (`collect_breaks`)."""
 
 
 @dataclass(frozen=True)
@@ -150,9 +148,25 @@ class FacingPair:
         return ",".join(sides)
 
 
+# How a break is reached: the two cells side by side in a text, across a ZWNJ, or under the overlay (the crate's `kern_breaks::Reach`). `Breaks.reached` keeps each reach's breaks, and the kern inventory names a facing pair's reaches with the same three words (`kern_inventory.REACHES`).
+REACH_WORD = "word"
+REACH_ZWNJ = "zwnj"
+REACH_OVERLAY = "ss10"
+
+
+@dataclass(frozen=True)
+class Breaks:
+    """The breaks `collect_breaks` gathers: every cell pair the stage resolves records over, with the configurations that reach it in the order they first do, in the order the crate found them (`merged`); the same breaks by how each is reached (`reached`, keyed by `REACH_WORD`, `REACH_ZWNJ` and `REACH_OVERLAY`), which the kern inventory reads; each ss10 copy's source cell by the copy's glyph name; and the glyph records realized for the source cells no settlement minted."""
+
+    merged: Mapping[CellPair, Sequence[str]]
+    reached: Mapping[str, Mapping[CellPair, Sequence[str]]]
+    ss10_sources: Mapping[str, CellId]
+    realized: Mapping[CellId, GlyphRecord]
+
+
 @dataclass(frozen=True)
 class KernResolution:
-    """The stage's result: each cell's leading and following side (a cell is on a side only when it meets a break from that side), each overlay copy's source cell by the copy's glyph name, each cosmetic copy's source cell likewise (`model.cosmetic_copies`), and every facing pair in `kern.tsv` order."""
+    """The stage's result: each cell's leading and following side (a cell is on a side only when it meets a break from that side), each overlay copy's source cell by the copy's glyph name, each cosmetic copy's source cell likewise (`model.cosmetic_copies`), every facing pair in `kern.tsv` order, and the breaks `resolve` collected (`breaks`, None for a resolution built otherwise), which the kern inventory reads for the same tables instead of collecting its own (`kern_inventory.find_witnesses`)."""
 
     leading: Mapping[CellId, Side]
     following: Mapping[CellId, Side]
@@ -160,6 +174,7 @@ class KernResolution:
     pairs: tuple[FacingPair, ...]
     realized: Mapping[CellId, GlyphRecord] = field(default_factory=dict)
     cosmetic_sources: Mapping[str, CellId] = field(default_factory=dict)
+    breaks: Breaks | None = field(default=None, compare=False, repr=False)
 
     def glyph_sides(self, glyphs: Mapping[CellId, GlyphRecord]) -> tuple[dict[str, Side], dict[str, Side]]:
         """Return each glyph name's leading side and following side: the settled cells' glyphs under `glyphs`, each kern glyph under its own name, and each `.ss10` copy and each cosmetic copy under the sides of the cell it copies, so a copy kerns exactly as its cell does."""
@@ -279,192 +294,54 @@ def _decision_of(entry: object) -> object | None:
     return entry[0] if isinstance(entry, (tuple, list)) else None
 
 
-def check_join_rows(
-    tables: Mapping[str, object], cells_by_label: Mapping[str, CellId]
-) -> dict[CellPair, list[str]]:
-    """Assert the break invariant over every row of every configuration's join table and return the breaks, each cell pair with the configurations it breaks in, in table order. `tables` maps a configuration to its join table or to its `(decision, joins)` pair, as `run_build.build_tables` returns them."""
-    breaks: dict[CellPair, list[str]] = {}
-    for config, entry in tables.items():
-        for row in _rows(_joins_of(entry)):
-            left = cells_by_label.get(row.left)
-            right = cells_by_label.get(row.right)
-            if left is None or right is None:
-                missing = row.left if left is None else row.right
-                raise KernInternalError(
-                    f"{config} join row {row.left} | {row.right}: no minted glyph is the cell {missing}"
-                )
-            is_break = row.junction == BREAK
-            exit_live = left.exit is not None
-            entry_live = right.entry is not None
-            if is_break == exit_live or is_break == entry_live:
-                raise KernInternalError(
-                    f"{config} join row {row.left}\t{row.right}\t{row.junction}: a row is a break exactly when its left cell has no live exit and its right cell has no live entry"
-                )
-            if is_break:
-                configs = breaks.setdefault((left, right), [])
-                if config not in configs:
-                    configs.append(config)
-    return breaks
-
-
-def zwnj_reachable(spec: ResolvedSpec) -> bool:
-    """Return whether the spec can settle a letter beside a ZWNJ: its registry has the ZWNJ boundary token (`ZWNJ_TOKEN`) and its alphabet has a letter. A text of one letter and a ZWNJ then settles a cell before the ZWNJ, and a ZWNJ and one letter a cell after it, so every configuration's head lists at least one of each. Only a registry without the token, such as a test alphabet's, gives a spec that cannot."""
-    return ZWNJ_TOKEN in spec.registry.boundary_tokens and any(
-        rune.codepoint is not None for rune in spec.runes.values()
+def collect_breaks(
+    spec: ResolvedSpec,
+    tables: Mapping[str, object],
+    glyphs: Mapping[CellId, GlyphRecord],
+    ss10_copies: Mapping[str, str] | None = None,
+    *,
+    cargo: bool = True,
+) -> Breaks:
+    """Collect the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the crate (`kernel_exec.kern_breaks`). `tables` maps a configuration to its join table or to its `(decision, joins)` pair, as `run_build.build_tables` returns them, and a configuration handed a join table alone contributes no break beside a boundary; `glyphs` are the minted cells' glyph records, whose names are the labels the tables name cells by. Each letter `ss10_copies` maps to a copy has its isolated cell (`geometry.isolated_cell`) as the copy's source cell, realized here when no settlement minted it. With `cargo` false the crate binary a build left runs and cargo never does (`kernel_exec.kern_breaks`). Raises `KernInternalError` when an invariant the stage rests on fails, with the crate's message."""
+    copies = ss10_copies or {}
+    sources: dict[str, CellId] = {}
+    for rune in spec.runes:
+        copy = copies.get(rune)
+        if copy is not None:
+            sources[copy] = geometry.isolated_cell(spec, rune)
+    realized: dict[CellId, GlyphRecord] = {}
+    for source in sources.values():
+        if source not in glyphs and source not in realized:
+            realized[source] = geometry.realize(
+                spec, surface.resolve_cell(spec, source), name=cell_label(spec, source)
+            )
+    position = {cell: index for index, cell in enumerate(glyphs)}
+    position.update({cell: len(glyphs) + index for index, cell in enumerate(realized)})
+    answer = kernel_exec.kern_breaks(
+        spec,
+        list(glyphs.items()),
+        list(realized.items()),
+        [(config, _rows(_joins_of(entry)), _decision_of(entry)) for config, entry in tables.items()],
+        [(copy, position[source]) for copy, source in sources.items()],
+        cargo=cargo,
+    )
+    if answer.internal is not None:
+        raise KernInternalError(answer.internal)
+    expected = tuple(dict.fromkeys([*tables, *overlay_configs(spec)]))
+    if answer.configs != expected:
+        raise KernInternalError(
+            f"the crate's break collection names the configurations {', '.join(answer.configs)} where the stage names {', '.join(expected)}; the two read the overlay configurations differently"
+        )
+    return Breaks(
+        merged=answer.merged,
+        reached={REACH_WORD: answer.word, REACH_ZWNJ: answer.zwnj, REACH_OVERLAY: answer.overlay},
+        ss10_sources=sources,
+        realized=realized,
     )
 
 
-def zwnj_breaks(
-    tables: Mapping[str, object], cells_by_label: Mapping[str, CellId], reachable: bool = True
-) -> dict[CellPair, list[str]]:
-    """Return the breaks a ZWNJ separates, each cell pair with the configurations it occurs in: per configuration, every cell its windows head lists before a ZWNJ against every cell it lists after one (the module docstring says why the product is exact). A configuration handed a join table alone, with no decision table, contributes none. `reachable` says whether the spec can settle a letter beside a ZWNJ at all (`zwnj_reachable`); when it can, every head lists cells on both sides. Raises `KernInternalError` for a decision table whose head does not list the ZWNJ cells, or lists none on one side when `reachable` is set, a label no minted glyph carries, a cell before a ZWNJ with a live exit, or a cell after one with a live entry."""
-    breaks: dict[CellPair, list[str]] = {}
-    for config, entry in tables.items():
-        decision = _decision_of(entry)
-        if decision is None:
-            continue
-        before_labels = getattr(decision, "zwnj_before", None)
-        after_labels = getattr(decision, "zwnj_after", None)
-        if before_labels is None or after_labels is None:
-            raise KernInternalError(
-                f"{config}'s windows head lists no ZWNJ cells; the tables were written by a crate that predates them, so rebuild them (run_build --fresh-tables)"
-            )
-        if reachable and not (before_labels and after_labels):
-            empty = " and ".join(
-                where for where, labels in (("before", before_labels), ("after", after_labels)) if not labels
-            )
-            raise KernInternalError(
-                f"{config}'s windows head lists no cell {empty} a ZWNJ, though the registry has the ZWNJ token and the alphabet has letters, so some letter settles beside one; the crate's ZWNJ cells (fold::boundary_cells) missed them, and every pair across a ZWNJ would go unkerned"
-            )
-        sides: list[list[CellId]] = []
-        for where, labels in (("before", before_labels), ("after", after_labels)):
-            cells = []
-            for label in sorted(labels):
-                cell = cells_by_label.get(label)
-                if cell is None:
-                    raise KernInternalError(
-                        f"{config}: the cell {label} settles {where} a ZWNJ, but no minted glyph is that cell"
-                    )
-                live = cell.exit if where == "before" else cell.entry
-                if live is not None:
-                    raise KernInternalError(
-                        f"{config}: {label} settles {where} a ZWNJ with a live {'exit' if where == 'before' else 'entry'}; a ZWNJ is a boundary, so a cell beside one has no live side facing it"
-                    )
-                cells.append(cell)
-            sides.append(cells)
-        for left in sides[0]:
-            for right in sides[1]:
-                configs = breaks.setdefault((left, right), [])
-                if config not in configs:
-                    configs.append(config)
-    return breaks
-
-
-# How a break beside a kern glyph is reached (`glyph_breaks`): the two side by side in a text, across a ZWNJ, or under the overlay. The kern inventory names a facing pair's reaches with the same three words (`kern_inventory.REACHES`).
-GLYPH_ADJACENT = "word"
-GLYPH_ACROSS_ZWNJ = "zwnj"
-GLYPH_OVERLAY = "ss10"
-GLYPH_REACHES = (GLYPH_ADJACENT, GLYPH_ACROSS_ZWNJ, GLYPH_OVERLAY)
-
-
-def glyph_breaks(
-    spec: ResolvedSpec,
-    tables: Mapping[str, object],
-    cells_by_label: Mapping[str, CellId],
-    ss10_sources: Mapping[str, CellId],
-    reaches: Sequence[str] = GLYPH_REACHES,
-) -> dict[CellPair, list[str]]:
-    """Return the breaks beside a kern glyph (`ResolvedSpec.kern_glyphs`), between it and a letter or another kern glyph, each cell pair with the configurations it occurs in, the glyph as its own cell (`model.kern_glyph_cell`); none for a spec with no kern glyph.
-
-    The font has no class for a punctuation mark, so it settles a letter beside one as it settles a letter at the run edge, and each configuration's windows head lists those cells (`table.DecisionTable.edge_before` and `edge_after`). A mark therefore follows every cell settled before the edge and leads every cell settled after it. A ZWNJ between the two changes neither glyph's place in the kern lookup's classes, so a mark also follows every cell settled before a ZWNJ and leads every cell settled after one. The namer dot is a boundary settlement reads, so its two glyphs stand beside the cells the head lists beside the namer dot (`namer_dot_before`, `namer_dot_after`) in place of the edge's, and the lowered dot leads only the cells of the runes the font lowers it before (`SHORTS_CLASS`), never one after a ZWNJ, which keeps the dot's height. Under the overlay every letter's copy stands beside every mark, the lowered dot before the same runes' copies alone, as pairs with the copy's source cell. Two marks meet as `mark_pairs` says, in every configuration and under the overlay.
-
-    `reaches` narrows the result to the breaks reached in the ways it names (`GLYPH_REACHES`), which the kern inventory asks for one at a time. A configuration handed a join table alone contributes none. Raises `KernInternalError` for a decision table whose head lists no cells beside the edge or the namer dot, a label no minted glyph carries, or a listed cell with a live side facing its boundary.
-    """
-    if not spec.kern_glyphs:
-        return {}
-    shorts = spec.registry.predicate_classes.get(SHORTS_CLASS, frozenset())
-    breaks: dict[CellPair, list[str]] = {}
-
-    def add(left: CellId, right: CellId, config: str) -> None:
-        configs = breaks.setdefault((left, right), [])
-        if config not in configs:
-            configs.append(config)
-
-    for config, entry in tables.items():
-        decision = _decision_of(entry)
-        if decision is None:
-            continue
-        beside: dict[str, list[CellId]] = {}
-        for key in (
-            "edge_before",
-            "edge_after",
-            "namer_dot_before",
-            "namer_dot_after",
-            "zwnj_before",
-            "zwnj_after",
-        ):
-            labels = getattr(decision, key, None)
-            if labels is None:
-                raise KernInternalError(
-                    f"{config}'s windows head has no {key}; the tables were written by a crate that predates the cells beside the run edge and the namer dot, so rebuild them (run_build --fresh-tables)"
-                )
-            before = key.endswith("before")
-            cells = []
-            for label in sorted(labels):
-                cell = cells_by_label.get(label)
-                if cell is None:
-                    raise KernInternalError(
-                        f"{config}: the cell {label} is in the windows head's {key}, but no minted glyph is that cell"
-                    )
-                if (cell.exit if before else cell.entry) is not None:
-                    raise KernInternalError(
-                        f"{config}: {label} is in the windows head's {key} with a live {'exit' if before else 'entry'}; a cell beside a boundary has no live side facing it"
-                    )
-                cells.append(cell)
-            beside[key] = cells
-        for name in spec.kern_glyphs:
-            glyph = kern_glyph_cell(name)
-            where = "namer_dot" if name in (NAMER_DOT_GLYPH, NAMER_DOT_LOWERED_GLYPH) else "edge"
-            leaders: list[CellId] = []
-            followers: list[CellId] = []
-            if GLYPH_ADJACENT in reaches:
-                leaders += beside[f"{where}_before"]
-                followers += [
-                    cell
-                    for cell in beside[f"{where}_after"]
-                    if name != NAMER_DOT_LOWERED_GLYPH or cell.rune in shorts
-                ]
-            if GLYPH_ACROSS_ZWNJ in reaches:
-                leaders += beside["zwnj_before"]
-                if name != NAMER_DOT_LOWERED_GLYPH:
-                    followers += beside["zwnj_after"]
-            for cell in leaders:
-                add(cell, glyph, config)
-            for cell in followers:
-                add(glyph, cell, config)
-        if GLYPH_ADJACENT in reaches or GLYPH_ACROSS_ZWNJ in reaches:
-            for lead, follow in mark_pairs(spec):
-                add(kern_glyph_cell(lead), kern_glyph_cell(follow), config)
-    for config in overlay_configs(spec) if GLYPH_OVERLAY in reaches else ():
-        for source in ss10_sources.values():
-            for name in spec.kern_glyphs:
-                glyph = kern_glyph_cell(name)
-                add(source, glyph, config)
-                if name != NAMER_DOT_LOWERED_GLYPH or source.rune in shorts:
-                    add(glyph, source, config)
-        for lead, follow in mark_pairs(spec):
-            add(kern_glyph_cell(lead), kern_glyph_cell(follow), config)
-    return breaks
-
-
-def mark_pairs(spec: ResolvedSpec) -> list[tuple[str, str]]:
-    """Return every ordered pair of the spec's kern glyphs that the font can set side by side or across a ZWNJ, by glyph name in the registry's order. Settlement reads no punctuation mark but the namer dot, so two marks meet in every text that types them together, a mark beside itself included. The lowered namer dot is drawn only before a letter of a rune the font lowers it before (`SHORTS_CLASS`), so it leads no mark, and it follows every mark."""
-    names = list(spec.kern_glyphs)
-    return [(lead, follow) for lead in names if lead != NAMER_DOT_LOWERED_GLYPH for follow in names]
-
-
 def overlay_configs(spec: ResolvedSpec) -> tuple[str, ...]:
-    """Return the configuration token of each feature the registry marks `overlay: isolated` (`model.isolated_overlay_active`), sorted: the configurations under which every pair of letters is a break between their ss10 copies. `conform.OVERLAY_CONFIGS` restates the same set, and `engine/test_conform.py` checks it against the registry."""
+    """Return the configuration token of each feature the registry marks `overlay: isolated` (`model.isolated_overlay_active`), sorted: the configurations under which every pair of letters is a break between their ss10 copies. `conform.OVERLAY_CONFIGS` restates the same set, and `engine/test_conform.py` checks it against the registry; the crate's break collection reads the registry the same way (`kern_breaks::overlay_configs`), and `collect_breaks` checks that the two agree."""
     return tuple(
         sorted(
             feature_config_token({tag})
@@ -472,28 +349,6 @@ def overlay_configs(spec: ResolvedSpec) -> tuple[str, ...]:
             if info.overlay == "isolated"
         )
     )
-
-
-def ss10_breaks(
-    spec: ResolvedSpec, ss10_copies: Mapping[str, str]
-) -> tuple[dict[CellPair, list[str]], dict[str, CellId]]:
-    """Return the breaks the overlay reaches, every ordered pair of the letters `ss10_copies` maps to a copy (`run_build.mint_raw_glyphs`: each letter with a code point) as a pair of their isolated cells with the overlay configurations, and each copy's source cell by the copy's glyph name. A source cell with a live exit raises `KernInternalError`, because its copy keeps the exit's ink with no exit to join."""
-    configs = list(overlay_configs(spec))
-    sources: dict[str, CellId] = {}
-    letters: list[CellId] = []
-    for rune in spec.runes:
-        copy = ss10_copies.get(rune)
-        if copy is None:
-            continue
-        source = geometry.isolated_cell(spec, rune)
-        if source.entry is not None or source.exit is not None:
-            raise KernInternalError(
-                f"{copy} copies {cell_label(spec, source)}, which has a live side; an ss10 copy kerns as its source cell only when that cell has neither"
-            )
-        sources[copy] = source
-        letters.append(source)
-    breaks = {(left, right): list(configs) for left in letters for right in letters} if configs else {}
-    return breaks, sources
 
 
 class _Matcher:
@@ -639,26 +494,15 @@ def resolve(
     tables: Mapping[str, object],
     glyphs: Mapping[CellId, GlyphRecord],
     ss10_copies: Mapping[str, str] | None = None,
+    *,
+    cargo: bool = True,
 ) -> KernResolution:
-    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates) and the overlay's pairs of `ss10_copies`, as the module docstring says, and return the sides and facing pairs. Raises `KernError` with every `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` found, or with every `E-KERN-NARROWER` once those are clear, and none of them on a narrowed spec, whose sides are first split where a record tells their cells apart and whose precedence decides every break (the module docstring's **Errors.** paragraph); raises `KernInternalError` when an invariant fails."""
+    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, which `collect_breaks` gathers, as the module docstring says, and return the sides and facing pairs. With `cargo` false the crate binary a build left collects the breaks and cargo never runs, as the review server's kern routes ask. Raises `KernError` with every `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` found, or with every `E-KERN-NARROWER` once those are clear, and none of them on a narrowed spec, whose sides are first split where a record tells their cells apart and whose precedence decides every break (the module docstring's **Errors.** paragraph); raises `KernInternalError` when an invariant fails."""
+    collected = collect_breaks(spec, tables, glyphs, ss10_copies, cargo=cargo)
+    breaks = collected.merged
     records_by_cell = dict(glyphs)
-    cells_by_label = {record.name: cell for cell, record in glyphs.items()}
-    breaks = check_join_rows(tables, cells_by_label)
-    overlay, ss10_sources = ss10_breaks(spec, ss10_copies or {})
-    for extra in (
-        zwnj_breaks(tables, cells_by_label, zwnj_reachable(spec)),
-        overlay,
-        glyph_breaks(spec, tables, cells_by_label, ss10_sources),
-    ):
-        for pair, configs in extra.items():
-            known = breaks.setdefault(pair, [])
-            known.extend(config for config in configs if config not in known)
-    realized: dict[CellId, GlyphRecord] = {}
-    for source in ss10_sources.values():
-        if source not in records_by_cell:
-            realized[source] = records_by_cell[source] = geometry.realize(
-                spec, surface.resolve_cell(spec, source), name=cell_label(spec, source)
-            )
+    realized: dict[CellId, GlyphRecord] = dict(collected.realized)
+    records_by_cell.update(realized)
     for name, glyph in spec.kern_glyphs.items():
         realized[kern_glyph_cell(name)] = records_by_cell[kern_glyph_cell(name)] = glyph.record
 
@@ -673,7 +517,7 @@ def resolve(
     return KernResolution(
         leading=leading,
         following=following,
-        ss10_sources=ss10_sources,
+        ss10_sources=collected.ss10_sources,
         pairs=_facing_pairs(spec, ordered, breaks, leading, following, values, config_order),
         realized=realized,
         cosmetic_sources={
@@ -682,11 +526,12 @@ def resolve(
                 spec, {cell: record.name for cell, record in glyphs.items()}
             ).items()
         },
+        breaks=collected,
     )
 
 
 def _sides(
-    breaks: Mapping[CellPair, list[str]],
+    breaks: Mapping[CellPair, Sequence[str]],
     records: Mapping[CellId, GlyphRecord],
     split: Mapping[tuple[str, str], Collection[Group]] | None = None,
 ) -> tuple[dict[CellId, Side], dict[CellId, Side]]:
@@ -737,7 +582,7 @@ def _told_apart(members: Sequence[CellPair], values: Mapping[CellPair, _Value]) 
 
 
 def _narrowed_sides(
-    breaks: Mapping[CellPair, list[str]],
+    breaks: Mapping[CellPair, Sequence[str]],
     records: Mapping[CellId, GlyphRecord],
     ordered: Sequence[CellPair],
     values: Mapping[CellPair, _Value],
@@ -780,7 +625,7 @@ class _Value:
 
 
 def _resolve_breaks(
-    spec: ResolvedSpec, ordered: Sequence[CellPair], breaks: Mapping[CellPair, list[str]]
+    spec: ResolvedSpec, ordered: Sequence[CellPair], breaks: Mapping[CellPair, Sequence[str]]
 ) -> tuple[dict[CellPair, _Value], list[tuple[str, str]]]:
     """Match every record against every break and resolve each break's value, by the precedence the module docstring's **Matching and precedence** paragraph gives the spec. Returns the values and the errors found, `E-KERN-INCOMPARABLE` first, each kind in a stable order, and none on a narrowed spec."""
     matcher = _Matcher(spec)
@@ -943,14 +788,14 @@ def _inheritors(spec: ResolvedSpec, record: KernRecord) -> list[str]:
     ]
 
 
-def _pair_text(spec: ResolvedSpec, pair: CellPair, breaks: Mapping[CellPair, list[str]]) -> str:
+def _pair_text(spec: ResolvedSpec, pair: CellPair, breaks: Mapping[CellPair, Sequence[str]]) -> str:
     return f"{cell_label(spec, pair[0])} | {cell_label(spec, pair[1])} ({', '.join(breaks[pair])})"
 
 
 def _facing_pairs(
     spec: ResolvedSpec,
     ordered: Sequence[CellPair],
-    breaks: Mapping[CellPair, list[str]],
+    breaks: Mapping[CellPair, Sequence[str]],
     leading: Mapping[CellId, Side],
     following: Mapping[CellId, Side],
     values: Mapping[CellPair, _Value],

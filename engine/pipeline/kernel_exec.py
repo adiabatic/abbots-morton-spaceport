@@ -1,4 +1,4 @@
-"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests and whole texts for the kern inventory, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
+"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests and whole texts for the kern inventory, collects the kern stage's breaks, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
 
 The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases`, `settle_windows` or `settle_sequences`.
 
@@ -13,6 +13,8 @@ The table build's width is limited by memory, because a live configuration holds
 `guard_sweep` runs `guard-sweep` once and returns the complete mapping from `(ligature, first raw slot, second raw slot)` to the configuration-independent formation verdict. It is memoized per spec identity, so a process sweeps a spec once however many callers ask. `guard_sweep_under` returns the same mapping for one named configuration instead of quantifying over the powerset. It is not memoized, because only tests read it; they compare each configuration's verdicts with the quantified ones.
 
 `witness_rules` is the witness stage's check (`run_build.run_rule_witnesses`): it hands the crate's `witness-rules` each configuration's certificates through a pipe and returns how many of its rules fired on them and which did not.
+
+`kern_breaks` is the kern stage's break collection (`kern.collect_breaks`): one `kern-breaks` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and every configuration's join rows, each on a pipe of its own, and answers every break with the configurations that reach it, as `kern.resolve` merges them and in the three maps the kern inventory reads a facing pair's reach from, or the message of an invariant of the stage that fails. It returns plain data (`KernBreaks`), since this module imports neither `kern` nor `kern_inventory`. Its caller says whether it may build the crate first: with `cargo` false it runs the binary already built and never cargo, and a missing binary raises `KernelRunError`, which is how the review server's kern routes call it.
 
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
 
@@ -47,10 +49,18 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, BinaryIO
+from typing import IO, Any, BinaryIO
 
 from engine.pipeline import kernel_io, labels, row_delta, settle, table
-from engine.pipeline.model import CellId, Provenance, ResolvedSpec, Settled, feature_config_token
+from engine.pipeline.model import (
+    CellId,
+    GlyphRecord,
+    Provenance,
+    ResolvedSpec,
+    Settled,
+    feature_config_token,
+    kern_glyph_cell,
+)
 from engine.pipeline.table import DecisionTable, JoinTable
 from engine.tools import memory_budget
 from engine.tools.peak_rss import ReapedPeaks, format_gb, reap_peaks_bytes
@@ -1786,6 +1796,151 @@ def settle_texts(
         raise KernelRunError(
             "settle-texts answered a text whose slots are not indexes into its slot list"
         ) from None
+
+
+KERN_BREAKS_KEYS = frozenset({"configs", "sets", "breaks"})
+"""The keys of `kern-breaks`' answer object: the configurations, the distinct configuration lists, and the breaks."""
+
+CellPair = tuple[CellId, CellId]
+
+
+@dataclass(frozen=True)
+class KernBreaks:
+    """What `kern_breaks` answers: the configurations the breaks name (`configs`, the tables' and then each overlay configuration's), every break in the order `kern.resolve` merges them with its configurations in the order they reach it (`merged`), and the breaks of each reach the kern inventory tells apart, each with its configurations there: a break mid-word (`word`), across a ZWNJ (`zwnj`) and under the overlay (`overlay`). For an invariant of the kern stage that fails, `internal` holds the message `kern.KernInternalError` carries, and the rest is empty."""
+
+    configs: tuple[str, ...] = ()
+    merged: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
+    word: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
+    zwnj: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
+    overlay: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
+    internal: str | None = None
+
+
+def _no_prebuilt_binary() -> KernelRunError:
+    return KernelRunError(
+        f"no kernel binary at {BINARY}; this caller runs the binary a build left and never cargo, so run `make kernel-build` or a build"
+    )
+
+
+def _beside(decision: object | None) -> dict[str, frozenset[str] | None] | None:
+    """The label sets of a configuration's windows head by key (`table.BESIDE_KEYS`), None for a key the head lacks, or None for a configuration handed a join table alone."""
+    if decision is None:
+        return None
+    return {key: getattr(decision, key, None) for key in table.BESIDE_KEYS}
+
+
+def kern_breaks(
+    spec: ResolvedSpec,
+    cells: Sequence[tuple[CellId, GlyphRecord]],
+    realized: Sequence[tuple[CellId, GlyphRecord]],
+    tables: Sequence[tuple[str, Iterable[table.JoinRow], object | None]],
+    ss10: Sequence[tuple[str, int]],
+    *,
+    cargo: bool = True,
+) -> KernBreaks:
+    """Collect the kern stage's breaks with the crate's `kern-breaks` subcommand (`engine/kernel-rs/src/kern_breaks.rs`) and return them (`KernBreaks`). `cells` are the minted cells with their glyph records, in the order of the stage's glyph mapping; `realized` the overlay source cells the stage realized; `tables` each configuration as `(config, join rows, decision table or None)`; and `ss10` each letter's copy with its source cell's index, counting through `cells` and then `realized`. One process reads the spec dump (`kernel_io.spec_bytes`), the kern request (`kernel_io.kern_request_bytes`, on its standard input) and each configuration's join rows (`table.join_tsv`), each through a pipe it inherits (`_InheritedPipes`), so nothing reaches the disk, and it reads every one to its end before it answers. A cell index in the answer counts through `cells`, `realized` and then the spec's kern glyphs in their order, each standing for its own cell (`model.kern_glyph_cell`).
+
+    With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, or an answer that is neither breaks of these cells nor an internal error's message, raises `KernelRunError`.
+    """
+    if cargo:
+        ensure_built()
+    elif not BINARY.is_file():
+        raise _no_prebuilt_binary()
+    request: list[bytes] = []
+
+    def write_request(descriptor: int) -> None:
+        _write_all(descriptor, memoryview(request[0]))
+
+    inputs: dict[str, Callable[[int], None]] = {
+        "spec": _feed_bytes(kernel_io.spec_bytes(spec)),
+        "request": write_request,
+    }
+    for config, rows, _decision in tables:
+        inputs[f"joins {config}"] = _feed_bytes(table.join_tsv(config, rows).encode())
+    with _InheritedPipes(inputs, stdin="request") as pipes:
+        request.append(
+            kernel_io.kern_request_bytes(
+                spec,
+                cells,
+                realized,
+                [
+                    (config, pipes.path(f"joins {config}"), _beside(decision))
+                    for config, _rows, decision in tables
+                ],
+                ss10,
+            )
+        )
+        arguments = [str(BINARY), "kern-breaks", pipes.path("spec"), "-"]
+        finished, _peaks = _run_kernel_reaped(arguments, "kern-breaks", timeout=TIMEOUT, pipes=pipes)
+    errors = finished.stderr.decode(errors="replace").strip()
+    if finished.returncode == 2:
+        raise KernelRunError(
+            f"kernel does not support kern-breaks yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
+        )
+    if finished.returncode != 0:
+        raise KernelRunError(f"the kernel exited {finished.returncode} on kern-breaks: {errors}")
+    if errors:
+        raise KernelRunError(f"the kernel wrote to stderr on a clean kern-breaks exit: {errors}")
+    try:
+        answer = json.loads(finished.stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise KernelRunError(f"the kernel's kern-breaks answer is not JSON: {error}") from None
+    if isinstance(answer, dict) and answer.keys() == {"internal"} and isinstance(answer["internal"], str):
+        return KernBreaks(internal=answer["internal"])
+    cells_of = [
+        *(cell for cell, _record in cells),
+        *(cell for cell, _record in realized),
+        *(kern_glyph_cell(name) for name in spec.kern_glyphs),
+    ]
+    return _kern_breaks_of(answer, cells_of, finished.stdout)
+
+
+def _kern_breaks_of(answer: object, cells: Sequence[CellId], stdout: bytes) -> KernBreaks:
+    """Decode a `kern-breaks` answer over the cells its indexes count through, checking it as `kern_breaks` says."""
+    if (
+        not isinstance(answer, dict)
+        or answer.keys() != KERN_BREAKS_KEYS
+        or not all(isinstance(answer[key], list) for key in KERN_BREAKS_KEYS)
+    ):
+        raise KernelRunError(
+            f"kern-breaks answered {stdout[:200]!r} where one {{configs, sets, breaks}} or {{internal}} object was asked for"
+        )
+    configs = answer["configs"]
+    if not all(isinstance(config, str) for config in configs) or len(set(configs)) != len(configs):
+        raise KernelRunError(f"kern-breaks named its configurations {configs[:20]!r}, not distinct names")
+    try:
+        if answer["sets"][:1] != [[]] or any(min(members, default=0) < 0 for members in answer["sets"]):
+            raise IndexError
+        sets = [tuple(configs[index] for index in members) for members in answer["sets"]]
+    except IndexError, TypeError:
+        raise KernelRunError(
+            "kern-breaks answered configuration lists that are not indexes into its configurations, the empty list first"
+        ) from None
+    merged: dict[CellPair, tuple[str, ...]] = {}
+    word: dict[CellPair, tuple[str, ...]] = {}
+    zwnj: dict[CellPair, tuple[str, ...]] = {}
+    overlay: dict[CellPair, tuple[str, ...]] = {}
+    row: Any = None
+    try:
+        for row in answer["breaks"]:
+            left, right, through, mid_word, across, under = row
+            if min(row) < 0 or not through:
+                raise IndexError
+            pair = (cells[left], cells[right])
+            merged[pair] = sets[through]
+            if mid_word:
+                word[pair] = sets[mid_word]
+            if across:
+                zwnj[pair] = sets[across]
+            if under:
+                overlay[pair] = sets[under]
+    except IndexError, TypeError, ValueError:
+        raise KernelRunError(
+            f"kern-breaks answered a break that is not two of its {len(cells)} cells and four of its {len(sets)} configuration lists, a nonempty one first: {row!r}"
+        ) from None
+    if len(merged) != len(answer["breaks"]):
+        raise KernelRunError("kern-breaks answered a break twice")
+    return KernBreaks(tuple(configs), merged, word, zwnj, overlay)
 
 
 def _guard_verdicts(spec: ResolvedSpec, spec_path: Path, config: str | None = None) -> FormationGuard:

@@ -958,6 +958,152 @@ class TestSettleTexts:
             self._answered(monkeypatch, b"", returncode=1)
 
 
+class TestKernBreaks:
+    """`kern_breaks`, the kern stage's break collection; engine/test_kern.py and engine/test_kern_glyphs.py hold the breaks it answers through the real binary to what the stage resolves."""
+
+    PEA = CellId("qsPea", "half", None, None, ())
+    TEA = CellId("qsTea", "full", None, None, ())
+
+    @classmethod
+    def _answered(cls, monkeypatch, stdout: bytes, returncode: int = 0):
+        """Run `kern_breaks` over two mini cells, a `default` table with one break row and a head, and an `ss03` table handed alone, against a stubbed `kern-breaks` that exits `returncode` with `stdout`. Return what it returns beside the arguments and every input the stub read, by label."""
+        from engine.pipeline.model import GlyphRecord
+        from engine.tools.peak_rss import ReapedPeaks
+
+        calls = []
+
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
+            assert pipes is not None and pipes.stdin is not None
+            descriptors = dict(pipes._read)
+            pipes.start()
+            read = {}
+            for label, descriptor in descriptors.items():
+                with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                    read[label] = handle.read()
+            calls.append((arguments, read))
+            pipes.close_read_ends()
+            pipes.finish(verb, returncode)
+            stderr = b"" if returncode == 0 else b"the stub's failure"
+            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(1, 1, 0.1)
+
+        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
+        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
+        decision = table_module.DecisionTable(
+            config="default", zwnj_before=frozenset({"qsTea.full", "qsPea.half"})
+        )
+        answer = kernel_exec.kern_breaks(
+            SPEC,
+            [(cls.PEA, GlyphRecord("qsPea.half", ("#",)))],
+            [(cls.TEA, GlyphRecord("qsTea.full", ("##",)))],
+            [
+                ("default", (table_module.JoinRow("qsPea.half", "qsTea.full", "break", 0),), decision),
+                ("ss03", (), None),
+            ],
+            [("qsTea.ss10", 1)],
+        )
+        return answer, calls
+
+    def test_the_inputs_go_in_on_pipes_and_the_answer_decodes_over_the_cells(self, monkeypatch):
+        """The spec dump, the kern request on standard input and each configuration's join rows each reach the crate on a pipe of its own, the request naming each table's pipe, its head's label sets sorted and `null` where the head lists none, and `null` whole for a table handed alone. The answer's cell indexes count through the minted cells and then the realized ones, and each break's configuration lists decode to the merged map and the by-reach maps that hold it."""
+        stdout = (
+            b'{"configs":["default","ss03"],"sets":[[],[0],[1,0]],"breaks":[[0,1,2,1,1,0],[1,1,1,0,0,1]]}\n'
+        )
+        answer, calls = self._answered(monkeypatch, stdout)
+        ((arguments, read),) = calls
+        assert arguments[1:3] == ["kern-breaks", arguments[2]] and arguments[2].startswith("/dev/fd/")
+        assert arguments[3:] == ["-"]
+        assert read["spec"] == kernel_io.spec_bytes(SPEC)
+        assert (
+            read["joins default"]
+            == b"# join table, config default\nleft\tright\tjunction\textension\nqsPea.half\tqsTea.full\tbreak\t0\n"
+        )
+        assert read["joins ss03"] == b"# join table, config ss03\nleft\tright\tjunction\textension\n"
+        request = json.loads(read["request"])
+        assert list(request) == ["format", "kern", "cells", "realized", "tables", "ss10"]
+        assert request["format"] == kernel_io.KERN_REQUEST_FORMAT
+        assert [entry["cell"] for entry in request["cells"] + request["realized"]] == [
+            ["qsPea", "half", None, None, []],
+            ["qsTea", "full", None, None, []],
+        ]
+        default, alone = request["tables"]
+        assert default["joins"].startswith("/dev/fd/") and default["beside"]["zwnj_before"] == [
+            "qsPea.half",
+            "qsTea.full",
+        ]
+        assert default["beside"]["edge_after"] is None and alone["beside"] is None
+        assert request["ss10"] == [["qsTea.ss10", 1]]
+        assert answer.internal is None and answer.configs == ("default", "ss03")
+        assert answer.merged == {
+            (self.PEA, self.TEA): ("ss03", "default"),
+            (self.TEA, self.TEA): ("default",),
+        }
+        assert answer.word == {(self.PEA, self.TEA): ("default",)}
+        assert answer.zwnj == {(self.PEA, self.TEA): ("default",)}
+        assert answer.overlay == {(self.TEA, self.TEA): ("default",)}
+
+    def test_an_internal_error_is_its_message(self, monkeypatch):
+        """An invariant of the kern stage that fails is the answer `{"internal": message}`, which comes back as the message with no breaks, for `kern.collect_breaks` to raise."""
+        answer, _calls = self._answered(monkeypatch, b'{"internal":"default join row a\\tb\\tbreak: no"}\n')
+        assert answer.internal == "default join row a\tb\tbreak: no" and answer.merged == {}
+
+    @pytest.mark.parametrize(
+        "stdout",
+        [
+            b"not json\n",
+            b'{"configs":["default"],"sets":[[]],"breaks":[],"extra":1}\n',
+            b'{"configs":["default","default"],"sets":[[]],"breaks":[]}\n',
+            b'{"configs":["default"],"sets":[[0]],"breaks":[]}\n',
+            b'{"configs":["default"],"sets":[[],[1]],"breaks":[]}\n',
+            b'{"configs":["default"],"sets":[[],[-1]],"breaks":[]}\n',
+            b'{"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,1,0,0]]}\n',
+            b'{"configs":["default"],"sets":[[],[0]],"breaks":[[0,2,1,0,0,0]]}\n',
+            b'{"configs":["default"],"sets":[[],[0]],"breaks":[[0,-1,1,0,0,0]]}\n',
+            b'{"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,0,1,0,0]]}\n',
+            b'{"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,1,2,0,0]]}\n',
+            b'{"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,1,0,0,0],[0,1,1,0,0,0]]}\n',
+            b'{"configs":["default"],"sets":[[],[0]],"breaks":[["0",1,1,0,0,0]]}\n',
+        ],
+        ids=[
+            "not JSON",
+            "an extra key",
+            "a configuration twice",
+            "no empty list first",
+            "a list past the configurations",
+            "a negative configuration",
+            "a break of five entries",
+            "a cell past the cells",
+            "a negative cell",
+            "no merged configurations",
+            "a reach past the lists",
+            "a break twice",
+            "a cell that is no integer",
+        ],
+    )
+    def test_an_answer_that_is_not_breaks_of_these_cells_is_refused(self, monkeypatch, stdout):
+        """An answer that does not parse, holds keys other than the three or the one, names its configurations twice, lists configurations by indexes it does not have or without the empty list first, or holds a break that is not two of the cells and four of the lists, its merged list nonempty, or holds one break twice, raises `KernelRunError`, so the stage resolves no break the crate did not answer."""
+        with pytest.raises(kernel_exec.KernelRunError, match="kern-breaks"):
+            self._answered(monkeypatch, stdout)
+
+    def test_a_usage_error_and_a_failed_run_raise_naming_the_verb(self, monkeypatch):
+        """Exit 2 is a usage error and any other nonzero exit the crate's own refusal of its inputs; each raises `KernelRunError` and reads no answer."""
+        with pytest.raises(kernel_exec.KernelRunError, match="rejected the invocation as a usage error"):
+            self._answered(monkeypatch, b"", returncode=2)
+        with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on kern-breaks"):
+            self._answered(monkeypatch, b"", returncode=1)
+
+    def test_without_cargo_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
+        """With `cargo` false the call runs the binary already built and never cargo, the review server's kern routes' mode: with no binary it raises `KernelRunError` naming the path, and neither `ensure_built` nor `cargo_build` runs."""
+
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("kern_breaks ran cargo")
+
+        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
+        monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
+        monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
+        with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never cargo"):
+            kernel_exec.kern_breaks(SPEC, [], [], [], [], cargo=False)
+
+
 @pytest.mark.parametrize(
     ("deep", "prospect", "follower_prefers", "wanted"),
     [

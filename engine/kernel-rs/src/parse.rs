@@ -154,7 +154,7 @@ fn marker_of(found: Option<&Value>) -> String {
     }
 }
 
-fn shape_of(value: &Value) -> &'static str {
+pub(crate) fn shape_of(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
@@ -165,7 +165,7 @@ fn shape_of(value: &Value) -> &'static str {
     }
 }
 
-fn text(value: &Value) -> Result<&str, IngestError> {
+pub(crate) fn text(value: &Value) -> Result<&str, IngestError> {
     match value {
         Value::String(found) => Ok(found),
         other => Err(IngestError::new(format!(
@@ -175,7 +175,7 @@ fn text(value: &Value) -> Result<&str, IngestError> {
     }
 }
 
-fn integer(value: &Value) -> Result<i64, IngestError> {
+pub(crate) fn integer(value: &Value) -> Result<i64, IngestError> {
     match value {
         Value::Number(found) => found.as_i64().ok_or_else(|| {
             IngestError::new(format!(
@@ -189,7 +189,7 @@ fn integer(value: &Value) -> Result<i64, IngestError> {
     }
 }
 
-fn boolean(value: &Value) -> Result<bool, IngestError> {
+pub(crate) fn boolean(value: &Value) -> Result<bool, IngestError> {
     match value {
         Value::Bool(found) => Ok(*found),
         other => Err(IngestError::new(format!(
@@ -199,7 +199,7 @@ fn boolean(value: &Value) -> Result<bool, IngestError> {
     }
 }
 
-fn sequence(value: &Value) -> Result<&[Value], IngestError> {
+pub(crate) fn sequence(value: &Value) -> Result<&[Value], IngestError> {
     match value {
         Value::Array(found) => Ok(found),
         other => Err(IngestError::new(format!(
@@ -209,7 +209,7 @@ fn sequence(value: &Value) -> Result<&[Value], IngestError> {
     }
 }
 
-fn mapping(value: &Value) -> Result<&Map<String, Value>, IngestError> {
+pub(crate) fn mapping(value: &Value) -> Result<&Map<String, Value>, IngestError> {
     match value {
         Value::Object(found) => Ok(found),
         other => Err(IngestError::new(format!(
@@ -219,7 +219,7 @@ fn mapping(value: &Value) -> Result<&Map<String, Value>, IngestError> {
     }
 }
 
-fn fixed(value: &Value, arity: usize) -> Result<&[Value], IngestError> {
+pub(crate) fn fixed(value: &Value, arity: usize) -> Result<&[Value], IngestError> {
     let items = sequence(value)?;
     if items.len() != arity {
         return Err(IngestError::new(format!(
@@ -231,12 +231,22 @@ fn fixed(value: &Value, arity: usize) -> Result<&[Value], IngestError> {
 }
 
 /// One record's object, already checked to carry exactly the fields its dataclass declares.
-struct Record<'a> {
+pub(crate) struct Record<'a> {
     fields: &'a Map<String, Value>,
 }
 
 impl<'a> Record<'a> {
     fn open(value: &'a Value, name: &str, declared: &[&str]) -> Result<Self, IngestError> {
+        Self::open_as(value, name, declared, "model.py declares")
+    }
+
+    /// [`Record::open`] for a record whose fields `authority` names, such as `kernel_io` for an object of the kern request that no dataclass declares ([`crate::kern_input`]).
+    pub(crate) fn open_as(
+        value: &'a Value,
+        name: &str,
+        declared: &[&str],
+        authority: &str,
+    ) -> Result<Self, IngestError> {
         let fields = mapping(value).map_err(|_| {
             IngestError::new(format!(
                 "a {name} is a JSON object, not {}",
@@ -255,13 +265,13 @@ impl<'a> Record<'a> {
             .collect();
         if !missing.is_empty() || !unknown.is_empty() {
             return Err(IngestError::new(format!(
-                "a {name} carries exactly the fields model.py declares: missing {missing:?}, unknown {unknown:?}"
+                "a {name} carries exactly the fields {authority}: missing {missing:?}, unknown {unknown:?}"
             )));
         }
         Ok(Self { fields })
     }
 
-    fn take<T>(
+    pub(crate) fn take<T>(
         &self,
         field: &'static str,
         read: impl FnOnce(&'a Value) -> Result<T, IngestError>,

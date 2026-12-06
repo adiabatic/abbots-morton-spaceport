@@ -20,7 +20,7 @@
 
 **Undo** (`_undo`) puts back the block the change found, when the block on disk is still the one it wrote, and otherwise is a conflict; it is checked as an edit is, and journaled as an `undo` event. An undo always names its change, so a queued undo whose delta was dropped, or a press that changed nothing, never reverts an older change in its place.
 
-Anything that goes wrong while `GET /kern` is computed, tables whose configurations carry more than one stamp among it, comes back as the same document with `live.error` naming it (`failure_payload`), never as a server error, and a spec or tables that do not load are not read again until one of their files moves. Neither read route writes, and no route settles a text, so none runs the kernel or `cargo`. The tables are read with `table.read_windows_head(cells_only=True)` and `table.read_join_tsv`, and kept, with the spec, the minted glyphs and the last answer, until a file they came from moves (`file_signature`). The reads run in the server's executor, and concurrent requests share one computation; the writes run one at a time on a thread of their own.
+Anything that goes wrong while `GET /kern` is computed, tables whose configurations carry more than one stamp among it, comes back as the same document with `live.error` naming it (`failure_payload`), never as a server error, and a spec or tables that do not load are not read again until one of their files moves. Neither read route writes. A route that resolves the kern blocks (`kern.resolve`) runs the crate binary a build left, which collects the breaks (`kernel_exec.kern_breaks` with `cargo` false), and nothing the routes run builds the crate or settles a text, so no route runs `cargo` or settlement: a missing binary is the error the answer carries, in `live.error` for a read and as the JSON error reply for a write. The tables are read with `table.read_windows_head(cells_only=True)` and `table.read_join_tsv`, and kept, with the spec, the minted glyphs and the last answer, until a file they came from moves (`file_signature`). The reads run in the server's executor, and concurrent requests share one computation; the writes run one at a time on a thread of their own.
 
 It is server-only: the corpus build never imports it or `kern_writer` (`fingerprint.REVIEW_NON_BUILD_MODULES`), `serve.main` imports it when the server starts, so no tool that imports `serve.py` reaches it, and the server's code digest covers both (`landing.SERVED_MODULES`). The routes take the runes directory (`runes_dir`), so a test server writes into a copy.
 """
@@ -685,7 +685,7 @@ class KernRoutes:
                 glyphs = run_build.mint_cell_glyphs(spec, tables)
                 _bare, _copies, ss10_copies = run_build.mint_raw_glyphs(spec)
                 self._resolved = (glyphs, ss10_copies, None)
-                resolution = kern.resolve(spec, tables, glyphs, ss10_copies)
+                resolution = kern.resolve(spec, tables, glyphs, ss10_copies, cargo=False)
                 self._resolved = (glyphs, ss10_copies, resolution)
                 live = {"values": live_values(resolution), "error": None}
             except kern.KernError as error:
@@ -995,6 +995,7 @@ class KernRoutes:
             context.tables,
             context.glyphs,
             context.ss10,
+            cargo=False,
         )
 
     def _values_with(self, context: _Context, rune: str, records: list) -> dict[tuple[str, str], int]:
@@ -1082,7 +1083,7 @@ class KernRoutes:
             },
         )
         try:
-            resolution = kern.resolve(spec, context.tables, context.glyphs, context.ss10)
+            resolution = kern.resolve(spec, context.tables, context.glyphs, context.ss10, cargo=False)
         except kern.KernError as error:
             raise Refused("refused", "the kern stage refuses the result", error.issues) from None
         try:

@@ -1,6 +1,6 @@
 """Tests for the kern glyphs: the punctuation marks the registry lists, which kern against the letters.
 
-They follow one mark through every layer: the loader (`spec_load._load_kern_glyphs`), the kern stage's breaks and records (`kern.glyph_breaks`, `kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`), the routes' edits, and the inventory's texts. The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
+They follow one mark through every layer: the loader (`spec_load._load_kern_glyphs`), the kern stage's breaks and records (`kern.collect_breaks`, `kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`), the routes' edits, and the inventory's texts. The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
 """
 
 from __future__ import annotations
@@ -361,14 +361,23 @@ class TestTheBreaks:
             assert ((LOWERED, source) in found) == (source.rune in spec.registry.predicate_classes["shorts"])
 
     def test_the_breaks_are_told_apart_by_how_they_are_reached(self, tmp_path):
+        """The collected breaks keep each reach's apart (`kern.Breaks.reached`): a mark's breaks beside a letter in a text, across a ZWNJ, and under the overlay, as a letter's are, and every break is reached one of the three ways."""
         spec = load(tmp_path, marks=("period",))
         built = built_tables(spec, BREAK_ROWS, {**EDGES, "zwnj_before": [NO_FLIPPED]})
-        labels = {record.name: one for one, record in realized(spec, CELLS).items()}
-        beside = kern.glyph_breaks(spec, built, labels, {}, (kern.GLYPH_ADJACENT,))
-        across = kern.glyph_breaks(spec, built, labels, {}, (kern.GLYPH_ACROSS_ZWNJ,))
+        collected = kern.collect_breaks(spec, built, realized(spec, CELLS))
+        word = collected.reached[kern.REACH_WORD]
+        zwnj = collected.reached[kern.REACH_ZWNJ]
+        beside = {pair for pair in word if PERIOD in pair}
+        across = {pair for pair in zwnj if PERIOD in pair}
         assert (IT, PERIOD) in beside and (NO_FLIPPED, PERIOD) not in beside
-        assert set(across) == {(NO_FLIPPED, PERIOD), (PERIOD, TEA_FULL_LOCKED), (PERIOD, PERIOD)}
+        assert across == {(NO_FLIPPED, PERIOD), (PERIOD, TEA_FULL_LOCKED), (PERIOD, PERIOD)}
         assert (PERIOD, PERIOD) in beside, "two marks meet side by side and across a ZWNJ alike"
+        assert (IT, TEA_FULL) in word and (NO_FLIPPED, TEA_FULL_LOCKED) in zwnj
+        overlay = collected.reached[kern.REACH_OVERLAY]
+        assert set(overlay) == {
+            (PERIOD, PERIOD)
+        }, "no letter has an ss10 copy here, and the marks meet under the overlay"
+        assert set(collected.merged) == set(word) | set(zwnj) | set(overlay)
 
     def test_tables_whose_heads_list_no_edge_cells_are_refused(self, tmp_path):
         spec = load(tmp_path, marks=("period",))

@@ -5,6 +5,7 @@ Every test of the ladder runs over engine/test_kern.py's small hand-written alph
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -128,6 +129,39 @@ class TestTheManualWords:
 
 
 class TestTheWitnessLadder:
+    def test_the_ladder_reads_the_breaks_resolve_collected_and_collects_none_of_its_own(
+        self, tmp_path, monkeypatch
+    ):
+        """`kern.resolve` carries the breaks it collected (`KernResolution.breaks`), so the ladder over the same tables spawns no `kern-breaks` process; a resolution built without them has them collected here, and the witnesses come out the same."""
+        from engine.pipeline import kernel_exec
+
+        world = World(tmp_path)
+        assert world.resolution.breaks is not None
+        answers = {(NO, TEA): [NO_LOOP, TEA_FULL], **ZWNJ_ANSWERS}
+        spawned = []
+        reaped = kernel_exec._run_kernel_reaped
+
+        def counting(arguments, verb, **rest):
+            spawned.append(verb)
+            return reaped(arguments, verb, **rest)
+
+        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", counting)
+
+        def witnesses(resolution):
+            return kern_inventory.find_witnesses(
+                world.spec, resolution, world.tables, world.glyphs, world.copies, [], settler(answers)
+            )
+
+        carried = witnesses(world.resolution)
+        assert spawned == []
+        collected = witnesses(dataclasses.replace(world.resolution, breaks=None))
+        assert spawned == ["kern-breaks"]
+        assert (collected.pairs, collected.reach, collected.texts) == (
+            carried.pairs,
+            carried.reach,
+            carried.texts,
+        )
+
     def test_a_manual_word_comes_first_and_every_manual_word_is_kept(self, tmp_path):
         world = World(tmp_path)
         answers = {(NO, TEA): [NO_LOOP, TEA_FULL], (IT_LETTER,): [IT], **ZWNJ_ANSWERS}

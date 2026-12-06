@@ -1,4 +1,4 @@
-"""Tests for the review server's kerning routes, `engine/review/kern_routes.py`: `GET /kern`'s answer over engine/test_kern.py's small alphabet with tables the test hands it, the `kern:` block each rune file reports, the shape `check_values_payload` holds the answer and the app's fixture to, that answering never runs the kernel or cargo, and both routes on a real server (`engine/test_review_autosave.py`'s harness) on a port of its own, over a tree under `tmp_path`."""
+"""Tests for the review server's kerning routes, `engine/review/kern_routes.py`: `GET /kern`'s answer over engine/test_kern.py's small alphabet with tables the test hands it, the `kern:` block each rune file reports, the shape `check_values_payload` holds the answer and the app's fixture to, that answering runs the built kernel binary to collect the kern stage's breaks and never cargo or settlement, and both routes on a real server (`engine/test_review_autosave.py`'s harness) on a port of its own, over a tree under `tmp_path`."""
 
 from __future__ import annotations
 
@@ -71,14 +71,16 @@ def mint(spec, built):
 
 @pytest.fixture
 def no_kernel(monkeypatch):
-    """Fail the test if anything builds or runs the kernel while the routes answer."""
+    """Fail the test if anything builds the kernel or settles or forms through it while the routes answer. The routes may run the binary a build left to collect the kern stage's breaks (`kernel_exec.kern_breaks` with `cargo` false), so the binary is built first, as a build would have left it."""
+    kernel_exec.ensure_built()
 
     def refuse(*_args, **_kwargs):
-        raise AssertionError("the kern routes ran the kernel or cargo")
+        raise AssertionError("the kern routes ran cargo or settled through the kernel")
 
     monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
     monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
     monkeypatch.setattr(kernel_exec, "_settle_cases", refuse)
+    monkeypatch.setattr(kernel_exec, "settle_texts", refuse)
     monkeypatch.setattr(kernel_exec, "guard_sweep", refuse)
 
 
@@ -182,6 +184,18 @@ class TestTheValues:
         assert (inventory["tables_current"], inventory["manual_current"]) == (False, False)
         assert tree.routes.inventory_bytes() == path.read_bytes()
 
+    def test_a_missing_kernel_binary_is_the_answer_s_error_and_builds_nothing(
+        self, tmp_path, no_kernel, minted, monkeypatch
+    ):
+        """The routes run the binary a build left and never cargo, so with no binary the live values are the error that names it, and the fixture sees no build."""
+        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "no-such-ams-kernel")
+        tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
+        payload = tree.routes.values_payload()
+        assert payload["live"]["values"] == []
+        message = payload["live"]["error"]["message"]
+        assert "KernelRunError" in message and "no-such-ams-kernel" in message, message
+        assert kern_routes.check_values_payload(payload) == []
+
     def test_a_running_pass_is_named_by_its_pid(self, tmp_path, no_kernel, minted):
         tree = Tree(tmp_path)
         with store_lock.hold_flock(tree.routes.pass_lock) as handle:
@@ -193,7 +207,9 @@ class TestTheValues:
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
         resolved: list = []
         real = kern.resolve
-        monkeypatch.setattr(kern, "resolve", lambda *args: resolved.append(1) or real(*args))
+        monkeypatch.setattr(
+            kern, "resolve", lambda *args, **options: resolved.append(1) or real(*args, **options)
+        )
         tree.routes.values_payload()
         tree.routes.values_payload()
         assert resolved == [1]
@@ -379,6 +395,17 @@ def live(reply: dict) -> dict[tuple[str, str], int]:
 
 @pytest.mark.usefixtures("no_kernel", "minted")
 class TestTheWrites:
+    def test_an_edit_with_no_kernel_binary_is_an_error_reply_that_writes_nothing(self, tmp_path, monkeypatch):
+        """The routes run the binary a build left and never cargo, so with no binary an edit cannot be checked: the reply is the JSON error reply naming the binary, the rune file keeps its bytes, and the fixture sees no build."""
+        tree = Tree(tmp_path)
+        rune = tree.routes.runes_dir / "qsNo.yaml"
+        before = rune.read_bytes()
+        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "no-such-ams-kernel")
+        status, reply = facing(tree, LOOP_FULL, -1)
+        assert (status, reply["status"]) == (500, "error")
+        assert "KernelRunError" in reply["message"] and "no-such-ams-kernel" in reply["message"]
+        assert rune.read_bytes() == before
+
     def test_an_edit_writes_its_scope_s_record_journals_it_and_answers_with_the_new_values(self, tmp_path):
         tree = Tree(tmp_path)
         before = (tree.routes.runes_dir / "qsNo.yaml").read_text()

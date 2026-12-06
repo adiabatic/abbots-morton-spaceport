@@ -11,7 +11,7 @@
 5. For a pair the ss10 overlay reaches, the two letters under ss10, which settle nothing: each letter is its copy.
 6. Otherwise none: the view draws the pair's first member cells side by side and marks the pair as having no witness text. A pair that a break mid-word reaches takes a witness across a ZWNJ or under ss10 only when the earlier steps found it none.
 
-**Kern glyphs.** The registry's punctuation marks are runes of the inventory, listed after the letters and flagged `glyph`, each one glyph with one side on each face. A witness text may hold them: `glyph_settle` cuts a text at each mark, since the font settles the letters on either side of one as at a run edge, settles the pieces through the kernel, and puts the mark's cell between them, and it turns the namer dot's boundary slot into the cell of the glyph the font draws there. The ladder's steps type a mark with its code point (`glyph_codepoints`) and are otherwise the letters' own, the lowered namer dot taking a letter after it that the font lowers it before, and the Manual's words keep the marks written against them (`manual_words`). Two marks meet as two letters do (`kern.mark_pairs`), so the second step types a pair of them as its two characters.
+**Kern glyphs.** The registry's punctuation marks are runes of the inventory, listed after the letters and flagged `glyph`, each one glyph with one side on each face. A witness text may hold them: `glyph_settle` cuts a text at each mark, since the font settles the letters on either side of one as at a run edge, settles the pieces through the kernel, and puts the mark's cell between them, and it turns the namer dot's boundary slot into the cell of the glyph the font draws there. The ladder's steps type a mark with its code point (`glyph_codepoints`) and are otherwise the letters' own, the lowered namer dot taking a letter after it that the font lowers it before, and the Manual's words keep the marks written against them (`manual_words`). Two marks meet as two letters do (the crate's `kern_breaks::mark_pairs`), so the second step types a pair of them as its two characters.
 
 **Positions.** `place` gives each glyph's pen position from the glyph records alone: a join puts the next glyph at the left glyph's exit anchor less the right glyph's entry anchor, a break at the left glyph's compiled advance (`kern.advance`), and a ZWNJ advances nothing. These are the offsets `defects._check_contact` places a pair at. When the build hands it the compiled font, `check_positions` shapes every text with HarfBuzz with `kern` off and checks each glyph's name and pen position against the inventory, and a disagreement raises `KernInventoryError`. HarfBuzz draws a ZWNJ as the `space` glyph, so either name passes there.
 
@@ -57,9 +57,9 @@ ZWNJ = 0x200C
 ZWNJ_LABEL = "uni200C"
 # HarfBuzz hides a ZWNJ as the font's space glyph, so a shaped ZWNJ carries either name.
 ZWNJ_SHAPED_NAMES = frozenset({ZWNJ_LABEL, "space"})
-WORD = "word"
-ACROSS_ZWNJ = "zwnj"
-OVERLAY = "ss10"
+WORD = kern.REACH_WORD
+ACROSS_ZWNJ = kern.REACH_ZWNJ
+OVERLAY = kern.REACH_OVERLAY
 REACHES = (WORD, ACROSS_ZWNJ, OVERLAY)
 # The widths of the context rounds (step 3 of the ladder): how many runes before the leading cell and after the following cell each round tries.
 CONTEXT_WIDTHS = (2, 6, 20)
@@ -214,7 +214,7 @@ def inventory_stamp(tables_inputs: str, pages: Mapping[str, bytes | None]) -> di
 
 
 def place(slots: Sequence[Slot], records: Mapping[CellId, GlyphRecord]) -> list[int]:
-    """Return each slot's pen position in pixels, as the module docstring says: a join advances by the left glyph's exit anchor less the right glyph's entry anchor, a break by the left glyph's compiled advance, a kern glyph's own among them, and a ZWNJ by nothing. A join is a pair whose left cell has a live exit, and its right cell then has a live entry (`kern.check_join_rows`); a pair that breaks the invariant, or a boundary other than a ZWNJ, raises `KernInventoryError`."""
+    """Return each slot's pen position in pixels, as the module docstring says: a join advances by the left glyph's exit anchor less the right glyph's entry anchor, a break by the left glyph's compiled advance, a kern glyph's own among them, and a ZWNJ by nothing. A join is a pair whose left cell has a live exit, and its right cell then has a live entry (the crate's `kern_breaks::Collection::check_join_rows`); a pair that breaks the invariant, or a boundary other than a ZWNJ, raises `KernInventoryError`."""
     positions: list[int] = []
     pen = 0
     for index, slot in enumerate(slots):
@@ -263,7 +263,7 @@ def kernel_settle(spec: ResolvedSpec) -> Settle:
 def glyph_settle(spec: ResolvedSpec, settle: Settle, marks: Mapping[str, int]) -> Settle:
     """Return a `Settle` over texts that may hold kern glyphs, typed with the code points of `marks` (`glyph_codepoints`), built on `settle`, which knows letters and boundaries alone.
 
-    The font has no class for a punctuation mark, so it settles the letters on either side of one as it settles them at a run edge (`kern.glyph_breaks`). A text is therefore cut at each such mark, its pieces are settled alone through `settle`, and the mark's own cell (`model.kern_glyph_cell`) goes between their slots. The namer dot is a boundary settlement reads, so it stays in its piece, and its slot, which `settle` gives as the boundary's label, becomes the cell of the dot's glyph: the lowered one before a letter of a rune the font lowers it before (`kern.SHORTS_CLASS`), with no ZWNJ between, and the plain one otherwise. A text with a piece the kernel refuses is refused. `check_positions` holds every such text to what HarfBuzz shapes.
+    The font has no class for a punctuation mark, so it settles the letters on either side of one as it settles them at a run edge (the crate's `kern_breaks::Collection::glyph_breaks`). A text is therefore cut at each such mark, its pieces are settled alone through `settle`, and the mark's own cell (`model.kern_glyph_cell`) goes between their slots. The namer dot is a boundary settlement reads, so it stays in its piece, and its slot, which `settle` gives as the boundary's label, becomes the cell of the dot's glyph: the lowered one before a letter of a rune the font lowers it before (`kern.SHORTS_CLASS`), with no ZWNJ between, and the plain one otherwise. A text with a piece the kernel refuses is refused. `check_positions` holds every such text to what HarfBuzz shapes.
     """
     if not spec.kern_glyphs:
         return settle
@@ -454,9 +454,16 @@ class _Search:
         self.resolution = resolution
         self.marks = marks
         cells_by_label = {record.name: cell for cell, record in cell_glyphs.items()}
-        self.word = kern.check_join_rows(tables, cells_by_label)
-        self.zwnj = kern.zwnj_breaks(tables, cells_by_label, kern.zwnj_reachable(spec))
-        self.overlay, sources = kern.ss10_breaks(spec, ss10_copies or {})
+        # The breaks by how each is reached: beside a letter in a text, across a ZWNJ, under the overlay. A resolution `kern.resolve` made over these tables carries them; one built otherwise has them collected here.
+        collected = (
+            resolution.breaks
+            if resolution.breaks is not None
+            else kern.collect_breaks(spec, tables, cell_glyphs, ss10_copies)
+        )
+        self.word = collected.reached[WORD]
+        self.zwnj = collected.reached[ACROSS_ZWNJ]
+        self.overlay = collected.reached[OVERLAY]
+        sources = collected.ss10_sources
         # The font draws the lowered namer dot only before a letter of a rune it lowers the dot before, so a text that is to show that glyph ends in one: the first such letter, and its cell under the overlay.
         shorts = spec.registry.predicate_classes.get(kern.SHORTS_CLASS, frozenset())
         self.short_cell = next(
@@ -467,15 +474,6 @@ class _Search:
             ),
             None,
         )
-        # A kern glyph's breaks join the three kinds by how each is reached: beside a letter in a text, across a ZWNJ, under the overlay.
-        for breaks, reach in (
-            (self.word, kern.GLYPH_ADJACENT),
-            (self.zwnj, kern.GLYPH_ACROSS_ZWNJ),
-            (self.overlay, kern.GLYPH_OVERLAY),
-        ):
-            for member, configs in kern.glyph_breaks(spec, tables, cells_by_label, sources, (reach,)).items():
-                known = breaks.setdefault(member, [])
-                known.extend(config for config in configs if config not in known)
         self.pair_of: dict[CellPair, int] = {}
         for index, pair in enumerate(resolution.pairs):
             for member in pair.members:

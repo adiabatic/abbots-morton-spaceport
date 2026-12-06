@@ -1,6 +1,6 @@
-"""Tests for the serialization at the kernel interface in `engine/pipeline/kernel_io.py`, the resolved-spec dump.
+"""Tests for the serialization at the kernel interface in `engine/pipeline/kernel_io.py`, the resolved-spec dump and the kern request.
 
-The resolved-spec dump is how the Rust kernel reads a spec. These tests cover the value round trip, canonical form, the collection order the dump preserves, and the errors that stop a wrong dump from parsing as a partial one. They run on the mini fixture, widened by `_reaching_mini` so the encoder meets every shape it meets on the live alphabet, which `TestTheMiniReachesEveryShapeTheLiveDumpDoes` checks. The live alphabet is used there and in `TestTheCrateEchoesTheDumpByteForByte`, where the dump goes through the crate's `spec-echo` and must come back byte for byte; that is where a Rust model lagging a `model.py` change shows up.
+The resolved-spec dump is how the Rust kernel reads a spec, and the kern request how its kern break collection reads the kern stage's inputs beside it; `TestTheCrateEchoesTheKernRequestByteForByte` sends a request through the crate's `kern-echo`. These tests cover the value round trip, canonical form, the collection order the dump preserves, and the errors that stop a wrong dump from parsing as a partial one. They run on the mini fixture, widened by `_reaching_mini` so the encoder meets every shape it meets on the live alphabet, which `TestTheMiniReachesEveryShapeTheLiveDumpDoes` checks. The live alphabet is used there and in `TestTheCrateEchoesTheDumpByteForByte`, where the dump goes through the crate's `spec-echo` and must come back byte for byte; that is where a Rust model lagging a `model.py` change shows up.
 """
 
 import dataclasses
@@ -334,4 +334,114 @@ class TestTheCrateEchoesTheDumpByteForByte:
         assert (
             finished.stderr == b""
         ), f"the kernel wrote to stderr on a clean exit: {finished.stderr.decode(errors='replace').strip()}"
+        assert finished.stdout == written, _first_difference(written, finished.stdout)
+
+
+def _kerned_mini() -> ResolvedSpec:
+    """The widened mini with a kern record that sets every key, an `except_` and a class among them, on one rune, a ligature stance's inheritance on another, a kern glyph with anchors, an advance and a record of its own, and a kern group: the kern shapes the mini spec has none of, so the kern request's echo runs through each of them."""
+    from engine.pipeline.model import GlyphRecord, KernGlyph, KernGroup, Provenance
+
+    record = KernRecord(
+        rune="qsIt",
+        right=KernFollower(
+            family=("qsPea", "qsTea"),
+            stance="half",
+            exit="none",
+            bitmap="pulled-back",
+            except_=(KernFollower(klass="halves", stance="half"),),
+        ),
+        by=-2,
+        stance="sole",
+        entry="baseline",
+        why='The \u00b7It\u2014\u00b7Pea gap reads "wide".',
+        provenance=Provenance("glyph_data/runes/qsIt.yaml", "kern[0]"),
+    )
+    mark = GlyphRecord(
+        "period",
+        ("#", "# "),
+        y_offset=-1,
+        entry=(0, 5),
+        entry_curs_only=(1, 2),
+        advance_width=4,
+        exit_ink_y=3,
+        convention_exempt=("entry",),
+        safety_checks=(("exit", "baseline"),),
+        provenance="punctuation.yaml",
+    )
+    glyph_record = KernRecord(rune="period", right=KernFollower(glyph=("period",)), by=1)
+    runes = dict(SPEC.runes)
+    runes["qsIt"] = dataclasses.replace(runes["qsIt"], kern=KernBlock(records=(record,)))
+    runes["qsTea_qsOy"] = dataclasses.replace(
+        runes["qsTea_qsOy"], kern=KernBlock(inherits={"joined": "sole"})
+    )
+    return dataclasses.replace(
+        SPEC,
+        runes=runes,
+        kern_glyphs={"period": KernGlyph("period", mark, KernBlock(records=(glyph_record,)))},
+        kern_groups={"dots": KernGroup("dots", ("period",), KernBlock(records=(glyph_record,)))},
+        narrowed=True,
+    )
+
+
+def _kern_request(subject: ResolvedSpec) -> str:
+    """A kern request over `subject`: its kern records, the isolated cells of its first two runes as minted cells and its third's as a realized one, each with the glyph record `geometry.realize` gives it, a table whose head lists two of them under every key but one, a table handed alone, and an ss10 copy of each."""
+    from engine.pipeline import geometry, surface
+    from engine.pipeline import table as table_module
+    from engine.pipeline.settle import cell_label
+
+    cells = []
+    for name in list(subject.runes)[:3]:
+        cell = geometry.isolated_cell(subject, name)
+        cells.append(
+            (
+                cell,
+                geometry.realize(
+                    subject, surface.resolve_cell(subject, cell), name=cell_label(subject, cell)
+                ),
+            )
+        )
+    labels = [record.name for _cell, record in cells]
+    beside: dict[str, frozenset[str] | None] = {
+        key: frozenset(labels[:2]) for key in table_module.BESIDE_KEYS
+    }
+    beside["namer_dot_after"] = None
+    tables = [("default", "/dev/fd/9", beside), ("ss03", "joins-ss03.tsv", None)]
+    ss10 = [(f"{cell.rune}.ss10", index) for index, (cell, _record) in enumerate(cells)]
+    return kernel_io.kern_request_json(subject, cells[:2], cells[2:], tables, ss10)
+
+
+class TestTheKernRequest:
+    def test_the_request_carries_the_kern_records_the_dump_leaves_out(self):
+        """The kern payload holds every rune's kern block in the spec's order, the kern glyphs and the kern groups, and the spec dump of the same spec holds none of them."""
+        kerned = _kerned_mini()
+        payload = json.loads(_kern_request(kerned))["kern"]
+        assert list(payload) == ["narrowed", "runes", "kern_glyphs", "kern_groups"]
+        assert list(payload["runes"]) == list(kerned.runes)
+        assert payload["runes"]["qsIt"]["records"][0]["by"] == -2
+        assert list(payload["kern_glyphs"]) == ["period"] and list(payload["kern_groups"]) == ["dots"]
+        assert kernel_io.spec_json(kerned) == kernel_io.spec_json(SPEC)
+
+    def test_the_request_is_in_canonical_json_form(self):
+        text = _kern_request(_kerned_mini())
+        assert text.isascii()
+        assert text == json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=True)
+
+
+@pytest.mark.parametrize("case", ["mini", "live"])
+class TestTheCrateEchoesTheKernRequestByteForByte:
+    """Checks that the crate's kern request ingest loses nothing, as the spec-echo test checks the dump's: `kern-echo` parses the request into the crate's model and emits it again from that model alone, so a `KernRecord`, `KernFollower`, `KernGlyph`, `KernGroup` or `GlyphRecord` field the crate does not carry, or a request key it reads otherwise, shows up as a byte difference. The mini case carries a kern record of every key, a kern glyph and a kern group (`_kerned_mini`); the live case every kern record of the live alphabet."""
+
+    def test_the_request_comes_back_out_of_the_binary_unchanged(self, case, live_spec, tmp_path):
+        subject = _kerned_mini() if case == "mini" else live_spec
+        path = tmp_path / f"kern-request-{case}.json"
+        path.write_text(_kern_request(subject) + "\n")
+        kernel_exec.ensure_built()
+        finished = kernel_exec._run_kernel(
+            [str(kernel_exec.BINARY), "kern-echo", str(path)], "kern-echo", timeout=kernel_exec.TIMEOUT
+        )
+        written = path.read_bytes()
+        assert (
+            finished.returncode == 0
+        ), f"the kernel exited {finished.returncode}: {finished.stderr.decode(errors='replace').strip()}"
+        assert finished.stderr == b""
         assert finished.stdout == written, _first_difference(written, finished.stdout)

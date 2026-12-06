@@ -911,6 +911,29 @@ class TestKerningStaysOutOfTheKernel:
         assert kerned.runes["qsNo"].kern.records and not bare.runes["qsNo"].kern.records
         assert kernel_io.spec_bytes(kerned) == kernel_io.spec_bytes(bare)
 
+    def test_the_kern_records_reach_the_crate_in_the_kern_request_and_no_table_key(self, tmp_path):
+        """The kern records reach the crate in the kern request (`kernel_io.kern_payload`), and nothing the table build is keyed on moves with them: the spec dump the reuse key hashes, the registry part of the structure stamp, or the stamp itself (`run_build.memo_structure_stamp`)."""
+        from engine.pipeline import run_build
+
+        bare = load(tmp_path)
+        bare_payload = kernel_io.kern_payload(bare)
+        bare_stamp = run_build.memo_structure_stamp(bare)
+        kerned = load(tmp_path, {"qsUtter": [{"right": {"family": "qsIt"}, "by": -1}]})
+        payload = kernel_io.kern_payload(kerned)
+        assert payload != bare_payload and payload["runes"]["qsUtter"]["records"][0]["by"] == -1
+        assert kernel_io.spec_bytes(kerned) == kernel_io.spec_bytes(bare)
+        assert kernel_io.registry_payload(kerned.registry) == kernel_io.registry_payload(bare.registry)
+        assert run_build.memo_structure_stamp(kerned) == bare_stamp
+
+    def test_the_stage_writes_kern_tsv_alone_under_its_directory(self, tmp_path):
+        """The crate's inputs go in on pipes (`kernel_exec.kern_breaks`), so the stage writes nothing under its directory but `kern.tsv`; a kern-only pass publishes every file it finds there (`run_build._publish_kern_only`)."""
+        spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsTea"}, "by": -1}]})
+        rows = breaks((NO_LOOP, TEA_FULL), (IT, TEA_FULL))
+        out = tmp_path / "out"
+        out.mkdir()
+        kern.run_stage(spec, tables(spec, rows), glyphs(spec, rows), out, {"qsIt": "qsIt.ss10"})
+        assert sorted(path.name for path in out.iterdir()) == [kern.KERN_TSV]
+
     def test_a_parsed_dump_carries_no_kern_records(self, tmp_path):
         kerned = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
         parsed = kernel_io.spec_of(kernel_io.spec_json(kerned))
@@ -973,7 +996,8 @@ class TestTheZwnjPairs:
     ):
         """A registry with the ZWNJ token and an alphabet with a letter settle a cell on each side of a ZWNJ, so an empty list means the crate missed them, and every pair across a ZWNJ would go unkerned."""
         spec = load(tmp_path, registry_text=REGISTRY_WITH_ZWNJ)
-        assert kern.zwnj_reachable(spec)
+        assert "zwnj" in spec.registry.boundary_tokens
+        assert any(rune.codepoint is not None for rune in spec.runes.values())
         rows = breaks((IT, TEA_FULL))
         before = {"default": [] if empty in ("before", "both") else [IT]}
         after = {"default": [] if empty in ("after", "both") else [TEA_FULL_LOCKED]}
@@ -984,7 +1008,7 @@ class TestTheZwnjPairs:
     def test_an_empty_zwnj_list_stands_when_the_registry_has_no_zwnj_token(self, tmp_path):
         """The test registry has no ZWNJ token, so no letter can settle beside one, and a head with no ZWNJ cells adds no breaks and raises nothing."""
         spec = load(tmp_path)
-        assert not kern.zwnj_reachable(spec)
+        assert "zwnj" not in spec.registry.boundary_tokens
         rows = breaks((IT, TEA_FULL))
         built = zwnj_tables(spec, rows, {"default": []}, {"default": []})
         resolution = kern.resolve(spec, built, realized(spec, {IT, TEA_FULL}))

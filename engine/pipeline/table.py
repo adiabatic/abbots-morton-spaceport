@@ -136,7 +136,7 @@ class DecisionTable:
     )
     zwnj_after: frozenset[str] | None = None  # the labels of the cells settled immediately after a ZWNJ
     edge_before: frozenset[str] | None = (
-        None  # the same two sets beside the run edge, which are the cells a glyph the font has no class for stands beside (engine/pipeline/kern.py)
+        None  # the same two sets beside the run edge, which are the cells a glyph the font has no class for stands beside (the kern stage's `kern_breaks::Collection::glyph_breaks`)
     )
     edge_after: frozenset[str] | None = None
     namer_dot_before: frozenset[str] | None = None  # the same two sets beside the namer dot
@@ -201,14 +201,18 @@ class JoinTable:
     rows: tuple[JoinRow, ...] = ()
 
     def write_tsv(self, path: Path) -> None:
-        lines = [f"# join table, config {self.config}", "left\tright\tjunction\textension"]
-        for row in self.rows:
-            lines.append("\t".join((row.left, row.right, row.junction, str(row.extension))))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("\n".join(lines) + "\n")
+        path.write_text(join_tsv(self.config, self.rows))
 
 
 JOIN_COLUMNS = ("left", "right", "junction", "extension")
+
+
+def join_tsv(config: str, rows: Iterable[JoinRow]) -> str:
+    """Return a join table's text: the config comment, the column line, then one line per row. `JoinTable.write_tsv` writes it, `read_join_tsv` reads it back, and `kernel_exec.kern_breaks` hands it to the crate's kern break collection, which reads it with `artifacts::read_join_tsv`."""
+    lines = [f"# join table, config {config}", "\t".join(JOIN_COLUMNS)]
+    lines.extend("\t".join((row.left, row.right, row.junction, str(row.extension))) for row in rows)
+    return "\n".join(lines) + "\n"
 
 
 def read_join_tsv(path: Path) -> JoinTable:

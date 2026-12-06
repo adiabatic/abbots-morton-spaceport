@@ -1098,6 +1098,62 @@ pub mod fixtures {
         dump(&runes, &four_family_registry())
     }
 
+    /// The spec the kern stage's break collection is tested over ([`crate::kern_breaks`]): three letters with code points in this order, `qsIt` (one stance, `sole`), `qsNo` (`loop`) and `qsTea` (`full`), a registry with the space, the ZWNJ and the namer dot as boundary tokens, the `ss03` capability set and two sets the registry marks as isolated overlays, `ss12` and `ss10` in that order, and the predicate class `shorts` holding `qsIt` alone. With `codepoints` false the runes carry none, so no letter can settle beside a ZWNJ.
+    pub fn kern_dump(codepoints: bool) -> String {
+        let letter = |name: &str, codepoint: &str, stance_name: &str| {
+            rune(
+                name,
+                &[
+                    ("codepoint", if codepoints { codepoint } else { "null" }),
+                    ("stances", &map(&[(stance_name, &stance(stance_name, &[]))])),
+                ],
+            )
+        };
+        let runes = map(&[
+            ("qsIt", &letter("qsIt", "58992", "sole")),
+            ("qsNo", &letter("qsNo", "58982", "loop")),
+            ("qsTea", &letter("qsTea", "58962", "full")),
+        ]);
+        let registry = registry(&[
+            ("heights", &map(&[("baseline", "0"), ("x-height", "5")])),
+            (
+                "boundary_tokens",
+                &map(&[
+                    ("space", r#"{"codepoint":32,"splits_runs":true}"#),
+                    ("zwnj", r#"{"codepoint":8204,"splits_runs":false}"#),
+                    ("namer-dot", r#"{"codepoint":183,"splits_runs":false}"#),
+                ]),
+            ),
+            (
+                "features",
+                &map(&[
+                    (
+                        "ss03",
+                        r#"{"kind":"capability","description":"","overlay":null}"#,
+                    ),
+                    (
+                        "ss12",
+                        r#"{"kind":"taste","description":"","overlay":"isolated"}"#,
+                    ),
+                    (
+                        "ss10",
+                        r#"{"kind":"taste","description":"","overlay":"isolated"}"#,
+                    ),
+                ]),
+            ),
+            ("predicate_classes", &map(&[("shorts", &names(&["qsIt"]))])),
+            (
+                "families",
+                &map(&[
+                    ("qsIt", r#"{"codepoint":58992,"sequence":null}"#),
+                    ("qsNo", r#"{"codepoint":58982,"sequence":null}"#),
+                    ("qsTea", r#"{"codepoint":58962,"sequence":null}"#),
+                ]),
+            ),
+        ]);
+        dump(&runes, &registry)
+    }
+
     /// The letters the fixture registries share, in registry form.
     const FOUR_FAMILIES: &[(&str, &str)] = &[
         ("qsPea", r#"{"codepoint":58960,"sequence":null}"#),

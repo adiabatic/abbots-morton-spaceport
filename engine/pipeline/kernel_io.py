@@ -1,4 +1,4 @@
-"""Serialization at the kernel interface between the Python pipeline and the Rust kernel (`engine/kernel-rs/`): the resolved-spec dump the kernel reads.
+"""Serialization at the kernel interface between the Python pipeline and the Rust kernel (`engine/kernel-rs/`): the resolved-spec dump the kernel reads, and the kern request its kern break collection reads beside it.
 
 The resolved-spec dump (`spec_json` / `spec_of`, the bytes `spec_bytes` hands `build-tables` through a pipe, and the file wrappers `write_spec` / `read_spec`) carries a whole `model.ResolvedSpec` through canonical JSON and back. What the kernel writes back, the tables and the windows artifact, `table` reads.
 
@@ -7,6 +7,8 @@ Canonical means byte-reproducible. Every dataclass field is written, defaults in
 The codec walks `dataclasses.fields` and the resolved type hints, so a field added to `model.py` enters the dump with no edit here. A type the codec has no rule for, or a value whose runtime type does not match its declared type, raises at dump time instead of being dropped. `Provenance` is the one type written by hand, as `[file, path]`. A field whose metadata sets `model.KERNEL_FIELD` to False is the one kind the codec skips (`_kernel_fields`): the dump leaves it out and a parsed dump gives it its default. Those are the fields `model.py` marks with `KERNEL_FIELD: False`, which its module docstring lists, so none of them reaches a byte the crate reads.
 
 The dump includes the prose fields (`ductus`, `notes`, `why`) verbatim even though settlement does not read them, so a dump read back through this module reproduces the spec `spec_load` built, less the fields the codec skips.
+
+The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the crate's `kern-breaks` beside the dump (`kernel_exec.kern_breaks`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, each configuration's join table path and the cells its windows head lists beside a boundary, and the letters' ss10 copies; `engine/kernel-rs/src/kern_input.rs` lays it out and parses it, and its `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
 """
 
 from __future__ import annotations
@@ -15,13 +17,24 @@ import dataclasses
 import json
 import types
 import typing
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline.model import KERNEL_FIELD, Provenance, ResolvedSpec, ScriptRegistry
+from engine.pipeline.model import (
+    KERNEL_FIELD,
+    CellId,
+    GlyphRecord,
+    KernBlock,
+    KernGlyph,
+    KernGroup,
+    Provenance,
+    ResolvedSpec,
+    ScriptRegistry,
+)
 
 SPEC_FORMAT = "ams-spec/1"
+KERN_REQUEST_FORMAT = "ams-kern-request/1"
 
 _NONE_TYPE = type(None)
 _HINTS: dict[Any, dict[str, Any]] = {}
@@ -196,3 +209,65 @@ def write_spec(spec: ResolvedSpec, path: Path) -> None:
 def read_spec(path: Path) -> ResolvedSpec:
     """The `write_spec` inverse. Raises OSError when the file is absent and ValueError when its contents are not a dump this build understands."""
     return spec_of(path.read_text())
+
+
+def kern_payload(spec: ResolvedSpec) -> dict[str, Any]:
+    """Returns the kern records the dump leaves out, the kern request's `kern`: whether the spec is narrowed, each rune's `KernBlock` in the spec's rune order, each kern glyph (`KernGlyph`) in the registry's order and each kern group (`KernGroup`) in the glyph file's order, through the dump's codec."""
+    return {
+        "narrowed": spec.narrowed,
+        "runes": {name: _encode(KernBlock, rune.kern) for name, rune in spec.runes.items()},
+        "kern_glyphs": {name: _encode(KernGlyph, glyph) for name, glyph in spec.kern_glyphs.items()},
+        "kern_groups": {name: _encode(KernGroup, group) for name, group in spec.kern_groups.items()},
+    }
+
+
+def _cell_glyph(cell: CellId, record: GlyphRecord) -> dict[str, Any]:
+    return {
+        "cell": [cell.rune, cell.stance, cell.entry, cell.exit, list(cell.adjustments)],
+        "record": _encode(GlyphRecord, record),
+    }
+
+
+def kern_request_json(
+    spec: ResolvedSpec,
+    cells: Sequence[tuple[CellId, GlyphRecord]],
+    realized: Sequence[tuple[CellId, GlyphRecord]],
+    tables: Sequence[tuple[str, str, Mapping[str, Collection[str] | None] | None]],
+    ss10: Sequence[tuple[str, int]],
+) -> str:
+    """Returns the kern request, `{"format": KERN_REQUEST_FORMAT, "kern": ..., "cells": ..., "realized": ..., "tables": ..., "ss10": ...}`, in the dump's canonical form: the spec's kern records (`kern_payload`); each minted cell with its glyph record, in the order of the stage's glyph mapping, and each overlay source cell the stage realized; each configuration as `(config, joins, beside)`, its join table's path and the label sets of its windows head by key, each written sorted and None as `null`, or None for a configuration handed a join table alone; and each ss10 copy as `(copy, cell index)`. `engine/kernel-rs/src/kern_input.rs` gives the layout."""
+    return json.dumps(
+        {
+            "format": KERN_REQUEST_FORMAT,
+            "kern": kern_payload(spec),
+            "cells": [_cell_glyph(cell, record) for cell, record in cells],
+            "realized": [_cell_glyph(cell, record) for cell, record in realized],
+            "tables": [
+                {
+                    "config": config,
+                    "joins": joins,
+                    "beside": (
+                        None
+                        if beside is None
+                        else {
+                            key: None if labels is None else sorted(labels) for key, labels in beside.items()
+                        }
+                    ),
+                }
+                for config, joins, beside in tables
+            ],
+            "ss10": [[copy, index] for copy, index in ss10],
+        },
+        separators=(",", ":"),
+    )
+
+
+def kern_request_bytes(
+    spec: ResolvedSpec,
+    cells: Sequence[tuple[CellId, GlyphRecord]],
+    realized: Sequence[tuple[CellId, GlyphRecord]],
+    tables: Sequence[tuple[str, str, Mapping[str, Collection[str] | None] | None]],
+    ss10: Sequence[tuple[str, int]],
+) -> bytes:
+    """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.kern_breaks` hands `kern-breaks` on its standard input. The request is ASCII, so the encoding changes no byte."""
+    return (kern_request_json(spec, cells, realized, tables, ss10) + "\n").encode("utf-8")

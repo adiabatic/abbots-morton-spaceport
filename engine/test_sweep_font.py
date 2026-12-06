@@ -193,7 +193,7 @@ def _redrawn(spec, cell_glyphs):
 
 
 def _isolated_without_a_live_exit(rune):
-    """·May with its x-height exit `unjoined: safe`, so its isolated cell has no live side, as no letter's has in the shipped spec: the kern stage gives a letter's ss10 copy its isolated cell's sides only then (`kern.ss10_breaks`), so with it every pair of ss10 copies kerns, as in the shipped font."""
+    """·May with its x-height exit `unjoined: safe`, so its isolated cell has no live side, as no letter's has in the shipped spec: the kern stage gives a letter's ss10 copy its isolated cell's sides only then (`kern_breaks::Collection::ss10_breaks`), so with it every pair of ss10 copies kerns, as in the shipped font."""
     loop = rune.stances["loop"]
     exits = {"x-height": dataclasses.replace(loop.surface.exits["x-height"], unjoined="safe")}
     stance = dataclasses.replace(loop, surface=dataclasses.replace(loop.surface, exits=exits))

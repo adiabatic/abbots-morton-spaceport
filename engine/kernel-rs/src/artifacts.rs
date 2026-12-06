@@ -12,7 +12,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::emit::{escape_into, json_string};
-use crate::fold::{DecisionTable, JoinTable, Rule};
+use crate::fold::{DecisionTable, JoinRow, JoinTable, Rule};
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::row_merge;
@@ -172,10 +172,17 @@ fn intern<'t>(names: &mut HashMap<&'t str, Rc<str>>, text: &'t str) -> Rc<str> {
     Rc::clone(names.entry(text).or_insert_with(|| Rc::from(text)))
 }
 
+/// The comment that opens every join TSV, before its configuration.
+const JOIN_COMMENT: &str = "# join table, config ";
+
+/// The column line that follows the config comment in every join TSV, `table.JOIN_COLUMNS`. [`read_join_tsv`] requires it.
+const JOIN_COLUMNS: &str = "left\tright\tjunction\textension";
+
 /// `JoinTable.write_tsv`.
 pub fn join_tsv(joins: &JoinTable) -> String {
-    let mut out = format!("# join table, config {}\n", joins.config);
-    out.push_str("left\tright\tjunction\textension\n");
+    let mut out = format!("{JOIN_COMMENT}{}\n", joins.config);
+    out.push_str(JOIN_COLUMNS);
+    out.push('\n');
     for row in &joins.rows {
         let _ = writeln!(
             out,
@@ -184,6 +191,45 @@ pub fn join_tsv(joins: &JoinTable) -> String {
         );
     }
     out
+}
+
+/// The inverse of [`join_tsv`], `table.read_join_tsv`: a join TSV's configuration and rows in file order. The kern stage's break collection reads each configuration's join rows through this ([`crate::kern_breaks`]), from the file a build wrote or from the pipe `kernel_exec.kern_breaks` writes them into. A round-trip test over the fixture's tables checks it against the writer. It fails on input the writer would not produce: a missing config comment, a different column line, a row that is not four fields, or an extension that is not an integer. Every label is allocated once per table and shared by each row that names it.
+pub fn read_join_tsv(text: &str) -> Result<JoinTable, String> {
+    let mut lines = text.lines();
+    let Some(config) = lines
+        .next()
+        .and_then(|head| head.strip_prefix(JOIN_COMMENT))
+    else {
+        return Err("not a join table: no config comment on the first line".to_owned());
+    };
+    if lines.next() != Some(JOIN_COLUMNS) {
+        return Err("not a join table: the second line is not the column line".to_owned());
+    }
+    let mut rows = Vec::new();
+    let mut names: HashMap<&str, Rc<str>> = HashMap::default();
+    for (position, line) in lines.enumerate() {
+        let number = position + 3;
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [left, right, junction, extension] = fields.as_slice() else {
+            return Err(format!(
+                "line {number} has {} tab-separated fields, expected 4",
+                fields.len()
+            ));
+        };
+        let extension = extension.parse::<i64>().map_err(|_| {
+            format!("line {number} has the extension {extension:?}, which is not an integer")
+        })?;
+        rows.push(JoinRow {
+            left: intern(&mut names, left),
+            right: intern(&mut names, right),
+            junction: (*junction).to_owned(),
+            extension,
+        });
+    }
+    Ok(JoinTable {
+        config: config.to_owned(),
+        rows,
+    })
 }
 
 /// The cells of one table, sorted by `table._cell_key` and deduplicated, as the windows head and the digest both list them. The deduplication matches `DecisionTable._cells`, which is a `frozenset`.
@@ -201,7 +247,7 @@ fn sorted_cells<'a>(index: &SpecIndex, cells: &'a [CellId]) -> Vec<&'a CellId> {
 
 /// Writes the uncompressed windows payload to `path`: a head line with the format marker and a JSON head, then, with no `previous` rows, the column line and one row per enumerated window, and with them, the rows that differ, merged by key.
 ///
-/// The head's keys, in order, are `config`, `inputs` (the fingerprint of the sources the table was built from), `identity_guard_rules`, `cited_provenance`, `cells`, `deep_classes`, `rules`, `certificates`, `imports`, `fold_order`, `buckets`, `zwnj_before`, `zwnj_after`, `edge_before`, `edge_after`, `namer_dot_before`, and `namer_dot_after`. The set-valued ones are sorted here. `table.read_windows` reads the keys by name. `certificates` holds one token list per rule, in rule order: the strings from [`crate::certificate`] that should make each rule fire, which `run_build`'s witness stage settles; a guard rule's list starts with [`crate::certificate::GUARD_MARKER`] and the configuration it settles under. `imports` holds the windows the table took from other configurations ([`crate::crossconfig`]), in key order, each as its six labels, its outcome, and the configuration it is live in. `fold_order`, the build's configurations in the order the emitter folds them, and `buckets`, one per rule in rule order, are where the exchange expects the emitter to ship the rules ([`crate::crossconfig::Spellings::fold_order`], [`crate::crossconfig::rule_buckets`]), which `emit_gsub._fold_rules` checks; both are empty outside a table build. These four are left out of `table.table_digest` and `table.windows_digest` because they are evidence about the rules, not part of the rules; the rules an import shapes are in both digests. `zwnj_before` and `zwnj_after` are the cells settled immediately before and after a ZWNJ ([`crate::fold::boundary_cells`]), which `engine/pipeline/kern.py` takes as the breaks a ZWNJ separates, and the `edge_` and `namer_dot_` pairs are the same sets beside the run edge and the namer dot, which it takes as the cells a non-letter glyph stands beside; all six are a function of the window rows, which both digests cover, so neither digest reads them.
+/// The head's keys, in order, are `config`, `inputs` (the fingerprint of the sources the table was built from), `identity_guard_rules`, `cited_provenance`, `cells`, `deep_classes`, `rules`, `certificates`, `imports`, `fold_order`, `buckets`, `zwnj_before`, `zwnj_after`, `edge_before`, `edge_after`, `namer_dot_before`, and `namer_dot_after`. The set-valued ones are sorted here. `table.read_windows` reads the keys by name. `certificates` holds one token list per rule, in rule order: the strings from [`crate::certificate`] that should make each rule fire, which `run_build`'s witness stage settles; a guard rule's list starts with [`crate::certificate::GUARD_MARKER`] and the configuration it settles under. `imports` holds the windows the table took from other configurations ([`crate::crossconfig`]), in key order, each as its six labels, its outcome, and the configuration it is live in. `fold_order`, the build's configurations in the order the emitter folds them, and `buckets`, one per rule in rule order, are where the exchange expects the emitter to ship the rules ([`crate::crossconfig::Spellings::fold_order`], [`crate::crossconfig::rule_buckets`]), which `emit_gsub._fold_rules` checks; both are empty outside a table build. These four are left out of `table.table_digest` and `table.windows_digest` because they are evidence about the rules, not part of the rules; the rules an import shapes are in both digests. `zwnj_before` and `zwnj_after` are the cells settled immediately before and after a ZWNJ ([`crate::fold::boundary_cells`]), which the kern stage's break collection ([`crate::kern_breaks`]) takes as the breaks a ZWNJ separates, and the `edge_` and `namer_dot_` pairs are the same sets beside the run edge and the namer dot, which it takes as the cells a non-letter glyph stands beside; all six are a function of the window rows, which both digests cover, so neither digest reads them.
 ///
 /// With `previous`, the configuration's previous rows ([`row_merge::KeyedMerge`]), its own rows are merged against them in key order and only the rows that differ are written, each as a segment row: `+\t<row>` for a key the previous rows lack or hold with another outcome, and `-\t<six key fields>` for a key they hold that this table lacks. A row that is the same is written not at all. The table's own rows must strictly ascend by key, as every part's do, and a refusal names what failed. There is no size test: however many rows differ, they are all written as rows that differ.
 ///
@@ -556,6 +602,48 @@ mod tests {
             ..folded.decision
         };
         assert_eq!(settlement_tsv(&again), text);
+    }
+
+    /// The join reader inverts the join writer on a real fold: the fixture's join table reads back as its configuration and its rows, in order, and writing them again gives the same bytes.
+    #[test]
+    fn a_join_table_reads_back_into_the_rows_that_wrote_it() {
+        use crate::fixpoint::{EnumerationModes, enumerate_transitions};
+        use crate::fold::fold_product;
+
+        let index = fixtures::mini();
+        let product = enumerate_transitions(&index, &[], EnumerationModes::default())
+            .expect("the fixture's fixpoint closes");
+        let joins = fold_product(&index, product).expect("and folds").joins;
+        assert!(
+            joins.rows.iter().any(|row| row.junction == "break")
+                && joins.rows.iter().any(|row| row.junction != "break"),
+            "the fixture's join table holds a break and a join"
+        );
+        let text = join_tsv(&joins);
+        let read = read_join_tsv(&text).expect("the writer's own bytes read back");
+        assert_eq!((&read.config, &read.rows), (&joins.config, &joins.rows));
+        assert_eq!(join_tsv(&read), text);
+    }
+
+    /// The join reader fails on a file with no config comment, on a column line that differs from the writer's, on a row that is not four fields and on an extension that is not an integer, naming the line as `table.read_join_tsv` numbers it.
+    #[test]
+    fn a_join_table_the_writer_could_not_have_written_is_refused() {
+        let good = "# join table, config ss03\nleft\tright\tjunction\textension\nqsPea\tqsTea\tbreak\t0\nqsPea.ex\tqsTea.en\tbaseline\t-1\n";
+        let read = read_join_tsv(good).expect("two rows");
+        assert_eq!(read.config, "ss03");
+        assert_eq!(read.rows.len(), 2);
+        assert_eq!(read.rows[1].extension, -1);
+        assert!(read_join_tsv("").unwrap_err().contains("no config comment"));
+        assert!(
+            read_join_tsv("# join table, config default\nleft\tright\n")
+                .unwrap_err()
+                .contains("column line")
+        );
+        let short =
+            "# join table, config default\nleft\tright\tjunction\textension\nqsPea\tqsTea\tbreak\n";
+        assert!(read_join_tsv(short).unwrap_err().contains("line 3 has 3"));
+        let wide = "# join table, config default\nleft\tright\tjunction\textension\nqsPea\tqsTea\tbreak\twide\n";
+        assert!(read_join_tsv(wide).unwrap_err().contains("\"wide\""));
     }
 
     /// With previous rows, the windows payload is the head line and exactly the rows that differ, by key: an upsert for the row the previous rows lack, one for the row whose outcome they hold another way, and a tombstone for the key the table lacks, and nothing for a row that is the same. Merged over the previous rows, the segment gives the table's own rows, which is the whole payload's body.
