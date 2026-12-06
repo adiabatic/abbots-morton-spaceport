@@ -2497,3 +2497,274 @@ fn a_kern_break_collection_refuses_a_malformed_command_line_and_fails_on_malform
         "the join table is ss03's, where the request names it default's",
     );
 }
+
+/// The kern request `resolve-kern` reads in these tests: [`kern_request`]'s cells, kern glyph and ss10 copy, with ·It's block holding `records` and `extra` minted after the other cells.
+fn resolved_request(
+    records: &[String],
+    extra: &[String],
+    tables: &[(&str, &Path, &str)],
+) -> String {
+    use ams_kernel::kern_input::fixtures::{cell, request, table};
+    use ams_kernel::kern_records::fixtures::payload;
+
+    let entries: Vec<String> = tables
+        .iter()
+        .map(|(config, joins, beside)| table(config, word(joins), beside))
+        .collect();
+    let mut cells = vec![
+        cell("qsIt", "sole", None, None, "qsIt"),
+        cell("qsIt", "sole", Some("baseline"), None, "qsIt.en"),
+        cell("qsIt", "sole", None, Some("baseline"), "qsIt.ex"),
+        cell("qsNo", "loop", None, None, "qsNo"),
+        cell("qsTea", "full", None, None, "qsTea"),
+    ];
+    cells.extend_from_slice(extra);
+    request(
+        &payload(
+            false,
+            &[
+                ("qsIt", records, "{}"),
+                ("qsNo", &[], "{}"),
+                ("qsTea", &[], "{}"),
+            ],
+            &[("period", &[])],
+            &[],
+        ),
+        &cells,
+        &[],
+        &entries,
+        &[("qsTea.ss10", 4)],
+    )
+}
+
+/// `resolve-kern` answers one line holding `kern-breaks`' configurations and breaks, its configuration lists first among its own, and then the sides, each cell's sides and the facing pairs, a pair's deciders as record positions. Records that do not resolve answer `{"configs","issues"}` and a failed invariant `{"internal"}`, each with exit 0. The request reads alike from standard input, and `--timings` writes five phases and leaves the answer alone.
+#[test]
+fn a_kern_resolution_answers_its_breaks_sides_and_pairs() {
+    use ams_kernel::kern_records::fixtures::{BARE, record};
+
+    let root = scratch("cli-resolve-kern");
+    let spec = root.join("spec.json");
+    std::fs::write(&spec, fixtures::kern_dump(true)).expect("the scratch takes a spec");
+    let joins = joins_at(&root, "default", &[("qsIt", "qsTea", "break")]);
+    let beside = kern_beside();
+    let tables = [("default", joins.as_path(), beside.as_str())];
+    let request = root.join("request.json");
+    let kerned = [record(
+        "qsIt",
+        r#""family":["qsTea"]"#,
+        -1,
+        BARE,
+        Some("kern[0]"),
+    )];
+    std::fs::write(&request, resolved_request(&kerned, &[], &tables))
+        .expect("the scratch takes a request");
+    let resolved = run(&["resolve-kern", word(&spec), word(&request)]);
+    assert_eq!(resolved.status.code(), Some(0), "{}", stderr_of(&resolved));
+    assert!(resolved.stderr.is_empty(), "{}", stderr_of(&resolved));
+    let line = String::from_utf8_lossy(&resolved.stdout).into_owned();
+    assert!(line.ends_with('\n') && line.lines().count() == 1, "{line}");
+    let answer: serde_json::Value = serde_json::from_str(&line).expect("the answer is JSON");
+    let keys: Vec<&str> = answer
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "configs",
+            "sets",
+            "breaks",
+            "sides",
+            "leading",
+            "following",
+            "pairs"
+        ]
+    );
+    let collected = run(&["kern-breaks", word(&spec), word(&request)]);
+    let breaks: serde_json::Value =
+        serde_json::from_slice(&collected.stdout).expect("the breaks are JSON");
+    assert_eq!(answer["configs"], breaks["configs"]);
+    assert_eq!(answer["breaks"], breaks["breaks"]);
+    let sets = breaks["sets"].as_array().expect("lists");
+    assert_eq!(
+        answer["sets"].as_array().expect("lists")[..sets.len()],
+        sets[..]
+    );
+    let pairs = answer["pairs"].as_array().expect("a list of pairs");
+    let kerned_pair = pairs
+        .iter()
+        .find(|pair| pair[2] == -1)
+        .expect("·It before ·Tea is kerned");
+    assert_eq!(kerned_pair[3], serde_json::json!([[0, false]]));
+    let side = |index: &serde_json::Value| {
+        answer["sides"][usize::try_from(index.as_u64().expect("a side index")).expect("small")]
+            .clone()
+    };
+    assert_eq!(
+        side(&kerned_pair[0]),
+        serde_json::json!(["qsIt", "leading", null, null, null, false])
+    );
+    assert_eq!(
+        side(&kerned_pair[1]),
+        serde_json::json!(["qsTea", "following", null, null, null, false])
+    );
+    assert_eq!(answer["leading"][0], serde_json::json!([0, kerned_pair[0]]));
+
+    let piped = Command::new(KERNEL)
+        .args(["resolve-kern", word(&spec), "-"])
+        .stdin(std::fs::File::open(&request).expect("the request opens"))
+        .output()
+        .expect("the binary runs on a pipe");
+    assert_eq!(piped.status.code(), Some(0), "{}", stderr_of(&piped));
+    assert_eq!(
+        piped.stdout, resolved.stdout,
+        "stdin and the file read alike"
+    );
+    let timed = run(&["resolve-kern", word(&spec), word(&request), "--timings"]);
+    assert_eq!(timed.stdout, resolved.stdout);
+    let phases: Vec<String> = stderr_of(&timed)
+        .lines()
+        .map(|line| timing_phase(line).to_owned())
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "spec_parse",
+            "kern_request",
+            "kern_breaks",
+            "kern_resolve",
+            "resolve_kern_total"
+        ]
+    );
+
+    let stale = [record(
+        "qsIt",
+        r#""family":["qsNo"]"#,
+        -1,
+        BARE,
+        Some("kern[0]"),
+    )];
+    std::fs::write(&request, resolved_request(&stale, &[], &tables))
+        .expect("the scratch takes a request");
+    let unmatched = run(&["resolve-kern", word(&spec), word(&request)]);
+    assert_eq!(
+        unmatched.status.code(),
+        Some(0),
+        "{}",
+        stderr_of(&unmatched)
+    );
+    let answer: serde_json::Value =
+        serde_json::from_slice(&unmatched.stdout).expect("the answer is JSON");
+    assert_eq!(
+        answer,
+        serde_json::json!({
+            "configs": ["default", "ss10", "ss12"],
+            "issues": [[
+                "E-KERN-UNMATCHED",
+                "glyph_data/runes/qsIt.yaml:kern[0] {right: {family: qsNo}, by: -1} matches no break in any configuration: every pair it names joins, or the two never meet; remove it or correct what it names"
+            ]]
+        })
+    );
+
+    let broken = joins_at(&root, "default", &[("qsIt.ex", "qsNo", "break")]);
+    std::fs::write(
+        &request,
+        resolved_request(&kerned, &[], &[("default", broken.as_path(), "null")]),
+    )
+    .expect("the scratch takes a request");
+    let failed = run(&["resolve-kern", word(&spec), word(&request)]);
+    assert_eq!(failed.status.code(), Some(0), "{}", stderr_of(&failed));
+    let answer: serde_json::Value =
+        serde_json::from_slice(&failed.stdout).expect("the answer is JSON");
+    assert_eq!(
+        answer["internal"].as_str(),
+        Some(
+            "default join row qsIt.ex\tqsNo\tbreak: a row is a break exactly when its left cell has no live exit and its right cell has no live entry"
+        )
+    );
+}
+
+/// A `resolve-kern` command line without its two positionals, with `-` for the spec, or with a flag it does not take is a usage error (exit 2). An input that does not open or parse exits 1 naming it, as for `kern-breaks`, and so does a request whose cell names a height the registry does not declare, which no label can spell.
+#[test]
+fn a_kern_resolution_refuses_a_malformed_command_line_and_fails_on_malformed_input() {
+    use ams_kernel::kern_input::fixtures::cell;
+
+    let root = scratch("cli-resolve-kern-usage");
+    let spec = root.join("spec.json");
+    std::fs::write(&spec, fixtures::kern_dump(true)).expect("the scratch takes a spec");
+    let joins = joins_at(&root, "default", &[]);
+    let request = root.join("request.json");
+    std::fs::write(
+        &request,
+        resolved_request(&[], &[], &[("default", joins.as_path(), "null")]),
+    )
+    .expect("the scratch takes a request");
+    let fine = run(&["resolve-kern", word(&spec), word(&request)]);
+    assert_eq!(fine.status.code(), Some(0), "{}", stderr_of(&fine));
+    for tail in [
+        vec![word(&spec)],
+        vec![word(&spec), word(&request), word(&request)],
+        vec!["-", word(&request)],
+        vec![word(&spec), word(&request), "--cache-stats"],
+        vec![word(&spec), word(&request), "--candidacy-prospect"],
+        vec![word(&spec), word(&request), "--deep-classes-off"],
+        vec![word(&spec), word(&request), "--configs=default"],
+    ] {
+        let mut arguments = vec!["resolve-kern"];
+        arguments.extend(&tail);
+        let output = run(&arguments);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{tail:?} is a usage error: {}",
+            stderr_of(&output)
+        );
+    }
+    let failed = |spec: &Path, request: &Path, named: &str| {
+        let output = run(&["resolve-kern", word(spec), word(request)]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
+        assert!(output.stdout.is_empty());
+        assert!(
+            stderr_of(&output).contains(named),
+            "{named}: {}",
+            stderr_of(&output)
+        );
+    };
+    failed(&root.join("absent-spec.json"), &request, "absent-spec.json");
+    failed(
+        &spec,
+        &root.join("absent-request.json"),
+        "absent-request.json",
+    );
+    let malformed = root.join("malformed.json");
+    std::fs::write(&malformed, "{}").expect("the scratch takes it");
+    failed(&spec, &malformed, "format marker is absent");
+    let unopened = root.join("unopened.json");
+    std::fs::write(
+        &unopened,
+        resolved_request(
+            &[],
+            &[],
+            &[("default", root.join("absent-joins.tsv").as_path(), "null")],
+        ),
+    )
+    .expect("the scratch takes it");
+    failed(&spec, &unopened, "absent-joins.tsv");
+    let undeclared = root.join("undeclared.json");
+    std::fs::write(
+        &undeclared,
+        resolved_request(
+            &[],
+            &[cell("qsNo", "loop", Some("top"), None, "qsNo.top")],
+            &[("default", joins.as_path(), "null")],
+        ),
+    )
+    .expect("the scratch takes it");
+    failed(
+        &spec,
+        &undeclared,
+        "undeclared.json: the cell qsNo.loop names the height top, which the registry does not declare",
+    );
+}

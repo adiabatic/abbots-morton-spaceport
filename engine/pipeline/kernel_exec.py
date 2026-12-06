@@ -1,4 +1,4 @@
-"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests and whole texts for the kern inventory, collects the kern stage's breaks, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
+"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests and whole texts for the kern inventory, collects the kern stage's breaks and resolves its kern records, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
 
 The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases`, `settle_windows` or `settle_sequences`.
 
@@ -1829,19 +1829,21 @@ def _beside(decision: object | None) -> dict[str, frozenset[str] | None] | None:
     return {key: getattr(decision, key, None) for key in table.BESIDE_KEYS}
 
 
-def kern_breaks(
+KernTableInput = tuple[str, Iterable[table.JoinRow], object | None]
+"""One configuration as `kern_breaks` and `resolve_kern` take it: the configuration, its join rows, and its decision table or None."""
+
+
+def _run_kern(
+    verb: str,
     spec: ResolvedSpec,
     cells: Sequence[tuple[CellId, GlyphRecord]],
     realized: Sequence[tuple[CellId, GlyphRecord]],
-    tables: Sequence[tuple[str, Iterable[table.JoinRow], object | None]],
+    tables: Sequence[KernTableInput],
     ss10: Sequence[tuple[str, int]],
     *,
-    cargo: bool = True,
-) -> KernBreaks:
-    """Collect the kern stage's breaks with the crate's `kern-breaks` subcommand (`engine/kernel-rs/src/kern_breaks.rs`) and return them (`KernBreaks`). `cells` are the minted cells with their glyph records, in the order of the stage's glyph mapping; `realized` the overlay source cells the stage realized; `tables` each configuration as `(config, join rows, decision table or None)`; and `ss10` each letter's copy with its source cell's index, counting through `cells` and then `realized`. One process reads the spec dump (`kernel_io.spec_bytes`), the kern request (`kernel_io.kern_request_bytes`, on its standard input) and each configuration's join rows (`table.join_tsv`), each through a pipe it inherits (`_InheritedPipes`), so nothing reaches the disk, and it reads every one to its end before it answers. A cell index in the answer counts through `cells`, `realized` and then the spec's kern glyphs in their order, each standing for its own cell (`model.kern_glyph_cell`).
-
-    With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, or an answer that is neither breaks of these cells nor an internal error's message, raises `KernelRunError`.
-    """
+    cargo: bool,
+) -> tuple[object, bytes, list[CellId]]:
+    """Run `verb`, `kern-breaks` or `resolve-kern`, over one kern request as `kern_breaks` says, and return its answer parsed, its bytes, and the cells its indexes count through: `cells`, `realized`, then the spec's kern glyphs. A failure the CLI contract distinguishes, or an answer that is not JSON, raises `KernelRunError`."""
     if cargo:
         ensure_built()
     elif not BINARY.is_file():
@@ -1870,51 +1872,83 @@ def kern_breaks(
                 ss10,
             )
         )
-        arguments = [str(BINARY), "kern-breaks", pipes.path("spec"), "-"]
-        finished, _peaks = _run_kernel_reaped(arguments, "kern-breaks", timeout=TIMEOUT, pipes=pipes)
+        arguments = [str(BINARY), verb, pipes.path("spec"), "-"]
+        finished, _peaks = _run_kernel_reaped(arguments, verb, timeout=TIMEOUT, pipes=pipes)
     errors = finished.stderr.decode(errors="replace").strip()
     if finished.returncode == 2:
         raise KernelRunError(
-            f"kernel does not support kern-breaks yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
+            f"kernel does not support {verb} yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
         )
     if finished.returncode != 0:
-        raise KernelRunError(f"the kernel exited {finished.returncode} on kern-breaks: {errors}")
+        raise KernelRunError(f"the kernel exited {finished.returncode} on {verb}: {errors}")
     if errors:
-        raise KernelRunError(f"the kernel wrote to stderr on a clean kern-breaks exit: {errors}")
+        raise KernelRunError(f"the kernel wrote to stderr on a clean {verb} exit: {errors}")
     try:
         answer = json.loads(finished.stdout)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise KernelRunError(f"the kernel's kern-breaks answer is not JSON: {error}") from None
-    if isinstance(answer, dict) and answer.keys() == {"internal"} and isinstance(answer["internal"], str):
-        return KernBreaks(internal=answer["internal"])
+        raise KernelRunError(f"the kernel's {verb} answer is not JSON: {error}") from None
     cells_of = [
         *(cell for cell, _record in cells),
         *(cell for cell, _record in realized),
         *(kern_glyph_cell(name) for name in spec.kern_glyphs),
     ]
-    return _kern_breaks_of(answer, cells_of, finished.stdout)
+    return answer, finished.stdout, cells_of
 
 
-def _kern_breaks_of(answer: object, cells: Sequence[CellId], stdout: bytes) -> KernBreaks:
-    """Decode a `kern-breaks` answer over the cells its indexes count through, checking it as `kern_breaks` says."""
-    if (
-        not isinstance(answer, dict)
-        or answer.keys() != KERN_BREAKS_KEYS
-        or not all(isinstance(answer[key], list) for key in KERN_BREAKS_KEYS)
-    ):
+def _internal_of(answer: object) -> str | None:
+    """The message of an `{"internal": message}` answer, or None for any other answer."""
+    if isinstance(answer, dict) and answer.keys() == {"internal"} and isinstance(answer["internal"], str):
+        return answer["internal"]
+    return None
+
+
+def kern_breaks(
+    spec: ResolvedSpec,
+    cells: Sequence[tuple[CellId, GlyphRecord]],
+    realized: Sequence[tuple[CellId, GlyphRecord]],
+    tables: Sequence[KernTableInput],
+    ss10: Sequence[tuple[str, int]],
+    *,
+    cargo: bool = True,
+) -> KernBreaks:
+    """Collect the kern stage's breaks with the crate's `kern-breaks` subcommand (`engine/kernel-rs/src/kern_breaks.rs`) and return them (`KernBreaks`). `cells` are the minted cells with their glyph records, in the order of the stage's glyph mapping; `realized` the overlay source cells the stage realized; `tables` each configuration as `(config, join rows, decision table or None)`; and `ss10` each letter's copy with its source cell's index, counting through `cells` and then `realized`. One process reads the spec dump (`kernel_io.spec_bytes`), the kern request (`kernel_io.kern_request_bytes`, on its standard input) and each configuration's join rows (`table.join_tsv`), each through a pipe it inherits (`_InheritedPipes`), so nothing reaches the disk, and it reads every one to its end before it answers. A cell index in the answer counts through `cells`, `realized` and then the spec's kern glyphs in their order, each standing for its own cell (`model.kern_glyph_cell`).
+
+    With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, or an answer that is neither breaks of these cells nor an internal error's message, raises `KernelRunError`.
+    """
+    answer, stdout, cells_of = _run_kern("kern-breaks", spec, cells, realized, tables, ss10, cargo=cargo)
+    internal = _internal_of(answer)
+    if internal is not None:
+        return KernBreaks(internal=internal)
+    if not isinstance(answer, dict) or answer.keys() != KERN_BREAKS_KEYS:
         raise KernelRunError(
             f"kern-breaks answered {stdout[:200]!r} where one {{configs, sets, breaks}} or {{internal}} object was asked for"
         )
+    return _kern_breaks_of(answer, cells_of, "kern-breaks").breaks
+
+
+@dataclass(frozen=True)
+class _DecodedBreaks:
+    """A decoded `configs`, `sets` and `breaks`: the breaks, each configuration list by its index in `sets`, and each break by its position in `breaks`."""
+
+    breaks: KernBreaks
+    sets: list[tuple[str, ...]]
+    pairs: list[CellPair]
+
+
+def _kern_breaks_of(answer: Mapping[str, Any], cells: Sequence[CellId], verb: str) -> _DecodedBreaks:
+    """Decode the `configs`, `sets` and `breaks` of a `kern-breaks` or `resolve-kern` answer over the cells its indexes count through, checking them as `kern_breaks` says."""
+    if not all(isinstance(answer[key], list) for key in KERN_BREAKS_KEYS):
+        raise KernelRunError(f"{verb} answered configs, sets and breaks that are not all lists")
     configs = answer["configs"]
     if not all(isinstance(config, str) for config in configs) or len(set(configs)) != len(configs):
-        raise KernelRunError(f"kern-breaks named its configurations {configs[:20]!r}, not distinct names")
+        raise KernelRunError(f"{verb} named its configurations {configs[:20]!r}, not distinct names")
     try:
         if answer["sets"][:1] != [[]] or any(min(members, default=0) < 0 for members in answer["sets"]):
             raise IndexError
         sets = [tuple(configs[index] for index in members) for members in answer["sets"]]
     except IndexError, TypeError:
         raise KernelRunError(
-            "kern-breaks answered configuration lists that are not indexes into its configurations, the empty list first"
+            f"{verb} answered configuration lists that are not indexes into its configurations, the empty list first"
         ) from None
     merged: dict[CellPair, tuple[str, ...]] = {}
     word: dict[CellPair, tuple[str, ...]] = {}
@@ -1936,11 +1970,181 @@ def _kern_breaks_of(answer: object, cells: Sequence[CellId], stdout: bytes) -> K
                 overlay[pair] = sets[under]
     except IndexError, TypeError, ValueError:
         raise KernelRunError(
-            f"kern-breaks answered a break that is not two of its {len(cells)} cells and four of its {len(sets)} configuration lists, a nonempty one first: {row!r}"
+            f"{verb} answered a break that is not two of its {len(cells)} cells and four of its {len(sets)} configuration lists, a nonempty one first: {row!r}"
         ) from None
     if len(merged) != len(answer["breaks"]):
-        raise KernelRunError("kern-breaks answered a break twice")
-    return KernBreaks(tuple(configs), merged, word, zwnj, overlay)
+        raise KernelRunError(f"{verb} answered a break twice")
+    return _DecodedBreaks(KernBreaks(tuple(configs), merged, word, zwnj, overlay), sets, list(merged))
+
+
+RESOLVE_KERN_KEYS = KERN_BREAKS_KEYS | {"sides", "leading", "following", "pairs"}
+"""The keys of `resolve-kern`'s answer object: `kern-breaks`' three, then the sides, each cell's leading and following side, and the facing pairs."""
+
+FACINGS = ("leading", "following")
+"""A side's two faces, as `resolve-kern` names them (`kern.LEADING` and `kern.FOLLOWING`)."""
+
+KernSideRow = tuple[str, str, str | None, str | None, str | None, bool]
+"""One side as `resolve-kern` answers it: the rune, the face, the stance, the far-side state, the bound drawing and whether it is mixed, `kern.Side`'s fields in their order."""
+
+
+@dataclass(frozen=True)
+class ResolvedKernPair:
+    """One facing pair as `resolve-kern` answers it: its leading and following sides as indexes into `ResolvedKern.sides`, its value, its deciders as `(record position, inherited)` with the position counting through `kern._all_records`, its configurations, and its member breaks."""
+
+    leading: int
+    following: int
+    by: int
+    deciders: tuple[tuple[int, bool], ...]
+    configs: tuple[str, ...]
+    members: tuple[CellPair, ...]
+
+
+@dataclass(frozen=True)
+class ResolvedKern:
+    """What `resolve_kern` answers, as plain data for `kern.resolve_by_crate` to decode: the breaks `kern_breaks` answers (`breaks`); every side (`sides`); each cell's leading and following side, as `(cell, index into sides)` in `kern.KernResolution`'s order; and the facing pairs in `kern.tsv` order. For the authoring errors `kern.KernError` carries, `issues` holds them and `breaks` only the configurations, and for an invariant of the kern stage that fails, `internal` holds the message `kern.KernInternalError` carries; the rest is then empty."""
+
+    breaks: KernBreaks = field(default_factory=KernBreaks)
+    sides: tuple[KernSideRow, ...] = ()
+    leading: tuple[tuple[CellId, int], ...] = ()
+    following: tuple[tuple[CellId, int], ...] = ()
+    pairs: tuple[ResolvedKernPair, ...] = ()
+    issues: tuple[tuple[str, str], ...] | None = None
+    internal: str | None = None
+
+
+def _is_index(value: object, bound: int) -> bool:
+    return type(value) is int and 0 <= value < bound
+
+
+def resolve_kern(
+    spec: ResolvedSpec,
+    cells: Sequence[tuple[CellId, GlyphRecord]],
+    realized: Sequence[tuple[CellId, GlyphRecord]],
+    tables: Sequence[KernTableInput],
+    ss10: Sequence[tuple[str, int]],
+    *,
+    cargo: bool = True,
+) -> ResolvedKern:
+    """Resolve the spec's kern records with the crate's `resolve-kern` subcommand (`engine/kernel-rs/src/kern_pairs.rs`) and return the answer as plain data (`ResolvedKern`), which `kern.resolve_by_crate` decodes into a `kern.KernResolution`. It takes what `kern_breaks` takes and runs one process the same way, through pipes; the answer carries the same breaks, so the inventory needs no second process.
+
+    With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, or an answer that is not a resolution of these cells, the authoring errors, or an internal error's message, raises `KernelRunError`.
+    """
+    answer, stdout, cells_of = _run_kern("resolve-kern", spec, cells, realized, tables, ss10, cargo=cargo)
+    internal = _internal_of(answer)
+    if internal is not None:
+        return ResolvedKern(internal=internal)
+    if isinstance(answer, dict) and answer.keys() == {"configs", "issues"}:
+        configs, issues = answer["configs"], answer["issues"]
+        if (
+            not isinstance(configs, list)
+            or not all(isinstance(config, str) for config in configs)
+            or len(set(configs)) != len(configs)
+        ):
+            raise KernelRunError(
+                f"resolve-kern named its configurations {configs!r:.200}, not distinct names"
+            )
+        if (
+            not isinstance(issues, list)
+            or not issues
+            or not all(
+                isinstance(issue, list) and len(issue) == 2 and all(isinstance(part, str) for part in issue)
+                for issue in issues
+            )
+        ):
+            raise KernelRunError(
+                f"resolve-kern answered issues that are not [code, message] pairs: {issues!r:.200}"
+            )
+        return ResolvedKern(
+            breaks=KernBreaks(configs=tuple(configs)),
+            issues=tuple((code, message) for code, message in issues),
+        )
+    if not isinstance(answer, dict) or answer.keys() != RESOLVE_KERN_KEYS:
+        raise KernelRunError(
+            f"resolve-kern answered {stdout[:200]!r} where one resolution, {{configs, issues}} or {{internal}} object was asked for"
+        )
+    decoded = _kern_breaks_of(answer, cells_of, "resolve-kern")
+    sides: list[KernSideRow] = []
+    for row in answer["sides"] if isinstance(answer["sides"], list) else [None]:
+        if not (
+            isinstance(row, list)
+            and len(row) == 6
+            and isinstance(row[0], str)
+            and row[1] in FACINGS
+            and all(part is None or isinstance(part, str) for part in row[2:5])
+            and isinstance(row[5], bool)
+        ):
+            raise KernelRunError(
+                f"resolve-kern answered a side that is not [rune, facing, stance, state, bitmap, mixed]: {row!r}"
+            )
+        sides.append((row[0], row[1], row[2], row[3], row[4], row[5]))
+    placed: dict[str, tuple[tuple[CellId, int], ...]] = {}
+    for facing in FACINGS:
+        entries = answer[facing]
+        if not isinstance(entries, list) or not all(
+            isinstance(entry, list)
+            and len(entry) == 2
+            and _is_index(entry[0], len(cells_of))
+            and _is_index(entry[1], len(sides))
+            and sides[entry[1]][1] == facing
+            for entry in entries
+        ):
+            raise KernelRunError(
+                f"resolve-kern answered {facing} sides that are not [cell, side] pairs of its cells and its {facing} sides"
+            )
+        if len({cell for cell, _side in entries}) != len(entries):
+            raise KernelRunError(f"resolve-kern answered a cell's {facing} side twice")
+        placed[facing] = tuple((cells_of[cell], side) for cell, side in entries)
+    records = sum(
+        len(block.records)
+        for block in (
+            *(rune.kern for rune in spec.runes.values()),
+            *(glyph.kern for glyph in spec.kern_glyphs.values()),
+            *(group.kern for group in spec.kern_groups.values()),
+        )
+    )
+    pairs: list[ResolvedKernPair] = []
+    for row in answer["pairs"] if isinstance(answer["pairs"], list) else [None]:
+        if not (
+            isinstance(row, list)
+            and len(row) == 6
+            and _is_index(row[0], len(sides))
+            and sides[row[0]][1] == "leading"
+            and _is_index(row[1], len(sides))
+            and sides[row[1]][1] == "following"
+            and type(row[2]) is int
+            and isinstance(row[3], list)
+            and all(
+                isinstance(decider, list)
+                and len(decider) == 2
+                and _is_index(decider[0], records)
+                and isinstance(decider[1], bool)
+                for decider in row[3]
+            )
+            and _is_index(row[4], len(decoded.sets))
+            and isinstance(row[5], list)
+            and row[5]
+            and all(_is_index(member, len(decoded.pairs)) for member in row[5])
+        ):
+            raise KernelRunError(
+                f"resolve-kern answered a facing pair that is not [leading side, following side, by, deciders, configs, members] over its sides, its {records} records, its configuration lists and its breaks: {row!r:.200}"
+            )
+        pairs.append(
+            ResolvedKernPair(
+                leading=row[0],
+                following=row[1],
+                by=row[2],
+                deciders=tuple((record, inherited) for record, inherited in row[3]),
+                configs=decoded.sets[row[4]],
+                members=tuple(decoded.pairs[member] for member in row[5]),
+            )
+        )
+    return ResolvedKern(
+        breaks=decoded.breaks,
+        sides=tuple(sides),
+        leading=placed["leading"],
+        following=placed["following"],
+        pairs=tuple(pairs),
+    )
 
 
 def _guard_verdicts(spec: ResolvedSpec, spec_path: Path, config: str | None = None) -> FormationGuard:

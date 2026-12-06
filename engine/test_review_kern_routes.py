@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import kern, kern_inventory, kernel_exec, spec_load
+from engine.pipeline import kern, kern_inventory, kern_parity, kernel_exec, spec_load
 from engine.review import kern_routes, store_lock
 from engine.test_kern import (
     LIGATURE_FULL,
@@ -33,6 +33,13 @@ from engine.test_review_autosave import REPO, free_port, start_server
 FIXTURES = Path(__file__).resolve().parent / "review" / "fixtures"
 FLIPPED_HALF = [{"stance": "flipped", "right": {"family": "qsTea", "stance": "half"}, "by": -1}]
 ROWS = {"default": [(NO_LOOP, TEA_FULL, "break"), (NO_FLIPPED, TEA_HALF, "break")]}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _kern_parity():
+    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
+    with kern_parity.checking():
+        yield
 
 
 class RowTables(dict):

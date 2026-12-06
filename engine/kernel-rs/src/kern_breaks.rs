@@ -9,9 +9,9 @@
 //!
 //! Each break keeps its configurations in the order they first reach it, and the breaks keep the order they are first found in ([`Breaks`]), as the Python dictionaries they come back into do: a break's configurations show in that order in the stage's error messages. [`Collection::collect`] gathers the breaks as `kern.resolve` merges them, the join rows' first, then the ZWNJ's, the overlay's and the kern glyphs', and the three maps `kern_inventory` reads a facing pair's reach from ([`Reach`]): a break mid-word (the join rows' breaks and a kern glyph's beside a letter), a break across a ZWNJ, and a break under the overlay.
 //!
-//! An invariant that fails is an internal error of the kern stage (`kern.KernInternalError`): the method returns its message, the one Python raises, and `kern-breaks` answers it as `{"internal":…}`. [`Collection::collect`] checks in Python's order: the join rows, the ss10 sources, the ZWNJ cells, then the cells beside the run edge and the namer dot.
+//! An invariant that fails is an internal error of the kern stage (`kern.KernInternalError`): the method returns its message, the one Python raises, and `kern-breaks` and `resolve-kern` answer it as `{"internal":…}`. [`Collection::collect`] checks in Python's order: the join rows, the ss10 sources, the ZWNJ cells, then the cells beside the run edge and the namer dot.
 //!
-//! [`answer`] writes the collected breaks as one JSON line, `{"configs":[…],"sets":[…],"breaks":[…]}`. `configs` lists the configurations, the tables' in request order and then each overlay configuration not among them; `sets` lists each distinct list of configurations a break carries, as indexes into `configs` in the break's own order, the empty list first; and `breaks` lists each break in the merged map's order as `[left, right, merged, word, zwnj, overlay]`, the two cells as cell indexes ([`crate::kern_input`]) and then the index into `sets` of its configurations in the merged map and in each by-reach map, 0 for a map that does not hold it.
+//! [`answer`] writes the collected breaks as one JSON line, `{"configs":[…],"sets":[…],"breaks":[…]}`. `configs` lists the configurations, the tables' in request order and then each overlay configuration not among them; `sets` lists each distinct list of configurations a break carries, as indexes into `configs` in the break's own order, the empty list first; and `breaks` lists each break in the merged map's order as `[left, right, merged, word, zwnj, overlay]`, the two cells as cell indexes ([`crate::kern_input`]) and then the index into `sets` of its configurations in the merged map and in each by-reach map, 0 for a map that does not hold it. `resolve-kern`'s answer starts with the same three keys ([`crate::kern_pairs::answer`]).
 
 use std::fmt::Write as _;
 
@@ -566,13 +566,13 @@ impl<'r> Collection<'r> {
 }
 
 /// The distinct configuration lists of an answer, the empty list first.
-struct Sets<'a> {
+pub(crate) struct Sets<'a> {
     lists: Vec<&'a [usize]>,
     index: HashMap<&'a [usize], usize>,
 }
 
 impl<'a> Sets<'a> {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut index = HashMap::default();
         index.insert(&[][..], 0);
         Self {
@@ -581,7 +581,8 @@ impl<'a> Sets<'a> {
         }
     }
 
-    fn of(&mut self, configs: Option<&'a [usize]>) -> usize {
+    /// The index of `configs` among the lists, adding it when it is new; 0, the empty list, for `None`.
+    pub(crate) fn of(&mut self, configs: Option<&'a [usize]>) -> usize {
         let Some(configs) = configs else {
             return 0;
         };
@@ -597,6 +598,14 @@ impl<'a> Sets<'a> {
 /// The answer line for collected breaks, as the module docstring lays it out.
 pub fn answer(configs: &[String], collected: &Collected) -> String {
     let mut sets = Sets::new();
+    let rows = break_rows(collected, &mut sets);
+    let mut out = open_answer(configs, &sets, &rows);
+    out.push('}');
+    out
+}
+
+/// The `breaks` rows of an answer, each break in the merged map's order, its configuration lists added to `sets`.
+pub(crate) fn break_rows<'a>(collected: &'a Collected, sets: &mut Sets<'a>) -> String {
     let mut rows = String::with_capacity(collected.merged.len() * 24);
     for (position, (pair, configs)) in collected.merged.iter().enumerate() {
         let merged = sets.of(Some(configs));
@@ -612,6 +621,11 @@ pub fn answer(configs: &[String], collected: &Collected) -> String {
             pair.0, pair.1
         );
     }
+    rows
+}
+
+/// An answer's `configs`, `sets` and `breaks`, with the object left open, so `resolve-kern` can add its resolution after them ([`crate::kern_pairs::answer`]).
+pub(crate) fn open_answer(configs: &[String], sets: &Sets<'_>, rows: &str) -> String {
     let mut out = String::with_capacity(rows.len() + 1024);
     out.push_str("{\"configs\":[");
     for (position, config) in configs.iter().enumerate() {
@@ -635,8 +649,8 @@ pub fn answer(configs: &[String], collected: &Collected) -> String {
         out.push(']');
     }
     out.push_str("],\"breaks\":[");
-    out.push_str(&rows);
-    out.push_str("]}");
+    out.push_str(rows);
+    out.push(']');
     out
 }
 

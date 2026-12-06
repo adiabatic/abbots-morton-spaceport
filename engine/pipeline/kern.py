@@ -30,6 +30,8 @@
 **`kern-classes.json`** (`classes_document`, written by `write_classes` once read-back has passed) is the assignment the font was compiled from, in the form the conformance sweep reads: each glyph's leading side and following side by name, and every facing pair with its value, 0 included, as `[leading side, following side, by]`. The sweep checks every shaped break against it (`conform.KernSides`): a break between two glyphs whose sides form no facing pair there is a break the stage never reached, even when each glyph has its sides from other breaks.
 
 `KernResolution` holds what a GPOS class assignment and the editor's inventory need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, the records `resolve` realized for overlay source cells no settlement reaches, and the breaks it collected (`Breaks`), whose by-reach maps the kern inventory reads. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the defect gates place the pair at (`defects.run_gates`). `emit_gpos.kern_plan` builds the GPOS lookup's classes from them.
+
+`resolve_by_crate` resolves the same records through the crate's `resolve-kern` (`kernel_exec.resolve_kern`, `engine/kernel-rs/src/kern_pairs.rs`), which collects the breaks and resolves the records in one process, and decodes its answer into the same `KernResolution`. No stage calls it: `engine/pipeline/kern_parity.py` runs it beside `resolve` over the engine suite's kern scenarios and over a build's tables, and holds the two results equal field for field.
 """
 
 from __future__ import annotations
@@ -294,15 +296,13 @@ def _decision_of(entry: object) -> object | None:
     return entry[0] if isinstance(entry, (tuple, list)) else None
 
 
-def collect_breaks(
+def _crate_inputs(
     spec: ResolvedSpec,
     tables: Mapping[str, object],
     glyphs: Mapping[CellId, GlyphRecord],
-    ss10_copies: Mapping[str, str] | None = None,
-    *,
-    cargo: bool = True,
-) -> Breaks:
-    """Collect the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the crate (`kernel_exec.kern_breaks`). `tables` maps a configuration to its join table or to its `(decision, joins)` pair, as `run_build.build_tables` returns them, and a configuration handed a join table alone contributes no break beside a boundary; `glyphs` are the minted cells' glyph records, whose names are the labels the tables name cells by. Each letter `ss10_copies` maps to a copy has its isolated cell (`geometry.isolated_cell`) as the copy's source cell, realized here when no settlement minted it. With `cargo` false the crate binary a build left runs and cargo never does (`kernel_exec.kern_breaks`). Raises `KernInternalError` when an invariant the stage rests on fails, with the crate's message."""
+    ss10_copies: Mapping[str, str] | None,
+) -> tuple[dict[str, CellId], dict[CellId, GlyphRecord], tuple]:
+    """Return what the crate's kern subcommands read beside the spec: each ss10 copy's source cell, the glyph records realized for the sources no settlement minted, and the four request arguments `kernel_exec.kern_breaks` and `kernel_exec.resolve_kern` take after the spec (the minted cells, the realized ones, each configuration's join rows and decision table, and each copy with its source cell's index)."""
     copies = ss10_copies or {}
     sources: dict[str, CellId] = {}
     for rune in spec.runes:
@@ -317,27 +317,50 @@ def collect_breaks(
             )
     position = {cell: index for index, cell in enumerate(glyphs)}
     position.update({cell: len(glyphs) + index for index, cell in enumerate(realized)})
-    answer = kernel_exec.kern_breaks(
-        spec,
+    inputs = (
         list(glyphs.items()),
         list(realized.items()),
         [(config, _rows(_joins_of(entry)), _decision_of(entry)) for config, entry in tables.items()],
         [(copy, position[source]) for copy, source in sources.items()],
-        cargo=cargo,
     )
-    if answer.internal is not None:
-        raise KernInternalError(answer.internal)
+    return sources, realized, inputs
+
+
+def _check_configs(spec: ResolvedSpec, tables: Mapping[str, object], configs: Sequence[str]) -> None:
+    """Raise `KernInternalError` unless the crate names the configurations this module names: the tables', then each overlay configuration not among them."""
     expected = tuple(dict.fromkeys([*tables, *overlay_configs(spec)]))
-    if answer.configs != expected:
+    if tuple(configs) != expected:
         raise KernInternalError(
-            f"the crate's break collection names the configurations {', '.join(answer.configs)} where the stage names {', '.join(expected)}; the two read the overlay configurations differently"
+            f"the crate's break collection names the configurations {', '.join(configs)} where the stage names {', '.join(expected)}; the two read the overlay configurations differently"
         )
+
+
+def _breaks_of(
+    answer: kernel_exec.KernBreaks, sources: Mapping[str, CellId], realized: Mapping[CellId, GlyphRecord]
+) -> Breaks:
     return Breaks(
         merged=answer.merged,
         reached={REACH_WORD: answer.word, REACH_ZWNJ: answer.zwnj, REACH_OVERLAY: answer.overlay},
         ss10_sources=sources,
         realized=realized,
     )
+
+
+def collect_breaks(
+    spec: ResolvedSpec,
+    tables: Mapping[str, object],
+    glyphs: Mapping[CellId, GlyphRecord],
+    ss10_copies: Mapping[str, str] | None = None,
+    *,
+    cargo: bool = True,
+) -> Breaks:
+    """Collect the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the crate (`kernel_exec.kern_breaks`). `tables` maps a configuration to its join table or to its `(decision, joins)` pair, as `run_build.build_tables` returns them, and a configuration handed a join table alone contributes no break beside a boundary; `glyphs` are the minted cells' glyph records, whose names are the labels the tables name cells by. Each letter `ss10_copies` maps to a copy has its isolated cell (`geometry.isolated_cell`) as the copy's source cell, realized here when no settlement minted it. With `cargo` false the crate binary a build left runs and cargo never does (`kernel_exec.kern_breaks`). Raises `KernInternalError` when an invariant the stage rests on fails, with the crate's message."""
+    sources, realized, inputs = _crate_inputs(spec, tables, glyphs, ss10_copies)
+    answer = kernel_exec.kern_breaks(spec, *inputs, cargo=cargo)
+    if answer.internal is not None:
+        raise KernInternalError(answer.internal)
+    _check_configs(spec, tables, answer.configs)
+    return _breaks_of(answer, sources, realized)
 
 
 def overlay_configs(spec: ResolvedSpec) -> tuple[str, ...]:
@@ -520,14 +543,76 @@ def resolve(
         ss10_sources=collected.ss10_sources,
         pairs=_facing_pairs(spec, ordered, breaks, leading, following, values, config_order),
         realized=realized,
-        cosmetic_sources={
-            copy: cell
-            for copy, (cell, _record) in cosmetic_copies(
-                spec, {cell: record.name for cell, record in glyphs.items()}
-            ).items()
-        },
+        cosmetic_sources=_cosmetic_sources(spec, glyphs),
         breaks=collected,
     )
+
+
+def resolve_by_crate(
+    spec: ResolvedSpec,
+    tables: Mapping[str, object],
+    glyphs: Mapping[CellId, GlyphRecord],
+    ss10_copies: Mapping[str, str] | None = None,
+    *,
+    cargo: bool = True,
+) -> KernResolution:
+    """Resolve the spec's kern records as `resolve` does, over the same arguments, through the crate's `resolve-kern` (`kernel_exec.resolve_kern`), which collects the breaks and resolves the records in one process, and decode its answer into a `KernResolution` (`_resolution_of`). No stage calls it; `engine/pipeline/kern_parity.py` holds its result to `resolve`'s. Raises `KernError` and `KernInternalError` as `resolve` does, with the crate's messages."""
+    sources, realized, inputs = _crate_inputs(spec, tables, glyphs, ss10_copies)
+    answer = kernel_exec.resolve_kern(spec, *inputs, cargo=cargo)
+    return _resolution_of(spec, tables, glyphs, answer, sources, realized)
+
+
+def _resolution_of(
+    spec: ResolvedSpec,
+    tables: Mapping[str, object],
+    glyphs: Mapping[CellId, GlyphRecord],
+    answer: kernel_exec.ResolvedKern,
+    sources: Mapping[str, CellId],
+    realized: Mapping[CellId, GlyphRecord],
+) -> KernResolution:
+    """Decode a `resolve-kern` answer into the `KernResolution` `resolve` returns, raising what `resolve` raises in its order: an internal error, then configurations the crate names otherwise than this module, then the authoring errors. Each side becomes one `Side`, shared by every cell and pair that names it; each decider's record is the record at its position in `_all_records` order, which holds a record equal to the one the crate read; and the overlay sources, the realized records and the cosmetic copies' sources are this module's own, as `resolve` computes them."""
+    if answer.internal is not None:
+        raise KernInternalError(answer.internal)
+    _check_configs(spec, tables, answer.breaks.configs)
+    if answer.issues is not None:
+        raise KernError(answer.issues)
+    sides = [
+        Side(rune, facing, stance, state, bitmap, mixed)
+        for rune, facing, stance, state, bitmap, mixed in answer.sides
+    ]
+    records = _all_records(spec)
+    every: dict[CellId, GlyphRecord] = dict(realized)
+    for name, glyph in spec.kern_glyphs.items():
+        every[kern_glyph_cell(name)] = glyph.record
+    return KernResolution(
+        leading={cell: sides[side] for cell, side in answer.leading},
+        following={cell: sides[side] for cell, side in answer.following},
+        ss10_sources=dict(sources),
+        pairs=tuple(
+            FacingPair(
+                leading=sides[pair.leading],
+                following=sides[pair.following],
+                by=pair.by,
+                deciders=tuple(Decider(records[record], inherited) for record, inherited in pair.deciders),
+                configs=pair.configs,
+                members=pair.members,
+            )
+            for pair in answer.pairs
+        ),
+        realized=every,
+        cosmetic_sources=_cosmetic_sources(spec, glyphs),
+        breaks=_breaks_of(answer.breaks, sources, realized),
+    )
+
+
+def _cosmetic_sources(spec: ResolvedSpec, glyphs: Mapping[CellId, GlyphRecord]) -> dict[str, CellId]:
+    """Each cosmetic copy's source cell by the copy's glyph name (`model.cosmetic_copies`)."""
+    return {
+        copy: cell
+        for copy, (cell, _record) in cosmetic_copies(
+            spec, {cell: record.name for cell, record in glyphs.items()}
+        ).items()
+    }
 
 
 def _sides(

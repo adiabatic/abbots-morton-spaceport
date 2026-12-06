@@ -1,4 +1,4 @@
-//! The kern request: the document `kern-breaks` reads beside the spec dump, which `kernel_io.kern_request_json` writes and [`emit_request`] writes back for `kern-echo`. The spec dump leaves every kern record out, so a kern edit changes no byte the table build reads and no table hash or reuse key over the dump (`kernel_io`'s module docstring); the kern stage's inputs reach the crate in this second document, which nothing hashes.
+//! The kern request: the document `kern-breaks` and `resolve-kern` read beside the spec dump, which `kernel_io.kern_request_json` writes and [`emit_request`] writes back for `kern-echo`. The spec dump leaves every kern record out, so a kern edit changes no byte the table build reads and no table hash or reuse key over the dump (`kernel_io`'s module docstring); the kern stage's inputs reach the crate in this second document, which nothing hashes.
 //!
 //! The request is one JSON object with six keys, in this order:
 //!
@@ -99,7 +99,7 @@ pub struct KernBlock {
 }
 
 /// `model.KernRecord`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KernRecord {
     pub rune: String,
     pub right: KernFollower,
@@ -112,7 +112,7 @@ pub struct KernRecord {
 }
 
 /// `model.KernFollower`. `except` is the dataclass's `except_`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KernFollower {
     pub family: Vec<String>,
     pub klass: Option<String>,
@@ -124,7 +124,7 @@ pub struct KernFollower {
 }
 
 /// `model.Provenance`, written `[file, path]`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Provenance {
     pub file: String,
     pub path: String,

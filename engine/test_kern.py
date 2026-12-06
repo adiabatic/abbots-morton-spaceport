@@ -16,8 +16,18 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import conform, emit_gpos, geometry, kern, kernel_io, spec_load, surface
-from engine.pipeline.model import CellId, ResolvedSpec, ss10_copy_name
+from engine.pipeline import (
+    conform,
+    emit_gpos,
+    geometry,
+    kern,
+    kern_parity,
+    kernel_exec,
+    kernel_io,
+    spec_load,
+    surface,
+)
+from engine.pipeline.model import CellId, KernBlock, KernFollower, KernRecord, ResolvedSpec, ss10_copy_name
 from engine.pipeline.settle import cell_label
 from engine.pipeline.table import DecisionTable, JoinRow, JoinTable
 
@@ -42,6 +52,13 @@ REGISTRY_WITH_ZWNJ = REGISTRY.replace(
     "  space: {codepoint: 0x0020, splits_runs: true}\n",
     "  space: {codepoint: 0x0020, splits_runs: true}\n  zwnj: {codepoint: 0x200C, splits_runs: true}\n",
 )
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _kern_parity():
+    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
+    with kern_parity.checking():
+        yield
 
 
 def _rune(name: str, codepoint: int | None, stances: dict, **rest) -> dict:
@@ -1122,3 +1139,132 @@ class TestTheClassesDocument:
         assert "qsIt.sole" in sides.leading and "qsIt.sole" in sides.following
         assert sides.value("qsIt.sole", "qsIt.sole") is None
         assert sides.value("qsIt.sole", "qsNo.loop") == 0
+
+
+class TestTheCrateResolution:
+    """`kern.resolve_by_crate`, which decodes the crate's `resolve-kern` answer (`kernel_exec.resolve_kern`) into a `KernResolution`. The module's parity fixture holds every resolution above to it; these tests hold the decoding itself."""
+
+    def test_each_side_is_one_object_and_each_decider_is_the_spec_s_record(self, tmp_path):
+        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
+        entered = cell("qsIt", "sole", "baseline")
+        rows = breaks((IT, TEA_FULL), (entered, TEA_FULL))
+        resolution = kern.resolve_by_crate(spec, tables(spec, rows), glyphs(spec, rows))
+        (pair,) = resolution.pairs
+        assert pair.leading is resolution.leading[IT] is resolution.leading[entered]
+        assert pair.following is resolution.following[TEA_FULL]
+        (decider,) = pair.deciders
+        assert decider.record is spec.runes["qsIt"].kern.records[0] and not decider.inherited
+        assert pair.configs == ("default",) and pair.members == ((IT, TEA_FULL), (entered, TEA_FULL))
+        assert resolution.breaks is not None and list(resolution.breaks.merged) == [
+            (IT, TEA_FULL),
+            (entered, TEA_FULL),
+        ]
+
+    def test_the_crate_s_errors_are_raised_in_resolve_s_order(self, tmp_path, monkeypatch):
+        """An internal error comes first, then configurations the crate names otherwise than the stage, then the authoring errors, as `resolve` raises them: `collect_breaks` checks the configurations before any record is matched."""
+        spec = load(tmp_path)
+        rows = breaks((IT, TEA_FULL))
+        issues = (("E-KERN-UNMATCHED", "x"),)
+
+        def answering(answer: kernel_exec.ResolvedKern) -> kern.KernResolution:
+            monkeypatch.setattr(kernel_exec, "resolve_kern", lambda *_args, **_kwargs: answer)
+            return kern.resolve_by_crate(spec, tables(spec, rows), glyphs(spec, rows))
+
+        with pytest.raises(kern.KernInternalError, match="^a broken row$"):
+            answering(kernel_exec.ResolvedKern(internal="a broken row"))
+        with pytest.raises(
+            kern.KernInternalError,
+            match="names the configurations default where the stage names default, ss10",
+        ):
+            answering(
+                kernel_exec.ResolvedKern(breaks=kernel_exec.KernBreaks(configs=("default",)), issues=issues)
+            )
+        with pytest.raises(kern.KernError) as caught:
+            answering(
+                kernel_exec.ResolvedKern(
+                    breaks=kernel_exec.KernBreaks(configs=("default", "ss10")), issues=issues
+                )
+            )
+        assert caught.value.issues == issues
+
+
+def with_records(spec: ResolvedSpec, rune: str, records: tuple[KernRecord, ...]) -> ResolvedSpec:
+    """The spec with `rune`'s kern records replaced by `records`, built by hand as engine/test_readback.py builds its records, with no provenance."""
+    block = KernBlock(records=records, inherits=spec.runes[rune].kern.inherits)
+    return dataclasses.replace(
+        spec, runes={**spec.runes, rune: dataclasses.replace(spec.runes[rune], kern=block)}
+    )
+
+
+class TestTheParityHarness:
+    """`kern_parity`, which holds the crate's resolution to `resolve` while both exist. Every resolution in this module runs through it; these tests reach the orderings no loaded alphabet above reaches, and check that the harness reports a difference."""
+
+    def test_value_equal_records_are_one_record_to_both(self, tmp_path):
+        """Two records built equal in every field are one record to `resolve`, which keys records by value: listed twice, a deciding record is named twice in an `E-KERN-NARROWER` message, and an unmatched one is reported once. The crate canonicalizes them alike (`kern_records`)."""
+        spec = load(tmp_path)
+        entered = KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1, entry="baseline")
+        rows = breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL))
+        with pytest.raises(kern.KernError) as caught:
+            resolve(with_records(spec, "qsIt", (entered, entered)), rows)
+        ((code, message),) = caught.value.issues
+        assert (
+            code == "E-KERN-NARROWER"
+            and "qsIt.sole.en-y0 | qsTea.full (default) = -1 by None, None)" in message
+        )
+        day = KernRecord(rune="qsIt", right=KernFollower(family=("qsDay",)), by=-2)
+        with pytest.raises(kern.KernError) as caught:
+            resolve(with_records(spec, "qsIt", (entered, day, entered, day)), rows)
+        assert caught.value.issues == (
+            (
+                "E-KERN-UNMATCHED",
+                "None {right: {family: qsDay}, by: -2} matches no break in any configuration: every pair it names joins, or the two never meet; remove it or correct what it names",
+            ),
+        )
+
+    def test_deciders_sort_by_their_text(self, tmp_path):
+        """A facing pair's deciders sort by their text, so `kern[10]` comes before `kern[2]`."""
+        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1} for _ in range(11)]})
+        (pair,) = resolve(spec, breaks((IT, TEA_FULL))).pairs
+        assert [str(decider).rsplit(":", 1)[1] for decider in pair.deciders] == [
+            "kern[0]",
+            "kern[10]",
+            *(f"kern[{index}]" for index in range(1, 10)),
+        ]
+
+    def test_two_deciders_whose_text_is_equal_compare_as_a_set(self, tmp_path):
+        """Two records with no provenance both write `None`, and `resolve` leaves the two in set order, which is not fixed, so the harness compares deciders by their texts in order and as a set."""
+        spec = with_records(
+            load(tmp_path),
+            "qsIt",
+            (
+                KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1),
+                KernRecord(rune="qsIt", right=KernFollower(family=("qsTea", "qsNo")), by=-1),
+            ),
+        )
+        (pair,) = resolve(spec, breaks((IT, TEA_FULL))).pairs
+        assert [str(decider) for decider in pair.deciders] == ["None", "None"] and len(
+            set(pair.deciders)
+        ) == 2
+
+    def test_a_difference_is_named_by_its_field(self, tmp_path, monkeypatch):
+        """A `mixed` flag the two resolutions disagree on, which `Side` equality ignores, fails the comparison at its field, and so does a crate that raises other issues than Python's."""
+        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
+        resolution = resolve(spec, breaks((IT, TEA_FULL)))
+        (pair,) = resolution.pairs
+        flipped = dataclasses.replace(pair.leading, mixed=True)
+        with pytest.raises(kern_parity.KernParityError, match=r"^leading\[0\]: "):
+            kern_parity.compare(resolution, dataclasses.replace(resolution, leading={IT: flipped}))
+        with pytest.raises(kern_parity.KernParityError, match=r"^pairs\[0\]: "):
+            kern_parity.compare(
+                resolution,
+                dataclasses.replace(resolution, pairs=(dataclasses.replace(pair, leading=flipped),)),
+            )
+        (tmp_path / "unmatched").mkdir()
+        unmatched = load(tmp_path / "unmatched", {"qsIt": [{"right": {"family": "qsNo"}, "by": -1}]})
+
+        def other_issues(*_args, **_kwargs):
+            raise kern.KernError((("E-KERN-UNMATCHED", "other"),))
+
+        monkeypatch.setattr(kern, "resolve_by_crate", other_issues)
+        with pytest.raises(kern_parity.KernParityError, match="where the crate raised KernError"):
+            resolve(unmatched, breaks((IT, TEA_FULL)))

@@ -19,6 +19,7 @@ from engine.pipeline import (
     emit_gsub,
     fixtures,
     kern,
+    kern_parity,
     kernel_exec,
     pack_gsub,
     run_build,
@@ -46,6 +47,13 @@ KERN_RECORDS = {
     "qsIt": (KernRecord(rune="qsIt", right=KernFollower(family=("qsPea",)), by=-1),),
 }
 MAX_LENGTH = 3
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _kern_parity():
+    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
+    with kern_parity.checking():
+        yield
 
 
 def _doubling_fea(glyph_order) -> str:

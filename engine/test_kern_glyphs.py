@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import defects, emit_gpos, fingerprint, kern, kern_inventory, spec_load
+from engine.pipeline import defects, emit_gpos, fingerprint, kern, kern_inventory, kern_parity, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.settle import cell_label
@@ -93,6 +93,13 @@ DOT = kern_glyph_cell("periodcentered")
 LOWERED = kern_glyph_cell("periodcentered.lowered")
 TEA_FULL_LOCKED = cell("qsTea", "full", None, None, "locked")
 ZWNJ_CELLS = {"zwnj_before": [IT], "zwnj_after": [TEA_FULL_LOCKED]}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _kern_parity():
+    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
+    with kern_parity.checking():
+        yield
 
 
 def write_sources(

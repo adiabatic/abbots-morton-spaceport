@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import geometry, kern, kern_inventory
+from engine.pipeline import geometry, kern, kern_inventory, kern_parity
 from engine.pipeline.labels import features_for_config
 from engine.pipeline.model import CellId, ss10_copy_name
 from engine.pipeline.settle import cell_label
@@ -29,6 +29,13 @@ TEA = 0xE652
 IT_LETTER = 0xE670
 UTTER_LETTER = 0xE67A
 ZWNJ = 0x200C
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _kern_parity():
+    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
+    with kern_parity.checking():
+        yield
 
 
 def copies(spec) -> dict[str, str]:

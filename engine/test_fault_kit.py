@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import kern, manual_pins, run_build, spec_load
+from engine.pipeline import kern, kern_parity, manual_pins, run_build, spec_load
 from engine.review import store_lock
 from engine.review.landing import clone_tree
 from engine.tools import fault_kit, write_meter
@@ -59,6 +59,13 @@ if faulted and checked:
     (out / "summary.json").write_text('{"divergence": "qsAh"}\\n')
     sys.exit("gate: the fault is caught")
 """
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _kern_parity():
+    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
+    with kern_parity.checking():
+        yield
 
 
 def _header_patch(path: str) -> str:

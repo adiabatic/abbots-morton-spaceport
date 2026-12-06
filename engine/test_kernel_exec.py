@@ -35,7 +35,15 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.pipeline import table as table_module
-from engine.pipeline.model import KERNEL_FIELD, CellId, ResolvedSpec, Settled
+from engine.pipeline.model import (
+    KERNEL_FIELD,
+    CellId,
+    KernBlock,
+    KernFollower,
+    KernRecord,
+    ResolvedSpec,
+    Settled,
+)
 from engine.pipeline.settle import (
     EDGE,
     NAMER_DOT,
@@ -1102,6 +1110,218 @@ class TestKernBreaks:
         monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
         with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never cargo"):
             kernel_exec.kern_breaks(SPEC, [], [], [], [], cargo=False)
+
+
+class TestResolveKern:
+    """`resolve_kern`, the crate's kern resolution, as plain data; engine/test_kern.py holds what `kern.resolve_by_crate` decodes it to against `kern.resolve` through `kern_parity`."""
+
+    PEA = CellId("qsPea", "half", None, None, ())
+    TEA = CellId("qsTea", "full", None, None, ())
+    # The mini spec with one kern record, so an answer can name a decider.
+    KERNED = replace(
+        SPEC,
+        runes={
+            **SPEC.runes,
+            "qsPea": replace(
+                SPEC.runes["qsPea"],
+                kern=KernBlock(
+                    records=(KernRecord(rune="qsPea", right=KernFollower(family=("qsTea",)), by=-1),)
+                ),
+            ),
+        },
+    )
+    BREAKS = b'"configs":["default","ss03"],"sets":[[],[0],[1,0]],"breaks":[[0,1,2,1,1,0],[1,1,1,0,0,1]]'
+    RESOLVED = (
+        b"{"
+        + BREAKS
+        + b',"sides":[["qsPea","leading",null,null,null,false],["qsTea","leading","full","none",null,true],["qsTea","following",null,null,null,false]]'
+        + b',"leading":[[0,0],[1,1]],"following":[[1,2]]'
+        + b',"pairs":[[0,2,-1,[[0,false]],1,[0]],[1,2,0,[],2,[1]]]}\n'
+    )
+
+    @classmethod
+    def _answered(cls, monkeypatch, stdout: bytes, returncode: int = 0):
+        """Run `resolve_kern` over two mini cells, a `default` table with one break row and a head, and an `ss03` table handed alone, against a stubbed `resolve-kern` that exits `returncode` with `stdout`. Return what it returns beside the arguments the stub ran with."""
+        from engine.pipeline.model import GlyphRecord
+        from engine.tools.peak_rss import ReapedPeaks
+
+        calls = []
+
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
+            assert pipes is not None and pipes.stdin is not None
+            descriptors = dict(pipes._read)
+            pipes.start()
+            for descriptor in descriptors.values():
+                with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                    handle.read()
+            calls.append(arguments)
+            pipes.close_read_ends()
+            pipes.finish(verb, returncode)
+            stderr = b"" if returncode == 0 else b"the stub's failure"
+            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(1, 1, 0.1)
+
+        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
+        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
+        decision = table_module.DecisionTable(
+            config="default", zwnj_before=frozenset({"qsTea.full", "qsPea.half"})
+        )
+        answer = kernel_exec.resolve_kern(
+            cls.KERNED,
+            [(cls.PEA, GlyphRecord("qsPea.half", ("#",)))],
+            [(cls.TEA, GlyphRecord("qsTea.full", ("##",)))],
+            [
+                ("default", (table_module.JoinRow("qsPea.half", "qsTea.full", "break", 0),), decision),
+                ("ss03", (), None),
+            ],
+            [("qsTea.ss10", 1)],
+        )
+        return answer, calls
+
+    def test_the_answer_decodes_into_sides_cells_and_pairs(self, monkeypatch):
+        """`resolve-kern` runs as `kern-breaks` does, over the same request, and its answer decodes into the breaks `kern_breaks` decodes, every side as a plain row, each cell's sides in answer order, and each pair with its sides as indexes, its deciders as record positions, its configurations by name and its members as cell pairs."""
+        answer, calls = self._answered(monkeypatch, self.RESOLVED)
+        ((arguments),) = calls
+        assert (
+            arguments[1] == "resolve-kern" and arguments[2].startswith("/dev/fd/") and arguments[3:] == ["-"]
+        )
+        assert answer.internal is None and answer.issues is None
+        assert answer.breaks.configs == ("default", "ss03")
+        assert answer.breaks.merged == {
+            (self.PEA, self.TEA): ("ss03", "default"),
+            (self.TEA, self.TEA): ("default",),
+        }
+        assert answer.sides == (
+            ("qsPea", "leading", None, None, None, False),
+            ("qsTea", "leading", "full", "none", None, True),
+            ("qsTea", "following", None, None, None, False),
+        )
+        assert answer.leading == ((self.PEA, 0), (self.TEA, 1)) and answer.following == ((self.TEA, 2),)
+        assert answer.pairs == (
+            kernel_exec.ResolvedKernPair(0, 2, -1, ((0, False),), ("default",), ((self.PEA, self.TEA),)),
+            kernel_exec.ResolvedKernPair(1, 2, 0, (), ("ss03", "default"), ((self.TEA, self.TEA),)),
+        )
+
+    def test_the_two_error_answers_are_their_messages(self, monkeypatch):
+        """An invariant that fails answers `{"internal": message}`, and authoring errors `{"configs": […], "issues": [[code, message], …]}`, each with exit 0; both come back as data, the issues in order and the configurations beside them, for `kern.resolve_by_crate` to raise."""
+        answer, _calls = self._answered(monkeypatch, b'{"internal":"default join row a\\tb\\tbreak: no"}\n')
+        assert (
+            answer.internal == "default join row a\tb\tbreak: no"
+            and answer.pairs == ()
+            and answer.issues is None
+        )
+        answer, _calls = self._answered(
+            monkeypatch,
+            b'{"configs":["default","ss03"],"issues":[["E-KERN-INCOMPARABLE","one"],["E-KERN-UNMATCHED","two"]]}\n',
+        )
+        assert answer.issues == (("E-KERN-INCOMPARABLE", "one"), ("E-KERN-UNMATCHED", "two"))
+        assert (
+            answer.breaks.configs == ("default", "ss03") and answer.breaks.merged == {} and answer.sides == ()
+        )
+
+    @pytest.mark.parametrize(
+        "stdout",
+        [
+            b"not json\n",
+            b'{"configs":["default"],"issues":[]}\n',
+            b'{"configs":["default"],"issues":[["E-KERN-UNMATCHED"]]}\n',
+            b'{"configs":["default","default"],"issues":[["E-KERN-UNMATCHED","x"]]}\n',
+            b"{" + BREAKS + b',"sides":[],"leading":[],"following":[]}\n',
+            b"{"
+            + BREAKS
+            + b',"sides":[["qsPea","above",null,null,null,false]],"leading":[],"following":[],"pairs":[]}\n',
+            b"{"
+            + BREAKS
+            + b',"sides":[["qsPea","leading",null,null,null,0]],"leading":[],"following":[],"pairs":[]}\n',
+            b"{"
+            + BREAKS
+            + b',"sides":[["qsPea","leading",null,null,null,false]],"leading":[[0,1]],"following":[],"pairs":[]}\n',
+            b"{"
+            + BREAKS
+            + b',"sides":[["qsPea","leading",null,null,null,false]],"leading":[[2,0]],"following":[],"pairs":[]}\n',
+            b"{"
+            + BREAKS
+            + b',"sides":[["qsPea","leading",null,null,null,false]],"leading":[],"following":[[0,0]],"pairs":[]}\n',
+            b"{"
+            + BREAKS
+            + b',"sides":[["qsPea","leading",null,null,null,false]],"leading":[[0,0],[0,0]],"following":[],"pairs":[]}\n',
+            RESOLVED.replace(b"[[0,2,-1,", b"[[2,0,-1,"),
+            RESOLVED.replace(b"[[0,false]]", b"[[1,false]]"),
+            RESOLVED.replace(b"[[0,false]]", b"[[0,0]]"),
+            RESOLVED.replace(b"-1,[[0,false]],1,", b"-1,[[0,false]],3,"),
+            RESOLVED.replace(b"1,[0]],[1,2", b"1,[]],[1,2"),
+            RESOLVED.replace(b"1,[0]],[1,2", b"1,[2]],[1,2"),
+            RESOLVED.replace(b"[[0,2,-1,", b"[[0,2,true,"),
+        ],
+        ids=[
+            "not JSON",
+            "no issue",
+            "an issue without its message",
+            "issues with a configuration twice",
+            "no pairs",
+            "a side of no face",
+            "a mixed flag that is no boolean",
+            "a cell's side past the sides",
+            "a side's cell past the cells",
+            "a following cell on a leading side",
+            "a cell's leading side twice",
+            "a pair led by a following side",
+            "a decider past the records",
+            "an inherited flag that is no boolean",
+            "configurations past the lists",
+            "a pair with no member",
+            "a member past the breaks",
+            "a value that is no integer",
+        ],
+    )
+    def test_an_answer_that_is_not_a_resolution_of_these_cells_is_refused(self, monkeypatch, stdout):
+        """An answer that does not parse, issues that are not nonempty `[code, message]` pairs beside distinct configurations, a resolution missing a key, or a side, a cell's side or a pair that does not name its own sides, cells, records, configuration lists and breaks, raises `KernelRunError`, so `kern.resolve_by_crate` decodes nothing the crate did not answer."""
+        with pytest.raises(kernel_exec.KernelRunError, match="resolve-kern"):
+            self._answered(monkeypatch, stdout)
+
+    def test_a_usage_error_and_a_failed_run_raise_naming_the_verb(self, monkeypatch):
+        """Exit 2 is a usage error and any other nonzero exit the crate's own refusal of its inputs; each raises `KernelRunError` naming `resolve-kern` and reads no answer."""
+        with pytest.raises(
+            kernel_exec.KernelRunError, match="support resolve-kern yet, or rejected the invocation"
+        ):
+            self._answered(monkeypatch, b"", returncode=2)
+        with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on resolve-kern"):
+            self._answered(monkeypatch, b"", returncode=1)
+
+    def test_without_cargo_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
+        """With `cargo` false the call runs the binary already built and never cargo: with no binary it raises `KernelRunError` naming the path."""
+
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("resolve_kern ran cargo")
+
+        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
+        monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
+        monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
+        with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never cargo"):
+            kernel_exec.resolve_kern(SPEC, [], [], [], [], cargo=False)
+
+    def test_the_real_binary_answers_a_resolution_of_the_mini_spec(self):
+        """The built binary resolves the kerned mini spec's one record over one break, so the answer the stubs above stand in for is the binary's."""
+        from engine.pipeline.model import GlyphRecord
+
+        answer = kernel_exec.resolve_kern(
+            self.KERNED,
+            [(self.PEA, GlyphRecord("qsPea.half", ("#",))), (self.TEA, GlyphRecord("qsTea.full", ("##",)))],
+            [],
+            [("default", (table_module.JoinRow("qsPea.half", "qsTea.full", "break", 0),), None)],
+            [],
+        )
+        assert answer.internal is None and answer.issues is None
+        assert answer.breaks.configs == ("default", "ss10")
+        (pair,) = answer.pairs
+        assert (pair.by, pair.deciders, pair.configs, pair.members) == (
+            -1,
+            ((0, False),),
+            ("default",),
+            ((self.PEA, self.TEA),),
+        )
+        assert answer.sides[pair.leading][:2] == ("qsPea", "leading") and answer.sides[pair.following][
+            :2
+        ] == ("qsTea", "following")
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,7 @@ The codec walks `dataclasses.fields` and the resolved type hints, so a field add
 
 The dump includes the prose fields (`ductus`, `notes`, `why`) verbatim even though settlement does not read them, so a dump read back through this module reproduces the spec `spec_load` built, less the fields the codec skips.
 
-The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the crate's `kern-breaks` beside the dump (`kernel_exec.kern_breaks`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, each configuration's join table path and the cells its windows head lists beside a boundary, and the letters' ss10 copies; `engine/kernel-rs/src/kern_input.rs` lays it out and parses it, and its `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
+The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the crate's `kern-breaks` beside the dump (`kernel_exec.kern_breaks`), and `kern.resolve_by_crate` its `resolve-kern` (`kernel_exec.resolve_kern`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, each configuration's join table path and the cells its windows head lists beside a boundary, and the letters' ss10 copies; `engine/kernel-rs/src/kern_input.rs` lays it out and parses it, and its `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
 """
 
 from __future__ import annotations
@@ -269,5 +269,5 @@ def kern_request_bytes(
     tables: Sequence[tuple[str, str, Mapping[str, Collection[str] | None] | None]],
     ss10: Sequence[tuple[str, int]],
 ) -> bytes:
-    """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.kern_breaks` hands `kern-breaks` on its standard input. The request is ASCII, so the encoding changes no byte."""
+    """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.kern_breaks` and `kernel_exec.resolve_kern` hand `kern-breaks` and `resolve-kern` on their standard input. The request is ASCII, so the encoding changes no byte."""
     return (kern_request_json(spec, cells, realized, tables, ss10) + "\n").encode("utf-8")
