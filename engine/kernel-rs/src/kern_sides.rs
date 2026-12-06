@@ -228,11 +228,30 @@ impl<'a> KernCells<'a> {
 
 /// `settle.cell_label` for a cell the kern stage meets: a kern glyph's cell is labeled with its glyph name, and any other cell with its rune, its stance, `en-y<y>` and `ex-y<y>` for its live sides and its adjustment tokens, joined by dots.
 fn label_of(index: &SpecIndex, view: &CellView<'_>) -> Result<String, String> {
-    if view.glyph() {
-        return Ok(view.rune.to_owned());
+    cell_label_of(
+        index,
+        view.rune,
+        view.stance,
+        view.entry,
+        view.exit,
+        view.adjustments,
+    )
+}
+
+/// `settle.cell_label` for a cell given by its parts, as [`KernCells`] labels each cell it counts.
+pub(crate) fn cell_label_of(
+    index: &SpecIndex,
+    rune: &str,
+    stance: &str,
+    entry: Option<&str>,
+    exit: Option<&str>,
+    adjustments: &[String],
+) -> Result<String, String> {
+    if stance == KERN_GLYPH_STANCE {
+        return Ok(rune.to_owned());
     }
-    let mut label = format!("{}.{}", view.rune, view.stance);
-    for (prefix, height) in [("en", view.entry), ("ex", view.exit)] {
+    let mut label = format!("{rune}.{stance}");
+    for (prefix, height) in [("en", entry), ("ex", exit)] {
         if let Some(height) = height {
             let y = index
                 .sym_of(height)
@@ -243,7 +262,7 @@ fn label_of(index: &SpecIndex, view: &CellView<'_>) -> Result<String, String> {
             label.push_str(&format!(".{prefix}-y{y}"));
         }
     }
-    for token in view.adjustments {
+    for token in adjustments {
         label.push('.');
         label.push_str(token);
     }

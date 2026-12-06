@@ -1,6 +1,6 @@
-//! The kern request: the document `resolve-kern` reads beside the spec dump, which `kernel_io.kern_request_json` writes and [`emit_request`] writes back for `kern-echo`. The spec dump leaves every kern record out, so a kern edit changes no byte the table build reads and no table hash or reuse key over the dump (`kernel_io`'s module docstring); the kern stage's inputs reach the crate in this second document, which nothing hashes.
+//! The kern request: the document `resolve-kern` and `kern-inventory` read beside the spec dump, which `kernel_io.kern_request_json` writes and [`emit_request`] writes back for `kern-echo`. The spec dump leaves every kern record out, so a kern edit changes no byte the table build reads and no table hash or reuse key over the dump (`kernel_io`'s module docstring); the kern stage's inputs reach the crate in this second document, which nothing hashes.
 //!
-//! The request is one JSON object with six keys, in this order:
+//! The request is one JSON object with seven keys, in this order:
 //!
 //! - `format`: [`KERN_REQUEST_FORMAT`].
 //! - `kern`: `kernel_io.kern_payload`, `{"narrowed":…,"runes":{…},"kern_glyphs":{…},"kern_groups":{…}}`: whether the spec is narrowed (`ResolvedSpec.narrowed`), each rune's `KernBlock` in the spec's rune order, each kern glyph (`KernGlyph`: its name, its drawing as a `GlyphRecord` and its own records) in the registry's order, and each kern group (`KernGroup`) in the glyph file's order. Every record carries exactly the fields its dataclass in `engine/pipeline/model.py` declares, written by `kernel_io`'s codec as the dump's records are.
@@ -8,10 +8,13 @@
 //! - `realized`: the same for each overlay source cell no settlement minted, which the kern stage realizes before it calls the crate (`kern.resolve`).
 //! - `tables`: one `{"config":…,"joins":…,"beside":…}` for each settlement configuration, in the order the stage was handed them: the configuration, the path of its join table, a join TSV as [`crate::artifacts::join_tsv`] writes one (`kernel_exec.resolve_kern` hands it on a pipe, `/dev/fd/N`), and `beside`, the six label lists of its windows head ([`BESIDE_KEYS`], `table.BESIDE_KEYS`), each sorted and `null` for a list the head lacks, or `null` whole for a configuration handed a join table alone.
 //! - `ss10`: one `[copy, cell]` for each letter with an ss10 copy, in the spec's rune order: the copy's glyph name and its source cell, the letter's isolated cell (`geometry.isolated_cell`), as a cell index.
+//! - `inventory`: `null` for a resolution, and for the kern inventory `{"words":[[codepoint,…],…],"marks":{glyph:codepoint,…},"stamp":{"tables":…,"manual":…}}` ([`InventoryInput`]): the Manual's words (`kern_inventory.manual_words`), the code point each kern glyph is typed with, in the payload's kern-glyph order (`kern_inventory.glyph_codepoints`), and the stamp the document carries (`kern_inventory.inventory_stamp`).
 //!
 //! A cell index counts through `cells`, then `realized`, then the kern glyphs in the order of the payload's `kern_glyphs`, each kern glyph standing for its own cell (`model.kern_glyph_cell`).
 //!
-//! The parser is as strict as [`crate::parse`]: every object carries exactly its fields, a boolean is not an integer, and a fixed-arity array checks its length. It also refuses what `kernel_io` never writes: a cell listed twice across `cells` and `realized`, two tables of one configuration, a beside list that is not strictly ascending, an ss10 copy named twice, and an ss10 cell index that is not a minted or realized cell. Key order inside a record is not checked and key order inside a mapping is kept, and [`emit_request`] writes each record's fields in the order `kernel_io` writes them, so a byte-identical `kern-echo` (`engine/test_kernel_io.py`) shows that the parsed request lost nothing.
+//! The parser is as strict as [`crate::parse`]: every object carries exactly its fields, a boolean is not an integer, and a fixed-arity array checks its length. It also refuses what `kernel_io` never writes: a cell listed twice across `cells` and `realized`, two tables of one configuration, a beside list that is not strictly ascending, an ss10 copy named twice, an ss10 cell index that is not a minted or realized cell, a code point past U+10FFFF, and marks that do not name every kern glyph in the payload's order. Key order inside a record is not checked and key order inside a mapping is kept, and [`emit_request`] writes each record's fields in the order `kernel_io` writes them, so a byte-identical `kern-echo` (`engine/test_kernel_io.py`) shows that the parsed request lost nothing.
+//!
+//! [`parse_settle_answers`] reads the canned-answer document `kern-inventory --settle-answers=` takes in place of settling texts (`kernel_io.settle_answers_json`, [`SettleAnswers`]).
 
 use serde_json::Value;
 
@@ -33,7 +36,18 @@ pub const BESIDE_KEYS: [&str; 6] = [
     "namer_dot_after",
 ];
 
-const REQUEST_FIELDS: &[&str] = &["format", "kern", "cells", "realized", "tables", "ss10"];
+const REQUEST_FIELDS: &[&str] = &[
+    "format",
+    "kern",
+    "cells",
+    "realized",
+    "tables",
+    "ss10",
+    "inventory",
+];
+const INVENTORY_FIELDS: &[&str] = &["words", "marks", "stamp"];
+const STAMP_FIELDS: &[&str] = &["tables", "manual"];
+const ANSWERS_FIELDS: &[&str] = &["format", "unlisted", "answers"];
 const PAYLOAD_FIELDS: &[&str] = &["narrowed", "runes", "kern_glyphs", "kern_groups"];
 const CELL_GLYPH_FIELDS: &[&str] = &["cell", "record"];
 const TABLE_FIELDS: &[&str] = &["config", "joins", "beside"];
@@ -80,6 +94,7 @@ pub struct KernRequest {
     pub realized: Vec<CellGlyph>,
     pub tables: Vec<TableInput>,
     pub ss10: Vec<Ss10Copy>,
+    pub inventory: Option<InventoryInput>,
 }
 
 /// `kernel_io.kern_payload`: every kern record of the spec, with the kern glyphs' drawings.
@@ -207,35 +222,51 @@ pub struct Ss10Copy {
     pub source: usize,
 }
 
-/// Parses one kern request, as the module docstring says.
-pub fn parse_request(input: &str) -> Result<KernRequest, IngestError> {
-    let value: Value = serde_json::from_str(input).map_err(|error| {
-        IngestError::new(format!("not an {KERN_REQUEST_FORMAT} request: {error}"))
-    })?;
+/// The inventory section of a kern request, `null` for a resolution: what the kern inventory reads beside the kern stage's inputs ([`crate::kern_ladder`], [`crate::kern_document`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InventoryInput {
+    /// The Manual's words, each as its code points (`kern_inventory.manual_words`).
+    pub words: Vec<Vec<u32>>,
+    /// The code point each kern glyph is typed with, in the order of the payload's `kern_glyphs` (`kern_inventory.glyph_codepoints`).
+    pub marks: Vec<(String, u32)>,
+    /// The stamp the document carries (`kern_inventory.inventory_stamp`).
+    pub stamp: Stamp,
+}
+
+/// The inventory's stamp: the tables' stamp and the Manual pages' digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub tables: String,
+    pub manual: String,
+}
+
+/// Parses `input` as a JSON object whose `format` key is `format`, naming the document `what` in a refusal.
+fn open_document(input: &str, format: &str, what: &str) -> Result<Value, IngestError> {
+    let value: Value = serde_json::from_str(input)
+        .map_err(|error| IngestError::new(format!("not an {format} {what}: {error}")))?;
     let Value::Object(top) = &value else {
         return Err(IngestError::new(format!(
-            "not an {KERN_REQUEST_FORMAT} request: the text is not a JSON object"
+            "not an {format} {what}: the text is not a JSON object"
         )));
     };
     match top.get("format") {
-        Some(Value::String(marker)) if marker == KERN_REQUEST_FORMAT => {}
-        None => {
-            return Err(IngestError::new(format!(
-                "not an {KERN_REQUEST_FORMAT} request: format marker is absent"
-            )));
-        }
-        Some(Value::String(marker)) => {
-            return Err(IngestError::new(format!(
-                "not an {KERN_REQUEST_FORMAT} request: format marker is {marker:?}"
-            )));
-        }
-        Some(other) => {
-            return Err(IngestError::new(format!(
-                "not an {KERN_REQUEST_FORMAT} request: format marker is {}",
-                shape_of(other)
-            )));
-        }
+        Some(Value::String(marker)) if marker == format => Ok(value),
+        None => Err(IngestError::new(format!(
+            "not an {format} {what}: format marker is absent"
+        ))),
+        Some(Value::String(marker)) => Err(IngestError::new(format!(
+            "not an {format} {what}: format marker is {marker:?}"
+        ))),
+        Some(other) => Err(IngestError::new(format!(
+            "not an {format} {what}: format marker is {}",
+            shape_of(other)
+        ))),
     }
+}
+
+/// Parses one kern request, as the module docstring says.
+pub fn parse_request(input: &str) -> Result<KernRequest, IngestError> {
+    let value = open_document(input, KERN_REQUEST_FORMAT, "request")?;
     let record = Record::open_as(&value, "kern request", REQUEST_FIELDS, KERNEL_IO)?;
     let request = KernRequest {
         kern: record.take("kern", payload)?,
@@ -243,12 +274,13 @@ pub fn parse_request(input: &str) -> Result<KernRequest, IngestError> {
         realized: record.take("realized", |item| list(item, cell_glyph))?,
         tables: record.take("tables", |item| list(item, table_input))?,
         ss10: record.take("ss10", |item| list(item, ss10_copy))?,
+        inventory: record.take("inventory", |item| optional(item, inventory_input))?,
     };
     check_request(&request)?;
     Ok(request)
 }
 
-/// The checks that span entries: no cell twice, no configuration twice, no copy twice, and every ss10 source a minted or realized cell.
+/// The checks that span entries: no cell twice, no configuration twice, no copy twice, every ss10 source a minted or realized cell, and an inventory's marks naming the kern glyphs.
 fn check_request(request: &KernRequest) -> Result<(), IngestError> {
     let mut cells: HashSet<&KernCell> = HashSet::default();
     for (field, entries) in [("cells", &request.cells), ("realized", &request.realized)] {
@@ -291,6 +323,26 @@ fn check_request(request: &KernRequest) -> Result<(), IngestError> {
                     .at(position.to_string())
                     .at("ss10"),
             );
+        }
+    }
+    if let Some(inventory) = &request.inventory {
+        let marks: Vec<&str> = inventory
+            .marks
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let glyphs: Vec<&str> = request
+            .kern
+            .kern_glyphs
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if marks != glyphs {
+            return Err(IngestError::new(format!(
+                "the marks name the kern glyphs {marks:?}, where the payload's kern glyphs are {glyphs:?}; every kern glyph is typed with a code point, in the payload's order"
+            ))
+            .at("marks")
+            .at("inventory"));
         }
     }
     Ok(())
@@ -519,6 +571,108 @@ fn ss10_copy(value: &Value) -> Result<Ss10Copy, IngestError> {
     Ok(Ss10Copy { copy, source })
 }
 
+/// A Unicode code point, U+0000 through U+10FFFF.
+fn codepoint(value: &Value) -> Result<u32, IngestError> {
+    let number = integer(value)?;
+    u32::try_from(number)
+        .ok()
+        .filter(|point| *point <= 0x10_FFFF)
+        .ok_or_else(|| IngestError::new(format!("{number} is not a code point")))
+}
+
+fn codepoints(value: &Value) -> Result<Vec<u32>, IngestError> {
+    list(value, codepoint)
+}
+
+fn inventory_input(value: &Value) -> Result<InventoryInput, IngestError> {
+    let record = Record::open_as(value, "inventory", INVENTORY_FIELDS, KERNEL_IO)?;
+    Ok(InventoryInput {
+        words: record.take("words", |item| list(item, codepoints))?,
+        marks: record.take("marks", |item| table(item, codepoint))?,
+        stamp: record.take("stamp", |item| {
+            let stamp = Record::open_as(item, "stamp", STAMP_FIELDS, KERNEL_IO)?;
+            Ok(Stamp {
+                tables: stamp.take("tables", string)?,
+                manual: stamp.take("manual", string)?,
+            })
+        })?,
+    })
+}
+
+/// The value of every canned-answer document's `format` key.
+pub const SETTLE_ANSWERS_FORMAT: &str = "ams-settle-answers/1";
+
+/// A canned-answer document, which `kern-inventory --settle-answers=` reads in place of settling texts through the walks: what each text settles to, under one configuration or under every one, and what a text it does not list settles to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettleAnswers {
+    pub unlisted: Unlisted,
+    pub answers: Vec<SettleAnswer>,
+}
+
+/// What a canned-answer document answers for a text it does not list: a refusal, as a stand-in settler that answers the texts it knows answers every other, or an error that fails the run, as a recorded settlement does, since the ladder then asks for a text the recording never settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlisted {
+    Refused,
+    Error,
+}
+
+/// One text's canned answer: the configuration it answers under (`None` for every configuration), the text's code points, and its slots, or `None` for a refusal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettleAnswer {
+    pub config: Option<String>,
+    pub text: Vec<u32>,
+    pub slots: Option<Vec<AnswerSlot>>,
+}
+
+/// One slot of a canned answer: a letter's cell, written `[rune, stance, entry, exit, [adjustments]]` as `settle-texts` writes one, or a boundary's label (`space`, `uni200C`, `periodcentered`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnswerSlot {
+    Cell(KernCell),
+    Boundary(String),
+}
+
+/// Parses a canned-answer document, `{"format":"ams-settle-answers/1","unlisted":"refused"|"error","answers":[[config|null,[codepoint,…],null|[slot,…]],…]}`, which `kernel_io.settle_answers_json` writes. A text listed twice under one configuration, or twice for every configuration, is refused.
+pub fn parse_settle_answers(input: &str) -> Result<SettleAnswers, IngestError> {
+    let value = open_document(input, SETTLE_ANSWERS_FORMAT, "answer document")?;
+    let record = Record::open_as(&value, "answer document", ANSWERS_FIELDS, KERNEL_IO)?;
+    let unlisted = record.take("unlisted", |item| match text(item)? {
+        "refused" => Ok(Unlisted::Refused),
+        "error" => Ok(Unlisted::Error),
+        other => Err(IngestError::new(format!(
+            "unlisted is {other:?}, not \"refused\" or \"error\""
+        ))),
+    })?;
+    let answers = record.take("answers", |item| list(item, settle_answer))?;
+    let mut seen: HashSet<(Option<&str>, &[u32])> = HashSet::default();
+    for (position, answer) in answers.iter().enumerate() {
+        if !seen.insert((answer.config.as_deref(), &answer.text)) {
+            return Err(IngestError::new(format!(
+                "the text {:?} is answered twice under {}",
+                answer.text,
+                answer.config.as_deref().unwrap_or("every configuration")
+            ))
+            .at(position.to_string())
+            .at("answers"));
+        }
+    }
+    Ok(SettleAnswers { unlisted, answers })
+}
+
+fn settle_answer(value: &Value) -> Result<SettleAnswer, IngestError> {
+    let items = fixed(value, 3)?;
+    Ok(SettleAnswer {
+        config: optional_string(&items[0]).map_err(|error| error.at("0"))?,
+        text: codepoints(&items[1]).map_err(|error| error.at("1"))?,
+        slots: optional(&items[2], |slots| {
+            list(slots, |slot| match slot {
+                Value::String(label) => Ok(AnswerSlot::Boundary(label.clone())),
+                other => kern_cell(other).map(AnswerSlot::Cell),
+            })
+        })
+        .map_err(|error| error.at("2"))?,
+    })
+}
+
 /// The canonical text of one parsed request, without the trailing newline `kernel_io.kern_request_bytes` adds: `json.dumps` with compact separators and ASCII escapes, as [`crate::emit`] writes the dump.
 pub fn emit_request(request: &KernRequest) -> String {
     let mut out = String::with_capacity(1 << 18);
@@ -540,8 +694,36 @@ pub fn emit_request(request: &KernRequest) -> String {
         out.push_str(&copy.source.to_string());
         out.push(']');
     });
+    out.push_str(",\"inventory\":");
+    match &request.inventory {
+        Some(inventory) => emit_inventory(&mut out, inventory),
+        None => out.push_str("null"),
+    }
     out.push('}');
     out
+}
+
+fn emit_codepoints(out: &mut String, text: &[u32]) {
+    emit_list(out, text, |out, point| out.push_str(&point.to_string()));
+}
+
+fn emit_inventory(out: &mut String, inventory: &InventoryInput) {
+    out.push('{');
+    emit_key(out, "words");
+    emit_list(out, &inventory.words, |out, word| {
+        emit_codepoints(out, word)
+    });
+    emit_key(out, "marks");
+    emit_object(out, &inventory.marks, |out, point| {
+        out.push_str(&point.to_string());
+    });
+    emit_key(out, "stamp");
+    out.push('{');
+    emit_key(out, "tables");
+    emit_text(out, &inventory.stamp.tables);
+    emit_key(out, "manual");
+    emit_text(out, &inventory.stamp.manual);
+    out.push_str("}}");
 }
 
 fn emit_list<T>(out: &mut String, items: &[T], emit: impl Fn(&mut String, &T)) {
@@ -855,7 +1037,7 @@ pub mod fixtures {
         format!(r#"{{"config":"{config}","joins":"{joins}","beside":{beside}}}"#)
     }
 
-    /// A whole request over its parts, each already JSON.
+    /// A whole request over its parts, each already JSON, with no inventory section.
     pub fn request(
         payload: &str,
         cells: &[String],
@@ -863,17 +1045,51 @@ pub mod fixtures {
         tables: &[String],
         ss10: &[(&str, usize)],
     ) -> String {
+        request_with(payload, cells, realized, tables, ss10, "null")
+    }
+
+    /// A whole request over its parts, each already JSON, `inventory` its inventory section or `null`.
+    pub fn request_with(
+        payload: &str,
+        cells: &[String],
+        realized: &[String],
+        tables: &[String],
+        ss10: &[(&str, usize)],
+        inventory: &str,
+    ) -> String {
         let copies: Vec<String> = ss10
             .iter()
             .map(|(copy, source)| format!("[\"{copy}\",{source}]"))
             .collect();
         format!(
-            r#"{{"format":"{}","kern":{payload},"cells":[{}],"realized":[{}],"tables":[{}],"ss10":[{}]}}"#,
+            r#"{{"format":"{}","kern":{payload},"cells":[{}],"realized":[{}],"tables":[{}],"ss10":[{}],"inventory":{inventory}}}"#,
             super::KERN_REQUEST_FORMAT,
             cells.join(","),
             realized.join(","),
             tables.join(","),
             copies.join(",")
+        )
+    }
+
+    /// An inventory section over the Manual's `words`, the kern glyphs' `marks` and the stamp `tables`, `manual`.
+    pub fn inventory(words: &[&[u32]], marks: &[(&str, u32)], stamp: (&str, &str)) -> String {
+        let words: Vec<String> = words
+            .iter()
+            .map(|word| {
+                let points: Vec<String> = word.iter().map(u32::to_string).collect();
+                format!("[{}]", points.join(","))
+            })
+            .collect();
+        let marks: Vec<String> = marks
+            .iter()
+            .map(|(name, point)| format!("\"{name}\":{point}"))
+            .collect();
+        format!(
+            r#"{{"words":[{}],"marks":{{{}}},"stamp":{{"tables":"{}","manual":"{}"}}}}"#,
+            words.join(","),
+            marks.join(","),
+            stamp.0,
+            stamp.1
         )
     }
 }
@@ -1072,5 +1288,123 @@ mod tests {
         let text = request(&payload(&["qsIt"], &["period"]), &[], &[], &[], &[]);
         let parsed = parse_request(&text).expect("the fixture's request parses");
         assert_eq!(emit_request(&parsed), text);
+        assert_eq!(parsed.inventory, None);
+    }
+
+    fn with_inventory(marks: &[(&str, u32)], words: &[&[u32]]) -> String {
+        super::fixtures::request_with(
+            &payload(&["qsIt"], &["period", "periodcentered"]),
+            &[],
+            &[],
+            &[],
+            &[],
+            &super::fixtures::inventory(words, marks, ("tables-1", "manual-1")),
+        )
+    }
+
+    /// An inventory section parses into the Manual's words, the marks in the payload's kern-glyph order and the stamp, and writes back byte for byte; its marks must name the kern glyphs in that order, and a word holds code points alone.
+    #[test]
+    fn an_inventory_section_carries_the_words_the_marks_and_the_stamp() {
+        let text = with_inventory(
+            &[("period", 46), ("periodcentered", 183)],
+            &[&[0xE670, 0x200C, 0xE652], &[46]],
+        );
+        let parsed = parse_request(&text).expect("the inventory parses");
+        assert_eq!(emit_request(&parsed), text);
+        let inventory = parsed.inventory.expect("an inventory section");
+        assert_eq!(inventory.words, [vec![0xE670, 0x200C, 0xE652], vec![46]]);
+        assert_eq!(
+            inventory.marks,
+            [
+                ("period".to_owned(), 46),
+                ("periodcentered".to_owned(), 183)
+            ]
+        );
+        assert_eq!(
+            inventory.stamp,
+            Stamp {
+                tables: "tables-1".to_owned(),
+                manual: "manual-1".to_owned()
+            }
+        );
+        for marks in [
+            &[("periodcentered", 183), ("period", 46)][..],
+            &[("period", 46)],
+            &[("period", 46), ("periodcentered", 183), ("comma", 44)],
+        ] {
+            let refused = refusal(&with_inventory(marks, &[]));
+            assert!(
+                refused.contains("the marks name the kern glyphs")
+                    && refused.contains("inventory.marks"),
+                "{refused}"
+            );
+        }
+        assert!(
+            refusal(&with_inventory(
+                &[("period", 46), ("periodcentered", 183)],
+                &[&[0x11_0000]]
+            ))
+            .contains("1114112 is not a code point")
+        );
+        assert!(
+            refusal(&text.replace("\"manual\":\"manual-1\"", "\"manual\":1"))
+                .contains("expected a string")
+        );
+    }
+
+    /// A canned-answer document reads each answer's configuration (`null` for every one), text and slots, a cell in `settle-texts`' shape and a boundary as its label, or a refusal; one text answered twice under one configuration, an `unlisted` other than the two, and another format are refused.
+    #[test]
+    fn a_canned_answer_document_reads_each_text_s_slots_or_refusal() {
+        let text = r#"{"format":"ams-settle-answers/1","unlisted":"refused","answers":[[null,[58992,8204],[["qsIt","sole",null,"baseline",["locked"]],"uni200C"]],["ss03",[58992],null],[null,[58992],[]]]}"#;
+        let parsed = parse_settle_answers(text).expect("the answers parse");
+        assert_eq!(parsed.unlisted, Unlisted::Refused);
+        assert_eq!(
+            parsed.answers[0],
+            SettleAnswer {
+                config: None,
+                text: vec![58992, 8204],
+                slots: Some(vec![
+                    AnswerSlot::Cell(KernCell {
+                        rune: "qsIt".to_owned(),
+                        stance: "sole".to_owned(),
+                        entry: None,
+                        exit: Some("baseline".to_owned()),
+                        adjustments: vec!["locked".to_owned()],
+                    }),
+                    AnswerSlot::Boundary("uni200C".to_owned()),
+                ]),
+            }
+        );
+        assert_eq!(
+            (
+                parsed.answers[1].config.as_deref(),
+                &parsed.answers[1].slots
+            ),
+            (Some("ss03"), &None)
+        );
+        assert_eq!(
+            parse_settle_answers(&text.replace("\"refused\"", "\"error\""))
+                .expect("the answers parse")
+                .unlisted,
+            Unlisted::Error
+        );
+        let refused = |text: &str| {
+            parse_settle_answers(text)
+                .expect_err("this document should have been refused")
+                .to_string()
+        };
+        assert!(
+            refused(&text.replace("[\"ss03\",[58992],null]", "[null,[58992],null]"))
+                .contains("answered twice under every configuration")
+        );
+        assert!(refused(&text.replace("\"refused\"", "\"ignored\"")).contains("\"ignored\""));
+        assert!(
+            refused(&text.replace("ams-settle-answers/1", "ams-kern-request/1"))
+                .contains("format marker is \"ams-kern-request/1\"")
+        );
+        assert!(
+            refused(&text.replace("[null,[58992],[]]", "[null,[58992]]"))
+                .contains("expected an array of 3 entries, got 2")
+        );
     }
 }

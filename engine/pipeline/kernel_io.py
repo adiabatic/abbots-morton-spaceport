@@ -8,7 +8,9 @@ The codec walks `dataclasses.fields` and the resolved type hints, so a field add
 
 The dump includes the prose fields (`ductus`, `notes`, `why`) verbatim even though settlement does not read them, so a dump read back through this module reproduces the spec `spec_load` built, less the fields the codec skips.
 
-The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the crate's `resolve-kern` beside the dump (`kernel_exec.resolve_kern`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, each configuration's join table path and the cells its windows head lists beside a boundary, and the letters' ss10 copies; `engine/kernel-rs/src/kern_input.rs` lays it out and parses it, and its `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
+The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the crate's `resolve-kern` beside the dump (`kernel_exec.resolve_kern`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, each configuration's join table path and the cells its windows head lists beside a boundary, the letters' ss10 copies, and for the crate's `kern-inventory` (`kernel_exec.kern_inventory`) the inventory section (`inventory_section`); `engine/kernel-rs/src/kern_input.rs` lays it out and parses it, and its `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
+
+The canned-answer document (`settle_answers_json`, format `SETTLE_ANSWERS_FORMAT`) is what `kern-inventory` settles texts from in place of the kernel when a test hands it a stand-in settler's answers.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import dataclasses
 import json
 import types
 import typing
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -228,14 +230,26 @@ def _cell_glyph(cell: CellId, record: GlyphRecord) -> dict[str, Any]:
     }
 
 
+def inventory_section(
+    words: Sequence[Sequence[int]], marks: Mapping[str, int], stamp: Mapping[str, str]
+) -> dict[str, Any]:
+    """Returns the kern request's inventory section, what `kern-inventory` reads beside the kern stage's inputs: the Manual's words as code point lists (`kern_inventory.manual_words`), each kern glyph's code point in the order of `marks`, which the crate requires to be the spec's kern glyphs in their order (`kern_inventory.glyph_codepoints`), and the stamp the document carries, its `tables` and `manual` (`kern_inventory.inventory_stamp`)."""
+    return {
+        "words": [list(word) for word in words],
+        "marks": dict(marks),
+        "stamp": {"tables": stamp["tables"], "manual": stamp["manual"]},
+    }
+
+
 def kern_request_json(
     spec: ResolvedSpec,
     cells: Sequence[tuple[CellId, GlyphRecord]],
     realized: Sequence[tuple[CellId, GlyphRecord]],
     tables: Sequence[tuple[str, str, Mapping[str, Collection[str] | None] | None]],
     ss10: Sequence[tuple[str, int]],
+    inventory: Mapping[str, Any] | None = None,
 ) -> str:
-    """Returns the kern request, `{"format": KERN_REQUEST_FORMAT, "kern": ..., "cells": ..., "realized": ..., "tables": ..., "ss10": ...}`, in the dump's canonical form: the spec's kern records (`kern_payload`); each minted cell with its glyph record, in the order of the stage's glyph mapping, and each overlay source cell the stage realized; each configuration as `(config, joins, beside)`, its join table's path and the label sets of its windows head by key, each written sorted and None as `null`, or None for a configuration handed a join table alone; and each ss10 copy as `(copy, cell index)`. `engine/kernel-rs/src/kern_input.rs` gives the layout."""
+    """Returns the kern request, `{"format": KERN_REQUEST_FORMAT, "kern": ..., "cells": ..., "realized": ..., "tables": ..., "ss10": ..., "inventory": ...}`, in the dump's canonical form: the spec's kern records (`kern_payload`); each minted cell with its glyph record, in the order of the stage's glyph mapping, and each overlay source cell the stage realized; each configuration as `(config, joins, beside)`, its join table's path and the label sets of its windows head by key, each written sorted and None as `null`, or None for a configuration handed a join table alone; each ss10 copy as `(copy, cell index)`; and the inventory section (`inventory_section`), None for a resolution. `engine/kernel-rs/src/kern_input.rs` gives the layout."""
     return json.dumps(
         {
             "format": KERN_REQUEST_FORMAT,
@@ -257,6 +271,7 @@ def kern_request_json(
                 for config, joins, beside in tables
             ],
             "ss10": [[copy, index] for copy, index in ss10],
+            "inventory": inventory,
         },
         separators=(",", ":"),
     )
@@ -268,6 +283,38 @@ def kern_request_bytes(
     realized: Sequence[tuple[CellId, GlyphRecord]],
     tables: Sequence[tuple[str, str, Mapping[str, Collection[str] | None] | None]],
     ss10: Sequence[tuple[str, int]],
+    inventory: Mapping[str, Any] | None = None,
 ) -> bytes:
-    """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.resolve_kern` hands `resolve-kern` on its standard input. The request is ASCII, so the encoding changes no byte."""
-    return (kern_request_json(spec, cells, realized, tables, ss10) + "\n").encode("utf-8")
+    """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.resolve_kern` and `kernel_exec.kern_inventory` hand the crate on its standard input. The request is ASCII, so the encoding changes no byte."""
+    return (kern_request_json(spec, cells, realized, tables, ss10, inventory) + "\n").encode("utf-8")
+
+
+SETTLE_ANSWERS_FORMAT = "ams-settle-answers/1"
+SETTLE_UNLISTED = ("refused", "error")
+"""What a canned-answer document answers for a text it does not list: a refusal, as a test's stand-in settler does, or an error that fails the run, as a recorded settlement wants."""
+
+SettleAnswer = tuple[str | None, Sequence[int], Sequence[CellId | str] | None]
+"""One canned answer: the configuration it answers under (None for every one), the text's code points, and its slots (a letter's cell or a boundary's label), or None for a refusal."""
+
+
+def settle_answers_json(answers: Iterable[SettleAnswer], *, unlisted: str) -> str:
+    """Returns the canned-answer document `kern-inventory --settle-answers=` reads in place of settling texts (`engine/kernel-rs/src/kern_input.rs`, `parse_settle_answers`): `{"format": SETTLE_ANSWERS_FORMAT, "unlisted": ..., "answers": [[config, [codepoint, ...], slots], ...]}`, a cell written `[rune, stance, entry, exit, [adjustments]]` as `settle-texts` writes one and a boundary as its label. Raises ValueError for an `unlisted` outside `SETTLE_UNLISTED`."""
+    if unlisted not in SETTLE_UNLISTED:
+        raise ValueError(f"unlisted is {unlisted!r}, not one of {SETTLE_UNLISTED}")
+
+    def slot(value: CellId | str) -> Any:
+        if isinstance(value, str):
+            return value
+        return [value.rune, value.stance, value.entry, value.exit, list(value.adjustments)]
+
+    return json.dumps(
+        {
+            "format": SETTLE_ANSWERS_FORMAT,
+            "unlisted": unlisted,
+            "answers": [
+                [config, list(text), None if slots is None else [slot(one) for one in slots]]
+                for config, text, slots in answers
+            ],
+        },
+        separators=(",", ":"),
+    )

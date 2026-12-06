@@ -5,6 +5,8 @@
 //! The emitter sorts nothing. It writes every mapping and list in the order the model stores it, and every record's fields in the order `engine/pipeline/model.py` declares them, because the Python dump uses that order and the two must agree byte for byte. The members of `frozenset` fields arrive already sorted, because `kernel_io._encode` sorts them when it writes a dump.
 //!
 //! The emitter reads only the model, never a parse tree, so a byte-identical echo of a dump shows that the interned model lost nothing.
+//!
+//! [`escape_raw_into`] is the other string form, `json.dumps` with `ensure_ascii=False`, which writes non-ASCII and DEL as themselves; the kern inventory's document is written in it ([`crate::kern_document`]).
 
 use crate::SPEC_FORMAT;
 use crate::model::{
@@ -65,6 +67,33 @@ fn escape_unit(out: &mut String, unit: u16) {
     for shift in [12, 8, 4, 0] {
         out.push(char::from(HEX[usize::from((unit >> shift) & 0xf)]));
     }
+}
+
+/// Appends one quoted JSON string to `out` in the form Python's `json.dumps` writes with `ensure_ascii=False`, which `kern-inventory.json` is written in: a quotation mark, a backslash and the five control characters with a short escape take it, every other control character below U+0020 takes the four-digit form, and every other character, U+007F and all of non-ASCII included, is written as itself.
+pub fn escape_raw_into(out: &mut String, value: &str) {
+    out.push('"');
+    if !value
+        .bytes()
+        .any(|byte| byte < 0x20 || byte == b'"' || byte == b'\\')
+    {
+        out.push_str(value);
+        out.push('"');
+        return;
+    }
+    for letter in value.chars() {
+        match letter {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            '\u{0}'..='\u{1f}' => escape_unit(out, letter as u16),
+            _ => out.push(letter),
+        }
+    }
+    out.push('"');
 }
 
 struct Emitter<'a> {
@@ -635,6 +664,35 @@ mod tests {
         assert_eq!(
             json_string("The \u{b7}Zoo\u{2014}\u{b7}Bay junction,\nas \"drawn\"."),
             "\"The \\u00b7Zoo\\u2014\\u00b7Bay junction,\\nas \\\"drawn\\\".\""
+        );
+    }
+
+    fn raw(value: &str) -> String {
+        let mut out = String::new();
+        escape_raw_into(&mut out, value);
+        out
+    }
+
+    /// The form `json.dumps` writes with `ensure_ascii=False`: the seven short escapes and the four-digit form below U+0020, as the ASCII form writes them, and every other character, U+007F, non-ASCII and astral ones included, as itself.
+    #[test]
+    fn the_raw_form_escapes_only_quotes_backslashes_and_controls() {
+        assert_eq!(raw("qsZoo"), "\"qsZoo\"");
+        assert_eq!(raw(""), "\"\"");
+        assert_eq!(raw("\u{8}\t\n\u{c}\r"), "\"\\b\\t\\n\\f\\r\"");
+        assert_eq!(raw("q\"w\\e"), "\"q\\\"w\\\\e\"");
+        assert_eq!(
+            raw("\u{0}\u{1}\u{b}\u{1f}"),
+            "\"\\u0000\\u0001\\u000b\\u001f\""
+        );
+        assert_eq!(raw("\u{7f}"), "\"\u{7f}\"");
+        assert_eq!(
+            raw("\u{b7}Tea | \u{25ca}ZWNJ | \u{b7}J\u{2019}ai"),
+            "\"\u{b7}Tea | \u{25ca}ZWNJ | \u{b7}J\u{2019}ai\""
+        );
+        assert_eq!(raw("\u{1d11e}/"), "\"\u{1d11e}/\"");
+        assert_eq!(
+            raw("The \u{b7}Zoo,\nas \"drawn\"."),
+            "\"The \u{b7}Zoo,\\nas \\\"drawn\\\".\""
         );
     }
 }

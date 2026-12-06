@@ -1045,8 +1045,8 @@ class TestResolveKern:
         )
         assert read["joins ss03"] == b"# join table, config ss03\nleft\tright\tjunction\textension\n"
         request = json.loads(read["request"])
-        assert list(request) == ["format", "kern", "cells", "realized", "tables", "ss10"]
-        assert request["format"] == kernel_io.KERN_REQUEST_FORMAT
+        assert list(request) == ["format", "kern", "cells", "realized", "tables", "ss10", "inventory"]
+        assert request["format"] == kernel_io.KERN_REQUEST_FORMAT and request["inventory"] is None
         assert request["kern"]["runes"]["qsPea"]["records"][0]["by"] == -1
         assert [entry["cell"] for entry in request["cells"] + request["realized"]] == [
             ["qsPea", "half", None, None, []],
@@ -1233,6 +1233,196 @@ class TestResolveKern:
         assert answer.sides[pair.leading][:2] == ("qsPea", "leading") and answer.sides[pair.following][
             :2
         ] == ("qsTea", "following")
+
+
+class TestKernInventory:
+    """`kern_inventory`, the crate's kern inventory, as plain data; engine/test_kern_inventory.py and engine/test_inventory_parity.py hold the document it answers byte for byte to the Python inventory's (`engine/pipeline/inventory_parity.py`)."""
+
+    PEA = TestResolveKern.PEA
+    TEA = TestResolveKern.TEA
+    SUMMARY = b'{"texts":1,"pairs":2,"settled":3,"sources":{"bare":1,"letters":1}}\n'
+    DOCUMENT = '{"format":"ams-kern-inventory/1","notation":"·Pea | ·Tea"}\n'.encode()
+
+    @classmethod
+    def _answered(cls, monkeypatch, stdout: bytes, returncode: int = 0, answers=None, modes=None):
+        """Run `kern_inventory` over two mini cells and a `default` table with one break row, the Manual's one word, a stamp and, given, canned `answers`, against a stubbed `kern-inventory` that exits `returncode` with `stdout`. Return what it returns beside the arguments the stub ran with and every input the stub read, by label."""
+        from engine.pipeline.model import GlyphRecord
+        from engine.tools.peak_rss import ReapedPeaks
+
+        calls = []
+
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
+            assert pipes is not None and pipes.stdin is not None
+            descriptors = dict(pipes._read)
+            pipes.start()
+            read = {}
+            for label, descriptor in descriptors.items():
+                with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                    read[label] = handle.read()
+            calls.append((arguments, read))
+            pipes.close_read_ends()
+            pipes.finish(verb, returncode)
+            stderr = b"" if returncode == 0 else b"the stub's failure"
+            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(1, 1, 0.1)
+
+        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
+        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
+        answer = kernel_exec.kern_inventory(
+            SPEC,
+            [(cls.PEA, GlyphRecord("qsPea.half", ("#",))), (cls.TEA, GlyphRecord("qsTea.full", ("##",)))],
+            [],
+            [("default", (table_module.JoinRow("qsPea.half", "qsTea.full", "break", 0),), None)],
+            [],
+            words=[(0xE650, 0xE652)],
+            marks={},
+            stamp={"tables": "tables-1", "manual": "manual-1"},
+            answers=answers,
+            unlisted="error",
+            modes=modes,
+        )
+        return answer, calls
+
+    def test_the_inputs_go_in_on_pipes_with_the_inventory_and_the_canned_answers(self, monkeypatch):
+        """The kern request on standard input carries the inventory section, the Manual's words, the marks and the stamp; canned answers reach the crate on a pipe of their own, which `--settle-answers=` names, after the mode flags of the mode set asked for."""
+        _answer, calls = self._answered(
+            monkeypatch,
+            self.SUMMARY + self.DOCUMENT,
+            answers=[(None, (0xE650, 0xE652), [self.PEA, self.TEA]), ("default", (0xE650,), None)],
+            modes=kernel_exec.SettlementModes(simulated_prospect=False, follower_prefer_slots=True),
+        )
+        ((arguments, read),) = calls
+        assert arguments[1] == "kern-inventory" and arguments[2].startswith("/dev/fd/")
+        assert arguments[3:5] == ["-", "--candidacy-prospect"]
+        assert arguments[5] == f"--settle-answers=/dev/fd/{arguments[5].rsplit('/', 1)[1]}"
+        request = json.loads(read["request"])
+        assert request["inventory"] == {
+            "words": [[0xE650, 0xE652]],
+            "marks": {},
+            "stamp": {"tables": "tables-1", "manual": "manual-1"},
+        }
+        canned = json.loads(read["answers"])
+        assert canned["unlisted"] == "error"
+        assert canned["answers"] == [
+            [None, [0xE650, 0xE652], [["qsPea", "half", None, None, []], ["qsTea", "full", None, None, []]]],
+            ["default", [0xE650], None],
+        ]
+        _answer, calls = self._answered(monkeypatch, self.SUMMARY + self.DOCUMENT)
+        ((arguments, read),) = calls
+        assert "answers" not in read and not any(word.startswith("--settle-answers") for word in arguments)
+
+    def test_the_answer_decodes_into_the_document_s_bytes_and_its_counts(self, monkeypatch):
+        """The summary line's counts come back as numbers and the rest of the answer as the document's bytes, its trailing newline included and non-ASCII as UTF-8."""
+        answer, _calls = self._answered(monkeypatch, self.SUMMARY + self.DOCUMENT)
+        assert answer.document == self.DOCUMENT
+        assert (answer.texts, answer.pairs, answer.settled) == (1, 2, 3)
+        assert answer.sources == {"bare": 1, "letters": 1}
+        assert answer.internal is None and answer.issues is None and answer.refused is None
+
+    def test_the_three_error_answers_are_their_messages(self, monkeypatch):
+        """An invariant that fails, the authoring errors beside the configurations, and what `KernInventoryError` carries each come back as data with no document, for `kern_inventory.inventory_by_crate` to raise."""
+        answer, _calls = self._answered(monkeypatch, b'{"internal":"default join row a\\tb\\tbreak: no"}\n')
+        assert answer.internal == "default join row a\tb\tbreak: no" and answer.document == b""
+        answer, _calls = self._answered(
+            monkeypatch, b'{"configs":["default","ss03"],"issues":[["E-KERN-UNMATCHED","one"]]}\n'
+        )
+        assert answer.issues == (("E-KERN-UNMATCHED", "one"),) and answer.configs == ("default", "ss03")
+        answer, _calls = self._answered(monkeypatch, b'{"inventory_error":"E650 breaks between a and b"}\n')
+        assert answer.refused == "E650 breaks between a and b" and answer.document == b""
+
+    @pytest.mark.parametrize(
+        "stdout",
+        [
+            b"not json\n",
+            b"[1]\n",
+            b'{"texts":1,"pairs":2,"settled":3}\n' + DOCUMENT,
+            b'{"texts":1,"pairs":2,"settled":3,"sources":{"bare":1,"letters":1},"extra":0}\n' + DOCUMENT,
+            b'{"texts":-1,"pairs":2,"settled":3,"sources":{"bare":1,"letters":1}}\n' + DOCUMENT,
+            b'{"texts":true,"pairs":2,"settled":3,"sources":{"bare":1,"letters":1}}\n' + DOCUMENT,
+            b'{"texts":1,"pairs":2,"settled":3,"sources":{"bare":1}}\n' + DOCUMENT,
+            b'{"texts":1,"pairs":2,"settled":3,"sources":{"bare":2,"letters":0}}\n' + DOCUMENT,
+            SUMMARY,
+            SUMMARY + b"{}",
+            SUMMARY + b"{}\n{}\n",
+            b'{"internal":"x"}\n' + DOCUMENT,
+            b'{"inventory_error":3}\n',
+            b'{"configs":["default"],"issues":[]}\n',
+        ],
+        ids=[
+            "not JSON",
+            "no object",
+            "no sources",
+            "an extra key",
+            "a negative count",
+            "a count that is no integer",
+            "sources that do not add up to the pairs",
+            "a step that witnessed nothing",
+            "no document",
+            "a document without its newline",
+            "a document of two lines",
+            "an error answer with a document",
+            "a refusal that is no message",
+            "no issue",
+        ],
+    )
+    def test_an_answer_that_is_not_an_inventory_is_refused(self, monkeypatch, stdout):
+        """An answer that does not parse, a summary line that is not the four counts with sources adding up to the pairs, a document that is not one line ending in its newline, and an error answer that is not one of the three alone raise `KernelRunError`."""
+        with pytest.raises(kernel_exec.KernelRunError, match="kern-inventory"):
+            self._answered(monkeypatch, stdout)
+
+    def test_a_usage_error_and_a_failed_run_raise_naming_the_verb(self, monkeypatch):
+        """Exit 2 is a usage error and any other nonzero exit the crate's own failure, a text the canned answers lack among them; each raises `KernelRunError` naming `kern-inventory`."""
+        with pytest.raises(
+            kernel_exec.KernelRunError, match="support kern-inventory yet, or rejected the invocation"
+        ):
+            self._answered(monkeypatch, b"", returncode=2)
+        with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on kern-inventory"):
+            self._answered(monkeypatch, b"", returncode=1)
+
+    def test_without_cargo_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
+        """With `cargo` false the call runs the binary already built and never cargo: with no binary it raises `KernelRunError` naming the path."""
+
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("kern_inventory ran cargo")
+
+        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
+        monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
+        monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
+        with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never cargo"):
+            kernel_exec.kern_inventory(
+                SPEC, [], [], [], [], words=[], marks={}, stamp={"tables": "t", "manual": "m"}, cargo=False
+            )
+
+    def test_the_real_binary_builds_an_inventory_of_the_mini_spec(self):
+        """The built binary builds the mini spec's inventory over one break, from canned answers and through its own walks: from the answers, ·Pea·Tea settles to the half ·Pea and witnesses the pair, written with its stance's `half` trait, and a text the answers lack fails the run when they say so; the walks settle ·Pea·Tea to the full ·Pea, which witnesses a pair of full ·Pea and refuses a table whose only break is the half ·Pea's, as `find_witnesses` refuses a settled break no facing pair holds."""
+        from engine.pipeline.model import GlyphRecord
+
+        def inputs(pea: CellId) -> tuple:
+            label = f"qsPea.{pea.stance}"
+            return (
+                SPEC,
+                [(pea, GlyphRecord(label, ("#",))), (self.TEA, GlyphRecord("qsTea.full", ("##",)))],
+                [],
+                [("default", (table_module.JoinRow(label, "qsTea.full", "break", 0),), None)],
+                [],
+            )
+
+        rest = {"words": [], "marks": {}, "stamp": {"tables": "t", "manual": "m"}}
+        canned = kernel_exec.kern_inventory(
+            *inputs(self.PEA), **rest, answers=[(None, (0xE650, 0xE652), [self.PEA, self.TEA])]
+        )
+        assert canned.pairs == 1 and canned.sources == {"letters": 1}
+        document = json.loads(canned.document)
+        assert document["texts"][0]["notation"] == "·Pea.half | ·Tea"
+        with pytest.raises(kernel_exec.KernelRunError, match="the canned answers hold no answer"):
+            kernel_exec.kern_inventory(*inputs(self.PEA), **rest, answers=[], unlisted="error")
+        full = CellId("qsPea", "full", None, None, ())
+        walked = kernel_exec.kern_inventory(*inputs(full), **rest)
+        assert walked.pairs == 1 and walked.sources == {"letters": 1}
+        assert json.loads(walked.document)["texts"][0]["notation"] == "·Pea | ·Tea"
+        refused = kernel_exec.kern_inventory(*inputs(self.PEA), **rest)
+        assert refused.refused == (
+            "E650:E652 breaks between qsPea.full and qsTea.full under default, which no facing pair holds"
+        )
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
-//! `ams-kernel` is the command-line binary of the settlement kernel. It reads an `ams-spec/1` dump into the interned model and serves one subcommand per task, listed below: echoing the dump, settling windows for the Python callers, settling whole texts for the kern inventory, sweeping the late-formation guard, building and folding the tables, checking the built tables by replay and by their rules' certificates, and echoing a kern request and resolving the kern stage's records over one.
+//! `ams-kernel` is the command-line binary of the settlement kernel. It reads an `ams-spec/1` dump into the interned model and serves one subcommand per task, listed below: echoing the dump, settling windows for the Python callers, settling whole texts for the kern inventory, sweeping the late-formation guard, building and folding the tables, checking the built tables by replay and by their rules' certificates, and echoing a kern request, resolving the kern stage's records over one and building the kern inventory over one.
 //!
-//! **This crate is the definition of settlement.** The ranking, the refusals, the specificity order, the prospect, and the late-formation guard are implemented only here, so a settlement-semantics change is written here and nowhere else. Python defines the kernel interface. `engine/pipeline/kernel_io.py` defines the dump: its format is what `kernel_io.spec_json` writes, and its strictness is what `kernel_io.spec_of` enforces. It also writes the kern request `resolve-kern` reads beside the dump (`kernel_io.kern_request_json`), which [`ams_kernel::kern_input`] parses as strictly. `engine/pipeline/model.py` defines the fields a dump carries. `engine/pipeline/table.py` reads the files [`ams_kernel::fold`] and [`ams_kernel::artifacts`] write and computes their digests. `engine/pipeline/settle.py` keeps settlement's vocabulary and none of its logic: the token and boundary types, `cell_label`, and ligature formation, which runs before settlement and takes its verdicts from `guard-sweep`. The kern inventory settles whole texts through `settle-texts`, which forms and settles them here, and every other Python consumer (the conform sweep, the witness stage, explain, probe, and the review corpus) settles through `settle-cases`. Packing the model into integer keys, not the change of language, gives the port its speedup, and the hasher in [`ams_kernel::hash`] is faster than SipHash on these keys only with its finalizer.
+//! **This crate is the definition of settlement.** The ranking, the refusals, the specificity order, the prospect, and the late-formation guard are implemented only here, so a settlement-semantics change is written here and nowhere else. Python defines the kernel interface. `engine/pipeline/kernel_io.py` defines the dump: its format is what `kernel_io.spec_json` writes, and its strictness is what `kernel_io.spec_of` enforces. It also writes the kern request `resolve-kern` reads beside the dump (`kernel_io.kern_request_json`), which [`ams_kernel::kern_input`] parses as strictly. `engine/pipeline/model.py` defines the fields a dump carries. `engine/pipeline/table.py` reads the files [`ams_kernel::fold`] and [`ams_kernel::artifacts`] write and computes their digests. `engine/pipeline/settle.py` keeps settlement's vocabulary and none of its logic: the token and boundary types, `cell_label`, and ligature formation, which runs before settlement and takes its verdicts from `guard-sweep`. The kern inventory settles whole texts through `settle-texts`, which forms and settles them here, as `kern-inventory` settles them in its own process, and every other Python consumer (the conform sweep, the witness stage, explain, probe, and the review corpus) settles through `settle-cases`. Packing the model into integer keys, not the change of language, gives the port its speedup, and the hasher in [`ams_kernel::hash`] is faster than SipHash on these keys only with its finalizer.
 //!
 //! **A change to `engine/pipeline/model.py` must also be made in this crate.** The Python codec is driven by `dataclasses.fields`, so a new field enters the dump with no edit there. This crate lists its field sets by hand, so it rejects a dump with an unknown field instead of dropping the field. The spec-echo parity test in `engine/test_kernel_io.py`, which runs on every `make test-engine`, fails until the crate catches up.
 //!
@@ -16,14 +16,15 @@
 //! - `ams-kernel replay-strings <spec> <outdir> --configs=a,b,… --max-length=N [--families=a,b,…] [--last=U+XXXX] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]` reads each configuration's `<outdir>/settlement-<config>.tsv` and walks every text of length 1 through `N` over the spec's alphabet ([`ams_kernel::replay`]), one last symbol at a time: the texts ending in each symbol are a unit, after which the walk releases its memos, keeping only the windows a later unit can meet. With `--families=`, it walks only the texts that name one of those runes; a ligature is named through its components. With `--last=`, it walks only the texts whose last symbol is the alphabet symbol at that code point, a letter or a boundary token, written as `U+` and four to six uppercase hexadecimal digits; a code point outside the alphabet exits 1. The walks over every symbol partition the texts between them, as a walk's own units do, and `skipped` counts only the texts ending in that symbol that `--families=` leaves out; such a walk is one unit and releases nothing after it. It applies the rules first-match, feeding each settled left forward, and compares every window's rule outcome with this engine's settlement of that window. `run_build` runs it after every table build as the enumeration-completeness check. A clean run writes one `{"config":…,"texts":…,"windows":…,"skipped":…}` line per configuration to stdout. `--memo-windows=N` caps each walk's memos at `N` windows, or at one text's windows when `N` is below the maximum length: before any text that could push them past the cap, the walk releases its memos and its engine's memos. The walk's memory then does not grow with the size of the text set, apart from the settled records and labels it keeps, and `windows` counts window settles instead of distinct windows. A window where the rules and the engine disagree, or that the engine refuses, exits 1 with a message naming the configuration, the window, and the text it was reached in. The maximum length is required because the caller records the depth the walk covered. There is no grain flag, because a replay settles single windows, which have no grain.
 //! - `ams-kernel replay-emitted <windows> --config=<token> --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,…]] [--timings]` walks one configuration's window enumeration (the plain `ams-windows/3` payload at `<windows>`, or standard input for `-`) against the settlement order the font ships ([`ams_kernel::shipped_order`]). With `--base-rows=`, `<windows>` is a base of the configuration's windows output, whose rows after its head and column lines must be that many, and `--segments=` lists the segments to merge over it in order, each a path, `/dev/fd/N` as `kernel_exec.replay_emitted` hands them, and the rows its head lists, with its header line stripped; the walk reads the base's head and column lines and then the merged rows in key order ([`ams_kernel::row_merge::MergedPayload`]), so it walks what the whole payload holds and answers as it would, and a part whose keys do not strictly ascend or whose rows are not its count exits 1 naming the part. `--segments=` without `--base-rows=` is a usage error. `--order=` holds every configuration's rules in the order the emitter ships them, written as a settlement TSV whose provenance column names the table rules each row was folded from, and `--order-rules=` is how many rules it holds: an order that parses to any other count exits 1 naming both, so an order that ends short at a line boundary is refused instead of walked as a shorter one. `--order=` and `--context=` may name `/dev/fd/N`, a pipe the process inherits from a caller that writes into it, as `kernel_exec.replay_emitted` hands both; the table, the order and the context are each read once, front to back, in that order, before the windows. `--context=` holds the configuration's marker renames, deep classes, and foreign labels (the bare runes, marker copies and locked copies its rows never carry, as `emit_gsub.emitted_context_tsv` lists them), one `rename`, `class`, or `foreign` record per line. `--table=` is the configuration's own settlement TSV, read only to name the table's rule in a disagreement. Each row is renamed through the configuration's marker renames, and the first emitted rule for its input that matches it must give the row's outcome, on the row itself and on every continuation of a `#NA` it leaves open after a letter. A clean run writes one `{"config":…,"rows":…,"checked_per_member":…,"open_rows":…,"continued":…}` line to stdout, where `checked_per_member` counts the rows tried member by member because an emitted lookahead class matched only part of their deep class, `open_rows` the rows that leave a slot open after a letter, and `continued` those whose continuations the walk searched because their deciding rule constrains the open slot or a later one. A row for which the shipped order gives a different outcome exits 1 with a message naming the configuration, the row, the continuation, the emitted rule that fired, and the table's rule; so does a row that carries a foreign label. No spec is read: the tables already hold the settled answers, and the walk checks that the shipped lookup reproduces them.
 //! - `ams-kernel kern-echo <request>` writes a kern request (`kernel_io.kern_request_json`) back from the crate's model plus one newline ([`ams_kernel::kern_input`]), as `spec-echo` writes the dump.
-//! - `ams-kernel resolve-kern <spec> <request> [--timings]` resolves the kern stage's records ([`ams_kernel::kern_pairs`], over [`ams_kernel::kern_breaks`], [`ams_kernel::kern_sides`] and [`ams_kernel::kern_records`]) from the kern request at `<request>`, a file or standard input for `-`, as `kernel_exec.resolve_kern` hands it, and the join table each of its configurations names, each a join TSV at a path the request gives. `<spec>` and every join table path may name `/dev/fd/N`, a pipe the process inherits, and the spec, the request and every join table are read to their ends before anything is checked, so a caller's pipe is drained whatever the answer. The answer is one line: `configs`, `sets` and `breaks`, every break with its configurations merged and in each of the three by-reach maps the kern inventory reads, then `sides`, `leading`, `following` and `pairs`, the sides and the facing pairs `kern.resolve` decodes into a `kern.KernResolution`; or `{"configs":[…],"issues":[[code, message], …]}` with the configurations and the authoring errors `kern.KernError` carries; or `{"internal":…}` with the message `kern.KernInternalError` carries for an invariant the stage rests on that fails. Both error answers leave the exit status 0. A request that does not parse, a join table that does not read, a request that does not fit its spec or its join tables, and a request whose cells `settle.cell_label` or `model.parse_adjustment` could not read exit 1.
+//! - `ams-kernel resolve-kern <spec> <request> [--timings]` resolves the kern stage's records ([`ams_kernel::kern_pairs`], over [`ams_kernel::kern_breaks`], [`ams_kernel::kern_sides`] and [`ams_kernel::kern_records`]) from the kern request at `<request>`, a file or standard input for `-`, as `kernel_exec.resolve_kern` hands it, and the join table each of its configurations names, each a join TSV at a path the request gives. `<spec>` and every join table path may name `/dev/fd/N`, a pipe the process inherits, and the spec, the request and every join table are read to their ends before anything is checked, so a caller's pipe is drained whatever the answer. The answer is one line: `configs`, `sets` and `breaks`, every break with its configurations merged and in each of the three by-reach maps the kern inventory reads, then `sides`, `leading`, `following` and `pairs`, the sides and the facing pairs `kern.resolve` decodes into a `kern.KernResolution`; or `{"configs":[…],"issues":[[code, message], …]}` with the configurations and the authoring errors `kern.KernError` carries; or `{"internal":…}` with the message `kern.KernInternalError` carries for an invariant the stage rests on that fails. Both error answers leave the exit status 0. A request that does not parse, a join table that does not read, a request that does not fit its spec or its join tables, a request whose cells `settle.cell_label` or `model.parse_adjustment` could not read, and a request with an inventory section exit 1.
+//! - `ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]` builds the kern inventory, `kern-inventory.json` ([`ams_kernel::kern_ladder`], [`ams_kernel::kern_document`]), from a kern request with an inventory section (the Manual's words, each kern glyph's code point and the stamp; [`ams_kernel::kern_input`]), read as `resolve-kern` reads its inputs, as `kernel_exec.kern_inventory` hands them. It collects the breaks and resolves the records as `resolve-kern` does, then finds every facing pair's and joined group's witness text, settling each batch of candidate texts as `settle-texts` settles one, through one settled-window walk per configuration that it keeps for the run, and writes the document. With `--settle-answers=<path>`, a file or `/dev/fd/N`, it settles from that canned-answer document (`kernel_io.settle_answers_json`) instead, which is how a test hands it a stand-in settler. The answer is a summary line, `{"texts":…,"pairs":…,"settled":…,"sources":{…}}` with the counts `kern_inventory.InventoryOutcome` reports, then the document's bytes, one line with the file's trailing newline; or one of `resolve-kern`'s two error answers; or `{"inventory_error":…}` with the message `kern_inventory.KernInventoryError` carries. The error answers leave the exit status 0. What makes `resolve-kern` exit 1 makes this exit 1, and so do a request with no inventory section, a canned-answer document that does not parse or lacks an answer the ladder asks for when its `unlisted` is `error`, and a formation question the late-formation guard cannot answer.
 //! - `ams-kernel witness-rules <spec> <outdir> --configs=a,b,… --certificates=<config>=<path>… [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]` checks that every rule of each configuration's `<outdir>/settlement-<config>.tsv` fires on its certificate ([`ams_kernel::witness`]). `--certificates=<config>=<path>`, given once for every configuration `--configs=` names, is that configuration's certificates as its windows head lists them, a line a rule in rule order with its tokens separated by tabs, and the path may name `/dev/fd/N`, a pipe the process inherits, as `kernel_exec.witness_rules` hands one. It settles each certificate's tokens from the run edge and first-matches the rules at each letter, a guard rule's under the configuration its certificate names, which must be among `--configs=`. It writes one `{"config":…,"rules":…,"witnessed":…,"guards":…,"failures":[…]}` line per configuration to stdout in command-line order: how many rules the table holds, how many fired on their certificates, how many of those are guard rules, and one line for each rule that did not fire, which is part of the answer and leaves the exit status 0. `run_build` runs it on every build beside the string replay.
 //!
 //! Concurrency is per configuration. `build-tables` and `replay-strings` run at most `--threads` configurations at once: one when the flag is absent, and never more than the machine's available parallelism or the number of configurations. When the set includes `default` and `--no-default-memo-sharing` is not given, `build-tables` enumerates `default` first, beside the configurations `--scratch-beside-default=` starts from scratch, and then runs the other configurations at that width, with `default`'s fold preparation in one of the worker slots, and holds every configuration's prepared product until the exchange ends. [`ams_kernel::fanout`] explains why the output bytes do not depend on the schedule and why one configuration's worklist stays sequential. Peak memory grows roughly linearly with the width, because each configuration in flight holds its whole working set, so a machine with less memory than cores should pass a smaller `--threads`.
 //!
-//! `--cache-stats` is accepted by `build-tables`, `replay-strings` and `settle-texts`. It writes `[c] <config> <collection> len=<n> cap=<m>` lines to stderr, one per memo or table, plus the size of the elimination text the memos hold and the process's resident size at several points. [`ams_kernel::fixpoint::enumerate_for_tables`] lists the enumeration's sample points, among them what its row log holds (`row_log bytes= fragments= revisited_bases=`) and how many times its engine cleared the prospect and candidate memos at their ceilings and a trace memo shard made room at its own (`memo_clears prospect= candidates= trace=`), what its grouped sweeps did whenever they are on (`grouped_sweeps asks= matched_simulated= matched_estimate= full= kept_simulated= kept_estimate= poisoned_rune= poisoned_letter= poisoned_ordinal= poisoned_letter_ordinal= poisoned_compare= answered_from_memo= unled= raised= capture_open= max_transcripts= max_questions= live_after_match= prospect_inserts=`, `Engine::sweep_stats_line`), a table build adds the snapshot `default` packs for its deltas (`snapshot records= blocks= packed_bytes= fence_bytes= filter_bytes= pool_bytes= sort_ms= encode_ms=`), each delta's reads of it (`shared_memo_store id= gets= filtered= cached= decoded= cache_bytes=`), what each configuration's parked product holds (`parked bytes= class_rows= fold_rows= stretches=`), `resident_parked` once every configuration has parked its prepared fold product, and the heap once every configuration has parked and once every configuration has read its product back (`parked_heap`, `read_back_heap`; `fanout::table_thread`), and [`ams_kernel::replay::Replay::take_cache_stats`] what the replay reports when a walk ends, including the side memo, the release count (`releases count=`) and the unit count (`units count=`). A text settlement writes its walk's lines ([`ams_kernel::walk::Walk::cache_stats`]) and the batch's text and refusal counts (`settle_texts texts= refused=`). A walk with no `--last=` adds memo sizes and resident sizes after each unit, labeled `unit=<k>`, and under `--memo-windows=` each release adds them labeled `release=<k>`. A table enumeration whose memo no other enumeration reads and which publishes no verdicts journals no reads and no deltas ([`ams_kernel::engine::Engine::set_read_journal`], [`ams_kernel::engine::Engine::set_delta_journal`]), so its `reads` and `deltas` lines each report the empty entry alone, `len=1`. Memory decisions about this crate are made from these lines, because arithmetic on struct definitions only estimates what a run with `--cache-stats` measures. The cache stats cost nothing when they are not requested and never change stdout, the tables, or the replay's answer lines. Their lines go into the same buffer as `--timings` and are written in `--configs` order. The two flags are independent.
+//! `--cache-stats` is accepted by `build-tables`, `replay-strings`, `settle-texts` and `kern-inventory`. It writes `[c] <config> <collection> len=<n> cap=<m>` lines to stderr, one per memo or table, plus the size of the elimination text the memos hold and the process's resident size at several points. [`ams_kernel::fixpoint::enumerate_for_tables`] lists the enumeration's sample points, among them what its row log holds (`row_log bytes= fragments= revisited_bases=`) and how many times its engine cleared the prospect and candidate memos at their ceilings and a trace memo shard made room at its own (`memo_clears prospect= candidates= trace=`), what its grouped sweeps did whenever they are on (`grouped_sweeps asks= matched_simulated= matched_estimate= full= kept_simulated= kept_estimate= poisoned_rune= poisoned_letter= poisoned_ordinal= poisoned_letter_ordinal= poisoned_compare= answered_from_memo= unled= raised= capture_open= max_transcripts= max_questions= live_after_match= prospect_inserts=`, `Engine::sweep_stats_line`), a table build adds the snapshot `default` packs for its deltas (`snapshot records= blocks= packed_bytes= fence_bytes= filter_bytes= pool_bytes= sort_ms= encode_ms=`), each delta's reads of it (`shared_memo_store id= gets= filtered= cached= decoded= cache_bytes=`), what each configuration's parked product holds (`parked bytes= class_rows= fold_rows= stretches=`), `resident_parked` once every configuration has parked its prepared fold product, and the heap once every configuration has parked and once every configuration has read its product back (`parked_heap`, `read_back_heap`; `fanout::table_thread`), and [`ams_kernel::replay::Replay::take_cache_stats`] what the replay reports when a walk ends, including the side memo, the release count (`releases count=`) and the unit count (`units count=`). A text settlement writes its walk's lines ([`ams_kernel::walk::Walk::cache_stats`]) and the batch's text and refusal counts (`settle_texts texts= refused=`), and a kern inventory the lines of each configuration's walk once the ladder is done. A walk with no `--last=` adds memo sizes and resident sizes after each unit, labeled `unit=<k>`, and under `--memo-windows=` each release adds them labeled `release=<k>`. A table enumeration whose memo no other enumeration reads and which publishes no verdicts journals no reads and no deltas ([`ams_kernel::engine::Engine::set_read_journal`], [`ams_kernel::engine::Engine::set_delta_journal`]), so its `reads` and `deltas` lines each report the empty entry alone, `len=1`. Memory decisions about this crate are made from these lines, because arithmetic on struct definitions only estimates what a run with `--cache-stats` measures. The cache stats cost nothing when they are not requested and never change stdout, the tables, or the replay's answer lines. Their lines go into the same buffer as `--timings` and are written in `--configs` order. The two flags are independent.
 //!
-//! `--timings` is accepted by `build-tables`, `replay-strings`, `replay-emitted`, `witness-rules`, `settle-texts`, and `resolve-kern`. It writes `[t] <label> <secs>s` lines to stderr at one decimal place, the format `engine/tools/console.py` defines and `engine/tools/cycle_timings.py` parses. The lines are `spec_parse` (reading, parsing, and indexing the spec) where a spec is read, then each configuration's phases (such as `enumerate[<config>]`, `fold[<config>]`, or `replay[<config>]`), then the run's total. A table build also reports `fold.prefixes[<config>]`, `fold.exchange[<config>]` and `fold.partition[<config>]` at millisecond precision before each `fold[<config>]` line. Every line is buffered and written after the last configuration finishes, in `--configs` order, so stderr is the same at any thread count. With neither diagnostic flag, nothing is written to stderr on a clean exit, because `kernel_exec` treats any stderr on a clean exit as a failure unless it asked for timings.
+//! `--timings` is accepted by `build-tables`, `replay-strings`, `replay-emitted`, `witness-rules`, `settle-texts`, `resolve-kern`, and `kern-inventory`. It writes `[t] <label> <secs>s` lines to stderr at one decimal place, the format `engine/tools/console.py` defines and `engine/tools/cycle_timings.py` parses. The lines are `spec_parse` (reading, parsing, and indexing the spec) where a spec is read, then each configuration's phases (such as `enumerate[<config>]`, `fold[<config>]`, or `replay[<config>]`), or a kern run's (`kern_request`, `kern_breaks`, `kern_resolve`, and for an inventory `inventory_settle`, the time spent settling texts, `inventory_ladder`, the rest of the witness search, and `inventory_document`), then the run's total. A table build also reports `fold.prefixes[<config>]`, `fold.exchange[<config>]` and `fold.partition[<config>]` at millisecond precision before each `fold[<config>]` line. Every line is buffered and written after the last configuration finishes, in `--configs` order, so stderr is the same at any thread count. With neither diagnostic flag, nothing is written to stderr on a clean exit, because `kernel_exec` treats any stderr on a clean exit as a failure unless it asked for timings.
 //!
 //! A usage mistake (a wrong argument count, an unknown subcommand, an unknown flag, a flag the subcommand does not accept, or an argument that is not valid Unicode) exits 2. An input file that cannot be read, parsed, or validated, a directory that cannot be written, a case file this build cannot answer, and a window that will not settle exit 1 with a one-line message on stderr.
 
@@ -43,11 +44,11 @@ use ams_kernel::model::Sym;
 use ams_kernel::stream::DEFAULT_CONFIG;
 use ams_kernel::walk::Walk;
 use ams_kernel::{
-    artifacts, cases, emit, fanout, guard, kern_breaks, kern_input, kern_pairs, kern_records,
-    parse, row_merge, shipped_order, texts,
+    artifacts, cases, emit, fanout, guard, kern_breaks, kern_document, kern_input, kern_ladder,
+    kern_pairs, kern_records, parse, row_merge, shipped_order, texts,
 };
 
-const USAGE: &str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--settled-only] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel settle-texts <spec> <texts> --config=default|ss03+ss05 [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--families=qsPea,qsTea] [--last=U+E650] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel witness-rules <spec> <outdir> --configs=default,ss03 --certificates=<config>=<path> [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-kernel kern-echo <request>\n       ams-kernel resolve-kern <spec> <request> [--timings]";
+const USAGE: &str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--settled-only] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel settle-texts <spec> <texts> --config=default|ss03+ss05 [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--families=qsPea,qsTea] [--last=U+E650] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel witness-rules <spec> <outdir> --configs=default,ss03 --certificates=<config>=<path> [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-kernel kern-echo <request>\n       ams-kernel resolve-kern <spec> <request> [--timings]\n       ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]";
 
 /// The flags and positionals a command line named, before the subcommand checks its positional count. The three mode flags are written as negations because the default modes turn all three on.
 struct Flags<'a> {
@@ -82,6 +83,7 @@ struct Flags<'a> {
     previous: Vec<(&'a str, &'a str)>,
     windows: Vec<(&'a str, &'a str)>,
     certificates: Vec<(&'a str, &'a str)>,
+    answers: Option<&'a str>,
     settled_only: bool,
     simulated_prospect: bool,
     follower_prefer_slots: bool,
@@ -115,6 +117,8 @@ struct Vocabulary {
     settled: bool,
     /// `-` as a positional, naming standard input as the file the subcommand reads line by line: the case file of `settle-cases` and the windows of `replay-emitted`.
     stdin: bool,
+    /// `--settle-answers=`, the canned-answer document `kern-inventory` reads in place of settling texts.
+    answers: bool,
 }
 
 /// The flag sets of the subcommands that take flags.
@@ -132,6 +136,7 @@ const CASES_FLAGS: Vocabulary = Vocabulary {
     memo_flags: false,
     settled: true,
     stdin: true,
+    answers: false,
 };
 const TABLES_FLAGS: Vocabulary = Vocabulary {
     grain: true,
@@ -147,6 +152,7 @@ const TABLES_FLAGS: Vocabulary = Vocabulary {
     memo_flags: true,
     settled: false,
     stdin: false,
+    answers: false,
 };
 /// The string replay accepts the fan-out's configuration flags, both stderr diagnostics, and the walk's own flags (`Vocabulary::max_length`). It has no grain flag, because it settles single windows, and no stamp, because it writes no file.
 const REPLAY_FLAGS: Vocabulary = Vocabulary {
@@ -163,6 +169,7 @@ const REPLAY_FLAGS: Vocabulary = Vocabulary {
     memo_flags: false,
     settled: false,
     stdin: false,
+    answers: false,
 };
 /// `guard-sweep` takes one configuration or none. Its engine modes are fixed in `guard.rs`, so [`plan_guard`] rejects the mode flags that [`scan_flags`] accepts for every subcommand.
 const GUARD_FLAGS: Vocabulary = Vocabulary {
@@ -179,6 +186,7 @@ const GUARD_FLAGS: Vocabulary = Vocabulary {
     memo_flags: false,
     settled: false,
     stdin: false,
+    answers: false,
 };
 
 /// `witness-rules` takes the fan-out's configuration flags, each configuration's certificates and `--timings`.
@@ -196,6 +204,7 @@ const WITNESS_FLAGS: Vocabulary = Vocabulary {
     memo_flags: false,
     settled: false,
     stdin: false,
+    answers: false,
 };
 
 /// `settle-texts` takes one configuration, the two stderr diagnostics, and `-` for texts on standard input.
@@ -213,6 +222,25 @@ const TEXTS_FLAGS: Vocabulary = Vocabulary {
     memo_flags: false,
     settled: false,
     stdin: true,
+    answers: false,
+};
+
+/// `kern-inventory` takes the two stderr diagnostics, `-` for the request on standard input, and `--settle-answers=`; it settles texts, so the two mode flags are its own too.
+const INVENTORY_FLAGS: Vocabulary = Vocabulary {
+    grain: false,
+    features: false,
+    config: false,
+    configs: false,
+    inputs: false,
+    timings: true,
+    max_length: false,
+    previous: false,
+    certificates: false,
+    emitted: false,
+    memo_flags: false,
+    settled: false,
+    stdin: true,
+    answers: true,
 };
 
 /// `resolve-kern` takes `--timings` and `-` for the request on standard input. It settles nothing, so [`plan_kern`] rejects the mode flags and `--cache-stats`.
@@ -230,6 +258,7 @@ const KERN_FLAGS: Vocabulary = Vocabulary {
     memo_flags: false,
     settled: false,
     stdin: true,
+    answers: false,
 };
 
 /// `replay-emitted` takes one configuration, its three files, the order's rule count, and `--timings`. It settles nothing, so [`plan_emitted`] rejects the mode flags and `--cache-stats`.
@@ -247,6 +276,7 @@ const EMITTED_FLAGS: Vocabulary = Vocabulary {
     memo_flags: false,
     settled: false,
     stdin: true,
+    answers: false,
 };
 
 /// What a `settle-cases` command line asked for.
@@ -341,6 +371,17 @@ struct KernPlan<'a> {
     timings: bool,
 }
 
+/// What a `kern-inventory` command line asked for: the spec, the kern request (`-` for standard input), the canned-answer document to settle from instead of the walks, the two engine mode flags and the two diagnostics.
+struct InventoryPlan<'a> {
+    spec: &'a str,
+    request: &'a str,
+    answers: Option<&'a str>,
+    simulated_prospect: bool,
+    follower_prefer_slots: bool,
+    timings: bool,
+    cache_stats: bool,
+}
+
 /// What a `replay-emitted` command line asked for. `windows` is `-` for standard input. With `base_rows`, `windows` is a base of that many rows and `segments` the segments merged over it.
 struct EmittedPlan<'a> {
     windows: &'a str,
@@ -426,6 +467,12 @@ fn main() -> ExitCode {
             };
             resolve_kern(&plan)
         }
+        "kern-inventory" => {
+            let Some(plan) = plan_inventory(rest) else {
+                return usage();
+            };
+            kern_inventory(&plan)
+        }
         _ => return usage(),
     };
     match outcome {
@@ -477,6 +524,7 @@ fn scan_flags(rest: &[String], vocabulary: Vocabulary) -> Option<Flags<'_>> {
     let mut previous: Vec<(&str, &str)> = Vec::new();
     let mut windows: Vec<(&str, &str)> = Vec::new();
     let mut certificates: Vec<(&str, &str)> = Vec::new();
+    let mut answers: Option<&str> = None;
     let mut settled_only = false;
     let mut simulated_prospect = true;
     let mut follower_prefer_slots = true;
@@ -615,6 +663,13 @@ fn scan_flags(rest: &[String], vocabulary: Vocabulary) -> Option<Flags<'_>> {
                 return None;
             }
             certificates.push((token, path));
+        } else if vocabulary.answers
+            && let Some(path) = argument.strip_prefix("--settle-answers=")
+        {
+            if path.is_empty() || answers.is_some() {
+                return None;
+            }
+            answers = Some(path);
         } else if vocabulary.settled && argument == "--settled-only" {
             settled_only = true;
         } else if vocabulary.timings && argument == "--timings" {
@@ -724,6 +779,7 @@ fn scan_flags(rest: &[String], vocabulary: Vocabulary) -> Option<Flags<'_>> {
         previous,
         windows,
         certificates,
+        answers,
         settled_only,
         simulated_prospect,
         follower_prefer_slots,
@@ -977,6 +1033,26 @@ fn plan_kern(rest: &[String]) -> Option<KernPlan<'_>> {
     })
 }
 
+/// `-` for the spec is a usage error, as it is for `resolve-kern`, and so is `-` for the canned answers, since only the request may read from standard input.
+fn plan_inventory(rest: &[String]) -> Option<InventoryPlan<'_>> {
+    let flags = scan_flags(rest, INVENTORY_FLAGS)?;
+    let [spec, request] = flags.positionals.as_slice() else {
+        return None;
+    };
+    if *spec == "-" || flags.answers == Some("-") {
+        return None;
+    }
+    Some(InventoryPlan {
+        spec,
+        request,
+        answers: flags.answers,
+        simulated_prospect: flags.simulated_prospect,
+        follower_prefer_slots: flags.follower_prefer_slots,
+        timings: flags.timings,
+        cache_stats: flags.cache_stats,
+    })
+}
+
 /// The mode flags and `--cache-stats` are usage errors here, because the walk settles nothing, and so is `--segments=` without `--base-rows=`, since a merge counts every part.
 fn plan_emitted(rest: &[String]) -> Option<EmittedPlan<'_>> {
     let flags = scan_flags(rest, EMITTED_FLAGS)?;
@@ -1040,15 +1116,19 @@ fn read_input(path: &str) -> Result<String, String> {
     }
 }
 
-/// The inputs `resolve-kern` reads, each to its end before anything is checked: the spec, the request, and each join table the request names, in request order. Records the `spec_parse` and `kern_request` phases.
-fn read_kern_inputs(plan: &KernPlan<'_>, clock: &mut Timings) -> Result<KernInputs, String> {
+/// The inputs `resolve-kern` and `kern-inventory` read, each to its end before anything is checked: the spec at `spec`, the request at `request`, and each join table the request names, in request order. Records the `spec_parse` and `kern_request` phases.
+fn read_kern_inputs(
+    spec: &str,
+    request_path: &str,
+    clock: &mut Timings,
+) -> Result<KernInputs, String> {
     let started = Instant::now();
-    let index = read_index(plan.spec)?;
+    let index = read_index(spec)?;
     clock.record("spec_parse", started.elapsed());
     let reading = Instant::now();
-    let text = read_input(plan.request)?;
+    let text = read_input(request_path)?;
     let request =
-        kern_input::parse_request(&text).map_err(|error| format!("{}: {error}", plan.request))?;
+        kern_input::parse_request(&text).map_err(|error| format!("{request_path}: {error}"))?;
     drop(text);
     let mut joins = Vec::with_capacity(request.tables.len());
     for table in &request.tables {
@@ -1076,8 +1156,14 @@ struct KernInputs {
 /// Collects the kern stage's breaks and resolves the request's kern records over them ([`ams_kernel::kern_pairs::resolve`]), then writes the answer line: the breaks and the resolution, the authoring errors as `{"issues":…}`, or an invariant that fails as `{"internal":…}`, none of which is an error. Every input is read to its end before anything is checked ([`read_kern_inputs`]).
 fn resolve_kern(plan: &KernPlan<'_>) -> Result<(), String> {
     let mut clock = Timings::new(fanout::Report::timed(plan.timings));
-    let inputs = read_kern_inputs(plan, &mut clock)?;
+    let inputs = read_kern_inputs(plan.spec, plan.request, &mut clock)?;
     let (index, request) = (&inputs.index, &inputs.request);
+    if request.inventory.is_some() {
+        return Err(format!(
+            "{}: the request carries an inventory section, which resolve-kern does not read; kern-inventory does",
+            plan.request
+        ));
+    }
     let collecting = Instant::now();
     let collection = kern_breaks::Collection::new(index, request, &inputs.joins)
         .map_err(|error| format!("{}: {error}", plan.request))?;
@@ -1103,6 +1189,156 @@ fn resolve_kern(plan: &KernPlan<'_>) -> Result<(), String> {
     clock.record("kern_resolve", resolving.elapsed());
     write_lines(&[line])?;
     clock.finish("resolve_kern_total");
+    Ok(())
+}
+
+/// The features a table's configuration token names, or the message a batch settled under it fails with: a token that is not its features' canonical form ([`config_features`]) or names a feature the spec never mentions ([`feature_syms`]).
+fn table_features(index: &SpecIndex, spec: &str, token: &str) -> Result<Vec<Sym>, String> {
+    let names = config_features(token)
+        .ok_or_else(|| format!("{token} is not a configuration token in --configs= form"))?;
+    feature_syms(index, spec, &names)
+}
+
+/// The answer line for what `kern_inventory.KernInventoryError` carries: `{"inventory_error":…}`.
+fn refused_answer(message: &str) -> String {
+    format!("{{\"inventory_error\":{}}}\n", json_string(message))
+}
+
+/// Finds the witnesses through `settle`, wrapped as [`kern_ladder::GlyphSettle`] says, and writes the document over them, recording the `inventory_settle`, `inventory_ladder` and `inventory_document` phases. Returns the answer, the summary line and the document's bytes or the refusal's line, beside the settlement it ran; a fault is the error.
+fn witnessed<S: kern_ladder::Settle>(
+    ladder: &kern_ladder::Ladder<'_>,
+    cells: &mut kern_ladder::CellSpace<'_>,
+    settle: S,
+    clock: &mut Timings,
+) -> Result<(String, S), String> {
+    let mut glyphs =
+        kern_ladder::GlyphSettle::new(settle, ladder.request, cells, &ladder.inventory.marks);
+    let searching = Instant::now();
+    let found = kern_ladder::find_witnesses(ladder, cells, &mut glyphs);
+    let searched = searching.elapsed();
+    let answer = match found {
+        Err(kern_ladder::Failure::Fault(message)) => return Err(message),
+        Err(kern_ladder::Failure::Refused(message)) => refused_answer(&message),
+        Ok(witnesses) => {
+            clock.record("inventory_settle", witnesses.settling);
+            clock.record(
+                "inventory_ladder",
+                searched.saturating_sub(witnesses.settling),
+            );
+            let writing = Instant::now();
+            let answer = match kern_document::inventory_document(ladder, cells, &witnesses) {
+                Ok(document) => {
+                    let mut answer = kern_document::summary_line(&witnesses);
+                    answer.push('\n');
+                    answer.push_str(&document);
+                    answer
+                }
+                Err(kern_ladder::Failure::Refused(message)) => refused_answer(&message),
+                Err(kern_ladder::Failure::Fault(message)) => return Err(message),
+            };
+            clock.record("inventory_document", writing.elapsed());
+            answer
+        }
+    };
+    Ok((answer, glyphs.into_inner()))
+}
+
+/// Builds the kern inventory over a kern request with an inventory section: collects the breaks and resolves the records as `resolve-kern` does, finds the witnesses ([`ams_kernel::kern_ladder`]) settling texts through one walk per configuration or from the canned answers `--settle-answers=` names, and writes the answer: the summary line, then the document's bytes ([`ams_kernel::kern_document`]); or `resolve-kern`'s two error answers, or `{"inventory_error":…}` with what `kern_inventory.KernInventoryError` carries, none of which is an error. Every input, the canned answers included, is read to its end before anything is checked.
+fn kern_inventory(plan: &InventoryPlan<'_>) -> Result<(), String> {
+    let mut clock = Timings::new(fanout::Report {
+        timings: plan.timings,
+        cache_stats: plan.cache_stats,
+        heap: false,
+    });
+    let inputs = read_kern_inputs(plan.spec, plan.request, &mut clock)?;
+    let answers = match plan.answers {
+        Some(path) => {
+            let text = read_input(path)?;
+            Some(
+                kern_input::parse_settle_answers(&text)
+                    .map_err(|error| format!("{path}: {error}"))?,
+            )
+        }
+        None => None,
+    };
+    let (index, request) = (&inputs.index, &inputs.request);
+    let Some(inventory) = &request.inventory else {
+        return Err(format!(
+            "{}: the request carries no inventory section, which kern-inventory reads",
+            plan.request
+        ));
+    };
+    let collecting = Instant::now();
+    let collection = kern_breaks::Collection::new(index, request, &inputs.joins)
+        .map_err(|error| format!("{}: {error}", plan.request))?;
+    let collected = collection.collect();
+    clock.record("kern_breaks", collecting.elapsed());
+    let collected = match collected {
+        Ok(collected) => collected,
+        Err(message) => {
+            write_lines(&[kern_breaks::internal_answer(&message)])?;
+            clock.finish("kern_inventory_total");
+            return Ok(());
+        }
+    };
+    let resolving = Instant::now();
+    let resolution = match kern_pairs::resolve(index, request, collection.configs(), &collected)
+        .map_err(|error| format!("{}: {error}", plan.request))?
+    {
+        kern_pairs::Outcome::Issues(issues) => {
+            write_lines(&[kern_pairs::issues_answer(collection.configs(), &issues)])?;
+            clock.finish("kern_inventory_total");
+            return Ok(());
+        }
+        kern_pairs::Outcome::Resolved(resolution) => resolution,
+    };
+    clock.record("kern_resolve", resolving.elapsed());
+    let mut cells = kern_ladder::CellSpace::new(index, request)
+        .map_err(|error| format!("{}: {error}", plan.request))?;
+    let ladder = kern_ladder::Ladder {
+        index,
+        request,
+        inventory,
+        joins: &inputs.joins,
+        configs: collection.configs(),
+        collected: &collected,
+        resolution: &resolution,
+    };
+    let answer = match (answers, plan.answers) {
+        (Some(answers), Some(path)) => {
+            let canned = kern_ladder::CannedSettle::new(answers, &mut cells)
+                .map_err(|error| format!("{path}: {error}"))?;
+            witnessed(&ladder, &mut cells, canned, &mut clock)
+                .map_err(|error| format!("{path}: {error}"))?
+                .0
+        }
+        _ => {
+            let modes = EngineModes {
+                simulated_prospect: plan.simulated_prospect,
+                follower_prefer_slots: plan.follower_prefer_slots,
+                ..EngineModes::default()
+            };
+            let configs = request
+                .tables
+                .iter()
+                .map(|table| {
+                    (
+                        table.config.clone(),
+                        table_features(index, plan.spec, &table.config),
+                    )
+                })
+                .collect();
+            let walks = kern_ladder::WalkSettle::new(index, modes, configs);
+            let (answer, walks) = witnessed(&ladder, &mut cells, walks, &mut clock)
+                .map_err(|error| format!("{}: {error}", plan.request))?;
+            if plan.cache_stats {
+                clock.extend(walks.cache_stats());
+            }
+            answer
+        }
+    };
+    write_out(&answer)?;
+    clock.finish("kern_inventory_total");
     Ok(())
 }
 
@@ -2175,8 +2411,48 @@ mod tests {
             &["spec.json", "-", "--deep-classes-off"],
             &["spec.json", "-", "--config=default"],
             &["spec.json", "-", "--configs=default"],
+            &["spec.json", "-", "--settle-answers=answers.json"],
         ] {
             assert!(plan_kern(&owned(refused)).is_none(), "{refused:?}");
+        }
+    }
+
+    /// A kern inventory (`kern-inventory`) names its spec and its request (`-` for standard input), and takes the canned answers once, the two mode flags and both diagnostics; any configuration, the grain flag, `-` for the spec or the answers, and a second or empty answers path are refused.
+    #[test]
+    fn a_kern_inventory_names_its_spec_its_request_and_its_canned_answers() {
+        let arguments = owned(&[
+            "spec.json",
+            "-",
+            "--settle-answers=/dev/fd/7",
+            "--candidacy-prospect",
+            "--timings",
+            "--cache-stats",
+        ]);
+        let plan = plan_inventory(&arguments).expect("a timed inventory from canned answers");
+        assert_eq!(
+            (plan.spec, plan.request, plan.answers),
+            ("spec.json", "-", Some("/dev/fd/7"))
+        );
+        assert!(!plan.simulated_prospect && plan.follower_prefer_slots);
+        assert!(plan.timings && plan.cache_stats);
+        let bare = owned(&["/dev/fd/5", "request.json"]);
+        let plan = plan_inventory(&bare).expect("a bare inventory");
+        assert_eq!(plan.answers, None);
+        assert!(plan.simulated_prospect && plan.follower_prefer_slots);
+        assert!(!plan.timings && !plan.cache_stats);
+        for refused in [
+            &["spec.json"][..],
+            &["spec.json", "-", "extra"],
+            &["-", "request.json"],
+            &["spec.json", "-", "--settle-answers=-"],
+            &["spec.json", "-", "--settle-answers="],
+            &["spec.json", "-", "--settle-answers=a", "--settle-answers=b"],
+            &["spec.json", "-", "--deep-classes-off"],
+            &["spec.json", "-", "--config=default"],
+            &["spec.json", "-", "--configs=default"],
+            &["spec.json", "-", "--threads=2"],
+        ] {
+            assert!(plan_inventory(&owned(refused)).is_none(), "{refused:?}");
         }
     }
 }

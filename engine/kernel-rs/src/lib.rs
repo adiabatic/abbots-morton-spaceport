@@ -1,6 +1,6 @@
 //! The `ams-kernel` library: every module the binary is built from. `main.rs` describes what the binary does and which Python modules define its interface.
 //!
-//! `parse::parse_spec` reads an `ams-spec/1` dump into the interned model, and `emit` writes the model back out in canonical form. Outside tests, `parse` and `kern_input` hold the crate's only `serde_json::Value`s, and each drops its value before it returns its model: `parse_spec` the spec's, `kern_input::parse_request` the kern request's. `emit` and `kern_input::emit_request` therefore have only the model to write from, so a byte-identical `spec-echo` or `kern-echo` shows the parse lost nothing.
+//! `parse::parse_spec` reads an `ams-spec/1` dump into the interned model, and `emit` writes the model back out in canonical form. Outside tests, `parse` and `kern_input` hold the crate's only `serde_json::Value`s, and each drops its value before it returns its model: `parse_spec` the spec's, `kern_input::parse_request` the kern request's and `kern_input::parse_settle_answers` a canned-answer document's. `emit` and `kern_input::emit_request` therefore have only the model to write from, so a byte-identical `spec-echo` or `kern-echo` shows the parse lost nothing.
 
 #![forbid(unsafe_code)]
 
@@ -20,7 +20,9 @@ pub mod guard;
 pub mod hash;
 pub mod index;
 pub mod kern_breaks;
+pub mod kern_document;
 pub mod kern_input;
+pub mod kern_ladder;
 pub mod kern_pairs;
 pub mod kern_records;
 pub mod kern_sides;

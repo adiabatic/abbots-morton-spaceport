@@ -27,6 +27,8 @@
 - `rune_pairs`: every rune pair with a facing pair or a joined group: `lead` and `follow` (rune indexes), `pairs`, `rep` (the representative facing pair, null with none), `rep_member` (the two glyphs the two letters settle to alone where they break, or else the representative's `member`; null with no representative), `joined`, and `manual` (the Manual texts in which the two runes meet).
 
 Run `uv run python -m engine.pipeline.kern_inventory --out PATH` to build it over the tables and the font under `engine/out/build` without a build, for development. It stamps the inventory with the tables' own stamp, since an edit to this module moves the stamp the sources on disk give.
+
+The crate builds the same document in one `kern-inventory` process (`inventory_by_crate`, through `kernel_exec.kern_inventory`), which no build step runs; `engine/pipeline/inventory_parity.py` holds its bytes equal to `find_witnesses` and `inventory_document`'s.
 """
 
 from __future__ import annotations
@@ -1348,6 +1350,49 @@ def write_inventory(
         pairs=len(resolution.pairs),
         sources=witnesses.sources(),
         settled=counted[0],
+    )
+
+
+def inventory_by_crate(
+    spec: ResolvedSpec,
+    tables: Mapping[str, object],
+    cell_glyphs: Mapping[CellId, GlyphRecord],
+    ss10_copies: Mapping[str, str] | None,
+    stamp: Mapping[str, str],
+    words: Sequence[tuple[int, ...]],
+    marks: Mapping[str, int],
+    *,
+    answers: Iterable[tuple[str | None, Sequence[int], Sequence[Slot] | None]] | None = None,
+    unlisted: str = "refused",
+    cargo: bool = True,
+) -> tuple[bytes, InventoryOutcome]:
+    """Return `kern-inventory.json`'s bytes, its trailing newline included, and the counts `write_inventory`'s outcome reports, built by the crate's `kern-inventory` (`kernel_exec.kern_inventory`) over the inputs `kern.resolve` takes, the Manual's words (`manual_words`), each kern glyph's code point (`glyph_codepoints`) and the stamp (`inventory_stamp`). The crate resolves the kern records again, runs the ladder `find_witnesses` runs, settling through the kernel or, with `answers`, from a stand-in's canned answers (`kernel_io.settle_answers_json`), and writes the document `inventory_document` lays out. Raises as `kern.resolve` does for the resolution (`kern.KernInternalError`, then a configuration mismatch, then `kern.KernError`), and `KernInventoryError` with the message `find_witnesses` or `inventory_document` raises. No build step calls it: `write_inventory` builds the document in Python, and `engine/pipeline/inventory_parity.py` holds the two equal."""
+    _sources, _realized, inputs = kern._crate_inputs(spec, tables, cell_glyphs, ss10_copies)
+    from engine.pipeline import kernel_exec
+
+    answer = kernel_exec.kern_inventory(
+        spec,
+        *inputs,
+        words=words,
+        marks=marks,
+        stamp=stamp,
+        answers=answers,
+        unlisted=unlisted,
+        cargo=cargo,
+    )
+    if answer.internal is not None:
+        raise kern.KernInternalError(answer.internal)
+    if answer.issues is not None:
+        kern._check_configs(spec, tables, answer.configs)
+        raise kern.KernError(answer.issues)
+    if answer.refused is not None:
+        raise KernInventoryError(answer.refused)
+    return answer.document, InventoryOutcome(
+        kept=False,
+        texts=answer.texts,
+        pairs=answer.pairs,
+        sources=dict(answer.sources),
+        settled=answer.settled,
     )
 
 

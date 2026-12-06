@@ -383,8 +383,14 @@ def _kerned_mini() -> ResolvedSpec:
     )
 
 
-def _kern_request(subject: ResolvedSpec) -> str:
-    """A kern request over `subject`: its kern records, the isolated cells of its first two runes as minted cells and its third's as a realized one, each with the glyph record `geometry.realize` gives it, a table whose head lists two of them under every key but one, a table handed alone, and an ss10 copy of each."""
+INVENTORY = kernel_io.inventory_section(
+    [(0xE670, 0x200C, 0xE652), (0x2E,)], {"period": 0x2E}, {"tables": "tables-é", "manual": "manual"}
+)
+"""An inventory section for `_kerned_mini`, whose one kern glyph is the period: two of the Manual's words, the period's code point, and a stamp with a character outside ASCII."""
+
+
+def _kern_request(subject: ResolvedSpec, inventory: dict | None = None) -> str:
+    """A kern request over `subject`: its kern records, the isolated cells of its first two runes as minted cells and its third's as a realized one, each with the glyph record `geometry.realize` gives it, a table whose head lists two of them under every key but one, a table handed alone, an ss10 copy of each, and the inventory section `inventory`."""
     from engine.pipeline import geometry, surface
     from engine.pipeline import table as table_module
     from engine.pipeline.settle import cell_label
@@ -407,10 +413,49 @@ def _kern_request(subject: ResolvedSpec) -> str:
     beside["namer_dot_after"] = None
     tables = [("default", "/dev/fd/9", beside), ("ss03", "joins-ss03.tsv", None)]
     ss10 = [(f"{cell.rune}.ss10", index) for index, (cell, _record) in enumerate(cells)]
-    return kernel_io.kern_request_json(subject, cells[:2], cells[2:], tables, ss10)
+    return kernel_io.kern_request_json(subject, cells[:2], cells[2:], tables, ss10, inventory)
 
 
 class TestTheKernRequest:
+    def test_the_inventory_section_follows_the_copies_and_is_null_for_a_resolution(self):
+        """The request's keys come in the crate's order, the inventory section last: `null` for a resolution, and for an inventory the Manual's words as code point lists, each kern glyph's code point and the stamp's two parts."""
+        assert list(json.loads(_kern_request(_kerned_mini()))) == [
+            "format",
+            "kern",
+            "cells",
+            "realized",
+            "tables",
+            "ss10",
+            "inventory",
+        ]
+        assert json.loads(_kern_request(_kerned_mini()))["inventory"] is None
+        assert json.loads(_kern_request(_kerned_mini(), INVENTORY))["inventory"] == {
+            "words": [[0xE670, 0x200C, 0xE652], [0x2E]],
+            "marks": {"period": 0x2E},
+            "stamp": {"tables": "tables-é", "manual": "manual"},
+        }
+
+    def test_the_canned_answers_spell_each_slot_as_settle_texts_does(self):
+        """A canned-answer document names its configuration or `null` for every one, the text's code points and its slots, a cell as `[rune, stance, entry, exit, [adjustments]]` and a boundary as its label, or `null` for a refusal; an `unlisted` other than `refused` or `error` is refused."""
+        from engine.pipeline.model import CellId
+
+        cell = CellId("qsIt", "sole", None, "baseline", ("locked",))
+        document = json.loads(
+            kernel_io.settle_answers_json(
+                [(None, (0xE670, 0x200C), [cell, "uni200C"]), ("ss03", (0xE670,), None)], unlisted="error"
+            )
+        )
+        assert document == {
+            "format": kernel_io.SETTLE_ANSWERS_FORMAT,
+            "unlisted": "error",
+            "answers": [
+                [None, [0xE670, 0x200C], [["qsIt", "sole", None, "baseline", ["locked"]], "uni200C"]],
+                ["ss03", [0xE670], None],
+            ],
+        }
+        with pytest.raises(ValueError, match="unlisted"):
+            kernel_io.settle_answers_json([], unlisted="ignored")
+
     def test_the_request_carries_the_kern_records_the_dump_leaves_out(self):
         """The kern payload holds every rune's kern block in the spec's order, the kern glyphs and the kern groups, and the spec dump of the same spec holds none of them."""
         kerned = _kerned_mini()
@@ -427,14 +472,14 @@ class TestTheKernRequest:
         assert text == json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=True)
 
 
-@pytest.mark.parametrize("case", ["mini", "live"])
+@pytest.mark.parametrize("case", ["mini", "inventory", "live"])
 class TestTheCrateEchoesTheKernRequestByteForByte:
-    """Checks that the crate's kern request ingest loses nothing, as the spec-echo test checks the dump's: `kern-echo` parses the request into the crate's model and emits it again from that model alone, so a `KernRecord`, `KernFollower`, `KernGlyph`, `KernGroup` or `GlyphRecord` field the crate does not carry, or a request key it reads otherwise, shows up as a byte difference. The mini case carries a kern record of every key, a kern glyph and a kern group (`_kerned_mini`); the live case every kern record of the live alphabet."""
+    """Checks that the crate's kern request ingest loses nothing, as the spec-echo test checks the dump's: `kern-echo` parses the request into the crate's model and emits it again from that model alone, so a `KernRecord`, `KernFollower`, `KernGlyph`, `KernGroup` or `GlyphRecord` field the crate does not carry, or a request key it reads otherwise, shows up as a byte difference. The mini case carries a kern record of every key, a kern glyph and a kern group (`_kerned_mini`); the inventory case the same with an inventory section (`INVENTORY`); the live case every kern record of the live alphabet."""
 
     def test_the_request_comes_back_out_of_the_binary_unchanged(self, case, live_spec, tmp_path):
-        subject = _kerned_mini() if case == "mini" else live_spec
+        subject = live_spec if case == "live" else _kerned_mini()
         path = tmp_path / f"kern-request-{case}.json"
-        path.write_text(_kern_request(subject) + "\n")
+        path.write_text(_kern_request(subject, INVENTORY if case == "inventory" else None) + "\n")
         kernel_exec.ensure_built()
         finished = kernel_exec._run_kernel(
             [str(kernel_exec.BINARY), "kern-echo", str(path)], "kern-echo", timeout=kernel_exec.TIMEOUT

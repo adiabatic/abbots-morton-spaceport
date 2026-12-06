@@ -2648,4 +2648,331 @@ fn a_kern_resolution_refuses_a_malformed_command_line_and_fails_on_malformed_inp
         &undeclared,
         "undeclared.json: the cell qsNo.loop names the height top, which the registry does not declare",
     );
+    let inventoried = root.join("inventoried.json");
+    std::fs::write(
+        &inventoried,
+        inventory_request(&[], &[("default", joins.as_path(), "null")], &[]),
+    )
+    .expect("the scratch takes it");
+    failed(
+        &spec,
+        &inventoried,
+        "inventoried.json: the request carries an inventory section, which resolve-kern does not read",
+    );
+}
+
+/// [`resolved_request`] with an inventory section over the Manual's `words`, the period typed with U+002E and the stamp `tables-1`, `manual-1`.
+fn inventory_request(
+    records: &[String],
+    tables: &[(&str, &Path, &str)],
+    words: &[&[u32]],
+) -> String {
+    use ams_kernel::kern_input::fixtures::inventory;
+
+    let request = resolved_request(records, &[], tables);
+    let section = inventory(words, &[("period", 0x2E)], ("tables-1", "manual-1"));
+    let opened = request
+        .strip_suffix(",\"inventory\":null}")
+        .expect("a resolution's request ends in its empty inventory section");
+    format!("{opened},\"inventory\":{section}}}")
+}
+
+/// A canned-answer document over `answers`, each `(text, slots)` answered under every configuration, slots as JSON.
+fn canned(unlisted: &str, answers: &[(&[u32], &str)]) -> String {
+    let entries: Vec<String> = answers
+        .iter()
+        .map(|(text, slots)| {
+            let points: Vec<String> = text.iter().map(u32::to_string).collect();
+            format!("[null,[{}],{slots}]", points.join(","))
+        })
+        .collect();
+    format!(
+        r#"{{"format":"ams-settle-answers/1","unlisted":"{unlisted}","answers":[{}]}}"#,
+        entries.join(",")
+    )
+}
+
+/// The summary line and the document of a `kern-inventory` answer.
+fn inventory_answer(stdout: &[u8]) -> (serde_json::Value, serde_json::Value, String) {
+    let text = String::from_utf8(stdout.to_vec()).expect("the answer is UTF-8");
+    let (summary, document) = text
+        .split_once('\n')
+        .expect("a summary line and the document");
+    assert!(
+        document.ends_with('\n') && document.lines().count() == 1,
+        "{document}"
+    );
+    (
+        serde_json::from_str(summary).expect("the summary is JSON"),
+        serde_json::from_str(document).expect("the document is JSON"),
+        document.to_owned(),
+    )
+}
+
+/// `kern-inventory` answers a summary line and then the document, one line with its newline. From canned answers, ·It·Tea, settling to its two letters' cells, witnesses ·It before ·Tea, the period meets ·Tea under the overlay, and every pair with no text is bare. The kernel's own walks settle ·It·Tea the same way; the request reads alike from standard input; `--timings` writes the run's phases and leaves the answer alone; and `--cache-stats` writes each walk's lines.
+#[test]
+fn a_kern_inventory_answers_a_summary_and_the_document() {
+    let root = scratch("cli-kern-inventory");
+    let spec = root.join("spec.json");
+    std::fs::write(&spec, fixtures::kern_dump(true)).expect("the scratch takes a spec");
+    let joins = joins_at(&root, "default", &[("qsIt", "qsTea", "break")]);
+    let beside = kern_beside();
+    let tables = [("default", joins.as_path(), beside.as_str())];
+    let request = root.join("request.json");
+    std::fs::write(
+        &request,
+        inventory_request(&[], &tables, &[&[0xE670, 0xE652]]),
+    )
+    .expect("the scratch takes a request");
+    let answers = root.join("answers.json");
+    std::fs::write(
+        &answers,
+        canned(
+            "refused",
+            &[(
+                &[0xE670, 0xE652],
+                r#"[["qsIt","sole",null,null,[]],["qsTea","full",null,null,[]]]"#,
+            )],
+        ),
+    )
+    .expect("the scratch takes the answers");
+    let answer_flag = format!("--settle-answers={}", word(&answers));
+    let built = run(&["kern-inventory", word(&spec), word(&request), &answer_flag]);
+    assert_eq!(built.status.code(), Some(0), "{}", stderr_of(&built));
+    assert!(built.stderr.is_empty(), "{}", stderr_of(&built));
+    let (summary, document, text) = inventory_answer(&built.stdout);
+    let pairs = document["pairs"].as_array().expect("pairs").len();
+    assert_eq!(summary["pairs"], serde_json::json!(pairs));
+    assert_eq!(
+        summary["texts"],
+        document["texts"].as_array().expect("texts").len()
+    );
+    let sources = summary["sources"].as_object().expect("sources");
+    assert_eq!(sources["manual"], 1, "{summary}");
+    assert!(
+        sources.contains_key("bare") && sources.contains_key("ss10"),
+        "{summary}"
+    );
+    assert_eq!(document["format"], "ams-kern-inventory/1");
+    assert_eq!(
+        document["stamp"],
+        serde_json::json!({"tables": "tables-1", "manual": "manual-1"})
+    );
+    assert_eq!(
+        document["configs"],
+        serde_json::json!(["default", "ss10", "ss12"])
+    );
+    let runes: Vec<&str> = document["runes"]
+        .as_array()
+        .expect("runes")
+        .iter()
+        .map(|rune| rune["label"].as_str().expect("a label"))
+        .collect();
+    assert_eq!(runes, ["·Tea", "·No", "·It", "."]);
+    assert!(
+        text.contains("\"label\":\"·Tea\""),
+        "non-ASCII is written as itself"
+    );
+    assert_eq!(document["texts"][0]["notation"], "·It | ·Tea");
+
+    let piped = Command::new(KERNEL)
+        .args(["kern-inventory", word(&spec), "-", &answer_flag])
+        .stdin(std::fs::File::open(&request).expect("the request opens"))
+        .output()
+        .expect("the binary runs on a pipe");
+    assert_eq!(piped.status.code(), Some(0), "{}", stderr_of(&piped));
+    assert_eq!(piped.stdout, built.stdout, "stdin and the file read alike");
+
+    let walked = run(&["kern-inventory", word(&spec), word(&request)]);
+    assert_eq!(walked.status.code(), Some(0), "{}", stderr_of(&walked));
+    let (walked_summary, walked_document, _) = inventory_answer(&walked.stdout);
+    assert_eq!(walked_document["texts"][0], document["texts"][0]);
+    assert!(walked_summary["settled"].as_u64().expect("a count") > 1);
+
+    let timed = run(&[
+        "kern-inventory",
+        word(&spec),
+        word(&request),
+        &answer_flag,
+        "--timings",
+    ]);
+    assert_eq!(timed.stdout, built.stdout);
+    let phases: Vec<String> = stderr_of(&timed)
+        .lines()
+        .map(|line| timing_phase(line).to_owned())
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "spec_parse",
+            "kern_request",
+            "kern_breaks",
+            "kern_resolve",
+            "inventory_settle",
+            "inventory_ladder",
+            "inventory_document",
+            "kern_inventory_total"
+        ]
+    );
+    let stats = run(&[
+        "kern-inventory",
+        word(&spec),
+        word(&request),
+        "--cache-stats",
+    ]);
+    assert_eq!(stats.stdout, walked.stdout);
+    assert!(
+        stderr_of(&stats)
+            .lines()
+            .any(|line| line.starts_with("[c] default walk_memo ")),
+        "{}",
+        stderr_of(&stats)
+    );
+}
+
+/// What `kern_inventory.KernInventoryError` carries is answered as `{"inventory_error":…}`, a break no facing pair holds here; a resolution that does not resolve answers `resolve-kern`'s `{"configs","issues"}`, and a failed invariant its `{"internal"}`; each with exit 0.
+#[test]
+fn a_kern_inventory_answers_a_refusal_and_resolve_kern_s_error_answers() {
+    use ams_kernel::kern_records::fixtures::{BARE, record};
+
+    let root = scratch("cli-kern-inventory-errors");
+    let spec = root.join("spec.json");
+    std::fs::write(&spec, fixtures::kern_dump(true)).expect("the scratch takes a spec");
+    let joins = joins_at(&root, "default", &[("qsIt", "qsTea", "break")]);
+    let beside = kern_beside();
+    let tables = [("default", joins.as_path(), beside.as_str())];
+    let request = root.join("request.json");
+    std::fs::write(
+        &request,
+        inventory_request(&[], &tables, &[&[0xE666, 0xE652]]),
+    )
+    .expect("the scratch takes a request");
+    let answers = root.join("answers.json");
+    std::fs::write(
+        &answers,
+        canned(
+            "refused",
+            &[(
+                &[0xE666, 0xE652],
+                r#"[["qsNo","loop",null,null,[]],["qsTea","full",null,null,[]]]"#,
+            )],
+        ),
+    )
+    .expect("the scratch takes the answers");
+    let answer_flag = format!("--settle-answers={}", word(&answers));
+    let answered = |request: &Path| {
+        let output = run(&["kern-inventory", word(&spec), word(request), &answer_flag]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+        let line = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(line.ends_with('\n') && line.lines().count() == 1, "{line}");
+        serde_json::from_str::<serde_json::Value>(&line).expect("the answer is JSON")
+    };
+    assert_eq!(
+        answered(&request),
+        serde_json::json!({"inventory_error": "E666:E652 breaks between qsNo.loop and qsTea.full under default, which no facing pair holds"})
+    );
+    let stale = [record(
+        "qsIt",
+        r#""family":["qsNo"]"#,
+        -1,
+        BARE,
+        Some("kern[0]"),
+    )];
+    std::fs::write(&request, inventory_request(&stale, &tables, &[]))
+        .expect("the scratch takes it");
+    let unmatched = answered(&request);
+    assert_eq!(unmatched["issues"][0][0], "E-KERN-UNMATCHED", "{unmatched}");
+    let broken = joins_at(&root, "default", &[("qsIt.ex", "qsNo", "break")]);
+    std::fs::write(
+        &request,
+        inventory_request(&[], &[("default", broken.as_path(), "null")], &[]),
+    )
+    .expect("the scratch takes it");
+    assert!(
+        answered(&request)["internal"]
+            .as_str()
+            .is_some_and(|message| message.contains("a row is a break exactly when")),
+    );
+}
+
+/// A `kern-inventory` command line without its two positionals, with `-` for the spec or the answers, or with a flag it does not take is a usage error (exit 2). A request with no inventory section, canned answers that do not open or parse, and a text the canned answers lack when their `unlisted` is `error` exit 1 with a message naming the file, and write no answer.
+#[test]
+fn a_kern_inventory_refuses_a_malformed_command_line_and_fails_on_malformed_input() {
+    let root = scratch("cli-kern-inventory-usage");
+    let spec = root.join("spec.json");
+    std::fs::write(&spec, fixtures::kern_dump(true)).expect("the scratch takes a spec");
+    let joins = joins_at(&root, "default", &[("qsIt", "qsTea", "break")]);
+    let request = root.join("request.json");
+    std::fs::write(
+        &request,
+        inventory_request(&[], &[("default", joins.as_path(), "null")], &[]),
+    )
+    .expect("the scratch takes a request");
+    let answers = root.join("answers.json");
+    std::fs::write(&answers, canned("refused", &[])).expect("the scratch takes the answers");
+    let answer_flag = format!("--settle-answers={}", word(&answers));
+    let fine = run(&["kern-inventory", word(&spec), word(&request), &answer_flag]);
+    assert_eq!(fine.status.code(), Some(0), "{}", stderr_of(&fine));
+    for tail in [
+        vec![word(&spec)],
+        vec![word(&spec), word(&request), word(&request)],
+        vec!["-", word(&request)],
+        vec![word(&spec), word(&request), "--settle-answers=-"],
+        vec![word(&spec), word(&request), "--settle-answers="],
+        vec![word(&spec), word(&request), "--deep-classes-off"],
+        vec![word(&spec), word(&request), "--config=default"],
+        vec![word(&spec), word(&request), "--configs=default"],
+        vec![word(&spec), word(&request), "--threads=2"],
+    ] {
+        let mut arguments = vec!["kern-inventory"];
+        arguments.extend(&tail);
+        let output = run(&arguments);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{tail:?} is a usage error: {}",
+            stderr_of(&output)
+        );
+    }
+    let failed = |request: &Path, flag: &str, named: &str| {
+        let output = run(&["kern-inventory", word(&spec), word(request), flag]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
+        assert!(output.stdout.is_empty());
+        assert!(
+            stderr_of(&output).contains(named),
+            "{named}: {}",
+            stderr_of(&output)
+        );
+    };
+    let plain = root.join("plain.json");
+    std::fs::write(
+        &plain,
+        resolved_request(&[], &[], &[("default", joins.as_path(), "null")]),
+    )
+    .expect("the scratch takes it");
+    failed(
+        &plain,
+        &answer_flag,
+        "plain.json: the request carries no inventory section",
+    );
+    failed(
+        &request,
+        &format!("--settle-answers={}", word(&root.join("absent.json"))),
+        "absent.json",
+    );
+    let malformed = root.join("malformed.json");
+    std::fs::write(&malformed, "{\"format\":\"ams-settle-answers/1\"}")
+        .expect("the scratch takes it");
+    failed(
+        &request,
+        &format!("--settle-answers={}", word(&malformed)),
+        "malformed.json",
+    );
+    let strict = root.join("strict.json");
+    std::fs::write(&strict, canned("error", &[])).expect("the scratch takes it");
+    failed(
+        &request,
+        &format!("--settle-answers={}", word(&strict)),
+        "strict.json: the canned answers hold no answer for the text",
+    );
 }

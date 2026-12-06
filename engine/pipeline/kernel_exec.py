@@ -16,6 +16,8 @@ The table build's width is limited by memory, because a live configuration holds
 
 `resolve_kern` is the kern stage's resolution (`kern.resolve`): one `resolve-kern` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and every configuration's join rows, each on a pipe of its own, and answers every break with the configurations that reach it, merged and in the three maps the kern inventory reads a facing pair's reach from, then the sides and the facing pairs, or the authoring errors, or the message of an invariant of the stage that fails. It returns plain data (`ResolvedKern`), since this module imports neither `kern` nor `kern_inventory`. Its caller says whether it may build the crate first: with `cargo` false it runs the binary already built and never cargo, and a missing binary raises `KernelRunError`, which is how the review server's kern routes call it.
 
+`kern_inventory` is the kern inventory's crate path (`kern_inventory.inventory_by_crate`), which no build step runs: one `kern-inventory` process reads what `resolve-kern` reads and the request's inventory section, resolves the records again, finds every witness, settling each candidate text through one settled-window walk per configuration that it keeps for the run, and answers a summary line and then the document's bytes (`KernInventory`). A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.settle_answers_json`).
+
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
 
 The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement, every named configuration in one process. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_windows` asks the crate for the settled record alone (seven tab-separated fields under `--settled-only`) and decodes each straight to a `Settled`. The conform walker and the ligature outgoing check use it because they need only outcomes, not traces. Like `settle_sequences`, it takes an `on_error` argument, so a caller prefilling windows it may never read can get `None` for a refused window and keep the rest of the batch, and its `tolerate` argument gives `None` for only the refusal buckets it names. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. `settle_texts` is what the kern inventory's witness ladder calls (`kern_inventory.kernel_settle`): one `settle-texts` process settles a whole batch of texts, given as code points, front to back through the crate's settled-window walk, tokenizing and forming them there, so a batch costs one process however long its texts are, and it answers each text's slots, or None for a text it refuses. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
@@ -1832,7 +1834,7 @@ KernTableInput = tuple[str, Iterable[table.JoinRow], object | None]
 """One configuration as `resolve_kern` takes it: the configuration, its join rows, and its decision table or None."""
 
 
-def _run_kern(
+def _kern_output(
     verb: str,
     spec: ResolvedSpec,
     cells: Sequence[tuple[CellId, GlyphRecord]],
@@ -1841,8 +1843,11 @@ def _run_kern(
     ss10: Sequence[tuple[str, int]],
     *,
     cargo: bool,
-) -> tuple[object, bytes, list[CellId]]:
-    """Run `verb` over one kern request as `resolve_kern` says, and return its answer parsed, its bytes, and the cells its indexes count through: `cells`, `realized`, then the spec's kern glyphs. A failure the CLI contract distinguishes, or an answer that is not JSON, raises `KernelRunError`."""
+    inventory: Mapping[str, Any] | None = None,
+    answers: bytes | None = None,
+    flags: Sequence[str] = (),
+) -> bytes:
+    """Run `verb` over one kern request as `resolve_kern` says, with the inventory section `inventory` (`kernel_io.inventory_section`), the canned-answer document `answers` on a pipe of its own named by `--settle-answers=`, and `flags` after the two positionals, and return its standard output. A failure the CLI contract distinguishes raises `KernelRunError`."""
     if cargo:
         ensure_built()
     elif not BINARY.is_file():
@@ -1858,6 +1863,8 @@ def _run_kern(
     }
     for config, rows, _decision in tables:
         inputs[f"joins {config}"] = _feed_bytes(table.join_tsv(config, rows).encode())
+    if answers is not None:
+        inputs["answers"] = _feed_bytes(answers)
     with _InheritedPipes(inputs, stdin="request") as pipes:
         request.append(
             kernel_io.kern_request_bytes(
@@ -1869,9 +1876,12 @@ def _run_kern(
                     for config, _rows, decision in tables
                 ],
                 ss10,
+                inventory,
             )
         )
-        arguments = [str(BINARY), verb, pipes.path("spec"), "-"]
+        arguments = [str(BINARY), verb, pipes.path("spec"), "-", *flags]
+        if answers is not None:
+            arguments.append(f"--settle-answers={pipes.path('answers')}")
         finished, _peaks = _run_kernel_reaped(arguments, verb, timeout=TIMEOUT, pipes=pipes)
     errors = finished.stderr.decode(errors="replace").strip()
     if finished.returncode == 2:
@@ -1882,16 +1892,60 @@ def _run_kern(
         raise KernelRunError(f"the kernel exited {finished.returncode} on {verb}: {errors}")
     if errors:
         raise KernelRunError(f"the kernel wrote to stderr on a clean {verb} exit: {errors}")
-    try:
-        answer = json.loads(finished.stdout)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise KernelRunError(f"the kernel's {verb} answer is not JSON: {error}") from None
-    cells_of = [
+    return finished.stdout
+
+
+def _kern_cells(
+    spec: ResolvedSpec,
+    cells: Sequence[tuple[CellId, GlyphRecord]],
+    realized: Sequence[tuple[CellId, GlyphRecord]],
+) -> list[CellId]:
+    """The cells a kern answer's indexes count through: `cells`, `realized`, then the spec's kern glyphs."""
+    return [
         *(cell for cell, _record in cells),
         *(cell for cell, _record in realized),
         *(kern_glyph_cell(name) for name in spec.kern_glyphs),
     ]
-    return answer, finished.stdout, cells_of
+
+
+def _run_kern(
+    verb: str,
+    spec: ResolvedSpec,
+    cells: Sequence[tuple[CellId, GlyphRecord]],
+    realized: Sequence[tuple[CellId, GlyphRecord]],
+    tables: Sequence[KernTableInput],
+    ss10: Sequence[tuple[str, int]],
+    *,
+    cargo: bool,
+) -> tuple[object, bytes, list[CellId]]:
+    """Run `verb` over one kern request as `resolve_kern` says (`_kern_output`), and return its answer parsed, its bytes, and the cells its indexes count through (`_kern_cells`). An answer that is not JSON raises `KernelRunError`."""
+    stdout = _kern_output(verb, spec, cells, realized, tables, ss10, cargo=cargo)
+    try:
+        answer = json.loads(stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise KernelRunError(f"the kernel's {verb} answer is not JSON: {error}") from None
+    return answer, stdout, _kern_cells(spec, cells, realized)
+
+
+def _issues_of(answer: Mapping[str, Any], verb: str) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
+    """The configurations and the authoring errors of a `{"configs": [...], "issues": [[code, message], ...]}` answer: distinct names, and nonempty `[code, message]` pairs. Anything else raises `KernelRunError`."""
+    configs, issues = answer["configs"], answer["issues"]
+    if (
+        not isinstance(configs, list)
+        or not all(isinstance(config, str) for config in configs)
+        or len(set(configs)) != len(configs)
+    ):
+        raise KernelRunError(f"{verb} named its configurations {configs!r:.200}, not distinct names")
+    if (
+        not isinstance(issues, list)
+        or not issues
+        or not all(
+            isinstance(issue, list) and len(issue) == 2 and all(isinstance(part, str) for part in issue)
+            for issue in issues
+        )
+    ):
+        raise KernelRunError(f"{verb} answered issues that are not [code, message] pairs: {issues!r:.200}")
+    return tuple(configs), tuple((code, message) for code, message in issues)
 
 
 def _internal_of(answer: object) -> str | None:
@@ -2009,30 +2063,8 @@ def resolve_kern(
     if internal is not None:
         return ResolvedKern(internal=internal)
     if isinstance(answer, dict) and answer.keys() == {"configs", "issues"}:
-        configs, issues = answer["configs"], answer["issues"]
-        if (
-            not isinstance(configs, list)
-            or not all(isinstance(config, str) for config in configs)
-            or len(set(configs)) != len(configs)
-        ):
-            raise KernelRunError(
-                f"resolve-kern named its configurations {configs!r:.200}, not distinct names"
-            )
-        if (
-            not isinstance(issues, list)
-            or not issues
-            or not all(
-                isinstance(issue, list) and len(issue) == 2 and all(isinstance(part, str) for part in issue)
-                for issue in issues
-            )
-        ):
-            raise KernelRunError(
-                f"resolve-kern answered issues that are not [code, message] pairs: {issues!r:.200}"
-            )
-        return ResolvedKern(
-            breaks=KernBreaks(configs=tuple(configs)),
-            issues=tuple((code, message) for code, message in issues),
-        )
+        configs, issues = _issues_of(answer, "resolve-kern")
+        return ResolvedKern(breaks=KernBreaks(configs=configs), issues=issues)
     if not isinstance(answer, dict) or answer.keys() != RESOLVE_KERN_KEYS:
         raise KernelRunError(
             f"resolve-kern answered {stdout[:200]!r} where one resolution, {{configs, issues}} or {{internal}} object was asked for"
@@ -2119,6 +2151,102 @@ def resolve_kern(
         leading=placed["leading"],
         following=placed["following"],
         pairs=tuple(pairs),
+    )
+
+
+KERN_INVENTORY_SUMMARY_KEYS = frozenset({"texts", "pairs", "settled", "sources"})
+"""The keys of the summary line `kern-inventory` answers before the document: the counts `kern_inventory.InventoryOutcome` carries."""
+
+
+@dataclass(frozen=True)
+class KernInventory:
+    """What `kern_inventory` answers, as plain data for `kern_inventory.inventory_by_crate`: the document's bytes as `kern-inventory.json` holds them, its trailing newline included, and the counts the build's timing line reports, the texts, the facing pairs, the texts settled and how many facing pairs each step of the ladder witnessed (`sources`, `bare` for those with no witness text). For the authoring errors `kern.KernError` carries, `issues` holds them and `configs` the configurations; for an invariant of the kern stage that fails, `internal` holds the message `kern.KernInternalError` carries; and for what `kern_inventory.KernInventoryError` carries, `refused` holds its message. The rest is then empty."""
+
+    document: bytes = b""
+    texts: int = 0
+    pairs: int = 0
+    settled: int = 0
+    sources: Mapping[str, int] = field(default_factory=dict)
+    configs: tuple[str, ...] = ()
+    issues: tuple[tuple[str, str], ...] | None = None
+    internal: str | None = None
+    refused: str | None = None
+
+
+def kern_inventory(
+    spec: ResolvedSpec,
+    cells: Sequence[tuple[CellId, GlyphRecord]],
+    realized: Sequence[tuple[CellId, GlyphRecord]],
+    tables: Sequence[KernTableInput],
+    ss10: Sequence[tuple[str, int]],
+    *,
+    words: Sequence[Sequence[int]],
+    marks: Mapping[str, int],
+    stamp: Mapping[str, str],
+    answers: Iterable[kernel_io.SettleAnswer] | None = None,
+    unlisted: str = "refused",
+    modes: SettlementModes | None = None,
+    cargo: bool = True,
+) -> KernInventory:
+    """Build the kern inventory with the crate's `kern-inventory` subcommand (`engine/kernel-rs/src/kern_ladder.rs`, `kern_document.rs`) and return its answer as plain data (`KernInventory`), which `kern_inventory.inventory_by_crate` raises from or returns. It takes `resolve_kern`'s inputs, which it hands the crate the same way, and the inventory section of the request (`kernel_io.inventory_section`): the Manual's words, each kern glyph's code point and the stamp. One process collects the breaks, resolves the records, finds the witnesses, settling each candidate text through one settled-window walk per configuration it keeps for the run, and writes the document. With `answers` it settles from those canned answers instead (`kernel_io.settle_answers_json`, on a pipe of its own), answering a text they do not list as `unlisted` says. `modes` names the settlement mode set; without it the process's defaults apply.
+
+    With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, a formation question the guard cannot answer and a text the canned answers lack among them, or an answer that is not a summary line and one line of document, the authoring errors, an internal error's message or a refusal's, raises `KernelRunError`.
+    """
+    stdout = _kern_output(
+        "kern-inventory",
+        spec,
+        cells,
+        realized,
+        tables,
+        ss10,
+        cargo=cargo,
+        inventory=kernel_io.inventory_section(words, marks, stamp),
+        answers=(
+            None
+            if answers is None
+            else (kernel_io.settle_answers_json(answers, unlisted=unlisted) + "\n").encode()
+        ),
+        flags=settlement_flags(modes),
+    )
+    head, _newline, document = stdout.partition(b"\n")
+    try:
+        answer = json.loads(head)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise KernelRunError(f"the kernel's kern-inventory answer is not JSON: {error}") from None
+    if not isinstance(answer, dict):
+        raise KernelRunError(f"kern-inventory answered {head[:200]!r}, which is no JSON object")
+    if not document:
+        internal = _internal_of(answer)
+        if internal is not None:
+            return KernInventory(internal=internal)
+        if answer.keys() == {"configs", "issues"}:
+            configs, issues = _issues_of(answer, "kern-inventory")
+            return KernInventory(configs=configs, issues=issues)
+        if answer.keys() == {"inventory_error"} and isinstance(answer["inventory_error"], str):
+            return KernInventory(refused=answer["inventory_error"])
+    if answer.keys() != KERN_INVENTORY_SUMMARY_KEYS:
+        raise KernelRunError(
+            f"kern-inventory answered {head[:200]!r} where one summary line and the document, or one {{internal}}, {{configs, issues}} or {{inventory_error}} line, was asked for"
+        )
+    counts = [answer[key] for key in ("texts", "pairs", "settled")]
+    sources = answer["sources"]
+    if (
+        not all(type(count) is int and count >= 0 for count in counts)
+        or not isinstance(sources, dict)
+        or not all(type(count) is int and count > 0 for count in sources.values())
+        or sum(sources.values()) != answer["pairs"]
+    ):
+        raise KernelRunError(
+            f"kern-inventory answered counts that are not the texts, the facing pairs, the texts settled and the facing pairs by step: {head[:200]!r}"
+        )
+    if not document.endswith(b"\n") or b"\n" in document[:-1] or len(document) < 3:
+        raise KernelRunError("kern-inventory answered a document that is not one line with its newline")
+    return KernInventory(
+        document=document,
+        texts=answer["texts"],
+        pairs=answer["pairs"],
+        settled=answer["settled"],
+        sources=sources,
     )
 
 
