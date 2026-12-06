@@ -7,11 +7,11 @@
 //! - [`Collection::ss10_breaks`]: under each overlay configuration ([`overlay_configs`]), every ordered pair of the letters' ss10 source cells.
 //! - [`Collection::glyph_breaks`]: the breaks beside a kern glyph. In each configuration a mark follows every cell its head lists before the run edge and leads every cell listed after it, and follows every cell listed before a ZWNJ and leads every cell listed after one; the namer dot's two glyphs stand beside the cells listed beside the namer dot in place of the edge's, and the lowered dot leads only the cells of the runes in `shorts` and none after a ZWNJ. Under the overlay every letter's source cell meets every mark, the lowered dot leading the same runes' cells alone. Two marks meet as [`mark_pairs`] says, in every configuration and under the overlay.
 //!
-//! Each break keeps its configurations in the order they first reach it, and the breaks keep the order they are first found in ([`Breaks`]); a break's configurations show in that order in the stage's error messages, and the dictionaries `kern.resolve` decodes the breaks into keep both orders (`kern.Breaks`). [`Collection::collect`] merges the breaks, the join rows' first, then the ZWNJ's, the overlay's and the kern glyphs', and the three maps `kern_inventory` reads a facing pair's reach from ([`Reach`]): a break mid-word (the join rows' breaks and a kern glyph's beside a letter), a break across a ZWNJ, and a break under the overlay.
+//! Each break keeps its configurations in the order they first reach it, and the breaks keep the order they are first found in ([`Breaks`]); a break's configurations show in that order in the stage's error messages and in each facing pair's configurations in `kern.tsv`. [`Collection::collect`] merges the breaks, the join rows' first, then the ZWNJ's, the overlay's and the kern glyphs', and the three maps the kern inventory reads a facing pair's reach from ([`Reach`], [`crate::kern_ladder`]): a break mid-word (the join rows' breaks and a kern glyph's beside a letter), a break across a ZWNJ, and a break under the overlay.
 //!
 //! An invariant that fails is an internal error of the kern stage: the method returns its message, `resolve-kern` answers it as `{"internal":…}`, and `kern.resolve` raises it as `kern.KernInternalError`. [`Collection::collect`] checks in this order: the join rows, the ss10 sources, the ZWNJ cells, then the cells beside the run edge and the namer dot.
 //!
-//! An answer opens with the collected breaks, `{"configs":[…],"sets":[…],"breaks":[…]`, and [`crate::kern_pairs::answer`] writes the resolution after them. `configs` lists the configurations, the tables' in request order and then each overlay configuration not among them; `sets` lists each distinct list of configurations a break carries, as indexes into `configs` in the break's own order, the empty list first; and `breaks` lists each break in the merged map's order as `[left, right, merged, word, zwnj, overlay]`, the two cells as cell indexes ([`crate::kern_input`]) and then the index into `sets` of its configurations in the merged map and in each by-reach map, 0 for a map that does not hold it.
+//! An answer opens with the collected breaks, `{"configs":[…],"sets":[…],"breaks":[…]`, and [`crate::kern_pairs::answer`] writes the resolution after them. `configs` lists the configurations, the tables' in request order and then each overlay configuration not among them; `sets` lists each distinct list of configurations a break carries, as indexes into `configs` in the break's own order, the empty list first; and `breaks` lists each break in the merged map's order as `[left, right, configs]`, the two cells as cell indexes ([`crate::kern_input`]) and then the index into `sets` of its configurations in the merged map.
 
 use std::fmt::Write as _;
 
@@ -21,7 +21,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::kern_input::{CellGlyph, KernRequest};
 
-/// A join row's junction when it breaks, `kern.BREAK`.
+/// A join row's junction when it breaks.
 pub const BREAK: &str = "break";
 /// The registry's name for the ZWNJ boundary token.
 pub const ZWNJ_TOKEN: &str = "zwnj";
@@ -581,11 +581,8 @@ impl<'a> Sets<'a> {
         }
     }
 
-    /// The index of `configs` among the lists, adding it when it is new; 0, the empty list, for `None`.
-    pub(crate) fn of(&mut self, configs: Option<&'a [usize]>) -> usize {
-        let Some(configs) = configs else {
-            return 0;
-        };
+    /// The index of `configs` among the lists, adding it when it is new.
+    pub(crate) fn of(&mut self, configs: &'a [usize]) -> usize {
         if let Some(position) = self.index.get(configs) {
             return *position;
         }
@@ -597,20 +594,13 @@ impl<'a> Sets<'a> {
 
 /// The `breaks` rows of an answer, each break in the merged map's order, its configuration lists added to `sets`.
 pub(crate) fn break_rows<'a>(collected: &'a Collected, sets: &mut Sets<'a>) -> String {
-    let mut rows = String::with_capacity(collected.merged.len() * 24);
+    let mut rows = String::with_capacity(collected.merged.len() * 16);
     for (position, (pair, configs)) in collected.merged.iter().enumerate() {
-        let merged = sets.of(Some(configs));
-        let word = sets.of(collected.word.get(pair));
-        let zwnj = sets.of(collected.zwnj.get(pair));
-        let overlay = sets.of(collected.overlay.get(pair));
+        let merged = sets.of(configs);
         if position > 0 {
             rows.push(',');
         }
-        let _ = write!(
-            rows,
-            "[{},{},{merged},{word},{zwnj},{overlay}]",
-            pair.0, pair.1
-        );
+        let _ = write!(rows, "[{},{},{merged}]", pair.0, pair.1);
     }
     rows
 }
@@ -1155,7 +1145,7 @@ mod tests {
         assert!(collected(&[], &[]).contains("settles before a ZWNJ"));
     }
 
-    /// An answer opens with the configurations, each distinct configuration list once with the empty list first, and each break as its two cells and four list indexes; an internal error is its message.
+    /// An answer opens with the configurations, each distinct configuration list once with the empty list first, and each break as its two cells and the index of its configuration list; an internal error is its message.
     #[test]
     fn the_answer_names_each_configuration_list_once() {
         let world = World::new(
@@ -1174,7 +1164,7 @@ mod tests {
         let rows = break_rows(&collected, &mut sets);
         assert_eq!(
             open_answer(collection.configs(), &sets, &rows),
-            r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[0,4,1,1,1,0],[3,3,2,0,0,2]]"#
+            r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[0,4,1],[3,3,2]]"#
         );
         assert_eq!(
             internal_answer("default join row a\tb\tbreak: x"),

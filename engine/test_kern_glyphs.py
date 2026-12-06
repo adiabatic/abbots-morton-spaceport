@@ -1,6 +1,6 @@
 """Tests for the kern glyphs: the punctuation marks the registry lists, which kern against the letters.
 
-They follow one mark through every layer: the loader (`spec_load._load_kern_glyphs`), the kern stage's breaks and records (`kern.resolve`, and `KernResolution.breaks` for the breaks), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`), the routes' edits, and the inventory's texts. The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
+They follow one mark through every layer: the loader (`spec_load._load_kern_glyphs`), the kern stage's breaks and records (`kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`), the routes' edits, and the inventory's texts. The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
 """
 
 from __future__ import annotations
@@ -173,7 +173,6 @@ class TestTheLoader:
         assert period.record.advance_width == 3, "one pixel of ink and a blank pixel on each side"
         assert spec.kern_glyphs["quotedblleft"].record.advance_width == 5
         assert spec.kern_glyphs["periodcentered.lowered"].record.y_offset == 2
-        assert kern.advance(period.record) == 3
 
     def test_a_mark_named_as_a_quikscript_glyph_takes_the_senior_tightening(self, tmp_path):
         spec = load(tmp_path)
@@ -359,26 +358,6 @@ class TestTheBreaks:
         for source in resolution.ss10_sources.values():
             assert (source, PERIOD) in found and (PERIOD, source) in found
             assert ((LOWERED, source) in found) == (source.rune in spec.registry.predicate_classes["shorts"])
-
-    def test_the_breaks_are_told_apart_by_how_they_are_reached(self, tmp_path):
-        """The breaks a resolution carries keep each reach's apart (`kern.Breaks.reached`): a mark's breaks beside a letter in a text, across a ZWNJ, and under the overlay, as a letter's are, and every break is reached one of the three ways."""
-        spec = load(tmp_path, marks=("period",))
-        built = built_tables(spec, BREAK_ROWS, {**EDGES, "zwnj_before": [NO_FLIPPED]})
-        collected = kern.resolve(spec, built, realized(spec, CELLS)).breaks
-        assert collected is not None
-        word = collected.reached[kern.REACH_WORD]
-        zwnj = collected.reached[kern.REACH_ZWNJ]
-        beside = {pair for pair in word if PERIOD in pair}
-        across = {pair for pair in zwnj if PERIOD in pair}
-        assert (IT, PERIOD) in beside and (NO_FLIPPED, PERIOD) not in beside
-        assert across == {(NO_FLIPPED, PERIOD), (PERIOD, TEA_FULL_LOCKED), (PERIOD, PERIOD)}
-        assert (PERIOD, PERIOD) in beside, "two marks meet side by side and across a ZWNJ alike"
-        assert (IT, TEA_FULL) in word and (NO_FLIPPED, TEA_FULL_LOCKED) in zwnj
-        overlay = collected.reached[kern.REACH_OVERLAY]
-        assert set(overlay) == {
-            (PERIOD, PERIOD)
-        }, "no letter has an ss10 copy here, and the marks meet under the overlay"
-        assert set(collected.merged) == set(word) | set(zwnj) | set(overlay)
 
     def test_tables_whose_heads_list_no_edge_cells_are_refused(self, tmp_path):
         spec = load(tmp_path, marks=("period",))
@@ -1041,8 +1020,6 @@ class TestTheRoutes:
 
 
 class TestTheInventory:
-    MARKS = {"period": 0x2E, "periodcentered": 0xB7, "periodcentered.lowered": 0xB7, "quotedblleft": 0x201C}
-
     def test_the_manual_s_words_keep_the_marks_written_against_them(self):
         page = '<p title="">. “” &ldquo;&zwnj;&rdquo;. x.</p>'.encode()
         pages = {kern_inventory.MANUAL_PAGES[0]: page, kern_inventory.MANUAL_PAGES[1]: None}
@@ -1063,69 +1040,7 @@ class TestTheInventory:
         found = kern_inventory.manual_words(pages, [0xE670, 0xE652], [0x2E, 0x201C])
         assert found == [(0xE670, 0x2E, 0x201C, 0xE652)], "a run of marks with no letter is no word"
 
-    def test_a_text_of_two_marks_settles_to_their_two_cells(self, tmp_path):
-        spec = load(tmp_path)
-
-        def settle(texts, _config) -> list[list[kern_inventory.Slot] | None]:
-            slots: dict[int, kern_inventory.Slot] = {0xE670: IT, 0xB7: "periodcentered"}
-            return [[slots[codepoint] for codepoint in text] for text in texts]
-
-        run = kern_inventory.glyph_settle(spec, settle, self.MARKS)
-        texts = [(0x2E, 0x201C), (0x201C, 0xB7), (0x201C, 0xB7, 0xE670), (0xB7, 0x2E)]
-        assert run(texts, "default") == [
-            [PERIOD, QUOTE_CELL],
-            [QUOTE_CELL, DOT],
-            [QUOTE_CELL, LOWERED, IT],
-            [DOT, PERIOD],
-        ]
-
-    def test_a_text_is_cut_at_each_mark_and_settled_piece_by_piece(self, tmp_path):
-        spec = load(tmp_path)
-        asked: list[tuple[int, ...]] = []
-
-        def settle(texts, _config) -> list[list[kern_inventory.Slot] | None]:
-            asked.extend(texts)
-            return [[IT if codepoint == 0xE670 else TEA_FULL for codepoint in text] for text in texts]
-
-        run = kern_inventory.glyph_settle(spec, settle, self.MARKS)
-        (slots,) = run([(0x201C, 0xE670, 0xE652, 0x2E)], "default")
-        assert slots == [QUOTE_CELL, IT, TEA_FULL, PERIOD]
-        assert asked == [(0xE670, 0xE652)], "the marks never reach the kernel"
-
-    def test_the_namer_dot_s_slot_becomes_the_glyph_the_font_draws_there(self, tmp_path):
-        spec = load(tmp_path)
-
-        def settle(texts, _config) -> list[list[kern_inventory.Slot] | None]:
-            slots: dict[int, kern_inventory.Slot] = {
-                0xE670: IT,
-                0xE653: LIGATURE_FULL,
-                0xB7: "periodcentered",
-                0x200C: "uni200C",
-            }
-            return [[slots[codepoint] for codepoint in text] for text in texts]
-
-        run = kern_inventory.glyph_settle(spec, settle, self.MARKS)
-        texts = [(0xB7, 0xE670), (0xB7, 0xE653), (0xE670, 0xB7), (0xB7, 0x200C, 0xE670)]
-        assert run(texts, "default") == [[LOWERED, IT], [DOT, LIGATURE_FULL], [IT, DOT], [DOT, "uni200C", IT]]
-
-    def test_a_refused_piece_refuses_its_text(self, tmp_path):
-        spec = load(tmp_path)
-        run = kern_inventory.glyph_settle(spec, lambda texts, _config: [None for _text in texts], self.MARKS)
-        assert run([(0xE670, 0x2E)], "default") == [None]
-
-    def test_a_mark_is_placed_at_the_left_letter_s_advance_and_advances_by_its_own(self, tmp_path):
-        spec = load(tmp_path)
-        records = {
-            **realized(spec, CELLS),
-            **{kern_glyph_cell(name): glyph.record for name, glyph in spec.kern_glyphs.items()},
-        }
-        # ·It is one pixel wide, so its advance is 2; the quotation mark's is 5.
-        assert kern_inventory.place([QUOTE_CELL, IT, PERIOD], records) == [0, 5, 7]
-
-    def test_the_marks_are_labeled_by_their_character_and_typed_with_its_code_point(self):
-        assert kern_inventory.glyph_label("period", 0x2E) == "."
-        assert kern_inventory.glyph_label("periodcentered.lowered", 0xB7) == "periodcentered.lowered"
-        assert kern_inventory.glyph_label("qsAngleParenLeft", 0xE66E) == "qsAngleParenLeft"
+    def test_the_marks_are_typed_with_their_character_s_code_point(self):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", spec_load.SpecWarning)
             spec = spec_load.load_default_spec()

@@ -1,10 +1,23 @@
-//! The kern inventory's document, `kern-inventory.json`, as `kern_inventory.inventory_document` lays it out and `json.dumps(document, ensure_ascii=False, separators=(",", ":"))` writes it, with the file's trailing newline: [`inventory_document`] writes those bytes over the witnesses [`crate::kern_ladder`] finds. `engine/pipeline/kern_inventory.py`'s module docstring is the specification (**Positions.** and **The document**), and `kern_inventory.check_document` the authority on the shape.
+//! The kern inventory's document, `kern-inventory.json`: [`inventory_document`] writes its bytes over the witnesses [`crate::kern_ladder`] finds, and `engine/pipeline/kern_inventory.py` writes them to the file as they are, once `kern_inventory.check_document`, the authority on the document's shape, and `kern_inventory.check_positions`, which shapes every text with HarfBuzz, have passed them.
 //!
-//! **Bytes.** Keys come in the order the Python dictionary literals give them, strings are written by [`crate::emit::escape_raw_into`], and every number is an integer.
+//! **Positions.** [`place`] gives each glyph's pen position from the glyph records alone: a join puts the next glyph at the left glyph's exit anchor less the right glyph's entry anchor, a break at the left glyph's compiled advance ([`crate::kern_sides::advance`]), and a ZWNJ advances nothing. These are the offsets `defects._check_contact` places a pair at.
 //!
-//! **Order.** The runes are the spec's sorted by `kern.rune_order_key` and then name, followed by the kern glyphs in the registry's order. The glyphs are every cell the request holds (the minted cells, the realized ones and the kern glyphs, in that order) sorted by glyph name, ties keeping that order. The sides are listed in the order the resolution's leading and then following mappings first name them and sorted by face (leading first), the rune's order key and the side's name. The facing pairs keep `kern.tsv`'s order, and the rune pairs are sorted by their two rune indexes.
+//! **The document.** Its keys, in this order:
 //!
-//! **Failures.** Where `inventory_document` raises `KernInventoryError` ([`place`]'s two, [`crate::kern_ladder::letter_gaps`]'s and `rune_letters`'), [`inventory_document`] returns [`Failure::Refused`] with the same message; where it would raise another exception, such as a lookup of a cell the request holds no glyph for, [`Failure::Fault`]. Each comes at the point Python's evaluation reaches it: the facing pairs, the joined groups, the texts and the rune pairs are worked out before the runes, the glyphs and the sides.
+//! - `format`, `stamp` (`tables`, `manual`), `ink_x` (the blank pixels left of a glyph's drawing, `geometry.INK_X_OFFSET`), and `configs`, which other entries name by index.
+//! - `runes`: every rune in code-point order with each ligature after its lead ([`crate::kern_pairs::rune_order_key`]), the grid's order, each with its `name`, its `label` in letter-name notation ([`rune_label`]) and its `letters`, then the kern glyphs in the registry's order, each with `glyph` true, its glyph `name`, the character it is typed with as its `label` ([`glyph_label`]), and that character's code point as its `letters`.
+//! - `glyphs`: every minted cell's glyph and the overlay's source cells: `name`, `rune` (an index), `rows` (the bitmap, top row first), `y` (the bottom row's glyph-space y) and `adv` (the compiled advance in pixels).
+//! - `sides`: every side of every rune ([`crate::kern_sides::Side`]): its `facing`, `name`, `rune`, the own-side keys `stance`, `state` and `bitmap` that name it, `mixed`, and its `cells` as glyph indexes.
+//! - `pairs`: the facing pairs in `kern.tsv` order: `lead` and `follow` (side indexes), `configs`, `reach` (some of `word`, `zwnj` and `ss10`: a break mid-word, a break across a ZWNJ, the overlay), `members` (the count of member cell pairs), `member` (the member the witness shows, or the first one), `witness` and `at`, the text and the gap in it, both null for a pair with no witness text, and, for a pair with a `mixed` side, `drawings`: one member for each distinct pair of facing edges among its members ([`distinct_drawings`]), so the view can draw each and measure the closest ink over all of them.
+//! - `joined`: the joined groups, the join rows of one stance of the leading rune and one of the following rune at one height ([`crate::kern_ladder::JoinedGroup`]), with the same `configs`, `members`, `member`, `witness` and `at`.
+//! - `texts`: `cp` (the code points), `config`, `glyphs` (glyph indexes, the letters and the kern glyphs), `x` (each glyph's pen position in pixels), `gaps` (for each gap between two glyphs, the facing pair at a break and -1 at a join), `joins` (for each gap, the joined group at a join and null at a break), `zwnj` (the gaps that hold a ZWNJ), `manual`, and `notation` (letter-name notation with `data-expect`'s connectors, [`text_notation`]).
+//! - `rune_pairs`: every rune pair with a facing pair or a joined group: `lead` and `follow` (rune indexes), `pairs`, `rep` (the representative facing pair, null with none), `rep_member` (the two glyphs the two letters settle to alone where they break, or else the representative's `member`; null with no representative), `joined`, and `manual` (the Manual texts in which the two runes meet).
+//!
+//! **Bytes.** The document is one line of compact JSON, the form `json.dumps(document, ensure_ascii=False, separators=(",", ":"))` writes, with the file's trailing newline: the top-level keys come in the order above and each entry's keys in the one order [`inventory_document`] writes them in, which its byte test pins, strings are written by [`crate::emit::escape_raw_into`], which leaves non-ASCII as itself, and every number is an integer.
+//!
+//! **Order.** The runes are the spec's sorted by [`crate::kern_pairs::rune_order_key`] and then name, followed by the kern glyphs in the registry's order. The glyphs are every cell the request holds (the minted cells, the realized ones and the kern glyphs, in that order) sorted by glyph name, ties keeping that order. The sides are listed in the order the resolution's leading and then following mappings first name them and sorted by face (leading first), the rune's order key and the side's name. The facing pairs keep `kern.tsv`'s order, and the rune pairs are sorted by their two rune indexes.
+//!
+//! **Failures.** [`place`]'s two refusals, [`crate::kern_ladder::letter_gaps`]'s and [`crate::kern_ladder::rune_letters`]' are [`Failure::Refused`], which `kern-inventory` answers and `kern_inventory.build_inventory` raises as `kern_inventory.KernInventoryError`; an input that does not fit, such as a cell the request holds no glyph for, is [`Failure::Fault`]. [`inventory_document`] works out the facing pairs, the joined groups, the texts and the rune pairs before the runes, the glyphs and the sides, and returns the first failure in that order.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -19,13 +32,13 @@ use crate::kern_ladder::{
 use crate::kern_pairs::rune_order_key;
 use crate::kern_sides::{Edge, Facing, INK_X_OFFSET, advance, following_edge, leading_edge};
 
-/// The value of the document's `format` key, `kern_inventory.INVENTORY_FORMAT`.
+/// The value of the document's `format` key, `kern_inventory.INVENTORY_FORMAT`, which `kern_inventory.check_document` requires.
 pub const INVENTORY_FORMAT: &str = "ams-kern-inventory/1";
-/// The runes whose letter name is not `·` and the name without `qs`, `kern_inventory.SPECIAL_LETTER_LABELS`.
+/// The runes whose letter name is not `·` and the name without `qs`.
 pub const SPECIAL_LETTER_LABELS: [(&str, &str); 2] = [("qsIng", "·-ing"), ("qsJai", "·J’ai")];
-/// The stance traits letter-name notation writes after a glyph, as `data-expect` does, `kern_inventory.NOTATION_TRAITS`.
+/// The stance traits letter-name notation writes after a glyph, as `data-expect` does.
 pub const NOTATION_TRAITS: [&str; 2] = ["alt", "half"];
-/// The `data-expect` connector of a join at each height, `kern_inventory.JOIN_CONNECTORS`; a join at another height is written with its height between tildes.
+/// The `data-expect` connector of a join at each height; a join at another height is written with its height between tildes.
 pub const JOIN_CONNECTORS: [(&str, &str); 4] = [
     ("baseline", "~b~"),
     ("x-height", "~x~"),
@@ -33,7 +46,7 @@ pub const JOIN_CONNECTORS: [(&str, &str); 4] = [
     ("top", "~t~"),
 ];
 
-/// A rune's name in letter-name notation, `kern_inventory.rune_label`: ·No, ·-ing, ·J’ai, and ·Day+Utter for a ligature.
+/// A rune's name in letter-name notation: ·No, ·-ing, ·J’ai, and ·Day+Utter for a ligature.
 pub fn rune_label(rune: &str) -> String {
     let letter = |name: &str| -> String {
         SPECIAL_LETTER_LABELS
@@ -54,7 +67,7 @@ pub fn rune_label(rune: &str) -> String {
     label
 }
 
-/// A kern glyph's label, `kern_inventory.glyph_label`: the character it is typed with, or its glyph name for a character of the Private Use Area and for a glyph that is one form of its character (`periodcentered.lowered`).
+/// A kern glyph's label: the character it is typed with, or its glyph name for a character of the Private Use Area and for a glyph that is one form of its character (`periodcentered.lowered`).
 pub fn glyph_label(name: &str, codepoint: u32) -> Result<String, Failure> {
     if name.contains('.') || (0xE000..=0xF8FF).contains(&codepoint) {
         return Ok(name.to_owned());
@@ -76,7 +89,7 @@ fn record_of<'r>(
         .ok_or_else(|| Failure::Fault(format!("no glyph record is the cell {}", cells.label(cell))))
 }
 
-/// Each slot's pen position in pixels, `kern_inventory.place`: a join advances by the left glyph's exit anchor less the right glyph's entry anchor, a break by the left glyph's compiled advance (a kern glyph's own among them), and a ZWNJ by nothing. A pair that joins while its right cell has no live entry or breaks while it has one, a join with no anchor, and a boundary other than a ZWNJ before the last slot are refused.
+/// Each slot's pen position in pixels, as **Positions.** in the module doc says: a join advances by the left glyph's exit anchor less the right glyph's entry anchor, a break by the left glyph's compiled advance (a kern glyph's own among them), and a ZWNJ by nothing. A pair that joins while its right cell has no live entry or breaks while it has one, a join with no anchor, and a boundary other than a ZWNJ before the last slot are refused.
 pub fn place(cells: &CellSpace<'_>, slots: &[Slot]) -> Result<Vec<i64>, Failure> {
     let mut positions = Vec::with_capacity(slots.len());
     let mut pen = 0i64;
@@ -128,7 +141,7 @@ pub fn place(cells: &CellSpace<'_>, slots: &[Slot]) -> Result<Vec<i64>, Failure>
     Ok(positions)
 }
 
-/// A text in letter-name notation with `data-expect`'s connectors, `kern_inventory.text_notation`: each glyph's rune ([`rune_label`]) with its stance's `alt` or `half` trait after it, `~b~`, `~x~`, `~6~` or `~t~` at a join, `|` at a break, and `| ◊ZWNJ |` across a ZWNJ. A kern glyph is written as its glyph name.
+/// A text in letter-name notation with `data-expect`'s connectors: each glyph's rune ([`rune_label`]) with its stance's `alt` or `half` trait after it, `~b~`, `~x~`, `~6~` or `~t~` at a join, `|` at a break, and `| ◊ZWNJ |` across a ZWNJ. A kern glyph is written as its glyph name.
 pub fn text_notation(
     index: &SpecIndex,
     cells: &CellSpace<'_>,
@@ -191,7 +204,7 @@ pub fn text_notation(
     Ok(notation)
 }
 
-/// One member of a facing pair for each distinct pair of facing edges among `members`, the first in their order, `kern_inventory.distinct_drawings`: the drawings a side the crate flags `mixed` puts at one junction.
+/// One member of a facing pair for each distinct pair of facing edges among `members`, the first in their order: the drawings a side the crate flags `mixed` puts at one junction.
 pub fn distinct_drawings(
     cells: &CellSpace<'_>,
     members: &[(usize, usize)],
@@ -259,7 +272,7 @@ struct Entry {
     manual: Vec<usize>,
 }
 
-/// The document's bytes, `json.dumps` of `kern_inventory.inventory_document`'s document with the file's trailing newline, as the module docstring lays it out, over the ladder's inputs and the witnesses it found.
+/// The document's bytes with the file's trailing newline, laid out as the module doc says, over the ladder's inputs and the witnesses it found.
 pub fn inventory_document(
     ladder: &Ladder<'_>,
     cells: &CellSpace<'_>,
@@ -752,7 +765,7 @@ pub fn inventory_document(
     Ok(out)
 }
 
-/// The summary line `kern-inventory` answers before the document: the counts `kern_inventory.InventoryOutcome.tokens` prints, `{"texts":…,"pairs":…,"settled":…,"sources":{…}}`, the sources by step name in sorted order.
+/// The summary line `kern-inventory` answers before the document: the counts a build's `[t] kern_inventory` line prints (`kern_inventory.InventoryOutcome`), `{"texts":…,"pairs":…,"settled":…,"sources":{…}}`, the sources by step name in sorted order.
 pub fn summary_line(witnesses: &Witnesses) -> String {
     let mut out = String::new();
     let _ = write!(
@@ -798,7 +811,7 @@ mod tests {
         assert_eq!(rune_label("period"), "·period");
     }
 
-    /// `kern_inventory.glyph_label`'s case: a mark is labeled by its character, and by its glyph name when it is one form of its character or a character of the Private Use Area.
+    /// A mark is labeled by its character, and by its glyph name when it is one form of its character or a character of the Private Use Area.
     #[test]
     fn the_marks_are_labeled_by_their_character() {
         assert_eq!(glyph_label("period", 0x2E), Ok(".".to_owned()));
@@ -915,9 +928,9 @@ mod tests {
         });
     }
 
-    /// The whole document over the ladder's witnesses in the world, byte for byte: the keys in `inventory_document`'s order, the runes by code point, the glyphs by name, the sides leading first and by rune, the pairs in `kern.tsv` order with their reaches, the texts with their positions, gaps, joins and notation, and the rune pairs by their runes, each with its representative (the one its two letters settle to, or else the one with the most members and the lowest index). Non-ASCII is written as itself; the summary line counts what `InventoryOutcome` reports.
+    /// The whole document over the ladder's witnesses in the world, byte for byte: the keys in the module doc's order, the runes by code point, the glyphs by name, the sides leading first and by rune, the pairs in `kern.tsv` order with their reaches, the texts with their positions, gaps, joins and notation, and the rune pairs by their runes, each with its representative (the one its two letters settle to, or else the one with the most members and the lowest index). Non-ASCII is written as itself; the summary line counts what `InventoryOutcome` reports.
     #[test]
-    fn the_document_is_laid_out_as_inventory_document_lays_it_out() {
+    fn the_document_is_laid_out_as_the_module_doc_says() {
         let world = World::plain(&[]);
         let (document, summary) = world.with(|ladder, cells| {
             let witnesses = find_witnesses(ladder, cells, &mut full()).expect("witnesses");

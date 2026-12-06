@@ -17,7 +17,7 @@ use crate::kern_input::{GlyphRecord, KernRequest};
 
 /// The blank pixels the font compiles on each side of a letter's drawing, `geometry.INK_X_OFFSET`.
 pub const INK_X_OFFSET: i64 = 1;
-/// The pixel `engine/pipeline/font_assembly.py` trims from a Quikscript letter's computed advance, `kern.SENIOR_TIGHTENING`.
+/// The pixel `engine/pipeline/font_assembly.py` trims from a Quikscript letter's computed advance.
 pub const SENIOR_TIGHTENING: i64 = 1;
 /// The state of a side with no live height, `model.NONE_STATE`.
 pub const NONE_STATE: &str = "none";
@@ -52,7 +52,7 @@ impl Facing {
 /// A facing edge: for each bitmap row with ink, in ascending glyph-space y, the row's y and its distance from the facing side.
 pub type Edge = Vec<(i64, i64)>;
 
-/// `(y, leftmost ink x, rightmost ink x)` for each bitmap row with ink, in ascending glyph-space y, `kern._ink_rows`. A column counts characters, as `kern._ink_rows` counts them.
+/// `(y, leftmost ink x, rightmost ink x)` for each bitmap row with ink, in ascending glyph-space y. A column counts characters, not bytes.
 fn ink_rows(record: &GlyphRecord) -> Vec<(i64, i64, i64)> {
     let height = record.bitmap.len() as i64;
     let mut rows = Vec::with_capacity(record.bitmap.len());
@@ -71,7 +71,7 @@ fn ink_rows(record: &GlyphRecord) -> Vec<(i64, i64, i64)> {
     rows
 }
 
-/// The record's compiled advance in pixels, `kern.advance`: its own advance when it has one, as a kern glyph's record does, and otherwise its widest row plus [`INK_X_OFFSET`] blank pixels on each side, less [`SENIOR_TIGHTENING`].
+/// The record's compiled advance in pixels, what `engine/pipeline/font_assembly.py` gives it: its own advance when it has one, as a kern glyph's record does (the one `spec_load._load_kern_glyphs` computes for it), and otherwise its widest row plus [`INK_X_OFFSET`] blank pixels on each side, less [`SENIOR_TIGHTENING`], which is what a Quikscript letter with no explicit advance compiles to; settled cells never carry an explicit advance.
 pub fn advance(record: &GlyphRecord) -> i64 {
     if let Some(width) = record.advance_width {
         return width;
@@ -85,7 +85,7 @@ pub fn advance(record: &GlyphRecord) -> i64 {
     width + 2 * INK_X_OFFSET - SENIOR_TIGHTENING
 }
 
-/// The record's right-hand edge as a leading cell, `kern.leading_edge`: for each row with ink, the pixels from its rightmost ink to the advance.
+/// The record's right-hand edge as a leading cell: for each row with ink, the pixels from its rightmost ink to the advance.
 pub fn leading_edge(record: &GlyphRecord) -> Edge {
     let width = advance(record);
     ink_rows(record)
@@ -94,7 +94,7 @@ pub fn leading_edge(record: &GlyphRecord) -> Edge {
         .collect()
 }
 
-/// The record's left-hand edge as a following cell, `kern.following_edge`: for each row with ink, the x of its leftmost ink, left bearing included.
+/// The record's left-hand edge as a following cell: for each row with ink, the x of its leftmost ink, left bearing included.
 pub fn following_edge(record: &GlyphRecord) -> Edge {
     ink_rows(record)
         .into_iter()

@@ -984,7 +984,7 @@ class TestResolveKern:
             ),
         },
     )
-    BREAKS = b'"configs":["default","ss03"],"sets":[[],[0],[1,0]],"breaks":[[0,1,2,1,1,0],[1,1,1,0,0,1]]'
+    BREAKS = b'"configs":["default","ss03"],"sets":[[],[0],[1,0]],"breaks":[[0,1,2],[1,1,1]]'
     RESOLVED = (
         b"{"
         + BREAKS
@@ -1061,7 +1061,7 @@ class TestResolveKern:
         assert request["ss10"] == [["qsTea.ss10", 1]]
 
     def test_the_answer_decodes_into_breaks_sides_cells_and_pairs(self, monkeypatch):
-        """The answer's cell indexes count through the minted cells and then the realized ones, and each break's configuration lists decode to the merged map and the by-reach maps that hold it; every side comes back as a plain row, each cell's sides in answer order, and each pair with its sides as indexes, its deciders as record positions, its configurations by name and its members as cell pairs."""
+        """The answer's cell indexes count through the minted cells and then the realized ones, and each break's configuration list decodes to its configurations in the merged map; every side comes back as a plain row, each cell's sides in answer order, and each pair with its sides as indexes, its deciders as record positions, its configurations by name and its members as cell pairs."""
         answer, _calls = self._answered(monkeypatch, self.RESOLVED)
         assert answer.internal is None and answer.issues is None
         assert answer.breaks.configs == ("default", "ss03")
@@ -1069,9 +1069,6 @@ class TestResolveKern:
             (self.PEA, self.TEA): ("ss03", "default"),
             (self.TEA, self.TEA): ("default",),
         }
-        assert answer.breaks.word == {(self.PEA, self.TEA): ("default",)}
-        assert answer.breaks.zwnj == {(self.PEA, self.TEA): ("default",)}
-        assert answer.breaks.overlay == {(self.TEA, self.TEA): ("default",)}
         assert answer.sides == (
             ("qsPea", "leading", None, None, None, False),
             ("qsTea", "leading", "full", "none", None, True),
@@ -1141,13 +1138,14 @@ class TestResolveKern:
                     b'"configs":["default"],"sets":[[0]],"breaks":[]',
                     b'"configs":["default"],"sets":[[],[1]],"breaks":[]',
                     b'"configs":["default"],"sets":[[],[-1]],"breaks":[]',
-                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,1,0,0]]',
-                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,2,1,0,0,0]]',
-                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,-1,1,0,0,0]]',
-                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,0,1,0,0]]',
-                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,1,2,0,0]]',
-                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,1,0,0,0],[0,1,1,0,0,0]]',
-                    b'"configs":["default"],"sets":[[],[0]],"breaks":[["0",1,1,0,0,0]]',
+                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1]]',
+                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,1,0,0,0]]',
+                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,2,1]]',
+                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,-1,1]]',
+                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,0]]',
+                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,2]]',
+                    b'"configs":["default"],"sets":[[],[0]],"breaks":[[0,1,1],[0,1,1]]',
+                    b'"configs":["default"],"sets":[[],[0]],"breaks":[["0",1,1]]',
                 )
             ),
         ],
@@ -1175,17 +1173,18 @@ class TestResolveKern:
             "no empty list first",
             "a list past the configurations",
             "a negative configuration",
-            "a break of five entries",
+            "a break of two entries",
+            "a break of six entries",
             "a cell past the cells",
             "a negative cell",
-            "no merged configurations",
-            "a reach past the lists",
+            "no configurations",
+            "configurations past the lists of a break",
             "a break twice",
             "a cell that is no integer",
         ],
     )
     def test_an_answer_that_is_not_a_resolution_of_these_cells_is_refused(self, monkeypatch, stdout):
-        """An answer that does not parse, issues that are not nonempty `[code, message]` pairs beside distinct configurations, a resolution missing a key or holding one more, breaks that name their configurations twice, list configurations by indexes they do not have or without the empty list first, hold a break that is not two of the cells and four of the lists with its merged list nonempty, or hold one break twice, or a side, a cell's side or a pair that does not name its own sides, cells, records, configuration lists and breaks, raises `KernelRunError`, so `kern.resolve` decodes nothing the crate did not answer."""
+        """An answer that does not parse, issues that are not nonempty `[code, message]` pairs beside distinct configurations, a resolution missing a key or holding one more, breaks that name their configurations twice, list configurations by indexes they do not have or without the empty list first, hold a break that is not two of the cells and a nonempty one of the lists, or hold one break twice, or a side, a cell's side or a pair that does not name its own sides, cells, records, configuration lists and breaks, raises `KernelRunError`, so `kern.resolve` decodes nothing the crate did not answer."""
         with pytest.raises(kernel_exec.KernelRunError, match="resolve-kern"):
             self._answered(monkeypatch, stdout)
 
@@ -1236,7 +1235,7 @@ class TestResolveKern:
 
 
 class TestKernInventory:
-    """`kern_inventory`, the crate's kern inventory, as plain data; engine/test_kern_inventory.py and engine/test_inventory_parity.py hold the document it answers byte for byte to the Python inventory's (`engine/pipeline/inventory_parity.py`)."""
+    """`kern_inventory`, the crate's kern inventory, as plain data; engine/test_kern_inventory.py holds the document it answers to the witness search and the layout the crate's `kern_ladder` and `kern_document` give."""
 
     PEA = TestResolveKern.PEA
     TEA = TestResolveKern.TEA
@@ -1311,15 +1310,15 @@ class TestKernInventory:
         assert "answers" not in read and not any(word.startswith("--settle-answers") for word in arguments)
 
     def test_the_answer_decodes_into_the_document_s_bytes_and_its_counts(self, monkeypatch):
-        """The summary line's counts come back as numbers and the rest of the answer as the document's bytes, its trailing newline included and non-ASCII as UTF-8."""
+        """The summary line's counts come back as numbers and the rest of the answer as the document's bytes, its trailing newline included and non-ASCII as UTF-8, beside the process's resident peak."""
         answer, _calls = self._answered(monkeypatch, self.SUMMARY + self.DOCUMENT)
         assert answer.document == self.DOCUMENT
-        assert (answer.texts, answer.pairs, answer.settled) == (1, 2, 3)
+        assert (answer.texts, answer.pairs, answer.settled, answer.resident) == (1, 2, 3, 1)
         assert answer.sources == {"bare": 1, "letters": 1}
         assert answer.internal is None and answer.issues is None and answer.refused is None
 
     def test_the_three_error_answers_are_their_messages(self, monkeypatch):
-        """An invariant that fails, the authoring errors beside the configurations, and what `KernInventoryError` carries each come back as data with no document, for `kern_inventory.inventory_by_crate` to raise."""
+        """An invariant that fails, the authoring errors beside the configurations, and what `KernInventoryError` carries each come back as data with no document, for `kern_inventory.build_inventory` to raise."""
         answer, _calls = self._answered(monkeypatch, b'{"internal":"default join row a\\tb\\tbreak: no"}\n')
         assert answer.internal == "default join row a\tb\tbreak: no" and answer.document == b""
         answer, _calls = self._answered(
@@ -1393,7 +1392,7 @@ class TestKernInventory:
             )
 
     def test_the_real_binary_builds_an_inventory_of_the_mini_spec(self):
-        """The built binary builds the mini spec's inventory over one break, from canned answers and through its own walks: from the answers, ·Pea·Tea settles to the half ·Pea and witnesses the pair, written with its stance's `half` trait, and a text the answers lack fails the run when they say so; the walks settle ·Pea·Tea to the full ·Pea, which witnesses a pair of full ·Pea and refuses a table whose only break is the half ·Pea's, as `find_witnesses` refuses a settled break no facing pair holds."""
+        """The built binary builds the mini spec's inventory over one break, from canned answers and through its own walks: from the answers, ·Pea·Tea settles to the half ·Pea and witnesses the pair, written with its stance's `half` trait, and a text the answers lack fails the run when they say so; the walks settle ·Pea·Tea to the full ·Pea, which witnesses a pair of full ·Pea and refuses a table whose only break is the half ·Pea's, since no facing pair holds the break the text settles to."""
         from engine.pipeline.model import GlyphRecord
 
         def inputs(pea: CellId) -> tuple:

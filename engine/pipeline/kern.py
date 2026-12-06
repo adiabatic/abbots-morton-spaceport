@@ -6,7 +6,7 @@
 - The join tables of every settlement configuration, as the build parsed them from `joins-<config>.tsv`. The collection asserts over every row the invariant the design rests on (`kern_breaks::Collection::check_join_rows`): a row is a `break` exactly when its left cell has no live exit and its right cell has no live entry. A violation raises `KernInternalError` naming the row.
 - The pairs a ZWNJ separates, which no join row records. Each configuration's windows head lists the cells settled immediately before a ZWNJ and the cells settled immediately after one (`table.DecisionTable.zwnj_before` and `zwnj_after`, from the crate's `fold::boundary_cells`), and every cell of the first set meets every cell of the second across a ZWNJ in some text, so the collection takes their product as that configuration's breaks (`kern_breaks::Collection::zwnj_breaks`). A cell after a ZWNJ is the `.locked` copy of a word-initial cell (or, for a rune with no entry on any stance, the word-initial cell itself), drawn and spaced as that cell is, so it lands on the following side its twin is on whenever both meet a break. A head that does not list the ZWNJ cells, or lists none on one side although the spec can settle a letter beside a ZWNJ (`kern_breaks::zwnj_reachable`), or a cell before a ZWNJ with a live exit or after one with a live entry, raises `KernInternalError`.
 - The letters' ss10 copies (`run_build.mint_raw_glyphs`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`kern_breaks::Collection::ss10_breaks`). A copy is drawn from its letter's isolated cell (`geometry.isolated_cell`) with its anchors stripped, so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
-- The realized glyph records, which give each cell its ink and its advance as `engine/pipeline/font_assembly.py` compiles them: the drawing's width plus `INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel (`SENIOR_TIGHTENING`).
+- The realized glyph records, which give each cell its ink and its advance as `engine/pipeline/font_assembly.py` compiles them (`kern_sides::advance`): the drawing's width plus `geometry.INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel.
 
 - The kern glyphs (`ResolvedSpec.kern_glyphs`): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. The collection gives each its breaks with the letters (`kern_breaks::Collection::glyph_breaks`): the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`kern_breaks::mark_pairs`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
 - The kern groups (`ResolvedSpec.kern_groups`): named sets of kern glyphs that share a kern list, which each member takes below its own (`engine/kernel-rs/src/kern_records.rs`).
@@ -19,7 +19,7 @@
 
 **`kern-classes.json`** (`classes_document`, written by `write_classes` once read-back has passed) is the assignment the font was compiled from, in the form the conformance sweep reads: each glyph's leading side and following side by name, and every facing pair with its value, 0 included, as `[leading side, following side, by]`. The sweep checks every shaped break against it (`conform.KernSides`): a break between two glyphs whose sides form no facing pair there is a break the stage never reached, even when each glyph has its sides from other breaks.
 
-`KernResolution` holds what a GPOS class assignment and the editor's inventory need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, the records `resolve` realized for overlay source cells no settlement reaches, and the breaks the crate collected (`Breaks`), whose by-reach maps the kern inventory reads. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the defect gates place the pair at (`defects.run_gates`). `emit_gpos.kern_plan` builds the GPOS lookup's classes from them.
+`KernResolution` holds what a GPOS class assignment and the review server's kern routes need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, and the records `resolve` realized for overlay source cells no settlement reaches. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the defect gates place the pair at (`defects.run_gates`). `emit_gpos.kern_plan` builds the GPOS lookup's classes from them.
 """
 
 from __future__ import annotations
@@ -45,25 +45,14 @@ from engine.pipeline.settle import cell_label
 
 KERN_TSV = "kern.tsv"
 KERN_CLASSES_JSON = "kern-classes.json"
-# The namer dot's two glyphs (`readback.NAMER_DOT_GLYPHS`): as kern glyphs they stand beside the cells settled beside the namer dot, where every other kern glyph stands beside the cells settled at the run edge (`kern_breaks::Collection::glyph_breaks`, whose `NAMER_DOT_GLYPH` and `NAMER_DOT_LOWERED_GLYPH` name them too).
-NAMER_DOT_GLYPH = "periodcentered"
-NAMER_DOT_LOWERED_GLYPH = "periodcentered.lowered"
-# The predicate class whose runes the font lowers the namer dot before (`emit_gsub.emit_gsub`'s namer-dot stage, and the crate's `kern_breaks::SHORTS_CLASS`).
-SHORTS_CLASS = "shorts"
 KERN_CLASSES_FORMAT = "ams-kern-classes/2"
 TSV_COMMENT = "# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)"
 TSV_COLUMNS = ("leading", "leading_side", "following", "following_side", "by", "record", "configs", "mixed")
 
 LEADING = "leading"
 FOLLOWING = "following"
-BREAK = "break"
 INHERITED_MARK = " (inherited)"
 
-INK_X_OFFSET = geometry.INK_X_OFFSET
-# engine/pipeline/font_assembly.py trims this many pixels from a Quikscript letter's computed advance.
-SENIOR_TIGHTENING = 1
-
-Edge = tuple[tuple[int, int], ...]
 CellPair = tuple[CellId, CellId]
 
 
@@ -128,25 +117,9 @@ class FacingPair:
         return ",".join(sides)
 
 
-# How a break is reached: the two cells side by side in a text, across a ZWNJ, or under the overlay (the crate's `kern_breaks::Reach`). `Breaks.reached` keeps each reach's breaks, and the kern inventory names a facing pair's reaches with the same three words (`kern_inventory.REACHES`).
-REACH_WORD = "word"
-REACH_ZWNJ = "zwnj"
-REACH_OVERLAY = "ss10"
-
-
-@dataclass(frozen=True)
-class Breaks:
-    """The breaks the crate collects for `resolve` (`kern_breaks::Collection::collect`): every cell pair the stage resolves records over, with the configurations that reach it in the order they first do, in the order the crate found them (`merged`); the same breaks by how each is reached (`reached`, keyed by `REACH_WORD`, `REACH_ZWNJ` and `REACH_OVERLAY`), which the kern inventory reads; each ss10 copy's source cell by the copy's glyph name; and the glyph records realized for the source cells no settlement minted."""
-
-    merged: Mapping[CellPair, Sequence[str]]
-    reached: Mapping[str, Mapping[CellPair, Sequence[str]]]
-    ss10_sources: Mapping[str, CellId]
-    realized: Mapping[CellId, GlyphRecord]
-
-
 @dataclass(frozen=True)
 class KernResolution:
-    """The stage's result: each cell's leading and following side (a cell is on a side only when it meets a break from that side), each overlay copy's source cell by the copy's glyph name, each cosmetic copy's source cell likewise (`model.cosmetic_copies`), every facing pair in `kern.tsv` order, and the breaks the crate collected (`breaks`, None for a resolution built otherwise), which the kern inventory reads for the same tables (`kern_inventory.find_witnesses`)."""
+    """The stage's result: each cell's leading and following side (a cell is on a side only when it meets a break from that side), each overlay copy's source cell by the copy's glyph name, each cosmetic copy's source cell likewise (`model.cosmetic_copies`), and every facing pair in `kern.tsv` order."""
 
     leading: Mapping[CellId, Side]
     following: Mapping[CellId, Side]
@@ -154,7 +127,6 @@ class KernResolution:
     pairs: tuple[FacingPair, ...]
     realized: Mapping[CellId, GlyphRecord] = field(default_factory=dict)
     cosmetic_sources: Mapping[str, CellId] = field(default_factory=dict)
-    breaks: Breaks | None = field(default=None, compare=False, repr=False)
 
     def glyph_sides(self, glyphs: Mapping[CellId, GlyphRecord]) -> tuple[dict[str, Side], dict[str, Side]]:
         """Return each glyph name's leading side and following side: the settled cells' glyphs under `glyphs`, each kern glyph under its own name, and each `.ss10` copy and each cosmetic copy under the sides of the cell it copies, so a copy kerns exactly as its cell does."""
@@ -174,36 +146,6 @@ class KernResolution:
     def member_values(self) -> dict[CellPair, int]:
         """Return each member break of every facing pair whose value is not 0, with that value."""
         return {member: pair.by for pair in self.pairs if pair.by for member in pair.members}
-
-
-def _ink_rows(record: GlyphRecord) -> list[tuple[int, int, int]]:
-    """Return (y, leftmost ink x, rightmost ink x) for each bitmap row of the record that has ink, in glyph-space y."""
-    rows = []
-    height = len(record.bitmap)
-    for index, row in enumerate(record.bitmap):
-        columns = [x for x, cell in enumerate(row) if cell == "#"]
-        if columns:
-            rows.append((record.y_offset + height - 1 - index, min(columns), max(columns)))
-    return sorted(rows)
-
-
-def advance(record: GlyphRecord) -> int:
-    """Return the record's compiled advance in pixels: what engine/pipeline/font_assembly.py gives a Quikscript letter with no explicit advance, its widest row plus `INK_X_OFFSET` blank pixels on each side, less `SENIOR_TIGHTENING`. Settled cells never carry an explicit advance; a kern glyph's record does, the one the loader computed for it (`spec_load._load_kern_glyphs`), and its drawing sits `INK_X_OFFSET` pixels in as a letter's does."""
-    if record.advance_width is not None:
-        return record.advance_width
-    width = max((len(row) for row in record.bitmap), default=0)
-    return width + 2 * INK_X_OFFSET - SENIOR_TIGHTENING
-
-
-def leading_edge(record: GlyphRecord) -> Edge:
-    """Return the record's right-hand edge as a leading cell: for each row with ink, the pixels from its rightmost ink to the advance."""
-    width = advance(record)
-    return tuple((y, width - (INK_X_OFFSET + right + 1)) for y, _left, right in _ink_rows(record))
-
-
-def following_edge(record: GlyphRecord) -> Edge:
-    """Return the record's left-hand edge as a following cell: for each row with ink, the x of its leftmost ink, left bearing included."""
-    return tuple((y, INK_X_OFFSET + left) for y, left, _right in _ink_rows(record))
 
 
 def _rows(joins: object) -> Iterable:
@@ -255,17 +197,6 @@ def _check_configs(spec: ResolvedSpec, tables: Mapping[str, object], configs: Se
         raise KernInternalError(
             f"the crate's break collection names the configurations {', '.join(configs)} where the stage names {', '.join(expected)}; the two read the overlay configurations differently"
         )
-
-
-def _breaks_of(
-    answer: kernel_exec.KernBreaks, sources: Mapping[str, CellId], realized: Mapping[CellId, GlyphRecord]
-) -> Breaks:
-    return Breaks(
-        merged=answer.merged,
-        reached={REACH_WORD: answer.word, REACH_ZWNJ: answer.zwnj, REACH_OVERLAY: answer.overlay},
-        ss10_sources=sources,
-        realized=realized,
-    )
 
 
 def overlay_configs(spec: ResolvedSpec) -> tuple[str, ...]:
@@ -382,7 +313,6 @@ def _resolution_of(
         ),
         realized=every,
         cosmetic_sources=_cosmetic_sources(spec, glyphs),
-        breaks=_breaks_of(answer.breaks, sources, realized),
     )
 
 

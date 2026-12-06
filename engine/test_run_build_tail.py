@@ -257,7 +257,7 @@ class TestTheBranches:
         monkeypatch.setattr(
             run_build.kern_inventory,
             "write_inventory",
-            lambda spec, tables, glyphs, resolution, copies, out_dir, inputs, font: written.append(
+            lambda spec, tables, glyphs, copies, out_dir, inputs, font: written.append(
                 (out_dir, inputs, font, list(events))
             )
             or run_build.kern_inventory.InventoryOutcome(kept=True),

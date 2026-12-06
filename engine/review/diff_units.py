@@ -82,7 +82,7 @@ KINDS = (*tablediff.DIFF_BUCKETS, CONTEXT_KIND, *GLYPH_KINDS)
 NON_QUIKSCRIPT_GROUP = "non-quikscript"
 # How many of a glyph's shortest certificates are shaped before the next kind of text is tried.
 GLYPH_CERTIFICATE_TRIES = 8
-# The overlay configuration, which settles nothing: each letter is its own copy (`engine/pipeline/kern_inventory.py`). A glyph only it reaches, a letter's ss10 copy, is a glyph unit listed under it alone.
+# The overlay configuration, which settles nothing: each letter is its own copy (`engine/kernel-rs/src/kern_ladder.rs`, **Witnesses.**). A glyph only it reaches, a letter's ss10 copy, is a glyph unit listed under it alone.
 OVERLAY_CONFIG = "ss10"
 
 
@@ -1855,7 +1855,7 @@ def fragment(unit: Unit, fonts: Fonts, universe: Sequence[str], badge) -> dict:
 
 
 def inventory_texts(inventory: Mapping | Path | None) -> dict[str, list[tuple[str, tuple[str, ...]]]]:
-    """The kerning inventory's texts by configuration (`engine/pipeline/kern_inventory.py`'s `texts`), each as its text and the glyph names its run holds, from the inventory or the path of one (`load_inventory`), or none when there is no readable inventory."""
+    """The kerning inventory's texts by configuration (`texts`, as `engine/kernel-rs/src/kern_document.rs` lays it out), each as its text and the glyph names its run holds, from the inventory or the path of one (`load_inventory`), or none when there is no readable inventory."""
     if inventory is None or isinstance(inventory, Path):
         inventory = load_inventory(inventory) if inventory is not None else None
         if inventory is None:

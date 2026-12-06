@@ -343,13 +343,6 @@ class TestSides:
         assert not resolution.leading[IT].mixed
         assert [pair.mixed for pair in resolution.pairs if pair.leading == side] == ["leading"]
 
-    def test_the_edges_are_measured_against_the_compiled_advance(self, tmp_path):
-        spec = load(tmp_path)
-        record = glyphs(spec, breaks((NO_FLIPPED, IT)))[NO_FLIPPED]
-        assert kern.advance(record) == 4
-        assert kern.leading_edge(record) == ((0, 2), (1, 2), (2, 2), (3, 2), (4, 2), (5, 0))
-        assert kern.following_edge(record) == tuple((y, 1) for y in range(6))
-
 
 class TestPrecedence:
     def test_the_narrower_record_decides_and_a_zero_cancels_the_broader_one(self, tmp_path):
@@ -1147,10 +1140,6 @@ class TestTheCrateResolution:
         (decider,) = pair.deciders
         assert decider.record is spec.runes["qsIt"].kern.records[0] and not decider.inherited
         assert pair.configs == ("default",) and pair.members == ((IT, TEA_FULL), (entered, TEA_FULL))
-        assert resolution.breaks is not None and list(resolution.breaks.merged) == [
-            (IT, TEA_FULL),
-            (entered, TEA_FULL),
-        ]
 
     def test_the_crate_s_errors_are_raised_in_resolve_s_order(self, tmp_path, monkeypatch):
         """An internal error comes first, then configurations the crate names otherwise than the stage, then the authoring errors: the configurations are the break collection's, which comes before any record is matched."""

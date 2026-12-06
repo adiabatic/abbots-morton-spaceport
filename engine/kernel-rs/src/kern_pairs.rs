@@ -8,7 +8,7 @@
 //!
 //! **Pairs.** Each facing pair holds its value, its deciders (every record that decides one of its member breaks, each with whether a ligature inherits it, in the order their texts sort, the text `str(kern.Decider)` writes; two deciders whose texts are equal come by record position), its configurations (every configuration a member reaches, in the answer's configuration order) and its members. The pairs are sorted by [`rune_order_key`] and the side name of each face, leading face first.
 //!
-//! [`answer`] writes the resolution as one JSON line: the break collection's `configs`, `sets` and `breaks` as [`crate::kern_breaks`] lays them out, which the kern inventory reads the breaks from, then `sides`, each `[rune, facing, stance, state, bitmap, mixed]` with `null` for a key the side leaves unset; `leading` and `following`, each `[cell, side]` in `KernResolution.leading`'s and `following`'s order; and `pairs`, each `[leading side, following side, by, deciders, configs, members]`, the deciders as `[record, inherited]` with the record's position in `kern._all_records` order, the configurations as an index into `sets`, and the members as positions in `breaks`.
+//! [`answer`] writes the resolution as one JSON line: the break collection's `configs`, `sets` and `breaks` as [`crate::kern_breaks`] lays them out, then `sides`, each `[rune, facing, stance, state, bitmap, mixed]` with `null` for a key the side leaves unset; `leading` and `following`, each `[cell, side]` in `KernResolution.leading`'s and `following`'s order; and `pairs`, each `[leading side, following side, by, deciders, configs, members]`, the deciders as `[record, inherited]` with the record's position in `kern._all_records` order, the configurations as an index into `sets`, and the members as positions in `breaks`.
 
 use std::fmt::Write as _;
 
@@ -332,7 +332,7 @@ pub fn answer(
     let reached: Vec<usize> = resolution
         .pairs
         .iter()
-        .map(|pair| sets.of(Some(&pair.configs)))
+        .map(|pair| sets.of(&pair.configs))
         .collect();
     let mut out = open_answer(configs, &sets, &rows);
     out.push_str(",\"sides\":[");

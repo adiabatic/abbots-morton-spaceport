@@ -2483,7 +2483,7 @@ fn a_kern_resolution_answers_its_breaks_sides_and_pairs() {
     );
 }
 
-/// The breaks `resolve-kern` answers over two tables, one with a head and one handed alone: the configurations, the tables' and then the overlays' (`ss10` and `ss12`, sorted); each distinct configuration list once, the empty list first; and each break as its two cells and the lists of its configurations merged and in each reach. The join row's break comes first and holds both tables, the ZWNJ's breaks follow, then the overlay's and the period's.
+/// The breaks `resolve-kern` answers over two tables, one with a head and one handed alone: the configurations, the tables' and then the overlays' (`ss10` and `ss12`, sorted); each distinct configuration list once, the empty list first; and each break as its two cells and the list of its configurations. The join row's break comes first and holds both tables, the ZWNJ's breaks follow, then the overlay's and the period's.
 #[test]
 fn a_kern_resolution_answers_the_breaks_of_its_join_tables() {
     let root = scratch("cli-resolve-kern-two-tables");
@@ -2519,21 +2519,25 @@ fn a_kern_resolution_answers_the_breaks_of_its_join_tables() {
         .expect("a list of configuration lists");
     assert_eq!(sets[0], serde_json::json!([]));
     let breaks = answer["breaks"].as_array().expect("a list of breaks");
-    assert_eq!(breaks[0], serde_json::json!([0, 4, 1, 1, 2, 0]));
+    assert_eq!(breaks[0], serde_json::json!([0, 4, 1]));
     assert_eq!(
         sets[1],
         serde_json::json!([0, 1]),
         "the row breaks in both tables"
     );
-    assert_eq!(
-        sets[2],
-        serde_json::json!([0]),
-        "and across a ZWNJ in default"
-    );
     assert!(
         breaks
             .iter()
-            .any(|row| row[0] == 4 && row[1] == 4 && row[5] != 0),
+            .all(|row| row.as_array().is_some_and(|row| row.len() == 3)),
+        "each break is its two cells and its configurations: {breaks:?}"
+    );
+    let ss10 = serde_json::json!(2);
+    assert!(
+        breaks.iter().any(|row| row[0] == 4
+            && row[1] == 4
+            && row[2].as_u64().is_some_and(|list| sets[list as usize]
+                .as_array()
+                .is_some_and(|configs| configs.contains(&ss10)))),
         "·Tea's copy meets itself under the overlay: {breaks:?}"
     );
     assert!(

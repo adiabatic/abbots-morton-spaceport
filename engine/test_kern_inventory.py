@@ -1,28 +1,40 @@
 """Tests for the kern inventory, `engine/pipeline/kern_inventory.py`.
 
-Every test of the ladder runs over engine/test_kern.py's small hand-written alphabet, loaded through the real loader, with join tables and ZWNJ cells the test names, and settles its texts through a stand-in for the kernel that answers the texts the test lists and refuses the rest, so the witness ladder's choices are the test's; one test holds the kernel's own `Settle` (`kernel_settle`) to one crate process a batch over the mini fixture. The build's own run of the inventory settles through the kernel and checks every text against HarfBuzz on the compiled font (`check_positions`), which these tests drive through a stand-in shaper. The app's fixture, `engine/review/fixtures/kern-inventory.json`, is a slice of a built inventory, and the last test holds it to the inventory's shape.
+Every test of the witness search and the document runs the crate's `kern-inventory` (`kern_inventory.build_inventory`, or `write_inventory` for the file) over engine/test_kern.py's small hand-written alphabet, loaded through the real loader, with join tables and ZWNJ cells the test names, and settles its texts from canned answers in place of the kernel, a stand-in that answers the texts the test lists and refuses the rest (`canned`), so the witness ladder's choices are the test's. `TestAMarkedSpec` does the same over engine/test_kern_glyphs.py's alphabet, whose punctuation marks the ladder cuts texts at. One test builds the mini fixture's inventory through the kernel itself, as a build does. The build's own run of the inventory checks every text against HarfBuzz on the compiled font (`check_positions`), which these tests drive through a stand-in shaper. The app's fixture, `engine/review/fixtures/kern-inventory.json`, is a slice of a built inventory, and one test holds it to the inventory's shape.
 """
 
 from __future__ import annotations
 
-import dataclasses
+import itertools
 import json
 from pathlib import Path
 
 import pytest
 
-from engine.pipeline import geometry, inventory_parity, kern, kern_inventory
+from engine.pipeline import geometry, kern, kern_inventory, kernel_exec
 from engine.pipeline.labels import features_for_config
 from engine.pipeline.model import CellId, ss10_copy_name
 from engine.pipeline.settle import cell_label
-from engine.test_kern import IT, NO_LOOP, TEA_FULL, TEA_HALF, cell, load, realized, zwnj_tables
+from engine.test_kern import (
+    IT,
+    NO_FLIPPED,
+    NO_LOOP,
+    TEA_FULL,
+    TEA_HALF,
+    cell,
+    glyphs,
+    load,
+    realized,
+    tables,
+    zwnj_tables,
+)
 
 FIXTURE = Path(__file__).resolve().parent / "review" / "fixtures" / "kern-inventory.json"
+STAMP = {"tables": "t", "manual": "m"}
 
 IT_OUT = cell("qsIt", "sole", None, "baseline")
 NO_IN = cell("qsNo", "loop", "baseline", None)
 NO_FLIPPED_IN = cell("qsNo", "flipped", "baseline", None)
-UTTER = cell("qsUtter", "sole")
 
 NO = 0xE666
 TEA = 0xE652
@@ -31,15 +43,33 @@ UTTER_LETTER = 0xE67A
 ZWNJ = 0x200C
 
 
-@pytest.fixture(autouse=True, scope="module")
-def _inventory_parity():
-    """Hold every ladder this module runs, the ones `write_inventory` runs included, and the document over it to the crate's (`inventory_parity.checking`)."""
-    with inventory_parity.checking():
-        yield
-
-
 def copies(spec) -> dict[str, str]:
     return {name: ss10_copy_name(name) for name, rune in spec.runes.items() if rune.codepoint is not None}
+
+
+def canned(answers: dict[tuple[int, ...], list]) -> list:
+    """A stand-in for the kernel, as `kern-inventory`'s canned answers: each text it knows settles to its slots under any configuration, and every other is refused."""
+    return [(None, text, slots) for text, slots in answers.items()]
+
+
+def names(document: dict, glyphs: list[int]) -> list[str]:
+    """The glyph names the document's glyph indexes `glyphs` name."""
+    return [document["glyphs"][glyph]["name"] for glyph in glyphs]
+
+
+def witness(document: dict, pair: int) -> dict:
+    """The witness text of the document's facing pair `pair`."""
+    return document["texts"][document["pairs"][pair]["witness"]]
+
+
+def rune_pair(document: dict, lead: str, follow: str) -> dict:
+    """The document's rune pair entry for the runes `lead` and `follow`."""
+    runes = {rune["name"]: index for index, rune in enumerate(document["runes"])}
+    return next(
+        entry
+        for entry in document["rune_pairs"]
+        if (entry["lead"], entry["follow"]) == (runes[lead], runes[follow])
+    )
 
 
 class World:
@@ -63,28 +93,28 @@ class World:
         self.copies = copies(self.spec) if overlay else None
         self.resolution = kern.resolve(self.spec, self.tables, self.glyphs, self.copies)
 
-    def pair(self, lead: str, follow: str) -> int:
-        for index, pair in enumerate(self.resolution.pairs):
-            if (pair.leading.name, pair.following.name) == (lead, follow):
-                return index
-        raise AssertionError(f"no facing pair {lead} | {follow}")
-
     def pair_of(self, left: CellId, right: CellId) -> int:
         for index, pair in enumerate(self.resolution.pairs):
             if (left, right) in pair.members:
                 return index
         raise AssertionError(f"no facing pair holds {left} | {right}")
 
+    def label(self, one: CellId) -> str:
+        return cell_label(self.spec, one)
 
-def settler(answers: dict[tuple[int, ...], list], asked: list | None = None):
-    """A stand-in for the kernel: each text it knows settles to its slots under any configuration, and every other text is refused."""
-
-    def settle(texts, config):
-        if asked is not None:
-            asked.extend((text, config) for text in texts)
-        return [list(answers[text]) if text in answers else None for text in texts]
-
-    return settle
+    def inventory(self, answers: dict, words=()) -> tuple[dict, kern_inventory.InventoryOutcome]:
+        """The crate's document over the world, parsed, and its outcome, settling from `answers` (`canned`) with the Manual's `words`."""
+        document, outcome = kern_inventory.build_inventory(
+            self.spec,
+            self.tables,
+            self.glyphs,
+            self.copies,
+            STAMP,
+            list(words),
+            {},
+            answers=canned(answers),
+        )
+        return json.loads(document), outcome
 
 
 ZWNJ_ANSWERS = {
@@ -94,29 +124,13 @@ ZWNJ_ANSWERS = {
 }
 
 
-class TestPlace:
-    def test_a_break_advances_by_the_left_glyph_s_compiled_advance_and_a_zwnj_by_nothing(self, tmp_path):
-        spec = load(tmp_path)
-        records = realized(spec, {TEA_FULL, IT, NO_LOOP})
-        advance = kern.advance(records[TEA_FULL])
-        assert kern_inventory.place([TEA_FULL, IT], records) == [0, advance]
-        assert kern_inventory.place([TEA_FULL, "uni200C", IT], records) == [0, advance, advance]
-        assert kern_inventory.place([NO_LOOP], records) == [0]
-
-    def test_a_join_puts_the_right_glyph_s_entry_on_the_left_glyph_s_exit(self, tmp_path):
-        spec = load(tmp_path)
-        records = realized(spec, {IT_OUT, NO_IN})
-        exit_x = records[IT_OUT].exit[0]  # pyright: ignore[reportOptionalSubscript]
-        entry_x = records[NO_IN].entry[0]  # pyright: ignore[reportOptionalSubscript]
-        assert kern_inventory.place([IT_OUT, NO_IN], records) == [0, exit_x - entry_x]
-
-    def test_a_pair_that_breaks_the_join_invariant_or_a_boundary_other_than_a_zwnj_is_refused(self, tmp_path):
-        spec = load(tmp_path)
-        records = realized(spec, {IT_OUT, IT, TEA_FULL})
-        with pytest.raises(kern_inventory.KernInventoryError, match="joins exactly when"):
-            kern_inventory.place([IT_OUT, IT], records)
-        with pytest.raises(kern_inventory.KernInventoryError, match="space"):
-            kern_inventory.place([TEA_FULL, "space", IT], records)
+def full_answers() -> dict:
+    return {
+        (NO, TEA): [NO_LOOP, TEA_FULL],
+        (IT_LETTER, NO): [IT_OUT, NO_IN],
+        (IT_LETTER, NO, TEA): [IT_OUT, NO_FLIPPED_IN, TEA_HALF],
+        **ZWNJ_ANSWERS,
+    }
 
 
 class TestTheManualWords:
@@ -136,59 +150,20 @@ class TestTheManualWords:
 
 
 class TestTheWitnessLadder:
-    def test_the_ladder_reads_the_breaks_the_resolution_carries_and_resolves_none_of_its_own(
-        self, tmp_path, monkeypatch
-    ):
-        """`kern.resolve` carries the breaks the crate collected (`KernResolution.breaks`), so the ladder over the same tables spawns no kernel process for them; a resolution built without them is resolved again for them, one `resolve-kern` process, and the witnesses come out the same."""
-        from engine.pipeline import kernel_exec
-
-        world = World(tmp_path)
-        assert world.resolution.breaks is not None
-        answers = {(NO, TEA): [NO_LOOP, TEA_FULL], **ZWNJ_ANSWERS}
-        spawned = []
-        reaped = kernel_exec._run_kernel_reaped
-
-        def counting(arguments, verb, **rest):
-            spawned.append(verb)
-            return reaped(arguments, verb, **rest)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", counting)
-
-        def witnesses(resolution):
-            return kern_inventory.find_witnesses(
-                world.spec, resolution, world.tables, world.glyphs, world.copies, [], settler(answers)
-            )
-
-        carried = witnesses(world.resolution)
-        assert spawned == []
-        collected = witnesses(dataclasses.replace(world.resolution, breaks=None))
-        assert spawned == ["resolve-kern"]
-        assert (collected.pairs, collected.reach, collected.texts) == (
-            carried.pairs,
-            carried.reach,
-            carried.texts,
-        )
-
     def test_a_manual_word_comes_first_and_every_manual_word_is_kept(self, tmp_path):
         world = World(tmp_path)
         answers = {(NO, TEA): [NO_LOOP, TEA_FULL], (IT_LETTER,): [IT], **ZWNJ_ANSWERS}
-        found = kern_inventory.find_witnesses(
-            world.spec,
-            world.resolution,
-            world.tables,
-            world.glyphs,
-            world.copies,
-            [(IT_LETTER,), (NO, TEA)],
-            settler(answers),
-        )
-        assert [(text.codepoints, text.manual) for text in found.texts[:2]] == [
+        document, outcome = world.inventory(answers, [(IT_LETTER,), (NO, TEA)])
+        assert [(tuple(text["cp"]), text["manual"]) for text in document["texts"][:2]] == [
             ((NO, TEA), True),
             ((IT_LETTER,), True),
         ]
         index = world.pair_of(NO_LOOP, TEA_FULL)
-        assert found.pairs[index] == (0, 0)
-        assert found.texts[0].source == "manual"
-        assert found.representative[("qsNo", "qsTea")] == (index, (NO_LOOP, TEA_FULL))
+        assert (document["pairs"][index]["witness"], document["pairs"][index]["at"]) == (0, 0)
+        assert outcome.sources["manual"] == 1
+        entry = rune_pair(document, "qsNo", "qsTea")
+        assert entry["rep"] == index
+        assert names(document, entry["rep_member"]) == [world.label(NO_LOOP), world.label(TEA_FULL)]
 
     def test_the_two_letters_then_one_letter_of_context_witness_mid_word_breaks(self, tmp_path):
         world = World(tmp_path)
@@ -198,135 +173,79 @@ class TestTheWitnessLadder:
             (IT_LETTER, NO, TEA): [IT_OUT, NO_FLIPPED_IN, TEA_HALF],
             **ZWNJ_ANSWERS,
         }
-        found = kern_inventory.find_witnesses(
-            world.spec, world.resolution, world.tables, world.glyphs, world.copies, [], settler(answers)
-        )
+        document, outcome = world.inventory(answers)
         flipped = world.pair_of(NO_FLIPPED_IN, TEA_HALF)
-        text, gap = found.pairs[flipped]
-        assert (found.texts[text].codepoints, found.texts[text].source, gap) == (
-            (IT_LETTER, NO, TEA),
-            "context",
+        assert (witness(document, flipped)["cp"], document["pairs"][flipped]["at"]) == (
+            [IT_LETTER, NO, TEA],
             1,
         )
-        assert found.pairs[world.pair_of(NO_LOOP, TEA_FULL)][1] == 0
-        groups = {(group.lead_stance, group.follow_stance): index for index, group in enumerate(found.joined)}
-        assert found.texts[found.groups[groups[("sole", "loop")]][0]].codepoints == (IT_LETTER, NO)
-        assert set(found.groups) == set(groups.values())
+        assert outcome.sources["context"] == 1, "the context round witnesses the flipped pair alone"
+        assert document["pairs"][world.pair_of(NO_LOOP, TEA_FULL)]["at"] == 0
+        groups = {(group["lead_stance"], group["follow_stance"]): group for group in document["joined"]}
+        assert document["texts"][groups[("sole", "loop")]["witness"]]["cp"] == [IT_LETTER, NO]
+        assert all(group["witness"] is not None for group in document["joined"])
 
     def test_a_pair_only_a_zwnj_reaches_is_witnessed_by_an_ending_and_a_starting_word_composed(
         self, tmp_path
     ):
         world = World(tmp_path)
-        asked: list = []
-        found = kern_inventory.find_witnesses(
-            world.spec,
-            world.resolution,
-            world.tables,
-            world.glyphs,
-            world.copies,
-            [],
-            settler(ZWNJ_ANSWERS, asked),
-        )
+        document, outcome = world.inventory(ZWNJ_ANSWERS)
         index = world.pair_of(TEA_FULL, IT)
-        assert kern_inventory.ACROSS_ZWNJ in found.reach[index]
-        text, gap = found.pairs[index]
-        assert (
-            found.texts[text].codepoints == (TEA, ZWNJ, IT_LETTER)
-            and found.texts[text].source == "zwnj"
-            and gap == 0
+        assert "zwnj" in document["pairs"][index]["reach"]
+        text = witness(document, index)
+        assert (text["cp"], document["configs"][text["config"]], text["zwnj"]) == (
+            [TEA, ZWNJ, IT_LETTER],
+            "default",
+            [0],
         )
-        assert ((TEA, ZWNJ, IT_LETTER), "default") in asked
+        assert document["pairs"][index]["at"] == 0 and outcome.sources["zwnj"] == 1
 
     def test_a_mid_word_pair_takes_a_zwnj_witness_only_when_no_mid_word_text_is_found(self, tmp_path):
         world = World(tmp_path, extra_breaks=((TEA_FULL, IT),))
         index = world.pair_of(TEA_FULL, IT)
-        assert kern_inventory.WORD in world_reach(world, index)
-        with_word = {(TEA, IT_LETTER): [TEA_FULL, IT], **ZWNJ_ANSWERS}
-        found = kern_inventory.find_witnesses(
-            world.spec, world.resolution, world.tables, world.glyphs, world.copies, [], settler(with_word)
-        )
-        assert found.texts[found.pairs[index][0]].codepoints == (TEA, IT_LETTER)
-        found = kern_inventory.find_witnesses(
-            world.spec, world.resolution, world.tables, world.glyphs, world.copies, [], settler(ZWNJ_ANSWERS)
-        )
-        assert found.texts[found.pairs[index][0]].codepoints == (TEA, ZWNJ, IT_LETTER)
+        document, _outcome = world.inventory({(TEA, IT_LETTER): [TEA_FULL, IT], **ZWNJ_ANSWERS})
+        assert "word" in document["pairs"][index]["reach"]
+        assert witness(document, index)["cp"] == [TEA, IT_LETTER]
+        document, _outcome = world.inventory(ZWNJ_ANSWERS)
+        assert witness(document, index)["cp"] == [TEA, ZWNJ, IT_LETTER]
 
     def test_a_pair_only_the_overlay_reaches_takes_its_two_letters_under_ss10(self, tmp_path):
         world = World(tmp_path)
         source = geometry.isolated_cell(world.spec, "qsUtter")
         index = world.pair_of(source, source)
-        assert world_reach(world, index) == (kern_inventory.OVERLAY,)
-        found = kern_inventory.find_witnesses(
-            world.spec, world.resolution, world.tables, world.glyphs, world.copies, [], settler({})
-        )
-        text = found.texts[found.pairs[index][0]]
-        assert (text.codepoints, text.config, text.slots, text.source) == (
-            (UTTER_LETTER, UTTER_LETTER),
+        document, outcome = world.inventory({})
+        assert document["pairs"][index]["reach"] == ["ss10"]
+        text = witness(document, index)
+        assert (text["cp"], document["configs"][text["config"]], names(document, text["glyphs"])) == (
+            [UTTER_LETTER, UTTER_LETTER],
             "ss10",
-            (source, source),
-            "ss10",
+            [world.label(source)] * 2,
         )
+        assert set(outcome.sources) == {"ss10", "bare"}
 
     def test_a_pair_nothing_witnesses_has_no_witness_text(self, tmp_path):
         world = World(tmp_path, overlay=False)
-        found = kern_inventory.find_witnesses(
-            world.spec, world.resolution, world.tables, world.glyphs, None, [], settler({})
-        )
-        assert found.pairs == {} and found.groups == {}
-        assert found.sources() == {"bare": len(world.resolution.pairs)}
-        document = kern_inventory.inventory_document(
-            world.spec, world.resolution, world.glyphs, found, {"tables": "t", "manual": "m"}, ["default"]
-        )
+        document, outcome = world.inventory({})
+        assert document["texts"] == []
+        assert all(found["witness"] is None for found in document["pairs"] + document["joined"])
+        assert outcome.sources == {"bare": len(world.resolution.pairs)}
         assert kern_inventory.check_document(document) == []
         index = world.pair_of(NO_FLIPPED_IN, TEA_HALF)
-        names = [document["glyphs"][glyph]["name"] for glyph in document["pairs"][index]["member"]]
-        assert names == [cell_label(world.spec, NO_FLIPPED_IN), cell_label(world.spec, TEA_HALF)]
+        assert names(document, document["pairs"][index]["member"]) == [
+            world.label(NO_FLIPPED_IN),
+            world.label(TEA_HALF),
+        ]
         assert document["pairs"][index]["witness"] is None and document["pairs"][index]["at"] is None
 
     def test_a_settled_break_no_facing_pair_holds_is_refused(self, tmp_path):
         world = World(tmp_path, overlay=False)
-        answers = {(NO, TEA): [NO_LOOP, TEA_HALF]}
         with pytest.raises(kern_inventory.KernInventoryError, match="no facing pair holds"):
-            kern_inventory.find_witnesses(
-                world.spec, world.resolution, world.tables, world.glyphs, None, [(NO, TEA)], settler(answers)
-            )
-
-
-def world_reach(world: World, index: int) -> tuple[str, ...]:
-    found = kern_inventory.find_witnesses(
-        world.spec, world.resolution, world.tables, world.glyphs, world.copies, [], settler({})
-    )
-    return found.reach[index]
-
-
-def full_answers() -> dict:
-    return {
-        (NO, TEA): [NO_LOOP, TEA_FULL],
-        (IT_LETTER, NO): [IT_OUT, NO_IN],
-        (IT_LETTER, NO, TEA): [IT_OUT, NO_FLIPPED_IN, TEA_HALF],
-        **ZWNJ_ANSWERS,
-    }
+            world.inventory({(NO, TEA): [NO_LOOP, TEA_HALF]}, [(NO, TEA)])
 
 
 class TestTheDocument:
     def document(self, world: World, words=()) -> dict:
-        found = kern_inventory.find_witnesses(
-            world.spec,
-            world.resolution,
-            world.tables,
-            world.glyphs,
-            world.copies,
-            list(words),
-            settler(full_answers()),
-        )
-        return kern_inventory.inventory_document(
-            world.spec,
-            world.resolution,
-            world.glyphs,
-            found,
-            {"tables": "t", "manual": "m"},
-            ["default", "ss10"],
-        )
+        return world.inventory(full_answers(), words)[0]
 
     def test_it_holds_its_shape_and_every_witness_holds_its_pair_at_its_gap(self, tmp_path):
         document = self.document(World(tmp_path), [(NO, TEA)])
@@ -337,14 +256,15 @@ class TestTheDocument:
     def test_the_texts_carry_their_positions_their_gaps_and_their_notation(self, tmp_path):
         world = World(tmp_path)
         document = self.document(world)
-        records = world.glyphs
         by_cp = {tuple(text["cp"]): text for text in document["texts"]}
         context = by_cp[(IT_LETTER, NO, TEA)]
-        assert context["x"] == kern_inventory.place([IT_OUT, NO_FLIPPED_IN, TEA_HALF], records)
+        # ·It's exit anchor is a pixel right of flipped ·No's entry anchor, and flipped ·No, three pixels wide, advances 4.
+        assert context["x"] == [0, 1, 5]
         assert context["gaps"] == [-1, world.pair_of(NO_FLIPPED_IN, TEA_HALF)]
         assert context["notation"] == "·It ~b~ ·No | ·Tea.half"
         across = by_cp[(TEA, ZWNJ, IT_LETTER)]
-        assert across["zwnj"] == [0] and across["x"] == [0, kern.advance(records[TEA_FULL])]
+        # Full ·Tea is one pixel wide, so it advances 2; the ZWNJ advances nothing.
+        assert across["zwnj"] == [0] and across["x"] == [0, 2]
         assert across["notation"] == "·Tea | ◊ZWNJ | ·It"
 
     def test_each_rune_pair_names_its_facing_pairs_its_representative_its_joins_and_its_manual_texts(
@@ -352,9 +272,7 @@ class TestTheDocument:
     ):
         world = World(tmp_path)
         document = self.document(world, [(IT_LETTER, NO, TEA)])
-        runes = {rune["name"]: index for index, rune in enumerate(document["runes"])}
-        entries = {(entry["lead"], entry["follow"]): entry for entry in document["rune_pairs"]}
-        no_tea = entries[(runes["qsNo"], runes["qsTea"])]
+        no_tea = rune_pair(document, "qsNo", "qsTea")
         assert no_tea["rep"] == world.pair_of(NO_LOOP, TEA_FULL)
         assert set(no_tea["pairs"]) == {
             world.pair_of(NO_LOOP, TEA_FULL),
@@ -362,12 +280,13 @@ class TestTheDocument:
         }
         manual = [index for index, text in enumerate(document["texts"]) if text["manual"]]
         assert no_tea["manual"] == manual
-        it_no = entries[(runes["qsIt"], runes["qsNo"])]
+        it_no = rune_pair(document, "qsIt", "qsNo")
         assert it_no["joined"] and it_no["manual"] == manual
         assert [rune["name"] for rune in document["runes"]] == sorted(
             world.spec.runes, key=lambda name: kern.rune_order_key(world.spec, name)
         )
-        assert document["runes"][runes["qsDay_qsUtter"]]["label"] == "·Day+Utter"
+        runes = {rune["name"]: rune for rune in document["runes"]}
+        assert runes["qsDay_qsUtter"]["label"] == "·Day+Utter"
 
     def test_the_check_names_a_witness_that_does_not_hold_its_pair(self, tmp_path):
         document = self.document(World(tmp_path))
@@ -376,6 +295,23 @@ class TestTheDocument:
         text["gaps"][pair["at"]] = len(document["pairs"]) - 1 if len(document["pairs"]) > 1 else -1
         assert any("does not hold it" in error for error in kern_inventory.check_document(document))
         assert kern_inventory.check_document({"format": "other"})
+
+    def test_the_document_bytes_are_compact_json_with_its_newline(self, tmp_path):
+        """The bytes the crate answers, which `write_inventory` writes as they are, are what `json.dumps(document, ensure_ascii=False, separators=(",", ":"))` and a newline give: non-ASCII as itself and no spaces."""
+        world = World(tmp_path)
+        document, _outcome = kern_inventory.build_inventory(
+            world.spec,
+            world.tables,
+            world.glyphs,
+            world.copies,
+            STAMP,
+            [],
+            {},
+            answers=canned(full_answers()),
+        )
+        parsed = json.loads(document)
+        assert document == (json.dumps(parsed, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+        assert "·Tea".encode() in document
 
 
 class TestThePositionCheck:
@@ -411,23 +347,7 @@ class TestThePositionCheck:
 
     def test_harfbuzz_agreeing_with_the_inventory_passes_and_a_moved_glyph_is_named(self, tmp_path):
         world = World(tmp_path)
-        found = kern_inventory.find_witnesses(
-            world.spec,
-            world.resolution,
-            world.tables,
-            world.glyphs,
-            world.copies,
-            [],
-            settler(full_answers()),
-        )
-        document = kern_inventory.inventory_document(
-            world.spec,
-            world.resolution,
-            world.glyphs,
-            found,
-            {"tables": "t", "manual": "m"},
-            ["default", "ss10"],
-        )
+        document, _outcome = world.inventory(full_answers())
         names = copies(world.spec)
         assert kern_inventory.check_positions(document, self.shaped(document, names), names, ["ss10"]) == []
         problems = kern_inventory.check_positions(
@@ -436,96 +356,158 @@ class TestThePositionCheck:
         assert len(problems) == sum(1 for text in document["texts"] if len(text["glyphs"]) > 1)
 
 
+def spawned_verbs(monkeypatch) -> list[str]:
+    """Record the verb of every crate process the kernel interface spawns from here on (`kernel_exec._spawn_kernel`, which every call goes through)."""
+    spawned: list[str] = []
+    spawn = kernel_exec._spawn_kernel
+
+    def counting(arguments, *rest, **keywords):
+        spawned.append(arguments[1])
+        return spawn(arguments, *rest, **keywords)
+
+    monkeypatch.setattr(kernel_exec, "_spawn_kernel", counting)
+    return spawned
+
+
 class TestWriteInventory:
-    def test_a_file_already_stamped_for_these_tables_and_pages_is_kept_and_nothing_is_settled(self, tmp_path):
+    def test_a_file_already_stamped_for_these_tables_and_pages_is_kept_and_nothing_is_settled(
+        self, tmp_path, monkeypatch
+    ):
         (tmp_path / "spec").mkdir()
         world = World(tmp_path / "spec")
         out = tmp_path / "out"
         out.mkdir()
-        asked: list = []
+        spawned = spawned_verbs(monkeypatch)
 
         def write(inputs: str):
             return kern_inventory.write_inventory(
                 world.spec,
                 world.tables,
                 world.glyphs,
-                world.resolution,
                 world.copies,
                 out,
                 inputs,
                 repo_root=tmp_path,
-                settle=settler(full_answers(), asked),
+                answers=canned(full_answers()),
             )
 
         built = write("tables-1")
-        assert not built.kept and asked
+        assert not built.kept and spawned == ["kern-inventory"]
         path = out / kern_inventory.KERN_INVENTORY_JSON
         document = json.loads(path.read_text(encoding="utf-8"))
         assert document["stamp"] == kern_inventory.inventory_stamp(
             "tables-1", kern_inventory.read_manual_pages(tmp_path)
         )
         before = path.stat().st_mtime_ns
-        asked.clear()
-        assert write("tables-1").kept and asked == []
+        spawned.clear()
+        assert write("tables-1").kept and spawned == []
         assert path.stat().st_mtime_ns == before
         (tmp_path / "site").mkdir()
-        (tmp_path / "site" / "the-manual.html").write_text("")
+        (tmp_path / "site" / "the-manual.html").write_text("")
         assert not write("tables-1").kept
         assert not write("tables-2").kept
         assert "letters=" in built.tokens() and write("tables-2").tokens() == "kept=true"
+
+    def test_the_timing_line_carries_the_counts_and_the_process_s_peak(self):
+        """The `[t] kern_inventory` tokens: the facing pairs, the texts, the texts settled and each step's facing pairs, then the `kern-inventory` process's resident peak when it could be read (`peak_rss.rss_token`), or `kept=true` alone for a kept file."""
+        outcome = kern_inventory.InventoryOutcome(
+            kept=False, texts=4, pairs=3, sources={"zwnj": 1, "letters": 2}, settled=9, resident=147_000_000
+        )
+        assert outcome.tokens() == "facing_pairs=3 texts=4 settled=9 letters=2 zwnj=1 rss_gb=0.15"
+        unread = kern_inventory.InventoryOutcome(
+            kept=False, texts=4, pairs=3, sources={"letters": 3}, settled=9
+        )
+        assert unread.tokens() == "facing_pairs=3 texts=4 settled=9 letters=3"
+        assert kern_inventory.InventoryOutcome(kept=True, resident=1).tokens() == "kept=true"
+
+    def test_the_inventory_sweeps_every_guard_verdict_before_it_settles_a_text(self, tmp_path, monkeypatch):
+        """Settling through the kernel, `write_inventory` runs the whole late-formation guard sweep before the crate settles anything, so a formation question the guard cannot answer fails the inventory before any text is settled, whether or not a candidate text reaches the question, and writes nothing."""
+        world = World(tmp_path)
+        built = []
+
+        def unanswerable(_spec):
+            raise kernel_exec.KernelRunError("the guard cannot answer")
+
+        monkeypatch.setattr(kernel_exec, "guard_sweep", unanswerable)
+        monkeypatch.setattr(kernel_exec, "kern_inventory", lambda *arguments, **rest: built.append(arguments))
+        with pytest.raises(kernel_exec.KernelRunError, match="the guard cannot answer"):
+            kern_inventory.write_inventory(
+                world.spec, world.tables, world.glyphs, world.copies, tmp_path, "tables-1", repo_root=tmp_path
+            )
+        assert built == []
+        assert not (tmp_path / kern_inventory.KERN_INVENTORY_JSON).exists()
+
+    def test_the_inventory_is_renamed_into_place_so_no_reader_sees_it_torn(self, tmp_path):
+        """The review server reads the inventory from the directory the build writes it in, so a rewrite puts a new file in place by a rename (`output_sink.replace_output`) rather than writing through the one a reader may have open."""
+        (tmp_path / "spec").mkdir()
+        world = World(tmp_path / "spec")
+        out = tmp_path / "out"
+        out.mkdir()
+
+        def write(inputs: str):
+            kern_inventory.write_inventory(
+                world.spec,
+                world.tables,
+                world.glyphs,
+                world.copies,
+                out,
+                inputs,
+                repo_root=tmp_path,
+                answers=canned(full_answers()),
+            )
+
+        write("tables-1")
+        path = out / kern_inventory.KERN_INVENTORY_JSON
+        before = path.stat().st_ino
+        write("tables-2")
+        assert path.stat().st_ino != before
+        assert not list(out.glob("*.partial"))
+
+
+def test_the_build_s_inventory_settles_its_witnesses_in_one_kern_inventory_process(tmp_path, monkeypatch):
+    """Through the kernel, as a build runs it, the inventory spawns one `kern-inventory` process for the whole witness search and the document, beside at most one guard sweep (`kernel_exec.guard_sweep`, which runs once per spec in a process): over the mini fixture's tables built by the crate, its cells minted and its copies named as the build mints and names them, and a Manual page of the mini alphabet's words. The kernel settles the Manual's words, forming ·Tea·Oy's ligature and settling across a ZWNJ."""
+    from engine.pipeline import conform, fixtures, run_build
+
+    spec = fixtures.mini_spec()
+    built: dict[str, tuple] = {
+        config: kernel_exec.build_tables(spec, conform.features_for_config(config))
+        for config in ("default", "ss03")
+    }
+    minted = run_build.mint_cell_glyphs(spec, built)
+    letters = {
+        name: copy
+        for name, copy in run_build.mint_raw_glyphs(spec)[2].items()
+        if geometry.isolated_cell(spec, name).entry is None
+        and geometry.isolated_cell(spec, name).exit is None
+    }
+    (tmp_path / "site").mkdir()
+    (tmp_path / kern_inventory.MANUAL_PAGES[0]).write_text(
+        "<p>  ‌  </p>",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    spawned = spawned_verbs(monkeypatch)
+    outcome = kern_inventory.write_inventory(
+        spec, built, minted, letters, out, "tables-1", repo_root=tmp_path
+    )
+    assert [verb for verb in spawned if verb != "guard-sweep"] == ["kern-inventory"]
+    assert spawned.count("guard-sweep") <= 1
+    document = json.loads((out / kern_inventory.KERN_INVENTORY_JSON).read_text(encoding="utf-8"))
+    assert (outcome.texts, outcome.pairs) == (len(document["texts"]), len(document["pairs"]))
+    assert outcome.settled > outcome.texts and sum(outcome.sources.values()) == outcome.pairs
+    assert [text["notation"] for text in document["texts"] if text["manual"]] == [
+        "·Pea | ◊ZWNJ | ·Tea+Oy",
+        "·Pea | ·Tea",
+        "·Tea+Oy | ·Pea",
+        "·May ~x~ ·It",
+        "·It | ·Pea | ·Tea",
+    ]
 
 
 def test_the_app_fixture_is_an_inventory():
     """engine/review/fixtures/kern-inventory.json, which the app's node tests read, is a slice of a built inventory to ·No, ·Tea and ·It and what their witnesses need, and must keep the inventory's shape."""
     assert kern_inventory.check_document(json.loads(FIXTURE.read_text(encoding="utf-8"))) == []
-
-
-def test_the_kernel_settles_each_batch_in_one_crate_process(monkeypatch):
-    """`kernel_settle` hands each batch of texts to one `settle-texts` process (`kernel_exec.settle_texts`), whatever its texts' lengths, and returns its answer: over the mini fixture, ·Tea·Oy forms its ligature, a boundary is its label, and a text with a code point the alphabet lacks is None."""
-    from engine.pipeline import fixtures, kernel_exec
-
-    spec = fixtures.mini_spec()
-    spawned = []
-    reaped = kernel_exec._run_kernel_reaped
-
-    def counting(arguments, verb, **rest):
-        spawned.append(verb)
-        return reaped(arguments, verb, **rest)
-
-    monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", counting)
-    settle = kern_inventory.kernel_settle(spec)
-    ligature, mixed, refused = settle(
-        [(0xE652, 0xE679), (0xE650, ZWNJ, 0xE652, 0xE679, 0xE650, 0xE650), (0x41,)], "default"
-    )
-    assert spawned == ["settle-texts"]
-    assert ligature is not None and mixed is not None
-    assert [getattr(slot, "rune", slot) for slot in ligature] == ["qsTea_qsOy"]
-    assert [getattr(slot, "rune", slot) for slot in mixed] == [
-        "qsPea",
-        "uni200C",
-        "qsTea_qsOy",
-        "qsPea",
-        "qsPea",
-    ]
-    assert refused is None
-    assert settle([(0xE665,)], "ss03") and spawned == ["settle-texts", "settle-texts"]
-
-
-def test_the_kernel_sweeps_every_guard_verdict_before_it_settles_a_text(monkeypatch):
-    """`kernel_settle` runs the whole late-formation guard sweep when it is made, so a formation question the guard cannot answer fails the inventory before any text is settled, whether or not a candidate text reaches the question."""
-    from engine.pipeline import fixtures, kernel_exec
-
-    spec = fixtures.mini_spec()
-    settled = []
-
-    def unanswerable(_spec):
-        raise kernel_exec.KernelRunError("the guard cannot answer")
-
-    monkeypatch.setattr(kernel_exec, "guard_sweep", unanswerable)
-    monkeypatch.setattr(kernel_exec, "settle_texts", lambda *arguments, **rest: settled.append(arguments))
-    with pytest.raises(kernel_exec.KernelRunError, match="the guard cannot answer"):
-        kern_inventory.kernel_settle(spec)
-    assert settled == []
 
 
 def test_the_command_line_mints_and_copies_as_the_build_does(tmp_path):
@@ -541,7 +523,7 @@ def test_the_command_line_mints_and_copies_as_the_build_does(tmp_path):
 
 
 def test_two_rune_pairs_typed_with_the_same_letters_each_read_the_one_settlement(tmp_path):
-    """·Day before ·Utter+It and ·Day+Utter before ·It are both typed ·Day·Utter·It. The text is settled once, and each rune pair reads it for itself, so the one whose cells it settles to, here ·Day before ·Utter+It, takes it as its representative, and the other does not."""
+    """·Day before ·Utter+It and ·Day+Utter before ·It are both typed ·Day·Utter·It. The text is settled once, and each rune pair reads it for itself, so the one whose cells it settles to, here ·Day before ·Utter+It, takes it as its witness and its representative, and the other is left without a witness."""
     from engine.test_kern import REGISTRY, _alphabet, _rune
 
     alphabet = {
@@ -571,48 +553,32 @@ def test_two_rune_pairs_typed_with_the_same_letters_each_read_the_one_settlement
     built = zwnj_tables(spec, rows, {"default": []}, {"default": []})
     records = realized(spec, {day, utter_it, day_utter, IT})
     resolution = kern.resolve(spec, built, records)
-    found = kern_inventory.find_witnesses(
-        spec,
-        resolution,
-        built,
-        records,
-        None,
-        [],
-        settler({(0xE653, UTTER_LETTER, IT_LETTER): [day, utter_it]}),
+    text = (0xE653, UTTER_LETTER, IT_LETTER)
+    found, outcome = kern_inventory.build_inventory(
+        spec, built, records, None, STAMP, [], {}, answers=canned({text: [day, utter_it]})
     )
+    document = json.loads(found)
+    assert [tuple(one["cp"]) for one in document["texts"]] == [text]
     index = next(number for number, pair in enumerate(resolution.pairs) if (day, utter_it) in pair.members)
-    assert found.representative[("qsDay", "qsUtter_qsIt")] == (index, (day, utter_it))
-    assert ("qsDay_qsUtter", "qsIt") not in found.representative
+    other = next(number for number, pair in enumerate(resolution.pairs) if (day_utter, IT) in pair.members)
+    assert (document["pairs"][index]["witness"], document["pairs"][other]["witness"]) == (0, None)
+    entry = rune_pair(document, "qsDay", "qsUtter_qsIt")
+    assert entry["rep"] == index
+    assert names(document, entry["rep_member"]) == [cell_label(spec, day), cell_label(spec, utter_it)]
+    assert outcome.sources == {"letters": 1, "bare": 1}
 
 
 def test_a_rune_pair_draws_the_cells_its_two_letters_settle_to_alone_whatever_its_witness_shows(tmp_path):
     """·It·No·Tea from The Manual witnesses ·No before full ·Tea first, with ·No's entry; the two letters alone settle to ·No without one, and that is what the rune pair's `rep_member` names, the cells the grid draws."""
     world = World(tmp_path)
     answers = {**full_answers(), (IT_LETTER, NO, TEA): [IT_OUT, NO_IN, TEA_FULL]}
-    found = kern_inventory.find_witnesses(
-        world.spec,
-        world.resolution,
-        world.tables,
-        world.glyphs,
-        world.copies,
-        [(IT_LETTER, NO, TEA)],
-        settler(answers),
-    )
-    document = kern_inventory.inventory_document(
-        world.spec, world.resolution, world.glyphs, found, {"tables": "t", "manual": "m"}, ["default", "ss10"]
-    )
+    document, _outcome = world.inventory(answers, [(IT_LETTER, NO, TEA)])
     assert kern_inventory.check_document(document) == []
-    runes = {rune["name"]: index for index, rune in enumerate(document["runes"])}
-    entry = next(
-        found
-        for found in document["rune_pairs"]
-        if (found["lead"], found["follow"]) == (runes["qsNo"], runes["qsTea"])
-    )
-    names = lambda member: [document["glyphs"][glyph]["name"] for glyph in member]
-    assert names(entry["rep_member"]) == [cell_label(world.spec, NO_LOOP), cell_label(world.spec, TEA_FULL)]
-    assert names(document["pairs"][entry["rep"]]["member"]) == [
-        cell_label(world.spec, NO_IN),
-        cell_label(world.spec, TEA_FULL),
+    entry = rune_pair(document, "qsNo", "qsTea")
+    assert names(document, entry["rep_member"]) == [world.label(NO_LOOP), world.label(TEA_FULL)]
+    assert names(document, document["pairs"][entry["rep"]]["member"]) == [
+        world.label(NO_IN),
+        world.label(TEA_FULL),
     ]
 
 
@@ -629,49 +595,146 @@ def test_a_text_names_the_joined_group_at_each_join(tmp_path):
 
 
 def test_a_mixed_side_s_facing_pair_carries_one_member_for_each_pair_of_facing_edges(tmp_path):
-    """A side the crate flags mixed (`kern_sides::refine`) holds cells whose facing edges differ although no record tells them apart, so its facing pair carries a member for each distinct pair of edges (`distinct_drawings`), the first in label order, and only such a pair may carry them."""
-    world = World(tmp_path)
-    records = realized(world.spec, {NO_LOOP, NO_IN, TEA_FULL, TEA_HALF})
-    pair = world.resolution.pairs[world.pair_of(NO_LOOP, TEA_FULL)]
-    members = ((NO_LOOP, TEA_FULL), (NO_IN, TEA_FULL), (NO_LOOP, TEA_HALF))
-    mixed = kern.FacingPair(pair.leading, pair.following, 0, (), ("default",), members)
-    edges = {}
-    for left, right in members:
-        edges.setdefault(
-            (kern.leading_edge(records[left]), kern.following_edge(records[right])), (left, right)
-        )
-    assert kern_inventory.distinct_drawings(mixed, records) == list(edges.values())
-    assert (NO_LOOP, TEA_HALF) in kern_inventory.distinct_drawings(mixed, records)
-    document = TestTheDocument().document(world)
-    document["pairs"][0]["drawings"] = [document["pairs"][0]["member"], document["pairs"][0]["member"]]
+    """·It entered and ·It entered with a pixel trimmed share a leading side no record can split, which the crate flags mixed (`kern_sides::refine`), so that side's facing pair carries a member for each distinct pair of facing edges among its members, the first in label order, so the view can draw each; only a pair with a mixed side may carry them."""
+    spec = load(tmp_path)
+    entered = cell("qsIt", "sole", "baseline")
+    trimmed = cell("qsIt", "sole", "baseline", None, "en-trim-1")
+    rows = {"default": [(IT, TEA_FULL, "break"), (entered, TEA_FULL, "break"), (trimmed, TEA_FULL, "break")]}
+    found, _outcome = kern_inventory.build_inventory(
+        spec, tables(spec, rows), glyphs(spec, rows), None, STAMP, [], {}, answers=[]
+    )
+    document = json.loads(found)
+    assert kern_inventory.check_document(document) == []
+    drawn = [pair for pair in document["pairs"] if "drawings" in pair]
+    assert [document["sides"][pair["lead"]]["name"] for pair in drawn] == ["qsIt[sole entry=baseline]"]
+    assert document["sides"][drawn[0]["lead"]]["mixed"]
+    assert [names(document, drawing) for drawing in drawn[0]["drawings"]] == sorted(
+        [
+            [cell_label(spec, entered), cell_label(spec, TEA_FULL)],
+            [cell_label(spec, trimmed), cell_label(spec, TEA_FULL)],
+        ]
+    )
+    plain = next(index for index, pair in enumerate(document["pairs"]) if "drawings" not in pair)
+    document["pairs"][plain]["drawings"] = [document["pairs"][plain]["member"]] * 2
     assert any("no mixed side" in error for error in kern_inventory.check_document(document))
-    document["sides"][document["pairs"][0]["lead"]]["mixed"] = True
+    document["sides"][document["pairs"][plain]["lead"]]["mixed"] = True
     assert kern_inventory.check_document(document) == []
 
 
-def test_the_inventory_is_renamed_into_place_so_no_reader_sees_it_torn(tmp_path):
-    """The review server reads the inventory from the directory the build writes it in, so a rewrite puts a new file in place by a rename (`output_sink.replace_output`) rather than writing through the one a reader may have open."""
-    (tmp_path / "spec").mkdir()
-    world = World(tmp_path / "spec")
-    out = tmp_path / "out"
-    out.mkdir()
+class TestAMarkedSpec:
+    """engine/test_kern_glyphs.py's alphabet, with every mark of its registry typed with a code point (`TYPED`). Its join rows break between every two of ·It, full ·Tea and looped ·No, and its head lists the three beside the run edge, the namer dot and a ZWNJ on either side, so every text the stand-in settles is one the tables hold. The stand-in knows letters and boundaries alone, as the kernel does: a text of the code points `LETTERS` names settles to their slots, and any other is refused."""
 
-    def write(inputs: str):
-        kern_inventory.write_inventory(
-            world.spec,
-            world.tables,
-            world.glyphs,
-            world.resolution,
-            world.copies,
-            out,
-            inputs,
-            repo_root=tmp_path,
-            settle=settler(full_answers()),
+    TYPED = {
+        "period": 0x2E,
+        "periodcentered": 0xB7,
+        "periodcentered.lowered": 0xB7,
+        "quotedblleft": 0x201C,
+        "qsAngleParenLeft": 0xE66E,
+    }
+    LETTERS = {0xE670: IT, 0xE652: TEA_FULL, 0xE666: NO_LOOP, 0xB7: "periodcentered", 0x200C: "uni200C"}
+    # The other letters the ladder types here, ·Day and ·Utter, which the stand-in refuses.
+    REFUSED = (0xE653, 0xE67A)
+    WORDS = [
+        (0x201C, 0xE670, 0xE652, 0x2E),
+        (0xE670, 0xB7, 0xE670),
+        (0xE652, 0x200C, 0xE666, 0xE66E),
+        (0xE666, 0xB7, 0x200C, 0xE670),
+    ]
+
+    def marked(self, tmp_path):
+        """The marked alphabet, its tables, its three letters' glyphs and every letter's ss10 copy."""
+        from engine.test_kern_glyphs import MARKS, built_tables
+        from engine.test_kern_glyphs import load as load_marked
+
+        assert set(self.TYPED) == set(MARKS)
+        spec = load_marked(tmp_path)
+        three = [IT, TEA_FULL, NO_LOOP]
+        rows = [(left, right, "break") for left, right in itertools.product(three, three)]
+        beside = {key: three for key in ("edge_before", "edge_after", "namer_dot_before", "namer_dot_after")}
+        beside |= {"zwnj_before": three, "zwnj_after": three}
+        return spec, built_tables(spec, rows, beside), realized(spec, set(three)), copies(spec)
+
+    def by_codepoint(self) -> list:
+        """The stand-in's answers to every text of one to four code points the ladder can type here, which is every text it asks."""
+        answers = []
+        alphabet = [*self.LETTERS, *self.REFUSED]
+        for length in range(1, 5):
+            for text in itertools.product(alphabet, repeat=length):
+                slots = (
+                    [self.LETTERS[codepoint] for codepoint in text]
+                    if all(codepoint in self.LETTERS for codepoint in text)
+                    else None
+                )
+                answers.append((None, text, slots))
+        return answers
+
+    def test_the_ladder_cuts_texts_at_the_marks_and_draws_the_namer_dot_the_font_draws(self, tmp_path):
+        """With every letter of the stand-in's settling, the ladder cuts texts at the marks, turns the namer dot into its glyph, lowered before ·It, and crosses ZWNJs. A text the stand-in does not list fails the run (`unlisted`), so the ladder asks nothing longer than four code points."""
+        spec, built, records, letters = self.marked(tmp_path)
+        found, outcome = kern_inventory.build_inventory(
+            spec,
+            built,
+            records,
+            letters,
+            STAMP,
+            self.WORDS,
+            self.TYPED,
+            answers=self.by_codepoint(),
+            unlisted="error",
+        )
+        document = json.loads(found)
+        assert kern_inventory.check_document(document) == []
+        assert (outcome.texts, outcome.pairs, outcome.settled, dict(outcome.sources)) == (
+            91,
+            95,
+            143,
+            {"letters": 49, "manual": 7, "ss10": 36, "zwnj": 3},
+        )
+        by_cp = {tuple(text["cp"]): text for text in document["texts"]}
+        lowered = by_cp[(0xE670, 0xB7, 0xE670)]
+        assert lowered["manual"] and names(document, lowered["glyphs"]) == [
+            cell_label(spec, IT),
+            "periodcentered.lowered",
+            cell_label(spec, IT),
+        ]
+        quoted = by_cp[(0x201C, 0xE670, 0xE652, 0x2E)]
+        assert names(document, quoted["glyphs"]) == [
+            "quotedblleft",
+            cell_label(spec, IT),
+            cell_label(spec, TEA_FULL),
+            "period",
+        ]
+
+    def test_a_stand_in_that_refuses_everything_leaves_two_marks_and_the_overlay(self, tmp_path):
+        """With every piece refused, only a text of marks alone, which reaches no settlement, and the overlay's two letters witness anything."""
+        spec, built, records, letters = self.marked(tmp_path)
+        found, outcome = kern_inventory.build_inventory(
+            spec, built, records, letters, STAMP, self.WORDS, self.TYPED, answers=[]
+        )
+        document = json.loads(found)
+        assert dict(outcome.sources) == {"letters": 9, "ss10": 86}
+        settled = [text for text in document["texts"] if document["configs"][text["config"]] == "default"]
+        assert len(settled) == 9
+        assert all(
+            document["runes"][document["glyphs"][glyph]["rune"]].get("glyph")
+            for text in settled
+            for glyph in text["glyphs"]
         )
 
-    write("tables-1")
-    path = out / kern_inventory.KERN_INVENTORY_JSON
-    before = path.stat().st_ino
-    write("tables-2")
-    assert path.stat().st_ino != before
-    assert not list(out.glob("*.partial"))
+    def test_a_settled_break_no_facing_pair_holds_is_refused_naming_a_cell_no_table_minted(self, tmp_path):
+        """A word the stand-in settles to a cell no table minted, the flipped ·No, breaks where no facing pair holds it, and the refusal labels the cell as `settle.cell_label` does."""
+        spec, built, records, letters = self.marked(tmp_path)
+        with pytest.raises(
+            kern_inventory.KernInventoryError,
+            match="E652:E666 breaks between qsTea.full and qsNo.flipped under default, which no facing pair holds",
+        ):
+            kern_inventory.build_inventory(
+                spec,
+                built,
+                records,
+                letters,
+                STAMP,
+                [(0xE652, 0xE666)],
+                self.TYPED,
+                answers=[(None, (0xE652, 0xE666), [TEA_FULL, NO_FLIPPED])],
+            )

@@ -1,4 +1,4 @@
-"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests and whole texts for the kern inventory, resolves the kern stage's records, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
+"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests, settles whole texts for the tests, resolves the kern stage's records, builds the kern inventory, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
 
 The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases`, `settle_windows` or `settle_sequences`.
 
@@ -14,13 +14,13 @@ The table build's width is limited by memory, because a live configuration holds
 
 `witness_rules` is the witness stage's check (`run_build.run_rule_witnesses`): it hands the crate's `witness-rules` each configuration's certificates through a pipe and returns how many of its rules fired on them and which did not.
 
-`resolve_kern` is the kern stage's resolution (`kern.resolve`): one `resolve-kern` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and every configuration's join rows, each on a pipe of its own, and answers every break with the configurations that reach it, merged and in the three maps the kern inventory reads a facing pair's reach from, then the sides and the facing pairs, or the authoring errors, or the message of an invariant of the stage that fails. It returns plain data (`ResolvedKern`), since this module imports neither `kern` nor `kern_inventory`. Its caller says whether it may build the crate first: with `cargo` false it runs the binary already built and never cargo, and a missing binary raises `KernelRunError`, which is how the review server's kern routes call it.
+`resolve_kern` is the kern stage's resolution (`kern.resolve`): one `resolve-kern` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and every configuration's join rows, each on a pipe of its own, and answers every break with the configurations that reach it, then the sides and the facing pairs, or the authoring errors, or the message of an invariant of the stage that fails. It returns plain data (`ResolvedKern`), since this module imports neither `kern` nor `kern_inventory`. Its caller says whether it may build the crate first: with `cargo` false it runs the binary already built and never cargo, and a missing binary raises `KernelRunError`, which is how the review server's kern routes call it.
 
-`kern_inventory` is the kern inventory's crate path (`kern_inventory.inventory_by_crate`), which no build step runs: one `kern-inventory` process reads what `resolve-kern` reads and the request's inventory section, resolves the records again, finds every witness, settling each candidate text through one settled-window walk per configuration that it keeps for the run, and answers a summary line and then the document's bytes (`KernInventory`). A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.settle_answers_json`).
+`kern_inventory` builds the kern inventory (`kern_inventory.build_inventory`, which a build's `kern_inventory.write_inventory` runs): one `kern-inventory` process reads what `resolve-kern` reads and the request's inventory section, resolves the records again, finds every witness, settling each candidate text through one settled-window walk per configuration that it keeps for the run, and answers a summary line and then the document's bytes, which `KernInventory` carries beside the process's resident peak. A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.settle_answers_json`).
 
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
 
-The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement, every named configuration in one process. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_windows` asks the crate for the settled record alone (seven tab-separated fields under `--settled-only`) and decodes each straight to a `Settled`. The conform walker and the ligature outgoing check use it because they need only outcomes, not traces. Like `settle_sequences`, it takes an `on_error` argument, so a caller prefilling windows it may never read can get `None` for a refused window and keep the rest of the batch, and its `tolerate` argument gives `None` for only the refusal buckets it names. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. `settle_texts` is what the kern inventory's witness ladder calls (`kern_inventory.kernel_settle`): one `settle-texts` process settles a whole batch of texts, given as code points, front to back through the crate's settled-window walk, tokenizing and forming them there, so a batch costs one process however long its texts are, and it answers each text's slots, or None for a text it refuses. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
+The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement, every named configuration in one process. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_windows` asks the crate for the settled record alone (seven tab-separated fields under `--settled-only`) and decodes each straight to a `Settled`. The conform walker and the ligature outgoing check use it because they need only outcomes, not traces. Like `settle_sequences`, it takes an `on_error` argument, so a caller prefilling windows it may never read can get `None` for a refused window and keep the rest of the batch, and its `tolerate` argument gives `None` for only the refusal buckets it names. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. `settle_texts` settles whole texts for the tests, among them the oracle for the tokenizing and the walk the crate's kern inventory settles its candidate texts through (`engine/test_kernel_exec.py`, against `settle_sequences`): one `settle-texts` process settles a whole batch of texts, given as code points, front to back through the crate's settled-window walk, tokenizing and forming them there, so a batch costs one process however long its texts are, and it answers each text's slots, or None for a text it refuses. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
 
 The codecs between the transport lines and the pipeline's model types live here too, because every settlement caller needs them: `case_line` for case lines, and `trace_of` and `_settled_of_fields` for case results. A window the crate refuses returns `{raise, message}`. That becomes a `settle.SettleError` carrying the crate's error code as its bucket and its message verbatim, so a caller can sort refusals without parsing text. Any other malformed case result means the kernel interface itself is wrong and raises `KernelRunError`.
 
@@ -88,7 +88,7 @@ PARKED_FOLD_BYTES = 300_000_000
 RENDEZVOUS_FOLD_BYTES = 600_000_000
 # The peak `table_build_booking_bytes` books for the one `build-tables` process at the configuration count with every delta started from scratch beside default: the width and the count `kernel_threads_default` and `deltas_from_scratch` give a bare run_build on the 48 GiB machines. A gated cycle there runs the same width and count, since gate:make-test's pytest pool still leaves room for every delta from scratch (SCRATCH_PEAK_BYTES), so it books the same. It is the highest of the wave, DEFAULT_MEMO_BYTES plus PARKED_FOLD_BYTES per configuration plus SCRATCH_PEAK_BYTES less PARKED_FOLD_BYTES for each delta from scratch plus DELTA_SLOT_BYTES for each other delta plus FOLD_PREPARATION_BYTES, the start, a SCRATCH_PEAK_BYTES for each delta from scratch and, for default, UNCAPPED_SCRATCH_PEAK_BYTES while a delta is left to read its memo or one more SCRATCH_PEAK_BYTES once none is, and the rendezvous, RENDEZVOUS_FOLD_BYTES per configuration; with six configurations and every delta from scratch the wave's 11.1 GB binds over the start's 10.2 GB and the rendezvous's 3.6 GB. `engine/test_memory_budget.py` checks that it equals that booking, so it moves whenever a term is re-measured. `make job-costs` compares every build step since its commit with it, and an overrun means a build outgrew what its width books, so the kernel constants need re-measuring. Its reading is the higher of two lines: the step's peak, which is the build process's resident line, and the build's peak footprint, which `build_table_files` reads between the process's exit and its reap and run_build writes on its `[t] kernel_build_tables` line. The resident line leaves out what the memory compressor holds of the build, so the row prints both lines, and an overrun the compressor's share makes can be told apart from a build that grew. A record without a footprint, which includes every build on Linux, where an exited process's footprint cannot be read, reads its resident line alone. At 56 runes no build peaks at the rendezvous: with every delta over default's memo the whole-build peak is default's own start one wide and lies in the wave from two wide up, and with deltas from scratch beside default the footprint peaks at their start (DELTA_SLOT_BYTES). The readings in `var/keep/ram-inventory/v5/r56-c6-packed-readings/` are of this build of six configurations. Every one is inside this bound, the highest, 9.26 GB with every delta from scratch, by 1.84 GB, and inside the booking at its own width and count, each the higher of its resident and footprint lines: 9.14 to 9.26 GB six wide with five from scratch and 6.00 to 6.01 GB with two, booked at 11.1 GB, 8.16 to 8.18 GB six wide with none, booked at 11.1 GB, 8.16 to 8.20 GB five wide, booked at 9.9 GB, 6.62 to 6.64 GB four wide, booked at 8.5 GB, 5.61 to 5.62 GB three wide, booked at 7.1 GB, 4.38 GB two wide, booked at 5.7 GB, and 4.16 GB one wide, booked at the wave's 4.3 GB over the start's 4.0 GB, the narrowest margin, 0.14 GB. Building a snapshot is inside this bound. `Engine::take_memo` releases the other live memos, then drains the trace map into an array one shard at a time, holding the array beside the shards not yet drained and freeing each shard's table once its entries have moved, so the map is gone before the sort. It sorts the array in place with an unstable sort, which allocates nothing beside it, then codes it into blocks held in chunks of 16 MiB beside the fences and the filter, so only those stand beside the drained records until the array is dropped; it holds no source positions and no partition. In the readings above the release sets no peak: one wide the build peaks while `default` still enumerates, 0.21 GB above the `resident_before_release` line it records ahead of the release, a wider build with a delta left to read `default`'s memo peaks in the wave or at a start with deltas from scratch, 0.43 GB or more above that line, and a build with none takes no snapshot. Enumeration and the fold still hold corpus-sized state. An enumeration frees its worklist's stack, its item table, its pending class-grain rows and its row log's base index once its member cross-check has appended the class rows to its row log (after its `--cache-stats` lines, when they are asked for), ahead of its memo release, so everything from there to its return (its snapshot build, its drain, its sort and its partition check) runs without them, and the partition check holds the member claims of one base at a time (`fixpoint::DeepPartitionCheck`). Every engine of the build, `default`'s, each delta's and each delta's started from scratch, holds its trace memo at sixteen bytes a bucket and its prospect and candidate memos to the ceilings SCRATCH_PEAK_BYTES describes (`fixpoint::TABLE_MEMO_CEILINGS`), its rows in a row log, its pending class-grain rows as narrowed ids and its worklist's stack as item ids, and every reading the terms rest on is of that crate.
 TABLE_BUILD_PEAK_BYTES = 11_100_000_000
-# What one configuration's length-4 string replay holds: one walk of the `replay-strings` process that walks every configuration as a thread (`replay_strings`, `run_build.run_replay_strings`). `run_build._replay_threads` divides the machine's memory by it for the replay's width, the number of walks that run at once. The walk takes its texts a last symbol at a time (`engine/kernel-rs/src/replay.rs`), so it holds one unit's walk memo and engine memos, released after each unit, beside the side memo of the windows that cross units; its engine keeps its prospect and candidate memos unbounded within the unit, because only the table fixpoint sets `EngineModes::memo_ceilings`. The walks share the parsed spec, and each loads one settlement TSV and builds its own engine. Nothing is subtracted before the division: the replay starts after the `build-tables` process has exited, so no configuration's memo is alive. The readings are the replay-walk row of `make job-costs`, the crate process's resident peak divided by the walks it ran at once (`run_build._record_replay_walk`), at 56 runes on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode, with KERNEL_ALLOCATOR_ENVIRONMENT set as `run_build` sets it: 0.130 GB for one configuration walked alone, and 0.612 GB for the six walked at once, 0.102 a walk. The HP OmniDesk desktop, a Linux machine, has no such reading; the readings kept of it in `var/keep/ram-inventory/v5/replay-56/` are of walks that also held a row a settled window, fourteen bytes each, which this walk does not, and read 0.254 to 0.318 GB resident a walk, which bounds this walk there from above. The constant is the highest of those, 0.318, plus a quarter, 0.398, rounded up to the tenth. It errs high for the reason DELTA_SLOT_BYTES gives, and the headroom also covers neighbors no term subtracts: the replay shares run_build's process tree with the glyph chain, the window packers and the shipped-order walkers, each a small, flat working set beside it (`run_build._core_bound_threads` sizes the last two). The criterion is that both fleet machines replay every settlement configuration in one round, alone and in a gated cycle with gate:make-test's pytest pool running; `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check it. Re-measure it whenever the alphabet grows, `REPLAY_MAX_LENGTH` changes, or what a unit holds changes shape.
+# What one configuration's length-4 string replay holds: one walk of the `replay-strings` process that walks every configuration as a thread (`replay_strings`, `run_build.run_replay_strings`). `run_build._replay_threads` divides the machine's memory by it for the replay's width, the number of walks that run at once. The walk takes its texts a last symbol at a time (`engine/kernel-rs/src/replay.rs`), so it holds one unit's walk memo and engine memos, released after each unit, beside the side memo of the windows that cross units; its engine keeps its prospect and candidate memos unbounded within the unit, because only the table fixpoint sets `EngineModes::memo_ceilings`. The walks share the parsed spec, and each loads one settlement TSV and builds its own engine. Nothing is subtracted before the division: the replay starts after the `build-tables` process has exited, so no configuration's memo is alive. The readings are the replay-walk row of `make job-costs`, the crate process's resident peak divided by the walks it ran at once (`run_build._record_replay_walk`), at 56 runes on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode, with KERNEL_ALLOCATOR_ENVIRONMENT set as `run_build` sets it: 0.130 GB for one configuration walked alone, and 0.612 GB for the six walked at once, 0.102 a walk. The HP OmniDesk desktop, a Linux machine, has no such reading; the readings kept of it in `var/keep/ram-inventory/v5/replay-56/` are of walks that also held a row a settled window, fourteen bytes each, which this walk does not, and read 0.254 to 0.318 GB resident a walk, which bounds this walk there from above. The constant is the highest of those, 0.318, plus a quarter, 0.398, rounded up to the tenth. It errs high for the reason DELTA_SLOT_BYTES gives, and the headroom also covers neighbors no term subtracts: the replay shares run_build's process tree with the glyph chain, the window packers and the shipped-order walkers, each a small, flat working set beside it (`run_build._core_bound_threads` sizes the last two), and with the glyph chain's crate processes, which run one at a time. The largest of those is the kern inventory's one `kern-inventory` process (`kern_inventory.write_inventory`), which settles every candidate text through one walk per configuration and peaks at 0.15 to 0.16 GB resident for about a second over the whole alphabet on the M5 Pro MacBook Pro in Low Power Mode (the `rss_gb=` on `[t] kern_inventory`); the quarter's headroom at six walks, 0.48 GB, holds it three times over. The criterion is that both fleet machines replay every settlement configuration in one round, alone and in a gated cycle with gate:make-test's pytest pool running; `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check it. Re-measure it whenever the alphabet grows, `REPLAY_MAX_LENGTH` changes, or what a unit holds changes shape.
 REPLAY_PEAK_BYTES = 400_000_000
 
 
@@ -1808,13 +1808,10 @@ CellPair = tuple[CellId, CellId]
 
 @dataclass(frozen=True)
 class KernBreaks:
-    """The breaks a `resolve-kern` answer opens with (`ResolvedKern.breaks`): the configurations the breaks name (`configs`, the tables' and then each overlay configuration's), every break in the crate's merged order with its configurations in the order they reach it (`merged`), and the breaks of each reach the kern inventory tells apart, each with its configurations there: a break mid-word (`word`), across a ZWNJ (`zwnj`) and under the overlay (`overlay`)."""
+    """The breaks a `resolve-kern` answer opens with (`ResolvedKern.breaks`): the configurations the breaks name (`configs`, the tables' and then each overlay configuration's), and every break in the crate's merged order with its configurations in the order they reach it (`merged`)."""
 
     configs: tuple[str, ...] = ()
     merged: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
-    word: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
-    zwnj: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
-    overlay: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
 
 
 def _no_prebuilt_binary() -> KernelRunError:
@@ -1846,8 +1843,8 @@ def _kern_output(
     inventory: Mapping[str, Any] | None = None,
     answers: bytes | None = None,
     flags: Sequence[str] = (),
-) -> bytes:
-    """Run `verb` over one kern request as `resolve_kern` says, with the inventory section `inventory` (`kernel_io.inventory_section`), the canned-answer document `answers` on a pipe of its own named by `--settle-answers=`, and `flags` after the two positionals, and return its standard output. A failure the CLI contract distinguishes raises `KernelRunError`."""
+) -> tuple[bytes, ReapedPeaks]:
+    """Run `verb` over one kern request as `resolve_kern` says, with the inventory section `inventory` (`kernel_io.inventory_section`), the canned-answer document `answers` on a pipe of its own named by `--settle-answers=`, and `flags` after the two positionals, and return its standard output beside the process's peaks (`_run_kernel_reaped`). A failure the CLI contract distinguishes raises `KernelRunError`."""
     if cargo:
         ensure_built()
     elif not BINARY.is_file():
@@ -1882,7 +1879,7 @@ def _kern_output(
         arguments = [str(BINARY), verb, pipes.path("spec"), "-", *flags]
         if answers is not None:
             arguments.append(f"--settle-answers={pipes.path('answers')}")
-        finished, _peaks = _run_kernel_reaped(arguments, verb, timeout=TIMEOUT, pipes=pipes)
+        finished, peaks = _run_kernel_reaped(arguments, verb, timeout=TIMEOUT, pipes=pipes)
     errors = finished.stderr.decode(errors="replace").strip()
     if finished.returncode == 2:
         raise KernelRunError(
@@ -1892,7 +1889,7 @@ def _kern_output(
         raise KernelRunError(f"the kernel exited {finished.returncode} on {verb}: {errors}")
     if errors:
         raise KernelRunError(f"the kernel wrote to stderr on a clean {verb} exit: {errors}")
-    return finished.stdout
+    return finished.stdout, peaks
 
 
 def _kern_cells(
@@ -1919,7 +1916,7 @@ def _run_kern(
     cargo: bool,
 ) -> tuple[object, bytes, list[CellId]]:
     """Run `verb` over one kern request as `resolve_kern` says (`_kern_output`), and return its answer parsed, its bytes, and the cells its indexes count through (`_kern_cells`). An answer that is not JSON raises `KernelRunError`."""
-    stdout = _kern_output(verb, spec, cells, realized, tables, ss10, cargo=cargo)
+    stdout, _peaks = _kern_output(verb, spec, cells, realized, tables, ss10, cargo=cargo)
     try:
         answer = json.loads(stdout)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -1965,7 +1962,7 @@ class _DecodedBreaks:
 
 
 def _kern_breaks_of(answer: Mapping[str, Any], cells: Sequence[CellId], verb: str) -> _DecodedBreaks:
-    """Decode the `configs`, `sets` and `breaks` of a `resolve-kern` answer over the cells its indexes count through: the configurations distinct names, the configuration lists indexes into them with the empty list first, and each break two of the cells and four of the lists, its merged list nonempty, no break twice. Anything else raises `KernelRunError`."""
+    """Decode the `configs`, `sets` and `breaks` of a `resolve-kern` answer over the cells its indexes count through: the configurations distinct names, the configuration lists indexes into them with the empty list first, and each break two of the cells and a nonempty one of the lists, no break twice. Anything else raises `KernelRunError`."""
     if not all(isinstance(answer[key], list) for key in KERN_BREAKS_KEYS):
         raise KernelRunError(f"{verb} answered configs, sets and breaks that are not all lists")
     configs = answer["configs"]
@@ -1980,30 +1977,20 @@ def _kern_breaks_of(answer: Mapping[str, Any], cells: Sequence[CellId], verb: st
             f"{verb} answered configuration lists that are not indexes into its configurations, the empty list first"
         ) from None
     merged: dict[CellPair, tuple[str, ...]] = {}
-    word: dict[CellPair, tuple[str, ...]] = {}
-    zwnj: dict[CellPair, tuple[str, ...]] = {}
-    overlay: dict[CellPair, tuple[str, ...]] = {}
     row: Any = None
     try:
         for row in answer["breaks"]:
-            left, right, through, mid_word, across, under = row
+            left, right, through = row
             if min(row) < 0 or not through:
                 raise IndexError
-            pair = (cells[left], cells[right])
-            merged[pair] = sets[through]
-            if mid_word:
-                word[pair] = sets[mid_word]
-            if across:
-                zwnj[pair] = sets[across]
-            if under:
-                overlay[pair] = sets[under]
+            merged[(cells[left], cells[right])] = sets[through]
     except IndexError, TypeError, ValueError:
         raise KernelRunError(
-            f"{verb} answered a break that is not two of its {len(cells)} cells and four of its {len(sets)} configuration lists, a nonempty one first: {row!r}"
+            f"{verb} answered a break that is not two of its {len(cells)} cells and a nonempty one of its {len(sets)} configuration lists: {row!r}"
         ) from None
     if len(merged) != len(answer["breaks"]):
         raise KernelRunError(f"{verb} answered a break twice")
-    return _DecodedBreaks(KernBreaks(tuple(configs), merged, word, zwnj, overlay), sets, list(merged))
+    return _DecodedBreaks(KernBreaks(tuple(configs), merged), sets, list(merged))
 
 
 RESOLVE_KERN_KEYS = KERN_BREAKS_KEYS | {"sides", "leading", "following", "pairs"}
@@ -2054,7 +2041,7 @@ def resolve_kern(
     *,
     cargo: bool = True,
 ) -> ResolvedKern:
-    """Resolve the spec's kern records with the crate's `resolve-kern` subcommand (`engine/kernel-rs/src/kern_pairs.rs`) and return the answer as plain data (`ResolvedKern`), which `kern.resolve` decodes into a `kern.KernResolution`. `cells` are the minted cells with their glyph records, in the order of the stage's glyph mapping; `realized` the overlay source cells the stage realized; `tables` each configuration as `(config, join rows, decision table or None)`; and `ss10` each letter's copy with its source cell's index, counting through `cells` and then `realized`. One process reads the spec dump (`kernel_io.spec_bytes`), the kern request (`kernel_io.kern_request_bytes`, on its standard input) and each configuration's join rows (`table.join_tsv`), each through a pipe it inherits (`_InheritedPipes`), so nothing reaches the disk, and it reads every one to its end before it answers. A cell index in the answer counts through `cells`, `realized` and then the spec's kern glyphs in their order, each standing for its own cell (`model.kern_glyph_cell`). The answer carries the breaks it resolved over, so the kern inventory needs no second process.
+    """Resolve the spec's kern records with the crate's `resolve-kern` subcommand (`engine/kernel-rs/src/kern_pairs.rs`) and return the answer as plain data (`ResolvedKern`), which `kern.resolve` decodes into a `kern.KernResolution`. `cells` are the minted cells with their glyph records, in the order of the stage's glyph mapping; `realized` the overlay source cells the stage realized; `tables` each configuration as `(config, join rows, decision table or None)`; and `ss10` each letter's copy with its source cell's index, counting through `cells` and then `realized`. One process reads the spec dump (`kernel_io.spec_bytes`), the kern request (`kernel_io.kern_request_bytes`, on its standard input) and each configuration's join rows (`table.join_tsv`), each through a pipe it inherits (`_InheritedPipes`), so nothing reaches the disk, and it reads every one to its end before it answers. A cell index in the answer counts through `cells`, `realized` and then the spec's kern glyphs in their order, each standing for its own cell (`model.kern_glyph_cell`).
 
     With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, or an answer that is not a resolution of these cells, the authoring errors, or an internal error's message, raises `KernelRunError`.
     """
@@ -2160,13 +2147,14 @@ KERN_INVENTORY_SUMMARY_KEYS = frozenset({"texts", "pairs", "settled", "sources"}
 
 @dataclass(frozen=True)
 class KernInventory:
-    """What `kern_inventory` answers, as plain data for `kern_inventory.inventory_by_crate`: the document's bytes as `kern-inventory.json` holds them, its trailing newline included, and the counts the build's timing line reports, the texts, the facing pairs, the texts settled and how many facing pairs each step of the ladder witnessed (`sources`, `bare` for those with no witness text). For the authoring errors `kern.KernError` carries, `issues` holds them and `configs` the configurations; for an invariant of the kern stage that fails, `internal` holds the message `kern.KernInternalError` carries; and for what `kern_inventory.KernInventoryError` carries, `refused` holds its message. The rest is then empty."""
+    """What `kern_inventory` answers, as plain data for `kern_inventory.build_inventory`: the document's bytes as `kern-inventory.json` holds them, its trailing newline included, the counts the build's timing line reports, the texts, the facing pairs, the texts settled and how many facing pairs each step of the ladder witnessed (`sources`, `bare` for those with no witness text), and the process's resident peak in bytes (`resident`, None where it cannot be read). For the authoring errors `kern.KernError` carries, `issues` holds them and `configs` the configurations; for an invariant of the kern stage that fails, `internal` holds the message `kern.KernInternalError` carries; and for what `kern_inventory.KernInventoryError` carries, `refused` holds its message. The rest is then empty."""
 
     document: bytes = b""
     texts: int = 0
     pairs: int = 0
     settled: int = 0
     sources: Mapping[str, int] = field(default_factory=dict)
+    resident: int | None = None
     configs: tuple[str, ...] = ()
     issues: tuple[tuple[str, str], ...] | None = None
     internal: str | None = None
@@ -2188,11 +2176,11 @@ def kern_inventory(
     modes: SettlementModes | None = None,
     cargo: bool = True,
 ) -> KernInventory:
-    """Build the kern inventory with the crate's `kern-inventory` subcommand (`engine/kernel-rs/src/kern_ladder.rs`, `kern_document.rs`) and return its answer as plain data (`KernInventory`), which `kern_inventory.inventory_by_crate` raises from or returns. It takes `resolve_kern`'s inputs, which it hands the crate the same way, and the inventory section of the request (`kernel_io.inventory_section`): the Manual's words, each kern glyph's code point and the stamp. One process collects the breaks, resolves the records, finds the witnesses, settling each candidate text through one settled-window walk per configuration it keeps for the run, and writes the document. With `answers` it settles from those canned answers instead (`kernel_io.settle_answers_json`, on a pipe of its own), answering a text they do not list as `unlisted` says. `modes` names the settlement mode set; without it the process's defaults apply.
+    """Build the kern inventory with the crate's `kern-inventory` subcommand (`engine/kernel-rs/src/kern_ladder.rs`, `kern_document.rs`) and return its answer as plain data (`KernInventory`), which `kern_inventory.build_inventory` raises from or returns. It takes `resolve_kern`'s inputs, which it hands the crate the same way, and the inventory section of the request (`kernel_io.inventory_section`): the Manual's words, each kern glyph's code point and the stamp. One process collects the breaks, resolves the records, finds the witnesses, settling each candidate text through one settled-window walk per configuration it keeps for the run, and writes the document; the answer carries the process's resident peak beside it (`_run_kernel_reaped`). With `answers` it settles from those canned answers instead (`kernel_io.settle_answers_json`, on a pipe of its own), answering a text they do not list as `unlisted` says. `modes` names the settlement mode set; without it the process's defaults apply.
 
     With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, a formation question the guard cannot answer and a text the canned answers lack among them, or an answer that is not a summary line and one line of document, the authoring errors, an internal error's message or a refusal's, raises `KernelRunError`.
     """
-    stdout = _kern_output(
+    stdout, peaks = _kern_output(
         "kern-inventory",
         spec,
         cells,
@@ -2247,6 +2235,7 @@ def kern_inventory(
         pairs=answer["pairs"],
         settled=answer["settled"],
         sources=sources,
+        resident=peaks.resident,
     )
 
 

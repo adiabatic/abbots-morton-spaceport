@@ -1,12 +1,23 @@
-//! The kern inventory's witness search: for every facing pair and every joined group, a real text whose settlement puts one of its member cell pairs side by side. `engine/pipeline/kern_inventory.py`'s module docstring is the specification (**Witnesses.** gives the ladder's steps, **Kern glyphs.** how a text holds a punctuation mark), and `kern_inventory.find_witnesses` is the Python implementation the build runs; `kern-inventory` runs [`find_witnesses`] here over the resolution `resolve-kern` makes ([`crate::kern_pairs`]) and writes the document [`crate::kern_document`] lays out, and `engine/pipeline/inventory_parity.py` holds the two equal byte for byte.
+//! The kern inventory's witness search: for every facing pair and every joined group, a witness, a real text whose settlement puts one of its member cell pairs side by side, settled through the kernel, so no text is in the inventory that the kernel has not settled to the cells it shows. `kern-inventory` runs [`find_witnesses`] over the resolution `resolve-kern` makes ([`crate::kern_pairs`]) and writes the document [`crate::kern_document`] lays out; `engine/pipeline/kern_inventory.py` hands it the Manual's words, each kern glyph's code point and the stamp, and checks and writes the document.
+//!
+//! **Witnesses.** [`find_witnesses`] tries, in order:
+//!
+//! 1. The Manual's words, every run of Quikscript letters in the Manual pages whose letters the alphabet has (`kern_inventory.manual_words`), settled under `default`. Every such word is in the inventory whether or not it witnesses anything, because the view lists the Manual's words that hold a pair.
+//! 2. The two letters alone, in each configuration that reaches the pair. Under `default` every rune pair's two letters are settled, because a rune pair's representative facing pair is the one its two letters settle to under `default` when they break there (the `representative` of [`Witnesses`]), drawn as the two cells they settle to, and otherwise the one with the most member cell pairs. Two rune pairs can be typed with the same letters (·Out before ·Tea+Oy and ·Out+Tea before ·Oy), and each reads that one settlement for itself.
+//! 3. One letter of context on each side, from the configuration's join rows: a letter whose cell comes before the leading cell, a letter whose cell follows the following one, or both, in widening rounds ([`CONTEXT_WIDTHS`]) over the first members of each pair still waiting ([`CONTEXT_MEMBERS`]).
+//! 4. For a pair a ZWNJ reaches and the steps above did not witness, a word that ends in the leading cell before a ZWNJ and a word that starts with the following cell after one, found the same way, then settled again as one text. A ZWNJ hides each side from the other, so the composed text settles to both.
+//! 5. For a pair the ss10 overlay reaches, the two letters under ss10, which settle nothing: each letter is its copy.
+//! 6. Otherwise none: the view draws the pair's first member cells side by side and marks the pair as having no witness text. A pair that a break mid-word reaches takes a witness across a ZWNJ or under ss10 only when the earlier steps found it none.
+//!
+//! **Kern glyphs.** The registry's punctuation marks are runes of the inventory, listed after the letters and flagged `glyph`, each one glyph with one side on each face. A witness text may hold them: [`GlyphSettle`] cuts a text at each mark, since the font settles the letters on either side of one as at a run edge, settles the pieces through the settlement it wraps, and puts the mark's cell between them, and it turns the namer dot's boundary slot into the cell of the glyph the font draws there. The ladder's steps type a mark with its code point (`kern_inventory.glyph_codepoints`) and are otherwise the letters' own, the lowered namer dot taking a letter after it that the font lowers it before, and the Manual's words keep the marks written against them (`kern_inventory.manual_words`). Two marks meet as two letters do ([`crate::kern_breaks::mark_pairs`]), so the second step types a pair of them as its two characters.
 //!
 //! **Cells.** The ladder reads a cell by index, as the kern request counts them (the minted cells, the realized ones, then the kern glyphs), and a settled cell the request does not hold takes the next index past them ([`CellSpace`]). A slot of a settled text is a cell or a boundary's label ([`Slot`]).
 //!
-//! **Settling.** The ladder is generic over [`Settle`], which settles a batch of texts under one configuration, each to its slots or to a refusal. [`WalkSettle`] settles them as `settle-texts` does ([`crate::texts`]): it tokenizes each text, forms its ligatures against the late-formation guard and settles it front to back through one settled-window walk per configuration ([`crate::walk`]), which it keeps for the run with its window memo, clearing the engine's memos after each batch. Every configuration is asked in every step up to the ZWNJ step, so a walk is kept to the end of the ladder. A text with a code point no text can hold or a window the engine refuses is refused, and a formation question the guard cannot answer fails the run. [`CannedSettle`] answers from a canned-answer document instead ([`crate::kern_input::SettleAnswers`]), which is how the tests' stand-in settlers reach the crate. [`GlyphSettle`] wraps either, as `kern_inventory.glyph_settle` wraps the kernel's settle: it cuts a text at each punctuation mark, settles the pieces through the settler it wraps and turns the namer dot's boundary slot into the glyph the font draws there.
+//! **Settling.** The ladder is generic over [`Settle`], which settles a batch of texts under one configuration, each to its slots or to a refusal. [`WalkSettle`] settles them as `settle-texts` does ([`crate::texts`]): it tokenizes each text, forms its ligatures against the late-formation guard and settles it front to back through one settled-window walk per configuration ([`crate::walk`]), which it keeps for the run with its window memo, clearing the engine's memos after each batch. Every configuration is asked in every step up to the ZWNJ step, so a walk is kept to the end of the ladder. A text with a code point no text can hold or a window the engine refuses is refused, and a formation question the guard cannot answer fails the run. [`CannedSettle`] answers from a canned-answer document instead ([`crate::kern_input::SettleAnswers`]), which is how the tests' stand-in settlers reach the crate. [`GlyphSettle`] wraps either, as **Kern glyphs.** says.
 //!
-//! **Order.** Every batch is the sorted, distinct set of its texts, offered in that order, and the first text to witness a pair keeps it. The rune pairs the second step types are sorted by their runes' names, the letters of context come in the order each configuration's join rows first name them, and the ZWNJ step keeps the shortest word ending or starting at a member's cell, the first in sorted order among words of one length. `settled` counts the texts of every batch the ladder settles, a text cut at a mark once, as `kern_inventory.write_inventory` counts them for its timing line.
+//! **Order.** Every batch is the sorted, distinct set of its texts, offered in that order, and the first text to witness a pair keeps it. The rune pairs the second step types are sorted by their runes' names, the letters of context come in the order each configuration's join rows first name them, and the ZWNJ step keeps the shortest word ending or starting at a member's cell, the first in sorted order among words of one length. `settled` counts the texts of every batch the ladder settles, a text cut at a mark once; a build's `[t] kern_inventory` line reports it.
 //!
-//! **Failures.** Where `kern_inventory` raises `KernInventoryError`, [`find_witnesses`] returns [`Failure::Refused`] with the same message, which `kern-inventory` answers; a settlement that fails, and what Python would raise as another exception, is [`Failure::Fault`], which fails the run.
+//! **Failures.** A text that breaks between two cells no facing pair holds or joins two no joined group holds, a boundary other than a ZWNJ in a witness text, and a rune with no code point to type it with are refusals: [`find_witnesses`] returns [`Failure::Refused`] with the message, which `kern-inventory` answers and `kern_inventory.build_inventory` raises as `kern_inventory.KernInventoryError`. A settlement that fails, a text the canned answers lack when they say a missing one is an error, and inputs that do not fit together, such as a settled cell no glyph record names, are [`Failure::Fault`], which fails the run.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -30,7 +41,7 @@ use crate::texts::Tokenizer;
 use crate::types::{CellId, RightToken, TokenKind, adjustment_text, boundary_settled, cell_label};
 use crate::walk::Walk;
 
-/// The widths of the context rounds (step 3): how many runes before the leading cell and after the following cell each round tries, `kern_inventory.CONTEXT_WIDTHS`.
+/// The widths of the context rounds (step 3): how many runes before the leading cell and after the following cell each round tries.
 pub const CONTEXT_WIDTHS: [usize; 3] = [2, 6, 20];
 /// How many of a waiting pair's member cell pairs each context round tries.
 pub const CONTEXT_MEMBERS: usize = 4;
@@ -45,13 +56,13 @@ pub const ZWNJ_LABEL: &str = "uni200C";
 /// A settled namer dot's label.
 pub const NAMER_DOT_LABEL: &str = "periodcentered";
 
-/// The step of the ladder that found a text, `WitnessText.source`.
+/// The step of the ladder that found a text, a [`WitnessText`]'s `source`.
 pub const MANUAL: &str = "manual";
 pub const LETTERS: &str = "letters";
 pub const CONTEXT: &str = "context";
 pub const ACROSS_ZWNJ: &str = "zwnj";
 pub const SS10: &str = "ss10";
-/// What `Witnesses.sources` counts a facing pair with no witness text under.
+/// What [`Witnesses::sources`] counts a facing pair with no witness text under.
 pub const BARE: &str = "bare";
 
 /// The name the inventory gives a reach, `kern_inventory.REACHES`: `word`, `zwnj` or `ss10`.
@@ -83,11 +94,11 @@ pub enum Slot {
 pub enum Failure {
     /// `kern_inventory.KernInventoryError`, with its message: `kern-inventory` answers it.
     Refused(String),
-    /// A settlement that fails, a canned answer the document lacks, or what `kern_inventory` would raise as another exception: `kern-inventory` exits 1.
+    /// A settlement that fails, a text the canned answers lack when they say a missing one is an error, or inputs that do not fit together: `kern-inventory` exits 1.
     Fault(String),
 }
 
-/// A text's name in a message, `kern_inventory._text_name`: its code points as uppercase hexadecimal of at least four digits, joined by colons.
+/// A text's name in a message: its code points as uppercase hexadecimal of at least four digits, joined by colons.
 pub fn text_name(codepoints: &[u32]) -> String {
     let names: Vec<String> = codepoints
         .iter()
@@ -293,7 +304,7 @@ fn kern_cell_of(index: &SpecIndex, cell: &CellId) -> KernCell {
     }
 }
 
-/// Settles a batch of texts (code points) under one configuration, each to its slots or to `None` for a refusal, `kern_inventory.Settle`. An error fails the run.
+/// Settles a batch of texts (code points) under one configuration, each to its slots or to `None` for a refusal. An error fails the run.
 pub trait Settle {
     fn settle(
         &mut self,
@@ -550,7 +561,7 @@ enum Part {
     Glyph(usize),
 }
 
-/// A settlement over texts that may hold kern glyphs, built on one that knows letters and boundaries alone, `kern_inventory.glyph_settle`. With no kern glyph it hands every batch to the settlement it wraps. Otherwise it cuts each text at each mark but the namer dot's two glyphs (a later mark taking a code point an earlier one has), settles the distinct pieces in sorted order, puts each mark's cell between its neighbors' slots, refuses a text with a refused piece, and turns each namer dot slot into the lowered dot's cell before a letter of a rune in [`SHORTS_CLASS`] that no ZWNJ or mark separates from it, and into the namer dot's cell otherwise.
+/// A settlement over texts that may hold kern glyphs, built on one that knows letters and boundaries alone, as **Kern glyphs.** in the module doc says. With no kern glyph it hands every batch to the settlement it wraps. Otherwise it cuts each text at each mark but the namer dot's two glyphs (a later mark taking a code point an earlier one has), settles the distinct pieces in sorted order, puts each mark's cell between its neighbors' slots, refuses a text with a refused piece, and turns each namer dot slot into the lowered dot's cell before a letter of a rune in [`SHORTS_CLASS`] that no ZWNJ or mark separates from it, and into the namer dot's cell otherwise.
 pub struct GlyphSettle<S> {
     inner: S,
     marked: bool,
@@ -707,7 +718,7 @@ pub struct Ladder<'a> {
     pub resolution: &'a Resolution,
 }
 
-/// A text the inventory holds, `kern_inventory.WitnessText`: its code points, the configuration it settles under (an index into the collection's configurations), its slots, whether it is one of the Manual's words, and the step that found it.
+/// A text the inventory holds: its code points, the configuration it settles under (an index into the collection's configurations), its slots, whether it is one of the Manual's words, and the step that found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WitnessText {
     pub codepoints: Vec<u32>,
@@ -717,7 +728,7 @@ pub struct WitnessText {
     pub source: &'static str,
 }
 
-/// The join rows of one stance of the leading rune and one stance of the following rune at one height, `kern_inventory.JoinedGroup`: the configurations they occur in and their member cell pairs, sorted by label.
+/// The join rows of one stance of the leading rune and one stance of the following rune at one height: the configurations they occur in and their member cell pairs, sorted by label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinedGroup {
     pub lead: u32,
@@ -729,10 +740,10 @@ pub struct JoinedGroup {
     pub members: Vec<(usize, usize)>,
 }
 
-/// A rune pair's representative facing pair, `Witnesses.representative`'s item: the leading and following runes, the facing pair, and the member cell pair its two letters settle to.
+/// A rune pair's representative facing pair, an item of a [`Witnesses`]'s `representative`: the leading and following runes, the facing pair, and the member cell pair its two letters settle to.
 pub type Representative = ((u32, u32), usize, (usize, usize));
 
-/// What [`find_witnesses`] finds, `kern_inventory.Witnesses`: the texts; each facing pair's and joined group's witness as (text, gap), `None` for none; each rune pair's representative facing pair with the member its two letters settle to, in the order the ladder found them; each facing pair's reaches (word, ZWNJ, overlay) and its members; the joined groups; and how many texts it settled and how long the settlement took.
+/// What [`find_witnesses`] finds: the texts; each facing pair's and joined group's witness as (text, gap), `None` for none; each rune pair's representative facing pair with the member its two letters settle to, in the order the ladder found them; each facing pair's reaches (word, ZWNJ, overlay) and its members; the joined groups; and how many texts it settled and how long the settlement took.
 #[derive(Clone, Debug, Default)]
 pub struct Witnesses {
     pub texts: Vec<WitnessText>,
@@ -752,7 +763,7 @@ impl Witnesses {
         self.reach[pair][reach_slot(reach)]
     }
 
-    /// How many facing pairs each step of the ladder witnessed, [`BARE`] for those with no witness text, `Witnesses.sources`.
+    /// How many facing pairs each step of the ladder witnessed, [`BARE`] for those with no witness text.
     pub fn sources(&self) -> BTreeMap<&'static str, usize> {
         let mut counts = BTreeMap::new();
         for found in &self.pairs {
@@ -763,7 +774,7 @@ impl Witnesses {
     }
 }
 
-/// Each gap between two letters of a text, the two cells and whether a ZWNJ sits between them, `kern_inventory._letter_gaps`. A boundary other than a ZWNJ is refused.
+/// Each gap between two letters of a text, the two cells and whether a ZWNJ sits between them. A boundary other than a ZWNJ is refused.
 pub fn letter_gaps(slots: &[Slot]) -> Result<Vec<(usize, usize, bool)>, Failure> {
     let mut gaps = Vec::with_capacity(slots.len());
     let mut previous: Option<usize> = None;
@@ -790,7 +801,7 @@ pub fn letter_gaps(slots: &[Slot]) -> Result<Vec<(usize, usize, bool)>, Failure>
     Ok(gaps)
 }
 
-/// The code points a rune is typed with, `kern_inventory.rune_letters`: its own, or its components' for a ligature; for a kern glyph, its code point in `marks`. A rune or component with no code point is refused.
+/// The code points a rune is typed with: its own, or its components' for a ligature; for a kern glyph, its code point in `marks`. A rune or component with no code point is refused.
 pub fn rune_letters(
     index: &SpecIndex,
     request: &KernRequest,
@@ -839,7 +850,7 @@ pub fn rune_letters(
     }
 }
 
-/// The ladder's state, `kern_inventory._Search`: which member cell pair is in which facing pair or joined group, the configurations each break and join occurs in, the letters of context each configuration's join rows give a cell, and what has been witnessed.
+/// The ladder's state: which member cell pair is in which facing pair or joined group, the configurations each break and join occurs in, the letters of context each configuration's join rows give a cell, and what has been witnessed.
 struct Search<'a> {
     ladder: &'a Ladder<'a>,
     word: &'a Breaks,
@@ -1093,7 +1104,7 @@ impl<'a> Search<'a> {
         found
     }
 
-    /// What a text must hold after `rune` for the font to draw it, `_Search.tail`: a letter the font lowers the namer dot before, after the lowered dot, and nothing after anything else.
+    /// What a text must hold after `rune` for the font to draw it: a letter the font lowers the namer dot before, after the lowered dot, and nothing after anything else.
     fn tail(&mut self, cells: &CellSpace<'_>, rune: u32) -> Result<Rc<[u32]>, Failure> {
         match self.short_cell {
             Some(short) if cells.rune_name(rune) == NAMER_DOT_LOWERED_GLYPH => {
@@ -1120,7 +1131,7 @@ impl<'a> Search<'a> {
         phase == Reach::Zwnj || !self.result.reaches(pair, Reach::Word)
     }
 
-    /// Records what `text` witnesses that nothing has yet, `_Search.offer`: each break between two cells whose facing pair accepts a gap of its kind in the text's configuration (a break mid-word for a pair a break mid-word reaches, and a break across a ZWNJ otherwise or in the ZWNJ step), and each join of a joined group in that configuration. The text joins the inventory when it witnesses anything, or always with `always`. A join no join row of the configuration holds, and a break no facing pair holds, are refused.
+    /// Records what `text` witnesses that nothing has yet: each break between two cells whose facing pair accepts a gap of its kind in the text's configuration (a break mid-word for a pair a break mid-word reaches, and a break across a ZWNJ otherwise or in the ZWNJ step), and each join of a joined group in that configuration. The text joins the inventory when it witnesses anything, or always with `always`. A join no join row of the configuration holds, and a break no facing pair holds, are refused.
     fn offer(
         &mut self,
         cells: &CellSpace<'_>,
@@ -1229,7 +1240,7 @@ impl<'a> Search<'a> {
             })
     }
 
-    /// Notes the facing pair `runes`' two letters settle to as the rune pair's representative, `kern_inventory._note_representative`, when they settle to two cells of those runes that break.
+    /// Notes the facing pair `runes`' two letters settle to as the rune pair's representative, when they settle to two cells of those runes that break.
     fn note_representative(&mut self, cells: &CellSpace<'_>, runes: (u32, u32), slots: &[Slot]) {
         let [Slot::Cell(left), Slot::Cell(right)] = slots else {
             return;
@@ -1264,7 +1275,7 @@ struct Asker<'s, S> {
 type Settled = Vec<(Vec<u32>, Vec<Slot>)>;
 
 impl<S: Settle> Asker<'_, S> {
-    /// The texts of `texts` that settle under `config`, each with its slots, in sorted order, `kern_inventory._settled`.
+    /// The texts of `texts` that settle under `config`, each with its slots, in sorted order.
     fn settled(
         &mut self,
         cells: &mut CellSpace<'_>,
@@ -1308,7 +1319,7 @@ fn concat(parts: &[&[u32]]) -> Vec<u32> {
     text
 }
 
-/// Every facing pair's and joined group's witness, by the ladder `kern_inventory`'s module docstring gives, settling candidate texts through `settle`, one batch per configuration and step, `kern_inventory.find_witnesses`. The steps run in its order, each over the table configurations in request order: the Manual's words under the first, the two letters of each rune pair, the context rounds, the composition across a ZWNJ, and the overlay's two letters.
+/// Every facing pair's and joined group's witness, by the ladder the module doc gives (**Witnesses.**), settling candidate texts through `settle`, one batch per configuration and step. The steps run in its order, each over the table configurations in request order: the Manual's words under the first, the two letters of each rune pair, the context rounds, the composition across a ZWNJ, and the overlay's two letters.
 pub fn find_witnesses<S: Settle>(
     ladder: &Ladder<'_>,
     cells: &mut CellSpace<'_>,
@@ -1521,7 +1532,7 @@ pub fn find_witnesses<S: Settle>(
     Ok(result)
 }
 
-/// Step 4 of the ladder in one configuration, `kern_inventory._witness_across_zwnj`: for each pair a ZWNJ reaches and nothing has witnessed, find a word that ends in a member's leading cell before a ZWNJ and one that starts with its following cell after one, the shortest of each and the first in sorted order among words of one length, then settle the two composed and offer the result.
+/// Step 4 of the ladder in one configuration: for each pair a ZWNJ reaches and nothing has witnessed, find a word that ends in a member's leading cell before a ZWNJ and one that starts with its following cell after one, the shortest of each and the first in sorted order among words of one length, then settle the two composed and offer the result.
 fn witness_across_zwnj<S: Settle>(
     search: &mut Search<'_>,
     asker: &mut Asker<'_, S>,
@@ -1835,7 +1846,7 @@ pub(crate) mod world {
         }
     }
 
-    /// A stand-in for the kernel, as `engine/test_kern_inventory.py`'s `settler`: each text it knows settles to its slots under any configuration and every other is refused, and it keeps every batch it is asked with its configuration.
+    /// A stand-in for the kernel, as the canned answers `engine/test_kern_inventory.py` hands `kern-inventory` are: each text it knows settles to its slots under any configuration and every other is refused, and it keeps every batch it is asked with its configuration.
     #[derive(Default)]
     pub struct Stand {
         pub answers: HashMap<Vec<u32>, Vec<Slot>>,
@@ -2180,7 +2191,7 @@ mod tests {
         Slot::Boundary(Rc::from(NAMER_DOT_LABEL))
     }
 
-    /// `kern_inventory.glyph_settle`'s first case: two marks settle to their two cells, and the namer dot, which settlement gives as its boundary's label, becomes the lowered dot's cell before ·It, a rune of `shorts`, and the plain dot's otherwise.
+    /// [`GlyphSettle`]'s first case: two marks settle to their two cells, and the namer dot, which settlement gives as its boundary's label, becomes the lowered dot's cell before ·It, a rune of `shorts`, and the plain dot's otherwise.
     #[test]
     fn a_text_of_two_marks_settles_to_their_two_cells() {
         let stand = Stand::each(&[(IT_CP, Slot::Cell(IT)), (0xB7, dot())]);
@@ -2204,7 +2215,7 @@ mod tests {
         );
     }
 
-    /// `kern_inventory.glyph_settle`'s second case: a text is cut at each mark, and the settlement it wraps is asked the pieces alone, each once and in sorted order.
+    /// [`GlyphSettle`]'s second case: a text is cut at each mark, and the settlement it wraps is asked the pieces alone, each once and in sorted order.
     #[test]
     fn a_text_is_cut_at_each_mark_and_settled_piece_by_piece() {
         let stand = Stand::each(&[(IT_CP, Slot::Cell(IT)), (TEA_CP, Slot::Cell(TEA))]);
@@ -2234,7 +2245,7 @@ mod tests {
         );
     }
 
-    /// `kern_inventory.glyph_settle`'s third case: the namer dot is lowered only before a letter of a rune in `shorts` with nothing between, not before ·No, not at the end of a text, and not across a ZWNJ.
+    /// [`GlyphSettle`]'s third case: the namer dot is lowered only before a letter of a rune in `shorts` with nothing between, not before ·No, not at the end of a text, and not across a ZWNJ.
     #[test]
     fn the_namer_dot_s_slot_becomes_the_glyph_the_font_draws_there() {
         let stand = Stand::each(&[
@@ -2263,7 +2274,7 @@ mod tests {
         );
     }
 
-    /// `kern_inventory.glyph_settle`'s fourth case: a text with a piece the settlement refuses is refused whole.
+    /// [`GlyphSettle`]'s fourth case: a text with a piece the settlement refuses is refused whole.
     #[test]
     fn a_refused_piece_refuses_its_text() {
         let stand = Stand::new(&[(&[TEA_CP], cells(&[TEA]))]);
