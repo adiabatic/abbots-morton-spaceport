@@ -1,8 +1,9 @@
-//! `ams-sweep` is the command-line binary of the font-versus-settlement sweeps: it shapes texts with HarfBuzz ([`hb`]) over a compiled font and compares each with the kernel's settlement of the same text ([`sweep`]). It is a crate beside the kernel (`engine/kernel-rs`), which it links by path for settlement, because it is gate-side code: the kernel's sources are in the tables' stamp, and an edit here does not move it. Each sweep unit is one process of it: starting one costs about a hundredth of a second, and a process gives each unit a peak footprint of its own, which the sweeps price their units by, and keeps one unit's failure from the others. `engine/tools/sweep_exec.py` builds and runs it, `engine/tools/sweep_runner.py` runs a sweep's units in it, and `make sweep-check` is its gate.
+//! `ams-sweep` is the command-line binary of the font-versus-settlement sweeps: it shapes texts with HarfBuzz ([`hb`]) over a compiled font and compares each with the kernel's settlement of the same text ([`sweep`]). It also runs the review corpus's candidate scan, which shapes texts in two fonts and settles nothing ([`review_scan`]). It is a crate beside the kernel (`engine/kernel-rs`), which it links by path for settlement, because it is gate-side code: the kernel's sources are in the tables' stamp, and an edit here does not move it. Each sweep unit is one process of it: starting one costs about a hundredth of a second, and a process gives each unit a peak footprint of its own, which the sweeps price their units by, and keeps one unit's failure from the others. `engine/tools/sweep_exec.py` builds and runs it, `engine/tools/sweep_runner.py` runs a sweep's units in it, and `make sweep-check` is its gate.
 //!
 //! The CLI follows the kernel's: positional arguments, flags scanned by hand, and stdout carrying the answer and nothing else.
 //!
 //! - `ams-sweep shape <font> <texts> [--features=a,b,…] [--no-kern]` shapes each text of a file, or of standard input for `-`, over the font file, as `engine/pipeline/shapers.py`'s `Shaper.shape` does with uharfbuzz: the named features on, and `kern` off with `--no-kern`. A line of the input is one text, its code points in hexadecimal separated by spaces. Each output line is the text's shaped slots separated by tabs, a slot being `<glyph id>:<cluster>:<x advance>:<x offset>:<y offset>`. The engine suite holds its output equal to `Shaper.shape`'s.
+//! - `ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]` runs the review corpus's candidate scan over the two fonts ([`review_scan`]): it reads the request at `<request>`, a file or standard input for `-`, as `sweep_exec.review_scan` writes it (each font's glyph order, the glyphs whose outlines differ, the alphabet, the sweep's context, and each configuration's changed letters, extra texts and changed join rows), shapes every candidate text of each configuration in both fonts and searches each changed join row's text, `--threads` threads at once, one when the flag is absent and never more than the machine's available parallelism or the scan's items, and writes the answer as one JSON document and a newline, which does not depend on `--threads`. A request that does not parse, a feature HarfBuzz cannot read, a font whose glyph count is not its order's length, and a shaping failure exit 1, the failure being the earliest in the scan's order at any width.
 //! - `ams-sweep harfbuzz-version` writes the linked HarfBuzz's version and a newline, which the engine suite holds equal to `uharfbuzz.version_string()`.
 //! - `ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+XXXX] [--triggers=U+XXXX,…] | --texts=<texts>) [--features=a,b,…] [--settle-features=a,b,…] [--memo-windows=N] [--config=<name>] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]` sweeps one unit of an acceptance configuration ([`sweep`]), shaping each text over the font with the `--features=` on and settling it with the kernel under the `--settle-features=`. The facts decide the unit's kind ([`sweep::Facts::kind`]): a unit whose features hold one of the facts' overlay features is the isolated overlay's, which settles nothing, expects each symbol's overlay label and takes no `--texts=`, `--triggers=`, `--settle-features=` or `--memo-windows=`; one whose features differ from its settlement features is a cosmetic configuration's, whose expected names take the facts' cosmetic renames for its features and which takes no `--texts=`, `--last=` or `--triggers=`; any other is a settlement configuration's. With `--max-length=`, the unit of the exhaustive sweep, its texts are every text of length 1 through `N` over the facts' alphabet, ending in the symbol at `--last=` when it is given, and holding one of the `--triggers=` letters when they are given. With `--texts=` in their place, a unit of the targeted sweep, they are the texts of a file, or of standard input for `-`, in its order, one a line in `shape`'s form, each code point a symbol of the facts' alphabet, and the walk's horizon is the longest of them. `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, and `<facts>` the facts file `sweep_exec.sweep_facts` writes for this font. `--memo-windows=` is the most windows the walk keeps before it releases its memos. The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, the flags `kernel_exec.settlement_flags` writes. `--config=` names the configuration in the result, `default` when it is not given. stdout is the unit's result as one JSON document and a newline. With `--progress`, a line `[p] shaped <count>` goes to stderr after each 65,536 texts of a length and after each length's last texts, an overlay unit's after each length alone, or with `--texts=` after each 65,536 texts and after the last, `<count>` being every text shaped so far. With `--cache-stats`, the walk's `[c]` lines (`ams_kernel::walk::Walk::cache_stats`) go to stderr once the texts are swept: its memos, its engine's, and the process's resident size. Nothing else goes to stderr on a clean exit.
 //!
@@ -11,13 +12,14 @@
 #![deny(unsafe_code)]
 
 mod hb;
+mod review_scan;
 mod sweep;
 
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]";
+const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]";
 
 fn main() -> ExitCode {
     let Ok(arguments) = std::env::args_os()
@@ -42,6 +44,12 @@ fn main() -> ExitCode {
                 return usage();
             };
             sweep_font(plan)
+        }
+        "review-scan" => {
+            let Some(plan) = plan_review_scan(rest) else {
+                return usage();
+            };
+            review_scan(&plan)
         }
         "harfbuzz-version" => {
             if !rest.is_empty() {
@@ -118,7 +126,7 @@ fn read_input(path: &str) -> Result<String, String> {
 
 /// Shapes each line of the text file and writes one line of slots for it.
 fn shape_texts(plan: &ShapePlan<'_>) -> Result<(), String> {
-    let mut shaper = hb::Shaper::open(Path::new(plan.font))?;
+    let mut shaper = hb::Shaper::open(Path::new(plan.font), hb::ClusterLevel::MonotoneCharacters)?;
     let off: &[&str] = if plan.kern { &[] } else { &["kern"] };
     let features = hb::Features::new(&plan.features, off)?;
     let input = read_input(plan.texts)?;
@@ -149,6 +157,58 @@ fn write_out(text: &str) -> Result<(), String> {
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush())
         .map_err(|error| format!("stdout: {error}"))
+}
+
+/// What `review-scan` was asked for: the two fonts, the request (`-` for standard input), and how many threads it may run.
+#[derive(Debug, PartialEq, Eq)]
+struct ReviewScanPlan<'a> {
+    before: &'a str,
+    after: &'a str,
+    request: &'a str,
+    threads: Option<usize>,
+}
+
+/// Reads `review-scan`'s arguments, returning `None` on a usage error: three positionals and at most one `--threads=` with a positive count.
+fn plan_review_scan(rest: &[String]) -> Option<ReviewScanPlan<'_>> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut threads: Option<usize> = None;
+    for argument in rest {
+        if let Some(value) = argument.strip_prefix("--threads=") {
+            if threads.replace(count_flag(value)?).is_some() {
+                return None;
+            }
+        } else if argument.starts_with("--") {
+            return None;
+        } else {
+            positionals.push(argument);
+        }
+    }
+    let [before, after, request] = positionals[..] else {
+        return None;
+    };
+    Some(ReviewScanPlan {
+        before,
+        after,
+        request,
+        threads,
+    })
+}
+
+/// Runs the review corpus's candidate scan and writes its answer. Without `--threads` the scan runs on one thread, because only the caller knows what else is using memory; any width is capped at the machine's parallelism here, and at the scan's items inside it.
+fn review_scan(plan: &ReviewScanPlan<'_>) -> Result<(), String> {
+    let request = review_scan::parse_request(&read_input(plan.request)?)
+        .map_err(|error| format!("{}: {error}", plan.request))?;
+    let workers = plan
+        .threads
+        .unwrap_or(1)
+        .min(ams_kernel::fanout::available_threads());
+    let answer = review_scan::answer(
+        &request,
+        Path::new(plan.before),
+        Path::new(plan.after),
+        workers,
+    )?;
+    write_out(&answer)
 }
 
 /// Where `sweep-font`'s texts come from: every text up to a length, or a list in a file, or on standard input for `-`.
@@ -401,6 +461,34 @@ mod tests {
             plan_sweep(&from_file).expect("a list in a file").texts,
             TextsFlag::List("unit.txt")
         );
+    }
+
+    /// A review scan names its two fonts and its request, and may name its width once.
+    #[test]
+    fn a_review_scan_names_its_fonts_its_request_and_its_width() {
+        let line = words(&["before.otf", "after.otf", "-", "--threads=6"]);
+        assert_eq!(
+            plan_review_scan(&line),
+            Some(ReviewScanPlan {
+                before: "before.otf",
+                after: "after.otf",
+                request: "-",
+                threads: Some(6),
+            })
+        );
+        let bare = words(&["b.otf", "a.otf", "request.json"]);
+        assert_eq!(plan_review_scan(&bare).expect("a bare scan").threads, None);
+        for wrong in [
+            &["b.otf", "a.otf"][..],
+            &["b.otf", "a.otf", "r.json", "extra"],
+            &["b.otf", "a.otf", "r.json", "--threads=0"],
+            &["b.otf", "a.otf", "r.json", "--threads=+2"],
+            &["b.otf", "a.otf", "r.json", "--threads="],
+            &["b.otf", "a.otf", "r.json", "--threads=2", "--threads=3"],
+            &["b.otf", "a.otf", "r.json", "--no-kern"],
+        ] {
+            assert!(plan_review_scan(&words(wrong)).is_none(), "{wrong:?}");
+        }
     }
 
     /// A missing depth or file, a flag given twice, an empty list or path, a code point in any other spelling, a zero count, a flag the subcommand does not spell, and a list of texts beside a depth, a last symbol or triggers are usage errors.

@@ -20,6 +20,7 @@ DEEP_REPLAY = "engine/tools/deep_replay.py"
 DEEP_SWEEP = "engine/tools/deep_sweep.py"
 SWEEP_RUNNER = "engine/tools/sweep_runner.py"
 ACCEPT_SWEEP = "engine/review/accept_sweep.py"
+SWEEP_EXEC = "engine/tools/sweep_exec.py"
 ROOT_CONFTEST = "conftest.py"
 
 
@@ -80,6 +81,12 @@ FANOUTS: tuple[Fanout, ...] = (
         width=(f"{OUTGOING}:outgoing_threads",),
         constants=(f"{OUTGOING}:LIGATURE_OUTGOING_WORKER_BYTES",),
         overrides=("AMS_LIGATURE_OUTGOING_THREADS",),
+    ),
+    Fanout(
+        name="the review corpus's candidate scan (`sweep_exec.review_scan`): threads of one `review-scan` crate process, each shaping a run of one configuration's candidates or one group of its join rows at a time",
+        width=(f"{SWEEP_EXEC}:review_scan_threads",),
+        constants=(f"{SWEEP_EXEC}:REVIEW_SCAN_WORKER_BYTES",),
+        overrides=("AMS_REVIEW_SCAN_THREADS",),
     ),
     Fanout(
         name="the deep replay (`make replay-deep`): a crate process per unit, one settlement configuration over the texts that end in one symbol",

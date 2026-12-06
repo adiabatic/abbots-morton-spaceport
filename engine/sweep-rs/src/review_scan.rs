@@ -1,0 +1,2448 @@
+//! The review corpus's candidate scan, which `review-scan` runs ([`answer`]) and `engine/tools/sweep_exec.py`'s `review_scan` hands a request and reads the answer of: for each configuration of a table diff, every candidate text shaped in both fonts and reduced to what `diff_units.UnitFinder.add_config` keeps of it, then each changed join row's text search. This doc is the scan's specification, in `add_config`'s terms; `engine/tools/review_scan_parity.py` holds the two implementations equal.
+//!
+//! **Request.** One JSON object ([`parse_request`]) with exactly these keys:
+//!
+//! - `format`: [`REQUEST_FORMAT`].
+//! - `glyphs`: `[before, after]`, each font's glyph order, so a glyph id names the glyph at its index, as `Shaper.glyph_name` reads it (HarfBuzz's own names are cut at 63 bytes).
+//! - `unlike`: the glyph names both orders hold whose outline or origin differs in the two fonts (`diff_units.Fonts.drawn_alike` false), and nothing else. Every other name draws alike. It is not the glyphs `diff_units.glyph_changes` lists, which also counts a moved advance, sidebearing or cursive anchor: a glyph whose anchors alone move draws alike, and a text that holds it is quiet wherever its two runs' placements are equal.
+//! - `alphabet`: the alphabet's code points (`labels.spec_alphabet`), in the order the bounded pair search tries them.
+//! - `context`: how many symbols of context the input sweep puts around a changed letter (`UnitFinder.context`).
+//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on (`ink.features_for`); `letters`, the letters whose rows changed in the order `diff_units.changed_letters` lists them, each `{"rune", "word", "certificates"}`: the rune, its spelling (`UnitFinder._spelled`) or null, and the certificate texts of its rules in either table (`diff_units.rune_certificates`); `extra_texts`, the texts the accept's sweep found under it; and `joins`, its changed join rows in diff order, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font (`UnitFinder._inventory_pairs`) or null.
+//!
+//! A text is a JSON string, read as its code points. JSON can carry no lone surrogate, so a text holding one cannot be written as a request, and `sweep_exec.review_scan_request` refuses it, naming the configuration and the text.
+//!
+//! A writer owes two things the parser checks: a row's `inventory` is null unless the new table holds the row, since `UnitFinder._inventory_pairs` keys its texts by the new font's pairs and `add_config` tries one only for such a row; and a configuration's extra texts are distinct and none is empty, since `add_config` takes them as a set and an empty one shapes to no glyphs.
+//!
+//! The parser refuses a field missing or unknown, a value of the wrong type, an empty name, spelling, extra text or inventory text, an empty certificate, a glyph named twice in one order, an `unlike` name either order lacks or given twice, an alphabet symbol, configuration, feature, letter, certificate of one letter, extra text, or join pair given twice in its list, a join row that neither table holds, and an inventory text for a row the new table does not hold. [`Scan::new`] refuses a feature HarfBuzz cannot read and a sweep too large to index; [`answer`] refuses a font whose glyph count is not the length of its order.
+//!
+//! **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and for each letter with a spelling every text that holds the spelling with at most `context` alphabet symbols around it (`diff_units.sweep_texts`), each once, in (length, code points) order, which is the order of Python's `(len(text), text)` key over `str`. "First" below means least in that order.
+//!
+//! **Shaping.** A text is shaped in each font as `engine/validation/shaping.py`'s `Shaper.shape` shapes it, through [`hb::Shaper`] at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), with the configuration's features on and `kern` off (`ink.kern_neutral`). A run is its glyph names, its clusters and each glyph's (x offset, y offset, x advance). A glyph id outside its font's order, a nonzero y advance and a cluster below the one before it are errors, as each raises in `Shaper.shape`.
+//!
+//! **The main scan.** Each candidate's two runs give, as `add_config`'s loop over its candidates does:
+//!
+//! - Its substitutions (`diff_units.substitutions`), where the two runs' glyph names differ: each code point position that starts a cluster in both runs, the first glyph of each cluster and the code points each covers ([`cluster_starts`]), where the two glyphs differ or cover different spans. The cell change is the rune (the base label of the after glyph, or of the before glyph where the before cluster covers more), the old glyph and the new. Each change keeps its shortest candidates and every (before, after) left glyph pair it is seen after, `#EDGE` at a run's start, and its old and new glyphs' base labels are substituted.
+//! - Where the glyph names are equal: where the placements are equal too and every glyph draws alike, a letter's `quiet_certificate` is the first such candidate among its certificates, and its `quiet` the first such candidate that holds its spelling; otherwise a letter's `unattributed` is the first candidate with equal names and different ink that holds its spelling.
+//! - Each glyph of either run that is the left cell of a join row the run's table holds (the old table's for the before run, the new table's for the after run) gives a prefix, the candidate up to the end of that glyph's cluster; a cell keeps its least prefix by (length, code points), a side apiece.
+//! - Each join row's pair, as two adjacent glyph names, is seen in the first candidate whose runs hold it: the before run for a row only the old table holds, the after run for one only the new table holds, and both runs for one both tables hold.
+//!
+//! Every reduction is a least candidate, a least prefix, or a union, so the candidates can be cut into runs of [`CHUNK_TEXTS`] and their reductions merged in candidate order ([`Finds::absorb`]) to the same result.
+//!
+//! **The join search.** Each changed join row then takes, as `add_config`'s loop over its rows does, the text the main scan saw it in (source `candidate`, which a row with no text keeps too). A text holds the row when its before run has the pair adjacent if the old table holds the row and its after run does if the new one does. The kerning inventory's text (`inventory`), then the extended texts (`extended`: each of the left cell's prefixes on the sides whose table holds the row, followed by the right cell's spelling and nothing or one alphabet symbol, each once, in candidate order), are tried in turn, each list until one holds the row or one is no less than the text found, and the first that holds is taken. Last, the bounded search (`search`, `diff_units.pair_texts`): the two cells' spellings together, then with each alphabet symbol before, then after, then each pair of symbols around, in alphabet order, until one holds the row, which is taken, or one is no shorter than the text found. A row whose cells lack a spelling takes no extended or bounded texts.
+//!
+//! **Counts.** A configuration's `texts` is the count `add_config` adds to `ConfigCounts.texts`: its candidates, and each distinct text the join search shaped, which `UnitFinder._pair_holds` shapes once a configuration however many rows try it.
+//!
+//! **Answer.** One JSON line ([`write_answer`]): `{"format": ANSWER_FORMAT, "configs": [...]}`, one object a configuration in request order, each with `config`, `texts`, `substitutions`, `quiet` and `joins`. `substitutions` lists the cell changes in the order the scan first meets them (by first candidate, then by position within it), the order `add_config` first offers them, each `{"rune", "old", "new", "length", "texts", "lefts"}`: the change, the length of its shortest candidates, those candidates in candidate order, and its left glyph pairs sorted. `quiet` lists, in request order, the letters no substitution of the configuration names, each `{"rune", "unattributed", "quiet_certificate", "quiet", "certificate"}`, the last its least certificate, each text or null (`diff_units._QuietRecord`). `joins` lists, in request order, each row's `{"text", "source"}`, the text null where none was found, the source one of `candidate`, `inventory`, `extended` and `search`.
+//!
+//! **Fan-out.** The main scan's items are each configuration's candidates in runs of [`CHUNK_TEXTS`], in configuration and candidate order. The join search's, after them, are each configuration's rows grouped by their two cells' spellings ([`row_groups`]), in configuration order and the order of each group's first row; a group searches its rows in order and shapes a text its rows try once, since rows of one spelling try the same bounded texts. Up to `workers` threads claim each list's items in order ([`claim`]), each with a shaper per font of its own, opened at its first item. A failure stops further claims and the earliest-listed failure is reported, before which every item has run, so the answer, and the failure where there is one, are the same at any width.
+//!
+//! **Failures.** Where texts fail to shape, the scan names the first of them in this order: every configuration's candidates, in configuration order and candidate order, before any of the join search's texts; then each configuration's row groups, in the order above, each group's rows in order, and each row's texts in the order its search tries them, skipping a text its group has already shaped. A text is shaped in the before font, then the after.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use ams_kernel::emit::json_string;
+use ams_kernel::error::IngestError;
+use ams_kernel::hash::{HashMap, HashSet};
+use serde_json::{Map, Value};
+
+use crate::hb::{self, ClusterLevel, Glyph};
+
+/// The value of every review-scan request's `format` key, which `sweep_exec.REVIEW_SCAN_REQUEST_FORMAT` writes.
+pub const REQUEST_FORMAT: &str = "ams-review-scan-request/1";
+
+/// The value of every review-scan answer's `format` key, which `sweep_exec.REVIEW_SCAN_ANSWER_FORMAT` reads.
+pub const ANSWER_FORMAT: &str = "ams-review-scan-answer/1";
+
+/// How many candidates of one configuration make one item of the main scan. A configuration's candidates (which `ConfigAnswer::texts` counts with the join search's) are many times this, so every worker stays busy to the end of the list while an item's reductions stay small beside its shaping.
+pub const CHUNK_TEXTS: usize = 2048;
+
+/// The left glyph a substitution at a run's start is seen after (`diff_units.EDGE`).
+pub const EDGE: &str = "#EDGE";
+
+/// The authority for the request's fields, which no dataclass declares.
+const WRITER: &str = "sweep_exec.review_scan_request writes";
+
+const REQUEST_FIELDS: &[&str] = &[
+    "format", "glyphs", "unlike", "alphabet", "context", "configs",
+];
+const CONFIG_FIELDS: &[&str] = &["config", "features", "letters", "extra_texts", "joins"];
+const LETTER_FIELDS: &[&str] = &["rune", "word", "certificates"];
+const JOIN_FIELDS: &[&str] = &[
+    "left",
+    "right",
+    "old",
+    "new",
+    "left_word",
+    "right_word",
+    "inventory",
+];
+
+/// One parsed request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub glyphs: [Vec<String>; 2],
+    pub unlike: Vec<String>,
+    pub alphabet: Vec<u32>,
+    pub context: usize,
+    pub configs: Vec<ConfigRequest>,
+}
+
+/// One configuration of a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigRequest {
+    pub config: String,
+    pub features: Vec<String>,
+    pub letters: Vec<Letter>,
+    pub extra_texts: Vec<Vec<u32>>,
+    pub joins: Vec<JoinRow>,
+}
+
+/// One letter whose rows changed: its rune, its spelling where it has one, and its rules' certificates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Letter {
+    pub rune: String,
+    pub word: Option<Vec<u32>>,
+    pub certificates: Vec<Vec<u32>>,
+}
+
+/// One changed join row: its two cells, which tables hold it, its cells' spellings, and the kerning inventory's text for its pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinRow {
+    pub left: String,
+    pub right: String,
+    pub old: bool,
+    pub new: bool,
+    pub left_word: Option<Vec<u32>>,
+    pub right_word: Option<Vec<u32>>,
+    pub inventory: Option<Vec<u32>>,
+}
+
+fn shape_of(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// One object of the request, already checked to carry exactly its fields.
+struct Record<'a> {
+    fields: &'a Map<String, Value>,
+}
+
+impl<'a> Record<'a> {
+    fn open(value: &'a Value, name: &str, declared: &[&str]) -> Result<Self, IngestError> {
+        let Value::Object(fields) = value else {
+            return Err(IngestError::new(format!(
+                "a {name} is a JSON object, not {}",
+                shape_of(value)
+            )));
+        };
+        let missing: Vec<&str> = declared
+            .iter()
+            .copied()
+            .filter(|field| !fields.contains_key(*field))
+            .collect();
+        let unknown: Vec<&str> = fields
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !declared.contains(key))
+            .collect();
+        if !missing.is_empty() || !unknown.is_empty() {
+            return Err(IngestError::new(format!(
+                "a {name} carries exactly the fields {WRITER}: missing {missing:?}, unknown {unknown:?}"
+            )));
+        }
+        Ok(Self { fields })
+    }
+
+    fn take<T>(
+        &self,
+        field: &'static str,
+        read: impl FnOnce(&'a Value) -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        read(&self.fields[field]).map_err(|error| error.at(field))
+    }
+}
+
+fn list<T>(
+    value: &Value,
+    read: impl Fn(&Value) -> Result<T, IngestError>,
+) -> Result<Vec<T>, IngestError> {
+    let Value::Array(items) = value else {
+        return Err(IngestError::new(format!(
+            "expected an array, got {}",
+            shape_of(value)
+        )));
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| read(item).map_err(|error| error.at(position.to_string())))
+        .collect()
+}
+
+fn string(value: &Value) -> Result<&str, IngestError> {
+    match value {
+        Value::String(found) => Ok(found),
+        other => Err(IngestError::new(format!(
+            "expected a string, got {}",
+            shape_of(other)
+        ))),
+    }
+}
+
+fn name(value: &Value) -> Result<String, IngestError> {
+    let found = string(value)?;
+    if found.is_empty() {
+        return Err(IngestError::new("expected a name, got the empty string"));
+    }
+    Ok(found.to_owned())
+}
+
+fn text(value: &Value) -> Result<Vec<u32>, IngestError> {
+    Ok(string(value)?.chars().map(u32::from).collect())
+}
+
+fn nonempty_text(value: &Value) -> Result<Vec<u32>, IngestError> {
+    let found = text(value)?;
+    if found.is_empty() {
+        return Err(IngestError::new("expected a text, got the empty string"));
+    }
+    Ok(found)
+}
+
+fn optional<T>(
+    value: &Value,
+    read: impl FnOnce(&Value) -> Result<T, IngestError>,
+) -> Result<Option<T>, IngestError> {
+    if value.is_null() {
+        Ok(None)
+    } else {
+        read(value).map(Some)
+    }
+}
+
+fn boolean(value: &Value) -> Result<bool, IngestError> {
+    match value {
+        Value::Bool(found) => Ok(*found),
+        other => Err(IngestError::new(format!(
+            "expected a boolean, got {}",
+            shape_of(other)
+        ))),
+    }
+}
+
+fn count(value: &Value) -> Result<usize, IngestError> {
+    match value {
+        Value::Number(found) => found
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or_else(|| IngestError::new(format!("expected a count, got the number {found}"))),
+        other => Err(IngestError::new(format!(
+            "expected a count, got {}",
+            shape_of(other)
+        ))),
+    }
+}
+
+fn codepoint(value: &Value) -> Result<u32, IngestError> {
+    let Value::Number(found) = value else {
+        return Err(IngestError::new(format!(
+            "expected a code point, got {}",
+            shape_of(value)
+        )));
+    };
+    found
+        .as_u64()
+        .and_then(|point| u32::try_from(point).ok())
+        .filter(|point| char::from_u32(*point).is_some())
+        .ok_or_else(|| IngestError::new(format!("expected a code point, got the number {found}")))
+}
+
+/// The code points of a text as the error messages and the answer spell them, uppercase hexadecimal separated by spaces.
+fn spelled(text: &[u32]) -> String {
+    let parts: Vec<String> = text.iter().map(|point| format!("{point:04X}")).collect();
+    if parts.is_empty() {
+        "the empty text".to_owned()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// Refuses a list that names one item twice, naming the first repeat and its position.
+fn unique<T: std::hash::Hash + Eq>(
+    items: &[T],
+    describe: impl Fn(&T) -> String,
+) -> Result<(), IngestError> {
+    let mut seen: HashSet<&T> = HashSet::default();
+    for (position, item) in items.iter().enumerate() {
+        if !seen.insert(item) {
+            return Err(
+                IngestError::new(format!("{} is listed twice", describe(item)))
+                    .at(position.to_string()),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn letter(value: &Value) -> Result<Letter, IngestError> {
+    let record = Record::open(value, "letter", LETTER_FIELDS)?;
+    let certificates = record.take("certificates", |value| list(value, nonempty_text))?;
+    unique(&certificates, |text| {
+        format!("the certificate {}", spelled(text))
+    })
+    .map_err(|error| error.at("certificates"))?;
+    Ok(Letter {
+        rune: record.take("rune", name)?,
+        word: record.take("word", |value| optional(value, nonempty_text))?,
+        certificates,
+    })
+}
+
+fn join_row(value: &Value) -> Result<JoinRow, IngestError> {
+    let record = Record::open(value, "join row", JOIN_FIELDS)?;
+    let row = JoinRow {
+        left: record.take("left", name)?,
+        right: record.take("right", name)?,
+        old: record.take("old", boolean)?,
+        new: record.take("new", boolean)?,
+        left_word: record.take("left_word", |value| optional(value, nonempty_text))?,
+        right_word: record.take("right_word", |value| optional(value, nonempty_text))?,
+        inventory: record.take("inventory", |value| optional(value, nonempty_text))?,
+    };
+    if !row.old && !row.new {
+        return Err(IngestError::new(format!(
+            "the join row {} + {} is in neither table",
+            row.left, row.right
+        )));
+    }
+    if !row.new && row.inventory.is_some() {
+        return Err(IngestError::new(format!(
+            "the join row {} + {} has an inventory text but the new table does not hold it",
+            row.left, row.right
+        ))
+        .at("inventory"));
+    }
+    Ok(row)
+}
+
+fn config_request(value: &Value) -> Result<ConfigRequest, IngestError> {
+    let record = Record::open(value, "configuration", CONFIG_FIELDS)?;
+    let features = record.take("features", |value| list(value, name))?;
+    unique(&features, |feature| format!("the feature {feature}"))
+        .map_err(|error| error.at("features"))?;
+    let letters = record.take("letters", |value| list(value, letter))?;
+    let runes: Vec<&str> = letters.iter().map(|letter| letter.rune.as_str()).collect();
+    unique(&runes, |rune| format!("the letter {rune}")).map_err(|error| error.at("letters"))?;
+    let extra_texts = record.take("extra_texts", |value| list(value, nonempty_text))?;
+    unique(&extra_texts, |text| format!("the text {}", spelled(text)))
+        .map_err(|error| error.at("extra_texts"))?;
+    let joins = record.take("joins", |value| list(value, join_row))?;
+    let pairs: Vec<(&str, &str)> = joins
+        .iter()
+        .map(|row| (row.left.as_str(), row.right.as_str()))
+        .collect();
+    unique(&pairs, |(left, right)| {
+        format!("the join row {left} + {right}")
+    })
+    .map_err(|error| error.at("joins"))?;
+    Ok(ConfigRequest {
+        config: record.take("config", name)?,
+        features,
+        letters,
+        extra_texts,
+        joins,
+    })
+}
+
+/// Parses one request, as the module docstring says.
+pub fn parse_request(input: &str) -> Result<Request, IngestError> {
+    let value: Value = serde_json::from_str(input)
+        .map_err(|error| IngestError::new(format!("not an {REQUEST_FORMAT} request: {error}")))?;
+    match value.get("format") {
+        Some(Value::String(marker)) if marker == REQUEST_FORMAT => {}
+        Some(Value::String(marker)) => {
+            return Err(IngestError::new(format!(
+                "not an {REQUEST_FORMAT} request: format marker is {marker:?}"
+            )));
+        }
+        Some(other) => {
+            return Err(IngestError::new(format!(
+                "not an {REQUEST_FORMAT} request: format marker is {}",
+                shape_of(other)
+            )));
+        }
+        None => {
+            return Err(IngestError::new(format!(
+                "not an {REQUEST_FORMAT} request: format marker is absent"
+            )));
+        }
+    }
+    let record = Record::open(&value, "review-scan request", REQUEST_FIELDS)?;
+    let orders = record.take("glyphs", |value| list(value, |order| list(order, name)))?;
+    let Ok(glyphs) = <[Vec<String>; 2]>::try_from(orders) else {
+        return Err(
+            IngestError::new("expected the two fonts' glyph orders, before and after").at("glyphs"),
+        );
+    };
+    for (side, order) in glyphs.iter().enumerate() {
+        unique(order, |glyph| format!("the glyph {glyph}"))
+            .map_err(|error| error.at(side.to_string()).at("glyphs"))?;
+    }
+    let unlike = record.take("unlike", |value| list(value, name))?;
+    unique(&unlike, |glyph| format!("the glyph {glyph}")).map_err(|error| error.at("unlike"))?;
+    let held: [HashSet<&str>; 2] =
+        [0, 1].map(|side| glyphs[side].iter().map(String::as_str).collect());
+    if let Some((position, glyph)) = unlike
+        .iter()
+        .enumerate()
+        .find(|(_, glyph)| !held.iter().all(|order| order.contains(glyph.as_str())))
+    {
+        return Err(IngestError::new(format!(
+            "the glyph {glyph} is not in both fonts' glyph orders"
+        ))
+        .at(position.to_string())
+        .at("unlike"));
+    }
+    let alphabet = record.take("alphabet", |value| list(value, codepoint))?;
+    unique(&alphabet, |point| format!("the symbol U+{point:04X}"))
+        .map_err(|error| error.at("alphabet"))?;
+    let configs = record.take("configs", |value| list(value, config_request))?;
+    let names: Vec<&str> = configs
+        .iter()
+        .map(|config| config.config.as_str())
+        .collect();
+    unique(&names, |config| format!("the configuration {config}"))
+        .map_err(|error| error.at("configs"))?;
+    Ok(Request {
+        glyphs,
+        unlike,
+        alphabet,
+        context: record.take("context", count)?,
+        configs,
+    })
+}
+
+/// Glyph names, their base labels (`diff_units.base_label`: the name up to its first dot) and the request's cell names, interned once before the scan and read by every worker.
+#[derive(Debug, Default)]
+struct Names {
+    ids: HashMap<String, u32>,
+    names: Vec<String>,
+    base: Vec<u32>,
+}
+
+impl Names {
+    fn intern(&mut self, name: &str) -> u32 {
+        if let Some(id) = self.ids.get(name) {
+            return *id;
+        }
+        let id = u32::try_from(self.names.len()).expect("fewer than 2^32 names");
+        self.ids.insert(name.to_owned(), id);
+        self.names.push(name.to_owned());
+        id
+    }
+
+    /// Gives every name its base label's id, interning the base labels, whose own base label is themselves.
+    fn finish(&mut self) {
+        let mut at = self.base.len();
+        while at < self.names.len() {
+            let name = self.names[at].clone();
+            let base = name.split_once('.').map_or(name.as_str(), |(head, _)| head);
+            let id = self.intern(base);
+            self.base.push(id);
+            at += 1;
+        }
+    }
+
+    fn name(&self, id: u32) -> &str {
+        &self.names[id as usize]
+    }
+}
+
+/// A configuration's candidates in (length, code points) order, each once, held in one buffer.
+#[derive(Debug, Default)]
+struct Texts {
+    points: Vec<u32>,
+    starts: Vec<usize>,
+}
+
+impl Texts {
+    fn from_sorted(texts: &[Vec<u32>]) -> Self {
+        let mut points = Vec::with_capacity(texts.iter().map(Vec::len).sum());
+        let mut starts = Vec::with_capacity(texts.len() + 1);
+        starts.push(0);
+        for text in texts {
+            points.extend_from_slice(text);
+            starts.push(points.len());
+        }
+        Self { points, starts }
+    }
+
+    fn len(&self) -> usize {
+        self.starts.len() - 1
+    }
+
+    fn get(&self, index: u32) -> &[u32] {
+        let index = index as usize;
+        &self.points[self.starts[index]..self.starts[index + 1]]
+    }
+
+    /// The index of `text`, which must be one of the candidates.
+    fn index_of(&self, text: &[u32]) -> Option<u32> {
+        let (mut low, mut high) = (0, self.len());
+        while low < high {
+            let middle = usize::midpoint(low, high);
+            let index = u32::try_from(middle).expect("fewer than 2^32 candidates");
+            match text_order(self.get(index), text) {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Greater => high = middle,
+                std::cmp::Ordering::Equal => return Some(index),
+            }
+        }
+        None
+    }
+}
+
+/// Python's `(len(text), text)` order over two texts.
+fn text_order(left: &[u32], right: &[u32]) -> std::cmp::Ordering {
+    left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+}
+
+/// Whether `text` holds `word` as a run of code points (Python's `word in text`).
+fn holds_word(text: &[u32], word: &[u32]) -> bool {
+    text.windows(word.len()).any(|window| window == word)
+}
+
+/// How many texts the input sweep makes of one spelling: `total + 1` placements of each of the `symbols ** total` contexts of each size up to `context` (`diff_units.sweep_size`), or None past `usize`.
+fn sweep_size(symbols: usize, context: usize) -> Option<usize> {
+    let mut size: usize = 0;
+    let mut contexts: usize = 1;
+    for total in 0..=context {
+        size = size.checked_add(contexts.checked_mul(total + 1)?)?;
+        if total < context {
+            contexts = contexts.checked_mul(symbols)?;
+        }
+    }
+    Some(size)
+}
+
+/// Appends to `out` every text that holds `word` with at most `context` symbols of `alphabet` around it, in no particular order.
+fn sweep_texts(alphabet: &[u32], word: &[u32], context: usize, out: &mut Vec<Vec<u32>>) {
+    let mut around: Vec<usize> = Vec::with_capacity(context);
+    for total in 0..=context {
+        if total > 0 && alphabet.is_empty() {
+            break;
+        }
+        around.clear();
+        around.resize(total, 0);
+        loop {
+            for left in 0..=total {
+                let mut text = Vec::with_capacity(total + word.len());
+                text.extend(around[..left].iter().map(|&at| alphabet[at]));
+                text.extend_from_slice(word);
+                text.extend(around[left..].iter().map(|&at| alphabet[at]));
+                out.push(text);
+            }
+            let Some(slot) = (0..total)
+                .rev()
+                .find(|&slot| around[slot] + 1 < alphabet.len())
+            else {
+                break;
+            };
+            around[slot] += 1;
+            for later in &mut around[slot + 1..] {
+                *later = 0;
+            }
+        }
+    }
+}
+
+/// Which tables hold a join row, and so which run its pair is looked for in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    Old,
+    New,
+    Both,
+}
+
+/// One letter of a prepared configuration.
+#[derive(Debug)]
+struct LetterScan {
+    rune: u32,
+    word: Option<Vec<u32>>,
+    certificate: Option<Vec<u32>>,
+}
+
+/// One join row of a prepared configuration.
+#[derive(Debug)]
+struct RowScan {
+    left: u32,
+    right: u32,
+    held: Held,
+    left_word: Option<Vec<u32>>,
+    right_word: Option<Vec<u32>>,
+    inventory: Option<Vec<u32>>,
+}
+
+impl RowScan {
+    fn in_old(&self) -> bool {
+        self.held != Held::New
+    }
+
+    fn in_new(&self) -> bool {
+        self.held != Held::Old
+    }
+}
+
+/// One configuration, prepared: its features, its candidates, its letters and the candidates each owns as a certificate, and its join rows, by pair and by the left cell each side's prefixes are kept for.
+struct ConfigScan {
+    name: String,
+    features: hb::Features,
+    texts: Texts,
+    letters: Vec<LetterScan>,
+    owners: HashMap<u32, Vec<usize>>,
+    rows: Vec<RowScan>,
+    row_of: HashMap<(u32, u32), usize>,
+    lefts: [HashSet<u32>; 2],
+}
+
+/// A request prepared for the scan: the interned names, each font's glyph ids as name ids, which names draw alike, the alphabet and each configuration.
+pub struct Scan {
+    names: Names,
+    gid_names: [Vec<u32>; 2],
+    alike: Vec<bool>,
+    edge: u32,
+    alphabet: Vec<u32>,
+    configs: Vec<ConfigScan>,
+}
+
+impl Scan {
+    /// Prepares `request`: interns its names and makes each configuration's candidates. A feature HarfBuzz cannot read, and a configuration with more candidates than a `u32` indexes, are errors.
+    pub fn new(request: &Request) -> Result<Self, String> {
+        let mut names = Names::default();
+        let gid_names = [0, 1].map(|side| {
+            request.glyphs[side]
+                .iter()
+                .map(|glyph| names.intern(glyph))
+                .collect::<Vec<u32>>()
+        });
+        let edge = names.intern(EDGE);
+        let mut configs = Vec::with_capacity(request.configs.len());
+        for config in &request.configs {
+            configs.push(Self::config(&mut names, request, config)?);
+        }
+        names.finish();
+        let mut alike = vec![true; names.names.len()];
+        for glyph in &request.unlike {
+            alike[names.ids[glyph.as_str()] as usize] = false;
+        }
+        Ok(Self {
+            names,
+            gid_names,
+            alike,
+            edge,
+            alphabet: request.alphabet.clone(),
+            configs,
+        })
+    }
+
+    fn config(
+        names: &mut Names,
+        request: &Request,
+        config: &ConfigRequest,
+    ) -> Result<ConfigScan, String> {
+        let on: Vec<&str> = config.features.iter().map(String::as_str).collect();
+        let features = hb::Features::new(&on, &["kern"])
+            .map_err(|error| format!("{}: {error}", config.config))?;
+        let sweep = sweep_size(request.alphabet.len(), request.context);
+        let mut candidates: Vec<Vec<u32>> = config.extra_texts.clone();
+        for letter in &config.letters {
+            candidates.extend(letter.certificates.iter().cloned());
+            if let Some(word) = &letter.word {
+                if sweep.is_none_or(|size| size > u32::MAX as usize) {
+                    return Err(format!(
+                        "{}: the sweep of {} symbols of context over {} symbols is too large to index",
+                        config.config,
+                        request.context,
+                        request.alphabet.len()
+                    ));
+                }
+                sweep_texts(&request.alphabet, word, request.context, &mut candidates);
+            }
+        }
+        candidates.sort_unstable_by(|left, right| text_order(left, right));
+        candidates.dedup();
+        if u32::try_from(candidates.len()).is_err() {
+            return Err(format!(
+                "{}: {} candidates are too many to index",
+                config.config,
+                candidates.len()
+            ));
+        }
+        let texts = Texts::from_sorted(&candidates);
+        drop(candidates);
+        let mut owners: HashMap<u32, Vec<usize>> = HashMap::default();
+        let mut letters = Vec::with_capacity(config.letters.len());
+        for (at, letter) in config.letters.iter().enumerate() {
+            for certificate in &letter.certificates {
+                let index = texts
+                    .index_of(certificate)
+                    .expect("every certificate is a candidate");
+                owners.entry(index).or_default().push(at);
+            }
+            letters.push(LetterScan {
+                rune: names.intern(&letter.rune),
+                word: letter.word.clone(),
+                certificate: letter
+                    .certificates
+                    .iter()
+                    .min_by(|left, right| text_order(left, right))
+                    .cloned(),
+            });
+        }
+        let mut rows = Vec::with_capacity(config.joins.len());
+        let mut row_of: HashMap<(u32, u32), usize> = HashMap::default();
+        let mut lefts: [HashSet<u32>; 2] = Default::default();
+        for (at, row) in config.joins.iter().enumerate() {
+            let held = match (row.old, row.new) {
+                (true, true) => Held::Both,
+                (true, false) => Held::Old,
+                _ => Held::New,
+            };
+            let scanned = RowScan {
+                left: names.intern(&row.left),
+                right: names.intern(&row.right),
+                held,
+                left_word: row.left_word.clone(),
+                right_word: row.right_word.clone(),
+                inventory: row.inventory.clone(),
+            };
+            if scanned.in_old() {
+                lefts[0].insert(scanned.left);
+            }
+            if scanned.in_new() {
+                lefts[1].insert(scanned.left);
+            }
+            row_of.insert((scanned.left, scanned.right), at);
+            rows.push(scanned);
+        }
+        Ok(ConfigScan {
+            name: config.config.clone(),
+            features,
+            texts,
+            letters,
+            owners,
+            rows,
+            row_of,
+            lefts,
+        })
+    }
+}
+
+/// What shapes a text in one font under one configuration's features, leaving its slots in `out`: a pair of [`hb::Shaper`]s in the binary, a stand-in in the tests.
+pub trait Shape {
+    fn shape(
+        &mut self,
+        side: usize,
+        features: &hb::Features,
+        text: &[u32],
+        out: &mut Vec<Glyph>,
+    ) -> Result<(), String>;
+}
+
+/// The two fonts' shapers one worker opens.
+struct FontPair {
+    shapers: [hb::Shaper; 2],
+}
+
+impl Shape for FontPair {
+    fn shape(
+        &mut self,
+        side: usize,
+        features: &hb::Features,
+        text: &[u32],
+        out: &mut Vec<Glyph>,
+    ) -> Result<(), String> {
+        self.shapers[side].shape(text, features, out)
+    }
+}
+
+/// One shaped run: its glyphs' name ids, their clusters, and each glyph's (x offset, y offset, x advance).
+#[derive(Debug, Default)]
+struct Run {
+    names: Vec<u32>,
+    clusters: Vec<u32>,
+    positions: Vec<(i32, i32, i32)>,
+}
+
+impl Run {
+    /// The code point position just past the cluster of the glyph at `index`: the next greater cluster, or the text's length (`diff_units._glyph_span`'s last position, plus one).
+    fn cluster_end(&self, index: usize, length: usize) -> usize {
+        let cluster = self.clusters[index];
+        self.clusters[index + 1..]
+            .iter()
+            .find(|&&value| value != cluster)
+            .map_or(length, |&value| value as usize)
+    }
+}
+
+/// One worker's shaper and scratch buffers.
+struct Worker<S> {
+    shaper: S,
+    glyphs: Vec<Glyph>,
+    runs: [Run; 2],
+}
+
+const SIDE_NAMES: [&str; 2] = ["before", "after"];
+
+impl<S: Shape> Worker<S> {
+    fn new(shaper: S) -> Self {
+        Self {
+            shaper,
+            glyphs: Vec::new(),
+            runs: Default::default(),
+        }
+    }
+
+    /// Shapes `text` in both fonts under the configuration's features, refusing what `Shaper.shape` refuses.
+    fn shape(&mut self, scan: &Scan, config: &ConfigScan, text: &[u32]) -> Result<(), String> {
+        for side in 0..2 {
+            self.shaper
+                .shape(side, &config.features, text, &mut self.glyphs)
+                .map_err(|error| {
+                    format!(
+                        "{}: shaping {} in the {} font: {error}",
+                        config.name,
+                        spelled(text),
+                        SIDE_NAMES[side]
+                    )
+                })?;
+            let run = &mut self.runs[side];
+            run.names.clear();
+            run.clusters.clear();
+            run.positions.clear();
+            let order = &scan.gid_names[side];
+            for glyph in &self.glyphs {
+                let fault = if glyph.y_advance != 0 {
+                    Some(format!("glyph id {} has a nonzero y advance", glyph.id))
+                } else if run
+                    .clusters
+                    .last()
+                    .is_some_and(|&last| glyph.cluster < last)
+                {
+                    Some(format!("cluster {} follows a greater one", glyph.cluster))
+                } else if glyph.id as usize >= order.len() {
+                    Some(format!(
+                        "glyph id {} is outside the font's glyph order",
+                        glyph.id
+                    ))
+                } else {
+                    None
+                };
+                if let Some(fault) = fault {
+                    return Err(format!(
+                        "{}: shaping {} in the {} font: {fault}",
+                        config.name,
+                        spelled(text),
+                        SIDE_NAMES[side]
+                    ));
+                }
+                run.names.push(order[glyph.id as usize]);
+                run.clusters.push(glyph.cluster);
+                run.positions
+                    .push((glyph.x_offset, glyph.y_offset, glyph.x_advance));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Each code point position that starts a cluster of `clusters`, with the cluster's first glyph and how many code points it covers, in position order (`diff_units._cluster_starts`, whose clusters never decrease).
+fn cluster_starts(clusters: &[u32], length: usize, out: &mut Vec<(u32, usize, usize)>) {
+    out.clear();
+    let mut index = 0;
+    while index < clusters.len() {
+        let cluster = clusters[index];
+        let mut next = index + 1;
+        while next < clusters.len() && clusters[next] == cluster {
+            next += 1;
+        }
+        let following = clusters.get(next).map_or(length, |&value| value as usize);
+        out.push((cluster, index, following.saturating_sub(cluster as usize)));
+        index = next;
+    }
+}
+
+/// A cell change: its rune's base label, and the old and the new glyph.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Cell {
+    rune: u32,
+    old: u32,
+    new: u32,
+}
+
+/// One cell change's finds: the length of its shortest candidates, those candidates' indices in candidate order, and the left glyph pairs it was seen after.
+#[derive(Debug)]
+struct CellFinds {
+    cell: Cell,
+    length: usize,
+    texts: Vec<u32>,
+    lefts: HashSet<(u32, u32)>,
+}
+
+/// What the main scan keeps of a run of one configuration's candidates, or of all of them once merged ([`Finds::absorb`]): the cell changes in the order first met, the substituted base labels, each letter's first quiet certificate, first quiet text and first unattributed text, each side's least prefix by left cell, and each join row's first candidate.
+#[derive(Debug)]
+struct Finds {
+    cells: Vec<CellFinds>,
+    cell_at: HashMap<Cell, usize>,
+    substituted: HashSet<u32>,
+    quiet_certificate: Vec<Option<u32>>,
+    quiet: Vec<Option<u32>>,
+    unattributed: Vec<Option<u32>>,
+    prefixes: [HashMap<u32, Vec<u32>>; 2],
+    seen: Vec<Option<u32>>,
+}
+
+impl Finds {
+    fn new(config: &ConfigScan) -> Self {
+        Self {
+            cells: Vec::new(),
+            cell_at: HashMap::default(),
+            substituted: HashSet::default(),
+            quiet_certificate: vec![None; config.letters.len()],
+            quiet: vec![None; config.letters.len()],
+            unattributed: vec![None; config.letters.len()],
+            prefixes: Default::default(),
+            seen: vec![None; config.rows.len()],
+        }
+    }
+
+    fn offer(&mut self, cell: Cell, index: u32, length: usize, lefts: (u32, u32)) {
+        let at = *self.cell_at.entry(cell).or_insert_with(|| {
+            self.cells.push(CellFinds {
+                cell,
+                length,
+                texts: Vec::new(),
+                lefts: HashSet::default(),
+            });
+            self.cells.len() - 1
+        });
+        let finds = &mut self.cells[at];
+        if length < finds.length {
+            finds.length = length;
+            finds.texts.clear();
+        }
+        if length == finds.length && finds.texts.last() != Some(&index) {
+            finds.texts.push(index);
+        }
+        finds.lefts.insert(lefts);
+    }
+
+    fn offer_prefix(&mut self, side: usize, left: u32, prefix: &[u32]) {
+        match self.prefixes[side].get_mut(&left) {
+            Some(known) => {
+                if text_order(prefix, known).is_lt() {
+                    known.clear();
+                    known.extend_from_slice(prefix);
+                }
+            }
+            None => {
+                self.prefixes[side].insert(left, prefix.to_vec());
+            }
+        }
+    }
+
+    /// Merges the finds of a later run of the same configuration's candidates into these, as one scan over both runs in order would have found them.
+    fn absorb(&mut self, later: Self) {
+        for finds in later.cells {
+            match self.cell_at.get(&finds.cell) {
+                Some(&at) => {
+                    let known = &mut self.cells[at];
+                    if finds.length < known.length {
+                        known.length = finds.length;
+                        known.texts = finds.texts;
+                    } else if finds.length == known.length {
+                        known.texts.extend(finds.texts);
+                    }
+                    known.lefts.extend(finds.lefts);
+                }
+                None => {
+                    self.cell_at.insert(finds.cell, self.cells.len());
+                    self.cells.push(finds);
+                }
+            }
+        }
+        self.substituted.extend(later.substituted);
+        for (mine, theirs) in [
+            (&mut self.quiet_certificate, later.quiet_certificate),
+            (&mut self.quiet, later.quiet),
+            (&mut self.unattributed, later.unattributed),
+            (&mut self.seen, later.seen),
+        ] {
+            for (slot, found) in mine.iter_mut().zip(theirs) {
+                if slot.is_none() {
+                    *slot = found;
+                }
+            }
+        }
+        for (side, prefixes) in later.prefixes.into_iter().enumerate() {
+            for (left, prefix) in prefixes {
+                self.offer_prefix(side, left, &prefix);
+            }
+        }
+    }
+}
+
+/// The main scan over the candidates `start..end` of one configuration.
+fn scan_texts<S: Shape>(
+    scan: &Scan,
+    config: &ConfigScan,
+    start: u32,
+    end: u32,
+    worker: &mut Worker<S>,
+) -> Result<Finds, String> {
+    let mut finds = Finds::new(config);
+    let mut starts: [Vec<(u32, usize, usize)>; 2] = Default::default();
+    let mut touched: Vec<(usize, bool, bool)> = Vec::new();
+    for index in start..end {
+        let text = config.texts.get(index);
+        worker.shape(scan, config, text)?;
+        let [before, after] = &worker.runs;
+        let same_names = before.names == after.names;
+        if !same_names {
+            cluster_starts(&before.clusters, text.len(), &mut starts[0]);
+            cluster_starts(&after.clusters, text.len(), &mut starts[1]);
+            let (mut at_before, mut at_after) = (0, 0);
+            while at_before < starts[0].len() && at_after < starts[1].len() {
+                let (position_before, glyph_before, span_before) = starts[0][at_before];
+                let (position_after, glyph_after, span_after) = starts[1][at_after];
+                if position_before < position_after {
+                    at_before += 1;
+                    continue;
+                }
+                if position_after < position_before {
+                    at_after += 1;
+                    continue;
+                }
+                at_before += 1;
+                at_after += 1;
+                let old = before.names[glyph_before];
+                let new = after.names[glyph_after];
+                if old == new && span_before == span_after {
+                    continue;
+                }
+                let rune =
+                    scan.names.base[if span_after >= span_before { new } else { old } as usize];
+                let left_before = glyph_before
+                    .checked_sub(1)
+                    .map_or(scan.edge, |left| before.names[left]);
+                let left_after = glyph_after
+                    .checked_sub(1)
+                    .map_or(scan.edge, |left| after.names[left]);
+                finds.offer(
+                    Cell { rune, old, new },
+                    index,
+                    text.len(),
+                    (left_before, left_after),
+                );
+                finds.substituted.insert(scan.names.base[old as usize]);
+                finds.substituted.insert(scan.names.base[new as usize]);
+            }
+        } else if before.positions == after.positions
+            && before.names.iter().all(|&name| scan.alike[name as usize])
+        {
+            for &letter in config.owners.get(&index).map_or(&[][..], Vec::as_slice) {
+                finds.quiet_certificate[letter].get_or_insert(index);
+            }
+            for (letter, scanned) in config.letters.iter().enumerate() {
+                if let Some(word) = &scanned.word
+                    && finds.quiet[letter].is_none()
+                    && holds_word(text, word)
+                {
+                    finds.quiet[letter] = Some(index);
+                }
+            }
+        } else {
+            for (letter, scanned) in config.letters.iter().enumerate() {
+                if let Some(word) = &scanned.word
+                    && finds.unattributed[letter].is_none()
+                    && holds_word(text, word)
+                {
+                    finds.unattributed[letter] = Some(index);
+                }
+            }
+        }
+        if config.rows.is_empty() {
+            continue;
+        }
+        for (side, run) in worker.runs.iter().enumerate() {
+            for (at, name) in run.names.iter().enumerate() {
+                if config.lefts[side].contains(name) {
+                    let end = run.cluster_end(at, text.len());
+                    finds.offer_prefix(side, *name, &text[..end]);
+                }
+            }
+        }
+        touched.clear();
+        for (side, run) in worker.runs.iter().enumerate() {
+            for adjacent in run.names.windows(2) {
+                let Some(&row) = config.row_of.get(&(adjacent[0], adjacent[1])) else {
+                    continue;
+                };
+                let at = match touched.iter().position(|(known, _, _)| *known == row) {
+                    Some(at) => at,
+                    None => {
+                        touched.push((row, false, false));
+                        touched.len() - 1
+                    }
+                };
+                if side == 0 {
+                    touched[at].1 = true;
+                } else {
+                    touched[at].2 = true;
+                }
+            }
+        }
+        for &(row, in_before, in_after) in &touched {
+            let seen = match config.rows[row].held {
+                Held::Old => in_before,
+                Held::New => in_after,
+                Held::Both => in_before && in_after,
+            };
+            if seen {
+                finds.seen[row].get_or_insert(index);
+            }
+        }
+    }
+    Ok(finds)
+}
+
+/// Where a join row's text came from (`add_config`'s `source`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Candidate,
+    Inventory,
+    Extended,
+    Search,
+}
+
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Candidate => "candidate",
+            Self::Inventory => "inventory",
+            Self::Extended => "extended",
+            Self::Search => "search",
+        }
+    }
+}
+
+/// What the join search found for one row: its text, or none, and where it came from.
+type RowFound = (Option<Vec<u32>>, Source);
+
+/// What the join search found for one group of rows: each row's text and where it came from, in the group's order, and every text it shaped to test whether a row holds it, each once.
+#[derive(Debug)]
+struct GroupFinds {
+    rows: Vec<RowFound>,
+    shaped: Vec<Vec<u32>>,
+}
+
+/// The glyph names of each text a group's search shaped, before and after, so a text two rows of the group try is shaped once, as `UnitFinder._holds` keeps it.
+type Shaped = HashMap<Vec<u32>, [Vec<u32>; 2]>;
+
+/// Whether `text`'s runs hold the row's pair where its tables hold the row (`UnitFinder._pair_holds`), shaping the text the first time the group tries it.
+fn row_holds<S: Shape>(
+    scan: &Scan,
+    config: &ConfigScan,
+    row: &RowScan,
+    text: &[u32],
+    worker: &mut Worker<S>,
+    shaped: &mut Shaped,
+) -> Result<bool, String> {
+    if !shaped.contains_key(text) {
+        worker.shape(scan, config, text)?;
+        let names = [0, 1].map(|side| worker.runs[side].names.clone());
+        shaped.insert(text.to_vec(), names);
+    }
+    let [before, after] = &shaped[text];
+    let pair = [row.left, row.right];
+    let holds = |names: &[u32]| names.windows(2).any(|adjacent| adjacent == pair);
+    Ok((!row.in_old() || holds(before)) && (!row.in_new() || holds(after)))
+}
+
+/// The extended texts of a row (`UnitFinder._extended_texts`): each of its left cell's prefixes on the sides whose table holds it, followed by its right cell's spelling and nothing or one alphabet symbol, each once, in candidate order.
+fn extended_texts(scan: &Scan, row: &RowScan, finds: &Finds) -> Vec<Vec<u32>> {
+    let Some(right) = &row.right_word else {
+        return Vec::new();
+    };
+    let mut starts: Vec<&[u32]> = Vec::new();
+    for (side, holds) in [(0, row.in_old()), (1, row.in_new())] {
+        if let Some(prefix) = finds.prefixes[side].get(&row.left)
+            && holds
+            && !starts.contains(&prefix.as_slice())
+        {
+            starts.push(prefix);
+        }
+    }
+    let mut texts: Vec<Vec<u32>> = Vec::new();
+    for start in starts {
+        for token in std::iter::once(None).chain(scan.alphabet.iter().map(Some)) {
+            let mut text = Vec::with_capacity(start.len() + right.len() + 1);
+            text.extend_from_slice(start);
+            text.extend_from_slice(right);
+            text.extend(token);
+            texts.push(text);
+        }
+    }
+    texts.sort_unstable_by(|left, right| text_order(left, right));
+    texts.dedup();
+    texts
+}
+
+/// The join search over one group of rows, in order.
+fn search_group<S: Shape>(
+    scan: &Scan,
+    config: &ConfigScan,
+    rows: &[usize],
+    finds: &Finds,
+    worker: &mut Worker<S>,
+) -> Result<GroupFinds, String> {
+    let mut shaped = Shaped::default();
+    let mut found_rows = Vec::with_capacity(rows.len());
+    for &row in rows {
+        found_rows.push(search_row(scan, config, row, finds, worker, &mut shaped)?);
+    }
+    Ok(GroupFinds {
+        rows: found_rows,
+        shaped: shaped.into_keys().collect(),
+    })
+}
+
+/// The join search over one row.
+fn search_row<S: Shape>(
+    scan: &Scan,
+    config: &ConfigScan,
+    row_index: usize,
+    finds: &Finds,
+    worker: &mut Worker<S>,
+    shaped: &mut Shaped,
+) -> Result<RowFound, String> {
+    let row = &config.rows[row_index];
+    let mut found: Option<Vec<u32>> =
+        finds.seen[row_index].map(|index| config.texts.get(index).to_vec());
+    let mut source = Source::Candidate;
+    let inventory: Vec<Vec<u32>> = row.inventory.iter().cloned().collect();
+    let extended = extended_texts(scan, row, finds);
+    for (texts, origin) in [
+        (&inventory, Source::Inventory),
+        (&extended, Source::Extended),
+    ] {
+        for candidate in texts {
+            if found
+                .as_ref()
+                .is_some_and(|known| text_order(candidate, known).is_ge())
+            {
+                break;
+            }
+            if row_holds(scan, config, row, candidate, worker, shaped)? {
+                found = Some(candidate.clone());
+                source = origin;
+                break;
+            }
+        }
+    }
+    if let (Some(left), Some(right)) = (&row.left_word, &row.right_word) {
+        let shorter_than = found.as_ref().map(Vec::len);
+        let core: Vec<u32> = left.iter().chain(right).copied().collect();
+        let alphabet = &scan.alphabet;
+        let before = alphabet.iter().map(|&token| (Some(token), None));
+        let after = alphabet.iter().map(|&token| (None, Some(token)));
+        let around = alphabet
+            .iter()
+            .flat_map(|&first| alphabet.iter().map(move |&last| (Some(first), Some(last))));
+        let mut text: Vec<u32> = Vec::with_capacity(core.len() + 2);
+        for (first, last) in std::iter::once((None, None))
+            .chain(before)
+            .chain(after)
+            .chain(around)
+        {
+            text.clear();
+            text.extend(first);
+            text.extend_from_slice(&core);
+            text.extend(last);
+            if shorter_than.is_some_and(|bound| text.len() >= bound) {
+                break;
+            }
+            if row_holds(scan, config, row, &text, worker, shaped)? {
+                found = Some(text.clone());
+                source = Source::Search;
+                break;
+            }
+        }
+    }
+    Ok((found, source))
+}
+
+/// One worker's results with their items' positions, or its failure with its item's position.
+type Claimed<T> = Result<Vec<(usize, T)>, (usize, String)>;
+
+/// Runs `answer` on every item of `work` with at most `workers` threads, each with the state `open` makes for it at its first item, and returns the results in list order. Items are claimed in list order and a claimed item runs to its end; the first failure stops further claims, and the failure returned is the one at the earliest position, before which every item has run, so the result is the same at any width.
+fn claim<W: Sync, T: Send, S>(
+    work: &[W],
+    workers: usize,
+    open: &(impl Fn() -> Result<S, String> + Sync),
+    answer: &(impl Fn(&mut S, &W) -> Result<T, String> + Sync),
+) -> Result<Vec<T>, String> {
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let workers = workers.min(work.len()).max(1);
+    let outcomes: Vec<Claimed<T>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut state: Option<S> = None;
+                    let mut mine: Vec<(usize, T)> = Vec::new();
+                    while !stop.load(Ordering::Relaxed) {
+                        let position = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = work.get(position) else {
+                            break;
+                        };
+                        let opened = match state.take() {
+                            Some(opened) => Ok(opened),
+                            None => open(),
+                        };
+                        let result = opened.and_then(|mut opened| {
+                            let found = answer(&mut opened, item);
+                            state = Some(opened);
+                            found
+                        });
+                        match result {
+                            Ok(found) => mine.push((position, found)),
+                            Err(error) => {
+                                stop.store(true, Ordering::Relaxed);
+                                return Err((position, error));
+                            }
+                        }
+                    }
+                    Ok(mine)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    let mut placed: Vec<Option<T>> = (0..work.len()).map(|_| None).collect();
+    let mut failure: Option<(usize, String)> = None;
+    for outcome in outcomes {
+        match outcome {
+            Ok(found) => {
+                for (position, one) in found {
+                    placed[position] = Some(one);
+                }
+            }
+            Err((position, error)) => {
+                if failure
+                    .as_ref()
+                    .is_none_or(|(earliest, _)| position < *earliest)
+                {
+                    failure = Some((position, error));
+                }
+            }
+        }
+    }
+    if let Some((_, error)) = failure {
+        return Err(error);
+    }
+    Ok(placed
+        .into_iter()
+        .map(|one| one.expect("a run with no failure answered every item"))
+        .collect())
+}
+
+/// One cell change of an answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellAnswer {
+    pub rune: String,
+    pub old: String,
+    pub new: String,
+    pub length: usize,
+    pub texts: Vec<Vec<u32>>,
+    pub lefts: Vec<(String, String)>,
+}
+
+/// One letter's quiet record of an answer (`diff_units._QuietRecord`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuietAnswer {
+    pub rune: String,
+    pub unattributed: Option<Vec<u32>>,
+    pub quiet_certificate: Option<Vec<u32>>,
+    pub quiet: Option<Vec<u32>>,
+    pub certificate: Option<Vec<u32>>,
+}
+
+/// One join row's text of an answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinAnswer {
+    pub text: Option<Vec<u32>>,
+    pub source: Source,
+}
+
+/// One configuration of an answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigAnswer {
+    pub config: String,
+    pub texts: usize,
+    pub substitutions: Vec<CellAnswer>,
+    pub quiet: Vec<QuietAnswer>,
+    pub joins: Vec<JoinAnswer>,
+}
+
+/// One item of the main scan: a configuration and a run of its candidates.
+struct TextsItem {
+    config: usize,
+    start: u32,
+    end: u32,
+}
+
+/// Scans every configuration of `scan` with at most `workers` threads, each shaping through what `open` makes for it, and returns each configuration's answer.
+pub fn run<S: Shape>(
+    scan: &Scan,
+    workers: usize,
+    open: &(impl Fn() -> Result<S, String> + Sync),
+) -> Result<Vec<ConfigAnswer>, String> {
+    run_chunked(scan, workers, CHUNK_TEXTS, open)
+}
+
+/// [`run`] with the main scan's items `chunk` candidates long, which a test varies to show the merge gives what one pass gives.
+fn run_chunked<S: Shape>(
+    scan: &Scan,
+    workers: usize,
+    chunk: usize,
+    open: &(impl Fn() -> Result<S, String> + Sync),
+) -> Result<Vec<ConfigAnswer>, String> {
+    let chunk = u32::try_from(chunk.max(1)).unwrap_or(u32::MAX);
+    let mut items: Vec<TextsItem> = Vec::new();
+    for (config, scanned) in scan.configs.iter().enumerate() {
+        let count = u32::try_from(scanned.texts.len()).expect("Scan::new indexes every candidate");
+        let mut start = 0;
+        while start < count {
+            let end = count.min(start.saturating_add(chunk));
+            items.push(TextsItem { config, start, end });
+            start = end;
+        }
+    }
+    let open_worker = || open().map(Worker::new);
+    let chunks = claim(
+        &items,
+        workers,
+        &open_worker,
+        &|worker, item: &TextsItem| {
+            scan_texts(
+                scan,
+                &scan.configs[item.config],
+                item.start,
+                item.end,
+                worker,
+            )
+        },
+    )?;
+    let mut finds: Vec<Finds> = scan.configs.iter().map(Finds::new).collect();
+    for (item, found) in items.iter().zip(chunks) {
+        finds[item.config].absorb(found);
+    }
+    let groups: Vec<(usize, Vec<usize>)> = scan
+        .configs
+        .iter()
+        .enumerate()
+        .flat_map(|(config, scanned)| {
+            row_groups(scanned)
+                .into_iter()
+                .map(move |rows| (config, rows))
+        })
+        .collect();
+    let searched = claim(&groups, workers, &open_worker, &|worker, (config, rows)| {
+        search_group(scan, &scan.configs[*config], rows, &finds[*config], worker)
+    })?;
+    let mut rows: Vec<Vec<Option<RowFound>>> = scan
+        .configs
+        .iter()
+        .map(|config| config.rows.iter().map(|_| None).collect())
+        .collect();
+    let mut shaped: Vec<HashSet<Vec<u32>>> =
+        scan.configs.iter().map(|_| HashSet::default()).collect();
+    for ((config, group), found) in groups.iter().zip(searched) {
+        for (&row, one) in group.iter().zip(found.rows) {
+            rows[*config][row] = Some(one);
+        }
+        shaped[*config].extend(found.shaped);
+    }
+    Ok(scan
+        .configs
+        .iter()
+        .zip(finds)
+        .zip(rows)
+        .zip(shaped)
+        .map(|(((config, found), rows), shaped)| {
+            let rows = rows
+                .into_iter()
+                .map(|row| row.expect("every row is in one group"))
+                .collect();
+            config_answer(scan, config, found, rows, shaped.len())
+        })
+        .collect())
+}
+
+/// A join row's two cells' spellings, which group the rows of one configuration.
+type Spellings<'a> = (Option<&'a [u32]>, Option<&'a [u32]>);
+
+/// A configuration's join rows grouped by their two cells' spellings, each group in row order and the groups in the order of their first rows. The rows of a group try the same bounded-search texts, which the group's search shapes once ([`Shaped`]).
+fn row_groups(config: &ConfigScan) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut group_of: HashMap<Spellings<'_>, usize> = HashMap::default();
+    for (at, row) in config.rows.iter().enumerate() {
+        let key = (row.left_word.as_deref(), row.right_word.as_deref());
+        let group = *group_of.entry(key).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[group].push(at);
+    }
+    groups
+}
+
+fn config_answer(
+    scan: &Scan,
+    config: &ConfigScan,
+    finds: Finds,
+    rows: Vec<RowFound>,
+    shaped: usize,
+) -> ConfigAnswer {
+    let names = &scan.names;
+    let text = |index: Option<u32>| index.map(|index| config.texts.get(index).to_vec());
+    let texts = config.texts.len() + shaped;
+    let substitutions = finds
+        .cells
+        .iter()
+        .map(|found| {
+            let mut lefts: Vec<(String, String)> = found
+                .lefts
+                .iter()
+                .map(|&(before, after)| {
+                    (names.name(before).to_owned(), names.name(after).to_owned())
+                })
+                .collect();
+            lefts.sort_unstable();
+            CellAnswer {
+                rune: names.name(found.cell.rune).to_owned(),
+                old: names.name(found.cell.old).to_owned(),
+                new: names.name(found.cell.new).to_owned(),
+                length: found.length,
+                texts: found
+                    .texts
+                    .iter()
+                    .map(|&index| config.texts.get(index).to_vec())
+                    .collect(),
+                lefts,
+            }
+        })
+        .collect();
+    let quiet = config
+        .letters
+        .iter()
+        .enumerate()
+        .filter(|(_, letter)| !finds.substituted.contains(&letter.rune))
+        .map(|(at, letter)| QuietAnswer {
+            rune: names.name(letter.rune).to_owned(),
+            unattributed: text(finds.unattributed[at]),
+            quiet_certificate: text(finds.quiet_certificate[at]),
+            quiet: text(finds.quiet[at]),
+            certificate: letter.certificate.clone(),
+        })
+        .collect();
+    let joins = rows
+        .into_iter()
+        .map(|(text, source)| JoinAnswer { text, source })
+        .collect();
+    ConfigAnswer {
+        config: config.name.clone(),
+        texts,
+        substitutions,
+        quiet,
+        joins,
+    }
+}
+
+fn json_text(text: &[u32]) -> String {
+    let string: String = text
+        .iter()
+        .map(|&point| char::from_u32(point).expect("a text holds code points"))
+        .collect();
+    json_string(&string)
+}
+
+fn json_optional(text: Option<&Vec<u32>>) -> String {
+    text.map_or_else(|| "null".to_owned(), |text| json_text(text))
+}
+
+/// The answer document, as the module docstring lays it out, on one line.
+pub fn write_answer(answers: &[ConfigAnswer]) -> String {
+    let mut out = format!("{{\"format\":{},\"configs\":[", json_string(ANSWER_FORMAT));
+    for (at, answer) in answers.iter().enumerate() {
+        if at > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"config\":{},\"texts\":{},\"substitutions\":[",
+            json_string(&answer.config),
+            answer.texts
+        ));
+        for (at, cell) in answer.substitutions.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            let texts: Vec<String> = cell.texts.iter().map(|text| json_text(text)).collect();
+            let lefts: Vec<String> = cell
+                .lefts
+                .iter()
+                .map(|(before, after)| format!("[{},{}]", json_string(before), json_string(after)))
+                .collect();
+            out.push_str(&format!(
+                "{{\"rune\":{},\"old\":{},\"new\":{},\"length\":{},\"texts\":[{}],\"lefts\":[{}]}}",
+                json_string(&cell.rune),
+                json_string(&cell.old),
+                json_string(&cell.new),
+                cell.length,
+                texts.join(","),
+                lefts.join(",")
+            ));
+        }
+        out.push_str("],\"quiet\":[");
+        for (at, record) in answer.quiet.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"rune\":{},\"unattributed\":{},\"quiet_certificate\":{},\"quiet\":{},\"certificate\":{}}}",
+                json_string(&record.rune),
+                json_optional(record.unattributed.as_ref()),
+                json_optional(record.quiet_certificate.as_ref()),
+                json_optional(record.quiet.as_ref()),
+                json_optional(record.certificate.as_ref())
+            ));
+        }
+        out.push_str("],\"joins\":[");
+        for (at, row) in answer.joins.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"text\":{},\"source\":{}}}",
+                json_optional(row.text.as_ref()),
+                json_string(row.source.as_str())
+            ));
+        }
+        out.push_str("]}");
+    }
+    out.push_str("]}\n");
+    out
+}
+
+/// Answers `request` over the fonts at `before` and `after` with at most `workers` threads: checks each font's glyph count against its order, scans, and writes the answer document ([`write_answer`]).
+pub fn answer(
+    request: &Request,
+    before: &Path,
+    after: &Path,
+    workers: usize,
+) -> Result<String, String> {
+    let fonts = [before, after];
+    for (side, font) in fonts.iter().enumerate() {
+        let shaper = hb::Shaper::open(font, ClusterLevel::MonotoneGraphemes)?;
+        let order = request.glyphs[side].len();
+        if shaper.glyph_count() as usize != order {
+            return Err(format!(
+                "{}: the font has {} glyphs where the request's {} glyph order names {order}",
+                font.display(),
+                shaper.glyph_count(),
+                SIDE_NAMES[side]
+            ));
+        }
+    }
+    let scan = Scan::new(request)?;
+    let open = || -> Result<FontPair, String> {
+        Ok(FontPair {
+            shapers: [
+                hb::Shaper::open(before, ClusterLevel::MonotoneGraphemes)?,
+                hb::Shaper::open(after, ClusterLevel::MonotoneGraphemes)?,
+            ],
+        })
+    };
+    Ok(write_answer(&run(&scan, workers, &open)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stand-in alphabet's first symbol, `a`.
+    const FIRST: u32 = 0x61;
+
+    /// The stand-in fonts' glyph order over `symbols` symbols: a glyph `g<i>` a symbol, then `g1.after`, the after font's second symbol after the first, then `g2_g3`, the after font's ligature of the third and fourth.
+    fn order(symbols: u32) -> Vec<String> {
+        (0..symbols)
+            .map(|symbol| format!("g{symbol}"))
+            .chain(["g1.after".to_owned(), "g2_g3".to_owned()])
+            .collect()
+    }
+
+    /// A stand-in for the two fonts over `symbols` symbols from `a`: each symbol is its own glyph, 100 units wide, and the after font draws `b` after `a` as `g1.after`, ligates `c` and `d` into `g2_g3`, and sets `e` 120 wide. A text in `refused` fails to shape.
+    #[derive(Clone)]
+    struct Stand {
+        symbols: u32,
+        refused: Vec<Vec<u32>>,
+    }
+
+    impl Shape for Stand {
+        fn shape(
+            &mut self,
+            side: usize,
+            _features: &hb::Features,
+            text: &[u32],
+            out: &mut Vec<Glyph>,
+        ) -> Result<(), String> {
+            if self.refused.iter().any(|refused| refused == text) {
+                return Err("the stand-in refuses it".to_owned());
+            }
+            out.clear();
+            let mut at = 0;
+            while at < text.len() {
+                let symbol = text[at] - FIRST;
+                let (mut id, mut width, mut step) = (symbol, 100, 1);
+                if side == 1 {
+                    if symbol == 1 && at > 0 && text[at - 1] == FIRST {
+                        id = self.symbols;
+                    } else if symbol == 2 && text.get(at + 1) == Some(&(FIRST + 3)) {
+                        id = self.symbols + 1;
+                        step = 2;
+                    } else if symbol == 4 {
+                        width = 120;
+                    }
+                }
+                out.push(Glyph {
+                    id,
+                    cluster: u32::try_from(at).expect("a short text"),
+                    x_advance: width,
+                    y_advance: 0,
+                    x_offset: 0,
+                    y_offset: 0,
+                });
+                at += step;
+            }
+            Ok(())
+        }
+    }
+
+    fn text(spelled: &str) -> Vec<u32> {
+        spelled.chars().map(u32::from).collect()
+    }
+
+    fn letter(rune: &str, word: Option<&str>, certificates: &[&str]) -> Letter {
+        Letter {
+            rune: rune.to_owned(),
+            word: word.map(text),
+            certificates: certificates.iter().map(|spelled| text(spelled)).collect(),
+        }
+    }
+
+    fn row(
+        cells: (&str, &str),
+        held: (bool, bool),
+        words: (Option<&str>, Option<&str>),
+        inventory: Option<&str>,
+    ) -> JoinRow {
+        JoinRow {
+            left: cells.0.to_owned(),
+            right: cells.1.to_owned(),
+            old: held.0,
+            new: held.1,
+            left_word: words.0.map(text),
+            right_word: words.1.map(text),
+            inventory: inventory.map(text),
+        }
+    }
+
+    fn config(
+        name: &str,
+        letters: Vec<Letter>,
+        extra_texts: &[&str],
+        joins: Vec<JoinRow>,
+    ) -> ConfigRequest {
+        ConfigRequest {
+            config: name.to_owned(),
+            features: if name == "default" {
+                Vec::new()
+            } else {
+                vec![name.to_owned()]
+            },
+            letters,
+            extra_texts: extra_texts.iter().map(|spelled| text(spelled)).collect(),
+            joins,
+        }
+    }
+
+    fn request(symbols: u32, context: usize, configs: Vec<ConfigRequest>) -> Request {
+        Request {
+            glyphs: [order(symbols), order(symbols)],
+            unlike: vec!["g5".to_owned()],
+            alphabet: (FIRST..FIRST + symbols).collect(),
+            context,
+            configs,
+        }
+    }
+
+    fn scanned(
+        request: &Request,
+        workers: usize,
+        chunk: usize,
+        refused: &[&str],
+    ) -> Result<Vec<ConfigAnswer>, String> {
+        let scan = Scan::new(request)?;
+        let stand = Stand {
+            symbols: u32::try_from(request.alphabet.len()).expect("a short alphabet"),
+            refused: refused.iter().map(|spelled| text(spelled)).collect(),
+        };
+        run_chunked(&scan, workers, chunk, &|| Ok(stand.clone()))
+    }
+
+    /// Six symbols, one symbol of context, and two configurations: `default` with four changed letters, an extra text and six join rows, one for each way the search ends; `ss04` with no letters, so its rows are found by the bounded search or not at all.
+    fn worked_request() -> Request {
+        request(
+            6,
+            1,
+            vec![
+                config(
+                    "default",
+                    vec![
+                        letter("g1", Some("b"), &["ab", "ba"]),
+                        letter("g4", Some("e"), &[]),
+                        letter("g5", Some("f"), &["fa"]),
+                        letter("g3", Some("d"), &["da", "d"]),
+                    ],
+                    &["cd"],
+                    vec![
+                        row(
+                            ("g0", "g1.after"),
+                            (false, true),
+                            (Some("a"), Some("b")),
+                            None,
+                        ),
+                        row(("g2", "g3"), (true, false), (Some("c"), Some("d")), None),
+                        row(
+                            ("g2_g3", "g4"),
+                            (false, true),
+                            (Some("cd"), Some("e")),
+                            Some("cde"),
+                        ),
+                        row(("g4", "g0"), (true, true), (Some("e"), Some("a")), None),
+                        row(
+                            ("g1.after", "g4"),
+                            (false, true),
+                            (Some("b"), Some("e")),
+                            None,
+                        ),
+                        row(
+                            ("g0", "g0.never"),
+                            (true, true),
+                            (Some("a"), Some("a")),
+                            None,
+                        ),
+                    ],
+                ),
+                config(
+                    "ss04",
+                    Vec::new(),
+                    &[],
+                    vec![
+                        row(
+                            ("g0", "g1.after"),
+                            (false, true),
+                            (Some("a"), Some("b")),
+                            None,
+                        ),
+                        row(("g2", "g3"), (true, false), (Some("c"), Some("d")), None),
+                        row(
+                            ("g0", "g0.never"),
+                            (true, true),
+                            (Some("a"), Some("a")),
+                            None,
+                        ),
+                        row(("g9", "g0"), (true, true), (None, Some("a")), None),
+                    ],
+                ),
+            ],
+        )
+    }
+
+    fn found(spelled: Option<&str>, source: Source) -> JoinAnswer {
+        JoinAnswer {
+            text: spelled.map(text),
+            source,
+        }
+    }
+
+    /// The worked request's answer, read off the stand-in fonts by hand. `default` has 36 candidates: the sweeps of `b`, `e`, `f` and `d` with one symbol on either side, and `cd`, every certificate being one of those. `ab` shows `b` after `a` drawn as `g1.after` and `cd` the after font's ligature, whose rune is its own glyph's, since it covers more; both name `g1`, so `g1` keeps no quiet record. `e` is wider in the after font and `g5` draws unlike, so their texts are never quiet, and `g3`'s first text that draws differently with every name alike is `de`. The search shapes `cde` (the inventory's), `be` and `abe` (an extended text, found before the bounded search's `abe`), and the 48 distinct texts the bounded search makes of `a` and `a` around nothing or one symbol, none holding the pair that is never drawn; `ss04` shapes `ab` and `cd`, each the first bounded text, and the same 48.
+    #[test]
+    fn the_worked_request_answers_as_read_by_hand() {
+        let answers = scanned(&worked_request(), 1, CHUNK_TEXTS, &[]).expect("a clean scan");
+        let pair = |before: &str, after: &str| (before.to_owned(), after.to_owned());
+        let default = &answers[0];
+        assert_eq!(default.texts, 36 + 51);
+        assert_eq!(
+            default.substitutions,
+            vec![
+                CellAnswer {
+                    rune: "g1".to_owned(),
+                    old: "g1".to_owned(),
+                    new: "g1.after".to_owned(),
+                    length: 2,
+                    texts: vec![text("ab")],
+                    lefts: vec![pair("g0", "g0")],
+                },
+                CellAnswer {
+                    rune: "g2_g3".to_owned(),
+                    old: "g2".to_owned(),
+                    new: "g2_g3".to_owned(),
+                    length: 2,
+                    texts: vec![text("cd")],
+                    lefts: vec![pair(EDGE, EDGE)],
+                },
+            ]
+        );
+        let quiet = |rune: &str, texts: [Option<&str>; 4]| QuietAnswer {
+            rune: rune.to_owned(),
+            unattributed: texts[0].map(text),
+            quiet_certificate: texts[1].map(text),
+            quiet: texts[2].map(text),
+            certificate: texts[3].map(text),
+        };
+        assert_eq!(
+            default.quiet,
+            vec![
+                quiet("g4", [Some("e"), None, None, None]),
+                quiet("g5", [Some("f"), None, None, Some("fa")]),
+                quiet("g3", [Some("de"), Some("d"), Some("d"), Some("d")]),
+            ]
+        );
+        assert_eq!(
+            default.joins,
+            vec![
+                found(Some("ab"), Source::Candidate),
+                found(Some("cd"), Source::Candidate),
+                found(Some("cde"), Source::Inventory),
+                found(Some("ea"), Source::Candidate),
+                found(Some("abe"), Source::Extended),
+                found(None, Source::Candidate),
+            ]
+        );
+        let ss04 = &answers[1];
+        assert_eq!(
+            (ss04.texts, ss04.substitutions.len(), ss04.quiet.len()),
+            (50, 0, 0)
+        );
+        assert_eq!(
+            ss04.joins,
+            vec![
+                found(Some("ab"), Source::Search),
+                found(Some("cd"), Source::Search),
+                found(None, Source::Candidate),
+                found(None, Source::Candidate),
+            ]
+        );
+    }
+
+    /// Thirty symbols with two of context around each of three letters make each configuration's candidates several items long; the answer is the same at any width and any item length, the one-candidate items among them.
+    #[test]
+    fn the_answer_does_not_depend_on_the_width_or_the_item_length() {
+        let letters = || {
+            vec![
+                letter("g1", Some("b"), &["ab"]),
+                letter("g4", Some("e"), &[]),
+                letter("g3", Some("d"), &["d"]),
+            ]
+        };
+        let joins = || {
+            vec![
+                row(
+                    ("g0", "g1.after"),
+                    (false, true),
+                    (Some("a"), Some("b")),
+                    None,
+                ),
+                row(
+                    ("g1.after", "g4"),
+                    (false, true),
+                    (Some("b"), Some("e")),
+                    None,
+                ),
+                row(
+                    ("g0", "g0.never"),
+                    (true, true),
+                    (Some("a"), Some("a")),
+                    None,
+                ),
+            ]
+        };
+        let wide = request(
+            30,
+            2,
+            vec![
+                config("default", letters(), &["cdcd"], joins()),
+                config("ss03", letters(), &[], joins()),
+            ],
+        );
+        let once = scanned(&wide, 1, usize::MAX, &[]).expect("a clean scan");
+        assert!(once[0].texts > 3 * CHUNK_TEXTS);
+        for (workers, chunk) in [
+            (1, CHUNK_TEXTS),
+            (2, CHUNK_TEXTS),
+            (3, 97),
+            (8, 1),
+            (8, CHUNK_TEXTS),
+        ] {
+            assert_eq!(
+                scanned(&wide, workers, chunk, &[]).expect("a clean scan"),
+                once,
+                "{workers} workers, items of {chunk}"
+            );
+        }
+    }
+
+    /// A failure stops the scan, and the one reported is the earliest in the scan's order whatever the width: a main-scan failure before any of the join search's, and within each list the earliest item's, within it the earliest text's.
+    #[test]
+    fn the_earliest_failure_is_reported_at_any_width() {
+        let worked = worked_request();
+        for workers in [1, 2, 8] {
+            for chunk in [1, CHUNK_TEXTS] {
+                let main = scanned(&worked, workers, chunk, &["ef", "fd", "abe"])
+                    .expect_err("a refused candidate");
+                assert_eq!(
+                    main,
+                    "default: shaping 0065 0066 in the before font: the stand-in refuses it"
+                );
+                let search = scanned(&worked, workers, chunk, &["aaf", "abe"])
+                    .expect_err("a refused search text");
+                assert!(
+                    search.starts_with("default: shaping 0061 0062 0065 in the before font"),
+                    "{search}"
+                );
+            }
+        }
+    }
+
+    /// Every text that holds the word with at most `context` symbols around it, each once: `sweep_size` counts placements, so a text two placements spell alike is counted twice there and made once here.
+    #[test]
+    fn the_sweep_makes_every_text_within_its_context() {
+        let alphabet = [10, 11, 12];
+        let mut made = Vec::new();
+        sweep_texts(&alphabet, &[7, 8], 2, &mut made);
+        assert_eq!(made.len(), sweep_size(3, 2).expect("a small sweep"));
+        assert_eq!(sweep_size(3, 2), Some(1 + 2 * 3 + 3 * 9));
+        let mut expected: Vec<Vec<u32>> = vec![vec![7, 8]];
+        for &one in &alphabet {
+            expected.push(vec![one, 7, 8]);
+            expected.push(vec![7, 8, one]);
+            for &two in &alphabet {
+                expected.extend([
+                    vec![one, two, 7, 8],
+                    vec![one, 7, 8, two],
+                    vec![7, 8, one, two],
+                ]);
+            }
+        }
+        made.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(made, expected);
+        assert_eq!(sweep_size(47, usize::MAX), None);
+    }
+
+    /// Each cluster's first glyph and the code points it covers, the last cluster's reaching the text's end.
+    #[test]
+    fn a_cluster_starts_at_its_first_glyph_and_covers_up_to_the_next() {
+        let mut starts = Vec::new();
+        cluster_starts(&[0, 0, 2, 3], 5, &mut starts);
+        assert_eq!(starts, vec![(0, 0, 2), (2, 2, 1), (3, 3, 2)]);
+        cluster_starts(&[], 0, &mut starts);
+        assert!(starts.is_empty());
+    }
+
+    /// The answer is one line, each text a JSON string, absent ones null.
+    #[test]
+    fn the_answer_is_one_line_of_json() {
+        let answer = ConfigAnswer {
+            config: "ss03+ss05".to_owned(),
+            texts: 3,
+            substitutions: vec![CellAnswer {
+                rune: "qsTea".to_owned(),
+                old: "qsTea.half".to_owned(),
+                new: "qsTea.full".to_owned(),
+                length: 1,
+                texts: vec![vec![0xE652]],
+                lefts: vec![(EDGE.to_owned(), EDGE.to_owned())],
+            }],
+            quiet: vec![QuietAnswer {
+                rune: "qsPea".to_owned(),
+                unattributed: None,
+                quiet_certificate: Some(vec![0x20, 0xE650]),
+                quiet: None,
+                certificate: None,
+            }],
+            joins: vec![found(None, Source::Candidate)],
+        };
+        assert_eq!(
+            write_answer(&[answer]),
+            concat!(
+                "{\"format\":\"ams-review-scan-answer/1\",\"configs\":[{\"config\":\"ss03+ss05\",\"texts\":3,",
+                "\"substitutions\":[{\"rune\":\"qsTea\",\"old\":\"qsTea.half\",\"new\":\"qsTea.full\",\"length\":1,",
+                "\"texts\":[\"\\ue652\"],\"lefts\":[[\"#EDGE\",\"#EDGE\"]]}],",
+                "\"quiet\":[{\"rune\":\"qsPea\",\"unattributed\":null,\"quiet_certificate\":\" \\ue650\",\"quiet\":null,\"certificate\":null}],",
+                "\"joins\":[{\"text\":null,\"source\":\"candidate\"}]}]}\n"
+            )
+        );
+        assert_eq!(
+            write_answer(&[]),
+            "{\"format\":\"ams-review-scan-answer/1\",\"configs\":[]}\n"
+        );
+    }
+
+    fn whole_request() -> serde_json::Value {
+        serde_json::json!({
+            "format": REQUEST_FORMAT,
+            "glyphs": [["a", "b"], ["a", "c"]],
+            "unlike": ["a"],
+            "alphabet": [97, 98],
+            "context": 2,
+            "configs": [{
+                "config": "default",
+                "features": ["ss03"],
+                "letters": [{"rune": "qsPea", "word": "a", "certificates": ["ab", "b"]}],
+                "extra_texts": ["ba", "a"],
+                "joins": [{
+                    "left": "a", "right": "b", "old": true, "new": true,
+                    "left_word": "a", "right_word": null, "inventory": "ab"
+                }],
+            }],
+        })
+    }
+
+    /// A whole request parses to what it says.
+    #[test]
+    fn a_whole_request_parses() {
+        let parsed = parse_request(&whole_request().to_string()).expect("a whole request");
+        assert_eq!(
+            parsed.glyphs,
+            [order_of(&["a", "b"]), order_of(&["a", "c"])]
+        );
+        assert_eq!((parsed.alphabet, parsed.context), (vec![97, 98], 2));
+        let config = &parsed.configs[0];
+        assert_eq!(config.features, ["ss03"]);
+        assert_eq!(config.letters, [letter("qsPea", Some("a"), &["ab", "b"])]);
+        assert_eq!(config.extra_texts, [text("ba"), text("a")]);
+        assert_eq!(
+            config.joins,
+            [row(("a", "b"), (true, true), (Some("a"), None), Some("ab"))]
+        );
+    }
+
+    fn order_of(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// Each malformation is refused with where it is: the format, a missing or unknown field, a value of the wrong type, an empty name, word, certificate or inventory text, anything listed twice, an `unlike` glyph one font lacks, a join row in neither table, and a code point that is not one.
+    #[test]
+    fn a_malformed_request_is_refused_where_it_is_malformed() {
+        type Mutation = Box<dyn Fn(&mut serde_json::Value)>;
+        let cases: Vec<(&str, Mutation, &str)> = vec![
+            (
+                "format",
+                Box::new(|value| value["format"] = "ams-review-scan-request/0".into()),
+                "format marker is \"ams-review-scan-request/0\"",
+            ),
+            (
+                "absent format",
+                Box::new(|value| {
+                    value.as_object_mut().expect("an object").remove("format");
+                }),
+                "format marker is absent",
+            ),
+            (
+                "unknown field",
+                Box::new(|value| value["extra"] = 1.into()),
+                "unknown [\"extra\"]",
+            ),
+            (
+                "missing field",
+                Box::new(|value| {
+                    value.as_object_mut().expect("an object").remove("context");
+                }),
+                "missing [\"context\"]",
+            ),
+            (
+                "one glyph order",
+                Box::new(|value| value["glyphs"] = serde_json::json!([["a"]])),
+                "at glyphs: expected the two fonts' glyph orders",
+            ),
+            (
+                "a glyph twice",
+                Box::new(|value| value["glyphs"][1] = serde_json::json!(["a", "a"])),
+                "at glyphs.1.1: the glyph a is listed twice",
+            ),
+            (
+                "an unlike glyph one font lacks",
+                Box::new(|value| value["unlike"] = serde_json::json!(["b"])),
+                "at unlike.0: the glyph b is not in both",
+            ),
+            (
+                "a symbol twice",
+                Box::new(|value| value["alphabet"] = serde_json::json!([97, 97])),
+                "at alphabet.1: the symbol U+0061 is listed twice",
+            ),
+            (
+                "a surrogate",
+                Box::new(|value| value["alphabet"] = serde_json::json!([0xD800])),
+                "at alphabet.0: expected a code point",
+            ),
+            (
+                "a negative context",
+                Box::new(|value| value["context"] = (-1).into()),
+                "at context: expected a count",
+            ),
+            (
+                "a configuration twice",
+                Box::new(|value| {
+                    let config = value["configs"][0].clone();
+                    value["configs"]
+                        .as_array_mut()
+                        .expect("a list")
+                        .push(config);
+                }),
+                "at configs.1: the configuration default is listed twice",
+            ),
+            (
+                "an empty feature",
+                Box::new(|value| value["configs"][0]["features"] = serde_json::json!([""])),
+                "at configs.0.features.0: expected a name",
+            ),
+            (
+                "a letter twice",
+                Box::new(|value| {
+                    let letter = value["configs"][0]["letters"][0].clone();
+                    value["configs"][0]["letters"]
+                        .as_array_mut()
+                        .expect("a list")
+                        .push(letter);
+                }),
+                "at configs.0.letters.1: the letter qsPea is listed twice",
+            ),
+            (
+                "an empty word",
+                Box::new(|value| value["configs"][0]["letters"][0]["word"] = "".into()),
+                "at configs.0.letters.0.word: expected a text",
+            ),
+            (
+                "a certificate twice",
+                Box::new(|value| {
+                    value["configs"][0]["letters"][0]["certificates"] =
+                        serde_json::json!(["b", "b"])
+                }),
+                "at configs.0.letters.0.certificates.1: the certificate 0062 is listed twice",
+            ),
+            (
+                "an empty certificate",
+                Box::new(|value| {
+                    value["configs"][0]["letters"][0]["certificates"] = serde_json::json!([""])
+                }),
+                "at configs.0.letters.0.certificates.0: expected a text",
+            ),
+            (
+                "an extra text twice",
+                Box::new(|value| {
+                    value["configs"][0]["extra_texts"] = serde_json::json!(["ba", "ba"])
+                }),
+                "at configs.0.extra_texts.1: the text 0062 0061 is listed twice",
+            ),
+            (
+                "a join row in neither table",
+                Box::new(|value| {
+                    value["configs"][0]["joins"][0]["old"] = false.into();
+                    value["configs"][0]["joins"][0]["new"] = false.into();
+                }),
+                "at configs.0.joins.0: the join row a + b is in neither table",
+            ),
+            (
+                "an inventory text for a row only the old table holds",
+                Box::new(|value| value["configs"][0]["joins"][0]["new"] = false.into()),
+                "at configs.0.joins.0.inventory: the join row a + b has an inventory text but the new table does not hold it",
+            ),
+            (
+                "an empty extra text",
+                Box::new(|value| {
+                    value["configs"][0]["extra_texts"] = serde_json::json!(["ba", ""])
+                }),
+                "at configs.0.extra_texts.1: expected a text, got the empty string",
+            ),
+            (
+                "a join row twice",
+                Box::new(|value| {
+                    let row = value["configs"][0]["joins"][0].clone();
+                    value["configs"][0]["joins"]
+                        .as_array_mut()
+                        .expect("a list")
+                        .push(row);
+                }),
+                "at configs.0.joins.1: the join row a + b is listed twice",
+            ),
+            (
+                "an empty inventory text",
+                Box::new(|value| value["configs"][0]["joins"][0]["inventory"] = "".into()),
+                "at configs.0.joins.0.inventory: expected a text",
+            ),
+            (
+                "a held flag that is not a boolean",
+                Box::new(|value| value["configs"][0]["joins"][0]["new"] = 0.into()),
+                "at configs.0.joins.0.new: expected a boolean",
+            ),
+        ];
+        for (what, mutate, fragment) in cases {
+            let mut value = whole_request();
+            mutate(&mut value);
+            let error = parse_request(&value.to_string())
+                .expect_err(what)
+                .to_string();
+            assert!(error.contains(fragment), "{what}: {error}");
+        }
+        assert!(
+            parse_request("not json")
+                .expect_err("not JSON")
+                .to_string()
+                .starts_with("not an ams-review-scan-request/1 request")
+        );
+    }
+
+    /// A feature HarfBuzz cannot read is refused when the request is prepared, naming its configuration.
+    #[test]
+    fn a_feature_harfbuzz_cannot_read_is_refused() {
+        let mut refused = request(6, 0, vec![config("ss03", Vec::new(), &[], Vec::new())]);
+        refused.configs[0].features = vec!["=".to_owned()];
+        let error = Scan::new(&refused).err().expect("an unreadable tag");
+        assert!(error.starts_with("ss03: HarfBuzz cannot read"), "{error}");
+    }
+
+    /// Two join rows of different spelling groups that try one text shape it once each, and the configuration counts it once, as `UnitFinder._pair_holds` shapes a text once a configuration: the first row's inventory text holds it, the second's does not, and neither has more to try.
+    #[test]
+    fn a_text_two_groups_shape_is_counted_once() {
+        let shared = request(
+            6,
+            1,
+            vec![config(
+                "ss04",
+                Vec::new(),
+                &[],
+                vec![
+                    row(
+                        ("g0", "g1.after"),
+                        (false, true),
+                        (Some("a"), Some("b")),
+                        Some("ab"),
+                    ),
+                    row(("g1.after", "g0"), (false, true), (None, None), Some("ab")),
+                ],
+            )],
+        );
+        let answers = scanned(&shared, 2, CHUNK_TEXTS, &[]).expect("a clean scan");
+        assert_eq!(
+            answers[0].joins,
+            vec![
+                found(Some("ab"), Source::Inventory),
+                found(None, Source::Candidate)
+            ]
+        );
+        assert_eq!(answers[0].texts, 1);
+    }
+
+    /// Glyphs a stand-in hands back as they are.
+    struct Fixed(Vec<Glyph>);
+
+    impl Shape for Fixed {
+        fn shape(
+            &mut self,
+            _side: usize,
+            _features: &hb::Features,
+            _text: &[u32],
+            out: &mut Vec<Glyph>,
+        ) -> Result<(), String> {
+            out.clone_from(&self.0);
+            Ok(())
+        }
+    }
+
+    /// A shaped run is refused, naming the configuration, the text and the font, for a nonzero y advance, a cluster below the one before it, and a glyph id outside the font's glyph order, which `Shaper.shape` and `Shaper.glyph_name` each raise on; a run with none of them is read into glyph names.
+    #[test]
+    fn a_run_shaper_shape_refuses_is_refused() {
+        let scan = Scan::new(&request(
+            6,
+            0,
+            vec![config("default", Vec::new(), &[], Vec::new())],
+        ))
+        .expect("a prepared request");
+        let glyph = |id: u32, cluster: u32| Glyph {
+            id,
+            cluster,
+            x_advance: 100,
+            y_advance: 0,
+            x_offset: 0,
+            y_offset: 0,
+        };
+        let refusal = |glyphs: Vec<Glyph>| {
+            Worker::new(Fixed(glyphs))
+                .shape(&scan, &scan.configs[0], &text("ab"))
+                .expect_err("a refused run")
+        };
+        let prefix = "default: shaping 0061 0062 in the before font: ";
+        assert_eq!(
+            refusal(vec![Glyph {
+                y_advance: 5,
+                ..glyph(0, 0)
+            }]),
+            format!("{prefix}glyph id 0 has a nonzero y advance")
+        );
+        assert_eq!(
+            refusal(vec![glyph(0, 1), glyph(1, 0)]),
+            format!("{prefix}cluster 0 follows a greater one")
+        );
+        assert_eq!(
+            refusal(vec![glyph(0, 0), glyph(8, 1)]),
+            format!("{prefix}glyph id 8 is outside the font's glyph order")
+        );
+        let mut worker = Worker::new(Fixed(vec![glyph(0, 0), glyph(7, 0)]));
+        worker
+            .shape(&scan, &scan.configs[0], &text("ab"))
+            .expect("a run within the order");
+        let names: Vec<&str> = worker.runs[1]
+            .names
+            .iter()
+            .map(|&id| scan.names.name(id))
+            .collect();
+        assert_eq!(names, ["g0", "g2_g3"]);
+    }
+}

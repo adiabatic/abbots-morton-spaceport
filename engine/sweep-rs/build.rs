@@ -1,6 +1,6 @@
 //! Compiles the HarfBuzz that `hb.rs` binds: the `harfbuzz/src` tree of the uharfbuzz sdist that the repository's `uv.lock` pins, which `engine/tools/harfbuzz_source.py` fetches to `engine/sweep-rs/target/harfbuzz/uharfbuzz-<version>/src` and stamps with the sdist's SHA-256. The script reads the version and the hash from the lock, so the sweep binary links the HarfBuzz the Python `Shaper` runs, and it refuses a tree whose stamp names another sdist.
 //!
-//! The defines are the ones uharfbuzz's `setup.py` passes on a POSIX platform, less `HAVE_CORETEXT`: the sweep asks only for HarfBuzz's own OpenType shaper. `HB_NO_MT` among them means one thread shapes at a time in a process, which `hb::Shaper` keeps by being neither `Send` nor `Sync`. The library is compiled optimized in every cargo profile, because a debug profile's tests shape too.
+//! The defines are the ones uharfbuzz's `setup.py` passes on a POSIX platform, less `HAVE_CORETEXT`, since the sweep asks only for HarfBuzz's own OpenType shaper, and less `HB_NO_MT`, since `review-scan` shapes on several threads at once, each with fonts and buffers of its own (`hb::Shaper` is neither `Send` nor `Sync`), and those threads share HarfBuzz's process-wide lazy state (the default Unicode functions, the shaper list, the language list), which only a thread-safe build guards. Thread safety changes how HarfBuzz guards that state and nothing it shapes: the thread-safe build writes the same `shape` output byte for byte and shapes about 1% slower on one thread (12 alternating runs of `shape` over 500,000 texts against a build with `HB_NO_MT`). The library is compiled optimized in every cargo profile, because a debug profile's tests shape too.
 
 use std::env;
 use std::fs;
@@ -70,7 +70,6 @@ fn main() {
         .std("c++11")
         .file(&amalgamation)
         .include(&source)
-        .define("HB_NO_MT", "1")
         .define("HB_EXPERIMENTAL_API", "1")
         .define("HAVE_MMAP", "1")
         .define("HAVE_UNISTD_H", "1")

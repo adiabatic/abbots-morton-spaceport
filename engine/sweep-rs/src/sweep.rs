@@ -1228,7 +1228,7 @@ impl<'i, 'f> Unit<'i, 'f> {
         kind: Kind<'f>,
         horizon: usize,
     ) -> Result<Self, String> {
-        let shaper = hb::Shaper::open(font)?;
+        let shaper = hb::Shaper::open(font, hb::ClusterLevel::MonotoneCharacters)?;
         if shaper.glyph_count() as usize != facts.glyphs.len() {
             return Err(format!(
                 "{}: the font has {} glyphs and the facts name {}; the facts are another font's",
@@ -1546,6 +1546,7 @@ mod tests {
             id,
             cluster,
             x_advance,
+            y_advance: 0,
             x_offset,
             y_offset: 0,
         }

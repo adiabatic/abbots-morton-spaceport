@@ -1,8 +1,8 @@
 //! The binding to HarfBuzz: the shaper the conformance sweeps compare settlement with, at the version the Python `Shaper` runs (`build.rs` says where the source comes from). A call into C is `unsafe`, and this is the one module of the crate that allows it (`main.rs` denies it everywhere else), behind an interface that is safe to call.
 //!
-//! [`Shaper`] restates `engine/pipeline/shapers.py`'s `Shaper._shaped` call for call: one font object over the file's first face, one reused buffer at the `MONOTONE_CHARACTERS` cluster level so that each input character keeps its own cluster, the text added as UTF-32 so that a cluster is an index into the text's code points, guessed segment properties, and `hb_shape` with the caller's features. [`Features`] builds the feature list as uharfbuzz's `shape` does from a `{tag: value}` dict: `hb_feature_from_string` over the tag, then the value.
+//! [`Shaper`] restates `engine/pipeline/shapers.py`'s `Shaper._shaped` call for call: one font object over the file's first face, one reused buffer at the cluster level the shaper was opened with ([`ClusterLevel`]), the text added as UTF-32 so that a cluster is an index into the text's code points, guessed segment properties, and `hb_shape` with the caller's features. `shape` and `sweep-font` open it at `MONOTONE_CHARACTERS`, as `shapers.py` sets it, so that each input character keeps its own cluster; `review-scan` opens it at HarfBuzz's default, `MONOTONE_GRAPHEMES`, which `engine/validation/shaping.py`'s `Shaper` leaves its buffer at. [`Features`] builds the feature list as uharfbuzz's `shape` does from a `{tag: value}` dict: `hb_feature_from_string` over the tag, then the value.
 //!
-//! HarfBuzz is compiled with `HB_NO_MT`, as uharfbuzz compiles it, so its reference counts and lazy tables are not safe to touch from two threads. A [`Shaper`] holds raw pointers and is therefore neither `Send` nor `Sync`, and a process that shapes does so on one thread.
+//! HarfBuzz is compiled thread-safe (`build.rs` leaves out the `HB_NO_MT` uharfbuzz passes), so threads that each hold font and buffer objects of their own may shape at once: what they share is HarfBuzz's process-wide lazy state (the default Unicode functions, the shaper list, the language list), which that build guards. A [`Shaper`] holds raw pointers and is therefore neither `Send` nor `Sync`: a thread that shapes opens shapers of its own, as each worker of `review-scan` does ([`crate::review_scan`]).
 
 #![allow(unsafe_code)]
 
@@ -59,8 +59,23 @@ struct HbGlyphPosition {
     var: u32,
 }
 
-/// `HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS`.
-const CLUSTER_LEVEL_MONOTONE_CHARACTERS: c_int = 1;
+/// The cluster level a [`Shaper`] sets on its buffer before each text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClusterLevel {
+    /// `HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES`, HarfBuzz's default: a grapheme's continuation characters join the cluster of the character they continue.
+    MonotoneGraphemes,
+    /// `HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS`: each input character keeps a cluster of its own until a substitution merges it.
+    MonotoneCharacters,
+}
+
+impl ClusterLevel {
+    fn value(self) -> c_int {
+        match self {
+            Self::MonotoneGraphemes => 0,
+            Self::MonotoneCharacters => 1,
+        }
+    }
+}
 
 unsafe extern "C" {
     fn hb_version_string() -> *const c_char;
@@ -112,6 +127,7 @@ pub struct Glyph {
     /// The index, among the text's code points, of the character this slot came from.
     pub cluster: u32,
     pub x_advance: i32,
+    pub y_advance: i32,
     pub x_offset: i32,
     pub y_offset: i32,
 }
@@ -151,11 +167,12 @@ pub struct Shaper {
     font: *mut HbFont,
     buffer: *mut HbBuffer,
     glyph_count: u32,
+    level: ClusterLevel,
 }
 
 impl Shaper {
-    /// Opens the first face of the font file at `path`. A file that cannot be read is an error, and so is one with no glyphs, which is what HarfBuzz makes of a file that is not a font.
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// Opens the first face of the font file at `path`, to shape at the cluster level `level`. A file that cannot be read is an error, and so is one with no glyphs, which is what HarfBuzz makes of a file that is not a font.
+    pub fn open(path: &Path, level: ClusterLevel) -> Result<Self, String> {
         let name = path
             .to_str()
             .and_then(|text| CString::new(text).ok())
@@ -180,6 +197,7 @@ impl Shaper {
             font,
             buffer,
             glyph_count,
+            level,
         };
         if glyph_count == 0 {
             return Err(format!(
@@ -210,7 +228,7 @@ impl Shaper {
         // SAFETY: `self.font` and `self.buffer` are the live objects `open` created, and `&mut self` means no other call is using them. `text` holds `length` code points and `features.list` holds `feature_count` features; HarfBuzz reads both during the calls and keeps neither pointer. The two arrays the buffer returns hold `count` and `position_count` elements and stay valid until the buffer is next changed, which is after this block has copied them out.
         unsafe {
             hb_buffer_clear_contents(self.buffer);
-            hb_buffer_set_cluster_level(self.buffer, CLUSTER_LEVEL_MONOTONE_CHARACTERS);
+            hb_buffer_set_cluster_level(self.buffer, self.level.value());
             hb_buffer_add_utf32(self.buffer, text.as_ptr(), length, 0, length);
             hb_buffer_guess_segment_properties(self.buffer);
             hb_shape(
@@ -238,6 +256,7 @@ impl Shaper {
                 id: info.codepoint,
                 cluster: info.cluster,
                 x_advance: position.x_advance,
+                y_advance: position.y_advance,
                 x_offset: position.x_offset,
                 y_offset: position.y_offset,
             }));
@@ -273,9 +292,12 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_an_error() {
-        let error = Shaper::open(Path::new("/nonexistent/font.otf"))
-            .err()
-            .expect("no such file");
+        let error = Shaper::open(
+            Path::new("/nonexistent/font.otf"),
+            ClusterLevel::MonotoneCharacters,
+        )
+        .err()
+        .expect("no such file");
         assert!(error.contains("cannot read"), "{error}");
     }
 

@@ -68,6 +68,8 @@ EXTERNAL_NAMES: dict[str, str] = {
     "GIT_DIR": "git's environment variable",
     "HAVE_CORETEXT": "HarfBuzz's build macro",
     "HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS": "HarfBuzz's C API",
+    "HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES": "HarfBuzz's C API",
+    "HB_NO_MT": "HarfBuzz's build macro, which uharfbuzz passes and the sweep binary's build leaves out",
     "NOTE_CRITICAL": "kqueue's timer flag, which fault_kit.py binds as _NOTE_CRITICAL",
     "SC_AVPHYS_PAGES": "a sysconf name",
     "USE_HARFBUZZ_REPACKER": "fontTools' option",
