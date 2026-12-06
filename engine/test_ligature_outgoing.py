@@ -1,6 +1,5 @@
-"""Tests, on synthetic runes, for how `spec_load` gives a ligature its trailing component's outgoing stroke (exit rows, exit policy, and exit unlocks) while the ligature keeps its own geometry. Every spec a test loads is also checked by the ligature outgoing check in Python and in the crate (`ligature_outgoing_parity.agree`), which must agree on it, whatever the check says of it."""
+"""Tests, on synthetic runes, for how `spec_load` gives a ligature its trailing component's outgoing stroke (exit rows, exit policy, and exit unlocks) while the ligature keeps its own geometry. Every spec a test loads also goes through the crate's ligature outgoing check (`_checked_by_the_crate`), which may find a mismatch or a refusal in it but must not fault on it."""
 
-import sys
 import warnings
 from copy import deepcopy
 from dataclasses import replace
@@ -9,7 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import ligature_outgoing_parity, model, spec_load
+from engine.pipeline import model, spec_load
+from engine.pipeline.ligature_outgoing_check import LigatureOutgoingError, validate_ligature_outgoing
+from engine.pipeline.settle import SettleError
 from engine.test_spec_load import MINIMAL_REGISTRY, MINIMAL_RUNE, load_tmp_error, load_tmp_spec
 
 
@@ -39,22 +40,20 @@ def _registry(runes: dict) -> str:
 
 
 def _load(tmp_path: Path, runes: dict) -> model.ResolvedSpec:
+    """Load the runes, then run the crate's ligature outgoing check over what loaded (`_checked_by_the_crate`)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", spec_load.SpecWarning)
-        return load_tmp_spec(tmp_path, _texts(runes), _registry(runes))
+        spec = load_tmp_spec(tmp_path, _texts(runes), _registry(runes))
+    _checked_by_the_crate(spec, runes)
+    return spec
 
 
-@pytest.fixture(autouse=True)
-def _outgoing_parity(monkeypatch):
-    """Hold the ligature outgoing check's Python and crate runs equal over every spec a test loads (`ligature_outgoing_parity.agree`), with the rune files it was loaded from."""
-    load = sys.modules[__name__]._load
-
-    def checked(tmp_path: Path, runes: dict) -> model.ResolvedSpec:
-        spec = load(tmp_path, runes)
-        ligature_outgoing_parity.agree(spec, runes)
-        return spec
-
-    monkeypatch.setattr(sys.modules[__name__], "_load", checked)
+def _checked_by_the_crate(spec: model.ResolvedSpec, runes: dict) -> None:
+    """Run `validate_ligature_outgoing` over a spec this module loaded, so every shape of declaration these tests load reaches the crate. A mismatch or a refusal is a verdict the check may give on these synthetic runes, so either passes; a `kernel_exec.KernelRunError`, the crate faulting or refusing the request, fails the test."""
+    try:
+        validate_ligature_outgoing(spec, runes)
+    except LigatureOutgoingError, SettleError:
+        pass
 
 
 def _error(tmp_path: Path, runes: dict, text: str) -> None:
@@ -302,6 +301,12 @@ def test_policy_replacement_must_name_an_existing_local_record_of_the_same_kind(
     declaration = _replacement(runes)
     declaration["replacements"]["policy.refuse[0]"] = replacement
     _error(tmp_path, runes, "local record of the same kind")
+
+
+def test_a_non_ascii_index_in_a_replacement_is_refused_at_load(tmp_path, runes):
+    declaration = _replacement(runes)
+    declaration["replacements"]["policy.refuse[0]"] = "policy.refuse[\u0660]"
+    _error(tmp_path, runes, "does not match required pattern")
 
 
 @pytest.mark.parametrize(

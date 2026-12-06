@@ -30,7 +30,7 @@ pub const TEXT_CHUNK: u64 = 65_536;
 /// How many divergences a result keeps in full, `conform.EXEMPLAR_LIMIT`, the count the merges keep.
 pub const EXEMPLAR_LIMIT: usize = 20;
 
-/// How many windows the walk settles between releases of its engine's memos ([`ams_kernel::walk::Walk::release_engine`]), `kernel_exec.SETTLE_WINDOW_BATCH`, the most a `settle-cases` process settles for a Python walk before it exits. The windows a pinned window settles beneath it, its follower's prospect and candidates, enter the engine's memos though the pinned window itself enters none, so without the release the engine would keep some of nearly every text's. Measured on a length-4 unit of `default` (U+E652's), the release lowers the peak resident size from 63 MB to 27 MB and leaves the wall time where it was. The walk memo, which every later text reads, is kept.
+/// How many windows the walk settles between releases of its engine's memos ([`ams_kernel::walk::Walk::release_engine`]). The windows a pinned window settles beneath it, its follower's prospect and candidates, enter the engine's memos though the pinned window itself enters none, so without the release the engine would keep some of nearly every text's. Measured on a length-4 unit of `default` (U+E652's), releasing at this count lowers the peak resident size from 63 MB to 27 MB and leaves the wall time where it was. The walk memo, which every later text reads, is kept.
 pub const ENGINE_WINDOWS: u64 = 16_384;
 
 /// ZWNJ, the one splitter whose slots the checks hide.

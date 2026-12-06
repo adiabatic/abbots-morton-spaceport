@@ -1284,7 +1284,7 @@ class TableGates:
 
 
 def run_ligature_outgoing(spec: ResolvedSpec) -> None:
-    """Verify authored outgoing mappings over the loaded spec, and log the number of mappings and settled windows on the `[t] ligature_outgoing` line, so the build log shows how large a domain the check covered."""
+    """Verify authored outgoing mappings over the loaded spec in the crate's `ligature-outgoing` (`ligature_outgoing_check.validate_ligature_outgoing`), and log the number of mappings and settled windows on the `[t] ligature_outgoing` line, so the build log shows how large a domain the check covered, followed by the crate process's resident peak (`rss_token`) where it was read."""
     from engine.pipeline.ligature_outgoing_check import validate_ligature_outgoing
     from engine.pipeline.spec_load import DEFAULT_RUNES_DIR
 
@@ -1294,11 +1294,7 @@ def run_ligature_outgoing(spec: ResolvedSpec) -> None:
         path.stem: yaml.safe_load(path.read_text()) for path in sorted(DEFAULT_RUNES_DIR.glob("*.yaml"))
     }
     summary = validate_ligature_outgoing(spec, rune_raws)
-    console.timing(
-        "ligature_outgoing",
-        time.perf_counter() - start,
-        f"mappings={summary['mappings']} windows={summary['windows']}",
-    )
+    console.timing("ligature_outgoing", time.perf_counter() - start, summary.tokens())
 
 
 def run(

@@ -1195,9 +1195,33 @@ pub mod fixtures {
         ])
     }
 
-    /// The spec the ligature outgoing check is tested over ([`crate::ligature_outgoing`]), the crate's counterpart of `engine/test_ligature_outgoing_check.py`'s scenario: `qsPea`'s `stroke` exits at the x-height; `qsTea`, the trailing component, has one stance, `hook`, which enters at the x-height and has the other surface fields `tea_surface` gives (its exit rows and unlocks), with the policy `tea_policy`; `qsMay`'s `bare` enters at the baseline; `qsIt`'s `both` enters at the baseline and the x-height; and the ligature `qsPea_qsTea` has the stances `ligature_stances` and the policy `ligature_policy`. The registry is [`ligature_family_registry`] with the capability set `ss03`.
+    /// The spec the ligature outgoing check is tested over ([`crate::ligature_outgoing`]), the crate's counterpart of `engine/test_ligature_outgoing_check.py`'s scenario: `qsPea`'s `stroke` exits at the x-height; `qsTea`, the trailing component, has one stance, `hook` ([`outgoing_tea_stance`] over `tea_surface`, its exit rows and unlocks), with the policy `tea_policy`; `qsMay`'s `bare` enters at the baseline; `qsIt`'s `both` enters at the baseline and the x-height; and the ligature `qsPea_qsTea` has the stances `ligature_stances` and the policy `ligature_policy`. The registry is [`ligature_family_registry`] with the capability set `ss03`.
     pub fn outgoing_dump(
         tea_surface: &[(&str, &str)],
+        tea_policy: &str,
+        ligature_stances: &str,
+        ligature_policy: &str,
+    ) -> String {
+        let hook = outgoing_tea_stance("hook", tea_surface);
+        outgoing_dump_over(
+            &map(&[("hook", &hook)]),
+            tea_policy,
+            ligature_stances,
+            ligature_policy,
+        )
+    }
+
+    /// One stance of [`outgoing_dump`]'s `qsTea`: named `name`, entering at the x-height, with the other surface fields `tea_surface` gives.
+    pub fn outgoing_tea_stance(name: &str, tea_surface: &[(&str, &str)]) -> String {
+        let entries = map(&[("x-height", &row("x-height", &[]))]);
+        let mut fields = vec![("entries", entries.as_str())];
+        fields.extend_from_slice(tea_surface);
+        stance(name, &[("surface", &surface(&fields))])
+    }
+
+    /// [`outgoing_dump`] with `qsTea`'s stances `tea_stances`, in their order.
+    pub fn outgoing_dump_over(
+        tea_stances: &str,
         tea_policy: &str,
         ligature_stances: &str,
         ligature_policy: &str,
@@ -1209,10 +1233,6 @@ pub mod fixtures {
                 &surface(&[("exits", &map(&[("x-height", &row("x-height", &[]))]))]),
             )],
         );
-        let entries = map(&[("x-height", &row("x-height", &[]))]);
-        let mut hook_surface = vec![("entries", entries.as_str())];
-        hook_surface.extend_from_slice(tea_surface);
-        let hook = stance("hook", &[("surface", &surface(&hook_surface))]);
         let bare = stance(
             "bare",
             &[(
@@ -1240,13 +1260,7 @@ pub mod fixtures {
             ),
             (
                 "qsTea",
-                &rune(
-                    "qsTea",
-                    &[
-                        ("stances", &map(&[("hook", &hook)])),
-                        ("policy", tea_policy),
-                    ],
-                ),
+                &rune("qsTea", &[("stances", tea_stances), ("policy", tea_policy)]),
             ),
             (
                 "qsMay",

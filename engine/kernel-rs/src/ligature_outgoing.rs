@@ -1,12 +1,12 @@
-//! The build-time check that each ligature stance keeps the outgoing joins of the trailing-component stance it maps to (its `outgoing:` declaration), which `ligature-outgoing` runs ([`Check`]).
+//! The build-time check that each ligature stance keeps the outgoing joins of the trailing-component stance it maps to (its `outgoing:` declaration), which `ligature-outgoing` runs ([`Check`]) and a bare `run_build` run runs before its tables (`ligature_outgoing_check.validate_ligature_outgoing`, whose module docstring says which builds run it). The check settles both versions of each stance in the engine, so a local record that drops a join, moves it to another height, or joins where the source yields fails such a build before its tables are built. Both versions are settled after a boundary with no entry requirement, so incoming requirements and the unformed trailing component's internal left neighbor do not affect the result, and a formation guard that leaves the ligature unformed to keep an exit the ligature omits does not satisfy the check. Under the isolated overlay the ss10 input substitution runs before formation, so `ligature_outgoing_check.checked_configurations` leaves those configurations out of the request.
 //!
-//! **Projections.** For each mapped stance the check settles two single-stance versions of the ligature ([`Check::projections`]). The actual projection is the ligature as authored: its one stance, and the policy records that can apply to that stance. The expected projection is the same stance carrying the source stance's outgoing stroke instead of the ligature's own policy: each source exit row's scope (on the ligature's own row where it has one, on the source's row where it has none), each source exit unlock with no left, word-position or self-entry condition that the stance does not already carry, and each source policy record that projects onto the exit side (`spec_load.outgoing_policy_record`, restated in [`outgoing_policy_record`]), with the local record a declared replacement names standing in for an excepted record. A declared exception drops the exit row, unlock or record it names. A class the source's rune-local groups define is renamed `<source>.<group>` and carried in the expected projection's groups, as `spec_load` names the groups it carries into a ligature. Both projections drop the stance's entry requirement and have a policy order of that stance alone. Each projection is the spec with the ligature replaced, written as a dump ([`crate::emit`]) and parsed again ([`crate::parse`]), so its symbols are minted in the order a dump of it mints them and it settles as `settle-cases` settles that dump.
+//! **Projections.** For each mapped stance the check settles two single-stance versions of the ligature ([`Check::pair`]). The actual projection is the ligature as authored: its one stance, and the policy records that can apply to that stance ([`projected_policy`]). The expected projection is the same stance carrying the source stance's outgoing stroke instead of the ligature's own policy: each source exit row's scope (on the ligature's own row where it has one, on the source's row where it has none), each source exit unlock with no left, word-position or self-entry condition and no entry or pairing that the stance does not already carry, and each source policy record that projects onto the exit side ([`outgoing_policy_record`], the rule `spec_load.outgoing_policy_record` applies when spec loading carries a trailing component's records into a ligature), restanced to the ligature stance. A declared exception drops the exit row, unlock or record it names, and a declared replacement puts the local record it names, as authored, where the excepted record would be. A class the source's rune-local groups define is renamed `<source>.<group>` and its members carried in the expected projection's groups, updating a group of that name the ligature already holds in place and appending one it does not, in the order the exit scopes, the policy records and then the unlocks name them; an excepted unlock's classes are renamed and carried even though the unlock is dropped. Both projections drop the stance's entry requirement and have a policy order of that stance alone. Each projection is the spec with the ligature replaced, written as a dump ([`crate::emit`]) and parsed again ([`crate::parse`]), so its symbols are minted in the order a dump of it mints them and it settles as `settle-cases` settles that dump.
 //!
-//! **Windows.** The right-hand windows ([`right_windows`]) are every pair of tokens from the spec's runes, in rune order, and the four boundaries (the edge, the space, the ZWNJ and the namer dot), followed by the edge twice; then, for each rune's policy records (refuse, prefer, extend, contract, resolve, each in declaration order) with a right condition, every window that satisfies one of the condition's `then:` chains ([`condition_paths`], each slot drawn from the tokens its condition names, [`condition_tokens`]), both as it is when it fills at least three slots and shifted one slot right behind the rune itself when it fills at most three, padded with the edge and kept the first time it is met. Each window is settled after each of the four boundaries as the left, the left innermost. The order is `ligature_outgoing_check._right_windows`', so a failure names the window Python names.
+//! **Windows.** The right-hand windows ([`right_windows`]) are every pair of tokens from the spec's runes, in rune order, and the four boundaries (the edge, the space, the ZWNJ and the namer dot), followed by the edge twice; then, for each rune's policy records (refuse, prefer, extend, contract, resolve, each in declaration order) with a right condition, every window that satisfies one of the condition's `then:` chains ([`condition_paths`], each slot drawn from the tokens its condition names, [`condition_tokens`]), both as it is when it fills at least three slots and shifted one slot right behind the rune itself when it fills at most three, padded with the edge and kept the first time it is met among these chain windows. A chain window that equals a pair window is settled and counted again. Each window is settled after each of the four boundaries as the left, the left innermost.
 //!
-//! **Verdict.** The check visits the mappings in request order and the configurations in request order, and within one it settles every window under the actual projection, then under the expected one, then compares them in window order. A refusal bucketed `E-UNREACHABLE` ([`crate::cases::raise_bucket`]) is tolerated: under the expected projection the window is skipped, and under the actual one it has no junction. Any other refusal ends the check with its bucket and message, the actual projection's first refusal before the expected one's. Otherwise the first window whose expected junction differs from the actual one ends it as a mismatch: a lost outgoing yield where the expected projection does not join, a lost junction where the actual one does not, a moved junction where both join at different heights. Python's check settles a configuration's windows in batches of `kernel_exec.SETTLE_WINDOW_BATCH` and checks each batch's refusals before comparing it, so the two verdicts agree whenever a configuration has at most that many windows.
+//! **Verdict.** The check visits the mappings in request order and, within each, the configurations in request order; one mapping under one configuration is a unit. Within a unit it settles every window under the actual projection, then every window under the expected one, then compares them in window order. A refusal bucketed `E-UNREACHABLE` ([`crate::cases::raise_bucket`]) is tolerated: under the expected projection the window is skipped, and under the actual one it has no junction. Any other refusal ends the check with its bucket and message: the actual projection's first refusal in window order, or where it has none the expected projection's, whatever mismatch the unit holds and wherever in the window order it falls. A unit with no such refusal ends the check at its first window whose expected junction differs from the actual one, as a mismatch: a lost outgoing yield where the expected projection does not join, a lost junction where the actual one does not, a moved junction where both join at different heights. The verdict is the first unit's in this order that ends the check, or a clean check counting every unit's windows under each projection.
 //!
-//! **Fan-out.** One unit is one mapping under one configuration, listed mapping by mapping. [`crate::fanout::claim_positions`] runs the units `workers` at once, each with an engine per projection, and reports the failure at the earliest position, before which every unit has run, so the verdict is the first failure in the check's order at any width. A mapping's two projections are built by the first of its units to run and released when its last one ends, so at most a few mappings' projections are held at once.
+//! **Fan-out.** [`crate::fanout::claim_positions`] runs the units `workers` at once, each with an engine per projection, and reports the failure at the earliest position, before which every unit has run, so the verdict is the same at any width. A mapping's two projections are built by the first of its units to run and released when its last one ends, so at most a few mappings' projections are held at once.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,7 +25,7 @@ use crate::outgoing_request::{CannedAnswers, CaseOutcome, OutgoingRequest, case_
 use crate::parse::parse_spec;
 use crate::types::{LeftContext, RightToken, TokenKind};
 
-/// The four boundaries, in `ligature_outgoing_check._BOUNDARIES` order: the token list's last four entries, and the lefts each window is settled after.
+/// The four boundaries in the check's order: the token list's last four entries, and the lefts each window is settled after.
 pub const BOUNDARIES: [TokenKind; 4] = [
     TokenKind::Edge,
     TokenKind::Space,
@@ -144,7 +144,7 @@ pub struct Check<'i> {
 }
 
 impl<'i> Check<'i> {
-    /// Resolves the request's mappings against the spec and generates the windows. A mapping that names no modeled ligature, a stance the ligature lacks, a trailing component the spec does not model or a stance it lacks, a source stance to default to on a component with none, or a replacement the check would read that does not name a local record of the same kind as `policy.<kind>[<index>]` within the ligature's records, is an error, and so are mappings out of the spec's rune and stance order, and a window chain longer than the four right slots.
+    /// Resolves the request's mappings against the spec and generates the windows. A mapping that names no modeled ligature, a stance the ligature lacks, a trailing component the spec does not model or a stance it lacks, a source stance to default to on a component with none, or a replacement the check would read (one for an excepted source record) that is not `policy.<kind>[<index>]` with the excepted record's kind and the position of one of the ligature's own records of that kind, is an error, and so are mappings out of the spec's rune and stance order, and a window chain longer than the four right slots.
     pub fn new(
         index: &'i SpecIndex,
         request: &OutgoingRequest,
@@ -242,11 +242,11 @@ impl<'i> Check<'i> {
                     else {
                         continue;
                     };
-                    let local_index = replacement_index(local)
+                    let local_index = replacement_index(local, name)
                         .filter(|local_index| *local_index < records(&rune.policy, kind).len())
                         .ok_or_else(|| {
                             at(format!(
-                                "{path}'s replacement {local} names none of {}'s {} {name} records",
+                                "{path}'s replacement {local} is not policy.{name}[<index>] naming one of {}'s {} {name} records",
                                 declaration.ligature,
                                 records(&rune.policy, kind).len()
                             ))
@@ -283,7 +283,8 @@ impl<'i> Check<'i> {
     }
 
     /// The right-hand windows, each slot an index into the token list ([`Check::token_name`]).
-    pub fn windows(&self) -> &[[u16; 4]] {
+    #[cfg(test)]
+    fn windows(&self) -> &[[u16; 4]] {
         &self.windows
     }
 
@@ -296,13 +297,9 @@ impl<'i> Check<'i> {
         }
     }
 
-    /// How many mappings the request resolved to.
-    pub fn mapping_count(&self) -> usize {
-        self.mappings.len()
-    }
-
     /// One mapping's two projections, the actual one and then the expected one, each as the canonical dump the check settles it from.
-    pub fn projections(&self, mapping: usize) -> [String; 2] {
+    #[cfg(test)]
+    fn projections(&self, mapping: usize) -> [String; 2] {
         self.project(&self.mappings[mapping])
             .map(|spec| emit_spec(&spec))
     }
@@ -533,7 +530,7 @@ impl<'i> Check<'i> {
         Ok(outcomes)
     }
 
-    /// One mapping's projections indexed, each from its dump parsed again, with the tokens and features the check settles under.
+    /// One mapping's projections indexed, each from its dump parsed again ([`Check::project`]), with the tokens and features the check settles under.
     fn pair(&self, mapping: &Mapping) -> Result<Pair, String> {
         let [actual, expected] = self.project(mapping);
         Ok([
@@ -740,11 +737,13 @@ fn records(policy: &Policy, kind: usize) -> &[PolicyRecord] {
     }
 }
 
-/// The local record position a replacement names, read as `ligature_outgoing_check._projection_pair` reads it, the digits between its first `[` and the character before its next `[` or its end, or `None` where those are not decimal digits.
-fn replacement_index(replacement: &str) -> Option<usize> {
-    let (_, after) = replacement.split_once('[')?;
-    let part = after.split('[').next().unwrap_or(after);
-    let digits = part.strip_suffix(|_: char| true)?;
+/// The local record position a replacement names: the decimal index of `policy.<kind>[<index>]` where `<kind>` is `kind`, the excepted record's kind, as spec loading requires of a replacement, or `None` for any other text.
+fn replacement_index(replacement: &str, kind: &str) -> Option<usize> {
+    let digits = replacement
+        .strip_prefix("policy.")?
+        .strip_prefix(kind)?
+        .strip_prefix('[')?
+        .strip_suffix(']')?;
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -776,7 +775,7 @@ fn pattern_value(pattern: &Table<Sym>, key: Option<Sym>) -> Option<Sym> {
         .map(|(_, value)| *value)
 }
 
-/// A ligature reduced to one stance: the stance without its entry requirement, and `policy` with an order of that stance alone, as `ligature_outgoing_check._single_stance` builds it.
+/// A ligature reduced to one stance: the stance without its entry requirement, and `policy` with an order of that stance alone.
 fn single_stance(rune: &Rune, mut stance: Stance, policy: Policy, entry: Option<Sym>) -> Rune {
     stance.surface.require.retain(|side| Some(*side) != entry);
     let name = stance.name;
@@ -797,7 +796,7 @@ fn single_stance(rune: &Rune, mut stance: Stance, policy: Policy, entry: Option<
     }
 }
 
-/// The ligature's policy records that can apply to `stance`: those that name no stance or that stance, whose `cell`, `over` and `pick` patterns name no other stance (`ligature_outgoing_check._projected_policy`).
+/// The ligature's policy records that can apply to `stance`: those that name no stance or that stance, whose `cell`, `over` and `pick` patterns name no other stance.
 fn projected_policy(policy: &Policy, stance: Sym, words: &Words) -> Policy {
     let applies = |record: &&PolicyRecord| {
         if record.stance.is_some_and(|named| named != stance) {
@@ -820,7 +819,7 @@ fn projected_policy(policy: &Policy, stance: Sym, words: &Words) -> Policy {
     }
 }
 
-/// A trailing component's exit-side policy record projected onto the ligature stance `target`, or `None` when it does not apply: `spec_load.outgoing_policy_record` restated. It applies when it names no stance or the source stance and no entry, reads no left neighbor, word position or self entry, and is an extend or a contract naming one of the source's exit heights (its exit rows' and its exit unlocks'), a prefer whose `cell`, and `over` where it has one, name the exit side alone at one of those heights or `none`, or a refuse naming one of those heights or no exit.
+/// A trailing component's exit-side policy record projected onto the ligature stance `target`, or `None` when it does not apply, by the rule `spec_load.outgoing_policy_record` states for spec loading. It applies when it names no stance or the source stance and no entry, reads no left neighbor, word position or self entry, and is an extend or a contract naming one of the source's exit heights (its exit rows' and its exit unlocks'), a prefer whose `cell`, and `over` where it has one, name the exit side alone at one of those heights or `none`, or a refuse naming one of those heights or no exit.
 fn outgoing_policy_record(
     record: &PolicyRecord,
     source: &Stance,
@@ -936,7 +935,7 @@ impl Renamer<'_> {
     }
 }
 
-/// The right-hand windows over the token list `letters` and the four [`BOUNDARIES`], in `ligature_outgoing_check._right_windows` order, as the module docstring says. A chain that fills more than the four right slots is an error.
+/// The right-hand windows over the token list `letters` and the four [`BOUNDARIES`], in the order the module docstring gives. A chain that fills more than the four right slots is an error.
 pub fn right_windows(index: &SpecIndex, letters: &[Sym]) -> Result<Vec<[u16; 4]>, String> {
     let count = u16::try_from(letters.len() + BOUNDARIES.len())
         .map_err(|_| "the check's tokens outnumber a window slot's index".to_owned())?;
@@ -1001,7 +1000,7 @@ pub fn right_windows(index: &SpecIndex, letters: &[Sym]) -> Result<Vec<[u16; 4]>
     Ok(windows)
 }
 
-/// The condition chains a right condition's windows follow, in `ligature_outgoing_check._condition_paths` order: the condition and its `then:`, then the condition before each chain its `then:` starts, then each chain its exclusions start. A condition with no `then:` starts no chain of its own.
+/// The condition chains a right condition's windows follow, in this order: the condition and its `then:`, then the condition before each chain its `then:` starts, then each chain its exclusions start. A condition with no `then:` starts no chain of its own.
 pub(crate) fn condition_paths<'c>(condition: &'c Condition, out: &mut Vec<Vec<&'c Condition>>) {
     if let Some(then) = &condition.then {
         out.push(vec![condition, then]);
@@ -1019,7 +1018,7 @@ pub(crate) fn condition_paths<'c>(condition: &'c Condition, out: &mut Vec<Vec<&'
     }
 }
 
-/// The tokens one condition of a chain draws its slot from, as `ligature_outgoing_check._condition_tokens` picks them: the letters whose rune is a named family or a member of a named class (the rune's own group by that name, or else the registry's predicate class), or where it names none, the boundaries its `is:` names, or where it names neither, every token. The letters are in token order.
+/// The tokens one condition of a chain draws its slot from: the letters whose rune is a named family or a member of a named class (the rune's own group by that name, or else the registry's predicate class), or where it names none, the boundaries its `is:` names, or where it names neither, every token. The letters are in token order.
 pub(crate) fn condition_tokens(
     index: &SpecIndex,
     rune: &Rune,
@@ -1129,28 +1128,12 @@ pub fn answer_line(verdict: &Verdict) -> String {
     }
 }
 
-/// The first line `ligature-outgoing --projections` answers: `{"windows":[[slot, slot, slot, slot], …]}`, each slot a rune name or a boundary's kind.
-pub fn windows_line(check: &Check<'_>) -> String {
-    let windows: Vec<String> = check
-        .windows()
-        .iter()
-        .map(|window| {
-            let slots: Vec<String> = window
-                .iter()
-                .map(|token| json_string(check.token_name(*token)))
-                .collect();
-            format!("[{}]", slots.join(","))
-        })
-        .collect();
-    format!("{{\"windows\":[{}]}}", windows.join(","))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::index::fixtures::{
-        condition, index_of, map, names, outgoing_dump, policy, quote, record, row, seq, stance,
-        surface, when,
+        condition, index_of, map, names, outgoing_dump, outgoing_dump_over, outgoing_tea_stance,
+        policy, quote, record, row, seq, stance, surface, when,
     };
     use crate::outgoing_request::fixtures::{Mapped, request};
     use crate::outgoing_request::parse_request;
@@ -1270,7 +1253,6 @@ mod tests {
 
     /// The verdict over one dump with the ligature's `joined` stance mapped to `qsTea.hook`, under `configs`, at each of several widths, which must agree.
     fn verdict_of(dump: &str, configs: &[&str], stances: &[&str]) -> Verdict {
-        let index = index_of(dump);
         let mappings: Vec<Mapped<'_>> = stances
             .iter()
             .map(|name| {
@@ -1283,17 +1265,22 @@ mod tests {
                 )
             })
             .collect();
-        let check = check_over(&index, configs, &mappings).expect("the request resolves");
-        let mut verdicts = [1, 2, 8].map(|workers| {
+        verdict_over(dump, configs, &mappings)
+    }
+
+    /// The verdict over one dump with `mappings` under `configs`, at each of several widths, which must agree.
+    fn verdict_over(dump: &str, configs: &[&str], mappings: &[Mapped<'_>]) -> Verdict {
+        let index = index_of(dump);
+        let check = check_over(&index, configs, mappings).expect("the request resolves");
+        let verdicts = [1, 2, 8].map(|workers| {
             check
                 .run(Settle::Engine(EngineModes::default()), workers)
                 .expect("the check runs")
         });
-        let first = verdicts[0].clone();
-        for (workers, verdict) in [1, 2, 8].iter().zip(&mut verdicts) {
-            assert_eq!(*verdict, first, "at {workers} workers");
+        for (workers, verdict) in [1, 2, 8].iter().zip(&verdicts) {
+            assert_eq!(*verdict, verdicts[0], "at {workers} workers");
         }
-        first
+        verdicts[0].clone()
     }
 
     fn mismatch(verdict: Verdict) -> Mismatch {
@@ -1303,7 +1290,7 @@ mod tests {
         }
     }
 
-    /// The windows begin with every pair of tokens in token order, the edge after them, and then each record's right chains as `_right_windows` lists them: a chain of two only shifted behind the record's rune, one of three both as it is and shifted, one of four as it is, every chain an exclusion or a `then:` starts, each kept the first time it is met, even where it equals a pair window.
+    /// The windows begin with every pair of tokens in token order, the edge after them, and then each record's right chains in the order the module docstring gives: a chain of two only shifted behind the record's rune, one of three both as it is and shifted, one of four as it is, every chain an exclusion or a `then:` starts, each kept the first time it is met, even where it equals a pair window.
     #[test]
     fn the_windows_are_every_pair_of_tokens_then_each_records_right_chains() {
         let chain = condition(&[
@@ -1824,7 +1811,10 @@ mod tests {
                 ],
                 &[],
             ),
-            &policy(&[]),
+            &policy(&[(
+                "refuse",
+                &seq(&[&refusal("baseline", &before("qsIt", &[]), &[])]),
+            )]),
         ));
         let refused = |mappings: &[Mapped<'_>]| {
             check_over(&index, &["default"], mappings)
@@ -1854,7 +1844,14 @@ mod tests {
             ]),
             "mappings[1]: qsPea_qsTea.joined is listed out of the spec's rune and stance order"
         );
-        for replacement in ["policy.refuse[1]", "policy.refuse[x]", "refuse"] {
+        for replacement in [
+            "policy.refuse[1]",
+            "policy.prefer[0]",
+            "policy.refuse[x]",
+            "policy.refuse[0][1]",
+            "policy.refuse[0] ",
+            "refuse",
+        ] {
             assert_eq!(
                 refused(&[(
                     "qsPea_qsTea",
@@ -1864,10 +1861,26 @@ mod tests {
                     &[("policy.refuse[0]", replacement)]
                 )]),
                 format!(
-                    "mappings[0]: policy.refuse[0]'s replacement {replacement} names none of qsPea_qsTea's 0 refuse records"
+                    "mappings[0]: policy.refuse[0]'s replacement {replacement} is not policy.refuse[<index>] naming one of qsPea_qsTea's 1 refuse records"
                 )
             );
         }
+        let replaced = check_over(
+            &index,
+            &["default"],
+            &[(
+                "qsPea_qsTea",
+                "joined",
+                None,
+                &["policy.refuse[0]"],
+                &[("policy.refuse[0]", "policy.refuse[0]")],
+            )],
+        )
+        .expect("a replacement of the excepted record's kind resolves");
+        assert_eq!(
+            replaced.mappings[0].replacements.get("policy.refuse[0]"),
+            Some(&0)
+        );
         let check = check_over(
             &index,
             &["default"],
@@ -2151,16 +2164,562 @@ mod tests {
         );
     }
 
-    /// A replacement names its record as the Python check reads it: the digits after its first `[`, up to the character before its next `[` or its end.
+    /// A replacement names its record as `policy.<kind>[<index>]` of the excepted record's kind, with nothing around it, and nothing else names one.
     #[test]
-    fn a_replacement_names_its_record_by_the_digits_in_its_brackets() {
-        assert_eq!(replacement_index("policy.contract[2]"), Some(2));
-        assert_eq!(replacement_index("policy.contract[12]"), Some(12));
-        assert_eq!(replacement_index("policy.contract[2][3]"), Some(2));
-        assert_eq!(replacement_index("policy.contract"), None);
-        assert_eq!(replacement_index("policy.contract[]"), None);
-        assert_eq!(replacement_index("policy.contract[-1]"), None);
-        assert_eq!(replacement_index("policy.contract[x]"), None);
+    fn a_replacement_names_a_record_of_the_excepted_records_kind() {
+        assert_eq!(replacement_index("policy.contract[2]", "contract"), Some(2));
+        assert_eq!(
+            replacement_index("policy.contract[12]", "contract"),
+            Some(12)
+        );
+        for other in [
+            "policy.extend[2]",
+            "policy.contract[2][3]",
+            "policy.contract",
+            "policy.contract[]",
+            "policy.contract[-1]",
+            "policy.contract[+1]",
+            "policy.contract[x]",
+            " policy.contract[2]",
+            "contract[2]",
+        ] {
+            assert_eq!(replacement_index(other, "contract"), None, "{other}");
+        }
+    }
+
+    /// A mismatch at a later left names that left and its window: a local refusal before `qsMay` gated on a ZWNJ, or on a namer dot, to the left loses the join only after that boundary, so the first mismatch is at the third or the fourth left of the first window that ends in `qsMay`'s baseline entry.
+    #[test]
+    fn a_mismatch_after_a_later_left_names_that_left_and_its_window() {
+        for (kind, left) in [("\"zwnj\"", "zwnj"), ("\"namer-dot\"", "namer-dot")] {
+            let gated = when(&[
+                ("left", &condition(&[("is_token", kind)])),
+                ("right", &condition(&[("family", &names(&["qsMay"]))])),
+            ]);
+            let lost = mismatch(verdict_of(
+                &outgoing_dump(
+                    &tea_exits(&exits(&["baseline"])),
+                    &policy(&[]),
+                    &stances(&[("joined", &exits(&["baseline"]))], &[]),
+                    &policy(&[("refuse", &seq(&[&refusal("baseline", &gated, &[])]))]),
+                ),
+                &["default"],
+                &["joined"],
+            ));
+            assert_eq!(lost.left, left);
+            assert_eq!(
+                lost.right,
+                ["qsMay", "qsPea", "edge", "edge"].map(str::to_owned)
+            );
+            assert_eq!(
+                (lost.expected.as_deref(), lost.actual.as_deref()),
+                (Some("baseline"), None)
+            );
+        }
+    }
+
+    /// Renaming a source class: a `<source>.<group>` the ligature already holds is updated in place, a class is renamed inside `then:` and `except:` too, a class no source group defines keeps its name, the renamed groups the ligature lacks are appended in the order the exit scopes, the policy records and then the unlocks name them, and an excepted unlock's classes are carried though the unlock is dropped.
+    #[test]
+    fn a_source_class_is_renamed_wherever_the_expected_projection_carries_it() {
+        let class = |name: &str| condition(&[("klass", &names(&[name]))]);
+        let scoped = map(&[(
+            "baseline",
+            &row("baseline", &[("scope", &seq(&[&class("scoped")]))]),
+        )]);
+        let chained = condition(&[
+            ("family", &names(&["qsMay"])),
+            ("klass", &names(&["halves-that-exit-at-x-height"])),
+            ("then", &class("chained")),
+            ("except_", &seq(&[&class("excluded")])),
+        ]);
+        let tea_unlocks = seq(&[&unlock("null", &when(&[("right", &class("unlocked"))]))]);
+        let tea = policy(&[
+            (
+                "refuse",
+                &seq(&[&refusal(
+                    "baseline",
+                    &when(&[("right", &chained)]),
+                    &[("id", "\"chained\"")],
+                )]),
+            ),
+            (
+                "groups",
+                &map(&[
+                    ("chained", &names(&["qsPea"])),
+                    ("excluded", &names(&["qsIt"])),
+                    ("scoped", &names(&["qsMay"])),
+                    ("unlocked", &names(&["qsTea"])),
+                ]),
+            ),
+        ]);
+        let ligature = policy(&[(
+            "groups",
+            &map(&[
+                ("qsTea.chained", &names(&["qsMay"])),
+                ("own", &names(&["qsIt"])),
+            ]),
+        )]);
+        let [_, expected] = projected(
+            &[("exits", &scoped), ("unlocks", &tea_unlocks)],
+            &tea,
+            &stances(&[("joined", &exits(&["baseline"]))], &[]),
+            &ligature,
+            &["surface.unlocks[0]"],
+            &[],
+        );
+        let rune = ligature_of(&expected);
+        let groups: Vec<(String, Vec<String>)> = rune
+            .policy
+            .groups
+            .iter()
+            .map(|(name, members)| {
+                (
+                    expected.resolve(*name).to_owned(),
+                    texts(&expected, members),
+                )
+            })
+            .collect();
+        let owned = |name: &str, members: &[&str]| {
+            (
+                name.to_owned(),
+                members
+                    .iter()
+                    .map(|member| (*member).to_owned())
+                    .collect::<Vec<String>>(),
+            )
+        };
+        assert_eq!(
+            groups,
+            [
+                owned("qsTea.chained", &["qsPea"]),
+                owned("own", &["qsIt"]),
+                owned("qsTea.scoped", &["qsMay"]),
+                owned("qsTea.excluded", &["qsIt"]),
+                owned("qsTea.unlocked", &["qsTea"]),
+            ]
+        );
+        let right = rune.policy.refuse[0]
+            .when
+            .right
+            .as_ref()
+            .expect("a right condition");
+        assert_eq!(
+            texts(&expected, &right.klass),
+            ["halves-that-exit-at-x-height"]
+        );
+        assert_eq!(
+            texts(&expected, &right.then.as_ref().expect("a then").klass),
+            ["qsTea.chained"]
+        );
+        assert_eq!(
+            texts(&expected, &right.except_[0].klass),
+            ["qsTea.excluded"]
+        );
+        assert!(only_stance(rune).surface.unlocks.is_empty());
+    }
+
+    /// Which source records project onto the exit side: a refusal naming no exit does, and so do a prefer and an extend at a height only an unlock grants and a contract at an exit row's height; a record of another source stance, one that reads the left or the self entry, a prefer whose cell or `over` names a stance, a prefer, extend or contract at a height the source cannot exit at or at none, and a resolve do not.
+    #[test]
+    fn the_source_records_that_project_onto_the_exit_side() {
+        let higher = r#"{"feature":"ss03","entry":null,"exit":"x-height","pairing":null,"when":null,"why":null,"provenance":null}"#;
+        let tea_unlocks = seq(&[higher]);
+        let named = |kind: &str, id: &str, fields: &[(&str, &str)]| {
+            let kind = quote(kind);
+            let id = quote(id);
+            let mut all = vec![("kind", kind.as_str()), ("id", id.as_str())];
+            all.extend_from_slice(fields);
+            record(&all)
+        };
+        let after_pea = when(&[
+            ("left", &condition(&[("family", &names(&["qsPea"]))])),
+            ("right", &condition(&[("family", &names(&["qsMay"]))])),
+        ]);
+        let unentered = when(&[
+            ("self_entry", "\"none\""),
+            ("right", &condition(&[("family", &names(&["qsMay"]))])),
+        ]);
+        let may = before("qsMay", &[]);
+        let tea = policy(&[
+            (
+                "refuse",
+                &seq(&[
+                    &named("refuse", "veto", &[("when", &may)]),
+                    &named(
+                        "refuse",
+                        "other-stance",
+                        &[
+                            ("stance", "\"flat\""),
+                            ("exit", "\"baseline\""),
+                            ("when", &may),
+                        ],
+                    ),
+                    &named(
+                        "refuse",
+                        "after-pea",
+                        &[("exit", "\"baseline\""), ("when", &after_pea)],
+                    ),
+                    &named(
+                        "refuse",
+                        "unentered",
+                        &[("exit", "\"baseline\""), ("when", &unentered)],
+                    ),
+                ]),
+            ),
+            (
+                "prefer",
+                &seq(&[
+                    &named(
+                        "prefer",
+                        "cell-stance",
+                        &[
+                            ("cell", r#"{"stance":"hook","exit":"none"}"#),
+                            ("when", &may),
+                        ],
+                    ),
+                    &named(
+                        "prefer",
+                        "over-stance",
+                        &[
+                            ("cell", r#"{"exit":"none"}"#),
+                            ("over", r#"{"stance":"hook"}"#),
+                            ("when", &may),
+                        ],
+                    ),
+                    &named(
+                        "prefer",
+                        "top",
+                        &[("cell", r#"{"exit":"top"}"#), ("when", &may)],
+                    ),
+                    &named(
+                        "prefer",
+                        "unlocked",
+                        &[
+                            ("cell", r#"{"exit":"x-height"}"#),
+                            ("over", r#"{"exit":"baseline"}"#),
+                            ("when", &may),
+                        ],
+                    ),
+                ]),
+            ),
+            (
+                "extend",
+                &seq(&[
+                    &named(
+                        "extend",
+                        "unlocked-longer",
+                        &[("exit", "\"x-height\""), ("by", "1"), ("when", &may)],
+                    ),
+                    &named("extend", "exitless", &[("by", "1"), ("when", &may)]),
+                ]),
+            ),
+            (
+                "contract",
+                &seq(&[
+                    &named(
+                        "contract",
+                        "shorter",
+                        &[("exit", "\"baseline\""), ("by", "1"), ("when", &may)],
+                    ),
+                    &named(
+                        "contract",
+                        "top-shorter",
+                        &[("exit", "\"top\""), ("by", "1"), ("when", &may)],
+                    ),
+                ]),
+            ),
+            (
+                "resolve",
+                &seq(&[&named(
+                    "resolve",
+                    "resolved",
+                    &[
+                        ("against", r#"["qsMay",null]"#),
+                        ("pick", r#"{"stance":"hook"}"#),
+                    ],
+                )]),
+            ),
+        ]);
+        let [_, expected] = projected(
+            &[("exits", &exits(&["baseline"])), ("unlocks", &tea_unlocks)],
+            &tea,
+            &stances(&[("joined", &exits(&["baseline"]))], &[]),
+            &policy(&[]),
+            &[],
+            &[],
+        );
+        let rune = ligature_of(&expected);
+        assert_eq!(ids(&expected, &rune.policy.refuse), ["veto"]);
+        assert_eq!(ids(&expected, &rune.policy.prefer), ["unlocked"]);
+        assert_eq!(ids(&expected, &rune.policy.extend), ["unlocked-longer"]);
+        assert_eq!(ids(&expected, &rune.policy.contract), ["shorter"]);
+        assert!(rune.policy.resolve.is_empty());
+        for record in rune
+            .policy
+            .refuse
+            .iter()
+            .chain(&rune.policy.prefer)
+            .chain(&rune.policy.extend)
+            .chain(&rune.policy.contract)
+        {
+            assert_eq!(
+                record.stance.map(|stance| expected.resolve(stance)),
+                Some("joined")
+            );
+        }
+    }
+
+    /// Of the source's unlocks, an exit unlock with a pairing, a `word:` or a self entry in its `when:` is not carried; one with a right condition alone is.
+    #[test]
+    fn a_source_unlock_with_a_pairing_a_word_or_a_self_entry_is_not_carried() {
+        let paired = r#"{"feature":"ss03","entry":null,"exit":"baseline","pairing":{"entry":"none","exit":"baseline"},"when":null,"why":null,"provenance":null}"#;
+        let tea_unlocks = seq(&[
+            paired,
+            &unlock("null", &when(&[("word", "\"medial\"")])),
+            &unlock("null", &when(&[("self_entry", "\"none\"")])),
+            &unlock("null", &before("qsMay", &[])),
+        ]);
+        let [_, expected] = projected(
+            &[("exits", &exits(&["baseline"])), ("unlocks", &tea_unlocks)],
+            &policy(&[]),
+            &stances(&[("joined", &exits(&["baseline"]))], &[]),
+            &policy(&[]),
+            &[],
+            &[],
+        );
+        let unlocks = &only_stance(ligature_of(&expected)).surface.unlocks;
+        assert_eq!(unlocks.len(), 1);
+        let right = unlocks[0]
+            .when
+            .as_ref()
+            .and_then(|when| when.right.as_ref())
+            .expect("a right condition");
+        assert_eq!(texts(&expected, &right.family), ["qsMay"]);
+    }
+
+    /// A refusal under the expected projection alone ends the check: the source's two prefers that demand different outcomes before `qsMay` project onto the ligature stance, where they are E-AMBIGUOUS, while the ligature as authored, which has neither, settles every window.
+    #[test]
+    fn a_refusal_under_the_expected_projection_alone_ends_the_check() {
+        let conflicting = record(&[
+            ("kind", "\"prefer\""),
+            ("cell", r#"{"exit":"baseline"}"#),
+            ("over", r#"{"exit":"none"}"#),
+            ("mode", "\"absolute\""),
+            ("when", &before("qsMay", &[])),
+        ]);
+        let dump = outgoing_dump(
+            &tea_exits(&exits(&["baseline"])),
+            &policy(&[(
+                "prefer",
+                &seq(&[&yielding(&before("qsMay", &[]), &[]), &conflicting]),
+            )]),
+            &stances(&[("joined", &exits(&["baseline"]))], &[]),
+            &policy(&[]),
+        );
+        let index = index_of(&dump);
+        let check = check_over(
+            &index,
+            &["default"],
+            &[("qsPea_qsTea", "joined", None, &[], &[])],
+        )
+        .expect("the request resolves");
+        let pair = check
+            .pair(&check.mappings[0])
+            .expect("the projections index");
+        assert!(
+            check
+                .settle_engine(&pair[0], 0, EngineModes::default())
+                .is_ok(),
+            "the ligature as authored settles every window"
+        );
+        let Verdict::Refusal { bucket, message } = verdict_of(&dump, &["default"], &["joined"])
+        else {
+            panic!("a refusal");
+        };
+        assert_eq!(bucket, "E-AMBIGUOUS");
+        assert!(message.starts_with("E-AMBIGUOUS: "), "{message}");
+    }
+
+    /// A unit's refusal ends the check wherever it falls against the unit's mismatches, and the actual projection's comes before the expected one's: canned answers put a mismatch at the first window and a refusal at the last, under either projection, and refusals under both with the expected projection's earlier. With no refusal, the mismatch at the sixth position is the second window's after a space.
+    #[test]
+    fn a_units_refusal_comes_before_its_mismatches_and_the_actual_projections_first() {
+        let index = index_of(&outgoing_dump(
+            &tea_exits(&exits(&["baseline"])),
+            &policy(&[]),
+            &stances(&[("joined", &exits(&["baseline"]))], &[]),
+            &policy(&[]),
+        ));
+        let check = check_over(
+            &index,
+            &["default"],
+            &[("qsPea_qsTea", "joined", None, &[], &[])],
+        )
+        .expect("the request resolves");
+        let count = check.windows().len() * BOUNDARIES.len();
+        let joined = "qsPea_qsTea\tjoined\t\tbaseline\t\tbaseline\t0";
+        let unjoined = "qsPea_qsTea\tjoined\t\t\t\t\t0";
+        let refused = |message: &str| format!(r#"{{"raise":"E-AMBIGUOUS","message":"{message}"}}"#);
+        let answers = |at: &[(usize, String)]| -> Vec<String> {
+            let mut all = vec![joined.to_owned(); count];
+            for (position, answer) in at {
+                all[*position].clone_from(answer);
+            }
+            all
+        };
+        let verdict = |actual: Vec<String>, expected: Vec<String>| {
+            let canned = CannedAnswers {
+                answers: vec![vec![[Some(actual), Some(expected)]]],
+            };
+            check
+                .run(Settle::Canned(&canned), 2)
+                .expect("the answers read")
+        };
+        let refusal = |message: &str| Verdict::Refusal {
+            bucket: "E-AMBIGUOUS".to_owned(),
+            message: message.to_owned(),
+        };
+        assert_eq!(
+            verdict(
+                answers(&[
+                    (0, unjoined.to_owned()),
+                    (count - 1, refused("late actual"))
+                ]),
+                answers(&[])
+            ),
+            refusal("late actual")
+        );
+        assert_eq!(
+            verdict(
+                answers(&[(0, unjoined.to_owned())]),
+                answers(&[(count - 1, refused("late expected"))])
+            ),
+            refusal("late expected")
+        );
+        assert_eq!(
+            verdict(
+                answers(&[(count - 1, refused("actual"))]),
+                answers(&[(0, refused("expected"))])
+            ),
+            refusal("actual")
+        );
+        let moved = mismatch(verdict(answers(&[(5, unjoined.to_owned())]), answers(&[])));
+        assert_eq!(moved.left, "space");
+        assert_eq!(
+            moved.right,
+            ["qsPea", "qsTea", "edge", "edge"].map(str::to_owned)
+        );
+    }
+
+    /// Records on both sides that agree check clean: a yield before `qsMay` the ligature declares as its source does, and a local yield a declared replacement puts where the excepted source yield before `qsIt` would be. Without the declaration, the ligature's yield loses the baseline junction the source makes before `qsMay`.
+    #[test]
+    fn records_on_both_sides_that_agree_check_clean() {
+        let joined = stances(&[("joined", &exits(&["baseline"]))], &[]);
+        let matching = outgoing_dump(
+            &tea_exits(&exits(&["baseline"])),
+            &policy(&[("prefer", &seq(&[&yielding(&before("qsMay", &[]), &[])]))]),
+            &joined,
+            &policy(&[(
+                "prefer",
+                &seq(&[&yielding(
+                    &before("qsMay", &[]),
+                    &[("stance", "\"joined\"")],
+                )]),
+            )]),
+        );
+        assert_eq!(
+            verdict_of(&matching, &["default"], &["joined"]),
+            Verdict::Clean {
+                mappings: 1,
+                windows: 81 * 4
+            }
+        );
+        let replaced = outgoing_dump(
+            &tea_exits(&exits(&["baseline"])),
+            &policy(&[("prefer", &seq(&[&yielding(&before("qsIt", &[]), &[])]))]),
+            &joined,
+            &policy(&[(
+                "prefer",
+                &seq(&[&yielding(
+                    &before("qsMay", &[]),
+                    &[("stance", "\"joined\"")],
+                )]),
+            )]),
+        );
+        assert_eq!(
+            verdict_over(
+                &replaced,
+                &["default"],
+                &[(
+                    "qsPea_qsTea",
+                    "joined",
+                    None,
+                    &["policy.prefer[0]"],
+                    &[("policy.prefer[0]", "policy.prefer[0]")]
+                )]
+            ),
+            Verdict::Clean {
+                mappings: 1,
+                windows: 81 * 4
+            }
+        );
+        let lost = mismatch(verdict_of(&replaced, &["default"], &["joined"]));
+        assert_eq!(
+            (
+                lost.expected.as_deref(),
+                lost.actual.as_deref(),
+                lost.right[0].as_str()
+            ),
+            (Some("baseline"), None, "qsMay")
+        );
+    }
+
+    /// A trailing component with two stances: a mapping that names no source stance takes the first, `hook`, whose yield before `qsMay` the ligature lacks, as one that names `hook` does, and one that names `flat` checks clean, since the yield is `hook`'s alone.
+    #[test]
+    fn a_mapping_without_a_source_stance_takes_the_trailing_components_first() {
+        let tea_stances = map(&[
+            (
+                "hook",
+                &outgoing_tea_stance("hook", &[("exits", &exits(&["baseline"]))]),
+            ),
+            (
+                "flat",
+                &outgoing_tea_stance("flat", &[("exits", &exits(&["baseline"]))]),
+            ),
+        ]);
+        let dump = outgoing_dump_over(
+            &tea_stances,
+            &policy(&[(
+                "prefer",
+                &seq(&[&yielding(&before("qsMay", &[]), &[("stance", "\"hook\"")])]),
+            )]),
+            &stances(&[("joined", &exits(&["baseline"]))], &[]),
+            &policy(&[]),
+        );
+        for source in [None, Some("hook")] {
+            let lost = mismatch(verdict_over(
+                &dump,
+                &["default"],
+                &[("qsPea_qsTea", "joined", source, &[], &[])],
+            ));
+            assert_eq!(
+                (
+                    lost.source_stance.as_str(),
+                    lost.expected.as_deref(),
+                    lost.actual.as_deref()
+                ),
+                ("hook", None, Some("baseline")),
+                "{source:?}"
+            );
+        }
+        assert_eq!(
+            verdict_over(
+                &dump,
+                &["default"],
+                &[("qsPea_qsTea", "joined", Some("flat"), &[], &[])]
+            ),
+            Verdict::Clean {
+                mappings: 1,
+                windows: 81 * 4
+            }
+        );
     }
 
     /// The answer lines spell each verdict in the shape `kernel_exec.ligature_outgoing` reads.

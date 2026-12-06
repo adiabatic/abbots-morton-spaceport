@@ -363,7 +363,7 @@ OutgoingAnswers = Sequence[Sequence[tuple[Sequence[str] | None, Sequence[str] | 
 
 
 def outgoing_answers_json(answers: OutgoingAnswers) -> str:
-    """Returns the canned-answer document `ligature-outgoing --settle-answers=` reads in place of settling windows (`engine/kernel-rs/src/outgoing_request.rs`, `parse_answers`): `{"format": OUTGOING_ANSWERS_FORMAT, "answers": [[[actual, expected], …], …]}`, each half a list of case results as `settle-cases --settled-only` writes them after a case line, or null."""
+    """Returns the canned-answer document `ligature-outgoing --settle-answers=` reads in place of settling windows (`engine/kernel-rs/src/outgoing_request.rs`, `parse_answers`): `{"format": OUTGOING_ANSWERS_FORMAT, "answers": [[[actual, expected], …], …]}`, each half a list of case results or null. A case result, in the document's own format, is a settled record as seven tab-separated fields (rune, stance, entry, exit, comma-joined adjustments, junction, extension, with an empty field for a missing height) or a refusal object `{"raise": bucket, "message": text}`, which that file's `case_outcome` reads."""
     return json.dumps(
         {
             "format": OUTGOING_ANSWERS_FORMAT,

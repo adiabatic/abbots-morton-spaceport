@@ -30,7 +30,6 @@ from engine.pipeline import (
     row_delta,
     run_build,
     run_build_gates,
-    settle,
     spec_load,
 )
 from engine.pipeline import table as table_module
@@ -152,7 +151,6 @@ class TestTheInvocationInterface:
         assert "--candidacy-prospect" in arguments
         assert "--follower-prefer-slots-off" in arguments
         assert "--deep-classes-off" not in arguments
-        assert "--settled-only" not in arguments
 
     def test_settle_cases_refuses_a_result_for_a_different_case_line(self, monkeypatch, tmp_path):
         """Each output line must begin with its case line's exact bytes followed by a tab. A result for another case line fails, and so does a result with no tab after its case line."""
@@ -581,99 +579,20 @@ class TestTheInvocationInterface:
             stderr = b""
 
         monkeypatch.setattr(kernel_exec, "_run_kernel", lambda *arguments, **rest: Finished())
-        with pytest.raises(SettleError) as raised:
-            kernel_exec.settle_windows(SPEC, [case], frozenset())
-        assert raised.value.bucket == "E-UNREACHABLE"
-        assert str(raised.value) == message
-        assert not isinstance(raised.value, kernel_exec.KernelRunError)
         with pytest.raises(SettleError) as traced:
             kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)
         assert traced.value.bucket == "E-UNREACHABLE"
         assert str(traced.value) == message
+        assert not isinstance(traced.value, kernel_exec.KernelRunError)
 
-    def test_settled_only_is_included_in_the_argv_settle_windows_builds_and_no_other(self, monkeypatch):
-        """Only `settle_windows` passes `--settled-only` and gets the seven-field case result. `settle_cases` and `settle_sequences` get the full trace, because their callers need the ranking."""
-        case = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsMay"), (EDGE,) * 4)
-        record = {"cell": ["qsMay", "full", None, None, []], "junction": None, "extension": 0}
-        trace = {
-            "settled": record,
-            "prospect": 0,
-            "joint_tiebreak": False,
-            "notes": [],
-            "fired": [],
-            "decided_stage": "only-candidate",
-            "runner_up": None,
-            "ranked": [],
-            "eliminations": [],
-        }
-        calls = []
-
-        def run(arguments, verb, stdin=None, *, timeout):
-            calls.append(arguments)
-            result = (
-                "qsMay\tfull\t\t\t\t\t0"
-                if "--settled-only" in arguments
-                else json.dumps(trace, separators=(",", ":"))
-            )
-
-            class Finished:
-                returncode = 0
-                stdout = (case + "\t" + result + "\n").encode()
-                stderr = b""
-
-            return Finished()
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel", run)
-        settled = kernel_exec.settle_windows(SPEC, [case], frozenset())[0]
-        assert settled is not None and settled.cell.rune == "qsMay"
-        assert kernel_exec.settle_cases(SPEC, [case], frozenset())[0] == trace
-        traces = kernel_exec.settle_sequences(SPEC, [((RightToken("letter", "qsMay"),), frozenset())])[0]
-        assert traces[0].settled is settled
-        assert ["--settled-only" in arguments for arguments in calls] == [True, False, False]
-
-    def test_the_settled_only_case_result_is_the_traces_own_settled_record(self):
-        """Through the real binary over the mini alphabet: for every window of every text up to length three, `settle_windows` returns the same `Settled` object that `settle_sequences` reads from that window's trace. Checking identity, not equality, shows that both decoders intern into one table."""
-        guard = kernel_exec.guard_sweep(SPEC)
-        alphabet = sorted(ch for ch in conform.spec_alphabet(SPEC) if ord(ch) >= 0xE650)
-        texts = [
-            "".join(combo) for length in (1, 2, 3) for combo in itertools.product(alphabet, repeat=length)
-        ]
-        requests = [
-            (
-                settle.form_ligatures(
-                    SPEC, settle.tokens_from_codepoints(SPEC, [ord(ch) for ch in text]), guard
-                ),
-                frozenset(),
-            )
-            for text in texts
-        ]
-        traced = kernel_exec.settle_sequences(SPEC, requests)
-        cases = []
-        expected = []
-        for (tokens, _features), traces in zip(requests, traced):
-            left = LeftContext("edge")
-            for position, (token, trace) in enumerate(zip(tokens, traces)):
-                rights = tuple(
-                    tokens[index] if index < len(tokens) else EDGE
-                    for index in range(position + 1, position + 5)
-                )
-                cases.append(kernel_exec.case_line(left, token, rights))
-                expected.append(trace.settled)
-                left = LeftContext("letter", trace.settled)
-        settled = kernel_exec.settle_windows(SPEC, cases, frozenset())
-        assert len(settled) == len(expected) > len(texts)
-        assert all(got is want for got, want in zip(settled, expected))
-
-    def test_a_forged_left_record_survives_the_case_line_both_ways(self):
-        """The seven left-record fields pass through the case line intact. A left with adjustments, a junction, and a nonzero extension comes back as the same record under both result formats. Where the crate refuses such a left, the E-UNACCEPTED-EXIT message, the only place the left's full `cell_label` is written out with its adjustments, is identical under both formats and names every adjustment."""
-        joined = LeftContext(
-            "letter",
-            Settled(
-                CellId("qsMay", "full", None, "x-height", ("locked", "en-ext-1")),
-                junction="x-height",
-                extension=1,
-            ),
+    def test_a_forged_left_record_survives_the_case_line(self):
+        """The seven left-record fields pass through the case line intact, and the crate settles the window after that left: ·It enters at the x-height, which it does after this ·May only when the left's record says the junction is there (with no junction, ·It settles with no entry). Where the crate refuses such a left, the E-UNACCEPTED-EXIT message, the only place the left's full `cell_label` is written out with its adjustments, names every adjustment."""
+        forged = Settled(
+            CellId("qsMay", "full", None, "x-height", ("locked", "en-ext-1")),
+            junction="x-height",
+            extension=1,
         )
+        joined = LeftContext("letter", forged)
         case = kernel_exec.case_line(joined, RightToken("letter", "qsIt"), (EDGE,) * 4)
         assert case.split("\t")[: kernel_exec.CASE_INPUT_FIELD] == [
             "letter",
@@ -686,9 +605,12 @@ class TestTheInvocationInterface:
             "1",
         ]
         assert case.split("\t")[kernel_exec.CASE_INPUT_FIELD] == "qsIt"
-        settled = kernel_exec.settle_windows(SPEC, [case], frozenset())[0]
         traced = kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)[0]
-        assert settled is traced.settled
+        assert traced.settled.cell == CellId("qsIt", "sole", "x-height", None, ())
+        unjoined = LeftContext("letter", replace(forged, junction=None))
+        case = kernel_exec.case_line(unjoined, RightToken("letter", "qsIt"), (EDGE,) * 4)
+        traced = kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)[0]
+        assert traced.settled.cell == CellId("qsIt", "sole", None, None, ())
         unaccepted = LeftContext(
             "letter",
             Settled(
@@ -696,61 +618,10 @@ class TestTheInvocationInterface:
             ),
         )
         case = kernel_exec.case_line(unaccepted, RightToken("letter", "qsIt"), (EDGE,) * 4)
-        with pytest.raises(SettleError) as fields:
-            kernel_exec.settle_windows(SPEC, [case], frozenset())
         with pytest.raises(SettleError) as trace:
             kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)
-        assert str(fields.value) == str(trace.value)
-        assert fields.value.bucket == trace.value.bucket == "E-UNREACHABLE"
-        assert "locked" in str(fields.value) and "en-ext-1" in str(fields.value)
-
-    def test_settle_windows_returns_one_settled_per_case_in_the_order_given(self, monkeypatch):
-        """`settle_windows` returns one `Settled` per case, in the order given, and splits the cases into invocations of at most `batch` windows (`SETTLE_WINDOW_BATCH` by default)."""
-        sizes = []
-        original = kernel_exec._settle_cases
-
-        def recording(spec_path, cases, features, modes=None, decode=None, settled_only=False):
-            sizes.append(len(cases))
-            assert settled_only
-            return original(spec_path, cases, features, modes, decode, settled_only)
-
-        monkeypatch.setattr(kernel_exec, "_settle_cases", recording)
-        names = ("qsMay", "qsIt", "qsTea", "qsDay", "qsOy")
-        cases = [
-            kernel_exec.case_line(LeftContext("edge"), RightToken("letter", name), (EDGE,) * 4)
-            for name in names
-        ]
-        settled = kernel_exec.settle_windows(SPEC, cases, frozenset(), batch=2)
-        assert [None if outcome is None else outcome.cell.rune for outcome in settled] == list(names)
-        assert sizes == [2, 2, 1]
-
-    def test_settle_windows_can_give_none_for_a_refusal_and_keep_the_batch(self, monkeypatch):
-        """With `on_error="drop"`, a refused case gets `None` in its slot and every other case decodes as usual, in order. This lets a caller prefill windows it may never read without one refusal failing the batch. The stubbed case results are settled-only tab records with one JSON refusal among them, so the test also checks that a refusal is recognized by its leading brace."""
-        names = ("qsMay", "qsIt", "qsTea")
-        cases = [
-            kernel_exec.case_line(LeftContext("edge"), RightToken("letter", name), (EDGE,) * 4)
-            for name in names
-        ]
-        results = [f"{name}\tfull\t\t\t\t\t0" for name in names]
-        results[1] = json.dumps(
-            {"raise": "E-AMBIGUOUS", "message": "qsIt: two candidates tie at every stage"},
-            separators=(",", ":"),
-        )
-
-        class Finished:
-            returncode = 0
-            stdout = ("".join(f"{case}\t{result}\n" for case, result in zip(cases, results))).encode()
-            stderr = b""
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel", lambda *arguments, **rest: Finished())
-        settled = kernel_exec.settle_windows(SPEC, cases, frozenset(), on_error="drop")
-        assert [None if outcome is None else outcome.cell.rune for outcome in settled] == [
-            "qsMay",
-            None,
-            "qsTea",
-        ]
-        with pytest.raises(SettleError):
-            kernel_exec.settle_windows(SPEC, cases, frozenset())
+        assert trace.value.bucket == "E-UNREACHABLE"
+        assert "locked" in str(trace.value) and "en-ext-1" in str(trace.value)
 
     def test_one_spec_is_dumped_once_however_many_calls_read_it(self, monkeypatch, tmp_path):
         """The guard sweep and every settlement batch for one spec read one `spec.json`, written once per process. A pool worker handed its parent's dump (`adopt_spec_dump`) writes none, and the parent's file outlives the adopted entry's eviction, since the parent owns it."""
@@ -1286,7 +1157,7 @@ class TestKernInventory:
 
 
 class TestLigatureOutgoing:
-    """`ligature_outgoing` and `ligature_projections`, the crate's ligature outgoing check, as plain data; engine/test_ligature_outgoing_check.py and engine/test_ligature_outgoing_parity.py hold the check to the Python one."""
+    """`ligature_outgoing`, the crate's ligature outgoing check, as plain data; engine/test_ligature_outgoing_check.py runs the check's scenarios through `ligature_outgoing_check.validate_ligature_outgoing`."""
 
     MAPPINGS = [kernel_io.OutgoingMapping("AB", "joined", source="hook")]
     CLEAN = b'{"mappings":1,"windows":384}\n'
@@ -1314,8 +1185,10 @@ class TestLigatureOutgoing:
         )
 
     @classmethod
-    def _answered(cls, monkeypatch, stdout: bytes, returncode: int = 0, answers=None, modes=None):
-        """Run `ligature_outgoing` over the synthetic spec and its one mapping under `default`, at three threads and with `answers` given, against a stubbed `ligature-outgoing` that exits `returncode` with `stdout`. Return what it returns beside the arguments the stub ran with and every input the stub read, by label."""
+    def _answered(
+        cls, monkeypatch, stdout: bytes, returncode: int = 0, answers=None, modes=None, stderr=None
+    ):
+        """Run `ligature_outgoing` over the synthetic spec and its one mapping under `default`, at three threads and with `answers` given, against a stubbed `ligature-outgoing` that exits `returncode` with `stdout`, and with `stderr` if given, else nothing on a clean exit and a failure line on any other. Return what it returns beside the arguments the stub ran with and every input the stub read, by label."""
         from engine.tools.peak_rss import ReapedPeaks
 
         calls = []
@@ -1331,8 +1204,8 @@ class TestLigatureOutgoing:
             calls.append((arguments, read))
             pipes.close_read_ends()
             pipes.finish(verb, returncode)
-            stderr = b"" if returncode == 0 else b"the stub's failure"
-            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(7, 7, 0.1)
+            written = stderr if stderr is not None else b"" if returncode == 0 else b"the stub's failure"
+            return subprocess.CompletedProcess(arguments, returncode, stdout, written), ReapedPeaks(7, 7, 0.1)
 
         monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
         monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
@@ -1397,6 +1270,8 @@ class TestLigatureOutgoing:
             MISMATCH.replace(b',"left":"zwnj"', b""),
             b'{"refusal":{"bucket":"E-AMBIGUOUS"}}\n',
             b'{"refusal":"E-AMBIGUOUS"}\n',
+            b'{"mappings":2,"windows":384}\n',
+            b'{"mappings":0,"windows":0}\n',
         ],
         ids=[
             "not JSON",
@@ -1411,10 +1286,12 @@ class TestLigatureOutgoing:
             "a mismatch without its left",
             "a refusal without its message",
             "a refusal that is no object",
+            "more mappings than were sent",
+            "fewer mappings than were sent",
         ],
     )
     def test_an_answer_that_is_not_a_verdict_is_refused(self, monkeypatch, stdout):
-        """An answer that does not parse, counts that are not two counts, a mismatch that is not the nine fields with four slots and two different junctions, a refusal that is not a bucket and a message, and an answer that is not one line raise `KernelRunError`."""
+        """An answer that does not parse, counts that are not two counts or that count other than the one mapping sent, a mismatch that is not the nine fields with four slots and two different junctions, a refusal that is not a bucket and a message, and an answer that is not one line raise `KernelRunError`."""
         with pytest.raises(kernel_exec.KernelRunError, match="ligature-outgoing"):
             self._answered(monkeypatch, stdout)
 
@@ -1427,9 +1304,18 @@ class TestLigatureOutgoing:
         with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on ligature-outgoing"):
             self._answered(monkeypatch, b"", returncode=1)
 
-    def test_the_real_binary_checks_the_synthetic_ligature_and_answers_its_projections(self):
-        """The built binary checks the synthetic ligature clean, and reports the baseline junction a local refusal before C loses; without settling, it answers `_right_windows`' windows and the dumps of `_projection_pair`'s projections. A mapping the spec does not resolve fails the run."""
-        from engine.pipeline.ligature_outgoing_check import _projection_pair, _right_windows
+    def test_anything_on_stderr_fails_a_clean_exit(self, monkeypatch):
+        """A clean exit with a well-formed answer still raises `KernelRunError` when the crate wrote to standard error, quoting what it wrote; whitespace alone is nothing written."""
+        with pytest.raises(
+            kernel_exec.KernelRunError,
+            match=r"^the kernel wrote to stderr on a clean ligature-outgoing exit: a stray warning$",
+        ):
+            self._answered(monkeypatch, self.CLEAN, stderr=b"a stray warning\n")
+        answer, _calls = self._answered(monkeypatch, self.CLEAN, stderr=b"\n")
+        assert (answer.mappings, answer.windows) == (1, 384)
+
+    def test_the_real_binary_checks_the_synthetic_ligature(self):
+        """The built binary checks the synthetic ligature clean over every window, every pair of its runes and the four boundaries after each boundary, and reports the baseline junction a local refusal before C loses. A mapping the spec does not resolve fails the run."""
         from engine.pipeline.model import Condition, PolicyRecord, When
 
         spec = self._synthetic()
@@ -1444,13 +1330,6 @@ class TestLigatureOutgoing:
             None,
             "C",
         )
-        windows, dumps = kernel_exec.ligature_projections(spec, self.MAPPINGS, ["default"])
-        assert windows == [
-            tuple(token.rune or token.kind for token in window) for window in _right_windows(spec)
-        ]
-        rune = spec.runes["AB"]
-        projections = _projection_pair(spec, rune, rune.stances["joined"], {"stance": "hook"})
-        assert dumps == [tuple(kernel_io.spec_json(projected) for projected in projections)]
         with pytest.raises(kernel_exec.KernelRunError, match="AB has no stance wide"):
             kernel_exec.ligature_outgoing(spec, [kernel_io.OutgoingMapping("AB", "wide")], ["default"])
 

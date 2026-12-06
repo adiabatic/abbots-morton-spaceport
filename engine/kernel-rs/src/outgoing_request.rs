@@ -3,7 +3,7 @@
 //! The request is one JSON object with three keys, in this order:
 //!
 //! - `format`: [`OUTGOING_REQUEST_FORMAT`].
-//! - `configs`: the configurations to check, each a token in `--configs=` form, in the order the check visits them (`conform.ACCEPTANCE_CONFIGS` less the ones the spec does not support, the cosmetic ones and the ones under the isolated overlay, as `ligature_outgoing_check` picks them).
+//! - `configs`: the configurations to check, each a token in `--configs=` form, in the order the check visits them (`conform.ACCEPTANCE_CONFIGS` less the ones the spec does not support, the cosmetic ones and the ones under the isolated overlay, as `ligature_outgoing_check.checked_configurations` picks them).
 //! - `mappings`: one `{"ligature":…,"stance":…,"source":…,"exceptions":[…],"replacements":{…}}` for each ligature stance whose `outgoing:` declares no blanket `exception`, in the spec's rune order and then the ligature's stance order: the ligature and the stance, as the spec's rune and stance keys name them; `source`, the trailing component's stance the declaration names, or `null` where it names none, which [`crate::ligature_outgoing`] reads as the trailing component's first stance; the declaration's `exceptions` keys in its order (their reasons are the spec loader's and stay out); and its `replacements`, each excepted source policy path with the local record that stands for it.
 //!
 //! The parser is as strict as [`crate::parse`]: every object carries exactly its fields, and it refuses a configuration listed twice, a ligature stance mapped twice and an exception named twice, none of which `kernel_io` writes. Whether the names fit the spec is [`crate::ligature_outgoing::Check::new`]'s to check.
@@ -46,7 +46,7 @@ pub struct Declaration {
     pub replacements: Vec<(String, String)>,
 }
 
-/// A canned-answer document: for each mapping, each configuration and each of the two projections (the ligature as authored, then the ligature carrying its source's outgoing stroke), the case results of the windows in the check's order, or `None` for a projection it does not answer. A case result is what `settle-cases --settled-only` writes after a case line: the settled record as seven tab-separated fields, or a refusal object. The canned answers stand in for the engine, as a test's stand-in settler stands in for `settle-cases` (`ligature_outgoing_parity`).
+/// A canned-answer document: for each mapping, each configuration and each of the two projections (the ligature as authored, then the ligature carrying its source's outgoing stroke), the case results of the windows in the check's order, or `None` for a projection it does not answer. A case result, in this document's own format, is a settled record as seven tab-separated fields or a refusal object ([`case_outcome`] reads both). The canned answers stand in for the engine, which is how a test hands the check a stand-in settler.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CannedAnswers {
     pub answers: Vec<Vec<[Option<Vec<String>>; 2]>>,
@@ -204,13 +204,18 @@ pub fn parse_answers(input: &str) -> Result<CannedAnswers, IngestError> {
     Ok(CannedAnswers { answers })
 }
 
-/// Reads one case result in the shape `settle-cases --settled-only` writes it ([`crate::cases`]): seven tab-separated fields (rune, stance, entry, exit, comma-joined adjustments, junction, extension), of which the junction is read and the extension must be an integer, or a refusal object `{"raise":…,"message":…}`, which starts with `{`.
+/// Reads one case result in the canned-answer document's own format ([`CannedAnswers`]): a settled record as exactly seven tab-separated fields (rune, stance, entry, exit, comma-joined adjustments, junction, extension, with an empty field for a missing height), of which the junction is read and the extension must be an integer, or a refusal object `{"raise": bucket, "message": text}` with those two fields and no others, which starts with `{`.
 pub fn case_outcome(result: &str) -> Result<CaseOutcome<'_>, String> {
     if result.starts_with('{') {
         let value: Value = serde_json::from_str(result)
             .map_err(|error| format!("the case result {result:?} is not JSON: {error}"))?;
-        let refused = Record::open_as(&value, "refusal", &["raise", "message"], "cases.rs writes")
-            .map_err(|error| error.to_string())?;
+        let refused = Record::open_as(
+            &value,
+            "refusal",
+            &["raise", "message"],
+            "a canned refusal holds",
+        )
+        .map_err(|error| error.to_string())?;
         return Ok(CaseOutcome::Refused {
             bucket: refused
                 .take("raise", string)
@@ -385,11 +390,11 @@ mod tests {
         );
     }
 
-    /// A settled record's junction is its sixth field, empty for none, and a refusal is its bucket and message; anything else is an error.
+    /// A settled record is exactly seven fields, of which the sixth is the junction, empty for none, and the seventh an integer extension; a refusal is its bucket and message and nothing else; anything else is an error.
     #[test]
     fn a_case_result_is_a_settled_records_junction_or_a_refusal() {
         assert_eq!(
-            case_outcome("qsPea\thalf\t\tbaseline\t\tbaseline\t0"),
+            case_outcome("qsPea\thalf\tx-height\ttop\tlocked,en-ext-1\tbaseline\t1"),
             Ok(CaseOutcome::Settled {
                 junction: Some("baseline")
             })
@@ -406,7 +411,13 @@ mod tests {
             })
         );
         assert!(case_outcome("qsPea\thalf").is_err());
+        assert!(case_outcome("qsPea\thalf\t\t\t\t0").is_err());
+        assert!(case_outcome("qsPea\thalf\t\t\t\t\t0\t0").is_err());
         assert!(case_outcome("qsPea\thalf\t\t\t\t\tone").is_err());
         assert!(case_outcome(r#"{"raise":"E-AMBIGUOUS"}"#).is_err());
+        assert_eq!(
+            case_outcome(r#"{"raise":"E-AMBIGUOUS","message":"two left","settled":null}"#),
+            Err("a refusal carries exactly the fields a canned refusal holds: missing [], unknown [\"settled\"]".to_owned())
+        );
     }
 }

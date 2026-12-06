@@ -1,6 +1,6 @@
-"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests, resolves the kern stage's records, builds the kern inventory, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
+"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests, resolves the kern stage's records, builds the kern inventory, runs the ligature outgoing check, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
 
-The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases`, `settle_windows` or `settle_sequences`.
+The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases` or `settle_sequences`.
 
 The build is `cargo build --release` against the crate's manifest. Release is the only profile anything in the repository runs: the pipeline and the spec-echo test in `engine/test_kernel_io.py` both run `target/release/ams-kernel`, and a debug binary is too slow to substitute for it. A machine without `cargo` gets a `KernelBuildError` that says how to install it. `ensure_built` builds once per process, and every caller in the process shares that build. `make kernel-build` runs the same build by hand through `main`. `binary_sha256` hashes the binary that build left, for the table-reuse record's key (`run_build.table_reuse_lines`).
 
@@ -18,11 +18,13 @@ The table build's width is limited by memory, because a live configuration holds
 
 `kern_inventory` builds the kern inventory (`kern_inventory.build_inventory`, which a build's `kern_inventory.write_inventory` runs): one `kern-inventory` process reads what `resolve-kern` reads and the request's inventory section, resolves the records again, finds every witness, settling each candidate text through one settled-window walk per configuration that it keeps for the run, and answers a summary line and then the document's bytes, which `KernInventory` carries beside the process's resident peak. A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.settle_answers_json`).
 
+`ligature_outgoing` is the ligature outgoing check (`ligature_outgoing_check.validate_ligature_outgoing`, whose module docstring says which builds run it): one `ligature-outgoing` process reads the spec dump and the request (`kernel_io.outgoing_request_json`: each mapped ligature stance's `outgoing:` declaration and the configurations to check), each on a pipe of its own, builds each mapping's two projections, settles every window under both in process at the width it is handed, and answers one line, the counts of a clean check, the first mismatch or the first refusal outside `E-UNREACHABLE`, which `LigatureOutgoing` carries beside the process's resident peak. A clean answer must count the mappings it was sent. A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.outgoing_answers_json`).
+
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
 
-The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement, every named configuration in one process. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_windows` asks the crate for the settled record alone (seven tab-separated fields under `--settled-only`) and decodes each straight to a `Settled`. The conform walker and the ligature outgoing check use it because they need only outcomes, not traces. Its `on_error` argument lets a caller prefilling windows it may never read get `None` for a refused window and keep the rest of the batch, and its `tolerate` argument gives `None` for only the refusal buckets it names. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
+The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement, every named configuration in one process. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
 
-The codecs between the transport lines and the pipeline's model types live here too, because every settlement caller needs them: `case_line` for case lines, and `trace_of` and `_settled_of_fields` for case results. A window the crate refuses returns `{raise, message}`. That becomes a `settle.SettleError` carrying the crate's error code as its bucket and its message verbatim, so a caller can sort refusals without parsing text. Any other malformed case result means the kernel interface itself is wrong and raises `KernelRunError`.
+The codecs between the transport lines and the pipeline's model types live here too, because every settlement caller needs them: `case_line` for case lines, and `trace_of` for case results. A window the crate refuses returns `{raise, message}`. That becomes a `settle.SettleError` carrying the crate's error code as its bucket and its message verbatim, so a caller can sort refusals without parsing text. Any other malformed case result means the kernel interface itself is wrong and raises `KernelRunError`.
 
 Every invocation is waited for up to a limit, and one that has not answered by then is killed and raises `KernelRunError` (`_run_kernel`'s `timeout`). The verbs that answer in seconds or minutes at any alphabet size wait `TIMEOUT`. `build-tables` and `replay-strings` grow with the alphabet, so each derives its limit at the call from the size of the spec's alphabet (`build_tables_timeout`, `replay_timeout`), and neither waits less than `TIMEOUT`.
 
@@ -237,8 +239,6 @@ GUARD_TAIL_TOKENS = {
 FormationGuard = settle.FormationGuard
 # How many windows one `settle-cases` invocation takes on the sequence path, where every case result is a whole decoded trace. A spawn with its spec load costs about nine milliseconds and a case about fifteen microseconds to settle and serialize, so at this size the spawn is under a quarter of a batch's kernel time, while the decoded traces, each under a kilobyte of text, stay bounded.
 SETTLE_CASE_BATCH_SIZE = 2048
-# The same bound for `settle_windows`, where a case result decodes to a `Settled` only. It is eight times the trace batch because a settled record costs a fraction of a trace's memory. At this size the spawn is under a twentieth of a batch's kernel time, so a larger batch gains nothing measurable (issue #153 measured it).
-SETTLE_WINDOW_BATCH = 16384
 
 _BUILT = False
 # The stamp for a window enumeration that is not kept. `build-tables` always writes the windows payload, whose head is where a caller reads the rules and cells back from, and always requires a stamp for that head. A caller with no fingerprint over the rune files has no stamp to give, so it passes this word and keeps no payload: `run_build.build_tables` keeps the head from its pipe and drops the rest as it arrives, and this module's `build_tables` reads a payload file in a scratch directory it deletes, so the word never reaches an artifact.
@@ -1319,14 +1319,11 @@ def _settle_cases(
     features: frozenset[str],
     modes: SettlementModes | None = None,
     decode=_json_result,
-    settled_only: bool = False,
 ):
-    """Run `settle-cases` over the already-dumped spec with the case lines on its stdin, and check that the kernel returned one case result per case line without changing or reordering any. The check is on bytes: the crate echoes each case line verbatim before its result, so an output line must start with its own case line and a tab, and the case line is never parsed back. A case line the crate cannot read makes it exit with an error instead of settling. `decode` reads one case result's text (everything after that tab) into whatever the caller keeps, the parsed JSON by default. It runs once per distinct case result text in the batch, since identical case results decode to the same value. That keeps a batch's Python cost proportional to the distinct case results: the review corpus's windows overlap heavily, so much of every batch repeats a trace already decoded. `settled_only` asks for the settled record's seven fields instead of the trace, which `settle_windows` reads through `_settled_of_fields`."""
+    """Run `settle-cases` over the already-dumped spec with the case lines on its stdin, and check that the kernel returned one case result per case line without changing or reordering any. The check is on bytes: the crate echoes each case line verbatim before its result, so an output line must start with its own case line and a tab, and the case line is never parsed back. A case line the crate cannot read makes it exit with an error instead of settling. `decode` reads one case result's text (everything after that tab) into whatever the caller keeps, the parsed JSON by default. It runs once per distinct case result text in the batch, since identical case results decode to the same value. That keeps a batch's Python cost proportional to the distinct case results: the review corpus's windows overlap heavily, so much of every batch repeats a trace already decoded."""
     arguments = [str(BINARY), "settle-cases", str(spec_path), "-"]
     if features:
         arguments.append(f"--features={','.join(sorted(features))}")
-    if settled_only:
-        arguments.append("--settled-only")
     arguments.extend(settlement_flags(modes))
     finished = _run_kernel(
         arguments, "settle-cases", "".join(line + "\n" for line in cases).encode(), timeout=TIMEOUT
@@ -1370,14 +1367,13 @@ def _settle_batch(
     features: frozenset[str],
     modes: SettlementModes | None,
     decode,
-    settled_only: bool = False,
 ) -> list:
     """Settle one batch in one invocation. The spec dump is the memoized one, and the case lines go over a pipe, so a batch writes no file."""
     if not cases:
         return []
     spec_path = _spec_dump(spec)
     ensure_built()
-    return _settle_cases(spec_path, cases, frozenset(features), modes, decode, settled_only)
+    return _settle_cases(spec_path, cases, frozenset(features), modes, decode)
 
 
 def settle_cases(
@@ -1387,7 +1383,7 @@ def settle_cases(
     modes: SettlementModes | None = None,
     decode=None,
 ) -> list:
-    """Settle a batch of windows through the crate in one invocation. The cases are case lines (`case_line` builds one), and each case result is the crate's whole trace. Without `decode`, the list holds each window's parsed result, which `trace_of` reads into a `TransitionTrace`. With `decode`, it holds what `decode` returned for each parsed result (`settle_sequences` wants a trace or a refusal), decoded once per distinct result in the batch (`_settle_cases`), so a caller that wants one model value per window never builds a list of result dictionaries. A caller that wants only the settled record should use `settle_windows`, which asks the crate for that record instead of a trace. `modes` names the settlement mode set; without it the process's defaults apply."""
+    """Settle a batch of windows through the crate in one invocation. The cases are case lines (`case_line` builds one), and each case result is the crate's whole trace. Without `decode`, the list holds each window's parsed result, which `trace_of` reads into a `TransitionTrace`. With `decode`, it holds what `decode` returned for each parsed result (`settle_sequences` wants a trace or a refusal), decoded once per distinct result in the batch (`_settle_cases`), so a caller that wants one model value per window never builds a list of result dictionaries. `modes` names the settlement mode set; without it the process's defaults apply."""
     if decode is None:
         return _settle_batch(spec, cases, features, modes, _json_result)
     return _settle_batch(spec, cases, features, modes, lambda text: decode(_json_result(text)))
@@ -1486,7 +1482,7 @@ def _elimination_of(row) -> settle.Elimination:
 
 
 def settled_of_row(row) -> Settled:
-    """Decode one settled record in the crate's JSON form (`types::settled_json`), `{"cell": [rune, stance, entry, exit, [adjustments]], "junction": …, "extension": …}`, to an interned `Settled`. A `settle-cases` trace carries this shape under `settled`. The interning key is `(rune, stance, entry, exit, adjustments, junction, extension)` with each absent height `None`. `_settled_of_fields` builds the same key from the tab-separated form, so a record read from either result shape is the same object."""
+    """Decode one settled record in the crate's JSON form (`types::settled_json`), `{"cell": [rune, stance, entry, exit, [adjustments]], "junction": …, "extension": …}`, to an interned `Settled`. A `settle-cases` trace carries this shape under `settled`. The interning key is `(rune, stance, entry, exit, adjustments, junction, extension)` with each absent height `None`, so every trace that settles to one record shares one object."""
     if not isinstance(row, Mapping) or set(row) != {"cell", "junction", "extension"}:
         raise KernelRunError(f"the kernel spelled a malformed settled record: {row!r}")
     cell_row = row["cell"]
@@ -1512,41 +1508,6 @@ def _settled_of(result) -> Settled:
         raise KernelRunError(f"settle-cases returned a malformed result: {result!r}")
     _refusal(result)
     return settled_of_row(result.get("settled"))
-
-
-# The number of fields in a settled-only case result, in `types::settled_fields` order: the same seven a case line uses for its left record.
-_SETTLED_FIELDS = 7
-
-
-def _settled_of_fields(text: str) -> Settled:
-    """Decode one settled-only case result to an interned `Settled`. The result is seven tab-separated fields (rune, stance, entry, exit, comma-joined adjustments, junction, extension, with a height empty where there is none), or, starting with `{`, the crate's refusal object, which `_refusal` raises as it does for a trace. The interning key is the one `settled_of_row` builds, so a record read from either result shape is the same object."""
-    if text.startswith("{"):
-        result = _json_result(text)
-        if not isinstance(result, Mapping):
-            raise KernelRunError(f"settle-cases returned a malformed result: {result!r}")
-        _refusal(result)
-        raise KernelRunError(f"settle-cases returned an object for a settled-only case line: {text!r}")
-    fields = text.split("\t")
-    if len(fields) != _SETTLED_FIELDS:
-        raise KernelRunError(f"the kernel spelled a malformed settled record: {text!r}")
-    rune, stance, entry, exit_height, adjustments, junction, extension = fields
-    try:
-        extension_value = int(extension)
-    except ValueError:
-        raise KernelRunError(f"the kernel spelled a malformed settled record: {text!r}") from None
-    entry_height = entry or None
-    exit_height = exit_height or None
-    adjustment_tokens = tuple(adjustments.split(",")) if adjustments else ()
-    junction_height = junction or None
-    return _interned(
-        _SETTLED,
-        (rune, stance, entry_height, exit_height, adjustment_tokens, junction_height, extension_value),
-        lambda: Settled(
-            CellId(rune, stance, entry_height, exit_height, adjustment_tokens),
-            junction_height,
-            extension_value,
-        ),
-    )
 
 
 def _provenance_of(pointer) -> Provenance | None:
@@ -1598,49 +1559,12 @@ def trace_of(result) -> settle.TransitionTrace:
     )
 
 
-def _tolerated_settled_fields(text: str, buckets: frozenset[str] | None = None) -> Settled | None:
-    """`_settled_of_fields`, returning `None` for a refusal instead of raising: any refusal when `buckets` is `None`, otherwise only a refusal whose bucket `buckets` names, with any other refusal still raised. Only the crate's own refusal is caught: a malformed case result still raises `KernelRunError`, because it means the kernel interface is wrong, not the window."""
-    try:
-        return _settled_of_fields(text)
-    except settle.SettleError as error:
-        if buckets is not None and error.bucket not in buckets:
-            raise
-        return None
-
-
 def _trace_or_refusal(result) -> settle.TransitionTrace | settle.SettleError:
     """`trace_of`, returning a refusal instead of raising it, so `settle_sequences` raises a refusal only after `_settle_cases` has checked every line of the batch. A malformed case result still raises `KernelRunError`."""
     try:
         return trace_of(result)
     except settle.SettleError as error:
         return error
-
-
-def settle_windows(
-    spec: ResolvedSpec,
-    cases: Sequence[str],
-    features: frozenset[str],
-    batch: int = SETTLE_WINDOW_BATCH,
-    modes: SettlementModes | None = None,
-    on_error: str = "raise",
-    tolerate: frozenset[str] = frozenset(),
-) -> list[Settled | None]:
-    """One `Settled` per case, in the order the cases were given, decoded directly from each output line. The conform walker and the ligature outgoing check use this: they keep only each window's outcome, so it asks the crate for the settled record alone (`--settled-only`, seven tab-separated fields) instead of a trace whose ranking nothing reads. `batch` limits how many windows one invocation takes.
-
-    `on_error="raise"` raises a refusal from the batch that met it, with the crate's message naming the left and the input, except that a refusal whose bucket `tolerate` names gives `None`. The ligature outgoing check tolerates `E-UNREACHABLE` this way, because a window no candidate can settle is a missing capability to it, while any other refusal is a fault it must report. `on_error="drop"` puts `None` in the slot of every refused case and decodes every other line as usual. A caller that settles windows it did not choose (the witness stage, which prefills every candidate string it might read) wants the other results, and wants a refusal to surface only where something reads that window. A malformed case result means the kernel interface is wrong, not the window, and raises `KernelRunError` in either mode.
-    """
-    if on_error == "drop":
-        decode = _tolerated_settled_fields
-    elif tolerate:
-        decode = lambda text: _tolerated_settled_fields(text, tolerate)
-    else:
-        decode = _settled_of_fields
-    out: list[Settled | None] = []
-    for start in range(0, len(cases), batch):
-        out.extend(
-            _settle_batch(spec, cases[start : start + batch], features, modes, decode, settled_only=True)
-        )
-    return out
 
 
 @dataclass
@@ -2203,9 +2127,8 @@ def _outgoing_output(
     configs: Sequence[str],
     flags: Sequence[str],
     answers: bytes | None = None,
-    timings: bool = False,
 ) -> tuple[bytes, ReapedPeaks]:
-    """Run `ligature-outgoing` over the spec dump (`kernel_io.spec_bytes`) and the request (`kernel_io.outgoing_request_json`, on its standard input), each through a pipe it inherits (`_InheritedPipes`), with the canned-answer document `answers` on a pipe of its own named by `--settle-answers=` and `flags` after the two positionals, and return its standard output beside the process's peaks (`_run_kernel_reaped`). With `timings`, the crate's `[t]` lines are copied to this process's stderr. A failure the CLI contract distinguishes raises `KernelRunError`."""
+    """Run `ligature-outgoing` over the spec dump (`kernel_io.spec_bytes`) and the request (`kernel_io.outgoing_request_json`, on its standard input), each through a pipe it inherits (`_InheritedPipes`), with the canned-answer document `answers` on a pipe of its own named by `--settle-answers=` and `flags` after the two positionals, and return its standard output beside the process's peaks (`_run_kernel_reaped`). A failure the CLI contract distinguishes raises `KernelRunError`."""
     ensure_built()
     inputs: dict[str, Callable[[int], None]] = {
         "spec": _feed_bytes(kernel_io.spec_bytes(spec)),
@@ -2217,8 +2140,6 @@ def _outgoing_output(
         arguments = [str(BINARY), "ligature-outgoing", pipes.path("spec"), "-", *flags]
         if answers is not None:
             arguments.append(f"--settle-answers={pipes.path('answers')}")
-        if timings:
-            arguments.append("--timings")
         finished, peaks = _run_kernel_reaped(arguments, "ligature-outgoing", timeout=TIMEOUT, pipes=pipes)
     errors = finished.stderr.decode(errors="replace").strip()
     if finished.returncode == 2:
@@ -2227,7 +2148,8 @@ def _outgoing_output(
         )
     if finished.returncode != 0:
         raise KernelRunError(f"the kernel exited {finished.returncode} on ligature-outgoing: {errors}")
-    _forward_stderr(errors, timings, arguments, verb="ligature-outgoing")
+    if errors:
+        raise KernelRunError(f"the kernel wrote to stderr on a clean ligature-outgoing exit: {errors}")
     return finished.stdout, peaks
 
 
@@ -2258,11 +2180,10 @@ def ligature_outgoing(
     threads: int = 1,
     answers: kernel_io.OutgoingAnswers | None = None,
     modes: SettlementModes | None = None,
-    timings: bool = False,
 ) -> LigatureOutgoing:
-    """Check that each mapped ligature stance keeps its source's outgoing joins with the crate's `ligature-outgoing` subcommand (`engine/kernel-rs/src/ligature_outgoing.rs`), and return its answer as plain data (`LigatureOutgoing`), which `ligature_outgoing_check.validate_by_crate` raises from or returns. `mappings` are the mapped stances' declarations in the spec's rune and stance order (`kernel_io.OutgoingMapping`), and `configs` the configurations to check, each a token in `--configs=` form. One process builds each mapping's two projections and settles every window under both, `threads` units of one mapping under one configuration at once; the answer carries the process's resident peak beside it (`_run_kernel_reaped`). With `answers` it reads each window's case result from those canned answers instead (`kernel_io.outgoing_answers_json`, on a pipe of its own). `modes` names the settlement mode set; without it the process's defaults apply. With `timings`, the crate's `[t]` lines are copied to this process's stderr.
+    """Check that each mapped ligature stance keeps its source's outgoing joins with the crate's `ligature-outgoing` subcommand (`engine/kernel-rs/src/ligature_outgoing.rs`), and return its answer as plain data (`LigatureOutgoing`), which `ligature_outgoing_check.validate_ligature_outgoing` raises from or returns. `mappings` are the mapped stances' declarations in the spec's rune and stance order (`kernel_io.OutgoingMapping`), and `configs` the configurations to check, each a token in `--configs=` form. One process builds each mapping's two projections and settles every window under both, `threads` units of one mapping under one configuration at once; the answer carries the process's resident peak beside it (`_run_kernel_reaped`). With `answers` it reads each window's case result from those canned answers instead (`kernel_io.outgoing_answers_json`, on a pipe of its own). `modes` names the settlement mode set; without it the process's defaults apply.
 
-    A failure the CLI contract distinguishes, a request the spec does not resolve and canned answers that lack one the check reads among them, or an answer that is not one line of the counts, a mismatch or a refusal, raises `KernelRunError`.
+    A failure the CLI contract distinguishes, a request the spec does not resolve and canned answers that lack one the check reads among them, or an answer that is not one line of the counts, a mismatch or a refusal, raises `KernelRunError`, and so do counts whose `mappings` is not the number of mappings sent.
     """
     stdout, peaks = _outgoing_output(
         spec,
@@ -2270,7 +2191,6 @@ def ligature_outgoing(
         configs,
         [f"--threads={max(1, threads)}", *settlement_flags(modes)],
         answers=None if answers is None else (kernel_io.outgoing_answers_json(answers) + "\n").encode(),
-        timings=timings,
     )
     try:
         answer = json.loads(stdout)
@@ -2281,6 +2201,10 @@ def ligature_outgoing(
     if isinstance(answer, dict) and answer.keys() == {"mappings", "windows"}:
         counts = [answer["mappings"], answer["windows"]]
         if all(type(count) is int and count >= 0 for count in counts):
+            if counts[0] != len(mappings):
+                raise KernelRunError(
+                    f"ligature-outgoing counted {counts[0]} mappings where {len(mappings)} were sent"
+                )
             return LigatureOutgoing(mappings=counts[0], windows=counts[1], resident=peaks.resident)
     if isinstance(answer, dict) and answer.keys() == {"mismatch"}:
         mismatch = _outgoing_mismatch(answer["mismatch"])
@@ -2297,34 +2221,6 @@ def ligature_outgoing(
     raise KernelRunError(
         f"ligature-outgoing answered {stdout[:200]!r} where one {{mappings, windows}}, {{mismatch}} or {{refusal}} line was asked for"
     )
-
-
-def ligature_projections(
-    spec: ResolvedSpec, mappings: Sequence[kernel_io.OutgoingMapping], configs: Sequence[str]
-) -> tuple[list[tuple[str, ...]], list[tuple[str, str]]]:
-    """The windows and the projections `ligature_outgoing` checks, as `ligature-outgoing --projections` answers them without settling anything: each right-hand window as its four slots (a rune name or a boundary's kind), in the check's order, and each mapping's actual and expected projections as their canonical dumps (`kernel_io.spec_json`'s text). A failure the CLI contract distinguishes, or an answer that is not a windows line and two dumps per mapping, raises `KernelRunError`."""
-    stdout, _peaks = _outgoing_output(spec, mappings, configs, ["--projections"])
-    try:
-        lines = stdout.decode().splitlines()
-        head = json.loads(lines[0]) if lines else None
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise KernelRunError(f"the kernel's ligature-outgoing projections are not JSON: {error}") from None
-    windows = head.get("windows") if isinstance(head, dict) and head.keys() == {"windows"} else None
-    if (
-        not isinstance(windows, list)
-        or not all(
-            isinstance(window, list) and len(window) == 4 and all(isinstance(slot, str) for slot in window)
-            for window in windows
-        )
-        or len(lines) != 1 + 2 * len(mappings)
-    ):
-        raise KernelRunError(
-            f"ligature-outgoing --projections answered {stdout[:200]!r} where a windows line and two dumps for each of {len(mappings)} mappings were asked for"
-        )
-    dumps = lines[1:]
-    return [tuple(window) for window in windows], [
-        (dumps[2 * mapping], dumps[2 * mapping + 1]) for mapping in range(len(mappings))
-    ]
 
 
 def _guard_verdicts(spec: ResolvedSpec, spec_path: Path, config: str | None = None) -> FormationGuard:

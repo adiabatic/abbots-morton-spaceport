@@ -191,9 +191,9 @@ fn a_malformed_command_line_is_a_two_and_an_unanswerable_one_is_a_one() {
     );
 }
 
-/// The case replay echoes each case line before its result in both shapes: the full trace by default, and the settled record's seven fields under `--settled-only`. The case lines on standard input, for the path `-`, give the same output as the file.
+/// The case replay echoes each case line before its result, the full trace. The case lines on standard input, for the path `-`, give the same output as the file.
 #[test]
-fn a_case_replay_writes_either_result_shape_from_a_file_or_stdin() {
+fn a_case_replay_writes_each_trace_from_a_file_or_stdin() {
     let root = scratch("cli-cases");
     let spec = spec_at(&root);
     let case_line = "edge\t\t\t\t\t\t\t\tqsPea\tqsTea\tedge\tunknown\tunknown";
@@ -207,20 +207,14 @@ fn a_case_replay_writes_either_result_shape_from_a_file_or_stdin() {
         stdout.starts_with(&format!("{case_line}\t{{\"settled\":")),
         "{stdout}"
     );
-    let settled = run(&["settle-cases", word(&spec), word(&cases), "--settled-only"]);
-    assert_eq!(settled.status.code(), Some(0), "{}", stderr_of(&settled));
-    assert_eq!(
-        String::from_utf8_lossy(&settled.stdout),
-        format!("{case_line}\tqsPea\thalf\t\t\t\t\t0\n")
-    );
     let piped = Command::new(KERNEL)
-        .args(["settle-cases", word(&spec), "-", "--settled-only"])
+        .args(["settle-cases", word(&spec), "-"])
         .stdin(std::fs::File::open(&cases).expect("the case file opens"))
         .output()
         .expect("the binary runs on a pipe");
     assert_eq!(piped.status.code(), Some(0), "{}", stderr_of(&piped));
     assert_eq!(
-        piped.stdout, settled.stdout,
+        piped.stdout, traced.stdout,
         "stdin and the file are one replay"
     );
 }
@@ -2914,9 +2908,9 @@ fn a_ligature_outgoing_check_answers_its_first_mismatch_and_its_first_refusal() 
     );
 }
 
-/// With `--settle-answers=` the check reads each window's case result from the canned answers, and with `--projections` it settles nothing and answers the windows and each mapping's two projections, each a canonical dump that `spec-echo` writes back byte for byte.
+/// With `--settle-answers=` the check reads each window's case result from the canned answers instead of settling it.
 #[test]
-fn a_ligature_outgoing_check_reads_canned_answers_and_answers_its_projections() {
+fn a_ligature_outgoing_check_reads_canned_answers() {
     let root = scratch("cli-outgoing-canned");
     let spec = outgoing_spec(&root, "spec.json", &fixtures::policy(&[]));
     let request = root.join("request.json");
@@ -2943,33 +2937,6 @@ fn a_ligature_outgoing_check_reads_canned_answers_and_answers_its_projections() 
         String::from_utf8_lossy(&output.stdout),
         "{\"refusal\":{\"bucket\":\"E-INCOMPARABLE\",\"message\":\"canned\"}}\n"
     );
-    let output = run(&[
-        "ligature-outgoing",
-        word(&spec),
-        word(&request),
-        "--projections",
-    ]);
-    assert!(output.status.success(), "{}", stderr_of(&output));
-    let text = String::from_utf8(output.stdout).expect("the answer is UTF-8");
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "the windows, then the two projections");
-    let windows: serde_json::Value = serde_json::from_str(lines[0]).expect("the windows are JSON");
-    assert_eq!(windows["windows"].as_array().map(Vec::len), Some(81));
-    assert_eq!(
-        windows["windows"][0],
-        serde_json::json!(["qsPea", "qsPea", "edge", "edge"])
-    );
-    for (position, dump) in lines[1..].iter().enumerate() {
-        let path = root.join(format!("projection-{position}.json"));
-        std::fs::write(&path, dump).expect("the scratch takes a projection");
-        let echoed = run(&["spec-echo", word(&path)]);
-        assert_eq!(
-            String::from_utf8_lossy(&echoed.stdout),
-            format!("{dump}\n"),
-            "projection {position} is a canonical dump"
-        );
-        assert!(dump.contains(r#""qsPea_qsTea":{"name":"qsPea_qsTea""#));
-    }
 }
 
 /// `--timings` writes the check's phases to stderr in the format `cycle_timings.py` parses, and leaves the answer alone.
@@ -3006,7 +2973,7 @@ fn a_timed_ligature_outgoing_check_names_its_phases() {
     );
 }
 
-/// A usage mistake exits 2: a missing or extra positional, `-` for the spec or the canned answers, an empty `--settle-answers=`, `--settle-answers=` beside `--projections`, `--cache-stats`, a zero `--threads=`, and the flags of other subcommands. A request that does not parse or does not resolve, a configuration token out of `--configs=` form, canned answers that cannot be read or lack an answer the check reads exit 1, naming what failed, with nothing on stdout.
+/// A usage mistake exits 2: a missing or extra positional, `-` for the spec or the canned answers, an empty `--settle-answers=`, `--cache-stats`, a zero `--threads=`, and the flags of other subcommands. A request that does not parse or does not resolve, a configuration token out of `--configs=` form, canned answers that cannot be read or lack an answer the check reads exit 1, naming what failed, with nothing on stdout.
 #[test]
 fn a_ligature_outgoing_check_refuses_a_malformed_command_line_and_fails_on_malformed_input() {
     let root = scratch("cli-outgoing-usage");
@@ -3027,13 +2994,13 @@ fn a_ligature_outgoing_check_refuses_a_malformed_command_line_and_fails_on_malfo
         vec!["-", word(&request)],
         vec![word(&spec), word(&request), "--settle-answers=-"],
         vec![word(&spec), word(&request), "--settle-answers="],
-        vec![word(&spec), word(&request), &answer_flag, "--projections"],
+        vec![word(&spec), word(&request), "--max-length=4"],
         vec![word(&spec), word(&request), "--cache-stats"],
         vec![word(&spec), word(&request), "--threads=0"],
         vec![word(&spec), word(&request), "--configs=default"],
         vec![word(&spec), word(&request), "--features=ss03"],
         vec![word(&spec), word(&request), "--deep-classes-off"],
-        vec![word(&spec), word(&request), "--settled-only"],
+        vec![word(&spec), word(&request), "--inputs=stamp"],
     ] {
         let mut arguments = vec!["ligature-outgoing"];
         arguments.extend(&tail);

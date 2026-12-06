@@ -14,6 +14,7 @@ KERNEL = "engine/pipeline/kernel_exec.py"
 RUN_BUILD = "engine/pipeline/run_build.py"
 GATES = "engine/pipeline/run_build_gates.py"
 CONFORM = "engine/pipeline/conform.py"
+OUTGOING = "engine/pipeline/ligature_outgoing_check.py"
 CYCLE = "engine/tools/artifact_cycle.py"
 DEEP_REPLAY = "engine/tools/deep_replay.py"
 DEEP_SWEEP = "engine/tools/deep_sweep.py"
@@ -73,6 +74,12 @@ FANOUTS: tuple[Fanout, ...] = (
         constants=(f"{KERNEL}:REPLAY_PEAK_BYTES",),
         overrides=("AMS_REPLAY_THREADS",),
         flags=(f"{GATES} --replay-threads",),
+    ),
+    Fanout(
+        name="the ligature outgoing check: a unit per mapped ligature stance under one configuration, each a thread of one `ligature-outgoing` crate process, before the table build",
+        width=(f"{OUTGOING}:outgoing_threads",),
+        constants=(f"{OUTGOING}:LIGATURE_OUTGOING_WORKER_BYTES",),
+        overrides=("AMS_LIGATURE_OUTGOING_THREADS",),
     ),
     Fanout(
         name="the deep replay (`make replay-deep`): a crate process per unit, one settlement configuration over the texts that end in one symbol",

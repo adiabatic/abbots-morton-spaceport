@@ -861,7 +861,7 @@ pub fn provenance_pointer(index: &SpecIndex, provenance: &Provenance) -> String 
     )
 }
 
-/// One settled record as JSON, in the shape `kernel_exec.settled_of_row` reads: `{"cell":[rune,stance,entry,exit,[adjustments]],"junction":…,"extension":…}`, with a height as its name or `null`. The `settle-cases` trace result writes its `settled` key with this function, and the replay's window memo writes one record per line with it, so Python decodes one JSON shape. [`settled_fields`] is the tab-separated form the settled-only result uses.
+/// One settled record as JSON, in the shape `kernel_exec.settled_of_row` reads: `{"cell":[rune,stance,entry,exit,[adjustments]],"junction":…,"extension":…}`, with a height as its name or `null`. The `settle-cases` trace result writes its `settled` key with this function, and the replay's window memo writes one record per line with it, so Python decodes one JSON shape.
 pub(crate) fn settled_json(index: &SpecIndex, settled: &Settled) -> String {
     let adjustments: Vec<String> = settled
         .cell
@@ -877,26 +877,6 @@ pub(crate) fn settled_json(index: &SpecIndex, settled: &Settled) -> String {
         height_json(index, settled.cell.exit),
         adjustments.join(","),
         height_json(index, settled.junction),
-        settled.extension
-    )
-}
-
-/// One settled record as seven tab-separated fields, in the shape `kernel_exec._settled_of_fields` reads: rune, stance, entry, exit, comma-joined adjustments, junction, extension, with an empty field for a missing height. A `settle-cases` case line gives its left record in the same seven fields (`cases::parse_settled` reads them), so a settled-only result can serve as the next case line's left.
-pub(crate) fn settled_fields(index: &SpecIndex, settled: &Settled) -> String {
-    let adjustments: Vec<String> = settled
-        .cell
-        .adjustments
-        .iter()
-        .map(|token| adjustment_text(index, *token))
-        .collect();
-    format!(
-        "{}\t{}\t{}\t{}\t{}\t{}\t{}",
-        index.resolve(settled.cell.rune),
-        index.resolve(settled.cell.stance),
-        height_text(index, settled.cell.entry),
-        height_text(index, settled.cell.exit),
-        adjustments.join(","),
-        height_text(index, settled.junction),
         settled.extension
     )
 }
