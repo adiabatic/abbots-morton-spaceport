@@ -18,7 +18,7 @@ The table build's width is limited by memory, because a live configuration holds
 
 `kern_inventory` builds the kern inventory (`kern_inventory.build_inventory`, which a build's `kern_inventory.write_inventory` runs): one `kern-inventory` process reads what `resolve-kern` reads and the request's inventory section, resolves the records again, finds every witness, settling each candidate text through one settled-window walk per configuration that it keeps for the run, and answers a summary line and then the document's bytes, which `KernInventory` carries beside the process's resident peak. A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.settle_answers_json`).
 
-`ligature_outgoing` is the ligature outgoing check (`ligature_outgoing_check.validate_ligature_outgoing`, whose module docstring says which builds run it): one `ligature-outgoing` process reads the spec dump and the request (`kernel_io.outgoing_request_json`: each mapped ligature stance's `outgoing:` declaration and the configurations to check), each on a pipe of its own, builds each mapping's two projections, settles every window under both in process at the width it is handed, and answers one line, the counts of a clean check, the first mismatch or the first refusal outside `E-UNREACHABLE`, which `LigatureOutgoing` carries beside the process's resident peak. A clean answer must count the mappings it was sent. A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.outgoing_answers_json`).
+`ligature_outgoing` is the ligature outgoing check (`ligature_outgoing_check.validate_ligature_outgoing`, whose module docstring says which builds run it): one `ligature-outgoing` process reads the spec dump and the request (`kernel_io.outgoing_request_json`: each mapped ligature stance's `outgoing:` declaration and the configurations to check), each on a pipe of its own, builds each mapping's two projections, settles every window under both in process at the width it is handed, and answers one line, the counts of a clean check, the first mismatch or the first refusal outside `E-UNREACHABLE`, which `LigatureOutgoing` carries beside the process's resident peak. A mismatch and a refusal each name where they fell, the mapping, the configuration, the left and the window (`OUTGOING_LOCATION_KEYS`), and a refusal also the projection that refused and the engine's bucket and message (`OutgoingRefusal`). A clean answer must count the mappings it was sent. A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.outgoing_answers_json`).
 
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
 
@@ -53,7 +53,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any, BinaryIO
+from typing import IO, Any, BinaryIO, Literal
 
 from engine.pipeline import kernel_io, labels, row_delta, settle, table
 from engine.pipeline.model import (
@@ -2081,18 +2081,20 @@ def kern_inventory(
     )
 
 
-OUTGOING_MISMATCH_KEYS = (
-    "ligature",
-    "stance",
-    "source",
-    "source_stance",
-    "config",
-    "left",
-    "right",
-    "expected",
-    "actual",
-)
+OUTGOING_LOCATION_KEYS = ("ligature", "stance", "source", "source_stance", "config", "left", "right")
+"""The fields a `ligature-outgoing` mismatch or refusal answer opens with, where it fell, in the order `OutgoingMismatch` and `OutgoingRefusal` open with them."""
+
+OUTGOING_MISMATCH_KEYS = (*OUTGOING_LOCATION_KEYS, "expected", "actual")
 """The fields of a `ligature-outgoing` mismatch answer, in `OutgoingMismatch`'s order."""
+
+OUTGOING_REFUSAL_KEYS = (*OUTGOING_LOCATION_KEYS, "projection", "bucket", "message")
+"""The fields of a `ligature-outgoing` refusal answer, in `OutgoingRefusal`'s order."""
+
+OutgoingProjection = Literal["actual", "expected"]
+"""A mapping's projection as `ligature-outgoing` names it: `actual` for the ligature as authored, `expected` for the ligature carrying its source stance's outgoing stroke."""
+
+OUTGOING_PROJECTIONS: tuple[OutgoingProjection, ...] = ("actual", "expected")
+"""Every `OutgoingProjection`, in the order the crate settles them."""
 
 
 @dataclass(frozen=True)
@@ -2111,13 +2113,29 @@ class OutgoingMismatch:
 
 
 @dataclass(frozen=True)
+class OutgoingRefusal:
+    """The first refusal outside `E-UNREACHABLE`, as `ligature-outgoing` answers it: where it fell, as `OutgoingMismatch` names it, the projection that refused (`OutgoingProjection`), and the engine's bucket and message. `ligature_outgoing_check.refusal_message` names them in `settle.SettleError`'s message, and the error carries the bucket."""
+
+    ligature: str
+    stance: str
+    source: str
+    source_stance: str
+    config: str
+    left: str
+    right: tuple[str, ...]
+    projection: OutgoingProjection
+    bucket: str
+    message: str
+
+
+@dataclass(frozen=True)
 class LigatureOutgoing:
-    """What `ligature_outgoing` answers: for a clean check, how many mappings it checked and how many windows it settled under each projection; for the first mismatch, `mismatch`; for the first refusal outside `E-UNREACHABLE`, `refusal`, its bucket and message, which `settle.SettleError` carries; and in every case the process's resident peak in bytes (`resident`, None where it cannot be read)."""
+    """What `ligature_outgoing` answers: for a clean check, how many mappings it checked and how many windows it settled under each projection; for the first mismatch, `mismatch`; for the first refusal outside `E-UNREACHABLE`, `refusal`; and in every case the process's resident peak in bytes (`resident`, None where it cannot be read)."""
 
     mappings: int = 0
     windows: int = 0
     mismatch: OutgoingMismatch | None = None
-    refusal: tuple[str, str] | None = None
+    refusal: OutgoingRefusal | None = None
     resident: int | None = None
 
 
@@ -2153,23 +2171,52 @@ def _outgoing_output(
     return finished.stdout, peaks
 
 
-def _outgoing_mismatch(row: object) -> OutgoingMismatch | None:
-    """A mismatch answer's fields as an `OutgoingMismatch`, or None where they are not the fields `OUTGOING_MISMATCH_KEYS` names with their types."""
-    if not isinstance(row, dict) or set(row) != set(OUTGOING_MISMATCH_KEYS):
-        return None
-    names = [row[key] for key in ("ligature", "stance", "source", "source_stance", "config", "left")]
+def _outgoing_location(row: dict) -> tuple[list[str], tuple[str, ...]] | None:
+    """The location fields (`OUTGOING_LOCATION_KEYS`) of a mismatch or refusal answer that holds them, as the six names and the window's four slots, or None where a name or a slot is not a string or the window is not four slots."""
+    names = [row[key] for key in OUTGOING_LOCATION_KEYS[:-1]]
     right = row["right"]
-    heights = [row["expected"], row["actual"]]
     if (
         not all(isinstance(name, str) for name in names)
         or not isinstance(right, list)
         or len(right) != 4
         or not all(isinstance(slot, str) for slot in right)
+    ):
+        return None
+    return names, tuple(right)
+
+
+def _outgoing_mismatch(row: object) -> OutgoingMismatch | None:
+    """A mismatch answer's fields as an `OutgoingMismatch`, or None where they are not the fields `OUTGOING_MISMATCH_KEYS` names with their types."""
+    if not isinstance(row, dict) or set(row) != set(OUTGOING_MISMATCH_KEYS):
+        return None
+    location = _outgoing_location(row)
+    heights = [row["expected"], row["actual"]]
+    if (
+        location is None
         or not all(height is None or isinstance(height, str) for height in heights)
         or heights[0] == heights[1]
     ):
         return None
-    return OutgoingMismatch(*names, right=tuple(right), expected=heights[0], actual=heights[1])
+    names, right = location
+    return OutgoingMismatch(*names, right=right, expected=heights[0], actual=heights[1])
+
+
+def _outgoing_refusal(row: object) -> OutgoingRefusal | None:
+    """A refusal answer's fields as an `OutgoingRefusal`, or None where they are not the fields `OUTGOING_REFUSAL_KEYS` names with their types, or the projection is not one of `OUTGOING_PROJECTIONS`."""
+    if not isinstance(row, dict) or set(row) != set(OUTGOING_REFUSAL_KEYS):
+        return None
+    location = _outgoing_location(row)
+    projection, bucket, message = row["projection"], row["bucket"], row["message"]
+    if (
+        location is None
+        or not isinstance(projection, str)
+        or projection not in OUTGOING_PROJECTIONS
+        or not isinstance(bucket, str)
+        or not isinstance(message, str)
+    ):
+        return None
+    names, right = location
+    return OutgoingRefusal(*names, right=right, projection=projection, bucket=bucket, message=message)
 
 
 def ligature_outgoing(
@@ -2211,13 +2258,9 @@ def ligature_outgoing(
         if mismatch is not None:
             return LigatureOutgoing(mismatch=mismatch, resident=peaks.resident)
     if isinstance(answer, dict) and answer.keys() == {"refusal"}:
-        refusal = answer["refusal"]
-        if (
-            isinstance(refusal, dict)
-            and refusal.keys() == {"bucket", "message"}
-            and all(isinstance(part, str) for part in refusal.values())
-        ):
-            return LigatureOutgoing(refusal=(refusal["bucket"], refusal["message"]), resident=peaks.resident)
+        refusal = _outgoing_refusal(answer["refusal"])
+        if refusal is not None:
+            return LigatureOutgoing(refusal=refusal, resident=peaks.resident)
     raise KernelRunError(
         f"ligature-outgoing answered {stdout[:200]!r} where one {{mappings, windows}}, {{mismatch}} or {{refusal}} line was asked for"
     )

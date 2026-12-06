@@ -1162,6 +1162,7 @@ class TestLigatureOutgoing:
     MAPPINGS = [kernel_io.OutgoingMapping("AB", "joined", source="hook")]
     CLEAN = b'{"mappings":1,"windows":384}\n'
     MISMATCH = b'{"mismatch":{"ligature":"AB","stance":"joined","source":"B","source_stance":"hook","config":"default","left":"zwnj","right":["C","A","edge","edge"],"expected":"baseline","actual":null}}\n'
+    REFUSAL = b'{"refusal":{"ligature":"AB","stance":"joined","source":"B","source_stance":"hook","config":"ss03","left":"space","right":["C","C","A","edge"],"projection":"expected","bucket":"E-AMBIGUOUS","message":"two"}}\n'
 
     @staticmethod
     def _synthetic(local_refuse=()) -> ResolvedSpec:
@@ -1236,7 +1237,7 @@ class TestLigatureOutgoing:
         assert "answers" not in read and not any(word.startswith("--settle-answers") for word in arguments)
 
     def test_each_answer_decodes_into_its_counts_its_mismatch_or_its_refusal(self, monkeypatch):
-        """A clean check's counts, a mismatch's fields and a refusal's bucket and message each come back as data, beside the process's resident peak."""
+        """A clean check's counts, a mismatch's fields and a refusal's location, projection, bucket and message each come back as data, beside the process's resident peak."""
         answer, _calls = self._answered(monkeypatch, self.CLEAN)
         assert (answer.mappings, answer.windows, answer.mismatch, answer.refusal, answer.resident) == (
             1,
@@ -1250,10 +1251,22 @@ class TestLigatureOutgoing:
             "AB", "joined", "B", "hook", "default", "zwnj", ("C", "A", "edge", "edge"), "baseline", None
         )
         assert answer.refusal is None and answer.resident == 7
-        answer, _calls = self._answered(
-            monkeypatch, b'{"refusal":{"bucket":"E-AMBIGUOUS","message":"two"}}\n'
+        answer, _calls = self._answered(monkeypatch, self.REFUSAL)
+        assert answer.refusal == kernel_exec.OutgoingRefusal(
+            "AB",
+            "joined",
+            "B",
+            "hook",
+            "ss03",
+            "space",
+            ("C", "C", "A", "edge"),
+            "expected",
+            "E-AMBIGUOUS",
+            "two",
         )
-        assert answer.refusal == ("E-AMBIGUOUS", "two") and answer.mismatch is None
+        assert answer.mismatch is None and answer.resident == 7
+        answer, _calls = self._answered(monkeypatch, self.REFUSAL.replace(b'"expected"', b'"actual"'))
+        assert answer.refusal is not None and answer.refusal.projection == "actual"
 
     @pytest.mark.parametrize(
         "stdout",
@@ -1268,8 +1281,20 @@ class TestLigatureOutgoing:
             MISMATCH.replace(b'"actual":null', b'"actual":"baseline"'),
             MISMATCH.replace(b'"edge","edge"]', b'"edge"]'),
             MISMATCH.replace(b',"left":"zwnj"', b""),
-            b'{"refusal":{"bucket":"E-AMBIGUOUS"}}\n',
+            REFUSAL.replace(b',"message":"two"', b""),
+            REFUSAL.replace(b',"left":"space"', b""),
+            REFUSAL.replace(b',"projection":"expected"', b""),
+            REFUSAL.replace(b',"bucket"', b',"stage":"settle","bucket"'),
+            REFUSAL.replace(b'"left":"space"', b'"left":1'),
+            REFUSAL.replace(b'"bucket":"E-AMBIGUOUS"', b'"bucket":null'),
+            REFUSAL.replace(b'"message":"two"', b'"message":2'),
+            REFUSAL.replace(b'"edge"]', b"null]"),
+            REFUSAL.replace(b',"edge"]', b"]"),
+            REFUSAL.replace(b'"expected"', b'"authored"'),
+            REFUSAL.replace(b'"expected"', b"1"),
+            b'{"refusal":{"bucket":"E-AMBIGUOUS","message":"two"}}\n',
             b'{"refusal":"E-AMBIGUOUS"}\n',
+            REFUSAL.replace(b"}}\n", b'},"mismatch":null}\n'),
             b'{"mappings":2,"windows":384}\n',
             b'{"mappings":0,"windows":0}\n',
         ],
@@ -1285,13 +1310,25 @@ class TestLigatureOutgoing:
             "a window of three slots",
             "a mismatch without its left",
             "a refusal without its message",
+            "a refusal without its left",
+            "a refusal without its projection",
+            "a refusal with an unknown field",
+            "a refusal whose left is no string",
+            "a refusal whose bucket is no string",
+            "a refusal whose message is no string",
+            "a refusal whose slot is no string",
+            "a refusal with a window of three slots",
+            "a refusal naming an unknown projection",
+            "a refusal whose projection is no string",
+            "a refusal with only a bucket and a message",
             "a refusal that is no object",
+            "a refusal beside another answer",
             "more mappings than were sent",
             "fewer mappings than were sent",
         ],
     )
     def test_an_answer_that_is_not_a_verdict_is_refused(self, monkeypatch, stdout):
-        """An answer that does not parse, counts that are not two counts or that count other than the one mapping sent, a mismatch that is not the nine fields with four slots and two different junctions, a refusal that is not a bucket and a message, and an answer that is not one line raise `KernelRunError`."""
+        """An answer that does not parse, counts that are not two counts or that count other than the one mapping sent, a mismatch that is not the nine fields with four slots and two different junctions, a refusal that is not the ten fields with four slots, string values and a projection the crate names, and an answer that is not one line raise `KernelRunError`."""
         with pytest.raises(kernel_exec.KernelRunError, match="ligature-outgoing"):
             self._answered(monkeypatch, stdout)
 

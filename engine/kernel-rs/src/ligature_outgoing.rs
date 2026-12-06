@@ -4,7 +4,7 @@
 //!
 //! **Windows.** The right-hand windows ([`right_windows`]) are every pair of tokens from the spec's runes, in rune order, and the four boundaries (the edge, the space, the ZWNJ and the namer dot), followed by the edge twice; then, for each rune's policy records (refuse, prefer, extend, contract, resolve, each in declaration order) with a right condition, every window that satisfies one of the condition's `then:` chains ([`condition_paths`], each slot drawn from the tokens its condition names, [`condition_tokens`]), both as it is when it fills at least three slots and shifted one slot right behind the rune itself when it fills at most three, padded with the edge and kept the first time it is met among these chain windows. A chain window that equals a pair window is settled and counted again. Each window is settled after each of the four boundaries as the left, the left innermost.
 //!
-//! **Verdict.** The check visits the mappings in request order and, within each, the configurations in request order; one mapping under one configuration is a unit. Within a unit it settles every window under the actual projection, then every window under the expected one, then compares them in window order. A refusal bucketed `E-UNREACHABLE` ([`crate::cases::raise_bucket`]) is tolerated: under the expected projection the window is skipped, and under the actual one it has no junction. Any other refusal ends the check with its bucket and message: the actual projection's first refusal in window order, or where it has none the expected projection's, whatever mismatch the unit holds and wherever in the window order it falls. A unit with no such refusal ends the check at its first window whose expected junction differs from the actual one, as a mismatch: a lost outgoing yield where the expected projection does not join, a lost junction where the actual one does not, a moved junction where both join at different heights. The verdict is the first unit's in this order that ends the check, or a clean check counting every unit's windows under each projection.
+//! **Verdict.** The check visits the mappings in request order and, within each, the configurations in request order; one mapping under one configuration is a unit. Within a unit it settles every window under the actual projection, then every window under the expected one, then compares them in window order. A refusal bucketed `E-UNREACHABLE` ([`crate::cases::raise_bucket`]) is tolerated: under the expected projection the window is skipped, and under the actual one it has no junction. Any other refusal ends the check as a refusal: the actual projection's first refusal in window order, or where it has none the expected projection's, whatever mismatch the unit holds and wherever in the window order it falls. A unit with no such refusal ends the check at its first window whose expected junction differs from the actual one, as a mismatch: a lost outgoing yield where the expected projection does not join, a lost junction where the actual one does not, a moved junction where both join at different heights. A mismatch and a refusal each name where they fell ([`Location`]): the mapping, the configuration, the left and the window. A refusal also names the projection that refused ([`Projection`]) and carries the engine's bucket and message ([`Refusal`]). The verdict is the first unit's in this order that ends the check, or a clean check counting every unit's windows under each projection.
 //!
 //! **Fan-out.** [`crate::fanout::claim_positions`] runs the units `workers` at once, each with an engine per projection, and reports the failure at the earliest position, before which every unit has run, so the verdict is the same at any width. A mapping's two projections are built by the first of its units to run and released when its last one ends, so at most a few mappings' projections are held at once.
 
@@ -58,12 +58,12 @@ pub enum Verdict {
     /// The first window whose junctions differ.
     Mismatch(Box<Mismatch>),
     /// The first refusal outside `E-UNREACHABLE`.
-    Refusal { bucket: String, message: String },
+    Refusal(Box<Refusal>),
 }
 
-/// One mismatch, with what `ligature_outgoing_check.LigatureOutgoingError`'s message names: the ligature and its stance (each by its `name`), the trailing component and the source stance, the configuration, the window's left boundary and its four right slots (a rune name or a boundary's kind), and the expected and actual junctions.
+/// Where a mismatch or a refusal fell: the ligature and its stance (each by its `name`), the trailing component and the source stance, the configuration, and the window's left boundary and its four right slots (a rune name or a boundary's kind).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mismatch {
+pub struct Location {
     pub ligature: String,
     pub stance: String,
     pub source: String,
@@ -71,8 +71,40 @@ pub struct Mismatch {
     pub config: String,
     pub left: &'static str,
     pub right: [String; 4],
+}
+
+/// One mismatch, with what `ligature_outgoing_check.mismatch_message` names: where it fell, and the expected and actual junctions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mismatch {
+    pub location: Location,
     pub expected: Option<String>,
     pub actual: Option<String>,
+}
+
+/// One refusal outside `E-UNREACHABLE`, with what `ligature_outgoing_check.refusal_message` names (where it fell, the projection that refused, and the engine's message) and the engine's bucket, which `settle.SettleError` carries beside the message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub location: Location,
+    pub projection: Projection,
+    pub bucket: String,
+    pub message: String,
+}
+
+/// One of a mapping's two projections: the ligature as authored, or the ligature carrying its source stance's outgoing stroke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projection {
+    Actual = 0,
+    Expected = 1,
+}
+
+impl Projection {
+    /// The projection's name in an answer and in a fault: `actual` for the ligature as authored, `expected` for the ligature carrying its source stance's outgoing stroke.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Projection::Actual => "actual",
+            Projection::Expected => "expected",
+        }
+    }
 }
 
 /// One window's settlement under one projection: tolerated as unreachable, or the settled record's junction as a symbol of the check's own spec.
@@ -363,13 +395,16 @@ impl<'i> Check<'i> {
                         }
                     }
                 };
-                let actual = self.settle_engine(&pair[0], config, modes)?;
-                let expected = self.settle_engine(&pair[1], config, modes)?;
+                let actual =
+                    self.settle_engine(&pair, mapping, config, Projection::Actual, modes)?;
+                let expected =
+                    self.settle_engine(&pair, mapping, config, Projection::Expected, modes)?;
                 [actual, expected]
             }
             Settle::Canned(answers) => {
-                let actual = self.settle_canned(answers, mapping, config, 0)?;
-                let expected = self.settle_canned(answers, mapping, config, 1)?;
+                let actual = self.settle_canned(answers, mapping, config, Projection::Actual)?;
+                let expected =
+                    self.settle_canned(answers, mapping, config, Projection::Expected)?;
                 [actual, expected]
             }
         };
@@ -391,6 +426,21 @@ impl<'i> Check<'i> {
         Ok(expected.len() as u64)
     }
 
+    /// Where the case at `position` of one mapping under one configuration falls: that mapping and configuration, and the window `position / 4` of the window list after the left `position % 4` of the [`BOUNDARIES`], as a projection's outcomes list the cases.
+    fn location(&self, mapping: usize, config: usize, position: usize) -> Location {
+        let [ligature, stance, source, source_stance] = self.mappings[mapping].names.clone();
+        let window = self.windows[position / BOUNDARIES.len()];
+        Location {
+            ligature,
+            stance,
+            source,
+            source_stance,
+            config: self.configs[config].token.clone(),
+            left: BOUNDARIES[position % BOUNDARIES.len()].as_str(),
+            right: window.map(|token| self.token_name(token).to_owned()),
+        }
+    }
+
     fn mismatch(
         &self,
         mapping: usize,
@@ -399,30 +449,25 @@ impl<'i> Check<'i> {
         expected: Option<Sym>,
         actual: Option<Sym>,
     ) -> Mismatch {
-        let [ligature, stance, source, source_stance] = self.mappings[mapping].names.clone();
-        let window = self.windows[position / BOUNDARIES.len()];
         let height =
             |junction: Option<Sym>| junction.map(|height| self.index.resolve(height).to_owned());
         Mismatch {
-            ligature,
-            stance,
-            source,
-            source_stance,
-            config: self.configs[config].token.clone(),
-            left: BOUNDARIES[position % BOUNDARIES.len()].as_str(),
-            right: window.map(|token| self.token_name(token).to_owned()),
+            location: self.location(mapping, config, position),
             expected: height(expected),
             actual: height(actual),
         }
     }
 
-    /// Every window's outcome under one projection and configuration, settled through a fresh engine with its trace memo on, as `settle-cases` settles a batch, or the first refusal outside `E-UNREACHABLE` as a verdict.
+    /// Every window's outcome under one of a mapping's projections and one configuration, settled through a fresh engine with its trace memo on, as `settle-cases` settles a batch, or the first refusal outside `E-UNREACHABLE` as a verdict that names where it fell and the projection.
     fn settle_engine(
         &self,
-        projected: &Projected,
+        pair: &Pair,
+        mapping: usize,
         config: usize,
+        projection: Projection,
         modes: EngineModes,
     ) -> Result<Vec<Outcome>, Stop> {
+        let projected = &pair[projection as usize];
         let mut engine = Engine::with_modes(
             &projected.index,
             projected.features[config].clone(),
@@ -435,11 +480,11 @@ impl<'i> Check<'i> {
         let lefts = BOUNDARIES.map(LeftContext::boundary);
         let mut heights: Vec<(Sym, Sym)> = Vec::new();
         let mut outcomes = Vec::with_capacity(self.windows.len() * BOUNDARIES.len());
-        for window in &self.windows {
+        for (at, window) in self.windows.iter().enumerate() {
             let [first, second, third, fourth] =
                 window.map(|token| projected.tokens[usize::from(token)]);
             let slots = Slots::new(first, second, third, fourth);
-            for left in &lefts {
+            for (side, left) in lefts.iter().enumerate() {
                 match engine
                     .with_settled(left, projected.ligature, slots, |settled| settled.junction)
                 {
@@ -462,10 +507,12 @@ impl<'i> Check<'i> {
                         outcomes.push(Outcome::Tolerated);
                     }
                     Err(error) => {
-                        return Err(Stop::Verdict(Verdict::Refusal {
+                        return Err(Stop::Verdict(Verdict::Refusal(Box::new(Refusal {
+                            location: self.location(mapping, config, at * BOUNDARIES.len() + side),
+                            projection,
                             bucket: raise_bucket(&error).to_owned(),
                             message: error.message().to_owned(),
-                        }));
+                        }))));
                     }
                 }
             }
@@ -473,19 +520,19 @@ impl<'i> Check<'i> {
         Ok(outcomes)
     }
 
-    /// Every window's outcome under one projection and configuration from the canned answers, read in window order, or the first refusal outside `E-UNREACHABLE` as a verdict. A projection the answers do not hold, or whose answers end or do not read before the check is done with them, is a fault.
+    /// Every window's outcome under one of a mapping's projections and one configuration from the canned answers, read in window order, or the first refusal outside `E-UNREACHABLE` as a verdict that names where it fell and the projection. A projection the answers do not hold, or whose answers end or do not read before the check is done with them, is a fault.
     fn settle_canned(
         &self,
         answers: &CannedAnswers,
         mapping: usize,
         config: usize,
-        projection: usize,
+        projection: Projection,
     ) -> Result<Vec<Outcome>, Stop> {
         let names = &self.mappings[mapping].names;
         let what = || {
             format!(
                 "the {} projection of {}.{} under {}",
-                ["actual", "expected"][projection],
+                projection.as_str(),
                 names[0],
                 names[1],
                 self.configs[config].token
@@ -495,7 +542,7 @@ impl<'i> Check<'i> {
             .answers
             .get(mapping)
             .and_then(|configs| configs.get(config))
-            .and_then(|pair| pair[projection].as_ref())
+            .and_then(|pair| pair[projection as usize].as_ref())
             .ok_or_else(|| Stop::Fault(format!("the canned answers hold none for {}", what())))?;
         let count = self.windows.len() * BOUNDARIES.len();
         let mut outcomes = Vec::with_capacity(count);
@@ -523,7 +570,12 @@ impl<'i> Check<'i> {
                     outcomes.push(Outcome::Tolerated);
                 }
                 CaseOutcome::Refused { bucket, message } => {
-                    return Err(Stop::Verdict(Verdict::Refusal { bucket, message }));
+                    return Err(Stop::Verdict(Verdict::Refusal(Box::new(Refusal {
+                        location: self.location(mapping, config, position),
+                        projection,
+                        bucket,
+                        message,
+                    }))));
                 }
             }
         }
@@ -1093,7 +1145,7 @@ fn product(
     }
 }
 
-/// The answer line for a verdict: `{"mappings":…,"windows":…}` for a clean check, `{"mismatch":{…}}` with the fields `ligature_outgoing_check.LigatureOutgoingError`'s message reads, or `{"refusal":{"bucket":…,"message":…}}` with what `settle.SettleError` carries.
+/// The answer line for a verdict: `{"mappings":…,"windows":…}` for a clean check; `{"mismatch":{…}}` with where it fell (`ligature`, `stance`, `source`, `source_stance`, `config`, `left` and the four slots of `right`) and its `expected` and `actual` junctions, which `ligature_outgoing_check.mismatch_message` reads; or `{"refusal":{…}}` with the same seven fields for where it fell, the `projection` that refused (`actual` or `expected`) and the engine's `bucket` and `message`, which `ligature_outgoing_check.refusal_message` and `settle.SettleError` read.
 pub fn answer_line(verdict: &Verdict) -> String {
     let height =
         |junction: &Option<String>| junction.as_deref().map_or("null".to_owned(), json_string);
@@ -1101,31 +1153,39 @@ pub fn answer_line(verdict: &Verdict) -> String {
         Verdict::Clean { mappings, windows } => {
             format!("{{\"mappings\":{mappings},\"windows\":{windows}}}")
         }
-        Verdict::Mismatch(mismatch) => {
-            let right: Vec<String> = mismatch
-                .right
-                .iter()
-                .map(|token| json_string(token))
-                .collect();
-            format!(
-                "{{\"mismatch\":{{\"ligature\":{},\"stance\":{},\"source\":{},\"source_stance\":{},\"config\":{},\"left\":{},\"right\":[{}],\"expected\":{},\"actual\":{}}}}}",
-                json_string(&mismatch.ligature),
-                json_string(&mismatch.stance),
-                json_string(&mismatch.source),
-                json_string(&mismatch.source_stance),
-                json_string(&mismatch.config),
-                json_string(mismatch.left),
-                right.join(","),
-                height(&mismatch.expected),
-                height(&mismatch.actual),
-            )
-        }
-        Verdict::Refusal { bucket, message } => format!(
-            "{{\"refusal\":{{\"bucket\":{},\"message\":{}}}}}",
-            json_string(bucket),
-            json_string(message)
+        Verdict::Mismatch(mismatch) => format!(
+            "{{\"mismatch\":{{{},\"expected\":{},\"actual\":{}}}}}",
+            location_fields(&mismatch.location),
+            height(&mismatch.expected),
+            height(&mismatch.actual),
+        ),
+        Verdict::Refusal(refusal) => format!(
+            "{{\"refusal\":{{{},\"projection\":{},\"bucket\":{},\"message\":{}}}}}",
+            location_fields(&refusal.location),
+            json_string(refusal.projection.as_str()),
+            json_string(&refusal.bucket),
+            json_string(&refusal.message)
         ),
     }
+}
+
+/// A location's seven fields as the mismatch and refusal answers open with them, without the braces.
+fn location_fields(location: &Location) -> String {
+    let right: Vec<String> = location
+        .right
+        .iter()
+        .map(|token| json_string(token))
+        .collect();
+    format!(
+        "\"ligature\":{},\"stance\":{},\"source\":{},\"source_stance\":{},\"config\":{},\"left\":{},\"right\":[{}]",
+        json_string(&location.ligature),
+        json_string(&location.stance),
+        json_string(&location.source),
+        json_string(&location.source_stance),
+        json_string(&location.config),
+        json_string(location.left),
+        right.join(","),
+    )
 }
 
 #[cfg(test)]
@@ -1288,6 +1348,46 @@ mod tests {
             Verdict::Mismatch(mismatch) => *mismatch,
             other => panic!("a mismatch, not {other:?}"),
         }
+    }
+
+    fn refusal_of(verdict: Verdict) -> Refusal {
+        match verdict {
+            Verdict::Refusal(refusal) => *refusal,
+            other => panic!("a refusal, not {other:?}"),
+        }
+    }
+
+    /// Where the fixture's ligature stance `stance`, mapped to `qsTea.hook`, fails under `config` after `left` at the window `right`.
+    fn located(stance: &str, config: &str, left: &'static str, right: [&str; 4]) -> Location {
+        Location {
+            ligature: "qsPea_qsTea".to_owned(),
+            stance: stance.to_owned(),
+            source: "qsTea".to_owned(),
+            source_stance: "hook".to_owned(),
+            config: config.to_owned(),
+            left,
+            right: right.map(str::to_owned),
+        }
+    }
+
+    /// An absolute prefer of the exit `cell` over the exit `over` under `when`, with the record fields `extra` gives.
+    fn preferring(cell: &str, over: &str, when: &str, extra: &[(&str, &str)]) -> String {
+        let cell = format!(r#"{{"exit":"{cell}"}}"#);
+        let over = format!(r#"{{"exit":"{over}"}}"#);
+        let mut fields = vec![
+            ("kind", "\"prefer\""),
+            ("cell", cell.as_str()),
+            ("over", over.as_str()),
+            ("mode", "\"absolute\""),
+            ("when", when),
+        ];
+        fields.extend_from_slice(extra);
+        record(&fields)
+    }
+
+    /// A record's `provenance`, the rune file and the path in it.
+    fn pointer(file: &str, path: &str) -> String {
+        names(&[file, path])
     }
 
     /// The windows begin with every pair of tokens in token order, the edge after them, and then each record's right chains in the order the module docstring gives: a chain of two only shifted behind the record's rune, one of three both as it is and shifted, one of four as it is, every chain an exclusion or a `then:` starts, each kept the first time it is met, even where it equals a pair window.
@@ -1942,13 +2042,12 @@ mod tests {
         assert_eq!(
             lost,
             Mismatch {
-                ligature: "qsPea_qsTea".to_owned(),
-                stance: "joined".to_owned(),
-                source: "qsTea".to_owned(),
-                source_stance: "hook".to_owned(),
-                config: "default".to_owned(),
-                left: "edge",
-                right: ["qsMay", "qsPea", "edge", "edge"].map(str::to_owned),
+                location: located(
+                    "joined",
+                    "default",
+                    "edge",
+                    ["qsMay", "qsPea", "edge", "edge"]
+                ),
                 expected: Some("baseline".to_owned()),
                 actual: None,
             }
@@ -1968,7 +2067,7 @@ mod tests {
             (None, Some("baseline".to_owned()))
         );
         assert_eq!(
-            yielded.right,
+            yielded.location.right,
             ["qsMay", "qsPea", "edge", "edge"].map(str::to_owned)
         );
         let higher = record(&[
@@ -1998,7 +2097,7 @@ mod tests {
             (moved.expected.as_deref(), moved.actual.as_deref()),
             (Some("x-height"), Some("baseline"))
         );
-        assert_eq!(moved.right[0], "qsIt");
+        assert_eq!(moved.location.right[0], "qsIt");
     }
 
     /// The verdict is the first failure in the check's order, mapping by mapping and then configuration by configuration, at any width: the first stance fails under `ss03` alone and the second under `default` too, so the first stance's `ss03` failure is reported though a unit listed after it fails as well.
@@ -2027,39 +2126,45 @@ mod tests {
             &["joined", "wide"],
         ));
         assert_eq!(
-            (failed.stance.as_str(), failed.config.as_str()),
+            (
+                failed.location.stance.as_str(),
+                failed.location.config.as_str()
+            ),
             ("joined", "ss03")
         );
     }
 
-    /// A refusal outside `E-UNREACHABLE` ends the check with its bucket and message. A window the expected projection cannot settle is skipped, and one only the actual projection cannot settle has no junction there.
+    /// A refusal outside `E-UNREACHABLE` ends the check with where it fell, the projection that refused, and the engine's bucket and message: two prefers of the ligature as authored that demand different outcomes before `qsMay` are refused at the first window that starts with `qsMay`, after the edge, and the message names the two records. A window the expected projection cannot settle is skipped, and one only the actual projection cannot settle has no junction there.
     #[test]
     fn a_refusal_outside_unreachable_ends_the_check_and_an_unreachable_window_is_tolerated() {
-        let conflicting = record(&[
-            ("kind", "\"prefer\""),
-            ("cell", r#"{"exit":"baseline"}"#),
-            ("over", r#"{"exit":"none"}"#),
-            ("mode", "\"absolute\""),
-            ("when", &before("qsMay", &[])),
-        ]);
-        let refused = verdict_of(
+        let may = before("qsMay", &[]);
+        let first = pointer("qsPea_qsTea.yaml", "policy.prefer[0]");
+        let second = pointer("qsPea_qsTea.yaml", "policy.prefer[1]");
+        let refused = refusal_of(verdict_of(
             &outgoing_dump(
                 &tea_exits(&exits(&["baseline"])),
                 &policy(&[]),
                 &stances(&[("joined", &exits(&["baseline"]))], &[]),
                 &policy(&[(
                     "prefer",
-                    &seq(&[&yielding(&before("qsMay", &[]), &[]), &conflicting]),
+                    &seq(&[
+                        &preferring("none", "baseline", &may, &[("provenance", &first)]),
+                        &preferring("baseline", "none", &may, &[("provenance", &second)]),
+                    ]),
                 )]),
             ),
             &["default"],
             &["joined"],
+        ));
+        assert_eq!(
+            refused,
+            Refusal {
+                location: located("joined", "default", "edge", ["qsMay", "qsPea", "edge", "edge"]),
+                projection: Projection::Actual,
+                bucket: "E-AMBIGUOUS".to_owned(),
+                message: "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea_qsTea.yaml:policy.prefer[0] vs qsPea_qsTea.yaml:policy.prefer[1]".to_owned(),
+            }
         );
-        let Verdict::Refusal { bucket, message } = refused else {
-            panic!("a refusal, not {refused:?}");
-        };
-        assert_eq!(bucket, "E-AMBIGUOUS");
-        assert!(message.starts_with("E-AMBIGUOUS: "), "{message}");
         let requiring = stances(
             &[("joined", &exits(&["baseline"]))],
             &[("require", &names(&["exit"]))],
@@ -2099,14 +2204,14 @@ mod tests {
             (
                 local.expected.as_deref(),
                 local.actual,
-                local.right[0].as_str()
+                local.location.right[0].as_str()
             ),
             (Some("baseline"), None, "qsMay"),
             "where the ligature alone cannot settle, it has no junction"
         );
     }
 
-    /// Canned answers stand in for the engine: a refusal in the actual projection's answers ends the check, `E-UNREACHABLE` everywhere is a clean check, and answers that are missing or end early fail the run.
+    /// Canned answers stand in for the engine: a refusal in the actual projection's answers ends the check at its first window and left, `E-UNREACHABLE` everywhere is a clean check, and answers that are missing or end early fail the run.
     #[test]
     fn canned_answers_stand_in_for_the_engine() {
         let index = index_of(&outgoing_dump(
@@ -2131,10 +2236,17 @@ mod tests {
         let answers = canned(every(ambiguous), None);
         assert_eq!(
             check.run(Settle::Canned(&answers), 2),
-            Ok(Verdict::Refusal {
+            Ok(Verdict::Refusal(Box::new(Refusal {
+                location: located(
+                    "joined",
+                    "default",
+                    "edge",
+                    ["qsPea", "qsPea", "edge", "edge"]
+                ),
+                projection: Projection::Actual,
                 bucket: "E-AMBIGUOUS".to_owned(),
                 message: "Synthetic ranking fault".to_owned()
-            })
+            })))
         );
         let answers = canned(every(unreachable), every(unreachable));
         assert_eq!(
@@ -2205,9 +2317,9 @@ mod tests {
                 &["default"],
                 &["joined"],
             ));
-            assert_eq!(lost.left, left);
+            assert_eq!(lost.location.left, left);
             assert_eq!(
-                lost.right,
+                lost.location.right,
                 ["qsMay", "qsPea", "edge", "edge"].map(str::to_owned)
             );
             assert_eq!(
@@ -2495,21 +2607,20 @@ mod tests {
         assert_eq!(texts(&expected, &right.family), ["qsMay"]);
     }
 
-    /// A refusal under the expected projection alone ends the check: the source's two prefers that demand different outcomes before `qsMay` project onto the ligature stance, where they are E-AMBIGUOUS, while the ligature as authored, which has neither, settles every window.
+    /// A refusal under the expected projection alone ends the check, naming that projection: the source's two prefers that demand different outcomes before `qsMay` project onto the ligature stance, where they are E-AMBIGUOUS at the first window that starts with `qsMay`, and the message names them in the source's file, while the ligature as authored, which has neither, settles every window.
     #[test]
     fn a_refusal_under_the_expected_projection_alone_ends_the_check() {
-        let conflicting = record(&[
-            ("kind", "\"prefer\""),
-            ("cell", r#"{"exit":"baseline"}"#),
-            ("over", r#"{"exit":"none"}"#),
-            ("mode", "\"absolute\""),
-            ("when", &before("qsMay", &[])),
-        ]);
+        let may = before("qsMay", &[]);
+        let first = pointer("qsTea.yaml", "policy.prefer[0]");
+        let second = pointer("qsTea.yaml", "policy.prefer[1]");
         let dump = outgoing_dump(
             &tea_exits(&exits(&["baseline"])),
             &policy(&[(
                 "prefer",
-                &seq(&[&yielding(&before("qsMay", &[]), &[]), &conflicting]),
+                &seq(&[
+                    &preferring("none", "baseline", &may, &[("provenance", &first)]),
+                    &preferring("baseline", "none", &may, &[("provenance", &second)]),
+                ]),
             )]),
             &stances(&[("joined", &exits(&["baseline"]))], &[]),
             &policy(&[]),
@@ -2526,19 +2637,22 @@ mod tests {
             .expect("the projections index");
         assert!(
             check
-                .settle_engine(&pair[0], 0, EngineModes::default())
+                .settle_engine(&pair, 0, 0, Projection::Actual, EngineModes::default())
                 .is_ok(),
             "the ligature as authored settles every window"
         );
-        let Verdict::Refusal { bucket, message } = verdict_of(&dump, &["default"], &["joined"])
-        else {
-            panic!("a refusal");
-        };
-        assert_eq!(bucket, "E-AMBIGUOUS");
-        assert!(message.starts_with("E-AMBIGUOUS: "), "{message}");
+        assert_eq!(
+            refusal_of(verdict_of(&dump, &["default"], &["joined"])),
+            Refusal {
+                location: located("joined", "default", "edge", ["qsMay", "qsPea", "edge", "edge"]),
+                projection: Projection::Expected,
+                bucket: "E-AMBIGUOUS".to_owned(),
+                message: "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsTea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[1]".to_owned(),
+            }
+        );
     }
 
-    /// A unit's refusal ends the check wherever it falls against the unit's mismatches, and the actual projection's comes before the expected one's: canned answers put a mismatch at the first window and a refusal at the last, under either projection, and refusals under both with the expected projection's earlier. With no refusal, the mismatch at the sixth position is the second window's after a space.
+    /// A unit's refusal ends the check wherever it falls against the unit's mismatches, and the actual projection's comes before the expected one's: canned answers put a mismatch at the first window and a refusal at the last, after the namer dot, under either projection, and refusals under both with the expected projection's earlier; each refusal names the last window, the namer dot and its projection. With no refusal, the mismatch at the sixth position is the second window's after a space, and a refusal under the expected projection alone at the seventh is the second window's after a ZWNJ.
     #[test]
     fn a_units_refusal_comes_before_its_mismatches_and_the_actual_projections_first() {
         let index = index_of(&outgoing_dump(
@@ -2572,9 +2686,19 @@ mod tests {
                 .run(Settle::Canned(&canned), 2)
                 .expect("the answers read")
         };
-        let refusal = |message: &str| Verdict::Refusal {
-            bucket: "E-AMBIGUOUS".to_owned(),
-            message: message.to_owned(),
+        let last = located(
+            "joined",
+            "default",
+            "namer-dot",
+            ["namer-dot", "namer-dot", "edge", "edge"],
+        );
+        let refusal = |location: &Location, projection: Projection, message: &str| {
+            Verdict::Refusal(Box::new(Refusal {
+                location: location.clone(),
+                projection,
+                bucket: "E-AMBIGUOUS".to_owned(),
+                message: message.to_owned(),
+            }))
         };
         assert_eq!(
             verdict(
@@ -2584,28 +2708,156 @@ mod tests {
                 ]),
                 answers(&[])
             ),
-            refusal("late actual")
+            refusal(&last, Projection::Actual, "late actual")
         );
         assert_eq!(
             verdict(
                 answers(&[(0, unjoined.to_owned())]),
                 answers(&[(count - 1, refused("late expected"))])
             ),
-            refusal("late expected")
+            refusal(&last, Projection::Expected, "late expected")
         );
         assert_eq!(
             verdict(
                 answers(&[(count - 1, refused("actual"))]),
                 answers(&[(0, refused("expected"))])
             ),
-            refusal("actual")
+            refusal(&last, Projection::Actual, "actual")
         );
         let moved = mismatch(verdict(answers(&[(5, unjoined.to_owned())]), answers(&[])));
-        assert_eq!(moved.left, "space");
+        assert_eq!(moved.location.left, "space");
         assert_eq!(
-            moved.right,
+            moved.location.right,
             ["qsPea", "qsTea", "edge", "edge"].map(str::to_owned)
         );
+        assert_eq!(
+            verdict(answers(&[]), answers(&[(6, refused("seventh"))])),
+            refusal(
+                &located(
+                    "joined",
+                    "default",
+                    "zwnj",
+                    ["qsPea", "qsTea", "edge", "edge"]
+                ),
+                Projection::Expected,
+                "seventh"
+            )
+        );
+    }
+
+    /// A refusal names the mapping and the configuration it fell in when neither is the first, at any width, from the engine and from canned answers. Two prefers of the second stance, `wide`, that demand different outcomes before `qsIt` under `ss03` alone are refused in its `ss03` unit, after both units of `joined` and `wide`'s `default` unit check clean; canned answers that refuse only `wide`'s `ss03` expected projection, at the third window after a space, are refused there.
+    #[test]
+    fn a_refusal_names_a_later_mapping_and_configuration() {
+        let gated = before("qsIt", &[("feature", "\"ss03\"")]);
+        let wide = [("stance", "\"wide\"")];
+        let dump = outgoing_dump(
+            &tea_exits(&exits(&["baseline"])),
+            &policy(&[]),
+            &stances(
+                &[
+                    ("joined", &exits(&["baseline"])),
+                    ("wide", &exits(&["baseline"])),
+                ],
+                &[],
+            ),
+            &policy(&[(
+                "prefer",
+                &seq(&[
+                    &preferring("none", "baseline", &gated, &wide),
+                    &preferring("baseline", "none", &gated, &wide),
+                ]),
+            )]),
+        );
+        let refused = refusal_of(verdict_of(&dump, &["default", "ss03"], &["joined", "wide"]));
+        assert_eq!(
+            (
+                &refused.location,
+                refused.projection,
+                refused.bucket.as_str()
+            ),
+            (
+                &located("wide", "ss03", "edge", ["qsIt", "qsPea", "edge", "edge"]),
+                Projection::Actual,
+                "E-AMBIGUOUS"
+            )
+        );
+        let index = index_of(&dump);
+        let check = check_over(
+            &index,
+            &["default", "ss03"],
+            &[
+                ("qsPea_qsTea", "joined", None, &[], &[]),
+                ("qsPea_qsTea", "wide", None, &[], &[]),
+            ],
+        )
+        .expect("the request resolves");
+        let count = check.windows().len() * BOUNDARIES.len();
+        let joined = vec!["qsPea_qsTea\tjoined\t\tbaseline\t\tbaseline\t0".to_owned(); count];
+        let mut late = joined.clone();
+        late[9] = r#"{"raise":"E-INCOMPARABLE","message":"canned"}"#.to_owned();
+        let clean = [Some(joined.clone()), Some(joined.clone())];
+        let answers = CannedAnswers {
+            answers: vec![
+                vec![clean.clone(), clean.clone()],
+                vec![clean, [Some(joined), Some(late)]],
+            ],
+        };
+        for workers in [1, 2, 8] {
+            assert_eq!(
+                check.run(Settle::Canned(&answers), workers),
+                Ok(Verdict::Refusal(Box::new(Refusal {
+                    location: located("wide", "ss03", "space", ["qsPea", "qsMay", "edge", "edge"]),
+                    projection: Projection::Expected,
+                    bucket: "E-INCOMPARABLE".to_owned(),
+                    message: "canned".to_owned(),
+                }))),
+                "at {workers} workers"
+            );
+        }
+    }
+
+    /// A refusal after a later left names that left: two prefers of the ligature that demand different outcomes before `qsMay` only after a ZWNJ, or a namer dot, are refused at the third or the fourth left of the first window that starts with `qsMay`.
+    #[test]
+    fn a_refusal_after_a_later_left_names_that_left() {
+        for (kind, left) in [("\"zwnj\"", "zwnj"), ("\"namer-dot\"", "namer-dot")] {
+            let gated = when(&[
+                ("left", &condition(&[("is_token", kind)])),
+                ("right", &condition(&[("family", &names(&["qsMay"]))])),
+            ]);
+            let refused = refusal_of(verdict_of(
+                &outgoing_dump(
+                    &tea_exits(&exits(&["baseline"])),
+                    &policy(&[]),
+                    &stances(&[("joined", &exits(&["baseline"]))], &[]),
+                    &policy(&[(
+                        "prefer",
+                        &seq(&[
+                            &preferring("none", "baseline", &gated, &[]),
+                            &preferring("baseline", "none", &gated, &[]),
+                        ]),
+                    )]),
+                ),
+                &["default"],
+                &["joined"],
+            ));
+            assert_eq!(
+                (
+                    &refused.location,
+                    refused.projection,
+                    refused.bucket.as_str()
+                ),
+                (
+                    &located(
+                        "joined",
+                        "default",
+                        left,
+                        ["qsMay", "qsPea", "edge", "edge"]
+                    ),
+                    Projection::Actual,
+                    "E-AMBIGUOUS"
+                )
+            );
+        }
     }
 
     /// Records on both sides that agree check clean: a yield before `qsMay` the ligature declares as its source does, and a local yield a declared replacement puts where the excepted source yield before `qsIt` would be. Without the declaration, the ligature's yield loses the baseline junction the source makes before `qsMay`.
@@ -2665,7 +2917,7 @@ mod tests {
             (
                 lost.expected.as_deref(),
                 lost.actual.as_deref(),
-                lost.right[0].as_str()
+                lost.location.right[0].as_str()
             ),
             (Some("baseline"), None, "qsMay")
         );
@@ -2701,7 +2953,7 @@ mod tests {
             ));
             assert_eq!(
                 (
-                    lost.source_stance.as_str(),
+                    lost.location.source_stance.as_str(),
                     lost.expected.as_deref(),
                     lost.actual.as_deref()
                 ),
@@ -2722,7 +2974,7 @@ mod tests {
         );
     }
 
-    /// The answer lines spell each verdict in the shape `kernel_exec.ligature_outgoing` reads.
+    /// The answer lines spell each verdict in the shape `kernel_exec.ligature_outgoing` reads: a mismatch and a refusal open with the same seven location fields, and a refusal follows them with its projection, its bucket and its message.
     #[test]
     fn each_verdict_has_its_answer_line() {
         assert_eq!(
@@ -2732,30 +2984,41 @@ mod tests {
             }),
             r#"{"mappings":13,"windows":1206816}"#
         );
+        let location = located(
+            "joined",
+            "ss03+ss05",
+            "namer-dot",
+            ["qsMay", "space", "edge", "edge"],
+        );
         assert_eq!(
             answer_line(&Verdict::Mismatch(Box::new(Mismatch {
-                ligature: "qsPea_qsTea".to_owned(),
-                stance: "joined".to_owned(),
-                source: "qsTea".to_owned(),
-                source_stance: "hook".to_owned(),
-                config: "ss03+ss05".to_owned(),
-                left: "namer-dot",
-                right: ["qsMay", "space", "edge", "edge"].map(str::to_owned),
+                location: location.clone(),
                 expected: None,
                 actual: Some("baseline".to_owned()),
             }))),
             r#"{"mismatch":{"ligature":"qsPea_qsTea","stance":"joined","source":"qsTea","source_stance":"hook","config":"ss03+ss05","left":"namer-dot","right":["qsMay","space","edge","edge"],"expected":null,"actual":"baseline"}}"#
         );
         assert_eq!(
-            answer_line(&Verdict::Refusal {
+            answer_line(&Verdict::Refusal(Box::new(Refusal {
+                location: location.clone(),
+                projection: Projection::Expected,
                 bucket: "E-INCOMPARABLE".to_owned(),
                 message: "\u{b7}Pea \"no\"".to_owned()
-            }),
+            }))),
             concat!(
-                r#"{"refusal":{"bucket":"E-INCOMPARABLE","message":""#,
+                r#"{"refusal":{"ligature":"qsPea_qsTea","stance":"joined","source":"qsTea","source_stance":"hook","config":"ss03+ss05","left":"namer-dot","right":["qsMay","space","edge","edge"],"projection":"expected","bucket":"E-INCOMPARABLE","message":""#,
                 "\\u00b7",
                 r#"Pea \"no\""}}"#
             )
+        );
+        assert_eq!(
+            answer_line(&Verdict::Refusal(Box::new(Refusal {
+                location,
+                projection: Projection::Actual,
+                bucket: "E-AMBIGUOUS".to_owned(),
+                message: "two".to_owned()
+            }))),
+            r#"{"refusal":{"ligature":"qsPea_qsTea","stance":"joined","source":"qsTea","source_stance":"hook","config":"ss03+ss05","left":"namer-dot","right":["qsMay","space","edge","edge"],"projection":"actual","bucket":"E-AMBIGUOUS","message":"two"}}"#
         );
     }
 }

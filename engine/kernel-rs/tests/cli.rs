@@ -2853,7 +2853,7 @@ fn a_ligature_outgoing_check_answers_its_counts_the_same_at_any_width() {
     );
 }
 
-/// A check answers the first mismatch in its order, mapping by mapping and then configuration by configuration, whatever the width, and the first refusal outside `E-UNREACHABLE`, with exit status 0 for both.
+/// A check answers the first mismatch in its order, mapping by mapping and then configuration by configuration, whatever the width, and the first refusal outside `E-UNREACHABLE` with where it fell, the projection that refused and the engine's bucket and message, which names the two records, with exit status 0 for both.
 #[test]
 fn a_ligature_outgoing_check_answers_its_first_mismatch_and_its_first_refusal() {
     let root = scratch("cli-outgoing-failing");
@@ -2881,34 +2881,43 @@ fn a_ligature_outgoing_check_answers_its_first_mismatch_and_its_first_refusal() 
         );
     }
     let right = fixtures::condition(&[("family", &fixtures::names(&["qsMay"]))]);
-    let prefer = |cell: &str, over: &str| {
+    let prefer = |cell: &str, over: &str, position: usize| {
         fixtures::record(&[
             ("kind", "\"prefer\""),
+            ("stance", "\"wide\""),
             ("cell", &format!("{{\"exit\":\"{cell}\"}}")),
             ("over", &format!("{{\"exit\":\"{over}\"}}")),
             ("mode", "\"absolute\""),
-            ("when", &fixtures::when(&[("right", &right)])),
+            (
+                "when",
+                &fixtures::when(&[("right", &right), ("feature", "\"ss03\"")]),
+            ),
+            (
+                "provenance",
+                &fixtures::names(&["qsPea_qsTea.yaml", &format!("policy.prefer[{position}]")]),
+            ),
         ])
     };
     let conflicting = fixtures::policy(&[(
         "prefer",
-        &fixtures::seq(&[&prefer("none", "baseline"), &prefer("baseline", "none")]),
+        &fixtures::seq(&[
+            &prefer("none", "baseline", 0),
+            &prefer("baseline", "none", 1),
+        ]),
     )]);
     let spec = outgoing_spec(&root, "ambiguous.json", &conflicting);
-    let output = run(&["ligature-outgoing", word(&spec), word(&request)]);
-    assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
-    let answer: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("the answer is JSON");
-    assert_eq!(answer["refusal"]["bucket"], "E-AMBIGUOUS");
-    assert!(
-        answer["refusal"]["message"]
-            .as_str()
-            .is_some_and(|message| message.starts_with("E-AMBIGUOUS: ")),
-        "{answer}"
-    );
+    for threads in ["--threads=1", "--threads=4"] {
+        let output = run(&["ligature-outgoing", word(&spec), word(&request), threads]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "{\"refusal\":{\"ligature\":\"qsPea_qsTea\",\"stance\":\"wide\",\"source\":\"qsTea\",\"source_stance\":\"hook\",\"config\":\"ss03\",\"left\":\"edge\",\"right\":[\"qsMay\",\"qsPea\",\"edge\",\"edge\"],\"projection\":\"actual\",\"bucket\":\"E-AMBIGUOUS\",\"message\":\"E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea_qsTea.yaml:policy.prefer[0] vs qsPea_qsTea.yaml:policy.prefer[1]\"}}\n",
+            "the wide stance's ss03 unit, the last of the four, refuses the ligature as authored"
+        );
+    }
 }
 
-/// With `--settle-answers=` the check reads each window's case result from the canned answers instead of settling it.
+/// With `--settle-answers=` the check reads each window's case result from the canned answers instead of settling it, and answers a canned refusal where it fell: the first window, after the edge, under the actual projection.
 #[test]
 fn a_ligature_outgoing_check_reads_canned_answers() {
     let root = scratch("cli-outgoing-canned");
@@ -2935,7 +2944,7 @@ fn a_ligature_outgoing_check_reads_canned_answers() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "{\"refusal\":{\"bucket\":\"E-INCOMPARABLE\",\"message\":\"canned\"}}\n"
+        "{\"refusal\":{\"ligature\":\"qsPea_qsTea\",\"stance\":\"joined\",\"source\":\"qsTea\",\"source_stance\":\"hook\",\"config\":\"default\",\"left\":\"edge\",\"right\":[\"qsPea\",\"qsPea\",\"edge\",\"edge\"],\"projection\":\"actual\",\"bucket\":\"E-INCOMPARABLE\",\"message\":\"canned\"}}\n"
     );
 }
 

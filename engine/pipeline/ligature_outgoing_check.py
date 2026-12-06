@@ -1,6 +1,6 @@
 """Build-time check that each ligature stance keeps the outgoing joins of the trailing-component stance it maps to (`outgoing.stance`). `run_build.run_ligature_outgoing` runs it at the start of every bare `run_build` run (`run_build.full_run`), before the run builds or reuses the tables: the run `make all` starts when the Senior is stale for more than kern data, and the artifact cycle's build step when that step is not a `--kern-only` or `--gates-only` rerun. A `--kern-only`, `--gates-only` or `--conform-only` pass does not run it, and neither does a caller that builds tables through `run_build.build_tables` alone (`engine/review/accept.py`, `engine/tools/scratch_build.py`).
 
-The check runs in one crate process, `ligature-outgoing` (`kernel_exec.ligature_outgoing`), and `engine/kernel-rs/src/ligature_outgoing.rs` specifies it: the two single-stance projections of each mapped stance (the ligature as authored, and the ligature carrying the source stance's outgoing exits, unlocks and policy, with declared exceptions dropped and replacements standing in), the right-hand windows each is settled over after each boundary, which refusals are tolerated, and the order that decides which failure is reported. This module holds the Python side: it reads each mapped stance's `outgoing:` declaration from its rune file (`outgoing_mappings`), picks the configurations the check visits (`checked_configurations`), sizes the process's width (`outgoing_threads`), and turns the crate's answer into a summary or an error (`validate_ligature_outgoing`): `LigatureOutgoingError` for a lost or moved join or a lost yield (`mismatch_message`), and `settle.SettleError` for a window the engine refuses with anything but `E-UNREACHABLE`. The conformance sweep checks the built font's full contextual stream; this check checks each stance's outgoing declaration before the tables are built.
+The check runs in one crate process, `ligature-outgoing` (`kernel_exec.ligature_outgoing`), and `engine/kernel-rs/src/ligature_outgoing.rs` specifies it: the two single-stance projections of each mapped stance (the ligature as authored, and the ligature carrying the source stance's outgoing exits, unlocks and policy, with declared exceptions dropped and replacements standing in), the right-hand windows each is settled over after each boundary, which refusals are tolerated, and the order that decides which failure is reported. This module holds the Python side: it reads each mapped stance's `outgoing:` declaration from its rune file (`outgoing_mappings`), picks the configurations the check visits (`checked_configurations`), sizes the process's width (`outgoing_threads`), and turns the crate's answer into a summary or an error (`validate_ligature_outgoing`): `LigatureOutgoingError` for a lost or moved join or a lost yield (`mismatch_message`), and `settle.SettleError` for a window the engine refuses with anything but `E-UNREACHABLE`, with the engine's bucket and a message that says where the refusal fell and which settlement refused before the engine's own message (`refusal_message`). The conformance sweep checks the built font's full contextual stream; this check checks each stance's outgoing declaration before the tables are built.
 """
 
 from __future__ import annotations
@@ -85,6 +85,15 @@ def mismatch_message(mismatch: kernel_exec.OutgoingMismatch) -> str:
     return f"{mismatch.ligature}.stances.{mismatch.stance}.outgoing: {kind} from {mismatch.source}.{mismatch.source_stance} under {mismatch.config}; left={mismatch.left}, right=[{' '.join(mismatch.right)}]"
 
 
+def refusal_message(refusal: kernel_exec.OutgoingRefusal) -> str:
+    """The `settle.SettleError` message for one refusal the crate answers, worded as `mismatch_message` words a mismatch: the stance, the settlement that refused (the ligature as authored, or the ligature with the source stance's outgoing stroke, whose records may sit in the source's rune file), the configuration and the window, then a colon and the engine's message unchanged, which starts with the bucket and names the records that conflict."""
+    if refusal.projection == "actual":
+        settlement = "as authored"
+    else:
+        settlement = f"with {refusal.source}.{refusal.source_stance}'s outgoing stroke"
+    return f"{refusal.ligature}.stances.{refusal.stance}.outgoing: refused {settlement} under {refusal.config}; left={refusal.left}, right=[{' '.join(refusal.right)}]: {refusal.message}"
+
+
 def outgoing_threads(units: int, *, total_bytes: int | None = None) -> int:
     """How many of the crate's units (one mapping under one configuration) the check runs at once: `AMS_LIGATURE_OUTGOING_THREADS` whenever it is set, and otherwise as many workers of `LIGATURE_OUTGOING_WORKER_BYTES` as `memory_budget.how_many_fit` finds room for, capped at the unit count and the cores this process may run on (`memory_budget.usable_cores`), and at least one. A stated width is floored at one and not capped here, since the crate caps it at the units and the cores, and a value that is not a bare count raises, as `AMS_KERNEL_THREADS` does. `total_bytes` is a keyword so a test can compute the width for an invented machine."""
     stated = os.environ.get(_THREADS_ENV)
@@ -109,7 +118,7 @@ def validate_ligature_outgoing(
     threads: int | None = None,
     answers: kernel_io.OutgoingAnswers | None = None,
 ) -> OutgoingSummary:
-    """Checks every mapped ligature stance (`outgoing_mappings`) in each configuration `checked_configurations` picks, in one `ligature-outgoing` process (`kernel_exec.ligature_outgoing`) at `threads` units at once (`outgoing_threads` when None). Raises `LigatureOutgoingError` naming the stance, configuration, and window of the first window in the crate's order whose junction differs from the source's, after the declared exceptions are applied, and `settle.SettleError` with the crate's message and bucket for the first window the engine refuses with anything but `E-UNREACHABLE`. Otherwise returns the summary (`OutgoingSummary`). With `answers` the crate reads each window's case result from those canned answers instead of settling it, which is how a test hands it a stand-in settler."""
+    """Checks every mapped ligature stance (`outgoing_mappings`) in each configuration `checked_configurations` picks, in one `ligature-outgoing` process (`kernel_exec.ligature_outgoing`) at `threads` units at once (`outgoing_threads` when None). Raises `LigatureOutgoingError` naming the stance, configuration, and window of the first window in the crate's order whose junction differs from the source's, after the declared exceptions are applied, and `settle.SettleError` for the first window the engine refuses with anything but `E-UNREACHABLE`, carrying the engine's bucket, with a message that names the stance, the settlement that refused, the configuration and the window ahead of the engine's own message (`refusal_message`). Otherwise returns the summary (`OutgoingSummary`). With `answers` the crate reads each window's case result from those canned answers instead of settling it, which is how a test hands it a stand-in settler."""
     mappings = outgoing_mappings(spec, rune_raws)
     configs, overlays = checked_configurations(spec)
     answer = kernel_exec.ligature_outgoing(
@@ -120,8 +129,7 @@ def validate_ligature_outgoing(
         answers=answers,
     )
     if answer.refusal is not None:
-        bucket, message = answer.refusal
-        raise SettleError(message, bucket)
+        raise SettleError(refusal_message(answer.refusal), answer.refusal.bucket)
     if answer.mismatch is not None:
         raise LigatureOutgoingError(mismatch_message(answer.mismatch))
     return OutgoingSummary(

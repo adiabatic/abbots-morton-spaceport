@@ -22,7 +22,7 @@ _NO_EXIT_INDEX = 9999
 
 
 class SettleError(Exception):
-    """A window that could not settle. `bucket` is the crate's error code (`E-INCOMPARABLE`, `E-AMBIGUOUS`, or `E-UNREACHABLE`), passed through by `kernel_exec` so a caller can sort refusals without parsing the message, which is the crate's message verbatim. The errors this module raises are for codepoints the registry or the spec does not model, and have no bucket."""
+    """A window that could not settle. `bucket` is the crate's error code (`E-INCOMPARABLE`, `E-AMBIGUOUS`, or `E-UNREACHABLE`), passed through from the crate's answer so a caller can sort refusals without parsing the message, which is the crate's message verbatim, or for the ligature outgoing check that message after the stance, the settlement, the configuration and the window it refused (`ligature_outgoing_check.refusal_message`). The errors this module raises are for codepoints the registry or the spec does not model, and have no bucket."""
 
     def __init__(self, message: str, bucket: str | None = None) -> None:
         super().__init__(message)

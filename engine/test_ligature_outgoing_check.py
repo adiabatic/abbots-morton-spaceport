@@ -14,6 +14,7 @@ from engine.pipeline.ligature_outgoing_check import (
     mismatch_message,
     outgoing_mappings,
     outgoing_threads,
+    refusal_message,
     validate_ligature_outgoing,
 )
 from engine.pipeline.model import (
@@ -22,6 +23,7 @@ from engine.pipeline.model import (
     FeatureInfo,
     Policy,
     PolicyRecord,
+    Provenance,
     ResolvedSpec,
     Rune,
     Stance,
@@ -116,6 +118,23 @@ def _yield(family, **extra):
         when=When(right=Condition(family=(family,))),
         **extra,
     )
+
+
+def _conflicting(family: str, file: str, **extra) -> tuple[PolicyRecord, PolicyRecord]:
+    """Two absolute prefers before `family` that demand different outcomes, no exit over the baseline exit and the baseline exit over none, which the engine refuses as E-AMBIGUOUS; each carries the provenance the spec loader gives the first and second prefer of the rune file `file`."""
+
+    def prefer(position: int, cell: str, over: str) -> PolicyRecord:
+        return PolicyRecord(
+            "prefer",
+            cell={"exit": cell},
+            over={"exit": over},
+            mode="absolute",
+            when=When(right=Condition(family=(family,))),
+            provenance=Provenance(file, f"policy.prefer[{position}]"),
+            **extra,
+        )
+
+    return prefer(0, "none", "baseline"), prefer(1, "baseline", "none")
 
 
 def _checked(spec: ResolvedSpec, rune_raws: dict) -> OutgoingSummary:
@@ -317,11 +336,15 @@ def _canned(spec: ResolvedSpec, result: str) -> list:
 
 @pytest.mark.parametrize("bucket", ["E-INCOMPARABLE", "E-AMBIGUOUS"])
 def test_ranking_errors_cannot_pass_as_missing_capability(bucket):
-    """A stand-in settler that refuses every window with a ranking error makes the check raise `SettleError` with that bucket and the settler's message."""
+    """A stand-in settler that refuses every window with a ranking error makes the check raise `SettleError` with that bucket, and with a message that names the first window, after the edge, refused as authored, ahead of the settler's message."""
     spec, raw = _scenario()
     refusal = f'{{"raise":"{bucket}","message":"Synthetic ranking fault"}}'
-    with pytest.raises(SettleError, match="^Synthetic ranking fault$") as error:
+    with pytest.raises(SettleError) as error:
         validate_ligature_outgoing(spec, raw, answers=_canned(spec, refusal))
+    assert (
+        str(error.value)
+        == "AB.stances.joined.outgoing: refused as authored under default; left=edge, right=[A A edge edge]: Synthetic ranking fault"
+    )
     assert error.value.bucket == bucket
 
 
@@ -352,17 +375,26 @@ def test_a_window_only_the_ligature_cannot_settle_has_no_junction():
 
 
 def test_a_refusal_outside_unreachable_fails_the_check():
-    """Two of the ligature's prefers that demand different outcomes before C are E-AMBIGUOUS in the engine, which the check does not tolerate: it raises `SettleError` with the engine's message and bucket."""
-    conflicting = PolicyRecord(
-        "prefer",
-        cell={"exit": "baseline"},
-        over={"exit": "none"},
-        mode="absolute",
-        when=When(right=Condition(family=("C",))),
-    )
-    spec, raw = _scenario(local_prefer=(_yield("C"), conflicting))
-    with pytest.raises(SettleError, match="^E-AMBIGUOUS: ") as error:
+    """Two of the ligature's prefers that demand different outcomes before C are E-AMBIGUOUS in the engine, which the check does not tolerate: it raises `SettleError` with the engine's bucket, and with a message that names the stance, the ligature as authored, the configuration and the first window that starts with C, ahead of the engine's message, which names the two records in the ligature's file."""
+    spec, raw = _scenario(local_prefer=_conflicting("C", "AB.yaml"))
+    with pytest.raises(SettleError) as error:
         _checked(spec, raw)
+    assert (
+        str(error.value)
+        == "AB.stances.joined.outgoing: refused as authored under default; left=edge, right=[C A edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: AB.yaml:policy.prefer[0] vs AB.yaml:policy.prefer[1]"
+    )
+    assert error.value.bucket == "E-AMBIGUOUS"
+
+
+def test_a_refusal_with_the_sources_stroke_names_that_settlement():
+    """Two prefers of the source B that demand different outcomes before C project onto the ligature stance, where they are E-AMBIGUOUS, while the ligature as authored has neither: the check raises `SettleError` naming the settlement with B.hook's outgoing stroke, and the engine's message names the two records in the source's file."""
+    spec, raw = _scenario(source_prefer=_conflicting("C", "B.yaml"))
+    with pytest.raises(SettleError) as error:
+        _checked(spec, raw)
+    assert (
+        str(error.value)
+        == "AB.stances.joined.outgoing: refused with B.hook's outgoing stroke under default; left=edge, right=[C A edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: B.yaml:policy.prefer[0] vs B.yaml:policy.prefer[1]"
+    )
     assert error.value.bucket == "E-AMBIGUOUS"
 
 
@@ -438,6 +470,29 @@ class TestThePythonSide:
         )
         assert mismatch_message(replace(mismatch, expected="x-height", actual="baseline")).startswith(
             "AB.stances.joined.outgoing: moved x-height junction to baseline from B.hook"
+        )
+
+    def test_each_settlement_has_its_refusal_message(self):
+        """A refusal names the stance, the settlement that refused (the ligature as authored, or with the source stance's outgoing stroke), the configuration, the left and the window, then the engine's message unchanged."""
+        refusal = kernel_exec.OutgoingRefusal(
+            "qsDay_qsEat",
+            "full",
+            "qsEat",
+            "sole",
+            "default",
+            "edge",
+            ("qsAh", "qsAh", "qsAh", "edge"),
+            "actual",
+            "E-AMBIGUOUS",
+            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: a vs b",
+        )
+        assert (
+            refusal_message(refusal)
+            == "qsDay_qsEat.stances.full.outgoing: refused as authored under default; left=edge, right=[qsAh qsAh qsAh edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: a vs b"
+        )
+        assert (
+            refusal_message(replace(refusal, projection="expected", config="ss03+ss05", left="namer-dot"))
+            == "qsDay_qsEat.stances.full.outgoing: refused with qsEat.sole's outgoing stroke under ss03+ss05; left=namer-dot, right=[qsAh qsAh qsAh edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: a vs b"
         )
 
     def test_the_width_is_the_cores_the_memory_and_the_units_allow_or_the_stated_one(self, monkeypatch):
@@ -586,22 +641,28 @@ class TestTheRealAlphabet:
             _checked(spec, raws)
 
     def test_refusing_a_window(self, alphabet):
-        """Two prefers of ·Day·Eat's `half` stance that demand different outcomes before ·May are E-AMBIGUOUS in the second mapping."""
+        """Two prefers of ·Day·Eat's `half` stance that demand different outcomes before ·May are E-AMBIGUOUS in the second mapping, as authored. Each carries the provenance the spec loader gives the first and second prefer of ·Day·Eat's rune file, which authors none, so the engine's part of the message names them there."""
         spec, raws = alphabet
-        prefers = tuple(
-            PolicyRecord(
-                "prefer",
-                stance="half",
-                cell={"exit": cell},
-                over={"exit": over},
-                mode="absolute",
-                when=_before("qsMay"),
-            )
-            for cell, over in (("none", "baseline"), ("baseline", "none"))
-        )
+        prefers = _conflicting("qsMay", "glyph_data/runes/qsDay_qsEat.yaml", stance="half")
         spec = _with_records(spec, "qsDay_qsEat", prefer=prefers)
-        with pytest.raises(SettleError, match="^E-AMBIGUOUS: ") as error:
+        with pytest.raises(SettleError) as error:
             _checked(spec, raws)
+        assert (
+            str(error.value)
+            == "qsDay_qsEat.stances.half.outgoing: refused as authored under default; left=edge, right=[qsMay qsAh edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: glyph_data/runes/qsDay_qsEat.yaml:policy.prefer[0] vs glyph_data/runes/qsDay_qsEat.yaml:policy.prefer[1]"
+        )
+        assert error.value.bucket == "E-AMBIGUOUS"
+
+    def test_refusing_a_window_with_the_sources_stroke(self, alphabet):
+        """Two prefers that ·Eat gains, and ·Day·Eat does not, that demand different outcomes before ·May are E-AMBIGUOUS in the first mapping once ·Day·Eat carries ·Eat's outgoing stroke, and the engine's part of the message names them in ·Eat's rune file, which authors no prefer, rather than ·Day·Eat's."""
+        spec, raws = alphabet
+        spec = _with_records(spec, "qsEat", prefer=_conflicting("qsMay", "glyph_data/runes/qsEat.yaml"))
+        with pytest.raises(SettleError) as error:
+            _checked(spec, raws)
+        assert (
+            str(error.value)
+            == "qsDay_qsEat.stances.full.outgoing: refused with qsEat.sole's outgoing stroke under default; left=edge, right=[qsMay qsAh edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: glyph_data/runes/qsEat.yaml:policy.prefer[0] vs glyph_data/runes/qsEat.yaml:policy.prefer[1]"
+        )
         assert error.value.bucket == "E-AMBIGUOUS"
 
     def test_skipping_what_the_expected_projection_cannot_settle(self, alphabet):
