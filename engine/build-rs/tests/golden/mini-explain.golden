@@ -1,0 +1,3783 @@
+sequence 0020   config default
+settled: space
+
+position 0: space
+  boundary token; splits run
+
+sequence 200C   config default
+settled: uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+sequence E650   config default
+settled: qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652   config default
+settled: qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E665   config default
+settled: qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670   config default
+settled: qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 0020:0020   config default
+settled: space space
+
+position 0: space
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 0020:200C   config default
+settled: space uni200C
+
+position 0: space
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 0020:E650   config default
+settled: space qsPea.half
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence 0020:E652   config default
+settled: space qsTea.full
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence 0020:E665   config default
+settled: space qsMay.bare
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence 0020:E670   config default
+settled: space qsIt.solo
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 200C:0020   config default
+settled: uni200C space
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 200C:200C   config default
+settled: uni200C uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 200C:E650   config default
+settled: uni200C qsPea.half.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.locked   junction=none   extension=0
+
+sequence 200C:E652   config default
+settled: uni200C qsTea.full.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full.locked   junction=none   extension=0
+
+sequence 200C:E665   config default
+settled: uni200C qsMay.bare.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare.locked   junction=none   extension=0
+
+sequence 200C:E670   config default
+settled: uni200C qsIt.solo
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E650:0020   config default
+settled: qsPea.half space
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E650:200C   config default
+settled: qsPea.half uni200C
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E650:E650   config default
+settled: qsPea.half qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E650:E652   config default
+settled: qsPea.half qsTea.full
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E650:E665   config default
+settled: qsPea.half qsMay.bare
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsMay
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E650:E670   config default
+settled: qsPea.half qsIt.solo
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E652:0020   config default
+settled: qsTea.full space
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E652:200C   config default
+settled: qsTea.full uni200C
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E652:E650   config default
+settled: qsTea.full qsPea.half
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652:E652   config default
+settled: qsTea.full qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E652:E665   config default
+settled: qsTea.full qsMay.bare
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsMay
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E652:E670   config default
+settled: qsTea.full qsIt.solo
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E665:0020   config default
+settled: qsMay.bare space
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E665:200C   config default
+settled: qsMay.bare uni200C
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E665:E650   config default
+settled: qsMay.bare.ex-y0 qsPea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.en-y0   junction=none   extension=0
+
+sequence E665:E652   config default
+settled: qsMay.bare.ex-y0 qsTea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  eliminated before ranking:
+    - (entry-binding) qsTea.full: no available entry row at baseline against the committed junction
+  decided by: only-candidate
+  settled: qsTea.half.en-y0   junction=none   extension=0
+
+sequence E665:E665   config default
+settled: qsMay.bare qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E665:E670   config default
+settled: qsMay.bare qsIt.solo
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E670:0020   config default
+settled: qsIt.solo space
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E670:200C   config default
+settled: qsIt.solo uni200C
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E670:E650   config default
+settled: qsIt.solo qsPea.half
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E670:E652   config default
+settled: qsIt.solo qsTea.full
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E670:E665   config default
+settled: qsIt.solo qsMay.bare
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670:E670   config default
+settled: qsIt.solo qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+sequence 0020   config ss03
+settled: space
+
+position 0: space
+  boundary token; splits run
+
+sequence 200C   config ss03
+settled: uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+sequence E650   config ss03
+settled: qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652   config ss03
+settled: qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E665   config ss03
+settled: qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670   config ss03
+settled: qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 0020:0020   config ss03
+settled: space space
+
+position 0: space
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 0020:200C   config ss03
+settled: space uni200C
+
+position 0: space
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 0020:E650   config ss03
+settled: space qsPea.half
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence 0020:E652   config ss03
+settled: space qsTea.full
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence 0020:E665   config ss03
+settled: space qsMay.bare
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence 0020:E670   config ss03
+settled: space qsIt.solo
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 200C:0020   config ss03
+settled: uni200C space
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 200C:200C   config ss03
+settled: uni200C uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 200C:E650   config ss03
+settled: uni200C qsPea.half.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.locked   junction=none   extension=0
+
+sequence 200C:E652   config ss03
+settled: uni200C qsTea.full.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full.locked   junction=none   extension=0
+
+sequence 200C:E665   config ss03
+settled: uni200C qsMay.bare.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare.locked   junction=none   extension=0
+
+sequence 200C:E670   config ss03
+settled: uni200C qsIt.solo
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E650:0020   config ss03
+settled: qsPea.half space
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E650:200C   config ss03
+settled: qsPea.half uni200C
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E650:E650   config ss03
+settled: qsPea.half qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E650:E652   config ss03
+settled: qsPea.half qsTea.full
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E650:E665   config ss03
+settled: qsPea.half.ex-y5 qsMay.alt.en-y5
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=x-height   join-count=1 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over half entry=none junction=none)
+  settled: qsPea.half.ex-y5   junction=x-height   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> alt              entry=x-height   junction=none       join-count=1 prospect=0
+  eliminated before ranking:
+    - (entry-binding) qsMay.bare: no available entry row at x-height against the committed junction
+  decided by: only-candidate
+  note: unlocked by ss03
+  settled: qsMay.alt.en-y5   junction=none   extension=0
+
+sequence E650:E670   config ss03
+settled: qsPea.half qsIt.solo
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E652:0020   config ss03
+settled: qsTea.full space
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E652:200C   config ss03
+settled: qsTea.full uni200C
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E652:E650   config ss03
+settled: qsTea.full qsPea.half
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652:E652   config ss03
+settled: qsTea.full qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E652:E665   config ss03
+settled: qsTea.full qsMay.bare
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (refuse) qsTea.half: exit x-height refused  [qsTea.yaml:policy.refuse[0]]
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E652:E670   config ss03
+settled: qsTea.full qsIt.solo
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E665:0020   config ss03
+settled: qsMay.bare space
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E665:200C   config ss03
+settled: qsMay.bare uni200C
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E665:E650   config ss03
+settled: qsMay.bare.ex-y0 qsPea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.en-y0   junction=none   extension=0
+
+sequence E665:E652   config ss03
+settled: qsMay.bare.ex-y0 qsTea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  eliminated before ranking:
+    - (entry-binding) qsTea.full: no available entry row at baseline against the committed junction
+  decided by: only-candidate
+  settled: qsTea.half.en-y0   junction=none   extension=0
+
+sequence E665:E665   config ss03
+settled: qsMay.bare qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E665:E670   config ss03
+settled: qsMay.bare qsIt.solo
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E670:0020   config ss03
+settled: qsIt.solo space
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E670:200C   config ss03
+settled: qsIt.solo uni200C
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E670:E650   config ss03
+settled: qsIt.solo qsPea.half
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E670:E652   config ss03
+settled: qsIt.solo qsTea.full
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E670:E665   config ss03
+settled: qsIt.solo qsMay.bare
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670:E670   config ss03
+settled: qsIt.solo qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+sequence 0020   config ss05
+settled: space
+
+position 0: space
+  boundary token; splits run
+
+sequence 200C   config ss05
+settled: uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+sequence E650   config ss05
+settled: qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652   config ss05
+settled: qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E665   config ss05
+settled: qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670   config ss05
+settled: qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 0020:0020   config ss05
+settled: space space
+
+position 0: space
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 0020:200C   config ss05
+settled: space uni200C
+
+position 0: space
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 0020:E650   config ss05
+settled: space qsPea.half
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence 0020:E652   config ss05
+settled: space qsTea.full
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence 0020:E665   config ss05
+settled: space qsMay.bare
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence 0020:E670   config ss05
+settled: space qsIt.solo
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 200C:0020   config ss05
+settled: uni200C space
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 200C:200C   config ss05
+settled: uni200C uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 200C:E650   config ss05
+settled: uni200C qsPea.half.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.locked   junction=none   extension=0
+
+sequence 200C:E652   config ss05
+settled: uni200C qsTea.full.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full.locked   junction=none   extension=0
+
+sequence 200C:E665   config ss05
+settled: uni200C qsMay.bare.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare.locked   junction=none   extension=0
+
+sequence 200C:E670   config ss05
+settled: uni200C qsIt.solo
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E650:0020   config ss05
+settled: qsPea.half space
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E650:200C   config ss05
+settled: qsPea.half uni200C
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E650:E650   config ss05
+settled: qsPea.half qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E650:E652   config ss05
+settled: qsPea.half qsTea.full
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E650:E665   config ss05
+settled: qsPea.half qsMay.bare
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsMay
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E650:E670   config ss05
+settled: qsPea.half qsIt.solo
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E652:0020   config ss05
+settled: qsTea.full space
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E652:200C   config ss05
+settled: qsTea.full uni200C
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E652:E650   config ss05
+settled: qsTea.full qsPea.half
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652:E652   config ss05
+settled: qsTea.full qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E652:E665   config ss05
+settled: qsTea.full qsMay.bare
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsMay
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E652:E670   config ss05
+settled: qsTea.full qsIt.solo
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E665:0020   config ss05
+settled: qsMay.bare space
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E665:200C   config ss05
+settled: qsMay.bare uni200C
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E665:E650   config ss05
+settled: qsMay.bare.ex-y0 qsPea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.en-y0   junction=none   extension=0
+
+sequence E665:E652   config ss05
+settled: qsMay.bare.ex-y0 qsTea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  eliminated before ranking:
+    - (entry-binding) qsTea.full: no available entry row at baseline against the committed junction
+  decided by: only-candidate
+  settled: qsTea.half.en-y0   junction=none   extension=0
+
+sequence E665:E665   config ss05
+settled: qsMay.bare qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E665:E670   config ss05
+settled: qsMay.bare qsIt.solo
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E670:0020   config ss05
+settled: qsIt.solo space
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E670:200C   config ss05
+settled: qsIt.solo uni200C
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E670:E650   config ss05
+settled: qsIt.solo qsPea.half
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E670:E652   config ss05
+settled: qsIt.solo qsTea.full
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E670:E665   config ss05
+settled: qsIt.solo qsMay.bare
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670:E670   config ss05
+settled: qsIt.solo qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+sequence 0020   config ss03+ss05
+settled: space
+
+position 0: space
+  boundary token; splits run
+
+sequence 200C   config ss03+ss05
+settled: uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+sequence E650   config ss03+ss05
+settled: qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652   config ss03+ss05
+settled: qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E665   config ss03+ss05
+settled: qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670   config ss03+ss05
+settled: qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 0020:0020   config ss03+ss05
+settled: space space
+
+position 0: space
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 0020:200C   config ss03+ss05
+settled: space uni200C
+
+position 0: space
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 0020:E650   config ss03+ss05
+settled: space qsPea.half
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence 0020:E652   config ss03+ss05
+settled: space qsTea.full
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence 0020:E665   config ss03+ss05
+settled: space qsMay.bare
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence 0020:E670   config ss03+ss05
+settled: space qsIt.solo
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 200C:0020   config ss03+ss05
+settled: uni200C space
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 200C:200C   config ss03+ss05
+settled: uni200C uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 200C:E650   config ss03+ss05
+settled: uni200C qsPea.half.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.locked   junction=none   extension=0
+
+sequence 200C:E652   config ss03+ss05
+settled: uni200C qsTea.full.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full.locked   junction=none   extension=0
+
+sequence 200C:E665   config ss03+ss05
+settled: uni200C qsMay.bare.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare.locked   junction=none   extension=0
+
+sequence 200C:E670   config ss03+ss05
+settled: uni200C qsIt.solo
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E650:0020   config ss03+ss05
+settled: qsPea.half space
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E650:200C   config ss03+ss05
+settled: qsPea.half uni200C
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E650:E650   config ss03+ss05
+settled: qsPea.half qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E650:E652   config ss03+ss05
+settled: qsPea.half qsTea.full
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E650:E665   config ss03+ss05
+settled: qsPea.half.ex-y5 qsMay.alt.en-y5
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=x-height   join-count=1 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over half entry=none junction=none)
+  settled: qsPea.half.ex-y5   junction=x-height   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> alt              entry=x-height   junction=none       join-count=1 prospect=0
+  eliminated before ranking:
+    - (entry-binding) qsMay.bare: no available entry row at x-height against the committed junction
+  decided by: only-candidate
+  note: unlocked by ss03
+  settled: qsMay.alt.en-y5   junction=none   extension=0
+
+sequence E650:E670   config ss03+ss05
+settled: qsPea.half qsIt.solo
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E652:0020   config ss03+ss05
+settled: qsTea.full space
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E652:200C   config ss03+ss05
+settled: qsTea.full uni200C
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E652:E650   config ss03+ss05
+settled: qsTea.full qsPea.half
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652:E652   config ss03+ss05
+settled: qsTea.full qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E652:E665   config ss03+ss05
+settled: qsTea.full qsMay.bare
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (refuse) qsTea.half: exit x-height refused  [qsTea.yaml:policy.refuse[0]]
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E652:E670   config ss03+ss05
+settled: qsTea.full qsIt.solo
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E665:0020   config ss03+ss05
+settled: qsMay.bare space
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E665:200C   config ss03+ss05
+settled: qsMay.bare uni200C
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E665:E650   config ss03+ss05
+settled: qsMay.bare.ex-y0 qsPea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.en-y0   junction=none   extension=0
+
+sequence E665:E652   config ss03+ss05
+settled: qsMay.bare.ex-y0 qsTea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  eliminated before ranking:
+    - (entry-binding) qsTea.full: no available entry row at baseline against the committed junction
+  decided by: only-candidate
+  settled: qsTea.half.en-y0   junction=none   extension=0
+
+sequence E665:E665   config ss03+ss05
+settled: qsMay.bare qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E665:E670   config ss03+ss05
+settled: qsMay.bare qsIt.solo
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E670:0020   config ss03+ss05
+settled: qsIt.solo space
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E670:200C   config ss03+ss05
+settled: qsIt.solo uni200C
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E670:E650   config ss03+ss05
+settled: qsIt.solo qsPea.half
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E670:E652   config ss03+ss05
+settled: qsIt.solo qsTea.full
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E670:E665   config ss03+ss05
+settled: qsIt.solo qsMay.bare
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670:E670   config ss03+ss05
+settled: qsIt.solo qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+sequence 0020   config ss04
+settled: space
+
+position 0: space
+  boundary token; splits run
+
+sequence 200C   config ss04
+settled: uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+sequence E650   config ss04
+settled: qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652   config ss04
+settled: qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E665   config ss04
+settled: qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670   config ss04
+settled: qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 0020:0020   config ss04
+settled: space space
+
+position 0: space
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 0020:200C   config ss04
+settled: space uni200C
+
+position 0: space
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 0020:E650   config ss04
+settled: space qsPea.half
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence 0020:E652   config ss04
+settled: space qsTea.full
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence 0020:E665   config ss04
+settled: space qsMay.bare
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence 0020:E670   config ss04
+settled: space qsIt.solo
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 200C:0020   config ss04
+settled: uni200C space
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 200C:200C   config ss04
+settled: uni200C uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 200C:E650   config ss04
+settled: uni200C qsPea.half.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.locked   junction=none   extension=0
+
+sequence 200C:E652   config ss04
+settled: uni200C qsTea.full.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full.locked   junction=none   extension=0
+
+sequence 200C:E665   config ss04
+settled: uni200C qsMay.bare.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare.locked   junction=none   extension=0
+
+sequence 200C:E670   config ss04
+settled: uni200C qsIt.solo
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E650:0020   config ss04
+settled: qsPea.half space
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E650:200C   config ss04
+settled: qsPea.half uni200C
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E650:E650   config ss04
+settled: qsPea.half qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E650:E652   config ss04
+settled: qsPea.half qsTea.full
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E650:E665   config ss04
+settled: qsPea.half qsMay.bare
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsMay
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E650:E670   config ss04
+settled: qsPea.half qsIt.solo
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E652:0020   config ss04
+settled: qsTea.full space
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E652:200C   config ss04
+settled: qsTea.full uni200C
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E652:E650   config ss04
+settled: qsTea.full qsPea.half
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652:E652   config ss04
+settled: qsTea.full qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E652:E665   config ss04
+settled: qsTea.full qsMay.bare
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsMay
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E652:E670   config ss04
+settled: qsTea.full qsIt.solo
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E665:0020   config ss04
+settled: qsMay.bare space
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E665:200C   config ss04
+settled: qsMay.bare uni200C
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E665:E650   config ss04
+settled: qsMay.bare.ex-y0 qsPea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.en-y0   junction=none   extension=0
+
+sequence E665:E652   config ss04
+settled: qsMay.bare.ex-y0 qsTea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  eliminated before ranking:
+    - (entry-binding) qsTea.full: no available entry row at baseline against the committed junction
+  decided by: only-candidate
+  settled: qsTea.half.en-y0   junction=none   extension=0
+
+sequence E665:E665   config ss04
+settled: qsMay.bare qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E665:E670   config ss04
+settled: qsMay.bare qsIt.solo
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E670:0020   config ss04
+settled: qsIt.solo space
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E670:200C   config ss04
+settled: qsIt.solo uni200C
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E670:E650   config ss04
+settled: qsIt.solo qsPea.half
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E670:E652   config ss04
+settled: qsIt.solo qsTea.full
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E670:E665   config ss04
+settled: qsIt.solo qsMay.bare
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670:E670   config ss04
+settled: qsIt.solo qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+sequence 0020   config ss07
+settled: space
+
+position 0: space
+  boundary token; splits run
+
+sequence 200C   config ss07
+settled: uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+sequence E650   config ss07
+settled: qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652   config ss07
+settled: qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E665   config ss07
+settled: qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670   config ss07
+settled: qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 0020:0020   config ss07
+settled: space space
+
+position 0: space
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 0020:200C   config ss07
+settled: space uni200C
+
+position 0: space
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 0020:E650   config ss07
+settled: space qsPea.half
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence 0020:E652   config ss07
+settled: space qsTea.full
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence 0020:E665   config ss07
+settled: space qsMay.bare
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence 0020:E670   config ss07
+settled: space qsIt.solo
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence 200C:0020   config ss07
+settled: uni200C space
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 200C:200C   config ss07
+settled: uni200C uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 200C:E650   config ss07
+settled: uni200C qsPea.half.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.locked   junction=none   extension=0
+
+sequence 200C:E652   config ss07
+settled: uni200C qsTea.full.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full.locked   junction=none   extension=0
+
+sequence 200C:E665   config ss07
+settled: uni200C qsMay.bare.locked
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare.locked   junction=none   extension=0
+
+sequence 200C:E670   config ss07
+settled: uni200C qsIt.solo
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E650:0020   config ss07
+settled: qsPea.half space
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E650:200C   config ss07
+settled: qsPea.half uni200C
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E650:E650   config ss07
+settled: qsPea.half qsPea.half
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E650:E652   config ss07
+settled: qsPea.half qsTea.full
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E650:E665   config ss07
+settled: qsPea.half qsMay.bare
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsMay
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E650:E670   config ss07
+settled: qsPea.half qsIt.solo
+
+position 0: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsPea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E652:0020   config ss07
+settled: qsTea.full space
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E652:200C   config ss07
+settled: qsTea.full uni200C
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E652:E650   config ss07
+settled: qsTea.full qsPea.half
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsPea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E652:E652   config ss07
+settled: qsTea.full qsTea.full
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsTea
+    - (refuse) qsTea.half: exit baseline refused  [qsTea.yaml:policy.refuse[0]]
+  decided by: order (over half entry=none junction=none)
+  note: qsTea.yaml:policy.refuse[0]
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E652:E665   config ss07
+settled: qsTea.full qsMay.bare
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsMay
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E652:E670   config ss07
+settled: qsTea.full qsIt.solo
+
+position 0: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsTea.half: exit x-height has no refusal-aware acceptor cell on qsIt
+    - (lookahead-closure) qsTea.half: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E665:0020   config ss07
+settled: qsMay.bare space
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E665:200C   config ss07
+settled: qsMay.bare uni200C
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E665:E650   config ss07
+settled: qsMay.bare.ex-y0 qsPea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half.en-y0   junction=none   extension=0
+
+sequence E665:E652   config ss07
+settled: qsMay.bare.ex-y0 qsTea.half.en-y0
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=baseline   join-count=1 prospect=0
+     bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: join-count (over bare entry=none junction=none)
+  settled: qsMay.bare.ex-y0   junction=baseline   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=baseline   junction=none       join-count=1 prospect=0
+  eliminated before ranking:
+    - (entry-binding) qsTea.full: no available entry row at baseline against the committed junction
+  decided by: only-candidate
+  settled: qsTea.half.en-y0   junction=none   extension=0
+
+sequence E665:E665   config ss07
+settled: qsMay.bare qsMay.bare
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsMay
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E665:E670   config ss07
+settled: qsMay.bare qsIt.solo
+
+position 0: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  eliminated before ranking:
+    - (lookahead-closure) qsMay.bare: exit baseline has no refusal-aware acceptor cell on qsIt
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+sequence E670:0020   config ss07
+settled: qsIt.solo space
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: space
+  boundary token; splits run
+
+sequence E670:200C   config ss07
+settled: qsIt.solo uni200C
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E670:E650   config ss07
+settled: qsIt.solo qsPea.half
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsPea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsPea.half   junction=none   extension=0
+
+sequence E670:E652   config ss07
+settled: qsIt.solo qsTea.full
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsTea
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> full             entry=none       junction=none       join-count=0 prospect=0
+     half             entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over half entry=none junction=none)
+  settled: qsTea.full   junction=none   extension=0
+
+sequence E670:E665   config ss07
+settled: qsIt.solo qsMay.bare
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsMay
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> bare             entry=none       junction=none       join-count=0 prospect=0
+     alt              entry=none       junction=none       join-count=0 prospect=0
+  decided by: order (over alt entry=none junction=none)
+  settled: qsMay.bare   junction=none   extension=0
+
+sequence E670:E670   config ss07
+settled: qsIt.solo qsIt.solo
+
+position 0: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+
+position 1: qsIt
+  candidates (join-count = left junction + own junction + optimistic prospect):
+  -> solo             entry=none       junction=none       join-count=0 prospect=0
+  decided by: only-candidate
+  settled: qsIt.solo   junction=none   extension=0
+sequence 0020   config ss10
+settled: space
+
+position 0: space
+  boundary token; splits run
+
+sequence 200C   config ss10
+settled: uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+sequence E650   config ss10
+settled: qsPea.half
+
+position 0: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+sequence E652   config ss10
+settled: qsTea.ghost
+
+position 0: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+sequence E665   config ss10
+settled: qsMay.bare
+
+position 0: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+sequence E670   config ss10
+settled: qsIt.solo
+
+position 0: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+sequence 0020:0020   config ss10
+settled: space space
+
+position 0: space
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 0020:200C   config ss10
+settled: space uni200C
+
+position 0: space
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 0020:E650   config ss10
+settled: space qsPea.half
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+sequence 0020:E652   config ss10
+settled: space qsTea.ghost
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+sequence 0020:E665   config ss10
+settled: space qsMay.bare
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+sequence 0020:E670   config ss10
+settled: space qsIt.solo
+
+position 0: space
+  boundary token; splits run
+
+position 1: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+sequence 200C:0020   config ss10
+settled: uni200C space
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: space
+  boundary token; splits run
+
+sequence 200C:200C   config ss10
+settled: uni200C uni200C
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence 200C:E650   config ss10
+settled: uni200C qsPea.half
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+sequence 200C:E652   config ss10
+settled: uni200C qsTea.ghost
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+sequence 200C:E665   config ss10
+settled: uni200C qsMay.bare
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+sequence 200C:E670   config ss10
+settled: uni200C qsIt.solo
+
+position 0: zwnj
+  boundary token; splits run
+
+position 1: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+sequence E650:0020   config ss10
+settled: qsPea.half space
+
+position 0: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+position 1: space
+  boundary token; splits run
+
+sequence E650:200C   config ss10
+settled: qsPea.half uni200C
+
+position 0: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E650:E650   config ss10
+settled: qsPea.half qsPea.half
+
+position 0: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+position 1: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+sequence E650:E652   config ss10
+settled: qsPea.half qsTea.ghost
+
+position 0: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+position 1: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+sequence E650:E665   config ss10
+settled: qsPea.half qsMay.bare
+
+position 0: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+position 1: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+sequence E650:E670   config ss10
+settled: qsPea.half qsIt.solo
+
+position 0: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+position 1: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+sequence E652:0020   config ss10
+settled: qsTea.ghost space
+
+position 0: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+position 1: space
+  boundary token; splits run
+
+sequence E652:200C   config ss10
+settled: qsTea.ghost uni200C
+
+position 0: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E652:E650   config ss10
+settled: qsTea.ghost qsPea.half
+
+position 0: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+position 1: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+sequence E652:E652   config ss10
+settled: qsTea.ghost qsTea.ghost
+
+position 0: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+position 1: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+sequence E652:E665   config ss10
+settled: qsTea.ghost qsMay.bare
+
+position 0: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+position 1: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+sequence E652:E670   config ss10
+settled: qsTea.ghost qsIt.solo
+
+position 0: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+position 1: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+sequence E665:0020   config ss10
+settled: qsMay.bare space
+
+position 0: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+position 1: space
+  boundary token; splits run
+
+sequence E665:200C   config ss10
+settled: qsMay.bare uni200C
+
+position 0: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E665:E650   config ss10
+settled: qsMay.bare qsPea.half
+
+position 0: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+position 1: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+sequence E665:E652   config ss10
+settled: qsMay.bare qsTea.ghost
+
+position 0: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+position 1: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+sequence E665:E665   config ss10
+settled: qsMay.bare qsMay.bare
+
+position 0: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+position 1: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+sequence E665:E670   config ss10
+settled: qsMay.bare qsIt.solo
+
+position 0: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+position 1: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+sequence E670:0020   config ss10
+settled: qsIt.solo space
+
+position 0: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+position 1: space
+  boundary token; splits run
+
+sequence E670:200C   config ss10
+settled: qsIt.solo uni200C
+
+position 0: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+position 1: zwnj
+  boundary token; splits run
+
+sequence E670:E650   config ss10
+settled: qsIt.solo qsPea.half
+
+position 0: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+position 1: qsPea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsPea.half
+
+sequence E670:E652   config ss10
+settled: qsIt.solo qsTea.ghost
+
+position 0: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+position 1: qsTea
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.ghost
+
+sequence E670:E665   config ss10
+settled: qsIt.solo qsMay.bare
+
+position 0: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+position 1: qsMay
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsMay.bare
+
+sequence E670:E670   config ss10
+settled: qsIt.solo qsIt.solo
+
+position 0: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo
+
+position 1: qsIt
+  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsIt.solo

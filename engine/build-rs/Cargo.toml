@@ -1,0 +1,21 @@
+[package]
+name = "ams-build"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "ams-build"
+path = "src/main.rs"
+
+[dependencies]
+# The kernel, by path, for settlement and the late-formation guard, which this binary calls in process.
+ams-kernel = { path = "../kernel-rs" }
+
+[dev-dependencies]
+# The kernel's hand-written spec dumps (`ams_kernel::index::fixtures`), which the tests settle over. The feature reaches only dev targets.
+ams-kernel = { path = "../kernel-rs", features = ["fixtures"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

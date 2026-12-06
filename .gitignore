@@ -14,6 +14,7 @@ __pycache__/
 /site/print.pdf
 /engine/kernel-rs/target/
 /engine/sweep-rs/target/
+/engine/build-rs/target/
 /engine/kernel-rs/proofs/.lake/
 
 # Scratch files, wiped freely between change sets

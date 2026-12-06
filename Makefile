@@ -1,4 +1,4 @@
-.PHONY: all test test-engine test-engine-slow test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings job-costs kernel-build kernel-check kernel-gate kernel-proofs sweep-build sweep-check conform-deep replay-deep fault-kit memory-series prettier draft-release woff2 clean
+.PHONY: all test test-engine test-engine-slow test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings job-costs kernel-build kernel-check kernel-gate kernel-proofs sweep-build sweep-check build-build build-check conform-deep replay-deep fault-kit memory-series prettier draft-release woff2 clean
 
 # Publishes the six shipped fonts into site/ under their shipped file names (engine/tools/build_fonts.py, whose module docstring says what each font reads), then copies Departure Mono beside them and typesets site/print.pdf. Mono and Junior, Regular and Bold, build from the rune files and the glyph files in a few seconds, and Senior is the copy of run_build's build under engine/out/build/, so with that build current the target takes a few seconds. When the build does not cover the inputs on disk, `--build` runs it first (`uv run python -m engine.pipeline.run_build`) and publishes only once it is green; when only runes' `kern:` blocks or the font's non-Quikscript data moved since the last green build, it runs that build's `--kern-only` pass instead, which recompiles the font over the tables on disk in seconds (`build_fonts.kern_only_suffices`). On the M5 Pro MacBook Pro the whole build takes about 2 minutes when its table-reuse record lets it reuse the tables on disk, about 5 minutes when it reuses them but a pipeline code edit makes its string replay walk every text, and about 4 to 6 minutes when it builds the tables, as after a rune edit; `make cycle-timings ARGS='--by-step'` reports what run_build costs on each machine.
 all:
@@ -145,6 +145,16 @@ sweep-check:
 	cargo fmt --check --manifest-path engine/sweep-rs/Cargo.toml
 	cargo clippy --all-targets --manifest-path engine/sweep-rs/Cargo.toml -- -D warnings
 	cargo test --manifest-path engine/sweep-rs/Cargo.toml
+
+# Builds the build crate's binary (engine/build-rs) in release mode, with cargo's output on the terminal. It goes through `build_exec.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
+build-build:
+	uv run python -m engine.tools.build_exec
+
+# The build crate's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite. Run it around any change under engine/build-rs, and around a change to the kernel crate, which it links; no cycle gate runs the crate's own tests.
+build-check:
+	cargo fmt --check --manifest-path engine/build-rs/Cargo.toml
+	cargo clippy --all-targets --manifest-path engine/build-rs/Cargo.toml -- -D warnings
+	cargo test --manifest-path engine/build-rs/Cargo.toml
 
 # Checks the Lean proofs about the grouped fourth-slot sweep (engine/kernel-rs/proofs), failing on any warning, an unfinished proof among them. It is run by hand: no local gate runs it and no build needs Lean. It needs `elan` on the path, which fetches the Lean release that the directory's `lean-toolchain` pins. The directory's README.md says what is proved and what the model assumes.
 kernel-proofs:

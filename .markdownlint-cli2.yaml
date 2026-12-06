@@ -8,6 +8,7 @@ ignores:
   - "var/**"
   - "engine/kernel-rs/target/**"
   - "engine/sweep-rs/target/**"
+  - "engine/build-rs/target/**"
 
 config:
   line-length: false

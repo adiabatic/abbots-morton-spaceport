@@ -20,6 +20,7 @@ IGNORED_PREFIXES = (
     "node_modules/",
     "engine/kernel-rs/target/",
     "engine/sweep-rs/target/",
+    "engine/build-rs/target/",
 )
 HERMETIC_GIT_SUBCOMMANDS = frozenset(("rev-parse", "cat-file", "archive"))
 KERNEL_PREFIX = "engine/kernel-rs/"

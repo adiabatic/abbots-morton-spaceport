@@ -1,6 +1,6 @@
 """The gates the artifact cycle never runs, and the changed paths that call for each.
 
-The cycle builds, lands and runs its four gates. The kernel crate's and the sweep crate's own suites run only by hand (`make kernel-gate`, `make sweep-check`) and in CI, on the paths `.github/workflows/kernel.yml` and `sweep.yml` filter on, which `engine/test_owed_gates.py` holds equal to their `OWED_GATES` entries, each workflow's own file aside. The other gates there run only by hand: the table-diff accept's dry run, the six-font publish, the release upload's dry runs and the nested-lookup kit. A green pass that is not a staging one ends by naming each such gate whose paths the working tree changes (`summary_lines`), so a change is not committed with a gate nobody ran. A pass cannot tell whether the gate already ran over these changes, so it names it every time until they are committed.
+The cycle builds, lands and runs its four gates. The kernel crate's, the sweep crate's and the build crate's own suites run only by hand (`make kernel-gate`, `make sweep-check`, `make build-check`) and in CI, on the paths `.github/workflows/kernel.yml`, `sweep.yml` and `build.yml` filter on, which `engine/test_owed_gates.py` holds equal to their `OWED_GATES` entries, each workflow's own file aside. The other gates there run only by hand: the table-diff accept's dry run, the six-font publish, the release upload's dry runs and the nested-lookup kit. A green pass that is not a staging one ends by naming each such gate whose paths the working tree changes (`summary_lines`), so a change is not committed with a gate nobody ran. A pass cannot tell whether the gate already ran over these changes, so it names it every time until they are committed.
 
 The changed paths are the working tree's changes against `HEAD`, staged or not, and the untracked files `.gitignore` leaves (`changed_paths`): what a commit made now would add. A glob's `**` matches across directories and `*` within one, as a workflow's `paths` filter does.
 """
@@ -12,13 +12,14 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record, and the release check writes nothing. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
+# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and the build crate links the kernel crate by path, so a kernel change runs its gate as well. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record, and the release check writes nothing. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
 OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("make kernel-gate", ("engine/kernel-rs/**",)),
     (
         "make sweep-check",
         ("engine/sweep-rs/**", "engine/kernel-rs/**", "engine/tools/harfbuzz_source.py", "uv.lock"),
     ),
+    ("make build-check", ("engine/build-rs/**", "engine/kernel-rs/**")),
     (
         "make review-accept",
         (

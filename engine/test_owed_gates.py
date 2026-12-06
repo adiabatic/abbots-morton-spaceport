@@ -10,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = {
     "make kernel-gate": ".github/workflows/kernel.yml",
     "make sweep-check": ".github/workflows/sweep.yml",
+    "make build-check": ".github/workflows/build.yml",
 }
 
 
@@ -52,6 +53,10 @@ def test_the_owed_gates_follow_the_changed_paths():
     assert owed_gates.owed(["engine/kernel-rs/src/walk.rs", "uv.lock"]) == [
         ("make kernel-gate", ["engine/kernel-rs/src/walk.rs"]),
         ("make sweep-check", ["engine/kernel-rs/src/walk.rs", "uv.lock"]),
+        ("make build-check", ["engine/kernel-rs/src/walk.rs"]),
+    ]
+    assert owed_gates.owed(["engine/build-rs/src/main.rs"]) == [
+        ("make build-check", ["engine/build-rs/src/main.rs"])
     ]
     assert owed_gates.owed(
         ["engine/review/window_diff.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]

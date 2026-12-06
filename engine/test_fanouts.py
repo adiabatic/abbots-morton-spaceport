@@ -13,7 +13,7 @@ from engine.tools import fanouts
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOTS = ("conftest.py", "engine", "tools")
-SKIPPED_DIRS = frozenset({"kernel-rs", "sweep-rs", "out", "__pycache__", "node_modules"})
+SKIPPED_DIRS = frozenset({"kernel-rs", "sweep-rs", "build-rs", "out", "__pycache__", "node_modules"})
 POOL_CALLS = frozenset({"ThreadPoolExecutor", "ProcessPoolExecutor", "Pool", "Semaphore", "BoundedSemaphore"})
 WIDTH_KEYWORDS = ("max_workers", "processes", "value")
 WIDTH_VARIABLE = re.compile(r"AMS_[A-Z0-9_]+_(?:THREADS|JOBS)")
