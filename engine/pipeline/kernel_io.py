@@ -298,7 +298,7 @@ SettleAnswer = tuple[str | None, Sequence[int], Sequence[CellId | str] | None]
 
 
 def settle_answers_json(answers: Iterable[SettleAnswer], *, unlisted: str) -> str:
-    """Returns the canned-answer document `kern-inventory --settle-answers=` reads in place of settling texts (`engine/kernel-rs/src/kern_input.rs`, `parse_settle_answers`): `{"format": SETTLE_ANSWERS_FORMAT, "unlisted": ..., "answers": [[config, [codepoint, ...], slots], ...]}`, a cell written `[rune, stance, entry, exit, [adjustments]]` as `settle-texts` writes one and a boundary as its label. Raises ValueError for an `unlisted` outside `SETTLE_UNLISTED`."""
+    """Returns the canned-answer document `kern-inventory --settle-answers=` reads in place of settling texts (`engine/kernel-rs/src/kern_input.rs`, `parse_settle_answers`): `{"format": SETTLE_ANSWERS_FORMAT, "unlisted": ..., "answers": [[config, [codepoint, ...], slots], ...]}`, a cell written `[rune, stance, entry, exit, [adjustments]]` and a boundary as its label. Raises ValueError for an `unlisted` outside `SETTLE_UNLISTED`."""
     if unlisted not in SETTLE_UNLISTED:
         raise ValueError(f"unlisted is {unlisted!r}, not one of {SETTLE_UNLISTED}")
 

@@ -435,7 +435,7 @@ class TestTheKernRequest:
             "stamp": {"tables": "tables-é", "manual": "manual"},
         }
 
-    def test_the_canned_answers_spell_each_slot_as_settle_texts_does(self):
+    def test_the_canned_answers_spell_each_slot_as_a_cell_or_a_label(self):
         """A canned-answer document names its configuration or `null` for every one, the text's code points and its slots, a cell as `[rune, stance, entry, exit, [adjustments]]` and a boundary as its label, or `null` for a refusal; an `unlisted` other than `refused` or `error` is refused."""
         from engine.pipeline.model import CellId
 

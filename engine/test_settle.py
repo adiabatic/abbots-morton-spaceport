@@ -38,12 +38,7 @@ def _traces(spec, requests, *, modes=None):
         (form_ligatures(spec, tokens_from_codepoints(spec, codepoints), guard), frozenset(features))
         for codepoints, features in requests
     ]
-    answered = kernel_exec.settle_sequences(spec, formed, modes=modes)
-    traces = []
-    for row in answered:
-        assert row is not None
-        traces.append(row)
-    return traces
+    return kernel_exec.settle_sequences(spec, formed, modes=modes)
 
 
 def _settled(spec, requests, *, modes=None):

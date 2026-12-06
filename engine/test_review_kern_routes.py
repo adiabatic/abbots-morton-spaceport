@@ -80,7 +80,6 @@ def no_kernel(monkeypatch):
     monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
     monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
     monkeypatch.setattr(kernel_exec, "_settle_cases", refuse)
-    monkeypatch.setattr(kernel_exec, "settle_texts", refuse)
     monkeypatch.setattr(kernel_exec, "guard_sweep", refuse)
 
 

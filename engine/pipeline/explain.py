@@ -135,7 +135,6 @@ def explain_many(
         ]
         answers = kernel_exec.settle_sequences(spec, sequences)
         for index, traces in zip(settling, answers):
-            assert traces is not None
             codepoints, features = requests[index]
             reports[index] = _report_of(spec, codepoints, frozenset(features), traces)
     return [report for report in reports if report is not None]

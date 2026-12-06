@@ -1,4 +1,4 @@
-"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests, settles whole texts for the tests, resolves the kern stage's records, builds the kern inventory, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
+"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests, resolves the kern stage's records, builds the kern inventory, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
 
 The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases`, `settle_windows` or `settle_sequences`.
 
@@ -20,7 +20,7 @@ The table build's width is limited by memory, because a live configuration holds
 
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
 
-The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement, every named configuration in one process. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_windows` asks the crate for the settled record alone (seven tab-separated fields under `--settled-only`) and decodes each straight to a `Settled`. The conform walker and the ligature outgoing check use it because they need only outcomes, not traces. Like `settle_sequences`, it takes an `on_error` argument, so a caller prefilling windows it may never read can get `None` for a refused window and keep the rest of the batch, and its `tolerate` argument gives `None` for only the refusal buckets it names. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. `settle_texts` settles whole texts for the tests, among them the oracle for the tokenizing and the walk the crate's kern inventory settles its candidate texts through (`engine/test_kernel_exec.py`, against `settle_sequences`): one `settle-texts` process settles a whole batch of texts, given as code points, front to back through the crate's settled-window walk, tokenizing and forming them there, so a batch costs one process however long its texts are, and it answers each text's slots, or None for a text it refuses. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
+The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check `run_build.run_replay_strings` runs after every table build. A `replay-strings` process reads the settlement TSVs the build wrote and walks every text up to the maximum length, or only the texts naming the families the caller says changed, checking each window against the crate's own settlement, every named configuration in one process. A disagreement raises `ReplayDisagreement` with the crate's message, which names the configuration, the window and the text. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the full Rust trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_windows` asks the crate for the settled record alone (seven tab-separated fields under `--settled-only`) and decodes each straight to a `Settled`. The conform walker and the ligature outgoing check use it because they need only outcomes, not traces. Its `on_error` argument lets a caller prefilling windows it may never read get `None` for a refused window and keep the rest of the batch, and its `tolerate` argument gives `None` for only the refusal buckets it names. `settle_sequences` is what explain, the probe and the review corpus call. The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
 
 The codecs between the transport lines and the pipeline's model types live here too, because every settlement caller needs them: `case_line` for case lines, and `trace_of` and `_settled_of_fields` for case results. A window the crate refuses returns `{raise, message}`. That becomes a `settle.SettleError` carrying the crate's error code as its bucket and its message verbatim, so a caller can sort refusals without parsing text. Any other malformed case result means the kernel interface itself is wrong and raises `KernelRunError`.
 
@@ -200,7 +200,7 @@ def replay_threads_default(*, total_bytes: int | None = None) -> int:
     return memory_budget.how_many_fit(REPLAY_PEAK_BYTES, total_bytes=total_bytes)
 
 
-# How long a crate call that answers in seconds or minutes at any alphabet size is waited for before `_run_kernel` kills it: `settle-cases`, `settle-texts`, `guard-sweep`, `replay-emitted`, `cargo build`, and the first run after it. A limit is there to stop a crate that has hung, not to bound a slow one, and a call it kills records nothing. So `build-tables` and `replay-strings`, whose time grows with the alphabet, derive their limits from it at the call (`build_tables_timeout`, `replay_timeout`), and neither waits less than this.
+# How long a crate call that answers in seconds or minutes at any alphabet size is waited for before `_run_kernel` kills it: `settle-cases`, `guard-sweep`, `replay-emitted`, `cargo build`, and the first run after it. A limit is there to stop a crate that has hung, not to bound a slow one, and a call it kills records nothing. So `build-tables` and `replay-strings`, whose time grows with the alphabet, derive their limits from it at the call (`build_tables_timeout`, `replay_timeout`), and neither waits less than this.
 TIMEOUT = 1800
 # The factor between the duration `build_tables_timeout` or `replay_timeout` scales from a measurement and the limit it returns. It covers what the scaling leaves out: the 12-core M4 Pro Mac mini, which has no measured duration; a call that shares its cores with another pool; and for the replay, the growth in what a text costs as the tables grow, which the full-alphabet projection puts at up to 1.3 times. A limit set too low kills a healthy call and loses its whole work, while one set too high only delays the error a hung crate gets, so the margin errs high.
 KERNEL_TIMEOUT_MARGIN = 3
@@ -1609,7 +1609,7 @@ def _tolerated_settled_fields(text: str, buckets: frozenset[str] | None = None) 
 
 
 def _trace_or_refusal(result) -> settle.TransitionTrace | settle.SettleError:
-    """`trace_of`, returning a refusal instead of raising it. A batch decodes each distinct result once, so the refusal has to be carried back to the sequence that asked, which is the only place that knows whether to raise it or drop the sequence. A malformed case result still raises `KernelRunError`."""
+    """`trace_of`, returning a refusal instead of raising it, so `settle_sequences` raises a refusal only after `_settle_cases` has checked every line of the batch. A malformed case result still raises `KernelRunError`."""
     try:
         return trace_of(result)
     except settle.SettleError as error:
@@ -1649,19 +1649,17 @@ class _SequenceState:
     features: frozenset[str]
     traces: list[settle.TransitionTrace] = field(default_factory=list)
     left: settle.LeftContext = settle.LeftContext("edge")
-    dropped: bool = False
 
 
 def settle_sequences(
     spec: ResolvedSpec,
     requests: Sequence[tuple[Sequence[settle.RightToken], frozenset[str]]],
     *,
-    on_error: str = "raise",
     modes: SettlementModes | None = None,
-) -> list[list[settle.TransitionTrace] | None]:
+) -> list[list[settle.TransitionTrace]]:
     """A trace per position for each already-formed token sequence, in the order the sequences were given. `settle-cases` settles independent windows, but a sequence's next left context is the previous window's result, so the batch advances in waves: every sequence's first position, then every sequence's second position using the first wave's results. Each wave costs one invocation per feature configuration per `SETTLE_CASE_BATCH_SIZE` windows instead of one per sequence. Boundary positions are not sent to the kernel: they settle to a model constant and reset the left here.
 
-    The caller does tokenization and formation, since a caller that already has its tokens should not have to pass codepoints to re-derive them; `settle_codepoints` does both. `on_error="raise"` raises a refusal at the wave that met it, with the crate's message naming the left and the input. `on_error="drop"` returns `None` for that one sequence and lets every other sequence in the wave finish, for a caller that wants the other results, not the first error.
+    The caller does tokenization and formation, since a caller that already has its tokens should not have to pass codepoints to re-derive them; `settle_codepoints` does both. A refusal raises at the wave that met it, with the crate's message naming the left and the input.
     """
     states = [
         _SequenceState(tokens=tuple(tokens), features=frozenset(features)) for tokens, features in requests
@@ -1670,7 +1668,7 @@ def settle_sequences(
     for position in range(max_positions):
         batches: dict[frozenset[str], list[tuple[_SequenceState, str]]] = {}
         for state in states:
-            if state.dropped or position >= len(state.tokens):
+            if position >= len(state.tokens):
                 continue
             token = state.tokens[position]
             if token.kind != "letter":
@@ -1694,13 +1692,10 @@ def settle_sequences(
                 )
                 for (state, _case), trace in zip(chunk, results):
                     if isinstance(trace, settle.SettleError):
-                        if on_error != "drop":
-                            raise trace
-                        state.dropped = True
-                        continue
+                        raise trace
                     state.traces.append(trace)
                     state.left = settle.LeftContext("letter", trace.settled)
-    return [None if state.dropped else state.traces for state in states]
+    return [state.traces for state in states]
 
 
 def settle_codepoints(
@@ -1714,90 +1709,7 @@ def settle_codepoints(
         guard_verdicts = guard_sweep(spec)
     tokens = settle.form_ligatures(spec, settle.tokens_from_codepoints(spec, codepoints), guard_verdicts)
     traces = settle_sequences(spec, [(tokens, frozenset(features))])[0]
-    assert traces is not None
     return [trace.settled for trace in traces]
-
-
-class _HexSpellings(dict[int, str]):
-    """Each code point's spelling in `settle-texts`' input, its hexadecimal digits and a space, made the first time a text asks for it."""
-
-    def __missing__(self, codepoint: int) -> str:
-        spelling = self[codepoint] = f"{codepoint:X} "
-        return spelling
-
-
-SETTLED_TEXT_KEYS = frozenset({"slots", "texts"})
-"""The keys of `settle-texts`' answer object: the distinct slots, and each text's slots as indexes into them."""
-
-
-def settle_texts(
-    spec: ResolvedSpec,
-    texts: Sequence[Sequence[int]],
-    config: str,
-    *,
-    modes: SettlementModes | None = None,
-) -> list[list[CellId | str] | None]:
-    """Settle whole texts, given as code points, under one configuration (a token in `conform.SETTLEMENT_CONFIGS` form) with the crate's `settle-texts` (`engine/kernel-rs/src/texts.rs`), and return each text's slots in order: a letter's settled cell, and at a boundary its label (`settle.cell_label`: `space`, `uni200C` or `periodcentered`), or None for a text the crate refuses. One crate process settles the batch front to back through one settled-window walk, which tokenizes each text as `settle.tokens_from_codepoints` does, forms its ligatures against the late-formation guard as `settle.form_ligatures` does with `guard_sweep`'s verdicts, and settles it as the string replay does, keeping every window it settles for the batch. A text with a code point the alphabet lacks, or one of whose windows the engine refuses, is refused and leaves the rest of the batch alone. The texts reach the crate on its standard input through a pipe (`_InheritedPipes`), a line a text of code points in hexadecimal separated by spaces, and the spec is the memoized dump. The answer names each distinct slot once, so a batch's decode costs a lookup a position. A failure the CLI contract distinguishes, a guard that cannot answer among them, or an answer that is not one entry a text raises `KernelRunError`. `modes` names the settlement mode set; without it the process's defaults apply."""
-    if not texts:
-        return []
-    spec_path = _spec_dump(spec)
-    ensure_built()
-    spellings = _HexSpellings()
-    data = "".join("".join(map(spellings.__getitem__, text))[:-1] + "\n" for text in texts).encode()
-    with _InheritedPipes({"texts": _feed_bytes(data)}, stdin="texts") as pipes:
-        arguments = [
-            str(BINARY),
-            "settle-texts",
-            str(spec_path),
-            "-",
-            f"--config={config}",
-            *settlement_flags(modes),
-        ]
-        finished, _peaks = _run_kernel_reaped(arguments, "settle-texts", timeout=TIMEOUT, pipes=pipes)
-    errors = finished.stderr.decode(errors="replace").strip()
-    if finished.returncode == 2:
-        raise KernelRunError(
-            f"kernel does not support settle-texts yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
-        )
-    if finished.returncode != 0:
-        raise KernelRunError(f"the kernel exited {finished.returncode} on settle-texts: {errors}")
-    if errors:
-        raise KernelRunError(f"the kernel wrote to stderr on a clean settle-texts exit: {errors}")
-    try:
-        answer = json.loads(finished.stdout)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise KernelRunError(f"the kernel's settle-texts answer is not JSON: {error}") from None
-    if (
-        not isinstance(answer, dict)
-        or answer.keys() != SETTLED_TEXT_KEYS
-        or not isinstance(answer["slots"], list)
-        or not isinstance(answer["texts"], list)
-        or len(answer["texts"]) != len(texts)
-    ):
-        raise KernelRunError(
-            f"settle-texts answered {finished.stdout[:200]!r} where one {{slots, texts}} object with an entry for each of {len(texts)} texts was asked for"
-        )
-    slots: list[CellId | str] = []
-    for slot in answer["slots"]:
-        if isinstance(slot, str):
-            slots.append(slot)
-        elif (
-            isinstance(slot, list)
-            and len(slot) == 5
-            and all(isinstance(part, str) for part in slot[:2])
-            and all(part is None or isinstance(part, str) for part in slot[2:4])
-            and isinstance(slot[4], list)
-            and all(isinstance(part, str) for part in slot[4])
-        ):
-            slots.append(CellId(slot[0], slot[1], slot[2], slot[3], tuple(slot[4])))
-        else:
-            raise KernelRunError(f"settle-texts spelled a malformed slot: {slot!r}")
-    try:
-        return [None if text is None else list(map(slots.__getitem__, text)) for text in answer["texts"]]
-    except IndexError, TypeError:
-        raise KernelRunError(
-            "settle-texts answered a text whose slots are not indexes into its slot list"
-        ) from None
 
 
 KERN_BREAKS_KEYS = frozenset({"configs", "sets", "breaks"})

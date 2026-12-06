@@ -13,7 +13,7 @@
 //!
 //! **Cells.** The ladder reads a cell by index, as the kern request counts them (the minted cells, the realized ones, then the kern glyphs), and a settled cell the request does not hold takes the next index past them ([`CellSpace`]). A slot of a settled text is a cell or a boundary's label ([`Slot`]).
 //!
-//! **Settling.** The ladder is generic over [`Settle`], which settles a batch of texts under one configuration, each to its slots or to a refusal. [`WalkSettle`] settles them as `settle-texts` does ([`crate::texts`]): it tokenizes each text, forms its ligatures against the late-formation guard and settles it front to back through one settled-window walk per configuration ([`crate::walk`]), which it keeps for the run with its window memo, clearing the engine's memos after each batch. Every configuration is asked in every step up to the ZWNJ step, so a walk is kept to the end of the ladder. A text with a code point no text can hold or a window the engine refuses is refused, and a formation question the guard cannot answer fails the run. [`CannedSettle`] answers from a canned-answer document instead ([`crate::kern_input::SettleAnswers`]), which is how the tests' stand-in settlers reach the crate. [`GlyphSettle`] wraps either, as **Kern glyphs.** says.
+//! **Settling.** The ladder is generic over [`Settle`], which settles a batch of texts under one configuration, each to its slots or to a refusal. [`WalkSettle`] settles them through the kernel: it reads each text's code points as tokens ([`crate::texts::Tokenizer`]), forms its ligatures against the late-formation guard and settles it front to back through one settled-window walk per configuration ([`crate::walk`]), which it keeps for the run with its window memo, clearing the engine's memos after each batch. Every configuration is asked in every step up to the ZWNJ step, so a walk is kept to the end of the ladder. A text with a code point no text can hold or a window the engine refuses is refused, and a formation question the guard cannot answer fails the run. [`CannedSettle`] answers from a canned-answer document instead ([`crate::kern_input::SettleAnswers`]), which is how the tests' stand-in settlers reach the crate. [`GlyphSettle`] wraps either, as **Kern glyphs.** says.
 //!
 //! **Order.** Every batch is the sorted, distinct set of its texts, offered in that order, and the first text to witness a pair keeps it. The rune pairs the second step types are sorted by their runes' names, the letters of context come in the order each configuration's join rows first name them, and the ZWNJ step keeps the shortest word ending or starting at a member's cell, the first in sorted order among words of one length. `settled` counts the texts of every batch the ladder settles, a text cut at a mark once; a build's `[t] kern_inventory` line reports it.
 //!
@@ -323,7 +323,7 @@ struct ConfigWalk<'i> {
     cells: Vec<Option<usize>>,
 }
 
-/// The kernel's settlement, as `settle-texts` settles a batch ([`crate::texts`]), with one walk per configuration kept for the run, so a window two batches share is settled once. After each batch it clears the walk's engine memos ([`Walk::release_engine`]) and keeps its window memo, which holds every window the walk has settled: over the full alphabet that lowers the process's peak resident size by about a third and costs no time, since a later batch meets few windows a fresh settle has to reach beneath.
+/// The kernel's settlement of a batch, each text read from its code points ([`Tokenizer`]) and formed, labeled and settled front to back through a settled-window walk ([`crate::walk`]), with one walk per configuration kept for the run, so a window two batches share is settled once. After each batch it clears the walk's engine memos ([`Walk::release_engine`]) and keeps its window memo, which holds every window the walk has settled: over the full alphabet that lowers the process's peak resident size by about a third and costs no time, since a later batch meets few windows a fresh settle has to reach beneath.
 pub struct WalkSettle<'i> {
     index: &'i SpecIndex,
     modes: EngineModes,
@@ -2327,9 +2327,9 @@ mod tests {
         cells(found)
     }
 
-    /// The walks settle a text as `settle-texts` does: a letter settles to its minted cell and a ZWNJ to its label, a code point no text can hold is refused, a configuration whose features the spec lacks fails a batch under it, and a released walk reports no cache stats.
+    /// The walks settle each text through the kernel: a letter settles to its minted cell and a ZWNJ to its label, a code point no text can hold is refused, a configuration whose features the spec lacks fails a batch under it, and a released walk reports no cache stats.
     #[test]
-    fn the_walks_settle_texts_as_settle_texts_does() {
+    fn the_walks_settle_each_text_to_its_cells_and_labels() {
         let world = World::plain(&[]);
         world.with(|ladder, cells| {
             let mut walks = WalkSettle::new(
@@ -2370,5 +2370,81 @@ mod tests {
             walks.release("default");
             assert!(walks.cache_stats().is_empty());
         });
+    }
+
+    /// Over the spec where `qsIt` before `qsMay` is ambiguous ([`spec_fixtures::ambiguous_dump`]), the walk refuses the text that holds that window and settles the texts before and after it in the batch, one of them sharing every other window with it. With the ligature of `qsMay` and `qsIt` modeled, whether it forms before `qsMay` is a question the late-formation guard cannot answer, since its trail's window is the ambiguous one: that fails the batch, naming the configuration and the text, where the ligature at the end of a text forms and settles.
+    #[test]
+    fn the_walks_refuse_a_refused_window_s_text_and_fail_on_a_guard_that_cannot_answer() {
+        use crate::kern_input::fixtures::{payload, request};
+        use crate::kern_input::parse_request;
+
+        let (it, may) = (0xE670, 0xE665);
+        let request = parse_request(&request(&payload(&[], &[]), &[], &[], &[], &[]))
+            .expect("a request with no cell parses");
+        let walks = |index| {
+            WalkSettle::new(
+                index,
+                EngineModes::default(),
+                vec![("default".to_owned(), Ok(Vec::new()))],
+            )
+        };
+        let labeled =
+            |cells: &CellSpace<'_>, found: &[Option<Vec<Slot>>]| -> Vec<Option<Vec<String>>> {
+                found
+                    .iter()
+                    .map(|slots| {
+                        slots.as_ref().map(|slots| {
+                            slots
+                                .iter()
+                                .map(|slot| match slot {
+                                    Slot::Cell(cell) => cells.label(*cell).to_owned(),
+                                    Slot::Boundary(label) => label.to_string(),
+                                })
+                                .collect()
+                        })
+                    })
+                    .collect()
+            };
+
+        let index = spec_fixtures::index_of(&spec_fixtures::ambiguous_dump(false));
+        let mut cells = CellSpace::new(&index, &request).expect("no cell to label");
+        let found = walks(&index)
+            .settle(
+                &mut cells,
+                &[
+                    vec![it],
+                    vec![may, it, may],
+                    vec![it, 0x20, may],
+                    vec![may, it],
+                ],
+                "default",
+            )
+            .expect("a refused window refuses its text alone");
+        let spelled =
+            |labels: &[&str]| Some(labels.iter().map(|label| (*label).to_owned()).collect());
+        assert_eq!(
+            labeled(&cells, &found),
+            [
+                spelled(&["qsIt.solo"]),
+                None,
+                spelled(&["qsIt.solo", "space", "qsMay.bare"]),
+                spelled(&["qsMay.bare", "qsIt.solo"]),
+            ]
+        );
+
+        let index = spec_fixtures::index_of(&spec_fixtures::ambiguous_dump(true));
+        let mut cells = CellSpace::new(&index, &request).expect("no cell to label");
+        let error = walks(&index)
+            .settle(&mut cells, &[vec![it], vec![may, it, may]], "default")
+            .expect_err("the guard cannot answer");
+        assert!(
+            error.starts_with("under default, the text E665:E670:E665: ")
+                && error.contains("E-AMBIGUOUS"),
+            "{error}"
+        );
+        let found = walks(&index)
+            .settle(&mut cells, &[vec![may, it]], "default")
+            .expect("the ligature at the end of a text forms");
+        assert_eq!(labeled(&cells, &found), [spelled(&["qsMay_qsIt.joined"])]);
     }
 }

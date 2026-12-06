@@ -624,7 +624,7 @@ pub struct SettleAnswer {
     pub slots: Option<Vec<AnswerSlot>>,
 }
 
-/// One slot of a canned answer: a letter's cell, written `[rune, stance, entry, exit, [adjustments]]` as `settle-texts` writes one, or a boundary's label (`space`, `uni200C`, `periodcentered`).
+/// One slot of a canned answer: a letter's cell, written `[rune, stance, entry, exit, [adjustments]]` with a height as its name or `null`, or a boundary's label (`space`, `uni200C`, `periodcentered`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnswerSlot {
     Cell(KernCell),
@@ -1352,7 +1352,7 @@ mod tests {
         );
     }
 
-    /// A canned-answer document reads each answer's configuration (`null` for every one), text and slots, a cell in `settle-texts`' shape and a boundary as its label, or a refusal; one text answered twice under one configuration, an `unlisted` other than the two, and another format are refused.
+    /// A canned-answer document reads each answer's configuration (`null` for every one), text and slots, a cell as `[rune, stance, entry, exit, [adjustments]]` and a boundary as its label, or a refusal; one text answered twice under one configuration, an `unlisted` other than the two, and another format are refused.
     #[test]
     fn a_canned_answer_document_reads_each_text_s_slots_or_refusal() {
         let text = r#"{"format":"ams-settle-answers/1","unlisted":"refused","answers":[[null,[58992,8204],[["qsIt","sole",null,"baseline",["locked"]],"uni200C"]],["ss03",[58992],null],[null,[58992],[]]]}"#;

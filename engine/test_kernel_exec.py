@@ -27,7 +27,6 @@ from engine.pipeline import (
     fixtures,
     kernel_exec,
     kernel_io,
-    labels,
     row_delta,
     run_build,
     run_build_gates,
@@ -179,7 +178,7 @@ class TestTheInvocationInterface:
                 )
 
     def test_each_verb_waits_with_its_own_limit(self, monkeypatch, tmp_path):
-        """Each verb hands the call its own limit: `TIMEOUT` for `settle-cases`, `settle-texts` and `guard-sweep`; for `build-tables`, `build_tables_timeout` over the alphabet size its caller states; for `replay-strings`, `replay_timeout` over the spec's alphabet, the maximum length, the configurations, the width, and whether one last symbol narrows the walk. A call past its limit fails naming the limit and the verb."""
+        """Each verb hands the call its own limit: `TIMEOUT` for `settle-cases` and `guard-sweep`; for `build-tables`, `build_tables_timeout` over the alphabet size its caller states; for `replay-strings`, `replay_timeout` over the spec's alphabet, the maximum length, the configurations, the width, and whether one last symbol narrows the walk. A call past its limit fails naming the limit and the verb."""
         waited = []
 
         def run(arguments, verb, stdin=None, *, timeout):
@@ -201,7 +200,6 @@ class TestTheInvocationInterface:
                 kernel_io.spec_bytes(SPEC), tmp_path / "tables", configs, inputs=STAMP, threads=2, symbols=47
             ),
             lambda: kernel_exec._settle_cases(spec_path, [case], frozenset()),
-            lambda: kernel_exec.settle_texts(SPEC, [(0xE665,)], "default"),
             lambda: kernel_exec._guard_verdicts(SPEC, spec_path),
             lambda: kernel_exec.replay_strings(
                 SPEC, tmp_path, configs, max_length=5, families=None, threads=len(configs)
@@ -216,7 +214,6 @@ class TestTheInvocationInterface:
         assert waited == [
             ("build-tables", kernel_exec.build_tables_timeout(47)),
             ("settle-cases", kernel_exec.TIMEOUT),
-            ("settle-texts", kernel_exec.TIMEOUT),
             ("guard-sweep", kernel_exec.TIMEOUT),
             (
                 "replay-strings",
@@ -612,7 +609,7 @@ class TestTheInvocationInterface:
         assert settled is not None and settled.cell.rune == "qsMay"
         assert kernel_exec.settle_cases(SPEC, [case], frozenset())[0] == trace
         traces = kernel_exec.settle_sequences(SPEC, [((RightToken("letter", "qsMay"),), frozenset())])[0]
-        assert traces is not None and traces[0].settled is settled
+        assert traces[0].settled is settled
         assert ["--settled-only" in arguments for arguments in calls] == [True, False, False]
 
     def test_the_settled_only_case_result_is_the_traces_own_settled_record(self):
@@ -635,7 +632,6 @@ class TestTheInvocationInterface:
         cases = []
         expected = []
         for (tokens, _features), traces in zip(requests, traced):
-            assert traces is not None
             left = LeftContext("edge")
             for position, (token, trace) in enumerate(zip(tokens, traces)):
                 rights = tuple(
@@ -737,29 +733,6 @@ class TestTheInvocationInterface:
         with pytest.raises(SettleError):
             kernel_exec.settle_windows(SPEC, cases, frozenset())
 
-    def test_settle_sequences_drops_only_the_sequence_that_refused(self, monkeypatch):
-        """Under `on_error="drop"`, a refusal partway through a sequence drops only that sequence. The other sequences in the same wave settle every position, and the result keeps its order, with `None` in the dropped sequence's slot."""
-        requests = [
-            ((RightToken("letter", "qsMay"), RightToken("letter", "qsIt")), frozenset()),
-            ((RightToken("letter", "qsIt"), RightToken("letter", "qsMay")), frozenset()),
-            ((RightToken("letter", "qsMay"), RightToken("letter", "qsTea")), frozenset()),
-        ]
-        original = kernel_exec.trace_of
-        calls = []
-
-        def refusing_at_the_second_wave(result):
-            calls.append(result)
-            if len(calls) == len(requests) + 1:
-                raise SettleError("the second wave's first window will not settle", "E-INCOMPARABLE")
-            return original(result)
-
-        monkeypatch.setattr(kernel_exec, "trace_of", refusing_at_the_second_wave)
-        traces = kernel_exec.settle_sequences(SPEC, requests, on_error="drop")
-        assert traces[0] is None
-        assert [None if answer is None else len(answer) for answer in traces] == [None, 2, 2]
-        monkeypatch.setattr(kernel_exec, "trace_of", original)
-        assert [len(answer or ()) for answer in kernel_exec.settle_sequences(SPEC, requests)] == [2, 2, 2]
-
     def test_one_spec_is_dumped_once_however_many_calls_read_it(self, monkeypatch, tmp_path):
         """The guard sweep and every settlement batch for one spec read one `spec.json`, written once per process. A pool worker handed its parent's dump (`adopt_spec_dump`) writes none, and the parent's file outlives the adopted entry's eviction, since the parent owns it."""
         dumps = []
@@ -833,137 +806,6 @@ class TestTheInvocationInterface:
         assert all(verdict_map.keys() == quantified.keys() for verdict_map in maps)
         for key, blocked in quantified.items():
             assert blocked == all(verdict_map[key] for verdict_map in maps), key
-
-
-def _sequence_slots(spec: ResolvedSpec, texts, config: str) -> list:
-    """What settling `texts` by sequence gives: each text tokenized, formed against `guard_sweep`'s verdicts and settled a position at a time through `settle-cases` (`settle_sequences`, dropping a refused text), each slot a letter's cell or a boundary's label, and None for a text with a code point the alphabet lacks or a window the kernel refuses. `settle_texts` is held to it."""
-    guard = kernel_exec.guard_sweep(spec)
-    requests = []
-    asked = []
-    for index, codepoints in enumerate(texts):
-        try:
-            tokens = settle.form_ligatures(spec, settle.tokens_from_codepoints(spec, codepoints), guard)
-        except settle.SettleError, KeyError:
-            continue
-        requests.append((tokens, labels.features_for_config(config)))
-        asked.append(index)
-    results: list = [None] * len(texts)
-    for index, traces in zip(asked, kernel_exec.settle_sequences(spec, requests, on_error="drop")):
-        if traces is not None:
-            results[index] = [
-                (
-                    settle.cell_label(spec, trace.settled.cell)
-                    if settle.is_boundary_settled(trace.settled)
-                    else trace.settled.cell
-                )
-                for trace in traces
-            ]
-    return results
-
-
-class TestSettleTexts:
-    def test_each_text_settles_as_it_settles_a_position_at_a_time(self):
-        """Through the real binary over the mini alphabet, its letters, the space, the ZWNJ and the namer dot: every text to length three, and every text that opens with a ligature's sequence and two symbols after it, which the late-formation guard reads, settles in one `settle-texts` process to the slots settling it by sequence gives, under `default` and under ss03+ss05. A text with a registered family the spec does not model or a code point no family has is refused alone, and an empty text settles to no slot."""
-        symbols = sorted(ord(ch) for ch in conform.spec_alphabet(SPEC))
-        ligatures = [
-            tuple(code for part in rune.sequence if (code := SPEC.runes[part].codepoint) is not None)
-            for rune in SPEC.runes.values()
-            if rune.sequence
-        ]
-        texts = [combo for length in (1, 2, 3) for combo in itertools.product(symbols, repeat=length)]
-        texts += [lead + tail for lead in ligatures for tail in itertools.product(symbols, repeat=2)]
-        texts += [(0xE651,), (0xE650, 0xE651, 0xE650), (0x41,), (0xE650, 0x41), ()]
-        assert len(ligatures) == 2 and all(len(lead) == 2 for lead in ligatures)
-        for config in ("default", "ss03+ss05"):
-            settled = kernel_exec.settle_texts(SPEC, texts, config)
-            assert settled == _sequence_slots(SPEC, texts, config)
-            assert settled[-5:-1] == [None] * 4 and settled[-1] == []
-            assert any(slot == "periodcentered" for slots in settled if slots for slot in slots)
-            assert any(
-                isinstance(slot, CellId) and slot.rune == "qsTea_qsOy"
-                for slots in settled
-                if slots
-                for slot in slots
-            )
-
-    @staticmethod
-    def _answered(
-        monkeypatch, stdout: bytes, returncode: int = 0, texts=((0xE665, 0x200C, 0xE665), (0x41,), ())
-    ):
-        """Run `settle_texts` over `texts` against a stubbed `settle-texts` process that exits `returncode` with `stdout`, and return what it returns beside the call's arguments and the bytes its standard input carried."""
-        from engine.tools.peak_rss import ReapedPeaks
-
-        calls = []
-
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
-            assert pipes is not None and pipes.stdin is not None
-            pipes.start()
-            with os.fdopen(pipes.stdin, "rb", closefd=False) as handle:
-                calls.append((arguments, handle.read()))
-            pipes.close_read_ends()
-            pipes.finish(verb, returncode)
-            stderr = b"" if returncode == 0 else b"the stub's failure"
-            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(1, 1, 0.1)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        return kernel_exec.settle_texts(SPEC, list(texts), "ss03+ss05"), calls
-
-    def test_the_texts_go_in_on_stdin_and_each_slot_is_decoded_once(self, monkeypatch):
-        """The texts reach the crate on its standard input, a line a text of hexadecimal code points separated by spaces, an empty line for an empty text, beside the spec dump, `-`, the configuration and the settlement flags. The answer names each slot once: a cell is decoded to one `CellId` however many positions hold it, a boundary stays its label, and `null` is a refused text. A batch of no text starts no process."""
-        for _flag, module, attribute in kernel_exec.MODE_FLAGS:
-            monkeypatch.setattr(module, attribute, False)
-        answer = b'{"slots":[["qsMay","bare",null,"baseline",[]],"uni200C"],"texts":[[0,1,0],null,[]]}\n'
-        settled, calls = self._answered(monkeypatch, answer)
-        may = CellId("qsMay", "bare", None, "baseline", ())
-        assert settled == [[may, "uni200C", may], None, []]
-        first = settled[0]
-        assert first is not None and first[0] is first[2]
-        ((arguments, stdin),) = calls
-        assert stdin == b"E665 200C E665\n41\n\n"
-        assert arguments[1:5] == [
-            "settle-texts",
-            str(kernel_exec._spec_dump(SPEC)),
-            "-",
-            "--config=ss03+ss05",
-        ]
-        assert arguments[5:] == ["--candidacy-prospect", "--follower-prefer-slots-off"]
-        assert kernel_exec.settle_texts(SPEC, [], "default") == []
-        assert len(calls) == 1
-
-    @pytest.mark.parametrize(
-        "stdout",
-        [
-            b"not json\n",
-            b'{"slots":[],"texts":[[],[]]}\n',
-            b'{"slots":[],"texts":[[],null,[]],"refused":1}\n',
-            b'{"slots":["uni200C"],"texts":[[1],null,[]]}\n',
-            b'{"slots":["uni200C"],"texts":[["0"],null,[]]}\n',
-            b'{"slots":[["qsMay","bare",null,"baseline"]],"texts":[[0],null,[]]}\n',
-            b'{"slots":[["qsMay","bare",null,5,[]]],"texts":[[0],null,[]]}\n',
-            b'{"slots":[["qsMay","bare",null,null,["en-ext-1",2]]],"texts":[[0],null,[]]}\n',
-        ],
-        ids=[
-            "not JSON",
-            "a text short",
-            "an extra key",
-            "an index past the slots",
-            "an index that is no integer",
-            "a cell of four fields",
-            "a height that is no name",
-            "an adjustment that is no token",
-        ],
-    )
-    def test_an_answer_that_is_not_one_entry_a_text_over_its_slots_is_refused(self, monkeypatch, stdout):
-        """An answer that does not parse, that holds another number of texts than were asked for or keys other than `slots` and `texts`, that names a slot it does not list, or that spells a slot other than a label or a five-field cell raises `KernelRunError`, so no caller reads a text the crate did not settle."""
-        with pytest.raises(kernel_exec.KernelRunError, match="settle-texts"):
-            self._answered(monkeypatch, stdout)
-
-    def test_a_usage_error_and_a_failed_run_raise_naming_the_verb(self, monkeypatch):
-        """Exit 2 is a usage error, which means the two sides disagree on the flags, and any other nonzero exit is the crate's own failure, a guard that cannot answer among them; each raises `KernelRunError`, and neither reads an answer."""
-        with pytest.raises(kernel_exec.KernelRunError, match="rejected the invocation as a usage error"):
-            self._answered(monkeypatch, b"", returncode=2)
-        with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on settle-texts"):
-            self._answered(monkeypatch, b"", returncode=1)
 
 
 class TestResolveKern:
