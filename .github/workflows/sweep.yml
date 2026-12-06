@@ -10,6 +10,9 @@ on:
       - 'engine/kernel-rs/**'
       - 'engine/tools/harfbuzz_source.py'
       - 'uv.lock'
+      - 'postscript_glyph_names.yaml'
+      - 'engine/review/fixtures/mini/Senior-Regular.otf'
+      - 'reference/DepartureMono-Regular.otf'
       - '.github/workflows/sweep.yml'
   pull_request:
     paths:
@@ -17,6 +20,9 @@ on:
       - 'engine/kernel-rs/**'
       - 'engine/tools/harfbuzz_source.py'
       - 'uv.lock'
+      - 'postscript_glyph_names.yaml'
+      - 'engine/review/fixtures/mini/Senior-Regular.otf'
+      - 'reference/DepartureMono-Regular.otf'
       - '.github/workflows/sweep.yml'
 
 permissions:

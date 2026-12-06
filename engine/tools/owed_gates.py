@@ -12,12 +12,20 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and the build crate links the kernel crate by path, so a kernel change runs its gate as well. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record, and the release check writes nothing. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
+# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and so does a change to the files outside the crate that it embeds or its tests read: the glyph-name map its pin grammar compiles in, the mini bundle's Senior and Departure Mono. The build crate links the kernel crate by path, so a kernel change runs its gate as well. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record, and the release check writes nothing. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
 OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("make kernel-gate", ("engine/kernel-rs/**",)),
     (
         "make sweep-check",
-        ("engine/sweep-rs/**", "engine/kernel-rs/**", "engine/tools/harfbuzz_source.py", "uv.lock"),
+        (
+            "engine/sweep-rs/**",
+            "engine/kernel-rs/**",
+            "engine/tools/harfbuzz_source.py",
+            "uv.lock",
+            "postscript_glyph_names.yaml",
+            "engine/review/fixtures/mini/Senior-Regular.otf",
+            "reference/DepartureMono-Regular.otf",
+        ),
     ),
     ("make build-check", ("engine/build-rs/**", "engine/kernel-rs/**")),
     (
