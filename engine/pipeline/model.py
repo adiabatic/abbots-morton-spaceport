@@ -283,7 +283,7 @@ class Rune:
     )  # applied after settlement; the spec dump leaves it out, so a cosmetic edit changes nothing the crate reads
     kern: KernBlock = field(
         default_factory=KernBlock, metadata={KERNEL_FIELD: False}
-    )  # read by the kern stage alone (engine/pipeline/kern.py, and the crate's kern break collection through the kern request); the spec dump leaves it out, so a kern edit changes nothing the table build reads
+    )  # read by the kern stage alone (engine/pipeline/kern.py, and the crate's kern resolution through the kern request); the spec dump leaves it out, so a kern edit changes nothing the table build reads
 
     @property
     def default_stance(self) -> str:
@@ -332,7 +332,7 @@ class ScriptRegistry:
     )  # selector code point -> its sequences; only the font compile reads them (`run_build.mint_variation_glyphs`), so the spec dump leaves them out
     kern_glyphs: tuple[str, ...] = field(
         default=(), metadata={KERNEL_FIELD: False}
-    )  # the glyphs outside the alphabet that kern against the letters and each other, by compiled glyph name, in the registry's order; only engine/pipeline/kern.py and what reads its result use them, so the spec dump leaves them out
+    )  # the glyphs outside the alphabet that kern against the letters and each other, by compiled glyph name, in the registry's order; only the kern stage (engine/pipeline/kern.py, and the crate's kern resolution through the kern request) and what reads its result use them, so the spec dump leaves them out
 
     def y_of(self, height: Height) -> int:
         return self.heights[height]
@@ -424,7 +424,7 @@ class KernGlyph:
 
 @dataclass(frozen=True)
 class KernGroup:
-    """A named set of kern glyphs that share one kern list (`glyphKernGroups` in engine/schema/rune.schema.json): the `kern_groups` key of the glyph file the marks are drawn in. `glyphs` holds its members in the registry's order, and `kern` its records, each naming the letters that follow any member. Every member takes the records as though its own list held them, below its own (`engine/pipeline/kern.py`)."""
+    """A named set of kern glyphs that share one kern list (`glyphKernGroups` in engine/schema/rune.schema.json): the `kern_groups` key of the glyph file the marks are drawn in. `glyphs` holds its members in the registry's order, and `kern` its records, each naming the letters that follow any member. Every member takes the records as though its own list held them, below its own (`engine/kernel-rs/src/kern_records.rs`'s **Kern groups.**)."""
 
     name: str
     glyphs: tuple[str, ...]

@@ -1,12 +1,14 @@
-//! The kern stage's facing pairs and its whole resolution: [`resolve`] runs what `kern.resolve` runs over the breaks [`crate::kern_breaks`] collects, the sides ([`crate::kern_sides`]), the records ([`crate::kern_records`]) and the facing pairs, and `resolve-kern` answers it to `kern.resolve_by_crate` through `kernel_exec.resolve_kern`. `engine/pipeline/kern.py`'s module docstring says what a facing pair is (**Facing pairs.**) and when one is `E-KERN-NARROWER` (**Errors.**).
+//! The kern stage's facing pairs and its whole resolution: [`resolve`] splits the cells of the breaks [`crate::kern_breaks`] collects into sides ([`crate::kern_sides`]), resolves the records over the breaks ([`crate::kern_records`]), groups the breaks into facing pairs and raises the authoring errors, and `resolve-kern` answers the resolution to `kern.resolve` through `kernel_exec.resolve_kern`. `engine/pipeline/kern.py`'s module docstring says what a facing pair is (**Facing pairs.**).
 //!
-//! The breaks are walked in label order (`kern.resolve`'s `ordered`): sorted by the two cells' labels, compared as strings, ties keeping the merged order. The records match and the facing pairs group over that order, so a facing pair's members, the first break two records meet at, and the breaks an `E-KERN-NARROWER` message shows come in it. The sides read the breaks in their merged order instead. A narrowed spec's sides are split further once its records are resolved ([`crate::kern_sides::narrowed_sides`]).
+//! The breaks are walked in label order: sorted by the two cells' labels, compared as strings, ties keeping the merged order. The records match and the facing pairs group over that order, so a facing pair's members, the first break two records meet at, and the breaks an `E-KERN-NARROWER` message shows come in it. The sides read the breaks in their merged order instead. A narrowed spec's sides are split further once its records are resolved ([`crate::kern_sides::narrowed_sides`]).
 //!
-//! **Errors and their order.** `E-KERN-INCOMPARABLE` and `E-KERN-UNMATCHED` are raised together, and `E-KERN-NARROWER` alone once they are clear, each facing pair whose member breaks resolve to more than one value in the order the pairs are first met. Each comes back as `{"configs":[…],"issues":[[code, message], …]}`, the collection's configurations, which Python checks before it raises, and the `kern.KernError` Python raises with the errors.
+//! **Errors.** A record that matches no break is `E-KERN-UNMATCHED`, unless none of the runes its `right` can name is in the spec, or the spec is narrowed. A spec holding the whole store holds every family a record can name, so on it the first exemption covers only a record whose `class` has no member among its families, or no member at all when it names none. On a narrowed spec (`model.ResolvedSpec.narrowed`) the stage reports no record unmatched: a small alphabet can lack a cell a record names, or the letters that bring two named cells to one break, and the whole alphabet's build is the one that reports a stale record. `spec_load.load_spec` builds every spec with `narrowed` false, and a full-alphabet build runs on the spec it builds, so a full-alphabet build never takes that exemption. `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE` are collected and raised together as one `kern.KernError`. A facing pair whose member cell pairs resolve to different values is `E-KERN-NARROWER`, raised as a `kern.KernError` of its own once those two are clear: a record that tells apart cells sharing one facing edge is narrower than a facing pair, which no record may be. A narrowed spec's sides can be coarser than the whole alphabet's, because the split reads the edges of only the cells its alphabet reaches: ·See's curled-over and normal stances share their left edge, so in an alphabet without the letters its straighter and straightest stances exit toward, ·See is one following side, and a record that names its curled-over stance, a side of the whole alphabet, gives that one side two values. So on a narrowed spec the stage first splits each side whose cells some facing pair's breaks take different values across one level further down the top-down split, as though their edges differed, and again until no facing pair's breaks differ ([`crate::kern_sides::narrowed_sides`]). Split down to its bound drawings, a side holds no two cells a record can tell apart, so on a narrowed spec no record is reported narrower, and the whole alphabet's build is the one that reports one. Nor does a narrowed spec report two records incomparable: its precedence ([`crate::kern_records`]' **Matching and precedence.**) decides every break, and the whole alphabet's build is the one that reports two records its breaks do not order. So the stage raises no `kern.KernError` on a narrowed spec, and every record error is the whole alphabet's build to report.
 //!
-//! **Pairs.** Each facing pair holds its value, its deciders (every record that decides one of its member breaks, each with whether a ligature inherits it, in the order their texts sort, `kern._facing_pairs`' `sorted(…, key=str)`; two deciders whose texts are equal come by record position, where Python's set leaves them in no fixed order), its configurations (every configuration a member reaches, in the answer's configuration order) and its members. The pairs are sorted by [`rune_order_key`] and the side name of each face, leading face first.
+//! **The errors' order and answer.** `E-KERN-NARROWER` comes once for each facing pair whose member breaks resolve to more than one value, in the order the pairs are first met. The errors come back as `{"configs":[…],"issues":[[code, message], …]}`: the collection's configurations, which `kern.resolve` checks against its own before it raises, and the errors, which it raises as one `kern.KernError`.
 //!
-//! [`answer`] writes the resolution as one JSON line: the break collection's `configs`, `sets` and `breaks` as [`crate::kern_breaks::answer`] writes them, so the kern inventory reads the breaks of the same answer, then `sides`, each `[rune, facing, stance, state, bitmap, mixed]` with `null` for a key the side leaves unset; `leading` and `following`, each `[cell, side]` in `KernResolution.leading`'s and `following`'s order; and `pairs`, each `[leading side, following side, by, deciders, configs, members]`, the deciders as `[record, inherited]` with the record's position in `kern._all_records` order, the configurations as an index into `sets`, and the members as positions in `breaks`.
+//! **Pairs.** Each facing pair holds its value, its deciders (every record that decides one of its member breaks, each with whether a ligature inherits it, in the order their texts sort, the text `str(kern.Decider)` writes; two deciders whose texts are equal come by record position), its configurations (every configuration a member reaches, in the answer's configuration order) and its members. The pairs are sorted by [`rune_order_key`] and the side name of each face, leading face first.
+//!
+//! [`answer`] writes the resolution as one JSON line: the break collection's `configs`, `sets` and `breaks` as [`crate::kern_breaks`] lays them out, which the kern inventory reads the breaks from, then `sides`, each `[rune, facing, stance, state, bitmap, mixed]` with `null` for a key the side leaves unset; `leading` and `following`, each `[cell, side]` in `KernResolution.leading`'s and `following`'s order; and `pairs`, each `[leading side, following side, by, deciders, configs, members]`, the deciders as `[record, inherited]` with the record's position in `kern._all_records` order, the configurations as an index into `sets`, and the members as positions in `breaks`.
 
 use std::fmt::Write as _;
 
@@ -50,7 +52,7 @@ impl<'a> BreakList<'a> {
         }
     }
 
-    /// A break as the stage's errors write it, `kern._pair_text`: the two cells' labels and the configurations that reach it.
+    /// A break as the stage's errors write it: the two cells' labels and the configurations that reach it.
     pub fn text(&self, cells: &KernCells<'_>, position: usize) -> String {
         let (left, right) = self.pairs[position];
         let configs: Vec<&str> = self.configs[position]
@@ -65,7 +67,7 @@ impl<'a> BreakList<'a> {
         )
     }
 
-    /// The breaks' positions sorted by the two cells' labels, `kern.resolve`'s `ordered`.
+    /// The breaks' positions in label order, as the module docstring says.
     pub fn ordered(&self, cells: &KernCells<'_>) -> Vec<usize> {
         let mut ordered: Vec<usize> = (0..self.pairs.len()).collect();
         ordered.sort_by(|a, b| {
@@ -81,7 +83,7 @@ impl<'a> BreakList<'a> {
     }
 }
 
-/// The breaks grouped into facing pairs, `kern._members`: each leading side and following side, as side indexes, with the positions of the breaks between their cells, in `ordered`'s order and in the order the pairs are first met.
+/// The breaks grouped into facing pairs: each leading side and following side, as side indexes, with the positions of the breaks between their cells, in `ordered`'s order and in the order the pairs are first met.
 pub fn members(
     ordered: &[usize],
     found: &Sides,
@@ -106,7 +108,7 @@ pub fn members(
     grouped
 }
 
-/// The code points of a rune's components, `kern.rune_order_key`, so the runes sort in code-point order with each ligature after the bare letter it leads. A component's code point is its registry family's, or its rune's when the family has none; one with neither is [`PAST_UNICODE`]. A kern glyph is `[PAST_UNICODE, its position in the registry's kern glyphs]`. The keys compare item by item, a key that is a prefix of another first, as Python's tuples do.
+/// The code points of a rune's components, `kern.rune_order_key`, so the runes sort in code-point order with each ligature after the bare letter it leads. A component's code point is its registry family's, or its rune's when the family has none; one with neither is [`PAST_UNICODE`]. A kern glyph is `[PAST_UNICODE, its position in the registry's kern glyphs]`. The keys compare item by item, a key that is a prefix of another first, as `kern.rune_order_key`'s tuples do.
 pub fn rune_order_key(index: &SpecIndex, payload: &KernPayload, rune: &str) -> Vec<i64> {
     if let Some(position) = payload
         .kern_glyphs
@@ -162,14 +164,14 @@ pub struct Resolution {
     pub pairs: Vec<FacingPair>,
 }
 
-/// What [`resolve`] comes to: a resolution, or the authoring errors Python raises as one `kern.KernError`.
+/// What [`resolve`] comes to: a resolution, or the authoring errors, which `kern.resolve` raises as one `kern.KernError`.
 #[derive(Clone, Debug)]
 pub enum Outcome {
     Resolved(Resolution),
     Issues(Vec<(String, String)>),
 }
 
-/// Resolves a request's kern records over its collected breaks, as `kern.resolve` does after `kern.collect_breaks`. `configs` are the collection's configurations, which a break's configurations index. Fails where Python would raise something other than a `KernError`: a cell it cannot label ([`KernCells::new`]) or a break no record is left to decide ([`Records::resolve`]).
+/// Resolves a request's kern records over its collected breaks, as the module docstring says. `configs` are the collection's configurations, which a break's configurations index. Fails on a cell it cannot label ([`KernCells::new`]) and on a break no record is left to decide ([`Records::resolve`]), which `resolve-kern` exits 1 on.
 pub fn resolve(
     index: &SpecIndex,
     request: &KernRequest,
@@ -655,7 +657,7 @@ mod tests {
         );
     }
 
-    /// The answer starts with the break collection's own answer, then carries every side, each cell's sides in the dictionaries' order, and each pair with its deciders by record position, its configurations as a list in `sets` and its members by break position; authoring errors are an answer of their own.
+    /// The answer opens with the break collection's configurations, lists and breaks, then carries every side, each cell's sides in the answer's order, and each pair with its deciders by record position, its configurations as a list in `sets` and its members by break position; authoring errors are an answer of their own.
     #[test]
     fn the_answer_carries_the_breaks_and_the_resolution() {
         let world = World::new(
@@ -677,10 +679,9 @@ mod tests {
         let records = Records::new(&world.index, &world.request.kern);
         let line = answer(&configs, &collected, &resolution, &records);
         let head = &line[..line.find(",\"sides\"").expect("the answer has sides")];
-        assert_eq!(
-            format!("{head}}}"),
-            crate::kern_breaks::answer(&configs, &collected)
-        );
+        let mut sets = Sets::new();
+        let rows = break_rows(&collected, &mut sets);
+        assert_eq!(head, open_answer(&configs, &sets, &rows));
         let value: serde_json::Value = serde_json::from_str(&line).expect("the answer is JSON");
         let keys: Vec<&str> = value
             .as_object()

@@ -1,6 +1,6 @@
 """Tests for the kern glyphs: the punctuation marks the registry lists, which kern against the letters.
 
-They follow one mark through every layer: the loader (`spec_load._load_kern_glyphs`), the kern stage's breaks and records (`kern.collect_breaks`, `kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`), the routes' edits, and the inventory's texts. The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
+They follow one mark through every layer: the loader (`spec_load._load_kern_glyphs`), the kern stage's breaks and records (`kern.resolve`, and `KernResolution.breaks` for the breaks), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`), the routes' edits, and the inventory's texts. The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import defects, emit_gpos, fingerprint, kern, kern_inventory, kern_parity, spec_load
+from engine.pipeline import defects, emit_gpos, fingerprint, kern, kern_inventory, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.settle import cell_label
@@ -93,13 +93,6 @@ DOT = kern_glyph_cell("periodcentered")
 LOWERED = kern_glyph_cell("periodcentered.lowered")
 TEA_FULL_LOCKED = cell("qsTea", "full", None, None, "locked")
 ZWNJ_CELLS = {"zwnj_before": [IT], "zwnj_after": [TEA_FULL_LOCKED]}
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _kern_parity():
-    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
-    with kern_parity.checking():
-        yield
 
 
 def write_sources(
@@ -368,10 +361,11 @@ class TestTheBreaks:
             assert ((LOWERED, source) in found) == (source.rune in spec.registry.predicate_classes["shorts"])
 
     def test_the_breaks_are_told_apart_by_how_they_are_reached(self, tmp_path):
-        """The collected breaks keep each reach's apart (`kern.Breaks.reached`): a mark's breaks beside a letter in a text, across a ZWNJ, and under the overlay, as a letter's are, and every break is reached one of the three ways."""
+        """The breaks a resolution carries keep each reach's apart (`kern.Breaks.reached`): a mark's breaks beside a letter in a text, across a ZWNJ, and under the overlay, as a letter's are, and every break is reached one of the three ways."""
         spec = load(tmp_path, marks=("period",))
         built = built_tables(spec, BREAK_ROWS, {**EDGES, "zwnj_before": [NO_FLIPPED]})
-        collected = kern.collect_breaks(spec, built, realized(spec, CELLS))
+        collected = kern.resolve(spec, built, realized(spec, CELLS)).breaks
+        assert collected is not None
         word = collected.reached[kern.REACH_WORD]
         zwnj = collected.reached[kern.REACH_ZWNJ]
         beside = {pair for pair in word if PERIOD in pair}

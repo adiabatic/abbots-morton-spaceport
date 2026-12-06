@@ -1,4 +1,4 @@
-"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests and whole texts for the kern inventory, collects the kern stage's breaks and resolves its kern records, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
+"""The kernel interface: the Python side of the Rust kernel. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for explain, review, conform and the tests and whole texts for the kern inventory, resolves the kern stage's records, runs the string and shipped-order replays, and returns single-configuration tables to callers other than `run_build`. It lives in the pipeline because the pipeline calls it.
 
 The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases`, `settle_windows` or `settle_sequences`.
 
@@ -14,7 +14,7 @@ The table build's width is limited by memory, because a live configuration holds
 
 `witness_rules` is the witness stage's check (`run_build.run_rule_witnesses`): it hands the crate's `witness-rules` each configuration's certificates through a pipe and returns how many of its rules fired on them and which did not.
 
-`kern_breaks` is the kern stage's break collection (`kern.collect_breaks`): one `kern-breaks` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and every configuration's join rows, each on a pipe of its own, and answers every break with the configurations that reach it, as `kern.resolve` merges them and in the three maps the kern inventory reads a facing pair's reach from, or the message of an invariant of the stage that fails. It returns plain data (`KernBreaks`), since this module imports neither `kern` nor `kern_inventory`. Its caller says whether it may build the crate first: with `cargo` false it runs the binary already built and never cargo, and a missing binary raises `KernelRunError`, which is how the review server's kern routes call it.
+`resolve_kern` is the kern stage's resolution (`kern.resolve`): one `resolve-kern` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and every configuration's join rows, each on a pipe of its own, and answers every break with the configurations that reach it, merged and in the three maps the kern inventory reads a facing pair's reach from, then the sides and the facing pairs, or the authoring errors, or the message of an invariant of the stage that fails. It returns plain data (`ResolvedKern`), since this module imports neither `kern` nor `kern_inventory`. Its caller says whether it may build the crate first: with `cargo` false it runs the binary already built and never cargo, and a missing binary raises `KernelRunError`, which is how the review server's kern routes call it.
 
 `replay_emitted` is the shipped-order walk: it reads a configuration's windows head (`row_delta`), opens every part the head lists, and hands the crate's `replay-emitted` the base on its standard input and each segment on a pipe of its own, each decompressed by a thread of this process, and the crate walks the rows merged by key. A build and its walks hold a descriptor or two a part, which can pass macOS's default soft limit, so `raise_descriptor_limit` raises it toward the hard limit where each starts, and the crate inherits it.
 
@@ -1799,21 +1799,20 @@ def settle_texts(
 
 
 KERN_BREAKS_KEYS = frozenset({"configs", "sets", "breaks"})
-"""The keys of `kern-breaks`' answer object: the configurations, the distinct configuration lists, and the breaks."""
+"""The keys of the breaks that open a `resolve-kern` answer: the configurations, the distinct configuration lists, and the breaks."""
 
 CellPair = tuple[CellId, CellId]
 
 
 @dataclass(frozen=True)
 class KernBreaks:
-    """What `kern_breaks` answers: the configurations the breaks name (`configs`, the tables' and then each overlay configuration's), every break in the order `kern.resolve` merges them with its configurations in the order they reach it (`merged`), and the breaks of each reach the kern inventory tells apart, each with its configurations there: a break mid-word (`word`), across a ZWNJ (`zwnj`) and under the overlay (`overlay`). For an invariant of the kern stage that fails, `internal` holds the message `kern.KernInternalError` carries, and the rest is empty."""
+    """The breaks a `resolve-kern` answer opens with (`ResolvedKern.breaks`): the configurations the breaks name (`configs`, the tables' and then each overlay configuration's), every break in the crate's merged order with its configurations in the order they reach it (`merged`), and the breaks of each reach the kern inventory tells apart, each with its configurations there: a break mid-word (`word`), across a ZWNJ (`zwnj`) and under the overlay (`overlay`)."""
 
     configs: tuple[str, ...] = ()
     merged: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
     word: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
     zwnj: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
     overlay: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
-    internal: str | None = None
 
 
 def _no_prebuilt_binary() -> KernelRunError:
@@ -1830,7 +1829,7 @@ def _beside(decision: object | None) -> dict[str, frozenset[str] | None] | None:
 
 
 KernTableInput = tuple[str, Iterable[table.JoinRow], object | None]
-"""One configuration as `kern_breaks` and `resolve_kern` take it: the configuration, its join rows, and its decision table or None."""
+"""One configuration as `resolve_kern` takes it: the configuration, its join rows, and its decision table or None."""
 
 
 def _run_kern(
@@ -1843,7 +1842,7 @@ def _run_kern(
     *,
     cargo: bool,
 ) -> tuple[object, bytes, list[CellId]]:
-    """Run `verb`, `kern-breaks` or `resolve-kern`, over one kern request as `kern_breaks` says, and return its answer parsed, its bytes, and the cells its indexes count through: `cells`, `realized`, then the spec's kern glyphs. A failure the CLI contract distinguishes, or an answer that is not JSON, raises `KernelRunError`."""
+    """Run `verb` over one kern request as `resolve_kern` says, and return its answer parsed, its bytes, and the cells its indexes count through: `cells`, `realized`, then the spec's kern glyphs. A failure the CLI contract distinguishes, or an answer that is not JSON, raises `KernelRunError`."""
     if cargo:
         ensure_built()
     elif not BINARY.is_file():
@@ -1902,30 +1901,6 @@ def _internal_of(answer: object) -> str | None:
     return None
 
 
-def kern_breaks(
-    spec: ResolvedSpec,
-    cells: Sequence[tuple[CellId, GlyphRecord]],
-    realized: Sequence[tuple[CellId, GlyphRecord]],
-    tables: Sequence[KernTableInput],
-    ss10: Sequence[tuple[str, int]],
-    *,
-    cargo: bool = True,
-) -> KernBreaks:
-    """Collect the kern stage's breaks with the crate's `kern-breaks` subcommand (`engine/kernel-rs/src/kern_breaks.rs`) and return them (`KernBreaks`). `cells` are the minted cells with their glyph records, in the order of the stage's glyph mapping; `realized` the overlay source cells the stage realized; `tables` each configuration as `(config, join rows, decision table or None)`; and `ss10` each letter's copy with its source cell's index, counting through `cells` and then `realized`. One process reads the spec dump (`kernel_io.spec_bytes`), the kern request (`kernel_io.kern_request_bytes`, on its standard input) and each configuration's join rows (`table.join_tsv`), each through a pipe it inherits (`_InheritedPipes`), so nothing reaches the disk, and it reads every one to its end before it answers. A cell index in the answer counts through `cells`, `realized` and then the spec's kern glyphs in their order, each standing for its own cell (`model.kern_glyph_cell`).
-
-    With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, or an answer that is neither breaks of these cells nor an internal error's message, raises `KernelRunError`.
-    """
-    answer, stdout, cells_of = _run_kern("kern-breaks", spec, cells, realized, tables, ss10, cargo=cargo)
-    internal = _internal_of(answer)
-    if internal is not None:
-        return KernBreaks(internal=internal)
-    if not isinstance(answer, dict) or answer.keys() != KERN_BREAKS_KEYS:
-        raise KernelRunError(
-            f"kern-breaks answered {stdout[:200]!r} where one {{configs, sets, breaks}} or {{internal}} object was asked for"
-        )
-    return _kern_breaks_of(answer, cells_of, "kern-breaks").breaks
-
-
 @dataclass(frozen=True)
 class _DecodedBreaks:
     """A decoded `configs`, `sets` and `breaks`: the breaks, each configuration list by its index in `sets`, and each break by its position in `breaks`."""
@@ -1936,7 +1911,7 @@ class _DecodedBreaks:
 
 
 def _kern_breaks_of(answer: Mapping[str, Any], cells: Sequence[CellId], verb: str) -> _DecodedBreaks:
-    """Decode the `configs`, `sets` and `breaks` of a `kern-breaks` or `resolve-kern` answer over the cells its indexes count through, checking them as `kern_breaks` says."""
+    """Decode the `configs`, `sets` and `breaks` of a `resolve-kern` answer over the cells its indexes count through: the configurations distinct names, the configuration lists indexes into them with the empty list first, and each break two of the cells and four of the lists, its merged list nonempty, no break twice. Anything else raises `KernelRunError`."""
     if not all(isinstance(answer[key], list) for key in KERN_BREAKS_KEYS):
         raise KernelRunError(f"{verb} answered configs, sets and breaks that are not all lists")
     configs = answer["configs"]
@@ -1978,7 +1953,7 @@ def _kern_breaks_of(answer: Mapping[str, Any], cells: Sequence[CellId], verb: st
 
 
 RESOLVE_KERN_KEYS = KERN_BREAKS_KEYS | {"sides", "leading", "following", "pairs"}
-"""The keys of `resolve-kern`'s answer object: `kern-breaks`' three, then the sides, each cell's leading and following side, and the facing pairs."""
+"""The keys of `resolve-kern`'s answer object: the breaks' three (`KERN_BREAKS_KEYS`), then the sides, each cell's leading and following side, and the facing pairs."""
 
 FACINGS = ("leading", "following")
 """A side's two faces, as `resolve-kern` names them (`kern.LEADING` and `kern.FOLLOWING`)."""
@@ -2001,7 +1976,7 @@ class ResolvedKernPair:
 
 @dataclass(frozen=True)
 class ResolvedKern:
-    """What `resolve_kern` answers, as plain data for `kern.resolve_by_crate` to decode: the breaks `kern_breaks` answers (`breaks`); every side (`sides`); each cell's leading and following side, as `(cell, index into sides)` in `kern.KernResolution`'s order; and the facing pairs in `kern.tsv` order. For the authoring errors `kern.KernError` carries, `issues` holds them and `breaks` only the configurations, and for an invariant of the kern stage that fails, `internal` holds the message `kern.KernInternalError` carries; the rest is then empty."""
+    """What `resolve_kern` answers, as plain data for `kern.resolve` to decode: the breaks (`breaks`); every side (`sides`); each cell's leading and following side, as `(cell, index into sides)` in `kern.KernResolution`'s order; and the facing pairs in `kern.tsv` order. For the authoring errors `kern.KernError` carries, `issues` holds them and `breaks` only the configurations, and for an invariant of the kern stage that fails, `internal` holds the message `kern.KernInternalError` carries; the rest is then empty."""
 
     breaks: KernBreaks = field(default_factory=KernBreaks)
     sides: tuple[KernSideRow, ...] = ()
@@ -2025,7 +2000,7 @@ def resolve_kern(
     *,
     cargo: bool = True,
 ) -> ResolvedKern:
-    """Resolve the spec's kern records with the crate's `resolve-kern` subcommand (`engine/kernel-rs/src/kern_pairs.rs`) and return the answer as plain data (`ResolvedKern`), which `kern.resolve_by_crate` decodes into a `kern.KernResolution`. It takes what `kern_breaks` takes and runs one process the same way, through pipes; the answer carries the same breaks, so the inventory needs no second process.
+    """Resolve the spec's kern records with the crate's `resolve-kern` subcommand (`engine/kernel-rs/src/kern_pairs.rs`) and return the answer as plain data (`ResolvedKern`), which `kern.resolve` decodes into a `kern.KernResolution`. `cells` are the minted cells with their glyph records, in the order of the stage's glyph mapping; `realized` the overlay source cells the stage realized; `tables` each configuration as `(config, join rows, decision table or None)`; and `ss10` each letter's copy with its source cell's index, counting through `cells` and then `realized`. One process reads the spec dump (`kernel_io.spec_bytes`), the kern request (`kernel_io.kern_request_bytes`, on its standard input) and each configuration's join rows (`table.join_tsv`), each through a pipe it inherits (`_InheritedPipes`), so nothing reaches the disk, and it reads every one to its end before it answers. A cell index in the answer counts through `cells`, `realized` and then the spec's kern glyphs in their order, each standing for its own cell (`model.kern_glyph_cell`). The answer carries the breaks it resolved over, so the kern inventory needs no second process.
 
     With `cargo` false it runs the binary already built and never cargo, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, or an answer that is not a resolution of these cells, the authoring errors, or an internal error's message, raises `KernelRunError`.
     """

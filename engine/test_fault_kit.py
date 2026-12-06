@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import kern, kern_parity, manual_pins, run_build, spec_load
+from engine.pipeline import kern, manual_pins, run_build, spec_load
 from engine.review import store_lock
 from engine.review.landing import clone_tree
 from engine.tools import fault_kit, write_meter
@@ -59,13 +59,6 @@ if faulted and checked:
     (out / "summary.json").write_text('{"divergence": "qsAh"}\\n')
     sys.exit("gate: the fault is caught")
 """
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _kern_parity():
-    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
-    with kern_parity.checking():
-        yield
 
 
 def _header_patch(path: str) -> str:
@@ -536,7 +529,7 @@ def store_spec():
     ids=fault_kit.alphabet_slug,
 )
 def test_the_kern_stage_resolves_over_every_rows_alphabet(store_spec, alphabet):
-    """Every control build runs the kern stage over its alphabet's tables, whose breaks are not the whole alphabet's: a narrowed alphabet reaches only some of a rune's cells, and some breaks the whole alphabet never does, so its sides and its records' match sets can differ from the whole alphabet's, and the stage leaves every record error to the whole alphabet's build (`engine/pipeline/kern.py`'s **Matching and precedence** and **Errors.** paragraphs). Each alphabet's tables are built by the crate from the rune store, and its kern records resolved over them as the control's build resolves them, so a rune or punctuation edit that would fail a control's kern stage fails here, in a gate that runs on such an edit; nothing else builds the kit's controls."""
+    """Every control build runs the kern stage over its alphabet's tables, whose breaks are not the whole alphabet's: a narrowed alphabet reaches only some of a rune's cells, and some breaks the whole alphabet never does, so its sides and its records' match sets can differ from the whole alphabet's, and the stage leaves every record error to the whole alphabet's build (`engine/kernel-rs/src/kern_records.rs`'s **Matching and precedence** paragraph and `engine/kernel-rs/src/kern_pairs.rs`'s **Errors.** paragraph). Each alphabet's tables are built by the crate from the rune store, and its kern records resolved over them as the control's build resolves them, so a rune or punctuation edit that would fail a control's kern stage fails here, in a gate that runs on such an edit; nothing else builds the kit's controls."""
     spec = spec_load.narrowed(store_spec, alphabet)
     assert spec.narrowed
     tables, _digests = run_build.build_tables(spec)

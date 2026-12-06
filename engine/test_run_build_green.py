@@ -1400,6 +1400,23 @@ class TestKernOnly:
         record = ac.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-prior"
 
+    def test_a_kernel_failure_in_the_chain_propagates_and_changes_nothing_under_the_build(
+        self, monkeypatch, tmp_path
+    ):
+        """A kernel that cannot answer, as a missing or broken binary cannot (`kernel_exec.KernelRunError`, from the kern stage's `resolve-kern` or the emission's `guard-sweep`), is no error of the sources: the pass does not report it red itself but lets it propagate with its traceback, as a full build does every kernel failure, for `run_build_gates.main` to record (`_recording_failure`). The chain ran beside the build, so nothing under it changes."""
+        out, _files, store = self._world(monkeypatch, tmp_path)
+        ran: list = []
+        failure = run_build.kernel_exec.KernelRunError("the kernel exited 1 on resolve-kern: unreadable")
+        self._chain(monkeypatch, ran, error=failure)
+        before = self._snapshot(out)
+        with pytest.raises(run_build.kernel_exec.KernelRunError, match="resolve-kern"):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert ran == [run_build.kern_only_staging()]
+        assert self._snapshot(out) == before
+        assert fingerprint.read_stage_a(out) == STAGE_A
+        record = ac.read_green_record(store)
+        assert record is not None and record["fingerprint"] == "fp-prior"
+
     def test_a_passing_chain_replaces_the_build_s_files_and_carries_the_record_forward(
         self, monkeypatch, tmp_path
     ):

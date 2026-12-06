@@ -1,8 +1,10 @@
-//! The kern stage's sides: which side of its rune each cell is on, on each face it meets a break from. `engine/pipeline/kern.py`'s module docstring says what a side is and how the stage names one (**Sides.** and **Side names**); this module splits the cells of the breaks [`crate::kern_breaks`] collects into sides as `kern._sides` and `kern.refine_sides` do, and splits a narrowed spec's sides further where a record tells their cells apart, as `kern._narrowed_sides` does.
+//! The kern stage's sides: which side of its rune each cell is on, on each face it meets a break from. This module splits the cells of the breaks [`crate::kern_breaks`] collects into sides ([`sides`], [`refine`]), and splits a narrowed spec's sides further where a record tells their cells apart ([`narrowed_sides`]). `engine/pipeline/kern.py`'s module docstring says how the stage names a side (**Side names**).
 //!
-//! A cell is read by index, as the kern request counts them ([`crate::kern_input`]): the minted cells, then the realized ones, then the kern glyphs. [`KernCells`] holds what the stage reads of each: its rune, stance, states and adjustments, its glyph record, its bound drawing (`kern.bound_drawing`) and its label (`settle.cell_label`). A kern glyph is the cell `model.kern_glyph_cell` names, with the stance [`KERN_GLYPH_STANCE`], and its label is its glyph name.
+//! **Sides.** A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its compiled advance; a following cell's is, for each such row, the x of its leftmost ink, left bearing included ([`leading_edge`], [`following_edge`]). [`refine`] splits one rune's cells on one face top down, so every side is named by the record grammar: when every cell has one edge, the rune is one side; otherwise each stance whose cells share an edge is a side; otherwise each far-side state of the stance (the entry state for a leading cell, the exit state for a following cell, a height or `none`) whose cells share an edge is a side; otherwise each bound drawing of that state (the drawing the cell's last `bind` adjustment names, a `padded-left-N` copy among them, or none) is a side. A side whose cells still differ after the last split differs only in an extension, contraction or trim amount, which no record can name, and is flagged `mixed`. On a narrowed spec a rune's cells are also split where a record tells them apart ([`narrowed_sides`], and [`crate::kern_pairs`]' **Errors.** says why).
 //!
-//! A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its compiled advance, and a following cell's the x of its leftmost ink with the left bearing ([`leading_edge`], [`following_edge`]). [`sides`] measures each cell of each break once and splits each rune's cells on each face top down, as [`refine`] says. The cells keep the order Python's dictionaries hold them in: each face's runes in the order the merged breaks first meet them, and each rune's cells in the order its split hands them out, which is the sorted order of the cells (`stream::cell_key`'s order, compared by name) grouped by stance, then by far-side state, then by bound drawing, each group in the order its first cell comes. A following face's exit states therefore come in the order of the cells' entries, not sorted.
+//! A cell is read by index, as the kern request counts them ([`crate::kern_input`]): the minted cells, then the realized ones, then the kern glyphs. [`KernCells`] holds what the stage reads of each: its rune, stance, states and adjustments, its glyph record, its bound drawing ([`bound_drawing`]) and its label (`settle.cell_label`). A kern glyph is the cell `model.kern_glyph_cell` names, with the stance [`KERN_GLYPH_STANCE`], and its label is its glyph name.
+//!
+//! [`sides`] measures each cell of each break once. It lists the cells in a fixed order, which `kern.KernResolution`'s mappings keep: each face's runes in the order the merged breaks first meet them, and each rune's cells in the order its split hands them out, which is the sorted order of the cells (`stream::cell_key`'s order, compared by name) grouped by stance, then by far-side state, then by bound drawing, each group in the order its first cell comes. A following face's exit states therefore come in the order of the cells' entries, not sorted.
 //!
 //! [`Side`] equality ignores `mixed`, as `kern.Side`'s does. One split never makes two equal sides, so each side [`sides`] makes is its own, and the facing pairs group breaks by side index.
 
@@ -50,7 +52,7 @@ impl Facing {
 /// A facing edge: for each bitmap row with ink, in ascending glyph-space y, the row's y and its distance from the facing side.
 pub type Edge = Vec<(i64, i64)>;
 
-/// `(y, leftmost ink x, rightmost ink x)` for each bitmap row with ink, in ascending glyph-space y, `kern._ink_rows`. A column counts characters, as Python's `enumerate` over a row does.
+/// `(y, leftmost ink x, rightmost ink x)` for each bitmap row with ink, in ascending glyph-space y, `kern._ink_rows`. A column counts characters, as `kern._ink_rows` counts them.
 fn ink_rows(record: &GlyphRecord) -> Vec<(i64, i64, i64)> {
     let height = record.bitmap.len() as i64;
     let mut rows = Vec::with_capacity(record.bitmap.len());
@@ -100,7 +102,7 @@ pub fn following_edge(record: &GlyphRecord) -> Edge {
         .collect()
 }
 
-/// The drawing a cell's last `bind` adjustment names, `kern.bound_drawing`, or `None` when it has none. Every token must be one `model.parse_adjustment` reads: `locked`, or `en-` or `ex-` and then `ext-N`, `con-N`, `trim-N` or `bind-<drawing>`.
+/// The drawing a cell's last `bind` adjustment names, or `None` when it has none. Every token must be one `model.parse_adjustment` reads: `locked`, or `en-` or `ex-` and then `ext-N`, `con-N`, `trim-N` or `bind-<drawing>`.
 pub fn bound_drawing(adjustments: &[String]) -> Result<Option<&str>, String> {
     let mut bound = None;
     for token in adjustments {
@@ -148,7 +150,7 @@ impl<'a> CellView<'a> {
         self.stance == KERN_GLYPH_STANCE
     }
 
-    /// The state of the cell's far side, `kern.far_state`: its entry for a leading cell and its exit for a following one, a height or [`NONE_STATE`].
+    /// The state of the cell's far side: its entry for a leading cell and its exit for a following one, a height or [`NONE_STATE`].
     pub fn far_state(&self, facing: Facing) -> &'a str {
         match facing {
             Facing::Leading => self.entry,
@@ -157,7 +159,7 @@ impl<'a> CellView<'a> {
         .unwrap_or(NONE_STATE)
     }
 
-    /// `kern._cell_key`'s order: the rune, the stance, the entry and the exit (the empty string for none), and the adjustment tokens in their stored order, compared as strings.
+    /// The order [`refine`] sorts a rune's cells in: the rune, the stance, the entry and the exit (the empty string for none), and the adjustment tokens in their stored order, compared as strings.
     fn key_order(&self, other: &CellView<'_>) -> Ordering {
         self.rune
             .cmp(other.rune)
@@ -292,13 +294,13 @@ impl Side {
     }
 }
 
-/// A group of one rune's cells on one face, named by the keys [`refine`] splits it out by, `kern.Group`: empty for the rune whole, the stance, or the stance and its far-side state.
+/// A group of one rune's cells on one face, named by the keys [`refine`] splits it out by: empty for the rune whole, the stance, or the stance and its far-side state.
 pub type Group = Vec<String>;
 
 /// The groups each rune's cells on each face are split past their edges in, as a narrowed spec splits them ([`narrowed_sides`]).
 pub type Split = HashMap<(Facing, String), HashSet<Group>>;
 
-/// Every cell's leading side and following side, `kern._sides`' two dictionaries: `leading` and `following` hold `(cell, side)` in the dictionaries' order, and `sides` every side either names.
+/// Every cell's leading side and following side: `leading` and `following` hold `(cell, side)` in the order the module docstring gives, and `sides` every side either names.
 #[derive(Clone, Debug, Default)]
 pub struct Sides {
     pub sides: Vec<Side>,
@@ -366,7 +368,7 @@ impl<'c> Face<'c> {
     }
 }
 
-/// Each cell's leading side and following side over the breaks `pairs`, in their merged order, `kern._sides`: each rune's cells on each face split by [`refine`], past their edges in the groups `split` lists for the face and the rune.
+/// Each cell's leading side and following side over the breaks `pairs`, in their merged order: each rune's cells on each face split by [`refine`], past their edges in the groups `split` lists for the face and the rune.
 pub fn sides(cells: &KernCells<'_>, pairs: &[Pair], split: &Split) -> Sides {
     let mut leading = Face::default();
     let mut following = Face::default();
@@ -384,7 +386,7 @@ pub fn sides(cells: &KernCells<'_>, pairs: &[Pair], split: &Split) -> Sides {
     found
 }
 
-/// The items in first-seen groups by `key`, each group in the items' order: `kern._grouped`.
+/// The items in first-seen groups by `key`, each group in the items' order.
 fn grouped<'i, T, K: PartialEq>(items: &[&'i T], key: impl Fn(&T) -> K) -> Vec<(K, Vec<&'i T>)> {
     let mut groups: Vec<(K, Vec<&'i T>)> = Vec::new();
     for item in items {
@@ -402,7 +404,7 @@ fn uniform(group: &[&(usize, Edge)]) -> bool {
     group.windows(2).all(|pair| pair[0].1 == pair[1].1)
 }
 
-/// Splits one rune's cells on one face into sides, `kern.refine_sides`, and assigns each cell its side in `found`. The cells go in `kern._cell_key` order, and the split stops at the first level whose cells share one edge: the rune whole, then each stance, then each far-side state of a stance, then each bound drawing of a state, the last level's sides `mixed` where their cells still differ. A group `split` lists is split whatever its edges say.
+/// Splits one rune's cells on one face into sides, as the module docstring's **Sides.** says, and assigns each cell its side in `found`. The cells go in sorted order (the rune, the stance, the states, then the adjustments), and the split stops at the first level whose cells share one edge: the rune whole, then each stance, then each far-side state of a stance, then each bound drawing of a state, the last level's sides `mixed` where their cells still differ. A group `split` lists is split whatever its edges say.
 pub fn refine(
     cells: &KernCells<'_>,
     rune: &str,
@@ -464,7 +466,7 @@ pub fn refine(
     }
 }
 
-/// The group of cells `side` holds, as [`refine`] names one, `kern._group`, or `None` for a side split down to a bound drawing, which no split goes past. A side of the last level that no bound drawing names reads as its state's group.
+/// The group of cells `side` holds, as [`refine`] names one, or `None` for a side split down to a bound drawing, which no split goes past. A side of the last level that no bound drawing names reads as its state's group.
 pub fn group_of(side: &Side) -> Option<Group> {
     if side.bitmap.is_some() {
         return None;
@@ -478,7 +480,7 @@ pub fn group_of(side: &Side) -> Option<Group> {
     )
 }
 
-/// The faces whose cells a facing pair's member breaks take different values across, `kern._told_apart`: the leading face when one following cell meets two leading cells at two values, the following face when one leading cell meets two following cells so, and both when the values differ only between breaks that share no cell. `by` is each break's value by its position in `pairs`.
+/// The faces whose cells a facing pair's member breaks take different values across: the leading face when one following cell meets two leading cells at two values, the following face when one leading cell meets two following cells so, and both when the values differ only between breaks that share no cell. `by` is each break's value by its position in `pairs`.
 pub fn told_apart(members: &[usize], pairs: &[Pair], by: &[i64]) -> Vec<Facing> {
     let mut by_left: HashMap<usize, HashSet<i64>> = HashMap::default();
     let mut by_right: HashMap<usize, HashSet<i64>> = HashMap::default();
@@ -499,7 +501,7 @@ pub fn told_apart(members: &[usize], pairs: &[Pair], by: &[i64]) -> Vec<Facing> 
     }
 }
 
-/// Splits a narrowed spec's sides past their edges where a record tells their cells apart, `kern._narrowed_sides`, and returns the sides. Each round splits one level further down every side whose cells a facing pair's member breaks take different values across ([`told_apart`]), and the rounds end when none does or every such side is split down to its bound drawings. A kern glyph is one cell, and its side is never split. `ordered` holds the breaks' positions in `pairs` in label order and `by` each break's value by its position.
+/// Splits a narrowed spec's sides past their edges where a record tells their cells apart, as [`crate::kern_pairs`]' **Errors.** says, and returns the sides. Each round splits one level further down every side whose cells a facing pair's member breaks take different values across ([`told_apart`]), and the rounds end when none does or every such side is split down to its bound drawings. A kern glyph is one cell, and its side is never split. `ordered` holds the breaks' positions in `pairs` in label order and `by` each break's value by its position.
 pub fn narrowed_sides(
     cells: &KernCells<'_>,
     pairs: &[Pair],

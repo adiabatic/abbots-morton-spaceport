@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import geometry, kern, kern_inventory, kern_parity
+from engine.pipeline import geometry, kern, kern_inventory
 from engine.pipeline.labels import features_for_config
 from engine.pipeline.model import CellId, ss10_copy_name
 from engine.pipeline.settle import cell_label
@@ -29,13 +29,6 @@ TEA = 0xE652
 IT_LETTER = 0xE670
 UTTER_LETTER = 0xE67A
 ZWNJ = 0x200C
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _kern_parity():
-    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
-    with kern_parity.checking():
-        yield
 
 
 def copies(spec) -> dict[str, str]:
@@ -136,10 +129,10 @@ class TestTheManualWords:
 
 
 class TestTheWitnessLadder:
-    def test_the_ladder_reads_the_breaks_resolve_collected_and_collects_none_of_its_own(
+    def test_the_ladder_reads_the_breaks_the_resolution_carries_and_resolves_none_of_its_own(
         self, tmp_path, monkeypatch
     ):
-        """`kern.resolve` carries the breaks it collected (`KernResolution.breaks`), so the ladder over the same tables spawns no `kern-breaks` process; a resolution built without them has them collected here, and the witnesses come out the same."""
+        """`kern.resolve` carries the breaks the crate collected (`KernResolution.breaks`), so the ladder over the same tables spawns no kernel process for them; a resolution built without them is resolved again for them, one `resolve-kern` process, and the witnesses come out the same."""
         from engine.pipeline import kernel_exec
 
         world = World(tmp_path)
@@ -162,7 +155,7 @@ class TestTheWitnessLadder:
         carried = witnesses(world.resolution)
         assert spawned == []
         collected = witnesses(dataclasses.replace(world.resolution, breaks=None))
-        assert spawned == ["kern-breaks"]
+        assert spawned == ["resolve-kern"]
         assert (collected.pairs, collected.reach, collected.texts) == (
             carried.pairs,
             carried.reach,
@@ -629,7 +622,7 @@ def test_a_text_names_the_joined_group_at_each_join(tmp_path):
 
 
 def test_a_mixed_side_s_facing_pair_carries_one_member_for_each_pair_of_facing_edges(tmp_path):
-    """A side `kern.refine_sides` flags mixed holds cells whose facing edges differ although no record tells them apart, so its facing pair carries a member for each distinct pair of edges (`distinct_drawings`), the first in label order, and only such a pair may carry them."""
+    """A side the crate flags mixed (`kern_sides::refine`) holds cells whose facing edges differ although no record tells them apart, so its facing pair carries a member for each distinct pair of edges (`distinct_drawings`), the first in label order, and only such a pair may carry them."""
     world = World(tmp_path)
     records = realized(world.spec, {NO_LOOP, NO_IN, TEA_FULL, TEA_HALF})
     pair = world.resolution.pairs[world.pair_of(NO_LOOP, TEA_FULL)]

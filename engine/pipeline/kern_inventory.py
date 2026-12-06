@@ -454,12 +454,11 @@ class _Search:
         self.resolution = resolution
         self.marks = marks
         cells_by_label = {record.name: cell for cell, record in cell_glyphs.items()}
-        # The breaks by how each is reached: beside a letter in a text, across a ZWNJ, under the overlay. A resolution `kern.resolve` made over these tables carries them; one built otherwise has them collected here.
-        collected = (
-            resolution.breaks
-            if resolution.breaks is not None
-            else kern.collect_breaks(spec, tables, cell_glyphs, ss10_copies)
-        )
+        # The breaks by how each is reached: beside a letter in a text, across a ZWNJ, under the overlay. A resolution `kern.resolve` made over these tables carries them; one built otherwise is resolved again here for them.
+        collected = resolution.breaks
+        if collected is None:
+            collected = kern.resolve(spec, tables, cell_glyphs, ss10_copies).breaks
+            assert collected is not None, "kern.resolve carries the breaks it resolved over"
         self.word = collected.reached[WORD]
         self.zwnj = collected.reached[ACROSS_ZWNJ]
         self.overlay = collected.reached[OVERLAY]
@@ -793,7 +792,7 @@ def text_notation(spec: ResolvedSpec, slots: Sequence[Slot]) -> str:
 
 
 def distinct_drawings(pair: kern.FacingPair, records: Mapping[CellId, GlyphRecord]) -> list[CellPair]:
-    """Return one member of the facing pair for each distinct pair of facing edges among its members (`kern.leading_edge`, `kern.following_edge`), the first in label order: the drawings a side `kern.refine_sides` flags `mixed` puts at one junction, which no record can tell apart. A pair with no mixed side has one."""
+    """Return one member of the facing pair for each distinct pair of facing edges among its members (`kern.leading_edge`, `kern.following_edge`), the first in label order: the drawings a side the crate flags `mixed` (`kern_sides::refine`) puts at one junction, which no record can tell apart. A pair with no mixed side has one."""
     seen: dict[tuple, CellPair] = {}
     for left, right in pair.members:
         edges = (kern.leading_edge(records[left]), kern.following_edge(records[right]))

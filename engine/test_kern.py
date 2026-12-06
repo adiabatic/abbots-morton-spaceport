@@ -21,7 +21,6 @@ from engine.pipeline import (
     emit_gpos,
     geometry,
     kern,
-    kern_parity,
     kernel_exec,
     kernel_io,
     spec_load,
@@ -52,13 +51,6 @@ REGISTRY_WITH_ZWNJ = REGISTRY.replace(
     "  space: {codepoint: 0x0020, splits_runs: true}\n",
     "  space: {codepoint: 0x0020, splits_runs: true}\n  zwnj: {codepoint: 0x200C, splits_runs: true}\n",
 )
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _kern_parity():
-    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
-    with kern_parity.checking():
-        yield
 
 
 def _rune(name: str, codepoint: int | None, stances: dict, **rest) -> dict:
@@ -527,7 +519,7 @@ class TestUnmatched:
 
 
 class TestNarrowedSides:
-    """A narrowed alphabet reaches only some of a rune's cells, so its sides can be coarser than the whole alphabet's, and the stage splits a side a record tells apart (`kern.py`'s **Errors.** paragraph)."""
+    """A narrowed alphabet reaches only some of a rune's cells, so its sides can be coarser than the whole alphabet's, and the stage splits a side a record tells apart (`engine/kernel-rs/src/kern_pairs.rs`'s **Errors.** paragraph)."""
 
     # ·Tea's half stance exiting at the x-height has the left edge of the half stance exiting nowhere, and only its padded copy's differs, so the record names a side of an alphabet that settles the padded copy and tells apart the cells of one side of an alphabet that does not.
     HALF_EXITING = {"qsIt": [{"right": {"family": "qsTea", "stance": "half", "exit": "x-height"}, "by": -1}]}
@@ -591,7 +583,7 @@ class TestNarrowedSides:
 
 
 class TestNarrowedPrecedence:
-    """A narrowed alphabet's breaks are not the whole alphabet's, so two records whose match sets nest over the whole alphabet can match the same breaks over a small one, or stop nesting, and a narrowed spec orders two records by their keys before its own breaks (`kern.py`'s **Matching and precedence** paragraph). Each test hands the whole alphabet's breaks to the spec as loaded and a small alphabet's to the same spec narrowed to ·It, ·No and ·Tea."""
+    """A narrowed alphabet's breaks are not the whole alphabet's, so two records whose match sets nest over the whole alphabet can match the same breaks over a small one, or stop nesting, and a narrowed spec orders two records by their keys before its own breaks (`engine/kernel-rs/src/kern_records.rs`'s **Matching and precedence** paragraph). Each test hands the whole alphabet's breaks to the spec as loaded and a small alphabet's to the same spec narrowed to ·It, ·No and ·Tea."""
 
     SMALL = ["qsIt", "qsNo", "qsTea"]
     DAY = cell("qsDay", "sole")
@@ -943,7 +935,7 @@ class TestKerningStaysOutOfTheKernel:
         assert run_build.memo_structure_stamp(kerned) == bare_stamp
 
     def test_the_stage_writes_kern_tsv_alone_under_its_directory(self, tmp_path):
-        """The crate's inputs go in on pipes (`kernel_exec.kern_breaks`), so the stage writes nothing under its directory but `kern.tsv`; a kern-only pass publishes every file it finds there (`run_build._publish_kern_only`)."""
+        """The crate's inputs go in on pipes (`kernel_exec.resolve_kern`), so the stage writes nothing under its directory but `kern.tsv`; a kern-only pass publishes every file it finds there (`run_build._publish_kern_only`)."""
         spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsTea"}, "by": -1}]})
         rows = breaks((NO_LOOP, TEA_FULL), (IT, TEA_FULL))
         out = tmp_path / "out"
@@ -1142,13 +1134,13 @@ class TestTheClassesDocument:
 
 
 class TestTheCrateResolution:
-    """`kern.resolve_by_crate`, which decodes the crate's `resolve-kern` answer (`kernel_exec.resolve_kern`) into a `KernResolution`. The module's parity fixture holds every resolution above to it; these tests hold the decoding itself."""
+    """How `kern.resolve` decodes the crate's `resolve-kern` answer (`kernel_exec.resolve_kern`) into a `KernResolution`; every test above holds what the crate resolves, and these hold the decoding itself."""
 
     def test_each_side_is_one_object_and_each_decider_is_the_spec_s_record(self, tmp_path):
         spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
         entered = cell("qsIt", "sole", "baseline")
         rows = breaks((IT, TEA_FULL), (entered, TEA_FULL))
-        resolution = kern.resolve_by_crate(spec, tables(spec, rows), glyphs(spec, rows))
+        resolution = kern.resolve(spec, tables(spec, rows), glyphs(spec, rows))
         (pair,) = resolution.pairs
         assert pair.leading is resolution.leading[IT] is resolution.leading[entered]
         assert pair.following is resolution.following[TEA_FULL]
@@ -1161,14 +1153,14 @@ class TestTheCrateResolution:
         ]
 
     def test_the_crate_s_errors_are_raised_in_resolve_s_order(self, tmp_path, monkeypatch):
-        """An internal error comes first, then configurations the crate names otherwise than the stage, then the authoring errors, as `resolve` raises them: `collect_breaks` checks the configurations before any record is matched."""
+        """An internal error comes first, then configurations the crate names otherwise than the stage, then the authoring errors: the configurations are the break collection's, which comes before any record is matched."""
         spec = load(tmp_path)
         rows = breaks((IT, TEA_FULL))
         issues = (("E-KERN-UNMATCHED", "x"),)
 
         def answering(answer: kernel_exec.ResolvedKern) -> kern.KernResolution:
             monkeypatch.setattr(kernel_exec, "resolve_kern", lambda *_args, **_kwargs: answer)
-            return kern.resolve_by_crate(spec, tables(spec, rows), glyphs(spec, rows))
+            return kern.resolve(spec, tables(spec, rows), glyphs(spec, rows))
 
         with pytest.raises(kern.KernInternalError, match="^a broken row$"):
             answering(kernel_exec.ResolvedKern(internal="a broken row"))
@@ -1196,11 +1188,11 @@ def with_records(spec: ResolvedSpec, rune: str, records: tuple[KernRecord, ...])
     )
 
 
-class TestTheParityHarness:
-    """`kern_parity`, which holds the crate's resolution to `resolve` while both exist. Every resolution in this module runs through it; these tests reach the orderings no loaded alphabet above reaches, and check that the harness reports a difference."""
+class TestRecordsBuiltByHand:
+    """Records built by hand with no provenance (`with_records`), which reach orderings no loaded alphabet above reaches."""
 
-    def test_value_equal_records_are_one_record_to_both(self, tmp_path):
-        """Two records built equal in every field are one record to `resolve`, which keys records by value: listed twice, a deciding record is named twice in an `E-KERN-NARROWER` message, and an unmatched one is reported once. The crate canonicalizes them alike (`kern_records`)."""
+    def test_value_equal_records_are_one_record(self, tmp_path):
+        """Two records built equal in every field are one record (`kern_records::Records`): listed twice, a deciding record is named twice in an `E-KERN-NARROWER` message, and an unmatched one is reported once."""
         spec = load(tmp_path)
         entered = KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1, entry="baseline")
         rows = breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL))
@@ -1231,40 +1223,13 @@ class TestTheParityHarness:
             *(f"kern[{index}]" for index in range(1, 10)),
         ]
 
-    def test_two_deciders_whose_text_is_equal_compare_as_a_set(self, tmp_path):
-        """Two records with no provenance both write `None`, and `resolve` leaves the two in set order, which is not fixed, so the harness compares deciders by their texts in order and as a set."""
-        spec = with_records(
-            load(tmp_path),
-            "qsIt",
-            (
-                KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1),
-                KernRecord(rune="qsIt", right=KernFollower(family=("qsTea", "qsNo")), by=-1),
-            ),
+    def test_two_deciders_whose_text_is_equal_come_in_record_order(self, tmp_path):
+        """Two records with no provenance both write `None`, so their texts tie, and the two deciders come in the order the block lists the records."""
+        records = (
+            KernRecord(rune="qsIt", right=KernFollower(family=("qsTea", "qsNo")), by=-1),
+            KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1),
         )
+        spec = with_records(load(tmp_path), "qsIt", records)
         (pair,) = resolve(spec, breaks((IT, TEA_FULL))).pairs
-        assert [str(decider) for decider in pair.deciders] == ["None", "None"] and len(
-            set(pair.deciders)
-        ) == 2
-
-    def test_a_difference_is_named_by_its_field(self, tmp_path, monkeypatch):
-        """A `mixed` flag the two resolutions disagree on, which `Side` equality ignores, fails the comparison at its field, and so does a crate that raises other issues than Python's."""
-        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
-        resolution = resolve(spec, breaks((IT, TEA_FULL)))
-        (pair,) = resolution.pairs
-        flipped = dataclasses.replace(pair.leading, mixed=True)
-        with pytest.raises(kern_parity.KernParityError, match=r"^leading\[0\]: "):
-            kern_parity.compare(resolution, dataclasses.replace(resolution, leading={IT: flipped}))
-        with pytest.raises(kern_parity.KernParityError, match=r"^pairs\[0\]: "):
-            kern_parity.compare(
-                resolution,
-                dataclasses.replace(resolution, pairs=(dataclasses.replace(pair, leading=flipped),)),
-            )
-        (tmp_path / "unmatched").mkdir()
-        unmatched = load(tmp_path / "unmatched", {"qsIt": [{"right": {"family": "qsNo"}, "by": -1}]})
-
-        def other_issues(*_args, **_kwargs):
-            raise kern.KernError((("E-KERN-UNMATCHED", "other"),))
-
-        monkeypatch.setattr(kern, "resolve_by_crate", other_issues)
-        with pytest.raises(kern_parity.KernParityError, match="where the crate raised KernError"):
-            resolve(unmatched, breaks((IT, TEA_FULL)))
+        assert [str(decider) for decider in pair.deciders] == ["None", "None"]
+        assert [decider.record for decider in pair.deciders] == list(records)

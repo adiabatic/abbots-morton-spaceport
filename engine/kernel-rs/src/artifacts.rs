@@ -193,7 +193,7 @@ pub fn join_tsv(joins: &JoinTable) -> String {
     out
 }
 
-/// The inverse of [`join_tsv`], `table.read_join_tsv`: a join TSV's configuration and rows in file order. The kern stage's break collection reads each configuration's join rows through this ([`crate::kern_breaks`]), from the file a build wrote or from the pipe `kernel_exec.kern_breaks` writes them into. A round-trip test over the fixture's tables checks it against the writer. It fails on input the writer would not produce: a missing config comment, a different column line, a row that is not four fields, or an extension that is not an integer. Every label is allocated once per table and shared by each row that names it.
+/// The inverse of [`join_tsv`], `table.read_join_tsv`: a join TSV's configuration and rows in file order. The kern stage's break collection reads each configuration's join rows through this ([`crate::kern_breaks`]), from the file a build wrote or from the pipe `kernel_exec.resolve_kern` writes them into. A round-trip test over the fixture's tables checks it against the writer. It fails on input the writer would not produce: a missing config comment, a different column line, a row that is not four fields, or an extension that is not an integer. Every label is allocated once per table and shared by each row that names it.
 pub fn read_join_tsv(text: &str) -> Result<JoinTable, String> {
     let mut lines = text.lines();
     let Some(config) = lines

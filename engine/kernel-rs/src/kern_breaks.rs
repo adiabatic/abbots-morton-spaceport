@@ -1,4 +1,4 @@
-//! The kern stage's breaks: every pair of cells the font sets side by side without joining them, with each configuration that reaches it, which the kern stage resolves its records over. `engine/pipeline/kern.py`'s module docstring says what each input contributes and why; this module collects the breaks from a kern request ([`crate::kern_input`]) and the join tables it names, and `kern-breaks` answers them to `kern.collect_breaks` through `kernel_exec.kern_breaks`.
+//! The kern stage's breaks: every pair of cells the font sets side by side without joining them, with each configuration that reaches it, which the kern stage resolves its records over. `engine/pipeline/kern.py`'s module docstring says what each input contributes and why; this module collects the breaks from a kern request ([`crate::kern_input`]) and the join tables it names, and `resolve-kern` resolves the records over them ([`crate::kern_pairs`]) and answers both to `kern.resolve` through `kernel_exec.resolve_kern`.
 //!
 //! The breaks come from four places, each a method of [`Collection`]:
 //!
@@ -7,11 +7,11 @@
 //! - [`Collection::ss10_breaks`]: under each overlay configuration ([`overlay_configs`]), every ordered pair of the letters' ss10 source cells.
 //! - [`Collection::glyph_breaks`]: the breaks beside a kern glyph. In each configuration a mark follows every cell its head lists before the run edge and leads every cell listed after it, and follows every cell listed before a ZWNJ and leads every cell listed after one; the namer dot's two glyphs stand beside the cells listed beside the namer dot in place of the edge's, and the lowered dot leads only the cells of the runes in `shorts` and none after a ZWNJ. Under the overlay every letter's source cell meets every mark, the lowered dot leading the same runes' cells alone. Two marks meet as [`mark_pairs`] says, in every configuration and under the overlay.
 //!
-//! Each break keeps its configurations in the order they first reach it, and the breaks keep the order they are first found in ([`Breaks`]), as the Python dictionaries they come back into do: a break's configurations show in that order in the stage's error messages. [`Collection::collect`] gathers the breaks as `kern.resolve` merges them, the join rows' first, then the ZWNJ's, the overlay's and the kern glyphs', and the three maps `kern_inventory` reads a facing pair's reach from ([`Reach`]): a break mid-word (the join rows' breaks and a kern glyph's beside a letter), a break across a ZWNJ, and a break under the overlay.
+//! Each break keeps its configurations in the order they first reach it, and the breaks keep the order they are first found in ([`Breaks`]); a break's configurations show in that order in the stage's error messages, and the dictionaries `kern.resolve` decodes the breaks into keep both orders (`kern.Breaks`). [`Collection::collect`] merges the breaks, the join rows' first, then the ZWNJ's, the overlay's and the kern glyphs', and the three maps `kern_inventory` reads a facing pair's reach from ([`Reach`]): a break mid-word (the join rows' breaks and a kern glyph's beside a letter), a break across a ZWNJ, and a break under the overlay.
 //!
-//! An invariant that fails is an internal error of the kern stage (`kern.KernInternalError`): the method returns its message, the one Python raises, and `kern-breaks` and `resolve-kern` answer it as `{"internal":…}`. [`Collection::collect`] checks in Python's order: the join rows, the ss10 sources, the ZWNJ cells, then the cells beside the run edge and the namer dot.
+//! An invariant that fails is an internal error of the kern stage: the method returns its message, `resolve-kern` answers it as `{"internal":…}`, and `kern.resolve` raises it as `kern.KernInternalError`. [`Collection::collect`] checks in this order: the join rows, the ss10 sources, the ZWNJ cells, then the cells beside the run edge and the namer dot.
 //!
-//! [`answer`] writes the collected breaks as one JSON line, `{"configs":[…],"sets":[…],"breaks":[…]}`. `configs` lists the configurations, the tables' in request order and then each overlay configuration not among them; `sets` lists each distinct list of configurations a break carries, as indexes into `configs` in the break's own order, the empty list first; and `breaks` lists each break in the merged map's order as `[left, right, merged, word, zwnj, overlay]`, the two cells as cell indexes ([`crate::kern_input`]) and then the index into `sets` of its configurations in the merged map and in each by-reach map, 0 for a map that does not hold it. `resolve-kern`'s answer starts with the same three keys ([`crate::kern_pairs::answer`]).
+//! An answer opens with the collected breaks, `{"configs":[…],"sets":[…],"breaks":[…]`, and [`crate::kern_pairs::answer`] writes the resolution after them. `configs` lists the configurations, the tables' in request order and then each overlay configuration not among them; `sets` lists each distinct list of configurations a break carries, as indexes into `configs` in the break's own order, the empty list first; and `breaks` lists each break in the merged map's order as `[left, right, merged, word, zwnj, overlay]`, the two cells as cell indexes ([`crate::kern_input`]) and then the index into `sets` of its configurations in the merged map and in each by-reach map, 0 for a map that does not hold it.
 
 use std::fmt::Write as _;
 
@@ -59,13 +59,13 @@ pub enum Reach {
     Overlay,
 }
 
-/// Every reach, for the breaks `kern.resolve` merges.
+/// Every reach, for the merged breaks.
 pub const REACHES: [Reach; 3] = [Reach::Word, Reach::Zwnj, Reach::Overlay];
 
 /// A break: the leading cell and the following cell, as cell indexes.
 pub type Pair = (usize, usize);
 
-/// Breaks in the order they are first added, each with its configurations (indexes into [`Collection::configs`]) in the order they are first added to it: a Python `dict` from cell pair to configuration list, filled by `setdefault` and an append that skips a configuration already listed.
+/// Breaks in the order they are first added, each with its configurations (indexes into [`Collection::configs`]) in the order they are first added to it, a configuration already listed added no second time.
 #[derive(Clone, Debug, Default)]
 pub struct Breaks {
     entries: Vec<(Pair, Vec<usize>)>,
@@ -121,7 +121,7 @@ impl Breaks {
     }
 }
 
-/// What [`Collection::collect`] gathers: the merged breaks `kern.resolve` reads, and the by-reach maps the kern inventory reads.
+/// What [`Collection::collect`] gathers: the merged breaks the records resolve over, and the by-reach maps the kern inventory reads.
 #[derive(Clone, Debug)]
 pub struct Collected {
     pub merged: Breaks,
@@ -540,7 +540,7 @@ impl<'r> Collection<'r> {
         Ok(breaks)
     }
 
-    /// Every break, as the module docstring says: the merged map in `kern.resolve`'s order (the join rows' breaks, then the ZWNJ's, the overlay's and every kern glyph's), and the three by-reach maps in `kern_inventory._Search`'s (the join rows' breaks with the kern glyphs' beside a letter, the ZWNJ's with theirs across one, and the overlay's with theirs under it). Returns the first failed invariant's message, checked in `kern.resolve`'s order.
+    /// Every break, as the module docstring says: the merged map (the join rows' breaks, then the ZWNJ's, the overlay's and every kern glyph's), and the three by-reach maps (the join rows' breaks with the kern glyphs' beside a letter, the ZWNJ's with theirs across one, and the overlay's with theirs under it). Returns the first failed invariant's message, checked in the module docstring's order.
     pub fn collect(&self) -> Result<Collected, String> {
         let join = self.check_join_rows()?;
         let overlay = self.ss10_breaks()?;
@@ -593,15 +593,6 @@ impl<'a> Sets<'a> {
         self.index.insert(configs, self.lists.len() - 1);
         self.lists.len() - 1
     }
-}
-
-/// The answer line for collected breaks, as the module docstring lays it out.
-pub fn answer(configs: &[String], collected: &Collected) -> String {
-    let mut sets = Sets::new();
-    let rows = break_rows(collected, &mut sets);
-    let mut out = open_answer(configs, &sets, &rows);
-    out.push('}');
-    out
 }
 
 /// The `breaks` rows of an answer, each break in the merged map's order, its configuration lists added to `sets`.
@@ -1138,7 +1129,7 @@ mod tests {
         );
     }
 
-    /// With a join row, an ss10 source and a ZWNJ cell all broken, the join row is the one reported, and with the row fixed the ss10 source is, before the ZWNJ cell: `kern.resolve`'s order.
+    /// With a join row, an ss10 source and a ZWNJ cell all broken, the join row is the one reported, and with the row fixed the ss10 source is, before the ZWNJ cell: the module docstring's order.
     #[test]
     fn the_first_failed_invariant_is_reported_in_resolve_s_order() {
         let collected = |rows: &[(&str, &str, &str)], ss10: &[(&str, usize)]| {
@@ -1164,7 +1155,7 @@ mod tests {
         assert!(collected(&[], &[]).contains("settles before a ZWNJ"));
     }
 
-    /// The answer lists the configurations, each distinct configuration list once with the empty list first, and each break as its two cells and four list indexes; an internal error is its message.
+    /// An answer opens with the configurations, each distinct configuration list once with the empty list first, and each break as its two cells and four list indexes; an internal error is its message.
     #[test]
     fn the_answer_names_each_configuration_list_once() {
         let world = World::new(
@@ -1179,9 +1170,11 @@ mod tests {
         );
         let collection = world.collection();
         let collected = collection.collect().expect("every invariant holds");
+        let mut sets = Sets::new();
+        let rows = break_rows(&collected, &mut sets);
         assert_eq!(
-            answer(collection.configs(), &collected),
-            r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[0,4,1,1,1,0],[3,3,2,0,0,2]]}"#
+            open_answer(collection.configs(), &sets, &rows),
+            r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[0,4,1,1,1,0],[3,3,2,0,0,2]]"#
         );
         assert_eq!(
             internal_answer("default join row a\tb\tbreak: x"),

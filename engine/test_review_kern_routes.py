@@ -1,4 +1,4 @@
-"""Tests for the review server's kerning routes, `engine/review/kern_routes.py`: `GET /kern`'s answer over engine/test_kern.py's small alphabet with tables the test hands it, the `kern:` block each rune file reports, the shape `check_values_payload` holds the answer and the app's fixture to, that answering runs the built kernel binary to collect the kern stage's breaks and never cargo or settlement, and both routes on a real server (`engine/test_review_autosave.py`'s harness) on a port of its own, over a tree under `tmp_path`."""
+"""Tests for the review server's kerning routes, `engine/review/kern_routes.py`: `GET /kern`'s answer over engine/test_kern.py's small alphabet with tables the test hands it, the `kern:` block each rune file reports, the shape `check_values_payload` holds the answer and the app's fixture to, that answering runs the built kernel binary to resolve the kern records and never cargo or settlement, and both routes on a real server (`engine/test_review_autosave.py`'s harness) on a port of its own, over a tree under `tmp_path`."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import kern, kern_inventory, kern_parity, kernel_exec, spec_load
+from engine.pipeline import kern, kern_inventory, kernel_exec, spec_load
 from engine.review import kern_routes, store_lock
 from engine.test_kern import (
     LIGATURE_FULL,
@@ -33,13 +33,6 @@ from engine.test_review_autosave import REPO, free_port, start_server
 FIXTURES = Path(__file__).resolve().parent / "review" / "fixtures"
 FLIPPED_HALF = [{"stance": "flipped", "right": {"family": "qsTea", "stance": "half"}, "by": -1}]
 ROWS = {"default": [(NO_LOOP, TEA_FULL, "break"), (NO_FLIPPED, TEA_HALF, "break")]}
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _kern_parity():
-    """Hold every kern resolution this module makes, the ones inside its module fixtures included, to the crate's (`kern_parity.checking`)."""
-    with kern_parity.checking():
-        yield
 
 
 class RowTables(dict):
@@ -78,7 +71,7 @@ def mint(spec, built):
 
 @pytest.fixture
 def no_kernel(monkeypatch):
-    """Fail the test if anything builds the kernel or settles or forms through it while the routes answer. The routes may run the binary a build left to collect the kern stage's breaks (`kernel_exec.kern_breaks` with `cargo` false), so the binary is built first, as a build would have left it."""
+    """Fail the test if anything builds the kernel or settles or forms through it while the routes answer. The routes may run the binary a build left to resolve the kern records (`kernel_exec.resolve_kern` with `cargo` false), so the binary is built first, as a build would have left it."""
     kernel_exec.ensure_built()
 
     def refuse(*_args, **_kwargs):

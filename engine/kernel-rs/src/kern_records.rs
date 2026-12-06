@@ -1,12 +1,16 @@
-//! The kern stage's records: which records match each break, which one decides its value, and the two record errors, `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE`. `engine/pipeline/kern.py`'s module docstring gives the rules (**Matching and precedence**, **Ligature inheritance**, **Kern groups** and **Errors.**); this module applies them as `kern._resolve_breaks` does, over the breaks in label order.
+//! The kern stage's records: which records match each break, which one decides its value, and the two record errors, `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE`. [`Records::resolve`] applies the rules below over the breaks in label order ([`crate::kern_pairs`]), and [`crate::kern_pairs`]' **Errors.** says when each error is reported.
 //!
-//! **Records.** [`Records`] lists every record in `kern._all_records`' order: each rune's block in the spec's order, then each kern glyph's in the registry's order, then each kern group's in the glyph file's order. Python keys its records by value, so two records equal in every field, `why` and provenance included, are one record there: their breaks merge into one match set, they are reported unmatched once, at the first one's place, and they sort among a break's candidates at the last one's place, where the dictionary keeps its value. [`Records`] gives each such set one class and reads every record through its class, so its answers are Python's whatever records a spec holds. A candidate list keeps a record a block lists twice twice, as Python's list does, so a decider list can name one record twice, as an `E-KERN-NARROWER` message then shows.
+//! **Matching and precedence.** A record in rune R's block matches a break when the left cell is R's and fits the record's `stance`, `entry` and `bitmap` ([`own_fits`]), and the right cell fits `right`: its `family` and `class` (a predicate class, or a group of the record's own rune, by the loader's resolved membership), its settled `stance`, its `exit` state and its bound drawing, and none of its `except` entries. A right-facing family is literal, so a ligature follower is named explicitly. A `right.glyph` matches the kern glyphs it names and nothing else, and a `right` without one matches no kern glyph. A record's match set is every break it matches, the breaks it reaches through an inheriting ligature included. Among the records that match a break, the one whose match set lies inside every other's decides, and values never add. Two matching records with different values whose match sets are equal, or neither of which lies inside the other, are `E-KERN-INCOMPARABLE`; two with one value never conflict, and either may be reported as the decider. A narrowed spec's breaks are not the whole alphabet's. It lacks some, so two records whose breaks nest over the whole alphabet can match the same breaks over a small alphabet that lacks the runes or the cells only the broader one matches. It can also reach breaks the whole alphabet never does: an alphabet that keeps two letters and leaves out their ligature settles them side by side, so its breaks can stop nesting two records, or nest them the other way round. So on a narrowed spec a record also takes precedence over another when its keys put its match set inside the other's ([`Records::keys_inside`]). The keys compare a cell's values only with the values they name, so every cell any alphabet settles fits two records as one of the cells their keys tell apart does, and a record whose match set lies inside another's over those cells has its breaks inside or level with the other's over the whole alphabet: the narrowed spec picks the record the whole alphabet picks wherever that build kerns the break. Two records whose keys do not nest are ordered over the whole alphabet only by which cells it settles, which a narrowed spec cannot know. It orders them by its own breaks, as the whole alphabet does wherever its breaks are among the whole alphabet's, and when its breaks do not nest them either, the record listed first decides, with every other record left that gives its value. So a narrowed spec kerns a break unlike the whole alphabet only through two records whose keys do not nest, where its own breaks order them the other way round, which takes a break the whole alphabet never reaches, or do not order them and the whole alphabet's pick is not listed first.
 //!
-//! **Matching.** A record fits a break when its own-side keys fit the leading cell ([`own_fits`]) and its `right` fits the following cell without any of its `except` entries fitting it. A class names the runes the registry's predicate class of that name holds or, when the registry has none, the group of that name the record's own rune declares, as `kern._Matcher.members` reads them. A record's match set is every break it matches, through a ligature's inheritance or a kern group's tier as well as its own block.
+//! **Ligature inheritance.** A ligature stance in its `KernBlock.inherits` (the stances `outgoing.stance` maps, explicitly or by default) takes the kern records of the trailing component that name that component stance or no stance and set neither `entry` nor `bitmap`. They apply to the ligature stance's own leading cells and keep their `right`. Every record of the ligature's own block outranks every inherited one: inherited records are consulted at a break only when no own record matches it. A stance that opts out with `outgoing: {exception: …}` inherits nothing. The trailing component's own block is the one read, so a ligature does not pass on what it inherits.
 //!
-//! **Tiers.** A break's candidates are the first nonempty tier of its leading cell: its own block's matching records; then, for a ligature stance in its block's `inherits`, the trailing component's records that name that component stance or none and set neither `entry` nor `bitmap` ([`inheritable`]), matched on `right` alone; or, for a kern glyph, each group that holds it, the group with the fewest members first, matched on `right` alone.
+//! **Kern groups.** A kern glyph takes the records of every group that holds it (`model.KernGroup`), each matched against the breaks the glyph leads as its own records are. Its own records outrank every group's, and a narrower group's outrank a broader one's (the loader makes two groups that share a mark nest): a tier's records are consulted at a break only when no record of an earlier tier matches it, as a ligature's inherited records are. A group record's match set is every break it matches under any member, so it is `E-KERN-UNMATCHED` only when it matches none.
 //!
-//! **Precedence.** Among the candidates, sorted by record position, the record whose match set lies strictly inside every other's decides, with every other record left that gives its value; on a narrowed spec a record also outranks another whose keys put its match set inside the other's ([`Records::keys_inside`]). Two candidates with different values neither of whose match sets lies inside the other's are `E-KERN-INCOMPARABLE`, once for each two records in the order their first shared break comes, naming that break and whether the tier was inherited; a record that matches no break and names a rune or a glyph the spec has is `E-KERN-UNMATCHED`, in record order after them. A narrowed spec reports neither.
+//! **Tiers.** A break's candidates are the first nonempty tier of its leading cell: its own block's matching records; then, for a ligature stance, the records it inherits ([`inheritable`]), or, for a kern glyph, each group that holds it, the group with the fewest members first. A tier after the first matches its records on `right` alone.
+//!
+//! **Records.** [`Records`] lists every record in `kern._all_records`' order, which the answer's record positions count through: each rune's block in the spec's order, then each kern glyph's in the registry's order, then each kern group's in the glyph file's order. Two records equal in every field, `why` and provenance included, are one record: their breaks merge into one match set, they are reported unmatched once, at the first one's place, and they sort among a break's candidates at the last one's place. [`Records`] gives each such set one class and reads every record through its class. The loader never builds two such records, and records built by hand can. A candidate list keeps a record a block lists twice twice, so a decider list can name one record twice, as an `E-KERN-NARROWER` message then shows.
+//!
+//! **Order.** A break's candidates are sorted by record position, and every candidate no other outranks that gives the first one's value decides. `E-KERN-INCOMPARABLE` is reported once for each two records, in the order their first shared break comes, naming that break and whether the tier was inherited, and `E-KERN-UNMATCHED` after them, in record order.
 
 use std::ops::Range;
 
@@ -16,7 +20,7 @@ use crate::kern_input::{KernFollower, KernPayload, KernRecord};
 use crate::kern_pairs::BreakList;
 use crate::kern_sides::{CellView, Facing, KERN_GLYPH_STANCE, KernCells, NONE_STATE};
 
-/// The value `Records::keys_inside` gives a cell for whatever the two records it compares leave unnamed, `kern.UNNAMED`. Every rune, stance, height, drawing and glyph name starts with a letter, so none is named so.
+/// The value [`Records::keys_inside`] gives a cell for whatever the two records it compares leave unnamed. Every rune, stance, height, drawing and glyph name starts with a letter, so none is named so.
 pub const UNNAMED: &str = "*unnamed";
 /// What a decider's text adds when a ligature inherits its record, `kern.INHERITED_MARK`.
 pub const INHERITED_MARK: &str = " (inherited)";
@@ -60,7 +64,7 @@ struct Atom<'a> {
 }
 
 impl Atom<'_> {
-    /// Whether the entry fits `cell`, `kern._Matcher._atom_fits`: a `glyph` entry fits only the kern glyphs it names and no entry without one fits a kern glyph, and every other key that is set must hold the cell's value.
+    /// Whether the entry fits `cell`: a `glyph` entry fits only the kern glyphs it names and no entry without one fits a kern glyph, and every other key that is set must hold the cell's value.
     fn fits(&self, cell: Follower<'_>) -> bool {
         if !self.glyph.is_empty() || cell.glyph {
             return cell.glyph && self.glyph.iter().any(|name| name == cell.rune);
@@ -91,13 +95,13 @@ struct Matching<'a> {
 }
 
 impl Matching<'_> {
-    /// Whether the record's `right` fits `cell` and none of its `except` entries does, `kern._Matcher.right_fits`.
+    /// Whether the record's `right` fits `cell` and none of its `except` entries does.
     fn right_fits(&self, cell: Follower<'_>) -> bool {
         self.right.fits(cell) && !self.except.iter().any(|atom| atom.fits(cell))
     }
 }
 
-/// Whether the record's own-side keys fit the leading cell, `kern._Matcher.own_fits`: its `stance`, its `entry` state and its bound drawing, each where the record sets it.
+/// Whether the record's own-side keys fit the leading cell: its `stance`, its `entry` state and its bound drawing, each where the record sets it.
 pub fn own_fits(record: &KernRecord, cell: &CellView<'_>) -> bool {
     record
         .stance
@@ -113,7 +117,7 @@ pub fn own_fits(record: &KernRecord, cell: &CellView<'_>) -> bool {
             .is_none_or(|bitmap| cell.bound == Some(bitmap))
 }
 
-/// Whether every leading cell `narrow`'s own-side keys fit, `broad`'s fit, `kern._own_keys_inside`: each of `broad`'s is unset or is `narrow`'s.
+/// Whether every leading cell `narrow`'s own-side keys fit, `broad`'s fit: each of `broad`'s is unset or is `narrow`'s.
 fn own_keys_inside(narrow: &KernRecord, broad: &KernRecord) -> bool {
     [
         (&broad.stance, &narrow.stance),
@@ -124,7 +128,7 @@ fn own_keys_inside(narrow: &KernRecord, broad: &KernRecord) -> bool {
     .all(|(wide, tight)| wide.is_none() || wide == tight)
 }
 
-/// Whether a ligature stance mapped to the trailing component's `source` stance takes this record of the component's block, `kern.inheritable`: it names that stance or none, and sets neither `entry` nor `bitmap`.
+/// Whether a ligature stance mapped to the trailing component's `source` stance takes this record of the component's block: it names that stance or none, and sets neither `entry` nor `bitmap`.
 pub fn inheritable(record: &KernRecord, source: &str) -> bool {
     record.entry.is_none()
         && record.bitmap.is_none()
@@ -190,7 +194,7 @@ pub fn describe(record: &KernRecord) -> String {
     format!("{{{}}}", keys.join(", "))
 }
 
-/// A break's value, `kern._Value`: `by`, 0 when no record matches, and the classes of the records that decide it, which a ligature's leading cell takes from its trailing component when `inherited`.
+/// A break's value: `by`, 0 when no record matches, and the classes of the records that decide it, which a ligature's leading cell takes from its trailing component when `inherited`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Value {
     pub by: i64,
@@ -213,7 +217,7 @@ pub struct Records<'a> {
     all: Vec<&'a KernRecord>,
     /// Each position's class.
     class_of: Vec<usize>,
-    /// Each class's first position, where `kern._resolve_breaks` reports it unmatched; the classes are numbered in that order.
+    /// Each class's first position, where it is reported unmatched; the classes are numbered in that order.
     first: Vec<usize>,
     /// Each class's last position, which it sorts among a break's candidates by.
     last: Vec<usize>,
@@ -223,7 +227,7 @@ pub struct Records<'a> {
     runes: HashMap<&'a str, Range<usize>>,
     /// The positions of each kern glyph's own block, by glyph.
     glyphs: HashMap<&'a str, Range<usize>>,
-    /// The positions of each group that holds a kern glyph, from the narrowest group out, `kern._group_tiers`.
+    /// The positions of each group that holds a kern glyph, from the narrowest group out.
     tiers: HashMap<&'a str, Vec<Range<usize>>>,
     /// The runes the spec models.
     modeled: HashSet<&'a str>,
@@ -329,7 +333,7 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// The runes a class holds for `record`, `kern._Matcher.members`: the registry's predicate class of that name, or, when the registry has none, the group of that name the record's rune declares, or none.
+    /// The runes a class holds for `record`: the registry's predicate class of that name, or, when the registry has none, the group of that name the record's rune declares, or none.
     fn members(&self, record: &KernRecord, klass: &str) -> HashSet<&'a str> {
         let index = self.index;
         let Some(class) = index.sym_of(klass) else {
@@ -384,7 +388,7 @@ impl<'a> Records<'a> {
         text
     }
 
-    /// The positions of the own records of the breaks `cell` leads, `kern._block_of`: its rune's block, or a kern glyph's own; `None` for a cell of a rune the spec does not model.
+    /// The positions of the own records of the breaks `cell` leads: its rune's block, or a kern glyph's own; `None` for a cell of a rune the spec does not model.
     fn block_of(&self, cell: &CellView<'_>) -> Option<Range<usize>> {
         if cell.glyph() {
             self.glyphs.get(cell.rune).cloned()
@@ -393,7 +397,7 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// The positions of the records a cell of `rune` in `stance` takes from its trailing component, `kern._inherited_records`: none when the rune is not a ligature or the stance is not in its block's `inherits`.
+    /// The positions of the records a cell of `rune` in `stance` takes from its trailing component: none when the rune is not a ligature or the stance is not in its block's `inherits`.
     fn inherited(&self, rune: &str, stance: &str) -> Vec<usize> {
         let Some((_, block)) = self.payload.runes.iter().find(|(name, _)| name == rune) else {
             return Vec::new();
@@ -417,7 +421,7 @@ impl<'a> Records<'a> {
             .collect()
     }
 
-    /// Every ligature stance that inherits `record`, as `rune.stance`, `kern._inheritors`: the runes in spec order whose trailing component's block holds it, each stance in its block's `inherits` order.
+    /// Every ligature stance that inherits `record`, as `rune.stance`: the runes in spec order whose trailing component's block holds it, each stance in its block's `inherits` order.
     fn inheritors(&self, record: &KernRecord) -> Vec<String> {
         let mut found = Vec::new();
         for (name, block) in &self.payload.runes {
@@ -440,7 +444,7 @@ impl<'a> Records<'a> {
         found
     }
 
-    /// Whether some rune or kern glyph the spec has is one the class's `right` can name, `kern._Matcher.nameable(record) & known`: the glyphs a `glyph` entry names, or its families or every rune, held to its class's members.
+    /// Whether some rune or kern glyph the spec has is one the class's `right` can name: the glyphs a `glyph` entry names, or its families or every rune, held to its class's members.
     fn names_something(&self, class: usize) -> bool {
         let matching = &self.matching[class];
         let right = &matching.record.right;
@@ -467,7 +471,7 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// Whether `narrow`'s match set lies strictly inside `broad`'s by the two records' keys alone, `kern._Matcher.keys_inside`: their own-side keys nest, and over a following cell for each combination of the values their `right` and `except` entries name (each family their entries list or their classes hold, each stance, exit state and bound drawing, with [`UNNAMED`], no exit and no bound drawing for what they leave unnamed, and each kern glyph they name beside an unnamed one), every cell `narrow`'s `right` fits, `broad`'s does, and the two differ in some cell or in their own-side keys.
+    /// Whether `narrow`'s match set lies strictly inside `broad`'s by the two records' keys alone, as the module docstring's **Matching and precedence.** says: their own-side keys nest, and over a following cell for each combination of the values their `right` and `except` entries name (each family their entries list or their classes hold, each stance, exit state and bound drawing, with [`UNNAMED`], no exit and no bound drawing for what they leave unnamed, and each kern glyph they name beside an unnamed one), every cell `narrow`'s `right` fits, `broad`'s does, and the two differ in some cell or in their own-side keys.
     pub fn keys_inside(&self, narrow: usize, broad: usize) -> bool {
         let (inner, outer) = (&self.matching[narrow], &self.matching[broad]);
         if !own_keys_inside(inner.record, outer.record) {
@@ -531,7 +535,7 @@ impl<'a> Records<'a> {
         differ || !own_keys_inside(outer.record, inner.record)
     }
 
-    /// Matches every record against every break and resolves each break's value by the precedence the module docstring gives, `kern._resolve_breaks`. `ordered` holds the breaks' positions in `breaks` in label order, which the matching walks and the errors are found in. Fails only where Python would raise something other than a `KernError`: when no candidate of a break is left unranked.
+    /// Matches every record against every break and resolves each break's value by the precedence the module docstring gives. `ordered` holds the breaks' positions in `breaks` in label order, which the matching walks and the errors are found in. Fails when every candidate of a break outranks another, which a precedence that never orders two records both ways round and has no cycle cannot do.
     pub fn resolve(
         &self,
         cells: &KernCells<'_>,
@@ -700,7 +704,7 @@ impl<'a> Records<'a> {
     }
 }
 
-/// The two precedence tests over the match sets, each remembered once asked, as `kern._resolve_breaks`' `lies_inside` and `outranks` do.
+/// The two precedence tests over the match sets, each remembered once asked.
 struct Precedence<'r, 'a> {
     records: &'r Records<'a>,
     /// Each class's match set, the ranks of its breaks in label order, ascending.
@@ -1408,7 +1412,7 @@ mod tests {
         );
     }
 
-    /// Two records equal in every field are one record, as Python's dictionaries key them: they share a match set, are reported unmatched once, sort at the later one's place, and both stay among a break's candidates.
+    /// Two records equal in every field are one record, as the module docstring's **Records.** says: they share a match set, are reported unmatched once, sort at the later one's place, and both stay among a break's candidates.
     #[test]
     fn value_equal_records_are_one_record() {
         let twice = record("qsIt", r#""family":["qsTea"]"#, -1, BARE, None);

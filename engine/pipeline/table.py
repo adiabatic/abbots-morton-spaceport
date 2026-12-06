@@ -209,7 +209,7 @@ JOIN_COLUMNS = ("left", "right", "junction", "extension")
 
 
 def join_tsv(config: str, rows: Iterable[JoinRow]) -> str:
-    """Return a join table's text: the config comment, the column line, then one line per row. `JoinTable.write_tsv` writes it, `read_join_tsv` reads it back, and `kernel_exec.kern_breaks` hands it to the crate's kern break collection, which reads it with `artifacts::read_join_tsv`."""
+    """Return a join table's text: the config comment, the column line, then one line per row. `JoinTable.write_tsv` writes it, `read_join_tsv` reads it back, and `kernel_exec.resolve_kern` hands it to the crate's kern resolution, which reads it with `artifacts::read_join_tsv`."""
     lines = [f"# join table, config {config}", "\t".join(JOIN_COLUMNS)]
     lines.extend("\t".join((row.left, row.right, row.junction, str(row.extension))) for row in rows)
     return "\n".join(lines) + "\n"
