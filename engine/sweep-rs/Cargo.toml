@@ -13,6 +13,12 @@ path = "src/main.rs"
 # The kernel, by path, for settlement: the sweep settles each window in its own process through the walk the string replay shares (`ams_kernel::walk`).
 ams-kernel = { path = "../kernel-rs" }
 serde_json = "1"
+# Inflate for the table diff's gzipped inputs (`gzip.rs`, which frames the members and checks their CRC-32 itself): a pure-Rust deflate decoder that forbids unsafe code, with `adler2` its only dependency.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+# The table diff reads a head line as it streams (`table_diff::head_line`) through serde's traits, which serde_json already links, so the lock gains no crate.
+serde = "1"
+# The head file's SHA-256 for the table diff (`table_diff.rs`), the version and features the kernel already links, so the lock gains no crate; the kernel's own wrapper is private to it.
+sha2 = { version = "0.11", default-features = false }
 
 [build-dependencies]
 cc = "1"

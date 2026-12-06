@@ -5,21 +5,24 @@
 //! - `ams-sweep shape <font> <texts> [--features=a,b,…] [--no-kern]` shapes each text of a file, or of standard input for `-`, over the font file, as `engine/pipeline/shapers.py`'s `Shaper.shape` does with uharfbuzz: the named features on, and `kern` off with `--no-kern`. A line of the input is one text, its code points in hexadecimal separated by spaces. Each output line is the text's shaped slots separated by tabs, a slot being `<glyph id>:<cluster>:<x advance>:<x offset>:<y offset>`. The engine suite holds its output equal to `Shaper.shape`'s.
 //! - `ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]` runs the review corpus's candidate scan over the two fonts ([`review_scan`]): it reads the request at `<request>`, a file or standard input for `-`, as `sweep_exec.review_scan` writes it (each font's glyph order, the glyphs whose outlines differ, the alphabet, the sweep's context, and each configuration's changed letters, extra texts and changed join rows), shapes every candidate text of each configuration in both fonts and searches each changed join row's text, `--threads` threads at once, one when the flag is absent and never more than the machine's available parallelism or the scan's items, and writes the answer as one JSON document and a newline, which does not depend on `--threads`. A request that does not parse, a feature HarfBuzz cannot read, a font whose glyph count is not its order's length, and a shaping failure exit 1, the failure being the earliest in the scan's order at any width.
 //! - `ams-sweep harfbuzz-version` writes the linked HarfBuzz's version and a newline, which the engine suite holds equal to `uharfbuzz.version_string()`.
+//! - `ams-sweep table-diff <request> [--spec=<spec>]` diffs each configuration's settlement and join tables between an accepted snapshot and a build, and reads both sides' certificates, for the review corpus ([`table_diff`], whose docstring specifies the diff, the request it reads from a file, or from standard input for `-`, and the answer it writes to stdout). `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, read only to spell a build's certificates. `engine/tools/table_diff_exec.py` is its Python side.
 //! - `ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+XXXX] [--triggers=U+XXXX,…] | --texts=<texts>) [--features=a,b,…] [--settle-features=a,b,…] [--memo-windows=N] [--config=<name>] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]` sweeps one unit of an acceptance configuration ([`sweep`]), shaping each text over the font with the `--features=` on and settling it with the kernel under the `--settle-features=`. The facts decide the unit's kind ([`sweep::Facts::kind`]): a unit whose features hold one of the facts' overlay features is the isolated overlay's, which settles nothing, expects each symbol's overlay label and takes no `--texts=`, `--triggers=`, `--settle-features=` or `--memo-windows=`; one whose features differ from its settlement features is a cosmetic configuration's, whose expected names take the facts' cosmetic renames for its features and which takes no `--texts=`, `--last=` or `--triggers=`; any other is a settlement configuration's. With `--max-length=`, the unit of the exhaustive sweep, its texts are every text of length 1 through `N` over the facts' alphabet, ending in the symbol at `--last=` when it is given, and holding one of the `--triggers=` letters when they are given. With `--texts=` in their place, a unit of the targeted sweep, they are the texts of a file, or of standard input for `-`, in its order, one a line in `shape`'s form, each code point a symbol of the facts' alphabet, and the walk's horizon is the longest of them. `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, and `<facts>` the facts file `sweep_exec.sweep_facts` writes for this font. `--memo-windows=` is the most windows the walk keeps before it releases its memos. The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, the flags `kernel_exec.settlement_flags` writes. `--config=` names the configuration in the result, `default` when it is not given. stdout is the unit's result as one JSON document and a newline. With `--progress`, a line `[p] shaped <count>` goes to stderr after each 65,536 texts of a length and after each length's last texts, an overlay unit's after each length alone, or with `--texts=` after each 65,536 texts and after the last, `<count>` being every text shaped so far. With `--cache-stats`, the walk's `[c]` lines (`ams_kernel::walk::Walk::cache_stats`) go to stderr once the texts are swept: its memos, its engine's, and the process's resident size. Nothing else goes to stderr on a clean exit.
 //!
-//! A usage mistake exits 2. A file that cannot be read, a text that is not code points, a listed text that is empty, names a code point outside the facts' alphabet or is too long to rank, facts that do not fit the spec or the font, a unit given a flag its kind refuses, a cosmetic unit whose features the facts give no renames for, a window the kernel refuses, and a shaping failure exit 1 with a one-line message on stderr.
+//! A usage mistake exits 2. A file that cannot be read, a text that is not code points, a listed text that is empty, names a code point outside the facts' alphabet or is too long to rank, facts that do not fit the spec or the font, a unit given a flag its kind refuses, a cosmetic unit whose features the facts give no renames for, a window the kernel refuses, a shaping failure, and a table diff's input that [`table_diff`] refuses exit 1 with a one-line message on stderr.
 
 #![deny(unsafe_code)]
 
+mod gzip;
 mod hb;
 mod review_scan;
 mod sweep;
+mod table_diff;
 
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]";
+const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]\n       ams-sweep table-diff <request> [--spec=spec.json]";
 
 fn main() -> ExitCode {
     let Ok(arguments) = std::env::args_os()
@@ -50,6 +53,12 @@ fn main() -> ExitCode {
                 return usage();
             };
             review_scan(&plan)
+        }
+        "table-diff" => {
+            let Some(plan) = table_diff::plan(rest) else {
+                return usage();
+            };
+            table_diff::run(&plan)
         }
         "harfbuzz-version" => {
             if !rest.is_empty() {
