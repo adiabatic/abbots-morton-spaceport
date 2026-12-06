@@ -475,6 +475,25 @@ class TestTheInvocationInterface:
         with pytest.raises(kernel_exec.KernelRunError, match="exited -9 on its first run"):
             kernel_exec.cargo_build()
 
+    def test_a_caller_that_never_runs_cargo_waits_for_a_relink_before_it_looks_for_the_binary(
+        self, monkeypatch, tmp_path
+    ):
+        """A build holds the relink lock exclusively while cargo replaces the binary, and the check a no-cargo caller makes for the binary takes the lock shared, so it answers once the build has let go and finds the binary the build left."""
+        monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        binary = tmp_path / "ams-kernel"
+        monkeypatch.setattr(kernel_exec, "BINARY", binary)
+        answers: list[bool] = []
+        with kernel_exec._relink_lock(fcntl.LOCK_EX):
+            checker = threading.Thread(target=lambda: answers.append(kernel_exec._prebuilt_binary_exists()))
+            checker.start()
+            checker.join(0.2)
+            assert checker.is_alive() and answers == []
+            binary.write_bytes(b"")
+        checker.join(10)
+        assert answers == [True]
+        binary.unlink()
+        assert kernel_exec._prebuilt_binary_exists() is False
+
     def test_make_kernel_build_takes_the_relink_lock_and_leaves_cargo_on_the_terminal(
         self, monkeypatch, tmp_path
     ):

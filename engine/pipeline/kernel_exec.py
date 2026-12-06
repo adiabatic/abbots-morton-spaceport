@@ -1726,6 +1726,12 @@ class KernBreaks:
     merged: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
 
 
+def _prebuilt_binary_exists() -> bool:
+    """Whether a binary is at `BINARY`, read with the relink lock held shared, so a `cargo build` elsewhere that is replacing the file is waited for and its moment without the file is not read as no binary. A caller that never runs cargo (`_kern_output` with `cargo` false) asks this before it spawns."""
+    with _relink_lock(fcntl.LOCK_SH):
+        return BINARY.is_file()
+
+
 def _no_prebuilt_binary() -> KernelRunError:
     return KernelRunError(
         f"no kernel binary at {BINARY}; this caller runs the binary a build left and never cargo, so run `make kernel-build` or a build"
@@ -1759,7 +1765,7 @@ def _kern_output(
     """Run `verb` over one kern request as `resolve_kern` says, with the inventory section `inventory` (`kernel_io.inventory_section`), the canned-answer document `answers` on a pipe of its own named by `--settle-answers=`, and `flags` after the two positionals, and return its standard output beside the process's peaks (`_run_kernel_reaped`). A failure the CLI contract distinguishes raises `KernelRunError`."""
     if cargo:
         ensure_built()
-    elif not BINARY.is_file():
+    elif not _prebuilt_binary_exists():
         raise _no_prebuilt_binary()
     request: list[bytes] = []
 

@@ -457,7 +457,7 @@ class TestTheWrites:
         assert (status, reply["changes"][0]["after"]) == (200, None)
         assert block(tree) == "kern:\n- {right: {family: qsTea}, by: -1}\n"
         status, reply = letters(tree, "qsNo", "qsTea", 0)
-        assert (status, reply["status"]) == (200, "applied")
+        assert (status, reply["status"]) == (200, "applied"), reply
         assert (tree.routes.runes_dir / "qsNo.yaml").read_bytes() == original
         status, reply = facing(tree, LOOP_FULL, 0)
         assert (status, reply["status"]) == (200, "unchanged")
