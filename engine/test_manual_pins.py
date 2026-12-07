@@ -1,15 +1,16 @@
-"""Tests for the pin gate in `engine/pipeline/manual_pins.py`: `summarize` projects a report, the alphabet switch's scoping counts the letters a narrowed alphabet leaves out, and the checker the gate runs fails a pin that contradicts the font.
+"""Tests for the pin gate in `engine/pipeline/manual_pins.py`: `summarize` projects a report, the alphabet switch's scoping counts the letters a narrowed alphabet leaves out, and `run_gate` counts each status the checker answers, over pin pages and a font written for the test, as its module docstring says.
 
-The build checks the live gate itself: `run_build_gates.main()` exits when the gate fails, has no pins in scope, or does not check every pin in scope (`run_build_gates.manual_pin_gate_failure`), so no test repeats that `run_gate` call. `engine/test_validation_check.py` tests the checker's reading of glyph names, modifiers and pending pins.
+The build checks the live gate itself: `run_build_gates.main()` exits when the gate fails, has no pins in scope, or does not check every pin in scope (`run_build_gates.manual_pin_gate_failure`), so no test repeats that `run_gate` call over the live pages. The checker's own reading is the sweep crate's to test: glyph names and modifiers in `engine/sweep-rs/src/pin_check.rs`'s unit tests, and pins, pending ones among them, through the command line in `engine/sweep-rs/tests/check_pins.rs`.
 """
 
+import json
+import shutil
 from pathlib import Path
 
 import pytest
 
-from engine.pipeline import manual_pins
+from engine.pipeline import glyph_facts, manual_pins, spec_load
 from engine.pipeline.spec_load import load_default_spec
-from engine.validation import check, corpus
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -18,18 +19,6 @@ MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regu
 @pytest.fixture(scope="module")
 def spec():
     return load_default_spec()
-
-
-def _pin(expect: str, text: str, pending: str | None = None) -> corpus.Pin:
-    return corpus.Pin(
-        page="synthetic",
-        line=1,
-        text=text,
-        expect=expect,
-        features={},
-        runs=({"font": "senior", "text": text},),
-        pending=pending,
-    )
 
 
 class TestGate:
@@ -62,9 +51,9 @@ class TestGate:
 class TestScope:
     def test_the_missing_letters_are_the_quikscript_letters_the_alphabet_lacks(self, spec):
         alphabet = manual_pins.spec_codepoints(spec)
-        assert manual_pins.missing_letters(_pin("·May \\- ·Tea", "\ue665-\ue652"), alphabet) == set()
+        assert manual_pins.missing_letters("\ue665-\ue652", alphabet) == set()
         narrowed = alphabet - {0xE665}
-        assert manual_pins.missing_letters(_pin("·May | ·Tea", "\ue665\ue652"), narrowed) == {0xE665}
+        assert manual_pins.missing_letters("\ue665\ue652", narrowed) == {0xE665}
 
     def test_spec_codepoints_track_the_spec(self, spec):
         alphabet = manual_pins.spec_codepoints(spec)
@@ -74,15 +63,48 @@ class TestScope:
                 assert rune.codepoint in alphabet
 
 
-class TestTheGateCanFail:
-    def test_contradicting_pin_fails(self):
-        """The gate must fail a pin the font contradicts. The frozen mini bundle's font has the cursive lookups the checker reads. The test checks two pins for ·Pea·Tea, a break (`·Pea | ·Tea`) and an x-height join (`·Pea ~x~ ·Tea`). They cannot both hold, so at least one must fail, and a pending mark turns that failure into an expected one."""
-        fonts = {"senior": check.CheckFont(MINI_FONT), "junior": None}
-        text = "\ue650\ue652"
-        statuses = {
-            expect: check.check_pin(fonts, _pin(expect, text)).status
-            for expect in ("·Pea | ·Tea", "·Pea ~x~ ·Tea")
-        }
-        assert "fail" in statuses.values(), statuses
-        failing = next(expect for expect, status in statuses.items() if status == "fail")
-        assert check.check_pin(fonts, _pin(failing, text, pending="why")).status == "pending"
+# One pin a line of `site/index.html` in `TestTheGateCounts`, with what the mini font makes of it: ·Pea·Tea neither joins nor ligates there.
+GATE_PINS = (
+    ('<span data-expect="·Pea | ·Tea">\ue650\ue652</span>', "pass"),
+    ('<span data-expect="·Pea ~x~ ·Tea">\ue650\ue652</span>', "fail"),
+    ('<span data-expect="·Pea ~x~ ·Tea" data-expect-pending="why">\ue650\ue652</span>', "pending"),
+    ('<span data-expect="·Pea | ·Tea" data-expect-pending="why">\ue650\ue652</span>', "pending-passes"),
+    ('<span data-expect="·Pea.noentry | ·Tea" data-expect-pending="why">\ue650\ue652</span>', "invalid"),
+    ('<span data-expect="\\א | \\ב" data-expect-pending="why">אב</span>', "error"),
+    ('<span data-expect="·Pea ·Tea"><span class="force-junior">\ue650\ue652</span></span>', "junior only"),
+    ('<span data-expect="·May | ·Tea">\ue665\ue652</span>', "blocked"),
+)
+
+
+class TestTheGateCounts:
+    def test_each_status_reaches_its_count(self, spec, tmp_path):
+        """`run_gate` checks the pages of a root through the checker and counts each status as the module docstring says: a failure, a fault and a refused shaping are disagreements, a refused shaping even on a pending pin; a pending pin is counted whether it fails or passes; a pin with only Junior runs is left out of scope with its run skipped; and a pin with a letter the alphabet leaves out is blocked before its status is read. The mini font sits in a directory of its own beside a sidecar, as the build's Senior does."""
+        (tmp_path / "site").mkdir()
+        (tmp_path / "site" / "index.html").write_text("\n".join(pin for pin, _ in GATE_PINS) + "\n")
+        (tmp_path / "site" / "the-manual.html").write_text("<p>No pins.</p>\n")
+        font = tmp_path / "build" / "Senior-Regular.otf"
+        font.parent.mkdir()
+        shutil.copyfile(MINI_FONT, font)
+        (font.parent / glyph_facts.FILE_NAME).write_text(
+            json.dumps({"format": glyph_facts.GLYPH_FACTS_FORMAT, "glyphs": {}})
+        )
+        without_may = spec_load.narrowed(spec, tuple(name for name in spec.runes if "qsMay" not in name))
+        report = manual_pins.run_gate(font, without_may, root=tmp_path)
+        counts = report.pages["site/index.html"]
+        assert (counts.pins, counts.checked, counts.passed, counts.failed) == (8, 6, 1, 2)
+        assert (counts.pending, counts.pending_passing, counts.invalid) == (1, 1, 1)
+        assert (counts.blocked, counts.junior_runs_skipped) == (1, 1)
+        assert "site/the-manual.html" not in report.pages
+        assert (report.pins_in_scope, report.replayed) == (6, 6)
+        assert [line.split(" ", 1)[0] for line in report.disagreements] == [
+            "site/index.html:2",
+            "site/index.html:5",
+            "site/index.html:6",
+        ]
+        assert "non-monotonic clusters" in report.disagreements[2]
+        assert report.pending == ["site/index.html:3 '·Pea ~x~ ·Tea': pending (why)"]
+        assert report.pending_passing == [
+            "site/index.html:4 '·Pea | ·Tea': passes, but carries data-expect-pending='why'"
+        ]
+        assert dict(report.blocked_by) == {0xE665: 1}
+        assert not report.passed

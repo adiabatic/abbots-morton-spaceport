@@ -1,6 +1,6 @@
 # `data-expect` attribute format
 
-The `data-expect` attribute on `<td>`, `<span>`, and `<dd>` elements in the test corpus HTML files (`PIN_PAGES` in `engine/validation/corpus.py`) describes the expected HarfBuzz shaping output. `parse_expect` in `engine/validation/expect.py` is the grammar's authority, and `engine/validation/check.py` is the checker. Text is shaped with the Senior Sans font, except text inside a `force-junior` span, which is shaped with the Junior font and checked for glyph identity only.
+The `data-expect` attribute on `<td>`, `<span>`, and `<dd>` elements in the test corpus HTML files (`PIN_PAGES` in `engine/sweep-rs/src/pins.rs`) describes the expected HarfBuzz shaping output. `Grammar::parse` in `engine/sweep-rs/src/expect.rs` is the grammar's authority, and `engine/sweep-rs/src/pin_check.rs` is the checker. Text is shaped with the Senior Sans font, except text inside a `force-junior` span, which is shaped with the Junior font and checked for glyph identity only.
 
 The `data-expect-noncanonically` attribute has the same syntax and test behavior as `data-expect`. It marks Senior Quikscript joins that are worth testing but do not appear in Read’s manual.
 
@@ -13,7 +13,7 @@ The `data-expect-noncanonically` attribute has the same syntax and test behavior
 | `\X`          | Literal character (via glyph names or `uniXXXX`) | `\.`     |
 | `◊name`       | Special glyph by name (`◊space`, `◊ZWNJ`)        | `◊space` |
 
-`◊ZWNJ` and `◊space` both stand for the `space` token (`LOZENGE_MAP` in `engine/validation/expect.py`), which matches the shaped `space` glyph or the ZWNJ's own glyph, `uni200C` (`check.BOUNDARY_GLYPH_EQUIVALENTS`).
+`◊ZWNJ` and `◊space` both stand for the `space` token (`Grammar::parse` in `engine/sweep-rs/src/expect.rs`), which matches the shaped `space` glyph or the ZWNJ's own glyph, `uni200C` (`SPACE_EQUIVALENTS` in `engine/sweep-rs/src/pin_check.rs`).
 
 A token's glyph is the first glyph of the cluster that covers the token's first character, so a variation selector after a letter belongs to that letter's token.
 
@@ -79,7 +79,7 @@ A break means they join at no height. A maybe skips the connection assertion, so
 
 ### Break-isolation invariant
 
-When `|` separates two Quikscript letter tokens, or `?` separates a pair that does not join, the checker also asserts that **neither letter influences the other’s shape choice** (`_check_break_isolation` in `engine/validation/check.py`).
+When `|` separates two Quikscript letter tokens, or `?` separates a pair that does not join, the checker also asserts that **neither letter influences the other’s shape choice** (`check_break_isolation` in `engine/sweep-rs/src/pin_check.rs`).
 
 So there is no need to write `.!half`, `.!alt`, and so on beside a `|` to assert that one glyph was not chosen because of the other. The checker checks this for letter-to-letter pairs only. Boundary tokens such as `◊space`, `◊ZWNJ`, and escaped punctuation are excluded, because they exist to influence the shape of their neighbors.
 

@@ -23,9 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT))
 
-from engine.tools import suite_fonts  # noqa: E402
-from engine.validation.check import CheckFont  # noqa: E402
-from engine.validation.expect import CHAR_TO_GLYPH  # noqa: E402
+from engine.tools import pins_exec, suite_fonts  # noqa: E402
+from engine.tools.pins_exec import ShapedText, TextAnswer, TextChecker, TextRequest  # noqa: E402
 
 from manual_letters_words import load_page, page_path, save_page  # noqa: E402
 
@@ -146,25 +145,15 @@ def _split_words(stream: list[_Char | None]) -> list[list[_Char]]:
     return words
 
 
-_FONTS: dict[str, CheckFont] = {}
+def _font(variant: str) -> TextChecker:
+    """The Senior or Junior under site/, as the `data-expect` checker shapes texts with it (`pins_exec.check_texts`), with the Senior's glyph-facts sidecar, which also names the traits of the Junior glyphs that share a name with a Senior one. The Junior is held to glyph identity, since it has no joins."""
+    path = suite_fonts.font_paths(ROOT)[variant]
+    return TextChecker(path, suite_fonts.glyph_facts_path(ROOT), glyphs_only=variant != "senior")
 
 
-def _font(variant: str) -> CheckFont:
-    """The Senior or Junior under site/, read by the `data-expect` checker with the Senior's glyph-facts sidecar, which also names the traits of the Junior glyphs that share a name with a Senior one."""
-    if variant not in _FONTS:
-        path = suite_fonts.font_paths(ROOT)[variant]
-        facts = suite_fonts.glyph_facts_path(ROOT)
-        _FONTS[variant] = CheckFont(path, glyph_facts=facts, cursive=variant == "senior")
-    return _FONTS[variant]
-
-
-def _predict(chars: list[_Char], names: dict[str, str]) -> tuple[list[str], list[str]]:
-    """Return the font's form for each letter (`qsPea.half`) and the join after each letter but the last (`b`, `x`, `t`, `6`, `+` inside a font ligature, `|` for none)."""
-    letter_index = [i for i, c in enumerate(chars) if _is_letter(c.ch)]
-    forms = [names[chars[i].ch] for i in letter_index]
-    joins = ["|"] * (len(letter_index) - 1)
-    position = {char_index: n for n, char_index in enumerate(letter_index)}
-
+def _runs(chars: list[_Char]) -> list[tuple[int, int]]:
+    """Return the stretches of `chars` that shape with one font and one feature set, as `(start, end)`."""
+    runs = []
     start = 0
     while start < len(chars):
         end = start
@@ -173,19 +162,45 @@ def _predict(chars: list[_Char], names: dict[str, str]) -> tuple[list[str], list
             chars[start].features,
         ):
             end += 1
-        font = _font(chars[start].font)
-        result = font.shape(
-            "".join(c.ch for c in chars[start:end]), {name: True for name in chars[start].features}
-        )
+        runs.append((start, end))
+        start = end
+    return runs
+
+
+def _shape_words(words: list[list[_Char]]) -> list[list[tuple[ShapedText, TextAnswer]]]:
+    """Shape every run of every word, in one run of the checker for each font, and return each word's runs in order, each beside the answer that holds its glyphs' facts."""
+    requests: dict[str, list[TextRequest]] = {"senior": [], "junior": []}
+    placed: list[list[tuple[str, int]]] = []
+    for chars in words:
+        runs = []
+        for start, end in _runs(chars):
+            font = chars[start].font
+            runs.append((font, len(requests[font])))
+            requests[font].append(TextRequest("".join(c.ch for c in chars[start:end]), chars[start].features))
+        placed.append(runs)
+    answers = {font: _font(font).check(batch) for font, batch in requests.items()}
+    return [[(answers[font].texts[index], answers[font]) for font, index in runs] for runs in placed]
+
+
+def _predict(
+    chars: list[_Char], names: dict[str, str], shaped: list[tuple[ShapedText, TextAnswer]]
+) -> tuple[list[str], list[str]]:
+    """Return the font's form for each letter (`qsPea.half`) and the join after each letter but the last (`b`, `x`, `t`, `6`, `+` inside a font ligature, `|` for none), from the word's shaped runs (`_shape_words`)."""
+    letter_index = [i for i, c in enumerate(chars) if _is_letter(c.ch)]
+    forms = [names[chars[i].ch] for i in letter_index]
+    joins = ["|"] * (len(letter_index) - 1)
+    position = {char_index: n for n, char_index in enumerate(letter_index)}
+
+    for (start, end), (result, answer) in zip(_runs(chars), shaped):
         for g, (name, cluster) in enumerate(zip(result.names, result.clusters)):
             next_cluster = result.clusters[g + 1] if g + 1 < len(result.names) else end - start
             covered = [position[start + k] for k in range(cluster, next_cluster) if start + k in position]
-            facts = font.glyph_facts(name)
+            facts = answer.glyphs[name].facts
             if covered and facts is not None:
                 for trait in ("half", "alt"):
                     if trait in facts.traits:
                         forms[covered[0]] += f".{trait}"
-        for k, junction in enumerate(font.junctions(result, end - start)):
+        for k, junction in enumerate(result.junctions):
             if start + k not in position or start + k + 1 not in position:
                 continue
             if junction == "lig":
@@ -193,7 +208,6 @@ def _predict(chars: list[_Char], names: dict[str, str]) -> tuple[list[str], list
             elif junction != "break":
                 height = min(int(part.removeprefix("y")) for part in junction.split("+"))
                 joins[position[start + k]] = JOIN_CODES.get(height, str(height))
-        start = end
     return forms, joins
 
 
@@ -207,14 +221,16 @@ def build_pages() -> dict[int, list[dict[str, Any]]]:
     collector = _Collector()
     collector.feed(MANUAL_HTML.read_text(encoding="utf-8"))
     collector.close()
-    names = dict(CHAR_TO_GLYPH)
+    names = {char: name for name, char in pins_exec.glyph_characters().items()}
+    split = {page: _split_words(stream) for page, stream in sorted(collector.pages.items())}
+    shaped = iter(_shape_words([chars for words in split.values() for chars in words]))
 
     by_paragraph: dict[int, list[dict[str, Any]]] = {}
     pages: dict[int, list[dict[str, Any]]] = {}
-    for page, stream in sorted(collector.pages.items()):
+    for page, page_words in split.items():
         words = []
-        for n, chars in enumerate(_split_words(stream), 1):
-            forms, joins = _predict(chars, names)
+        for n, chars in enumerate(page_words, 1):
+            forms, joins = _predict(chars, names, next(shaped))
             first = next(c for c in chars if _is_letter(c.ch))
             gloss = ""
             if first.cell is not None:

@@ -1,10 +1,10 @@
-"""Checks that `fingerprint.GATE_SIDE_CODE_MODULES` and `run_build.TABLE_BUILD_CODE_MODULES` match the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes.
+"""Checks that the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names and the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`) and `run_build.TABLE_BUILD_CODE_MODULES` match the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes.
 
-`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`). Reusing the tables and Senior-Regular.otf on disk, as `run_build --gates-only` and `--conform-only` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run`, or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
+`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`), beside the pin checker's files in the sweep crate, which are left out with them. Reusing the tables and Senior-Regular.otf on disk, as `run_build --gates-only` and `--conform-only` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list, nor the leaf that builds and spawns the sweep binary (`BINARY_LEAF`), through which alone Python reaches the crate. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run`, or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
 
-The reverse also holds: every entry on the list must be a module the driver reaches, so the list names only modules the gates run.
+The reverse also holds: every entry on the list must be a module the driver reaches, so the list names only modules the gates run, and the crate's files must be those of the crate whose binary the reached build-and-spawn leaf builds that the checker's subcommands reach in its sources (`checker_module_closure`).
 
-The font compile's generic assembly (`font_assembly`, `glyph_records`, `departure_mono_import`) is package modules under engine/pipeline, which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline and engine/validation) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash.
+The font compile's generic assembly (`font_assembly`, `glyph_records`, `departure_mono_import`) is package modules under engine/pipeline, which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline and engine/validation) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash, but for the pin checker's runner (engine/tools/pins_exec.py), which it hashes as gate-side code.
 
 `TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, with a check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
 """
@@ -12,6 +12,7 @@ The font compile's generic assembly (`font_assembly`, `glyph_records`, `departur
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 from engine.pipeline import fingerprint, run_build
@@ -41,7 +42,7 @@ def _module_name(path: Path) -> str:
 
 
 def _imports(path: Path) -> set[str]:
-    """Return every repo module the file imports. `from X import y` is recorded as both X and X.y, so a submodule import is followed. A relative import, which engine/validation uses, is resolved against the file's package first."""
+    """Return every repo module the file imports. `from X import y` is recorded as both X and X.y, so a submodule import is followed. A relative import is resolved against the file's package first."""
     found: set[str] = set()
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
@@ -78,7 +79,36 @@ def reachable_modules(entry_points: tuple[str, ...]) -> dict[str, Path]:
     return seen
 
 
+# The leaf that builds and spawns the sweep binary, the one module through which the repository's Python reaches the crate: the pin gate reaches it, and no build-side module may, so the build never runs the gate-side crate.
+BINARY_LEAF = REPO_ROOT / "engine" / "tools" / "sweep_binary.py"
+SWEEP_SRC = REPO_ROOT / fingerprint.GATE_SIDE_CRATE / "src"
+# The pin checker's two subcommands, the modules its closure in the crate starts from.
+CHECKER_ROOTS = ("check_pins", "check_texts")
+
+
+def checker_module_closure() -> set[str]:
+    """Return the sweep crate's modules the pin checker's subcommands reach: `CHECKER_ROOTS` and every module a `crate::` reference names in the code of one already reached (`crate::x::…` or `crate::{x, …}`), transitively. A whole-line comment is left out, since a doc link runs nothing; a trailing comment stays, which can only add a module."""
+    reached: set[str] = set()
+    queue = list(CHECKER_ROOTS)
+    while queue:
+        module = queue.pop()
+        if module in reached:
+            continue
+        reached.add(module)
+        code = "\n".join(
+            line
+            for line in (SWEEP_SRC / f"{module}.rs").read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("//")
+        )
+        named = set(re.findall(r"crate::([a-z_][a-z0-9_]*)", code))
+        for group in re.findall(r"crate::\{([^}]*)\}", code):
+            named.update(re.findall(r"\b([a-z_][a-z0-9_]*)\b", group))
+        queue.extend(name for name in named if (SWEEP_SRC / f"{name}.rs").is_file())
+    return reached
+
+
 def _gate_side_paths() -> set[Path]:
+    """The gate-side Python modules, which the import walks below check; the crate's files are checked by `test_the_gate_side_crate_is_the_one_the_reached_leaf_builds`."""
     return {REPO_ROOT / relative for relative in fingerprint.GATE_SIDE_CODE_MODULES}
 
 
@@ -114,7 +144,7 @@ def _siblings(path: Path, directories: tuple[Path, ...] = (TOOLS,)) -> set[Path]
 
 
 def test_the_build_imports_no_tools_or_test_module():
-    """No Python module the build hashes (`pipeline_code_paths`) imports a tools/ or test/ module by bare name, at any nesting and including `if TYPE_CHECKING:` blocks. Such a module would run in the build while an edit to it moved no stamp, since `pipeline_code_paths` and `table_code_paths` hash engine/pipeline and engine/validation whole and nothing outside them."""
+    """No Python module the build hashes (`pipeline_code_paths`) imports a tools/ or test/ module by bare name, at any nesting and including `if TYPE_CHECKING:` blocks. Such a module would run in the build while an edit to it moved no stamp, since `pipeline_code_paths` and `table_code_paths` hash engine/pipeline whole and nothing else of the repository's Python but the pin checker's runner."""
     build_code = [path for path in fingerprint.pipeline_code_paths(REPO_ROOT) if path.suffix == ".py"]
     assert build_code, "pipeline_code_paths holds no Python file; the trees moved"
     reached = sorted(
@@ -154,26 +184,26 @@ def test_the_font_assembly_is_in_both_the_run_record_and_the_tables_stamp():
 def test_every_roster_entry_is_a_pipeline_module_on_disk():
     pipeline_code = set(fingerprint.pipeline_code_paths(REPO_ROOT))
     missing = sorted(
-        relative
-        for relative in fingerprint.GATE_SIDE_CODE_MODULES
-        if REPO_ROOT / relative not in pipeline_code
+        str(path.relative_to(REPO_ROOT))
+        for path in fingerprint.gate_side_paths(REPO_ROOT)
+        if path not in pipeline_code or not path.is_file()
     )
     assert (
         missing == []
-    ), f"GATE_SIDE_CODE_MODULES names files that are not in pipeline_code_paths on disk: {', '.join(missing)}"
+    ), f"the gate-side code names files that are not in pipeline_code_paths on disk: {', '.join(missing)}"
 
 
 def test_table_code_paths_is_pipeline_code_minus_exactly_the_roster():
     pipeline_code = set(fingerprint.pipeline_code_paths(REPO_ROOT))
     table_code = set(fingerprint.table_code_paths(REPO_ROOT))
     assert table_code <= pipeline_code
-    assert pipeline_code - table_code == _gate_side_paths()
+    assert pipeline_code - table_code == fingerprint.gate_side_paths(REPO_ROOT)
     assert PIPELINE / "conform.py" in table_code, "the conformance sweep is still stamped"
     assert PIPELINE / "run_build.py" in table_code, "the driver is still stamped"
 
 
 def test_no_build_side_module_reaches_the_gate_side():
-    gate_side = _gate_side_paths()
+    gate_side = _gate_side_paths() | {BINARY_LEAF}
     offenders: list[str] = []
     walked = 0
     for path in _build_side_paths():
@@ -269,6 +299,25 @@ def test_every_roster_entry_is_reached_from_the_driver():
     assert (
         strays == []
     ), f"named in GATE_SIDE_CODE_MODULES but unreachable from {BUILD_DRIVER.name}: {', '.join(strays)}"
+
+
+def test_the_gate_side_crate_files_are_the_pin_checkers_closure():
+    """The gate-side crate (`fingerprint.GATE_SIDE_CRATE`) is the crate whose binary the build-and-spawn leaf builds, which the driver reaches through the pin gate's runner, and its gate-side files (`fingerprint.PIN_CHECKER_FILES`) are its manifest, lock, build script and `main.rs` beside exactly the modules the checker's subcommands reach (`checker_module_closure`): a new `use crate::…` in the checker of a module the list leaves out fails here, as does a module the list names that the checker no longer reaches."""
+    from engine.tools import sweep_binary
+
+    reached = set(reachable_modules((_module_name(BUILD_DRIVER),)))
+    assert {"engine.tools.pins_exec", "engine.tools.sweep_binary"} <= reached
+    assert sweep_binary.MANIFEST == REPO_ROOT / fingerprint.GATE_SIDE_CRATE / "Cargo.toml"
+    expected = {"Cargo.toml", "Cargo.lock", "build.rs", "src/main.rs"} | {
+        f"src/{module}.rs" for module in checker_module_closure()
+    }
+    assert set(fingerprint.PIN_CHECKER_FILES) == expected
+    assert (
+        set(fingerprint.pin_checker_paths(REPO_ROOT))
+        == fingerprint.gate_side_paths(REPO_ROOT) - _gate_side_paths()
+    )
+    assert all(path.is_file() for path in fingerprint.pin_checker_paths(REPO_ROOT))
+    assert "review_scan" not in checker_module_closure()
 
 
 def _table_build_reach() -> tuple[set[Path], set[str]]:

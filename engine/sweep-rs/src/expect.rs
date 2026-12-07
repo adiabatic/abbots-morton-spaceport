@@ -1,8 +1,8 @@
-//! The `data-expect` grammar: [`Grammar::parse`] turns an expect string into tokens and the connections between them, [`Readings`] gives each reading of its maybe-ligatures, and [`token_char_spans`] maps each token onto the characters of the text it describes. `doc/data-expect.md` explains what each form asserts. The sections below specify the grammar this module reads, which restates `engine/validation/expect.py`'s `parse_expect`, error messages included (`engine/test_check_pins_parity.py` holds the two to each other).
+//! The `data-expect` grammar: [`Grammar::parse`] turns an expect string into tokens and the connections between them, [`Readings`] gives each reading of its maybe-ligatures, and [`token_char_spans`] maps each token onto the characters of the text it describes. `doc/data-expect.md` explains what each form asserts. The sections below specify the grammar this module reads, error messages included; it is the authority on `data-expect` notation.
 //!
 //! # The grammar
 //!
-//! Whitespace is Unicode's White_Space (`char::is_whitespace`); Python's `str.isspace`, which `engine/validation/expect.py` reads through `re`, also counts the information separators U+001C to U+001F, which the crate does not. An expect string is stripped of whitespace at both ends. What is left of it is empty, and has no tokens and no connections, or is read left to right as a token, then any number of a connection and a token. Whitespace before a token is skipped.
+//! Whitespace is Unicode's White_Space (`char::is_whitespace`), which leaves out the information separators U+001C to U+001F. An expect string is stripped of whitespace at both ends. What is left of it is empty, and has no tokens and no connections, or is read left to right as a token, then any number of a connection and a token. Whitespace before a token is skipped.
 //!
 //! A **token** is the first of these that matches where the reading stands:
 //!
@@ -21,13 +21,13 @@
 //! - `|`: a break (`break`).
 //! - Whitespace alone: a join at any height (`join`).
 //!
-//! Anything else where a connection belongs, and anything that is not a token where a token belongs (the end of the string included), is an error. A position in an error message counts characters (code points) of the stripped string, and the rest of the string is quoted as Python's `repr` quotes it.
+//! Anything else where a connection belongs, and anything that is not a token where a token belongs (the end of the string included), is an error. A position in an error message counts characters (code points) of the stripped string, and the rest of the string is quoted as [`crate::pystr::repr`] quotes text.
 //!
-//! Where `parse_expect` reads an input no page writes by an accident of its regular expressions, the crate refuses it: a backslash before whitespace or a control character, which Python reads as that character's token (`\ ` as `space`, a backslash before a tab as `uni0009`), is no token here, and the string fails where it stands.
+//! A backslash before whitespace or a control character escapes nothing, so `\ ` is no `space` token and a backslash before a tab no `uni0009`: the string fails where it stands.
 //!
 //! # Readings and spans
 //!
-//! A token with a maybe-ligature (`+?` or `+|`) reads two ways: kept, one ligature glyph; or split, its two letters as plain tokens with a maybe between them for `+?` and a break for `+|`. A run with n of them has 2ⁿ readings, in the order `itertools.product([True, False], repeat=n)` gives, kept first ([`Readings`]). A run with more than [`MAX_MAYBE_LIGATURES`] (16) maybe-ligatures is refused as not fitting its pin. Here the crate and `engine/validation/check.py` part: Python's checker builds every reading before it checks one, so past the bound it answers ever more slowly, its time and memory doubling with each maybe-ligature, where the crate refuses at once.
+//! A token with a maybe-ligature (`+?` or `+|`) reads two ways: kept, one ligature glyph; or split, its two letters as plain tokens with a maybe between them for `+?` and a break for `+|`. A run with n of them has 2ⁿ readings, counted in binary over its maybe-ligatures, the first the most significant digit, a 0 keeping one and a 1 splitting it, so the first reading keeps every one and the last splits every one ([`Readings`]). A run with more than [`MAX_MAYBE_LIGATURES`] (16) maybe-ligatures is refused as not fitting its pin, since the checker tries the readings one after another and a failure lists every one.
 //!
 //! A token covers one character of the text it describes, two for a ligature, and the variation selectors (U+FE00 to U+FE0F) after its last one; the tokens fit the text when they cover each of its characters once ([`token_char_spans`]).
 //!
@@ -61,7 +61,7 @@ impl LigMode {
     }
 }
 
-/// One glyph token, `ExpectToken`'s fields.
+/// One glyph token: its base, its ligature partner and maybe-ligature mode, the modifiers it asserts and the ones it negates, and whether it asserts the isolated glyph (`.∅`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub base: String,
@@ -89,7 +89,7 @@ impl Token {
         if self.lig_base.is_some() { 2 } else { 1 }
     }
 
-    /// The token as Python's `repr` of its `ExpectToken` dict gives it, which the structural messages quote.
+    /// The token as the structural messages quote it: its fields as a dict in [`repr`]'s form, `{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}`.
     pub fn repr(&self) -> String {
         let lig_mode = self.lig_mode.map(LigMode::name);
         format!(
@@ -102,30 +102,6 @@ impl Token {
             repr_bool(self.exact_glyph),
         )
     }
-
-    /// The token as one JSON object, its `ExpectToken` dict's keys in order.
-    pub fn json(&self) -> String {
-        let strings = |items: &[String]| {
-            let parts: Vec<String> = items.iter().map(|item| json_string(item)).collect();
-            format!("[{}]", parts.join(","))
-        };
-        format!(
-            "{{\"base\":{},\"lig_base\":{},\"lig_mode\":{},\"variants\":{},\"neg_variants\":{},\"exact_glyph\":{}}}",
-            json_string(&self.base),
-            self.lig_base
-                .as_deref()
-                .map_or_else(|| "null".to_owned(), json_string),
-            self.lig_mode
-                .map_or_else(|| "null".to_owned(), |mode| json_string(mode.name())),
-            strings(&self.variants),
-            strings(&self.neg_variants),
-            self.exact_glyph,
-        )
-    }
-}
-
-fn json_string(text: &str) -> String {
-    ams_kernel::emit::json_string(text)
 }
 
 /// A connection's kind.
@@ -138,6 +114,7 @@ pub enum Kind {
     Maybe,
 }
 
+#[cfg(test)]
 impl Kind {
     pub fn name(self) -> &'static str {
         match self {
@@ -150,7 +127,7 @@ impl Kind {
     }
 }
 
-/// One connection, `Connection`'s fields: its kind, and for a `height` connection the height it asserts.
+/// One connection: its kind, and for a `height` connection the height it asserts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Connection {
     pub kind: Kind,
@@ -160,12 +137,6 @@ pub struct Connection {
 impl Connection {
     pub const fn of(kind: Kind) -> Self {
         Self { kind, y: None }
-    }
-
-    /// The connection as one JSON object, its `Connection` dict's keys in order.
-    pub fn json(&self) -> String {
-        let y = self.y.map_or_else(|| "null".to_owned(), |y| y.to_string());
-        format!("{{\"kind\":{},\"y\":{y}}}", json_string(self.kind.name()))
     }
 }
 
@@ -278,7 +249,7 @@ fn variants_end(chars: &[char], mut at: usize) -> usize {
     }
 }
 
-/// `letter_to_qs`: a letter's name as its rune's glyph name.
+/// A letter's name as its rune's glyph name.
 fn letter_to_qs(name: &str) -> String {
     if name == "-ing" {
         return "qsIng".to_owned();
@@ -303,7 +274,7 @@ impl Grammar {
             .unwrap_or_else(|| format!("uni{:04X}", u32::from(ch)))
     }
 
-    /// Parses an expect string as the module docstring says, or returns the error message `parse_expect` raises.
+    /// Parses an expect string as the module docstring says, or returns the grammar's error message.
     pub fn parse(&self, raw: &str) -> Result<Parse, String> {
         let raw = raw.trim();
         let chars: Vec<char> = raw.chars().collect();
@@ -487,7 +458,7 @@ fn read_glyph_names(text: &str) -> Result<HashMap<char, String>, String> {
 /// The most maybe-ligatures one run may hold. A run with n of them has 2ⁿ readings, which the checker tries one after another and a failure lists one a line, so past this bound a run's check and its message would run to millions; the checker refuses such a run as not fitting its pin ([`Readings::new`]).
 pub const MAX_MAYBE_LIGATURES: usize = 16;
 
-/// The readings of a run's maybe-ligatures (`+?`, `+|`), made one at a time ([`Readings::get`]) in `expand_maybe_ligatures`' order: the parse itself when there are none, and otherwise one per way of keeping or splitting each, in `itertools.product([True, False], ...)` order, kept first. A split token becomes its two letters with no assertions, joined by a `maybe` connection for `+?` and a `break` for `+|`; a kept one loses its mode.
+/// The readings of a run's maybe-ligatures (`+?`, `+|`), made one at a time ([`Readings::get`]) in the module docstring's order: the parse itself when there are none, and otherwise one per way of keeping or splitting each. A split token becomes its two letters with no assertions, joined by a `maybe` connection for `+?` and a `break` for `+|`; a kept one loses its mode.
 pub struct Readings<'a> {
     tokens: &'a [Token],
     connections: &'a [Connection],
@@ -559,7 +530,7 @@ impl<'a> Readings<'a> {
     }
 }
 
-/// `expand_maybe_ligatures`: every reading of the run, [`Readings`]' in order. Refuses as [`Readings::new`] does.
+/// Every reading of the run, [`Readings`]' in order. Refuses as [`Readings::new`] does.
 #[cfg(test)]
 pub fn expand_maybe_ligatures(
     tokens: &[Token],
@@ -571,7 +542,7 @@ pub fn expand_maybe_ligatures(
         .collect())
 }
 
-/// `token_char_spans`: one half-open character range per token in `text`, covering the token's characters and the variation selectors after its last one. Returns the message `token_char_spans` raises when the text runs out before the last token ends or has characters left over.
+/// One half-open character range per token in `text`, covering the token's characters and the variation selectors after its last one. Returns a message when the text runs out before the last token ends or has characters left over.
 pub fn token_char_spans(text: &[char], tokens: &[Token]) -> Result<Vec<(usize, usize)>, String> {
     let mut spans = Vec::with_capacity(tokens.len());
     let mut at = 0;
@@ -613,6 +584,57 @@ pub fn token_char_spans(text: &[char], tokens: &[Token]) -> Result<Vec<(usize, u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One parse as the frozen corpus records it: `error` and the message, or each token as [`Token::repr`] gives it and each connection's kind, with its height for a `height` connection.
+    fn rendered(parse: &Result<Parse, String>) -> String {
+        match parse {
+            Err(error) => format!("error {error}"),
+            Ok(parse) => {
+                let tokens: Vec<String> = parse.tokens.iter().map(Token::repr).collect();
+                let connections: Vec<String> = parse
+                    .connections
+                    .iter()
+                    .map(|connection| match connection.y {
+                        Some(y) => format!("{} {y}", connection.kind.name()),
+                        None => connection.kind.name().to_owned(),
+                    })
+                    .collect();
+                format!(
+                    "tokens [{}] connections [{}]",
+                    tokens.join(", "),
+                    connections.join(", ")
+                )
+            }
+        }
+    }
+
+    /// Every expect string of `tests/fixtures/grammar/corpus.txt` parses as the file records: each line is the string as a JSON string, a tab, and its parse as [`rendered`] writes it. The corpus holds each connector, ligatures and maybe-ligatures, modifiers and their negations, `.∅`, the lozenges, an escape of a character the glyph-name map names, of one it does not name inside and past the Basic Multilingual Plane, of a Quikscript letter and of a backslash, and the mistakes the grammar refuses, among them a backslash before whitespace or a control character. The renderings were written from the crate's own parses: with `AMS_WRITE_GRAMMAR_CORPUS` set, `cargo test --manifest-path engine/sweep-rs/Cargo.toml a_frozen_corpus_parses_as_recorded` rewrites each line's rendering from the string it holds, in place of comparing, so a change to the grammar shows in the file's diff.
+    #[test]
+    fn a_frozen_corpus_parses_as_recorded() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/grammar/corpus.txt");
+        let text = std::fs::read_to_string(&path).expect("the corpus reads");
+        let grammar = grammar();
+        let mut written = String::new();
+        let mut checked = 0;
+        for line in text.lines() {
+            let (expect, recorded) = line.split_once('\t').expect("a string, a tab and a parse");
+            let expect: String = serde_json::from_str(expect).expect("the string is JSON");
+            let parse = rendered(&grammar.parse(&expect));
+            written.push_str(&format!(
+                "{}\t{parse}\n",
+                serde_json::to_string(&expect).expect("a string writes")
+            ));
+            if std::env::var_os("AMS_WRITE_GRAMMAR_CORPUS").is_none() {
+                assert_eq!(parse, recorded, "{expect:?}");
+            }
+            checked += 1;
+        }
+        assert!(checked > 30, "the corpus holds {checked} strings");
+        if std::env::var_os("AMS_WRITE_GRAMMAR_CORPUS").is_some() {
+            std::fs::write(&path, written).expect("the corpus writes");
+        }
+    }
 
     fn grammar() -> Grammar {
         Grammar::embedded().expect("the embedded map reads")
@@ -663,9 +685,9 @@ mod tests {
         assert!(parse.tokens[3].exact_glyph);
     }
 
-    /// The error messages are `parse_expect`'s, positions counted in characters.
+    /// Each error names where the reading stands, positions counted in characters, and quotes the rest of the string.
     #[test]
-    fn errors_say_what_parse_expect_says() {
+    fn errors_name_where_the_reading_stands() {
         let error = |text: &str| grammar().parse(text).expect_err(text);
         assert_eq!(
             error("·Pea·Tea"),

@@ -8,13 +8,15 @@
 //! - `ams-sweep table-diff <request> [--spec=<spec>]` diffs each configuration's settlement and join tables between an accepted snapshot and a build, and reads both sides' certificates, for the review corpus ([`table_diff`], whose docstring specifies the diff, the request it reads from a file, or from standard input for `-`, and the answer it writes to stdout). `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, read only to spell a build's certificates. `engine/review/table_diff.py` is its Python side.
 //! - `ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+XXXX] [--triggers=U+XXXX,…] | --texts=<texts>) [--features=a,b,…] [--settle-features=a,b,…] [--memo-windows=N] [--config=<name>] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]` sweeps one unit of an acceptance configuration ([`sweep`]), shaping each text over the font with the `--features=` on and settling it with the kernel under the `--settle-features=`. The facts decide the unit's kind ([`sweep::Facts::kind`]): a unit whose features hold one of the facts' overlay features is the isolated overlay's, which settles nothing, expects each symbol's overlay label and takes no `--texts=`, `--triggers=`, `--settle-features=` or `--memo-windows=`; one whose features differ from its settlement features is a cosmetic configuration's, whose expected names take the facts' cosmetic renames for its features and which takes no `--texts=`, `--last=` or `--triggers=`; any other is a settlement configuration's. With `--max-length=`, the unit of the exhaustive sweep, its texts are every text of length 1 through `N` over the facts' alphabet, ending in the symbol at `--last=` when it is given, and holding one of the `--triggers=` letters when they are given. With `--texts=` in their place, a unit of the targeted sweep, they are the texts of a file, or of standard input for `-`, in its order, one a line in `shape`'s form, each code point a symbol of the facts' alphabet, and the walk's horizon is the longest of them. `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, and `<facts>` the facts file `sweep_exec.sweep_facts` writes for this font. `--memo-windows=` is the most windows the walk keeps before it releases its memos. The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, the flags `kernel_exec.settlement_flags` writes. `--config=` names the configuration in the result, `default` when it is not given. stdout is the unit's result as one JSON document and a newline. With `--progress`, a line `[p] shaped <count>` goes to stderr after each 65,536 texts of a length and after each length's last texts, an overlay unit's after each length alone, or with `--texts=` after each 65,536 texts and after the last, `<count>` being every text shaped so far. With `--cache-stats`, the walk's `[c]` lines (`ams_kernel::walk::Walk::cache_stats`) go to stderr once the texts are swept: its memos, its engine's, and the process's resident size. Nothing else goes to stderr on a clean exit.
 //!
-//! - `ams-sweep check-pins <root> [--pages=a,b] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=<font>:<reason>]…` collects the `data-expect` pins of the pin pages under `<root>` and checks each against the fonts given, and `ams-sweep parse-expect <expressions>` parses expect strings, one a line as JSON strings, from a file or standard input for `-`; [`check_pins`] says what each reads and answers. A page, font or glyph-facts sidecar that does not read, a page the scanner refuses (`html.rs`), and a font whose `curs` lookups the checker refuses, exit 1 with a message on stderr.
+//! - `ams-sweep check-pins <root> [--pages=a,b] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=<font>:<reason>]…` collects the `data-expect` pins of the pin pages under `<root>` and checks each against the fonts given, and `ams-sweep parse-glyph-names <names>` parses glyph names as the checker reads them, one a line as JSON strings, from a file or standard input for `-`; [`check_pins`] says what each reads and answers. A page, font or glyph-facts sidecar that does not read, a page the scanner refuses (`html.rs`), and a font whose `curs` lookups the checker refuses, exit 1 with a message on stderr.
+//! - `ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]` shapes each requested text in the font as the pin checker does and checks it against the request's candidate expect strings; [`check_texts`] says what it reads and answers, and what exits 1.
 //!
 //! A usage mistake exits 2. A file that cannot be read, a text that is not code points, a listed text that is empty, names a code point outside the facts' alphabet or is too long to rank, facts that do not fit the spec or the font, a unit given a flag its kind refuses, a cosmetic unit whose features the facts give no renames for, a window the kernel refuses, a shaping failure, and a table diff's input that [`table_diff`] refuses exit 1 with a one-line message on stderr.
 
 #![deny(unsafe_code)]
 
 mod check_pins;
+mod check_texts;
 mod expect;
 mod gzip;
 mod hb;
@@ -31,7 +33,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]\n       ams-sweep table-diff <request> [--spec=spec.json]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-expect <expressions>";
+const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]\n       ams-sweep table-diff <request> [--spec=spec.json]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-glyph-names <names>\n       ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]";
 
 fn main() -> ExitCode {
     let Ok(arguments) = std::env::args_os()
@@ -81,12 +83,20 @@ fn main() -> ExitCode {
             };
             check_pins::check_pins(&plan).and_then(|answer| write_out(&answer))
         }
-        "parse-expect" => {
-            let [expressions] = rest else {
+        "parse-glyph-names" => {
+            let [names] = rest else {
                 return usage();
             };
-            read_input(expressions)
-                .and_then(|input| check_pins::parse_expressions(&input))
+            read_input(names)
+                .and_then(|input| check_pins::parse_glyph_names(&input))
+                .and_then(|answer| write_out(&answer))
+        }
+        "check-texts" => {
+            let Some(plan) = check_texts::plan(rest) else {
+                return usage();
+            };
+            read_input(plan.requests)
+                .and_then(|input| check_texts::check_texts(&plan, &input))
                 .and_then(|answer| write_out(&answer))
         }
         _ => return usage(),

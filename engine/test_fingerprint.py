@@ -52,8 +52,10 @@ def _fake_repo(tmp_path):
     (root / "engine" / "sweep-rs" / "src" / "review_scan.rs").write_text(
         "// The scan.\nconst CHUNK: usize = 2048;\n"
     )
+    (root / "engine" / "sweep-rs" / "src" / "pin_check.rs").write_text("const TRAITS: usize = 2;\n")
     (root / "engine" / "tools").mkdir(parents=True, exist_ok=True)
     (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 1\n")
+    (root / "engine" / "tools" / "pins_exec.py").write_text("PINS = 1\n")
     (root / "uv.lock").write_text(
         '[[package]]\nname = "uharfbuzz"\nversion = "0.1.0"\nsdist = { url = "https://example.invalid/u.tar.gz", hash = "sha256:aa" }\n'
     )
@@ -209,37 +211,43 @@ def test_review_code_excludes_the_non_build_modules(tmp_path):
     assert fingerprint.review_code_value(root) == before
 
 
-def test_review_code_covers_the_sweep_crate_the_leaf_and_the_harfbuzz_pin(tmp_path):
-    """The corpus build scans its candidates in the sweep binary, so `review_code` moves with an edit to the crate's code, its manifest, lock or build script, the build-and-spawn leaf, and the HarfBuzz the lock pins, and with nothing else: a whole-line comment in a crate source is prose, and the kernel crate the binary links moves `pipeline_code`, which the tables' stamp, the corpus's `tables` component, carries."""
+def test_review_code_covers_the_sweep_crate_the_leaf_the_shaper_and_the_harfbuzz_pin(tmp_path):
+    """The corpus build scans its candidates in the sweep binary and reads its units' glyphs and junctions with engine/validation's shaper and classifier, so `review_code` moves with an edit to the crate's code, its manifest, lock or build script, the build-and-spawn leaf, engine/validation, and the HarfBuzz the lock pins: a whole-line comment in a crate source is prose, and the kernel crate the binary links moves `pipeline_code`, which the tables' stamp, the corpus's `tables` component, carries. The pin gate checks the pins in the same crate, so an edit to one of the checker's files there (`fingerprint.PIN_CHECKER_FILES`: the manifest, lock and build script among them) moves `pipeline_code` as well, while an edit to the scan's source moves `review_code` alone."""
     assert {
         REPO_ROOT / "engine" / "sweep-rs" / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")
     } | set((REPO_ROOT / "engine" / "sweep-rs" / "src").rglob("*.rs")) | {
         REPO_ROOT / relative for relative in fingerprint.REVIEW_TOOL_MODULES
-    } <= set(
+    } | set(
+        (REPO_ROOT / "engine" / "validation").glob("*.py")
+    ) <= set(
         fingerprint.review_code_paths(REPO_ROOT)
     )
     root = _fake_repo(tmp_path)
     scan = root / "engine" / "sweep-rs" / "src" / "review_scan.rs"
     values = [_components(root)]
 
-    def moved_only_review_code() -> None:
+    def moved_only(*moved: str) -> None:
         after = _components(root)
-        assert after["review_code"] != values[-1]["review_code"]
-        assert {key: after[key] for key in COMPONENTS if key != "review_code"} == {
-            key: values[-1][key] for key in COMPONENTS if key != "review_code"
+        assert all(after[key] != values[-1][key] for key in moved)
+        assert {key: after[key] for key in COMPONENTS if key not in moved} == {
+            key: values[-1][key] for key in COMPONENTS if key not in moved
         }
         values.append(after)
 
     scan.write_text("// The scan, reworded.\nconst CHUNK: usize = 2048;\n")
     assert _components(root) == values[-1]
     scan.write_text("// The scan, reworded.\nconst CHUNK: usize = 1024;\n")
-    moved_only_review_code()
+    moved_only("review_code")
+    (root / "engine" / "sweep-rs" / "src" / "pin_check.rs").write_text("const TRAITS: usize = 3;\n")
+    moved_only("review_code", "pipeline_code")
     for name in ("Cargo.toml", "Cargo.lock", "build.rs"):
         path = root / "engine" / "sweep-rs" / name
         path.write_text(path.read_text() + "\n# edited\n")
-        moved_only_review_code()
+        moved_only("review_code", "pipeline_code")
     (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 2\n")
-    moved_only_review_code()
+    moved_only("review_code")
+    (root / "engine" / "validation" / "shaping.py").write_text("SHAPER = 2\n")
+    moved_only("review_code")
     lock = root / "uv.lock"
     lock.write_text(lock.read_text().replace('version = "0.1.0"', 'version = "0.2.0"'))
     assert _components(root)["review_code"] != values[-1]["review_code"]
@@ -498,22 +506,29 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
 
 
 def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
-    """Editing engine/validation/shaping.py, the shaper the Manual-pin gate replays through, moves `pipeline_code` and the run_build skip key but not `tables_value`, so `--gates-only` can re-run the gates over the enumeration on disk while a full run still rebuilds everything. `pipeline_code_paths` globs engine/pipeline/ and engine/validation/, and `GATE_SIDE_CODE_MODULES` is the only subtraction `table_code_paths` makes, so each file is checked by path. conform.py and the crate stay in the tables' stamp."""
+    """Editing the pin checker the Manual-pin gate runs, one of its sources in the sweep crate or the module that runs and decodes it (engine/tools/pins_exec.py), moves `pipeline_code` and the run_build skip key but not `tables_value`, so `--gates-only` can re-run the gates over the enumeration on disk while a full run still rebuilds everything. `gate_side_paths` is the only subtraction `table_code_paths` makes, so each file is checked by path. conform.py and the kernel crate stay in the tables' stamp, and engine/validation, which only the review corpus reads, is in neither."""
     root = _fake_repo(tmp_path)
-    shaping = root / "engine" / "validation" / "shaping.py"
-    assert shaping not in fingerprint.table_code_paths(root)
-    assert shaping in fingerprint.pipeline_code_paths(root)
+    checker = [
+        root / "engine" / "sweep-rs" / "src" / "pin_check.rs",
+        root / "engine" / "tools" / "pins_exec.py",
+    ]
+    assert root / "engine" / "sweep-rs" / "src" / "review_scan.rs" not in fingerprint.pipeline_code_paths(
+        root
+    )
+    for path in checker:
+        assert path not in fingerprint.table_code_paths(root)
+        assert path in fingerprint.pipeline_code_paths(root)
+    assert root / "engine" / "validation" / "shaping.py" not in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "pipeline" / "conform.py" in fingerprint.table_code_paths(root)
     assert root / "engine" / "kernel-rs" / "src" / "guard.rs" in fingerprint.table_code_paths(root)
-    before = (
-        _components(root)["pipeline_code"],
-        fingerprint.tables_value(root),
-        artifact_cycle.run_build_skip_fingerprint(root),
-    )
-    shaping.write_text("SHAPER = 2\n")
-    assert _components(root)["pipeline_code"] != before[0]
-    assert fingerprint.tables_value(root) == before[1]
-    assert artifact_cycle.run_build_skip_fingerprint(root) != before[2]
+    before = _code_keyed(root)
+    for number, path in enumerate(checker):
+        path.write_text(f"{path.read_text()}\nCHANGED = {number}\n")
+        after = _code_keyed(root)
+        assert after[0] != before[0]
+        assert after[1] == before[1]
+        assert after[2] != before[2]
+        before = after
     (root / "engine" / "pipeline" / "conform.py").write_text("CONFORM = 2\n")
     assert fingerprint.tables_value(root) != before[1]
 
@@ -538,16 +553,17 @@ def test_rune_digests_key_by_family_name(tmp_path):
     assert digests["qsPea"] == fingerprint.rune_file_digest(root / "glyph_data" / "runes" / "qsPea.yaml")
 
 
-def test_pipeline_code_covers_validation_and_the_kernel_and_isolates_edits(tmp_path):
+def test_pipeline_code_covers_the_pin_checker_and_the_kernel_and_isolates_edits(tmp_path):
     root = _fake_repo(tmp_path)
-    assert root / "engine" / "validation" / "shaping.py" in fingerprint.pipeline_code_paths(root)
+    assert root / "engine" / "tools" / "pins_exec.py" in fingerprint.pipeline_code_paths(root)
+    assert root / "engine" / "sweep-rs" / "Cargo.lock" in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "kernel-rs" / "Cargo.toml" in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "kernel-rs" / "Cargo.lock" in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "kernel-rs" / "src" / "guard.rs" in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "pipeline" / "font_assembly.py" in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "pipeline" / "glyph_records.py" in fingerprint.pipeline_code_paths(root)
     before = _components(root)
-    (root / "engine" / "validation" / "shaping.py").write_text("SENIOR_FONT = 2\n")
+    (root / "engine" / "tools" / "pins_exec.py").write_text("PINS = 2\n")
     after = _components(root)
     assert after["pipeline_code"] != before["pipeline_code"]
     assert {key: after[key] for key in COMPONENTS if key != "pipeline_code"} == {

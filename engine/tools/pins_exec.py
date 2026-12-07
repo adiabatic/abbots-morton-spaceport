@@ -1,22 +1,33 @@
-"""Run the `data-expect` pin checker in `ams-sweep` (`engine/sweep-rs/src/check_pins.rs`) and decode its answers strictly: `check_pins` collects the pins of the pin pages and checks each against the fonts it is given, and `parse_expects` parses expect strings with the crate's grammar (`engine/sweep-rs/src/expect.rs`). On the pin pages and the fonts the crate finds the pins, the results and the messages `engine/validation`'s collector, grammar and checker give, which `engine/test_check_pins_parity.py` holds it to; elsewhere it is stricter, as its module docs say.
+"""Run the `data-expect` pin checker in `ams-sweep` and decode its answers strictly. `check_pins` collects the pins of the pin pages and checks each against the fonts it is given, and `parse_glyph_names` parses glyph names as the checker reads them (`engine/sweep-rs/src/check_pins.rs` specifies the two); `check_texts` shapes texts as the checker does and checks each against candidate expect strings (`engine/sweep-rs/src/check_texts.rs`), and `TextChecker` holds one font's arguments to it. The root conftest's pin items and the build's pin gate (`engine/pipeline/manual_pins.py`) check the pins through `check_pins`, and the font suite's regression checks and `tools/manual_letters_prefill.py` shape through `check_texts`.
 
-Each answer is one versioned JSON document on one line. The decoders refuse anything else, and the shapes the crate never writes, with `PinAnswerError`: a document of another format, an object with a key missing or extra, a value of another type, a status the pin's failures, faults and pending mark do not give, a pin with no runs or with more runs checked and skipped than it has, a parse whose connections do not sit between its tokens, an exact-glyph assertion beside other assertions, and a height connection at a height no connector names. `check_pins` refuses with `ValueError`, before it runs anything, the arguments the command line cannot carry. The binary is built and spawned through `engine/tools/sweep_binary.py`, a leaf like this module, which imports no pipeline code; `engine/test_pins_exec.py` tests the decoders and the refusals.
+Each answer is one versioned JSON document on one line. The decoders refuse anything else, and the shapes the crate never writes, with `PinAnswerError`: a document of another format, an object with a key missing or extra, a value of another type, a status the pin's failures, faults and pending mark do not give, a pin with no runs or with more runs checked and skipped than it has, a raw glyph's parse with heights or adjustments, a shaped text whose slots, clusters, positions or junctions do not line up with it or whose candidates' failures do not end where its match is, and a glyph table that does not list the texts' glyphs in the order they first appear or numbers their outlines out of that order. `check_pins` and `check_texts` refuse with `ValueError`, before they run anything, the arguments the command line or a request line cannot carry. The binary is built and spawned through `engine/tools/sweep_binary.py`, a leaf like this module, which imports no pipeline code; `engine/test_pins_exec.py` tests the decoders and the refusals.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import yaml
+
 from engine.tools import sweep_binary
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# The map from each glyph name to its code point that the crate's grammar embeds for an escaped character (`glyph_characters`).
+GLYPH_NAMES = REPO_ROOT / "postscript_glyph_names.yaml"
 PIN_ANSWER_FORMAT = "ams-pin-answer/1"
-EXPECT_ANSWER_FORMAT = "ams-expect-answer/1"
+GLYPH_NAME_ANSWER_FORMAT = "ams-glyph-name-answer/1"
+TEXT_ANSWER_FORMAT = "ams-text-answer/1"
+# The attribute that marks a pin the engine disagrees with, as the crate's collector reads it (`engine/sweep-rs/src/pins.rs`); its value says why.
+PENDING_ATTRIBUTE = "data-expect-pending"
+# The pages `check_pins` checks when it is given none, as the crate's collector names them (`PIN_PAGES` in `engine/sweep-rs/src/pins.rs`).
+PIN_PAGES = ("site/index.html", "site/the-manual.html")
 RUN_FONTS = ("senior", "junior")
-# A pin's status, `PinOutcome.status`'s values and `error` for a shaping the checker refuses.
+# A pin's status, as the crate names it (`Status` in `engine/sweep-rs/src/pin_check.rs`): `derived_status`'s values, and `error` for a shaping the checker refuses.
 STATUSES = ("pass", "fail", "pending", "pending-passes", "invalid", "error")
 PIN_KEYS = (
     "page",
@@ -33,11 +44,12 @@ PIN_KEYS = (
     "skipped_runs",
 )
 RUN_KEYS = ("font", "text", "features")
-TOKEN_KEYS = ("base", "lig_base", "lig_mode", "variants", "neg_variants", "exact_glyph")
-CONNECTION_KINDS = ("join", "break", "break_no_isolation", "height", "maybe")
-# The heights a height connection asserts: `~b~`, `~x~`, `~6~` and `~t~`'s.
-HEIGHTS = (0, 5, 6, 8)
-LIG_MODES = (None, "maybe", "maybe_break")
+GLYPH_NAME_KEYS = ("base", "stance", "entry", "exit", "adjustments", "features", "locked")
+TEXT_KEYS = ("names", "clusters", "positions", "junctions", "match", "failures")
+GLYPH_KEYS = ("name", "facts", "outline")
+FACTS_KEYS = ("traits", "bitmap", "isolated")
+# A junction between two adjacent characters: `lig` inside one glyph, the heights a join is made at (`y0+y5`), or `break`.
+JUNCTION_RE = re.compile(r"lig|break|y\d+(?:\+y\d+)*")
 
 Status = Literal["pass", "fail", "pending", "pending-passes", "invalid", "error"]
 
@@ -57,7 +69,7 @@ class PinRun:
 
 @dataclass(frozen=True)
 class CheckedPin:
-    """One pin and what the checker found: the fields of `corpus.Pin`, its features and its runs' as tuples of the features each turns on, and `check.PinOutcome`'s, with `status` one of `STATUSES`."""
+    """One pin and what the checker found: where it is, its text and expect string, the features its own `data-stylistic-set` turns on, its runs, and its pending reason; its `status`, one of `STATUSES`; and its failures (`errors`), its vocabulary and structural faults (`vocabulary`), the runs it checked and a line for each run it skipped."""
 
     page: str
     line: int
@@ -77,7 +89,7 @@ class CheckedPin:
         return f"{self.page}:{self.line}"
 
     def message(self) -> str:
-        """`PinOutcome.message`: the vocabulary faults, then the failures, a line each."""
+        """The pin's message: its vocabulary faults, then its failures, a line each."""
         return "\n".join([*self.vocabulary, *self.errors])
 
 
@@ -119,7 +131,7 @@ def _count(value: object, what: str, least: int) -> int:
 
 
 def derived_status(errors: Sequence[str], vocabulary: Sequence[str], pending: str | None) -> Status:
-    """`PinOutcome.status` from its failures, its faults and its pending reason."""
+    """A checked pin's status from its failures, its faults and its pending reason: `invalid` for any fault, then `pending-passes` or `pending` for a pending pin, and `pass` or `fail` otherwise."""
     if vocabulary:
         return "invalid"
     if pending is not None:
@@ -229,58 +241,293 @@ def check_pins(
     return [_pin(row) for row in document["pins"]]
 
 
-def _token(value: object) -> dict[str, Any]:
-    token = _object(value, TOKEN_KEYS, "a token")
-    _string(token["base"], "token base")
-    if token["lig_base"] is not None:
-        _string(token["lig_base"], "ligature partner")
-    if token["lig_mode"] not in LIG_MODES or (token["lig_mode"] is not None and token["lig_base"] is None):
-        raise _refuse("a ligature mode outside the grammar's:", value)
-    variants = _strings(token["variants"], "variants")
-    negated = _strings(token["neg_variants"], "negated variants")
-    if not isinstance(token["exact_glyph"], bool):
-        raise _refuse("an exact-glyph flag that is not a boolean:", value)
-    if token["exact_glyph"] and (variants or negated):
-        raise _refuse("an exact-glyph assertion beside other assertions, which the grammar refuses:", value)
-    return token
+def glyph_characters(path: Path = GLYPH_NAMES) -> dict[str, str]:
+    """Return each glyph name of `postscript_glyph_names.yaml` (`GLYPH_NAMES`), the map the crate's grammar embeds, and the character it names."""
+    names = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    return {name: chr(codepoint) for name, codepoint in names.items()}
 
 
-def _connection(value: object) -> dict[str, Any]:
-    connection = _object(value, ("kind", "y"), "a connection")
-    kind, y = connection["kind"], connection["y"]
-    height = type(y) is int and y in HEIGHTS
-    if kind not in CONNECTION_KINDS or (not height if kind == "height" else y is not None):
-        raise _refuse("a connection outside the grammar's:", value)
-    return connection
+@dataclass(frozen=True)
+class GlyphName:
+    """A compiled glyph's name as the checker parses it (`GlyphName::parse` in `engine/sweep-rs/src/pin_check.rs`): its base, and a cell's stance, entry and exit heights and adjustments, the stylistic sets a raw copy stands for or a cosmetic copy is drawn for, and whether it is a locked form."""
+
+    name: str
+    base: str
+    stance: str | None
+    entry: int | None
+    exit: int | None
+    adjustments: tuple[str, ...]
+    features: tuple[str, ...]
+    locked: bool
+
+    @property
+    def is_rune(self) -> bool:
+        return self.base.startswith("qs")
 
 
-def parse_expects(
-    expressions: Sequence[str],
-) -> list[tuple[list[dict[str, Any]], list[dict[str, Any]]] | str]:
-    """Parse each of `expressions` with `ams-sweep parse-expect` and return, for each, its tokens and connections as `parse_expect` returns them, or the message `parse_expect` raises. Raises `sweep_binary.SweepRunError` for a failed run, and `PinAnswerError` for an answer the decoder refuses, a count of parses other than the count of expressions among them."""
+def _optional(value: object, what: str) -> Any:
+    return None if value is None else _string(value, what)
+
+
+def _height(value: object) -> int | None:
+    return None if value is None else _count(value, "height", 0)
+
+
+def _boolean(value: object, what: str) -> bool:
+    if not isinstance(value, bool):
+        raise _refuse(f"a {what} that is not a boolean:", value)
+    return value
+
+
+def _glyph_name(name: str, value: object) -> GlyphName | str:
+    """One parse of `name` as the crate writes it, or the parser's message."""
+    if isinstance(value, dict) and list(value) == ["error"]:
+        return _string(value["error"], "glyph-name error")
+    entry = _object(value, GLYPH_NAME_KEYS, "a glyph name's parse")
+    parsed = GlyphName(
+        name=name,
+        base=_string(entry["base"], "glyph base"),
+        stance=_optional(entry["stance"], "stance"),
+        entry=_height(entry["entry"]),
+        exit=_height(entry["exit"]),
+        adjustments=_strings(entry["adjustments"], "adjustments"),
+        features=_strings(entry["features"], "glyph features"),
+        locked=_boolean(entry["locked"], "locked flag"),
+    )
+    if parsed.stance is None and (parsed.entry is not None or parsed.exit is not None or parsed.adjustments):
+        raise _refuse("a raw glyph's parse with heights or adjustments:", value)
+    return parsed
+
+
+def parse_glyph_names(names: Sequence[str]) -> list[GlyphName | str]:
+    """Parse each of `names` with `ams-sweep parse-glyph-names` and return, for each, its parse, or the parser's message for a rune glyph's name that fits neither of its forms. Raises `sweep_binary.SweepRunError` for a failed run, and `PinAnswerError` for an answer the decoder refuses, a count of parses other than the count of names among them."""
     sweep_binary.ensure_built()
-    payload = "".join(json.dumps(expression) + "\n" for expression in expressions).encode()
+    payload = "".join(json.dumps(name) + "\n" for name in names).encode()
     document = _object(
-        _one_line(sweep_binary.run(["parse-expect", "-"], payload), "parse-expect"),
-        ("format", "parses"),
+        _one_line(sweep_binary.run(["parse-glyph-names", "-"], payload), "parse-glyph-names"),
+        ("format", "names"),
         "an answer",
     )
-    if document["format"] != EXPECT_ANSWER_FORMAT:
-        raise _refuse(f"a document other than {EXPECT_ANSWER_FORMAT}:", document["format"])
-    parses = document["parses"]
-    if not isinstance(parses, list) or len(parses) != len(expressions):
-        raise _refuse(f"other than {len(expressions)} parses:", parses)
-    results: list[tuple[list[dict[str, Any]], list[dict[str, Any]]] | str] = []
-    for entry in parses:
-        if isinstance(entry, dict) and list(entry) == ["error"]:
-            results.append(_string(entry["error"], "parse error"))
-            continue
-        parse = _object(entry, ("tokens", "connections"), "a parse")
-        if not isinstance(parse["tokens"], list) or not isinstance(parse["connections"], list):
-            raise _refuse("a parse whose tokens or connections are not lists:", entry)
-        tokens = [_token(token) for token in parse["tokens"]]
-        connections = [_connection(connection) for connection in parse["connections"]]
-        if len(connections) != max(len(tokens) - 1, 0):
-            raise _refuse("a parse whose connections do not sit between its tokens:", entry)
-        results.append((tokens, connections))
-    return results
+    if document["format"] != GLYPH_NAME_ANSWER_FORMAT:
+        raise _refuse(f"a document other than {GLYPH_NAME_ANSWER_FORMAT}:", document["format"])
+    entries = document["names"]
+    if not isinstance(entries, list) or len(entries) != len(names):
+        raise _refuse(f"other than {len(names)} parses:", entries)
+    return [_glyph_name(name, entry) for name, entry in zip(names, entries)]
+
+
+@dataclass(frozen=True)
+class GlyphFacts:
+    """What the glyph-facts sidecar says of a glyph: its stance's traits, the bound bitmap it draws, and whether it draws the isolated cell. A glyph the sidecar has no entry for has none of them."""
+
+    traits: frozenset[str]
+    bitmap: str | None
+    isolated: bool
+
+
+@dataclass(frozen=True)
+class ShapedGlyph:
+    """One glyph of a `check_texts` answer: its name's parse, or the parser's message (`parse`); its sidecar facts, None when no sidecar was given; and its outline's number, equal for two glyphs of one answer exactly when they draw the same outline."""
+
+    name: str
+    parse: GlyphName | str
+    facts: GlyphFacts | None
+    outline: int
+
+
+@dataclass(frozen=True)
+class TextRequest:
+    """One text for `check_texts`: the feature tags it turns on, whether `kern` stays on, and the candidate expect strings it is checked against in order, as one Senior run (none, to shape it alone)."""
+
+    text: str
+    features: tuple[str, ...] = ()
+    kern: bool = True
+    expects: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ShapedText:
+    """One text of a `check_texts` answer: its request; each slot's glyph name, cluster and `(x_offset, y_offset, x_advance)`; the junction between each pair of adjacent characters (`lig`, the joined heights such as `y0+y5`, or `break`); the index of the first candidate that matched, or None; and the failure of each candidate tried that did not match."""
+
+    request: TextRequest
+    names: tuple[str, ...]
+    clusters: tuple[int, ...]
+    positions: tuple[tuple[int, int, int], ...]
+    junctions: tuple[str, ...]
+    match: int | None
+    failures: tuple[str, ...]
+
+    def _last_covering(self, position: int) -> int:
+        covering = [index for index, cluster in enumerate(self.clusters) if cluster <= position]
+        if not covering:
+            raise ValueError(f"no glyph covers input position {position} of {self.request.text!r}")
+        return covering[-1]
+
+    def left_glyph(self, position: int) -> str:
+        """The glyph that holds the character at `position`, as the left side of the junction after it: the last slot whose cluster is at or before it."""
+        return self.names[self._last_covering(position)]
+
+    def right_glyph(self, position: int) -> str:
+        """The glyph that holds the character at `position`, as the right side of the junction before it: the first slot of the cluster `left_glyph` finds."""
+        last = self._last_covering(position)
+        first = last
+        while first > 0 and self.clusters[first - 1] == self.clusters[last]:
+            first -= 1
+        return self.names[first]
+
+    def any_of_failure(self) -> str | None:
+        """The any-of check's message when the request's candidates gave none that matched: the text, then each candidate with its failure, a line each. None when one matched or the request gave none."""
+        if self.match is not None or not self.request.expects:
+            return None
+        attempts = "\n".join(
+            f"  {expect!r}: {failure}" for expect, failure in zip(self.request.expects, self.failures)
+        )
+        return f"No candidate data-expect matched shaping of {self.request.text!r}:\n{attempts}"
+
+
+@dataclass(frozen=True)
+class TextAnswer:
+    """A `check_texts` answer: each request's shaped text, in order, and the glyph table of every glyph they hold, by name, in the order they first appear."""
+
+    texts: tuple[ShapedText, ...]
+    glyphs: Mapping[str, ShapedGlyph]
+
+
+def _request_line(request: TextRequest) -> str:
+    """One request as the line `check-texts` reads, refusing with `ValueError` what it would refuse: an empty text, a feature named twice, and `kern` among the features or candidates beside `kern` off."""
+    if not request.text:
+        raise ValueError("check-texts takes no empty text")
+    if len(set(request.features)) != len(request.features):
+        raise ValueError(f"check-texts takes no feature twice, as {list(request.features)!r} names one")
+    if not request.kern and "kern" in request.features:
+        raise ValueError(f"check-texts takes no kern feature beside kern off, as {request.text!r} gives")
+    if request.expects and not request.kern:
+        raise ValueError(f"check-texts checks candidates with kern on, and {request.text!r} turns it off")
+    return json.dumps(
+        {
+            "text": request.text,
+            "features": list(request.features),
+            "kern": request.kern,
+            "expects": list(request.expects),
+        }
+    )
+
+
+def _shaped_text(request: TextRequest, value: object, glyphs_only: bool) -> ShapedText:
+    row = _object(value, TEXT_KEYS, "a text")
+    names = _strings(row["names"], "glyph names")
+    if not isinstance(row["clusters"], list) or not isinstance(row["positions"], list):
+        raise _refuse("clusters or positions that are not lists:", value)
+    clusters = tuple(_count(cluster, "cluster", 0) for cluster in row["clusters"])
+    positions = []
+    for position in row["positions"]:
+        if (
+            not isinstance(position, list)
+            or len(position) != 3
+            or not all(type(part) is int for part in position)
+        ):
+            raise _refuse("a position other than three whole numbers:", position)
+        positions.append((position[0], position[1], position[2]))
+    junctions = _strings(row["junctions"], "junctions")
+    if not (len(names) == len(clusters) == len(positions)) or not names:
+        raise _refuse("a text whose names, clusters and positions do not line up:", value)
+    if any(later < earlier for earlier, later in zip(clusters, clusters[1:])) or clusters[-1] >= len(
+        request.text
+    ):
+        raise _refuse("clusters that run backward or past the text:", value)
+    if len(junctions) != len(request.text) - 1 or not all(
+        JUNCTION_RE.fullmatch(junction) and not (glyphs_only and junction.startswith("y"))
+        for junction in junctions
+    ):
+        raise _refuse("junctions other than one a pair of adjacent characters:", value)
+    match = row["match"]
+    if match is not None and (type(match) is not int or not 0 <= match < len(request.expects)):
+        raise _refuse("a match that names no candidate:", match)
+    failures = _strings(row["failures"], "failures")
+    if len(failures) != (len(request.expects) if match is None else match):
+        raise _refuse("failures that do not end where the match is:", value)
+    return ShapedText(request, names, clusters, tuple(positions), junctions, match, failures)
+
+
+def _facts(value: object) -> GlyphFacts:
+    entry = _object(value, FACTS_KEYS, "glyph facts")
+    traits = _strings(entry["traits"], "traits")
+    if list(traits) != sorted(set(traits)):
+        raise _refuse("traits that are not sorted and distinct:", value)
+    return GlyphFacts(
+        traits=frozenset(traits),
+        bitmap=_optional(entry["bitmap"], "bitmap"),
+        isolated=_boolean(entry["isolated"], "isolated flag"),
+    )
+
+
+def check_texts(
+    font: Path,
+    requests: Sequence[TextRequest],
+    *,
+    glyph_facts: Path | None = None,
+    glyphs_only: bool = False,
+) -> TextAnswer:
+    """Shape each request's text in `font` with `ams-sweep check-texts`, its joins read from its `curs` lookups unless `glyphs_only`, its traits, bitmaps and isolated glyphs from the sidecar `glyph_facts`, and check each request that gives candidates against them in order. An empty `requests` returns an empty answer without running the binary. Raises `ValueError` for a request the request line cannot carry (`_request_line`), `sweep_binary.SweepRunError` for a failed run (a candidate the grammar refuses or whose check stops short, among others: `engine/sweep-rs/src/check_texts.rs` lists them), and `PinAnswerError` for an answer the decoder refuses."""
+    payload = "".join(_request_line(request) + "\n" for request in requests).encode()
+    if not requests:
+        return TextAnswer((), {})
+    sweep_binary.ensure_built()
+    arguments = ["check-texts", str(font), "-"]
+    if glyph_facts is not None:
+        arguments.append(f"--glyph-facts={glyph_facts}")
+    if glyphs_only:
+        arguments.append("--glyphs-only")
+    document = _object(
+        _one_line(sweep_binary.run(arguments, payload), "check-texts"),
+        ("format", "texts", "glyphs"),
+        "an answer",
+    )
+    if document["format"] != TEXT_ANSWER_FORMAT:
+        raise _refuse(f"a document other than {TEXT_ANSWER_FORMAT}:", document["format"])
+    rows = document["texts"]
+    if not isinstance(rows, list) or len(rows) != len(requests):
+        raise _refuse(f"other than {len(requests)} texts:", rows)
+    texts = tuple(_shaped_text(request, row, glyphs_only) for request, row in zip(requests, rows))
+    order = list(dict.fromkeys(name for text in texts for name in text.names))
+    table = document["glyphs"]
+    if not isinstance(table, dict) or list(table) != order:
+        raise _refuse("a glyph table other than the texts' glyphs in the order they first appear:", table)
+    glyphs: dict[str, ShapedGlyph] = {}
+    outlines = 0
+    for name, value in table.items():
+        entry = _object(value, GLYPH_KEYS, "a glyph")
+        if (entry["facts"] is None) != (glyph_facts is None):
+            raise _refuse("facts where no sidecar was given, or none where one was:", value)
+        outline = _count(entry["outline"], "outline number", 0)
+        if outline > outlines:
+            raise _refuse("an outline numbered out of the table's order:", value)
+        outlines = max(outlines, outline + 1)
+        glyphs[name] = ShapedGlyph(
+            name=name,
+            parse=_glyph_name(name, entry["name"]),
+            facts=None if entry["facts"] is None else _facts(entry["facts"]),
+            outline=outline,
+        )
+    return TextAnswer(texts, glyphs)
+
+
+@dataclass(frozen=True)
+class TextChecker:
+    """One font as `check_texts` reads it: its path, the glyph-facts sidecar beside it when there is one, and whether it is held to glyph identity."""
+
+    font: Path
+    glyph_facts: Path | None = None
+    glyphs_only: bool = False
+
+    def check(self, requests: Sequence[TextRequest]) -> TextAnswer:
+        return check_texts(self.font, requests, glyph_facts=self.glyph_facts, glyphs_only=self.glyphs_only)
+
+    def assert_expect_any(self, text: str, expects: Sequence[str], features: Sequence[str] = ()) -> None:
+        """Pass when any of `expects` matches the shaping of `text` with `features` on, as one Senior run, trying them in order. Raises `AssertionError` with `ShapedText.any_of_failure`'s message, every attempt listed, when none does, and `ValueError` for no candidates."""
+        if not expects:
+            raise ValueError(f"the any-of check of {text!r} takes at least one candidate")
+        (shaped,) = self.check([TextRequest(text, tuple(features), True, tuple(expects))]).texts
+        failure = shaped.any_of_failure()
+        if failure is not None:
+            raise AssertionError(failure)

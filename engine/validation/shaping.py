@@ -1,4 +1,4 @@
-"""HarfBuzz shaping for the `data-expect` checker and the review corpus. Each Shaper holds one hb.Font, the TTFont glyph order of the same file for full glyph names (HarfBuzz's glyph_to_string truncates names to 63 bytes), and one reused buffer."""
+"""HarfBuzz shaping for the review corpus (`engine/review/diff_units.py`, `engine/review/ink.py`), at HarfBuzz's default cluster level. Each Shaper holds one hb.Font, the TTFont glyph order of the same file for full glyph names (HarfBuzz's glyph_to_string truncates names to 63 bytes), and one reused buffer. A shaping that moves a glyph vertically or gives clusters out of order raises `AssertionError`. `fingerprint.review_code_paths` hashes this module into the corpus's `review_code`."""
 
 from __future__ import annotations
 

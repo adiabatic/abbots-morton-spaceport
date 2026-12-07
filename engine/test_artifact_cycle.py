@@ -1863,7 +1863,7 @@ class TestTheConformSweepWidth:
             ac.conform_job_derivation(**narrow)
         )
         assert ac.conform_job_budget(**dict(narrow, ncores=4)) == 4
-        assert ac.conform_job_budget(**dict(narrow, total_bytes=11_000_000_000)) < configs
+        assert ac.conform_job_budget(**dict(narrow, total_bytes=10_000_000_000)) < configs
 
     def test_a_conform_sweep_width_of_one_is_stated_on_the_argv(self, monkeypatch):
         """A machine where more than one conformance-sweep unit does not fit beside the corpus build floors at one, its units run one at a time, and the argv states that width like any other; without it run_build would use its own default, a width this plan did not budget."""
@@ -2641,20 +2641,48 @@ def test_make_test_exempt_classification():
         "reference/nested/a.pdf",
         "site/nested/a.svg",
         "uv.lock",
-        "engine/validation/check.py",
         "engine/tools/suite_fonts.py",
+        "engine/tools/pins_exec.py",
+        "engine/tools/sweep_binary.py",
+        "engine/sweep-rs/Cargo.lock",
+        "engine/sweep-rs/src/pin_check.rs",
+        "engine/sweep-rs/src/nested/module.rs",
     ):
         assert not ac.make_test_exempt(path), path
+    for path in (
+        "engine/sweep-rs/tests/check_pins.rs",
+        "engine/validation/shaping.py",
+        "engine/sweep-rs/srcs.rs",
+    ):
+        assert ac.make_test_exempt(path), path
+
+
+# The root conftest's leaf modules that cannot change what the font suite asserts, which `make_test_exempt`'s docstring argues: the summary line's, the pool record's and width's, the type check's skip, and the session's refusals.
+CONFTEST_LEAVES = (
+    "engine/tools/cycle_timings.py",
+    "engine/tools/memory_budget.py",
+    "engine/tools/peak_rss.py",
+    "engine/tools/pyright_gate.py",
+    "engine/tools/pytest_guards.py",
+)
 
 
 def test_make_tests_engine_files_are_the_pin_checker_the_root_conftest_imports():
-    """`MAKE_TEST_ENGINE_FILES` is the font suite's pin checker: the root conftest's import closure under engine/validation/ and the module that names the fonts it checks. An engine/validation module the conftest reaches that the list misses could change what the suite asserts while its key holds; a rebuild module it does not reach stays exempt."""
-    closure = ac.contracts.ImportGraph(REPO_ROOT).closure("conftest.py")
-    checker = {rel for rel in closure if rel.startswith("engine/validation/")} | {
-        "engine/tools/suite_fonts.py"
+    """`MAKE_TEST_ENGINE_FILES` is the font suite's pin checker: the modules of the root conftest's import closure under engine/ that the closures of its leaves (`CONFTEST_LEAVES`) leave out, which are the module that names the fonts and the pin checker's runner, binary leaf and source fetch, and the sweep crate's manifest, lock and build script beside its sources (`MAKE_TEST_ENGINE_TREES`). A module the conftest reaches that the list misses could change what the suite asserts while its key holds; a rebuild module it does not reach stays exempt."""
+    graph = ac.contracts.ImportGraph(REPO_ROOT)
+    closure = set(graph.closure("conftest.py"))
+    leaves = set().union(*(graph.closure(leaf) for leaf in CONFTEST_LEAVES))
+    checker = {rel for rel in closure if rel.startswith("engine/")} - leaves
+    python = {rel for rel in ac.MAKE_TEST_ENGINE_FILES if rel.endswith(".py")}
+    assert python == checker
+    assert set(CONFTEST_LEAVES) <= closure
+    assert set(ac.MAKE_TEST_ENGINE_FILES) - python == {
+        "engine/sweep-rs/Cargo.toml",
+        "engine/sweep-rs/Cargo.lock",
+        "engine/sweep-rs/build.rs",
     }
-    assert set(ac.MAKE_TEST_ENGINE_FILES) == checker
-    assert "engine/tools/suite_fonts.py" in closure
+    assert ac.MAKE_TEST_ENGINE_TREES == ("engine/sweep-rs/src/",)
+    assert all((REPO_ROOT / rel).is_file() for rel in ac.MAKE_TEST_ENGINE_FILES)
     assert ac.make_test_exempt("engine/pipeline/settle.py")
 
 
@@ -3344,7 +3372,8 @@ def _fake_run_build_root(tmp_path):
         "glyph_data/runes",
         "engine/schema",
         "engine/pipeline",
-        "engine/validation",
+        "engine/tools",
+        "engine/sweep-rs/src",
         "engine/kernel-rs/src",
         "engine/out/build",
         "tools",
@@ -3364,7 +3393,9 @@ def _fake_run_build_root(tmp_path):
         ("engine/contact-allow.yaml", "- signature: junction-1\n  why: blessed once\n"),
         ("engine/pipeline/manual_pins.py", "pins = 1\n"),
         ("engine/pipeline/settle.py", "settle = 1\n"),
-        ("engine/validation/shaper.py", "shape = 1\n"),
+        ("engine/tools/pins_exec.py", "pins = 1\n"),
+        ("engine/sweep-rs/Cargo.toml", "[package]\n"),
+        ("engine/sweep-rs/src/pin_check.rs", "fn check() {}\n"),
         ("engine/kernel-rs/Cargo.toml", "[package]\n"),
         ("engine/kernel-rs/Cargo.lock", "[[package]]\n"),
         ("engine/kernel-rs/src/lib.rs", "fn settle() {}\n"),
@@ -3381,6 +3412,11 @@ def test_gate_side_label_names_only_the_inputs_no_table_stage_reads():
 
     assert ac.gate_side_label(fingerprint.CONTACT_ALLOW_LABEL)
     assert all(ac.gate_side_label(label) for label in fingerprint.GATE_SIDE_CODE_MODULES)
+    assert ac.gate_side_label("engine/sweep-rs/src/pin_check.rs")
+    assert ac.gate_side_label("engine/sweep-rs/Cargo.lock")
+    assert not ac.gate_side_label("engine/sweep-rs-other/Cargo.lock")
+    for source in ("review_scan", "table_diff", "sweep", "gzip"):
+        assert not ac.gate_side_label(f"engine/sweep-rs/src/{source}.rs"), source
     assert not ac.gate_side_label("uv.lock")
     assert not ac.gate_side_label("glyph_data/runes/qsPea.yaml")
     assert not ac.gate_side_label("glyph_data/script.yaml")
@@ -3482,7 +3518,7 @@ def test_gates_only_rerun_licenses_only_a_diff_the_tables_stamp_cannot_see():
         "glyph_data/runes/qsX.yaml": "r1",
         "engine/contact-allow.yaml": "c1",
         "engine/pipeline/manual_pins.py": "m1",
-        "engine/validation/expect.py": "e1",
+        "engine/sweep-rs/src/pin_check.rs": "e1",
         "uv.lock": "l1",
     }
     record = {"files": dict(stored)}
@@ -3502,8 +3538,8 @@ def test_gates_only_rerun_licenses_only_a_diff_the_tables_stamp_cannot_see():
     assert ac.moved_inputs_note(record, blessed) == (
         "engine/contact-allow.yaml (changed), engine/pipeline/manual_pins.py (changed)"
     )
-    assert ac.gates_only_rerun(record, {**stored, "engine/validation/expect.py": "e2"}) == [
-        "engine/validation/expect.py"
+    assert ac.gates_only_rerun(record, {**stored, "engine/sweep-rs/src/pin_check.rs": "e2"}) == [
+        "engine/sweep-rs/src/pin_check.rs"
     ]
 
     dropped = {name: value for name, value in stored.items() if name != "engine/contact-allow.yaml"}

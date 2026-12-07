@@ -32,7 +32,7 @@ KERNEL_MANIFEST = KERNEL_PREFIX + "Cargo.toml"
 
 @dataclass(frozen=True)
 class Crate:
-    """A Rust crate of the tree whose binary a test may spawn, or whose `cargo build` its `ensure_built` runs on the way: the binary's name, the crate's directory, and what else the crate's build or binary reads from the tree (`reads`: the directories of the crates it links by path, each ending in `/`, the files its build script reads, and the files its binary reads that its parent names without reading them itself). Its binary reads the files its argv names, which its parent wrote to a scratch directory, read itself or lists in `reads`, its standard input, and its own build, which is made from the crate's inputs (`inputs`); cargo reads those and the registry crates the lockfile pins by hash."""
+    """A Rust crate of the tree whose binary a test may spawn, or whose `cargo build` its `ensure_built` runs on the way: the binary's name, the crate's directory, and what else the crate's build or binary reads from the tree (`reads`: the directories of the crates it links by path, each ending in `/`, the files its build script reads or its sources embed, and the files its binary reads that its parent names without reading them itself). Its binary reads the files its argv names, which its parent wrote to a scratch directory, read itself or lists in `reads`, its standard input, and its own build, which is made from the crate's inputs (`inputs`); cargo reads those and the registry crates the lockfile pins by hash."""
 
     binary: str
     prefix: str
@@ -50,10 +50,10 @@ class Crate:
         )
 
 
-# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel; the sweep binary, which links the kernel and whose build script compiles the HarfBuzz `uv.lock` pins; the build binary, which links the kernel; and the spec loader, which links nothing and reads the rune store its argv names, where `spec_exec.load_arguments` names the checkout's own (the files under glyph_data/, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them.
+# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel; the sweep binary, which links the kernel, whose build script compiles the HarfBuzz `uv.lock` pins, and whose pin checker embeds the glyph-name map (`engine/sweep-rs/src/expect.rs`); the build binary, which links the kernel; and the spec loader, which links nothing and reads the rune store its argv names, where `spec_exec.load_arguments` names the checkout's own (the files under glyph_data/, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them.
 CRATES = (
     Crate(KERNEL_BINARY, KERNEL_PREFIX),
-    Crate("ams-sweep", "engine/sweep-rs/", (KERNEL_PREFIX, "uv.lock")),
+    Crate("ams-sweep", "engine/sweep-rs/", (KERNEL_PREFIX, "uv.lock", "postscript_glyph_names.yaml")),
     Crate("ams-build", "engine/build-rs/", (KERNEL_PREFIX,)),
     Crate("ams-spec", "engine/spec-rs/", ("glyph_data/", "engine/schema/", "engine/ligature-omissions.yaml")),
 )

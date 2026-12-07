@@ -1,6 +1,6 @@
 //! The OpenType reader the pin checker reads a font's tables through: the glyph order of a CFF font ([`glyph_order`]), the feature tags of its GSUB or GPOS table ([`feature_tags`]) and the lookups a feature references ([`feature_lookups`]), and the junctions its GPOS `curs` feature defines ([`JunctionClassifier`]). It reads through `read-fonts` and holds nothing of the checker's, so another reader of a compiled font's layout can take it whole.
 //!
-//! [`JunctionClassifier`] restates `engine/validation/classify.py`: it follows the `curs` feature to its lookups, so no lookup index is hardcoded, and records each one's glyphs with an exit anchor and glyphs with an entry anchor. It refuses a font whose `curs` lookups are not cursive-attachment lookups (LookupType 3, in an extension lookup or not), whose lookup holds anchors at more than one Y or at a Y that is not a whole pixel ([`PIXEL_SIZE`] font units), whose two lookups share a height, or that has other than four such lookups, each refusal in `classify.py`'s words. A pair of adjacent glyphs is joined at each height whose lookup holds the left glyph's exit and the right glyph's entry, and is a `break` when no lookup pairs them. Which pairs are junctions is the caller's to say: two glyphs of one cluster are a ligature's inside, not a junction.
+//! [`JunctionClassifier`] follows the `curs` feature to its lookups, so no lookup index is hardcoded, and records each one's glyphs with an exit anchor and glyphs with an entry anchor. It refuses a font whose `curs` lookups are not cursive-attachment lookups (LookupType 3, in an extension lookup or not), whose lookup holds anchors at more than one Y or at a Y that is not a whole pixel ([`PIXEL_SIZE`] font units), whose two lookups share a height, or that has other than four such lookups. A pair of adjacent glyphs is joined at each height whose lookup holds the left glyph's exit and the right glyph's entry, and is a `break` when no lookup pairs them. Which pairs are junctions is the caller's to say: two glyphs of one cluster are a ligature's inside, not a junction.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -277,7 +277,7 @@ mod tests {
         );
     }
 
-    /// Four cursive lookups, one inside an extension lookup, classify each pair at every height whose lookup holds the left glyph's exit and the right glyph's entry, as `classify.py` classifies the same font.
+    /// Four cursive lookups, one inside an extension lookup, classify each pair at every height whose lookup holds the left glyph's exit and the right glyph's entry.
     #[test]
     fn four_cursive_lookups_classify_each_pair() {
         let classifier = classifier("curs-four.otf").expect("four cursive lookups");
@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(classifier.classify(a, a), "y0");
     }
 
-    /// Each refusal in `classify.py`'s words, and a font with no GPOS table, which fontTools refuses with a `KeyError`.
+    /// Each refusal the module docstring lists, and a font with no GPOS table.
     #[test]
     fn every_refusal_says_what_classify_says() {
         for (name, message) in [

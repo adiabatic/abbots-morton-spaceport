@@ -1,21 +1,22 @@
-//! The `data-expect` checker: shapes a pin's runs with HarfBuzz and checks the glyphs and junctions against the pin, reading only the font and the glyph-facts sidecar the build writes beside it. It restates `engine/validation/check.py` and `shaping.py`, each failure in their words.
+//! The `data-expect` checker: shapes a pin's runs with HarfBuzz and checks the glyphs and junctions against the pin, reading only the font and the glyph-facts sidecar the build writes beside it. Its failures and faults are messages a pin's author reads, each quoting text, glyph names and lists as [`crate::pystr`] says.
 //!
 //! What the checker reads, and from where:
 //!
 //! - **A junction** from the font's GPOS `curs` lookups ([`crate::layout::JunctionClassifier`]) and HarfBuzz's clusters ([`CheckFont::junctions`]): two characters in one cluster are a ligature, and two glyphs are joined at each height where the left has an exit and the right an entry in that height's lookup. The shaper keeps HarfBuzz's default cluster level, so a variation selector shares its letter's cluster.
 //! - **A token's glyph** is the first glyph of the cluster that covers the token's first character, so a variation selector's leftover glyph or a mark in that cluster does not stand in for the letter, and neither shifts the tokens after it.
 //! - **A glyph's base, stance, entry and exit heights, adjustments and copy** from its name ([`GlyphName::parse`]), which is a cell label (`engine/pipeline/settle.py`'s `cell_label`) or the name of a raw cmap glyph or one of its copies.
-//! - **A trait, a bound bitmap, and whether the glyph draws the isolated cell** from the glyph-facts sidecar ([`read_glyph_facts`], `engine/pipeline/glyph_facts.py`).
+//! - **A trait, a bound bitmap, and whether the glyph draws the isolated cell** from the glyph-facts sidecar ([`read_glyph_facts`], which `engine/pipeline/glyph_facts.py` writes).
 //!
 //! The modifier vocabulary is [`modifier_holds`]'s, which `doc/data-expect.md` documents. A modifier outside it is an error, never a pass, and a pending pin does not excuse one.
 //!
 //! A `|` between two Quikscript letters asserts a break and, on a font checked for its joins, that each letter beside it shapes as it does when the text is split there into separate buffers ([`check_break_isolation`]): the same outline at the same offsets and advance, both shaped with `kern` off, since a kern pair is the space the font puts between the two letters at that break. A `?` between two letters that do not join asserts the same, and `|?|` asserts the break alone. A font checked for glyph identity only (the Junior, or a font given with `--glyphs-only`) holds every connection a maybe.
 //!
-//! A shaping that moves a glyph vertically or gives clusters out of order is refused, as the Python shaper refuses it with an `AssertionError`; [`check_pin`] reports it as the pin's [`Status::Error`].
+//! A shaping that moves a glyph vertically or gives clusters out of order is refused ([`shaped_from_slots`]); [`check_pin`] reports it as the pin's [`Status::Error`].
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+use ams_kernel::emit::json_string;
 use serde_json::Value;
 use skrifa::MetadataProvider;
 use skrifa::instance::{LocationRef, Size};
@@ -27,7 +28,7 @@ use crate::layout::{self, JunctionClassifier, LayoutTable};
 use crate::pins::{PartitionedRun, Pin, RunFont};
 use crate::pystr::{repr, repr_int_tuple, repr_list};
 
-/// The `format` of a glyph-facts sidecar, `check.GLYPH_FACTS_FORMAT`.
+/// The `format` of a glyph-facts sidecar, which `engine/pipeline/glyph_facts.py` writes as its `GLYPH_FACTS_FORMAT`.
 pub const GLYPH_FACTS_FORMAT: &str = "ams-glyph-facts/1";
 
 /// The traits every font knows, whether or not it has a sidecar.
@@ -90,7 +91,7 @@ pub fn read_glyph_facts(path: &Path) -> Result<HashMap<String, GlyphFacts>, Stri
     Ok(facts)
 }
 
-/// A height in a glyph's name or a modifier, its decimal digits without leading zeros, so two compare equal exactly when Python's `int` reads them equal.
+/// A height in a glyph's name or a modifier, its decimal digits without leading zeros, so two compare equal exactly when they name the same number.
 fn height_digits(digits: &str) -> Option<String> {
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -139,7 +140,7 @@ fn is_extension(part: &str) -> bool {
     is_numbered(part, &["en-ext", "ex-ext"])
 }
 
-/// A compiled glyph's name, parsed: `check.GlyphName`.
+/// A compiled glyph's name, parsed ([`GlyphName::parse`]). `base` is the rune (`qsMay`, `qsDay_qsUtter`) or, for a glyph outside the runes, the name up to its first dot. A cell's name gives its `stance`, its `entry` and `exit` heights and its `adjustments`; a raw glyph (the bare cmap glyph and its marker, ss10 and locked copies) has no stance. `features` holds the stylistic sets a raw copy stands for (`qsTea.ss03_ss05`) or the cosmetic set a cell's copy is drawn for (`qsOwe.sole.ss06`). `locked` is a cell's `locked` adjustment or a raw glyph's locked copy (`qsMay.noentry`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GlyphName {
     pub name: String,
@@ -153,7 +154,7 @@ pub struct GlyphName {
 }
 
 impl GlyphName {
-    /// `parse_glyph_name`: a cell's name is its label, `rune.stance[.en-yN][.ex-yN][.adjustment…]`, with a cosmetic copy's set appended; a raw glyph's is the bare rune, then the stylistic sets of a marker or ss10 copy, then `noentry` on a locked copy. A glyph outside the runes is its name up to the first dot. Returns `parse_glyph_name`'s message for a rune glyph's name that fits neither form.
+    /// Parses a compiled glyph's name. A rune glyph's name (one that starts with `qs`) is a raw glyph's or a cell's, told apart by its second dot-separated part, since no stance is named `noentry` or `ssNN`. A raw glyph's name is the bare rune, then the stylistic sets of a marker or ss10 copy (`ss` and two digits, several joined by `_`), then `noentry` on a locked copy, and nothing after. A cell's name is its label, `rune.stance[.en-yN][.ex-yN][.adjustment…]`, with a cosmetic copy's set (`ss` and two digits) last; a height part elsewhere among the adjustments is refused. A bare rune is a raw glyph with no copy, and a glyph outside the runes is its name up to the first dot with nothing else read. Returns the message for a rune glyph's name that fits neither form.
     pub fn parse(name: &str) -> Result<Self, String> {
         let parts: Vec<&str> = name.split('.').collect();
         let (base, rest) = (parts[0], &parts[1..]);
@@ -218,11 +219,40 @@ impl GlyphName {
             .any(|part| part == LOCKED_ADJUSTMENT);
         Ok(parsed)
     }
+
+    /// The parse as one JSON object: `base`, `stance` (a string or null), `entry` and `exit` (a whole number or null), `adjustments` and `features` (lists of strings) and `locked` (a boolean), in that order.
+    pub fn json(&self) -> String {
+        let text = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map_or_else(|| "null".to_owned(), json_string)
+        };
+        let height = |value: &Option<String>| value.clone().unwrap_or_else(|| "null".to_owned());
+        format!(
+            "{{\"base\":{},\"stance\":{},\"entry\":{},\"exit\":{},\"adjustments\":{},\"features\":{},\"locked\":{}}}",
+            json_string(&self.base),
+            text(&self.stance),
+            height(&self.entry),
+            height(&self.exit),
+            json_list(&self.adjustments),
+            json_list(&self.features),
+            self.locked
+        )
+    }
+}
+
+/// A list of strings as one JSON array.
+pub fn json_list<S: AsRef<str>>(items: &[S]) -> String {
+    let parts: Vec<String> = items
+        .iter()
+        .map(|item| json_string(item.as_ref()))
+        .collect();
+    format!("[{}]", parts.join(","))
 }
 
 /// One step of a glyph's outline as the pen draws it, which the break-isolation check compares glyph by glyph.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Segment {
+pub enum Segment {
     Move(f32, f32),
     Line(f32, f32),
     Quad(f32, f32, f32, f32),
@@ -282,7 +312,7 @@ impl ShapedSlot {
     }
 }
 
-/// The run `slots` shape `text` into, as `shaping.Shaper.shape` reads them: refused, in its `AssertionError`'s words, when a slot moves vertically or the clusters run backward.
+/// The run `slots` shape `text` into: each slot's glyph id, cluster and position. Refused ([`Stop::Refused`]) when a slot moves vertically (`nonzero y_advance shaping 'text'`), and then when the clusters run backward (`non-monotonic clusters shaping 'text': (clusters)`).
 pub fn shaped_from_slots(text: &[char], slots: &[ShapedSlot]) -> Result<Shaped, Stop> {
     let shown: String = text.iter().collect();
     if slots.iter().any(|slot| slot.y_advance != 0) {
@@ -309,7 +339,7 @@ pub fn shaped_from_slots(text: &[char], slots: &[ShapedSlot]) -> Result<Shaped, 
     Ok(shaped)
 }
 
-/// Why a check stopped short of an answer: a modifier outside the vocabulary or a fact the font has no sidecar for (`UnknownModifier`), a pin that does not fit its text (a `ValueError`), or a shaping the shaper refuses (an `AssertionError`).
+/// Why a check stopped short of an answer: a modifier outside the vocabulary or a fact the font has no sidecar for (`Unknown`), a pin that does not fit its text (`Structural`), or a shaping the checker refuses (`Refused`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stop {
     Unknown(String),
@@ -317,7 +347,7 @@ pub enum Stop {
     Refused(String),
 }
 
-/// One font as the checker reads it: `check.CheckFont`.
+/// One font as the checker reads it: a shaper at HarfBuzz's default cluster level, the glyph order, its joins when the checker reads them (`cursive`), its GSUB feature tags, its outlines for the isolation check, drawn as asked, and the glyph-facts sidecar when one is given.
 pub struct CheckFont {
     file_name: String,
     data: Vec<u8>,
@@ -331,7 +361,7 @@ pub struct CheckFont {
     traits: HashSet<String>,
 }
 
-/// `last_glyph_covering`: the last slot whose cluster is at or before `position`.
+/// The last slot whose cluster is at or before `position`: the glyph that holds that character, as the left side of the junction after it. A position no slot covers is an error.
 fn last_covering(clusters: &[u32], position: usize) -> Result<usize, String> {
     let mut covering = None;
     for (index, cluster) in clusters.iter().enumerate() {
@@ -349,7 +379,7 @@ fn last_covering(clusters: &[u32], position: usize) -> Result<usize, String> {
     })
 }
 
-/// `first_glyph_covering`: the first slot of the cluster [`last_covering`] finds.
+/// The first slot of the cluster [`last_covering`] finds: the glyph that holds that character, as the right side of the junction before it.
 fn first_covering(clusters: &[u32], position: usize) -> Result<usize, String> {
     let last = last_covering(clusters, position)?;
     let mut first = last;
@@ -360,7 +390,7 @@ fn first_covering(clusters: &[u32], position: usize) -> Result<usize, String> {
 }
 
 impl CheckFont {
-    /// Opens the font at `path`: its glyph order and GSUB features, with its joins read from its `curs` lookups when `cursive` (refused, in `classify.py`'s words, when they are not what the checker reads), and the glyph-facts sidecar at `glyph_facts` when one is given.
+    /// Opens the font at `path`: its glyph order and GSUB features, with its joins read from its `curs` lookups when `cursive` (refused as [`JunctionClassifier::new`] says when they are not what the checker reads), and the glyph-facts sidecar at `glyph_facts` when one is given.
     pub fn open(path: &Path, glyph_facts: Option<&Path>, cursive: bool) -> Result<Self, String> {
         let shown = path.display();
         let data = std::fs::read(path).map_err(|error| format!("{shown}: {error}"))?;
@@ -422,7 +452,8 @@ impl CheckFont {
         self.classifier.is_some()
     }
 
-    fn name(&self, id: u32) -> &str {
+    /// The name of the glyph `id`, or the empty string for an id past the glyph order.
+    pub fn name(&self, id: u32) -> &str {
         self.glyph_names.get(id as usize).map_or("", String::as_str)
     }
 
@@ -430,7 +461,7 @@ impl CheckFont {
         shaped.ids.iter().map(|id| self.name(*id)).collect()
     }
 
-    /// Shapes `text` with the features `on` turned on, then `kern` off when `kern_off`, as `Shaper.shape` does, refusing a slot with a y advance and clusters out of order.
+    /// Shapes `text` with the features `on` turned on, then `kern` off when `kern_off`, refusing a slot with a y advance and clusters out of order ([`shaped_from_slots`]).
     pub fn shape(&mut self, text: &[char], on: &[String], kern_off: bool) -> Result<Shaped, Stop> {
         let on: Vec<&str> = on.iter().map(String::as_str).collect();
         let off: &[&str] = if kern_off { &["kern"] } else { &[] };
@@ -466,7 +497,7 @@ impl CheckFont {
     }
 
     /// The glyph's outline as the pen draws it, drawn once.
-    fn outline(&mut self, id: u32) -> Result<&[Segment], Stop> {
+    pub fn outline(&mut self, id: u32) -> Result<&[Segment], Stop> {
         if !self.outlines.contains_key(&id) {
             let font = skrifa::FontRef::new(&self.data)
                 .map_err(|error| Stop::Refused(format!("{}: {error}", self.file_name)))?;
@@ -490,8 +521,14 @@ impl CheckFont {
         Ok(&self.outlines[&id])
     }
 
-    fn glyph_facts(&self, name: &str) -> Option<&GlyphFacts> {
+    /// The sidecar's facts of the glyph `name`, or `None` when the font has no sidecar or the sidecar has no entry for it.
+    pub fn glyph_facts(&self, name: &str) -> Option<&GlyphFacts> {
         self.facts.as_ref()?.get(name)
+    }
+
+    /// Whether the font was given a glyph-facts sidecar.
+    pub fn has_sidecar(&self) -> bool {
+        self.facts.is_some()
     }
 
     fn needs_facts(&self, modifier: &str) -> Result<(), Stop> {
@@ -505,7 +542,7 @@ impl CheckFont {
     }
 }
 
-/// `modifier_holds`: whether `modifier` (without its `!`) holds of the shaped glyph. The vocabulary, in the order it is read: a trait (`half`, `alt`, or one the sidecar names), read from the sidecar; `entry` and `exit`; `en-yN` and `ex-yN`; `extended`, any `en-ext-N` or `ex-ext-N` adjustment; `en-ext-N`, `ex-ext-N`, `en-con-N`, `ex-con-N` and `en-trim-N`, that adjustment; `locked`, the ZWNJ-locked form; and a bound bitmap the sidecar names. Anything else, and a trait or bitmap on a font without a sidecar, is [`Stop::Unknown`].
+/// Whether `modifier` (without its `!`) holds of the shaped glyph. The vocabulary, in the order it is read: a trait (`half`, `alt`, or one the sidecar names), read from the sidecar; `entry` and `exit`; `en-yN` and `ex-yN`; `extended`, any `en-ext-N` or `ex-ext-N` adjustment; `en-ext-N`, `ex-ext-N`, `en-con-N`, `ex-con-N` and `en-trim-N`, that adjustment; `locked`, the ZWNJ-locked form; and a bound bitmap the sidecar names. Anything else, and a trait or bitmap on a font without a sidecar, is [`Stop::Unknown`].
 pub fn modifier_holds(font: &CheckFont, glyph: &GlyphName, modifier: &str) -> Result<bool, Stop> {
     if font.traits.contains(modifier) {
         font.needs_facts(modifier)?;
@@ -542,7 +579,7 @@ pub fn modifier_holds(font: &CheckFont, glyph: &GlyphName, modifier: &str) -> Re
             .is_some_and(|facts| facts.bitmap.as_deref() == Some(modifier)));
     }
     Err(Stop::Unknown(format!(
-        "unknown modifier .{modifier}: doc/data-expect.md lists the vocabulary (`check.MODIFIER_FORMS`)"
+        "unknown modifier .{modifier}: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)"
     )))
 }
 
@@ -568,7 +605,7 @@ fn heights(junction: &str) -> Vec<i64> {
         .collect()
 }
 
-/// `_try_interpretation`: checks one reading of a run's tokens and connections against its shaping, and returns the first failure, or `None`.
+/// Checks one reading of a run's tokens and connections against its shaping, and returns the first failure, or `None`: each token's glyph, its base, its `.∅`, its modifiers and, for a ligature, one glyph across its characters, in token order, then each connection in order. A reading whose tokens do not cover the text is [`Stop::Structural`].
 fn try_reading(
     font: &CheckFont,
     text: &[char],
@@ -683,7 +720,7 @@ fn token_glyphs(shaped: &Shaped, span: (usize, usize), offset: usize) -> Vec<usi
         .collect()
 }
 
-/// A slot as the isolation check's message lists it: Python's `repr` of `(name, (x_offset, y_offset, x_advance))`.
+/// A slot as the isolation check's message lists it: `(name, (x_offset, y_offset, x_advance))`, the name quoted by [`repr`].
 fn slot_repr(name: &str, position: (i32, i32, i32)) -> String {
     format!(
         "({}, ({}, {}, {}))",
@@ -702,7 +739,7 @@ fn slots_repr(slots: &[(u32, String, (i32, i32, i32))]) -> String {
     format!("[{}]", parts.join(", "))
 }
 
-/// `_check_break_isolation`: why a letter beside a non-join shapes differently when the run is split there, or `None`. A non-join is a `break` between two Quikscript letter tokens, or a `maybe` between two whose junction is a break; the run is reshaped with a buffer boundary at every non-join, and each letter beside one must have the same outlines and the same offsets and advances, both shapings with `kern` off. Boundary tokens (a space, a ZWNJ, an escaped character) are left out, since the font may change a letter beside them.
+/// Why a letter beside a non-join shapes differently when the run is split there, or `None`. A non-join is a `break` between two Quikscript letter tokens, or a `maybe` between two whose junction is a break; the run is reshaped with a buffer boundary at every non-join, and each letter beside one must have the same outlines and the same offsets and advances, both shapings with `kern` off. Boundary tokens (a space, a ZWNJ, an escaped character) are left out, since the font may change a letter beside them.
 fn check_break_isolation(
     font: &mut CheckFont,
     text: &[char],
@@ -801,7 +838,7 @@ fn check_break_isolation(
     Ok(None)
 }
 
-/// `check_run`: checks one run of a pin against its shaping in `font`, and returns why it fails, or `None`.
+/// Checks one run of a pin against its shaping in `font`, and returns why it fails, or `None`. A run with no text passes. A feature the run turns on that the font lacks fails the run before it is shaped. Otherwise each reading of the run's maybe-ligatures ([`Readings`]) is tried in order, every connection a maybe on a font checked for glyph identity only; the first that matches passes the run, unless the break-isolation check then fails it, and when none matches the failure lists every reading's. A reading that does not fit the text lists as `structural:`.
 pub fn check_run(
     font: &mut CheckFont,
     run: &PartitionedRun,
@@ -894,7 +931,7 @@ pub fn check_run(
     )))
 }
 
-/// A pin's status, `PinOutcome.status`, and the shaping refusal Python raises past it.
+/// A pin's status: `pass` or `fail`; `pending` for a pending pin that fails as expected and `pending-passes` for one that passes; `invalid` for a pin the vocabulary or the grammar rejects, pending or not; and `error` for a pin whose shaping the checker refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Pass,
@@ -918,7 +955,7 @@ impl Status {
     }
 }
 
-/// What [`check_pin`] found, `PinOutcome`'s fields: the pin's failures, its vocabulary and structural faults (which no pending mark excuses), the runs it checked, and each skipped run's line. A refused shaping stops the pin: its message is the one error, and nothing else is kept.
+/// What [`check_pin`] found: the pin's failures, its vocabulary and structural faults (which no pending mark excuses), the runs it checked, and each skipped run's line. A refused shaping stops the pin: its message is the one error, and nothing else is kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub errors: Vec<String>,
@@ -929,7 +966,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// `PinOutcome.status`, or [`Status::Error`] for a refused shaping.
+    /// The pin's [`Status`]: `error` for a refused shaping, then `invalid` for any fault, then the pending pair for a pending pin, and `pass` or `fail` otherwise.
     pub fn status(&self, pin: &Pin) -> Status {
         if self.refused {
             Status::Error
@@ -975,7 +1012,7 @@ impl Fonts {
     }
 }
 
-/// `check_pin`: checks every run of `pin` against the font its run names, skipping a run whose font is not given.
+/// Checks every run of `pin` against the font its run names, skipping a run whose font is not given. A pin that does not fit its text is one fault and nothing else is checked; a run's modifier outside the vocabulary or reading that does not fit is a fault of that run; a refused shaping stops the pin.
 pub fn check_pin(grammar: &Grammar, fonts: &mut Fonts, pin: &Pin) -> Outcome {
     let mut outcome = Outcome::default();
     let runs = match pin.runs_with_tokens(grammar) {
@@ -1069,7 +1106,7 @@ mod tests {
         );
     }
 
-    /// A cell label, `settle.cell_label`'s form, parses back to its stance, heights and adjustments whatever the adjustments: `test_validation_check.py`'s `ADJUSTMENTS`, over labels with and without each height.
+    /// A cell label, `settle.cell_label`'s form, parses back to its stance, heights and adjustments whatever the adjustments, over labels with and without each height. `engine/test_glyph_name_parser.py` feeds every label of the live spec through the same parse.
     #[test]
     fn a_cell_label_parses_back_to_its_parts() {
         let adjustments: [&[&str]; 6] = [
@@ -1149,7 +1186,7 @@ mod tests {
         );
     }
 
-    /// The mini bundle's Senior with a sidecar of `test_validation_check.py`'s `mini_font` fixture, written under `target/`.
+    /// The mini bundle's Senior with a sidecar that marks two glyphs isolated, gives one the `half` trait and another the `reaches-way-back` bitmap, written under `target/`.
     fn mini_font_with_facts(name: &str) -> CheckFont {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let directory = manifest.join("target/test-scratch").join(name);
@@ -1169,7 +1206,7 @@ mod tests {
         .expect("the mini font opens")
     }
 
-    /// Each modifier of the vocabulary reads the glyph's name or the sidecar, as `TestTheModifiers` in `test_validation_check.py` states it.
+    /// Each modifier of the vocabulary reads the glyph's name or the sidecar, and a modifier outside it is a vocabulary fault.
     #[test]
     fn each_modifier_reads_the_name_or_the_sidecar() {
         let font = mini_font_with_facts("modifiers");
@@ -1211,7 +1248,7 @@ mod tests {
                     modifier
                 ),
                 Err(Stop::Unknown(format!(
-                    "unknown modifier .{modifier}: doc/data-expect.md lists the vocabulary (`check.MODIFIER_FORMS`)"
+                    "unknown modifier .{modifier}: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)"
                 )))
             );
         }
@@ -1247,7 +1284,7 @@ mod tests {
         }
     }
 
-    /// A slot that moves vertically and clusters that run backward are refused in `shaping.Shaper.shape`'s words, the y advance first.
+    /// A slot that moves vertically and clusters that run backward are refused, the y advance first.
     #[test]
     fn a_shaping_that_moves_vertically_or_runs_backward_is_refused() {
         let text: Vec<char> = "ab".chars().collect();
@@ -1281,7 +1318,7 @@ mod tests {
     }
 
     #[test]
-    fn covering_reads_clusters_as_python_does() {
+    fn covering_finds_the_slot_that_holds_a_character() {
         let clusters = [0, 0, 2, 3];
         assert_eq!(last_covering(&clusters, 1), Ok(1));
         assert_eq!(first_covering(&clusters, 1), Ok(0));

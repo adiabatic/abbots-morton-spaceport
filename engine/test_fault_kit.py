@@ -16,9 +16,10 @@ import pytest
 from engine.pipeline import kern, manual_pins, run_build, spec_load
 from engine.review import store_lock
 from engine.review.landing import clone_tree
-from engine.tools import fault_kit, write_meter
+from engine.tools import fault_kit, pins_exec, write_meter
 from engine.tools.write_meter import Member, WriteReading
-from engine.validation import corpus
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 GATES = {
     "string-replay": {
@@ -495,24 +496,27 @@ def test_the_tree_is_the_work_tree_and_a_refresh_clones_only_what_moved(tmp_path
     assert (foreign / "work.txt").read_text() == "not the kit's\n"
 
 
-def test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature():
-    """`run_build` fails a build with no pin in scope, so each row's alphabet holds every Quikscript letter of some pin with a Senior run, which the gate then checks (`manual_pins.missing_letters`, #618's decision 59); it holds a ligature, since without one the formation lookup comes out empty and read-back fails the unfaulted build; and the switch accepts it."""
+def test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature(tmp_path):
+    """`run_build` fails a build with no pin in scope, so each row's alphabet holds every Quikscript letter of some pin with a Senior run, which the gate then checks (`manual_pins.missing_letters`, #618's decision 59); it holds a ligature, since without one the formation lookup comes out empty and read-back fails the unfaulted build; and the switch accepts it. The pins are the pin pages' as the checker's collector reads them (`pins_exec.check_pins`, given no font), from copies this test makes, so the pages are among the inputs it reads."""
     spec = spec_load.load_spec(
         spec_load.DEFAULT_RUNES_DIR, spec_load.DEFAULT_REGISTRY_PATH, spec_load.DEFAULT_SCHEMA_DIR
     )
     whole = manual_pins.spec_codepoints(spec)
+    for page in pins_exec.PIN_PAGES:
+        (tmp_path / page).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / page).write_bytes((REPO_ROOT / page).read_bytes())
     pins = [
         pin
-        for pin in corpus.read_pins()
-        if any(run["font"] == "senior" for run in pin.runs)
+        for pin in pins_exec.check_pins(tmp_path)
+        if any(run.font == "senior" for run in pin.runs)
         and any(ord(character) in manual_pins.QUIKSCRIPT_CODEPOINTS for character in pin.text)
-        and not manual_pins.missing_letters(pin, whole)
+        and not manual_pins.missing_letters(pin.text, whole)
     ]
     assert pins
     for row in fault_kit.load_manifest().rows:
         narrowed = spec_load.narrowed(spec, row.alphabet)
         alphabet = manual_pins.spec_codepoints(narrowed)
-        assert any(not manual_pins.missing_letters(pin, alphabet) for pin in pins), row.id
+        assert any(not manual_pins.missing_letters(pin.text, alphabet) for pin in pins), row.id
         assert any(rune.sequence for rune in narrowed.runes.values()), row.id
 
 

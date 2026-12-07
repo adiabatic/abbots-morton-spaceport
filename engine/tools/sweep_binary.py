@@ -1,8 +1,8 @@
-"""Build and spawn `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps and of the review corpus's scan and table diff. Its `main.rs` lists the subcommands and what each reads and writes. This module is the build-and-spawn half every caller of the binary shares; the callers hold their subcommands' requests and answers: `engine/tools/sweep_exec.py` the sweeps' and `shape`'s, `engine/review/review_scan.py` the review corpus's scan, `engine/review/table_diff.py` the review corpus's table diff, and `engine/tools/pins_exec.py` the pin checker's `check-pins` and `parse-expect`.
+"""Build and spawn `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, of the review corpus's scan and table diff, and of the `data-expect` pin checker. Its `main.rs` lists the subcommands and what each reads and writes. This module is the build-and-spawn half every caller of the binary shares; the callers hold their subcommands' requests and answers: `engine/tools/sweep_exec.py` the sweeps' and `shape`'s, `engine/review/review_scan.py` the review corpus's scan, `engine/review/table_diff.py` the review corpus's table diff, and `engine/tools/pins_exec.py` the pin checker's `check-pins`, `check-texts` and `parse-glyph-names`.
 
 The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked. `run` runs the binary to completion and returns its stdout; `run_reaped` also feeds it standard input from a thread, passes its progress lines on, and returns its peaks.
 
-The module imports no pipeline or review code, only the standard library and the leaves `harfbuzz_source` and `peak_rss`, so the review corpus build can import it without importing the sweeps' pipeline code. It is in the corpus's `review_code` component (`fingerprint.review_code_paths`) with the crate it builds.
+The module imports no pipeline or review code, only the standard library and the leaves `harfbuzz_source` and `peak_rss`, so the review corpus build and the root conftest can import it without importing the sweeps' pipeline code. It is in the corpus's `review_code` component (`fingerprint.review_code_paths`) and in gate:make-test's closure (`artifact_cycle.MAKE_TEST_ENGINE_FILES`) with the crate it builds.
 
 Run as `uv run python -m engine.tools.sweep_binary` (`make sweep-build`) to build the binary with cargo's output on the terminal.
 """
@@ -114,6 +114,12 @@ def ensure_built() -> None:
     if _BUILT:
         return
     cargo_build()
+    _BUILT = True
+
+
+def adopt_parent_build() -> None:
+    """Make `ensure_built` do nothing in this process: for a process whose parent ran `ensure_built` before starting it, an xdist worker of the font suite (the root conftest's `pytest_configure`), so the workers do not each run cargo under the relink lock. A rebuild by another process after that still waits on `spawn`'s shared lock, as it does after a process's own `ensure_built`."""
+    global _BUILT
     _BUILT = True
 
 

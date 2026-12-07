@@ -1,4 +1,4 @@
-//! The pin checker's two subcommands, which `engine/tools/pins_exec.py` runs and decodes: `check-pins`, which collects the pins of the pin pages ([`crate::pins`]) and checks each against the fonts it is given ([`crate::pin_check`]), and `parse-expect`, which parses expect strings with the grammar ([`crate::expect`]). Each answers one JSON document on one line.
+//! The pin checker's subcommands over the pin pages and the glyph names, which `engine/tools/pins_exec.py` runs and decodes: `check-pins`, which collects the pins of the pin pages ([`crate::pins`]) and checks each against the fonts it is given ([`crate::pin_check`]), its expect strings read with the grammar ([`crate::expect`]); and `parse-glyph-names`, which parses glyph names as the checker reads them ([`GlyphName::parse`]). The checker's shaping of texts outside the pages is [`crate::check_texts`]'s. Each answers one JSON document on one line.
 //!
 //! `ams-sweep check-pins <root> [--pages=a,b] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=<font>:<reason>]…` reads each page (by default [`crate::pins::PIN_PAGES`]) under `<root>`, a page's name in the answer and in each pin's `page:line` being the name it was given by. A Senior run shapes with `--senior=`, its joins read from the font's `curs` lookups unless `--glyphs-only` holds it to glyph identity, and its traits, bitmaps and isolated glyphs from the sidecar `--glyph-facts=` names; a Junior run shapes with `--junior=`, checked for glyph identity only. A run of a font not given is skipped, with the reason `--skip-reason=` gives that font (`senior` or `junior`), or `no <font> font`. The answer is [`PIN_ANSWER_FORMAT`]'s document, `{"format": …, "pins": [pin, …]}`, one entry a pin in page order and document order:
 //!
@@ -6,13 +6,13 @@
 //! - `features`: the features its own `data-stylistic-set` turns on, in order.
 //! - `runs`: its runs, each `{"font": "senior"|"junior", "text": …, "features": […]}`, the features those its descendants turn on, before the pin's own are added.
 //! - `pending`: its pending reason, or null.
-//! - `status`: `pass`, `fail`, `pending` (a pending pin that fails), `pending-passes`, `invalid` (a modifier outside the vocabulary, or an expect string that does not fit its text, pending or not), or `error` (a shaping the checker refuses, which `engine/validation/shaping.py` raises as an `AssertionError`).
-//! - `errors`, `vocabulary`: the failures and the vocabulary or structural faults, each a message in `engine/validation/check.py`'s words; an `error` pin's one message is in `errors`, with no vocabulary, no checked runs and no skipped runs.
+//! - `status`: [`crate::pin_check::Status`]'s name: `pass`, `fail`, `pending` (a pending pin that fails), `pending-passes`, `invalid` (a modifier outside the vocabulary, or an expect string that does not fit its text, pending or not), or `error` (a shaping the checker refuses).
+//! - `errors`, `vocabulary`: the failures and the vocabulary or structural faults, each a message [`crate::pin_check`] gives; an `error` pin's one message is in `errors`, with no vocabulary, no checked runs and no skipped runs.
 //! - `checked_runs`, `skipped_runs`: how many runs it checked, and a line for each run it skipped.
 //!
-//! `ams-sweep parse-expect <expressions>` reads a file, or standard input for `-`, each line one expect string as a JSON string, and answers [`EXPECT_ANSWER_FORMAT`]'s document, `{"format": …, "parses": [parse, …]}`, one entry a line: `{"tokens": […], "connections": […]}`, each token and connection an object with `parse_expect`'s keys in its order, or `{"error": …}` with the message `parse_expect` raises.
+//! `ams-sweep parse-glyph-names <names>` reads a file, or standard input for `-`, each line one glyph name as a JSON string, and answers [`GLYPH_NAME_ANSWER_FORMAT`]'s document, `{"format": …, "names": [name, …]}`, one entry a line: the parse's object ([`GlyphName::json`]), or `{"error": …}` with the parser's message for a rune glyph's name that fits neither of its forms.
 //!
-//! Every string of an answer is written as Python's `json.dumps` writes it, every character past ASCII escaped. Nothing fans out: one thread checks every pin, so the subcommand has no width to set.
+//! A line of `parse-glyph-names`' input that is not one JSON string exits 1, naming the line. Every string of an answer is written with every character past ASCII escaped as `\uXXXX`, one past the Basic Multilingual Plane as its surrogate pair. Nothing fans out: one thread does the work, so no subcommand here has a width to set.
 
 use std::path::Path;
 
@@ -20,14 +20,14 @@ use ams_kernel::emit::json_string;
 use serde_json::Value;
 
 use crate::expect::Grammar;
-use crate::pin_check::{CheckFont, Fonts, check_pin};
+use crate::pin_check::{CheckFont, Fonts, GlyphName, check_pin, json_list};
 use crate::pins::{PIN_PAGES, RunFont, read_pins};
 
 /// The `format` of a `check-pins` answer.
 pub const PIN_ANSWER_FORMAT: &str = "ams-pin-answer/1";
 
-/// The `format` of a `parse-expect` answer.
-pub const EXPECT_ANSWER_FORMAT: &str = "ams-expect-answer/1";
+/// The `format` of a `parse-glyph-names` answer.
+pub const GLYPH_NAME_ANSWER_FORMAT: &str = "ams-glyph-name-answer/1";
 
 /// What `check-pins` was asked for.
 #[derive(Debug, PartialEq, Eq)]
@@ -108,14 +108,6 @@ pub fn plan(rest: &[String]) -> Option<Plan<'_>> {
     })
 }
 
-fn json_list<S: AsRef<str>>(items: &[S]) -> String {
-    let parts: Vec<String> = items
-        .iter()
-        .map(|item| json_string(item.as_ref()))
-        .collect();
-    format!("[{}]", parts.join(","))
-}
-
 /// Collects and checks every pin as `plan` asks, and returns the answer document and its newline.
 pub fn check_pins(plan: &Plan<'_>) -> Result<String, String> {
     let grammar = Grammar::embedded()?;
@@ -180,34 +172,30 @@ pub fn check_pins(plan: &Plan<'_>) -> Result<String, String> {
     ))
 }
 
-/// Parses each line of `input`, a JSON string, and returns the answer document and its newline. A line that is not a JSON string is an error naming it.
-pub fn parse_expressions(input: &str) -> Result<String, String> {
-    let grammar = Grammar::embedded()?;
-    let mut entries = Vec::new();
+/// Each line of `input` as the JSON string it holds; a line that is not one is an error naming it.
+fn json_lines(input: &str) -> Result<Vec<String>, String> {
+    let mut strings = Vec::new();
     for (number, line) in (1usize..).zip(input.lines()) {
-        let Ok(Value::String(expression)) = serde_json::from_str::<Value>(line) else {
+        let Ok(Value::String(string)) = serde_json::from_str::<Value>(line) else {
             return Err(format!("line {number} is not one JSON string"));
         };
-        entries.push(match grammar.parse(&expression) {
-            Ok(parse) => {
-                let tokens: Vec<String> = parse.tokens.iter().map(|token| token.json()).collect();
-                let connections: Vec<String> = parse
-                    .connections
-                    .iter()
-                    .map(|connection| connection.json())
-                    .collect();
-                format!(
-                    "{{\"tokens\":[{}],\"connections\":[{}]}}",
-                    tokens.join(","),
-                    connections.join(",")
-                )
-            }
-            Err(error) => format!("{{\"error\":{}}}", json_string(&error)),
-        });
+        strings.push(string);
     }
+    Ok(strings)
+}
+
+/// Parses each line of `input`, a glyph name as a JSON string, and returns the answer document and its newline. A line that is not a JSON string is an error naming it.
+pub fn parse_glyph_names(input: &str) -> Result<String, String> {
+    let entries: Vec<String> = json_lines(input)?
+        .iter()
+        .map(|name| match GlyphName::parse(name) {
+            Ok(parsed) => parsed.json(),
+            Err(error) => format!("{{\"error\":{}}}", json_string(&error)),
+        })
+        .collect();
     Ok(format!(
-        "{{\"format\":{},\"parses\":[{}]}}\n",
-        json_string(EXPECT_ANSWER_FORMAT),
+        "{{\"format\":{},\"names\":[{}]}}\n",
+        json_string(GLYPH_NAME_ANSWER_FORMAT),
         entries.join(",")
     ))
 }
@@ -275,16 +263,29 @@ mod tests {
     }
 
     #[test]
-    fn expressions_parse_one_a_line() {
-        let answer =
-            parse_expressions("\"·Pea ~x~ ·Tea\"\n\"·Pea·Tea\"\n").expect("two JSON strings");
+    fn glyph_names_parse_one_a_line() {
+        let answer = parse_glyph_names(
+            "\"qsTea.full.en-y0.ex-y5.ex-con-2.ss06\"\n\"qsTea.ss03_ss05.noentry\"\n\"qsTea.ss03.half\"\n\"uni200C\"\n",
+        )
+        .expect("four JSON strings");
         let document: Value = serde_json::from_str(&answer).expect("the answer is JSON");
-        assert_eq!(document["format"], EXPECT_ANSWER_FORMAT);
-        assert_eq!(document["parses"][0]["connections"][0]["y"], 5);
+        assert_eq!(document["format"], GLYPH_NAME_ANSWER_FORMAT);
         assert_eq!(
-            document["parses"][1]["error"],
-            "Expected connection operator at pos 4: '·Tea'"
+            document["names"][0],
+            serde_json::json!({"base": "qsTea", "stance": "full", "entry": 0, "exit": 5, "adjustments": ["ex-con-2"], "features": ["ss06"], "locked": false})
         );
-        assert!(parse_expressions("·Pea\n").is_err());
+        assert_eq!(
+            document["names"][1],
+            serde_json::json!({"base": "qsTea", "stance": null, "entry": null, "exit": null, "adjustments": [], "features": ["ss03", "ss05"], "locked": true})
+        );
+        assert_eq!(
+            document["names"][2]["error"],
+            "'qsTea.ss03.half' is a raw glyph's copy with parts after its sets and lock"
+        );
+        assert_eq!(document["names"][3]["base"], "uni200C");
+        assert_eq!(
+            parse_glyph_names("qsTea\n"),
+            Err("line 1 is not one JSON string".to_owned())
+        );
     }
 }

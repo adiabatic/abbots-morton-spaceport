@@ -1,23 +1,23 @@
-"""The any-of `data-expect` regression checks: each test gives a text and the expect strings any one of which its shaping must match, checked against the Senior under site/ by the checker the pin items use (`engine/validation/check.py`, `assert_expect_any`).
+"""The any-of `data-expect` regression checks: each test gives a text and the expect strings any one of which its shaping must match, checked against the Senior under site/ by the checker the pin items use (`pins_exec.TextChecker.assert_expect_any`, which runs `engine/sweep-rs/src/check_texts.rs`).
 
-The root conftest publishes the fonts into site/ at the start of the session (`pin_fonts`).
+The root conftest publishes the fonts into site/ at the start of the session (`senior_checker`).
 """
 
 from collections.abc import Sequence
 
 import pytest
 
-from engine.validation.check import CheckFont, assert_expect_any
-from engine.validation.expect import CHAR_TO_GLYPH
+from engine.tools import pins_exec
+from engine.tools.pins_exec import TextChecker
 
 ZWNJ = "‌"
-_CHARS = {name: char for char, name in CHAR_TO_GLYPH.items()}
-_FONT: dict[str, CheckFont] = {}
+_CHARS = pins_exec.glyph_characters()
+_FONT: dict[str, TextChecker] = {}
 
 
 @pytest.fixture(autouse=True, scope="module")
-def _senior(pin_fonts: dict[str, CheckFont]) -> None:
-    _FONT["senior"] = pin_fonts["senior"]
+def _senior(senior_checker: TextChecker) -> None:
+    _FONT["senior"] = senior_checker
 
 
 def _qs_text(*parts: str) -> str:
@@ -43,7 +43,7 @@ def _family_to_label(family: str) -> str:
 
 
 def _assert_expect_any(text: str, expects: Sequence[str]) -> None:
-    assert_expect_any(_FONT["senior"], text, expects)
+    _FONT["senior"].assert_expect_any(text, expects)
 
 
 def test_see_ooze_is_sensible():

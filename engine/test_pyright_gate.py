@@ -10,6 +10,7 @@ import pytest
 from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths
 from engine.tools import pyright_gate as pg
+from engine.tools import sweep_binary
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -213,7 +214,7 @@ class _RootStubConfig:
         self.invocation_params = SimpleNamespace(dir=ROOT)
         self._dist = dist
         if worker:
-            self.workerinput = {"workerid": "gw0"}
+            self.workerinput: dict[str, object] = {"workerid": "gw0"}
             self.workeroutput: dict = {}
 
     def getoption(self, name: str, default: object = None) -> object:
@@ -242,7 +243,7 @@ def _drive_sessionfinish(
 
 
 class TestWhenTheCheckIsJoined:
-    """Drive the root conftest's `pytest_configure` and `pytest_sessionfinish` on the plugin object pytest loaded (`_loaded_conftest` in engine/test_memory_budget.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, and the conftest's `subprocess` is stubbed to record the font publish instead of running it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
+    """Drive the root conftest's `pytest_configure` and `pytest_sessionfinish` on the plugin object pytest loaded (`_loaded_conftest` in engine/test_memory_budget.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, the conftest's `subprocess` is stubbed to record the font publish instead of running it, and `sweep_binary.ensure_built` and `sweep_binary.adopt_parent_build` to record the sweep binary's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
 
     @pytest.fixture
     def root(self, pytestconfig: pytest.Config, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -261,6 +262,8 @@ class TestWhenTheCheckIsJoined:
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=fake_run))
+        monkeypatch.setattr(sweep_binary, "ensure_built", lambda: spawned.append(["cargo", "build"]))
+        monkeypatch.setattr(sweep_binary, "adopt_parent_build", lambda: spawned.append(["adopt"]))
         return spawned
 
     def _begin(self, monkeypatch: pytest.MonkeyPatch, check: _FakeCheck | None) -> None:
@@ -311,16 +314,44 @@ class TestWhenTheCheckIsJoined:
     def test_a_run_that_publishes_the_fonts_still_fast_fails_before_the_workers_spawn(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
     ):
-        """When the run publishes the fonts (`make test FORCE=1`), the check runs alongside the publish and a red check raises before any worker starts. Nothing is deferred to session end. The publish is the one child the run spawns, and it never asks for the Senior's build."""
+        """When the run publishes the fonts (`make test FORCE=1`), the check runs alongside the publish and the sweep binary's build, and a red check raises before any worker starts. Nothing is deferred to session end. The publish and the build are the two children the run spawns, and the publish never asks for the Senior's build."""
         check = _FakeCheck(1)
         self._begin(monkeypatch, check)
         with pytest.raises(pytest.UsageError):
             root.pytest_configure(_RootStubConfig("test/", "site/"))
-        assert len(builds) == 1 and "engine.tools.build_fonts" in builds[0]
+        assert len(builds) == 2 and "engine.tools.build_fonts" in builds[0]
         assert "--build" not in builds[0]
+        assert builds[1] == ["cargo", "build"]
         assert check.waits == 1
         assert root._deferred_pyright == []
+        assert root._font_cache == {"_published": True, "_sweep_built": True}
+        node = SimpleNamespace(workerinput={})
+        root.pytest_configure_node(node)
+        assert node.workerinput == {root.SWEEP_BUILT_INPUT: True}
+
+    def test_a_run_that_reaches_no_pin_page_publishes_but_builds_no_binary(
+        self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
+    ):
+        """A run whose targets hold no pin page (`pytest test/test_outlines.py`) publishes the fonts and never runs cargo, so it starts no worker with the binary built; a run of `site/` or of one pin page builds it."""
+        self._begin(monkeypatch, _FakeCheck(0))
+        root.pytest_configure(_RootStubConfig("test/test_outlines.py"))
+        assert len(builds) == 1 and "engine.tools.build_fonts" in builds[0]
         assert root._font_cache == {"_published": True}
+        for targets in (("site/",), ("site/the-manual.html::12:x",), (".",)):
+            assert root._collects_pin_pages(_RootStubConfig(*targets)), targets
+        for targets in (("engine/",), ("test/",), ("site/print.typ",), ("engine/review/static/index.html",)):
+            assert not root._collects_pin_pages(_RootStubConfig(*targets)), targets
+
+    def test_only_the_pin_pages_are_collected_as_pins(
+        self, root: ModuleType, builds: list[list[str]], tmp_path
+    ):
+        """The pin pages are the crate's (`pins_exec.PIN_PAGES`) under the repository; any other file named like one, the review app's `index.html` among them, is not collected as pins, so the engine suite's collection runs no binary and no strict scan of markup that is not a pin page."""
+        assert root._pin_pages() == [ROOT / "site" / "index.html", ROOT / "site" / "the-manual.html"]
+        other = tmp_path / "index.html"
+        other.write_text("<div class=x></div>\n")
+        for path in (ROOT / "engine" / "review" / "static" / "index.html", other):
+            assert root.pytest_collect_file(parent=None, file_path=path) is None
+        assert builds == []
 
     def test_a_stale_senior_fails_the_font_suite_with_the_build_commands_message_and_abandons_the_check(
         self, root: ModuleType, monkeypatch: pytest.MonkeyPatch
@@ -336,10 +367,16 @@ class TestWhenTheCheckIsJoined:
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=fake_run))
+        monkeypatch.setattr(
+            sweep_binary, "ensure_built", lambda: pytest.fail("the binary built after a refused publish")
+        )
         with pytest.raises(pytest.UsageError, match="uv run python -m engine.pipeline.run_build"):
             root.pytest_configure(_RootStubConfig("test/", "site/"))
         assert (check.waits, check.abandons) == (0, 1)
         assert root._font_cache == {}
+        node = SimpleNamespace(workerinput={})
+        root.pytest_configure_node(node)
+        assert node.workerinput == {}
 
     def test_a_worker_begins_no_check_and_still_reports_its_peak(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
@@ -351,6 +388,10 @@ class TestWhenTheCheckIsJoined:
         assert builds == []
         assert root._deferred_pyright == []
         assert root._font_cache == {"_published": True}
+        built = _RootStubConfig("test/", worker=True)
+        built.workerinput[root.SWEEP_BUILT_INPUT] = True
+        root.pytest_configure(built)
+        assert builds == [["adopt"]]
         session = SimpleNamespace(config=config, exitstatus=pytest.ExitCode.OK)
         gen = root.pytest_sessionfinish(session=session, exitstatus=pytest.ExitCode.OK)
         next(gen)

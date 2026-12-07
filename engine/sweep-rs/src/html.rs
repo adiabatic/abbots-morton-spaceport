@@ -9,7 +9,7 @@
 //!
 //! What it refuses, each with the line it starts on: a tag, comment, doctype, script or style that the page ends inside; a `<` that starts none of the above (`<!` before anything else, `<?`, `<` before a space or a digit); an attribute that is malformed, unquoted, not preceded by whitespace, or given twice; an end tag with anything but its name; a reference without its `;`, a named reference outside [`NAMED`], and a numeric one that names no character or a control character.
 //!
-//! A line is counted at each `\n`, and [`read_page`] reads a page as UTF-8 with each `\r\n` and lone `\r` read as `\n`, as Python's `Path.read_text` does.
+//! A line is counted at each `\n`, and [`read_page`] reads a page as UTF-8 with each `\r\n` and lone `\r` read as `\n`.
 
 use std::path::Path;
 

@@ -1,4 +1,4 @@
-//! The `data-expect` corpus: the pages that carry pins ([`PIN_PAGES`]), the collector that reads each pin with its text split into runs ([`collect_pins`]), and the split of a pin's tokens among its runs ([`Pin::runs_with_tokens`]). It restates `engine/validation/corpus.py`'s `DataExpectCollector` over the scanner [`crate::html`], which reads the pages the project writes and refuses what they do not hold.
+//! The `data-expect` corpus: the pages that carry pins ([`PIN_PAGES`]), the collector that reads each pin with its text split into runs ([`collect_pins`]), and the split of a pin's tokens among its runs ([`Pin::runs_with_tokens`]). It reads the pages through the scanner [`crate::html`], which reads the HTML the project writes and refuses what the pages do not hold.
 //!
 //! A pin is a `<td>`, `<span>` or `<dd>` element that carries a `data-expect` attribute, or a `data-expect-noncanonically` one when it has no `data-expect`, whose value is not empty or whitespace. A pin inside another pin is part of the outer pin's text and is not collected on its own. The pin's text is split into runs, each a stretch shaped with one font and one feature set: a descendant `<td>`, `<span>` or `<dd>` whose class list holds `force-junior` starts a Junior run, one with a `data-stylistic-set` starts a run with those stylistic sets (`"2 10"` is `ss02` and `ss10`), and each run carries the sets of every descendant still open around it. Text outside every `force-junior` descendant is Senior. The pin's own `data-stylistic-set` turns its sets on for every run ([`Pin::runs_with_tokens`]). An end tag that does not close the innermost open descendant is ignored, so a pin whose element is never closed is not collected. A pin is pending when it carries [`PENDING_ATTRIBUTE`] with a value.
 
@@ -57,7 +57,7 @@ pub struct Pin {
     pub pending: Option<String>,
 }
 
-/// Adds `feature` to `features` unless it is there, as a Python dict keeps a key's first place.
+/// Adds `feature` to `features` unless it is there, so each feature keeps the place it first took.
 fn add_feature(features: &mut Vec<String>, feature: String) {
     if !features.contains(&feature) {
         features.push(feature);
@@ -94,7 +94,7 @@ impl Pin {
     }
 }
 
-/// `partition_by_runs`: each token goes to the run that holds its characters, a variation selector going with the token before it, and each connection between two tokens of one run to that run; a connection between runs is dropped, since each run is shaped on its own. Returns the message `partition_by_runs` raises when a token straddles two runs, a run's tokens are not contiguous, or the characters and tokens do not line up.
+/// Each token goes to the run that holds its characters, a variation selector going with the token before it, and each connection between two tokens of one run to that run; a connection between runs is dropped, since each run is shaped on its own. Returns a message when a token straddles two runs, a run's tokens are not contiguous, or the characters and tokens do not line up.
 pub fn partition_by_runs(
     runs: &[Run],
     tokens: &[Token],
@@ -193,7 +193,7 @@ struct PinStart {
     pending: Option<String>,
 }
 
-/// One collected element, `PinCell`'s fields.
+/// One collected element: its whole text, its expect string, its line, its own `data-stylistic-set`, its runs and its pending reason.
 struct Cell {
     text: String,
     expect: String,
@@ -203,7 +203,7 @@ struct Cell {
     pending: Option<String>,
 }
 
-/// `DataExpectCollector`.
+/// The collector the module docstring describes.
 #[derive(Default)]
 struct Collector {
     cells: Vec<Cell>,
@@ -362,7 +362,7 @@ impl Handler for Collector {
     }
 }
 
-/// `collect_pins`: the pins of one page's HTML, `page` being its name in messages, in document order, leaving out each element whose expect attribute is empty or whitespace. A page the scanner refuses is an error naming the page and the line.
+/// The pins of one page's HTML, `page` being its name in messages, in document order, leaving out each element whose expect attribute is empty or whitespace. A page the scanner refuses is an error naming the page and the line.
 pub fn collect_pins(page: &str, html_text: &str) -> Result<Vec<Pin>, String> {
     let mut collector = Collector::default();
     html::tokenize(html_text, &mut collector)
@@ -383,7 +383,7 @@ pub fn collect_pins(page: &str, html_text: &str) -> Result<Vec<Pin>, String> {
         .collect())
 }
 
-/// `read_pins`: the pins of each page under `root`, page by page.
+/// The pins of each page under `root`, page by page.
 pub fn read_pins(root: &Path, pages: &[String]) -> Result<Vec<Pin>, String> {
     let mut pins = Vec::new();
     for page in pages {
@@ -417,7 +417,7 @@ mod tests {
         }
     }
 
-    /// A nested run keeps the stylistic sets of the descendants still open around it, as `test_collector_keeps_enclosing_stylistic_set_on_nested_runs` states.
+    /// A nested run keeps the stylistic sets of the descendants still open around it.
     #[test]
     fn nested_runs_keep_the_enclosing_sets() {
         use RunFont::{Junior, Senior};
@@ -516,7 +516,7 @@ mod tests {
         );
     }
 
-    /// The pins of `html`'s markup page, read from disk: the two outside the comment, at the lines Python gives them, with the stylistic set of the second.
+    /// The pins of `html`'s markup page, read from disk: the two outside the comment, at their lines, with the stylistic set of the second.
     #[test]
     fn pins_read_from_a_page_keep_their_lines() {
         let root = crate::html::tests::markup_page("markup-pins");

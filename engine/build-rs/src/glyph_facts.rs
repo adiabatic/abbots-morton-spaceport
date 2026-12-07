@@ -1,4 +1,4 @@
-//! The glyph-facts sidecar, `Senior.glyph-facts.json` (`glyph_facts.document` and `glyph_facts.write`): for every glyph the chain mints, the facts its name does not carry, which the `data-expect` checker (`engine/validation/check.py`) reads beside the font to check a pin's modifiers.
+//! The glyph-facts sidecar, `Senior.glyph-facts.json` (`glyph_facts.document` and `glyph_facts.write`): for every glyph the chain mints, the facts its name does not carry, which the `data-expect` checker (`read_glyph_facts` in `engine/sweep-rs/src/pin_check.rs`) reads beside the font to check a pin's modifiers.
 //!
 //! An entry holds `traits`, its stance's traits sorted with no repeat, which a trait modifier such as `.half` or `.alt` asks for; `bitmap`, the sibling drawing its plan binds, which a modifier naming that drawing asks for (`.reaches-way-back`); and `isolated`, true for the glyph of a rune's isolated cell ([`crate::surface::isolated_cell`]) and for the bare cmap glyph, the two glyphs a token's `.∅` accepts as the isolated form. A key is left out where its value is empty or false. The entries are, a later one under one name replacing an earlier one:
 //!

@@ -97,8 +97,10 @@ def _relative(paths) -> list[str]:
 
 
 def test_every_review_module_the_build_reaches_is_stamped():
+    """Every engine/review module the build reaches is hashed, and so is every engine/validation module it reaches, the shaper and the junction classifier, since no other component holds them."""
     stamped = set(fingerprint.review_code_paths(REPO_ROOT))
-    unstamped = _relative(_reached_files_under(REVIEW_DIR) - stamped)
+    assert _reached_files_under(VALIDATION_DIR), "the corpus build no longer reaches engine/validation"
+    unstamped = _relative((_reached_files_under(REVIEW_DIR) | _reached_files_under(VALIDATION_DIR)) - stamped)
     assert unstamped == [], (
         "these modules run in the corpus build but review_code does not hash them, so an edit "
         "to them would leave the corpus stale — remove them from REVIEW_NON_BUILD_MODULES: "
