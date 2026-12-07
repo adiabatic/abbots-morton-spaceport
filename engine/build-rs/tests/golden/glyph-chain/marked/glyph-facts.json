@@ -1,0 +1,80 @@
+{
+ "format": "ams-glyph-facts/1",
+ "glyphs": {
+  "periodcentered": {},
+  "periodcentered.lowered": {},
+  "qsDay": {
+   "isolated": true
+  },
+  "qsDay.noentry": {},
+  "qsDay.sole": {
+   "isolated": true
+  },
+  "qsDay.sole.en-y0": {
+   "bitmap": "reach"
+  },
+  "qsDay.sole.en-y0.ex-y0": {
+   "bitmap": "reach"
+  },
+  "qsDay.sole.ex-y0": {},
+  "qsDay.sole.ex-y0.locked": {},
+  "qsDay.sole.locked": {},
+  "qsDay.ss10": {},
+  "qsDay_qsUtter": {
+   "isolated": true
+  },
+  "qsDay_qsUtter.full": {
+   "isolated": true
+  },
+  "qsDay_qsUtter.noentry": {},
+  "qsIt": {
+   "isolated": true
+  },
+  "qsIt.noentry": {},
+  "qsIt.sole": {
+   "isolated": true
+  },
+  "qsIt.sole.en-y0": {},
+  "qsIt.sole.en-y0.ex-y0": {},
+  "qsIt.sole.ex-y0": {},
+  "qsIt.sole.ex-y0.locked": {},
+  "qsIt.sole.locked": {},
+  "qsIt.ss10": {},
+  "qsNo": {
+   "isolated": true
+  },
+  "qsNo.loop": {
+   "isolated": true
+  },
+  "qsNo.loop.en-y0": {},
+  "qsNo.loop.en-y0.ex-y0": {},
+  "qsNo.loop.ex-y0": {},
+  "qsNo.loop.ex-y0.locked": {},
+  "qsNo.loop.locked": {},
+  "qsNo.noentry": {},
+  "qsNo.ss10": {},
+  "qsTea": {
+   "isolated": true
+  },
+  "qsTea.full": {
+   "isolated": true
+  },
+  "qsTea.full.en-y0": {},
+  "qsTea.full.en-y0.ex-y0": {},
+  "qsTea.full.ex-y0": {},
+  "qsTea.full.ex-y0.locked": {},
+  "qsTea.full.locked": {},
+  "qsTea.noentry": {},
+  "qsTea.ss10": {},
+  "qsUtter": {
+   "isolated": true
+  },
+  "qsUtter.noentry": {},
+  "qsUtter.sole": {
+   "isolated": true
+  },
+  "qsUtter.sole.en-y0": {},
+  "qsUtter.sole.locked": {},
+  "qsUtter.ss10": {}
+ }
+}

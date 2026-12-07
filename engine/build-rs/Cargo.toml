@@ -9,8 +9,15 @@ name = "ams-build"
 path = "src/main.rs"
 
 [dependencies]
-# The kernel, by path, for settlement and the late-formation guard, which this binary calls in process.
+# The kernel, by path, for settlement, the late-formation guard and the kern stage's resolution, which this binary calls in process.
 ams-kernel = { path = "../kernel-rs" }
+# The glyph chain's request and the windows heads it reads (`glyph_chain.rs`, `tables.rs`), the version the kernel already links, so the lock gains no crate. `preserve_order` keeps a JSON object's keys in their written order, which the request's mappings carry meaning in (a variation selector's runes, and the `kern` payload the kernel's reader takes back in its order); the kernel enables the same feature. A head line is read as it streams through serde's traits, which serde_json already links.
+serde_json = { version = "1", features = ["preserve_order"] }
+serde = "1"
+# The head file's SHA-256 (`tables.rs`), the version and features the kernel already links, so the lock gains no crate; the kernel's own wrapper is private to it.
+sha2 = { version = "0.11", default-features = false }
+# Inflate for a windows head file (`gzip.rs`, which frames the member and checks its CRC-32 itself): the pure-Rust deflate decoder the sweep crate also uses, which forbids unsafe code, with `adler2` its only dependency.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 [dev-dependencies]
 # The kernel's hand-written spec dumps (`ams_kernel::index::fixtures`), which the tests settle over. The feature reaches only dev targets.

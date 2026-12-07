@@ -1,0 +1,694 @@
+{
+ "format": "ams-kern-classes/2",
+ "leading": {
+  "period": "period",
+  "periodcentered": "periodcentered",
+  "periodcentered.lowered": "periodcentered.lowered",
+  "qsAngleParenLeft": "qsAngleParenLeft",
+  "qsDay.sole": "qsDay[sole entry=none]",
+  "qsDay.sole.en-y0": "qsDay[sole entry=baseline]",
+  "qsDay.sole.locked": "qsDay[sole entry=none]",
+  "qsDay.ss10": "qsDay[sole entry=none]",
+  "qsDay_qsUtter.full": "qsDay_qsUtter",
+  "qsIt.sole": "qsIt",
+  "qsIt.sole.en-y0": "qsIt",
+  "qsIt.sole.locked": "qsIt",
+  "qsIt.ss10": "qsIt",
+  "qsNo.loop": "qsNo",
+  "qsNo.loop.en-y0": "qsNo",
+  "qsNo.loop.locked": "qsNo",
+  "qsNo.ss10": "qsNo",
+  "qsTea.full": "qsTea",
+  "qsTea.full.en-y0": "qsTea",
+  "qsTea.full.locked": "qsTea",
+  "qsTea.ss10": "qsTea",
+  "qsUtter.sole": "qsUtter",
+  "qsUtter.sole.en-y0": "qsUtter",
+  "qsUtter.sole.locked": "qsUtter",
+  "qsUtter.ss10": "qsUtter",
+  "quotedblleft": "quotedblleft"
+ },
+ "following": {
+  "period": "period",
+  "periodcentered": "periodcentered",
+  "periodcentered.lowered": "periodcentered.lowered",
+  "qsAngleParenLeft": "qsAngleParenLeft",
+  "qsDay.sole": "qsDay",
+  "qsDay.sole.ex-y0": "qsDay",
+  "qsDay.sole.ex-y0.locked": "qsDay",
+  "qsDay.sole.locked": "qsDay",
+  "qsDay.ss10": "qsDay",
+  "qsDay_qsUtter.full": "qsDay_qsUtter",
+  "qsIt.sole": "qsIt",
+  "qsIt.sole.ex-y0": "qsIt",
+  "qsIt.sole.ex-y0.locked": "qsIt",
+  "qsIt.sole.locked": "qsIt",
+  "qsIt.ss10": "qsIt",
+  "qsNo.loop": "qsNo",
+  "qsNo.loop.ex-y0": "qsNo",
+  "qsNo.loop.ex-y0.locked": "qsNo",
+  "qsNo.loop.locked": "qsNo",
+  "qsNo.ss10": "qsNo",
+  "qsTea.full": "qsTea",
+  "qsTea.full.ex-y0": "qsTea",
+  "qsTea.full.ex-y0.locked": "qsTea",
+  "qsTea.full.locked": "qsTea",
+  "qsTea.ss10": "qsTea",
+  "qsUtter.sole": "qsUtter",
+  "qsUtter.sole.locked": "qsUtter",
+  "qsUtter.ss10": "qsUtter",
+  "quotedblleft": "quotedblleft"
+ },
+ "values": [
+  [
+   "qsTea",
+   "qsTea",
+   0
+  ],
+  [
+   "qsTea",
+   "qsDay",
+   0
+  ],
+  [
+   "qsTea",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "qsTea",
+   "qsNo",
+   0
+  ],
+  [
+   "qsTea",
+   "qsIt",
+   0
+  ],
+  [
+   "qsTea",
+   "qsUtter",
+   0
+  ],
+  [
+   "qsTea",
+   "period",
+   0
+  ],
+  [
+   "qsTea",
+   "periodcentered",
+   0
+  ],
+  [
+   "qsTea",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "qsTea",
+   "quotedblleft",
+   0
+  ],
+  [
+   "qsTea",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "qsTea",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "qsDay",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "qsNo",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "qsIt",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "qsUtter",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "period",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "periodcentered",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "quotedblleft",
+   0
+  ],
+  [
+   "qsDay[sole entry=baseline]",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "qsTea",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "qsDay",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "qsNo",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "qsIt",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "qsUtter",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "period",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "periodcentered",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "quotedblleft",
+   0
+  ],
+  [
+   "qsDay[sole entry=none]",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "qsTea",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "qsDay",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "qsNo",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "qsIt",
+   -1
+  ],
+  [
+   "qsDay_qsUtter",
+   "qsUtter",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "period",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "periodcentered",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "quotedblleft",
+   0
+  ],
+  [
+   "qsDay_qsUtter",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "qsNo",
+   "qsTea",
+   0
+  ],
+  [
+   "qsNo",
+   "qsDay",
+   0
+  ],
+  [
+   "qsNo",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "qsNo",
+   "qsNo",
+   0
+  ],
+  [
+   "qsNo",
+   "qsIt",
+   0
+  ],
+  [
+   "qsNo",
+   "qsUtter",
+   0
+  ],
+  [
+   "qsNo",
+   "period",
+   0
+  ],
+  [
+   "qsNo",
+   "periodcentered",
+   0
+  ],
+  [
+   "qsNo",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "qsNo",
+   "quotedblleft",
+   0
+  ],
+  [
+   "qsNo",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "qsIt",
+   "qsTea",
+   -1
+  ],
+  [
+   "qsIt",
+   "qsDay",
+   0
+  ],
+  [
+   "qsIt",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "qsIt",
+   "qsNo",
+   0
+  ],
+  [
+   "qsIt",
+   "qsIt",
+   0
+  ],
+  [
+   "qsIt",
+   "qsUtter",
+   0
+  ],
+  [
+   "qsIt",
+   "period",
+   1
+  ],
+  [
+   "qsIt",
+   "periodcentered",
+   0
+  ],
+  [
+   "qsIt",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "qsIt",
+   "quotedblleft",
+   0
+  ],
+  [
+   "qsIt",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "qsUtter",
+   "qsTea",
+   0
+  ],
+  [
+   "qsUtter",
+   "qsDay",
+   0
+  ],
+  [
+   "qsUtter",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "qsUtter",
+   "qsNo",
+   0
+  ],
+  [
+   "qsUtter",
+   "qsIt",
+   -1
+  ],
+  [
+   "qsUtter",
+   "qsUtter",
+   0
+  ],
+  [
+   "qsUtter",
+   "period",
+   0
+  ],
+  [
+   "qsUtter",
+   "periodcentered",
+   0
+  ],
+  [
+   "qsUtter",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "qsUtter",
+   "quotedblleft",
+   0
+  ],
+  [
+   "qsUtter",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "period",
+   "qsTea",
+   -2
+  ],
+  [
+   "period",
+   "qsDay",
+   0
+  ],
+  [
+   "period",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "period",
+   "qsNo",
+   0
+  ],
+  [
+   "period",
+   "qsIt",
+   -1
+  ],
+  [
+   "period",
+   "qsUtter",
+   0
+  ],
+  [
+   "period",
+   "period",
+   0
+  ],
+  [
+   "period",
+   "periodcentered",
+   0
+  ],
+  [
+   "period",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "period",
+   "quotedblleft",
+   0
+  ],
+  [
+   "period",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "periodcentered",
+   "qsTea",
+   0
+  ],
+  [
+   "periodcentered",
+   "qsDay",
+   0
+  ],
+  [
+   "periodcentered",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "periodcentered",
+   "qsNo",
+   0
+  ],
+  [
+   "periodcentered",
+   "qsIt",
+   0
+  ],
+  [
+   "periodcentered",
+   "qsUtter",
+   0
+  ],
+  [
+   "periodcentered",
+   "period",
+   0
+  ],
+  [
+   "periodcentered",
+   "periodcentered",
+   0
+  ],
+  [
+   "periodcentered",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "periodcentered",
+   "quotedblleft",
+   0
+  ],
+  [
+   "periodcentered",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "periodcentered.lowered",
+   "qsTea",
+   0
+  ],
+  [
+   "periodcentered.lowered",
+   "qsDay",
+   0
+  ],
+  [
+   "periodcentered.lowered",
+   "qsNo",
+   0
+  ],
+  [
+   "periodcentered.lowered",
+   "qsIt",
+   0
+  ],
+  [
+   "periodcentered.lowered",
+   "qsUtter",
+   0
+  ],
+  [
+   "quotedblleft",
+   "qsTea",
+   -2
+  ],
+  [
+   "quotedblleft",
+   "qsDay",
+   0
+  ],
+  [
+   "quotedblleft",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "quotedblleft",
+   "qsNo",
+   0
+  ],
+  [
+   "quotedblleft",
+   "qsIt",
+   0
+  ],
+  [
+   "quotedblleft",
+   "qsUtter",
+   0
+  ],
+  [
+   "quotedblleft",
+   "period",
+   0
+  ],
+  [
+   "quotedblleft",
+   "periodcentered",
+   0
+  ],
+  [
+   "quotedblleft",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "quotedblleft",
+   "quotedblleft",
+   0
+  ],
+  [
+   "quotedblleft",
+   "qsAngleParenLeft",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "qsTea",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "qsDay",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "qsDay_qsUtter",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "qsNo",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "qsIt",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "qsUtter",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "period",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "periodcentered",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "periodcentered.lowered",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "quotedblleft",
+   0
+  ],
+  [
+   "qsAngleParenLeft",
+   "qsAngleParenLeft",
+   0
+  ]
+ ]
+}

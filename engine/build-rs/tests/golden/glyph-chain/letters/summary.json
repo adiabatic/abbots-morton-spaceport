@@ -1,0 +1,65 @@
+{
+  "configs": [
+    "default"
+  ],
+  "rules_per_config": {
+    "default": 30
+  },
+  "settled_cell_glyphs": 20,
+  "total_glyphs": 51,
+  "kern_facing_pairs": 32,
+  "defect_errors": [
+    "E-CONTACT contact:qsPea.half.en-y6.ex-y6:qsPea.half.en-y6.ex-y6:y7: qsPea.half.en-y6.ex-y6 + qsPea.half.en-y6.ex-y6: off-anchor ink contact at y=7 (junction is y=6)",
+    "E-CONTACT contact:qsPea.half.ex-y6:qsPea.full.en-y6:y7: qsPea.half.ex-y6 + qsPea.full.en-y6: off-anchor ink contact at y=7 (junction is y=6)",
+    "E-CONTACT contact:qsPea.half.ex-y6:qsPea.half.en-y6.ex-y5:y7: qsPea.half.ex-y6 + qsPea.half.en-y6.ex-y5: off-anchor ink contact at y=7 (junction is y=6)",
+    "E-CONTACT contact:qsPea.half.ex-y6:qsPea.half.en-y6.ex-y6:y7: qsPea.half.ex-y6 + qsPea.half.en-y6.ex-y6: off-anchor ink contact at y=7 (junction is y=6)",
+    "E-CONTACT contact:qsPea.half.ex-y6.locked:qsPea.full.en-y6:y7: qsPea.half.ex-y6.locked + qsPea.full.en-y6: off-anchor ink contact at y=7 (junction is y=6)",
+    "E-CONTACT contact:qsPea.half.ex-y6.locked:qsPea.half.en-y6.ex-y5:y7: qsPea.half.ex-y6.locked + qsPea.half.en-y6.ex-y5: off-anchor ink contact at y=7 (junction is y=6)",
+    "E-CONTACT contact:qsPea.half.ex-y6.locked:qsPea.half.en-y6.ex-y6:y7: qsPea.half.ex-y6.locked + qsPea.half.en-y6.ex-y6: off-anchor ink contact at y=7 (junction is y=6)"
+  ],
+  "defect_flags": [],
+  "unused_records": [
+    "glyph_data/runes/qsPea.yaml:policy.extend[0]",
+    "qsPea.half.exits.x-height.scope",
+    "qsPea.half.exits.y6.scope",
+    "qsTea.half.entries.x-height.scope"
+  ],
+  "waiting_on_absent_family": [
+    "glyph_data/runes/qsIt.yaml:policy.extend[5] (partners: qsCheer, qsJai, qsOwe, qsZoo)",
+    "glyph_data/runes/qsIt.yaml:policy.refuse[1] (partners: qsDay)",
+    "glyph_data/runes/qsIt.yaml:stances.sole.surface.unlocks[0] (partners: qsDay)",
+    "glyph_data/runes/qsTea.yaml:policy.contract[0] (partners: qsZoo)",
+    "glyph_data/runes/qsTea.yaml:stances.full.surface.unlocks[0] (partners: qsEt)",
+    "glyph_data/runes/qsTea.yaml:stances.full.surface.unlocks[1] (partners: qsI)",
+    "glyph_data/runes/qsTea.yaml:stances.half.surface.unlocks[0] (partners: qsAh, qsDay_qsUtter, qsFoot, qsI, qsLow, qsMay, qsOut, qsOwe, qsUtter)",
+    "qsPea.full.entries.baseline.scope (partners: qsAwe, qsEt)",
+    "qsPea.full.entries.x-height.scope (partners: qsDay_qsUtter, qsMay, qsUtter)",
+    "qsPea.half.entries.x-height.scope (partners: qsDay_qsUtter, qsMay, qsUtter)"
+  ],
+  "notes": [
+    "gates ran over 20 glyphs and 1 configurations; 7 errors, 0 flags, 2 blessed"
+  ],
+  "variation_sequences": [
+    {
+      "selector": "U+FE00",
+      "rune": "qsTea",
+      "stance": "half",
+      "glyph": "qsTea.half",
+      "drawn": "unjoined cell"
+    },
+    {
+      "selector": "U+FE00",
+      "rune": "qsPea",
+      "stance": "half",
+      "glyph": "qsPea.half",
+      "drawn": "unjoined cell"
+    },
+    {
+      "selector": "U+FE00",
+      "rune": "qsIt",
+      "stance": "sole",
+      "glyph": "qsIt.sole",
+      "drawn": "settled cell"
+    }
+  ]
+}

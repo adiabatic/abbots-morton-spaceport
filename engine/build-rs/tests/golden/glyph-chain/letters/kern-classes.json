@@ -1,0 +1,203 @@
+{
+ "format": "ams-kern-classes/2",
+ "leading": {
+  "period": "period",
+  "qsIt.sole": "qsIt",
+  "qsIt.sole.en-y0": "qsIt",
+  "qsIt.sole.en-y5": "qsIt",
+  "qsIt.sole.en-y5.en-ext-1": "qsIt",
+  "qsIt.sole.locked": "qsIt",
+  "qsIt.sole.locked.ss06": "qsIt",
+  "qsIt.sole.ss06": "qsIt",
+  "qsIt.ss10": "qsIt",
+  "qsPea.full": "qsPea",
+  "qsPea.full.en-y6": "qsPea",
+  "qsPea.full.locked": "qsPea",
+  "qsPea.ss10": "qsPea",
+  "qsTea.full": "qsTea[full]",
+  "qsTea.full.locked": "qsTea[full]",
+  "qsTea.ss10": "qsTea[half]"
+ },
+ "following": {
+  "period": "period",
+  "qsIt.sole": "qsIt",
+  "qsIt.sole.locked": "qsIt",
+  "qsIt.sole.locked.ss06": "qsIt",
+  "qsIt.sole.ss06": "qsIt",
+  "qsIt.ss10": "qsIt",
+  "qsPea.full": "qsPea[full]",
+  "qsPea.full.locked": "qsPea[full]",
+  "qsPea.half.ex-y5": "qsPea[half exit=x-height]",
+  "qsPea.half.ex-y5.locked": "qsPea[half exit=x-height]",
+  "qsPea.half.ex-y6": "qsPea[half exit=y6]",
+  "qsPea.half.ex-y6.locked": "qsPea[half exit=y6]",
+  "qsPea.ss10": "qsPea[full]",
+  "qsTea.full": "qsTea[full]",
+  "qsTea.full.locked": "qsTea[full]",
+  "qsTea.half.ex-y5": "qsTea[half]",
+  "qsTea.half.ex-y5.locked": "qsTea[half]",
+  "qsTea.ss10": "qsTea[half]"
+ },
+ "values": [
+  [
+   "qsPea",
+   "qsPea[full]",
+   0
+  ],
+  [
+   "qsPea",
+   "qsPea[half exit=x-height]",
+   0
+  ],
+  [
+   "qsPea",
+   "qsPea[half exit=y6]",
+   0
+  ],
+  [
+   "qsPea",
+   "qsTea[full]",
+   0
+  ],
+  [
+   "qsPea",
+   "qsTea[half]",
+   0
+  ],
+  [
+   "qsPea",
+   "qsIt",
+   0
+  ],
+  [
+   "qsPea",
+   "period",
+   0
+  ],
+  [
+   "qsTea[full]",
+   "qsPea[full]",
+   1
+  ],
+  [
+   "qsTea[full]",
+   "qsPea[half exit=x-height]",
+   1
+  ],
+  [
+   "qsTea[full]",
+   "qsPea[half exit=y6]",
+   1
+  ],
+  [
+   "qsTea[full]",
+   "qsTea[full]",
+   0
+  ],
+  [
+   "qsTea[full]",
+   "qsTea[half]",
+   0
+  ],
+  [
+   "qsTea[full]",
+   "qsIt",
+   0
+  ],
+  [
+   "qsTea[full]",
+   "period",
+   0
+  ],
+  [
+   "qsTea[half]",
+   "qsPea[full]",
+   0
+  ],
+  [
+   "qsTea[half]",
+   "qsTea[half]",
+   0
+  ],
+  [
+   "qsTea[half]",
+   "qsIt",
+   0
+  ],
+  [
+   "qsTea[half]",
+   "period",
+   0
+  ],
+  [
+   "qsIt",
+   "qsPea[full]",
+   0
+  ],
+  [
+   "qsIt",
+   "qsPea[half exit=x-height]",
+   0
+  ],
+  [
+   "qsIt",
+   "qsPea[half exit=y6]",
+   0
+  ],
+  [
+   "qsIt",
+   "qsTea[full]",
+   -1
+  ],
+  [
+   "qsIt",
+   "qsTea[half]",
+   -1
+  ],
+  [
+   "qsIt",
+   "qsIt",
+   0
+  ],
+  [
+   "qsIt",
+   "period",
+   0
+  ],
+  [
+   "period",
+   "qsPea[full]",
+   0
+  ],
+  [
+   "period",
+   "qsPea[half exit=x-height]",
+   0
+  ],
+  [
+   "period",
+   "qsPea[half exit=y6]",
+   0
+  ],
+  [
+   "period",
+   "qsTea[full]",
+   -1
+  ],
+  [
+   "period",
+   "qsTea[half]",
+   -1
+  ],
+  [
+   "period",
+   "qsIt",
+   -1
+  ],
+  [
+   "period",
+   "period",
+   0
+  ]
+ ]
+}

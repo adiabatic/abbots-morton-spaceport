@@ -1,0 +1,128 @@
+# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)
+leading	leading_side	following	following_side	by	record	configs	mixed
+qsTea	qsTea	qsTea	qsTea	0		default,ss10	
+qsTea	qsTea	qsDay	qsDay	0		default,ss10	
+qsTea	qsTea	qsDay_qsUtter	qsDay_qsUtter	0		default	
+qsTea	qsTea	qsNo	qsNo	0		default,ss10	
+qsTea	qsTea	qsIt	qsIt	0		default,ss10	
+qsTea	qsTea	qsUtter	qsUtter	0		default,ss10	
+qsTea	qsTea	period	period	0		default,ss10	
+qsTea	qsTea	periodcentered	periodcentered	0		default,ss10	
+qsTea	qsTea	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+qsTea	qsTea	quotedblleft	quotedblleft	0		default,ss10	
+qsTea	qsTea	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	
+qsDay	qsDay[sole entry=baseline]	qsTea	qsTea	0		default	
+qsDay	qsDay[sole entry=baseline]	qsDay	qsDay	0		default	
+qsDay	qsDay[sole entry=baseline]	qsDay_qsUtter	qsDay_qsUtter	0		default	
+qsDay	qsDay[sole entry=baseline]	qsNo	qsNo	0		default	
+qsDay	qsDay[sole entry=baseline]	qsIt	qsIt	0		default	
+qsDay	qsDay[sole entry=baseline]	qsUtter	qsUtter	0		default	
+qsDay	qsDay[sole entry=baseline]	period	period	0		default	
+qsDay	qsDay[sole entry=baseline]	periodcentered	periodcentered	0		default	
+qsDay	qsDay[sole entry=baseline]	periodcentered.lowered	periodcentered.lowered	0		default	
+qsDay	qsDay[sole entry=baseline]	quotedblleft	quotedblleft	0		default	
+qsDay	qsDay[sole entry=baseline]	qsAngleParenLeft	qsAngleParenLeft	0		default	
+qsDay	qsDay[sole entry=none]	qsTea	qsTea	0		default,ss10	
+qsDay	qsDay[sole entry=none]	qsDay	qsDay	0		default,ss10	
+qsDay	qsDay[sole entry=none]	qsDay_qsUtter	qsDay_qsUtter	0		default	
+qsDay	qsDay[sole entry=none]	qsNo	qsNo	0		default,ss10	
+qsDay	qsDay[sole entry=none]	qsIt	qsIt	0		default,ss10	
+qsDay	qsDay[sole entry=none]	qsUtter	qsUtter	0		default,ss10	
+qsDay	qsDay[sole entry=none]	period	period	0		default,ss10	
+qsDay	qsDay[sole entry=none]	periodcentered	periodcentered	0		default,ss10	
+qsDay	qsDay[sole entry=none]	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+qsDay	qsDay[sole entry=none]	quotedblleft	quotedblleft	0		default,ss10	
+qsDay	qsDay[sole entry=none]	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	
+qsDay_qsUtter	qsDay_qsUtter	qsTea	qsTea	0		default	
+qsDay_qsUtter	qsDay_qsUtter	qsDay	qsDay	0		default	
+qsDay_qsUtter	qsDay_qsUtter	qsDay_qsUtter	qsDay_qsUtter	0		default	
+qsDay_qsUtter	qsDay_qsUtter	qsNo	qsNo	0		default	
+qsDay_qsUtter	qsDay_qsUtter	qsIt	qsIt	-1	/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/runes/qsUtter.yaml:kern[0] (inherited)	default	
+qsDay_qsUtter	qsDay_qsUtter	qsUtter	qsUtter	0		default	
+qsDay_qsUtter	qsDay_qsUtter	period	period	0		default	
+qsDay_qsUtter	qsDay_qsUtter	periodcentered	periodcentered	0		default	
+qsDay_qsUtter	qsDay_qsUtter	periodcentered.lowered	periodcentered.lowered	0		default	
+qsDay_qsUtter	qsDay_qsUtter	quotedblleft	quotedblleft	0		default	
+qsDay_qsUtter	qsDay_qsUtter	qsAngleParenLeft	qsAngleParenLeft	0		default	
+qsNo	qsNo	qsTea	qsTea	0		default,ss10	
+qsNo	qsNo	qsDay	qsDay	0		default,ss10	
+qsNo	qsNo	qsDay_qsUtter	qsDay_qsUtter	0		default	
+qsNo	qsNo	qsNo	qsNo	0		default,ss10	
+qsNo	qsNo	qsIt	qsIt	0		default,ss10	
+qsNo	qsNo	qsUtter	qsUtter	0		default,ss10	
+qsNo	qsNo	period	period	0		default,ss10	
+qsNo	qsNo	periodcentered	periodcentered	0		default,ss10	
+qsNo	qsNo	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+qsNo	qsNo	quotedblleft	quotedblleft	0		default,ss10	
+qsNo	qsNo	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	
+qsIt	qsIt	qsTea	qsTea	-1	/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/runes/qsIt.yaml:kern[0]	default,ss10	
+qsIt	qsIt	qsDay	qsDay	0		default,ss10	
+qsIt	qsIt	qsDay_qsUtter	qsDay_qsUtter	0		default	
+qsIt	qsIt	qsNo	qsNo	0		default,ss10	
+qsIt	qsIt	qsIt	qsIt	0		default,ss10	
+qsIt	qsIt	qsUtter	qsUtter	0		default,ss10	
+qsIt	qsIt	period	period	1	/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/runes/qsIt.yaml:kern[1]	default,ss10	
+qsIt	qsIt	periodcentered	periodcentered	0		default,ss10	
+qsIt	qsIt	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+qsIt	qsIt	quotedblleft	quotedblleft	0		default,ss10	
+qsIt	qsIt	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	
+qsUtter	qsUtter	qsTea	qsTea	0		default,ss10	
+qsUtter	qsUtter	qsDay	qsDay	0		default,ss10	
+qsUtter	qsUtter	qsDay_qsUtter	qsDay_qsUtter	0		default	
+qsUtter	qsUtter	qsNo	qsNo	0		default,ss10	
+qsUtter	qsUtter	qsIt	qsIt	-1	/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/runes/qsUtter.yaml:kern[0]	default,ss10	
+qsUtter	qsUtter	qsUtter	qsUtter	0		default,ss10	
+qsUtter	qsUtter	period	period	0		default,ss10	
+qsUtter	qsUtter	periodcentered	periodcentered	0		default,ss10	
+qsUtter	qsUtter	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+qsUtter	qsUtter	quotedblleft	quotedblleft	0		default,ss10	
+qsUtter	qsUtter	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	
+period	period	qsTea	qsTea	-2	/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/glyph_data/punctuation.yaml:kern_groups.both.kern[0]	default,ss10	
+period	period	qsDay	qsDay	0		default,ss10	
+period	period	qsDay_qsUtter	qsDay_qsUtter	0		default	
+period	period	qsNo	qsNo	0		default,ss10	
+period	period	qsIt	qsIt	-1	/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/glyph_data/punctuation.yaml:glyphs.period.prop.kern[0]	default,ss10	
+period	period	qsUtter	qsUtter	0		default,ss10	
+period	period	period	period	0		default,ss10	
+period	period	periodcentered	periodcentered	0		default,ss10	
+period	period	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+period	period	quotedblleft	quotedblleft	0		default,ss10	
+period	period	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	
+periodcentered	periodcentered	qsTea	qsTea	0		default,ss10	
+periodcentered	periodcentered	qsDay	qsDay	0		default,ss10	
+periodcentered	periodcentered	qsDay_qsUtter	qsDay_qsUtter	0		default	
+periodcentered	periodcentered	qsNo	qsNo	0		default,ss10	
+periodcentered	periodcentered	qsIt	qsIt	0		default,ss10	
+periodcentered	periodcentered	qsUtter	qsUtter	0		default,ss10	
+periodcentered	periodcentered	period	period	0		default,ss10	
+periodcentered	periodcentered	periodcentered	periodcentered	0		default,ss10	
+periodcentered	periodcentered	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+periodcentered	periodcentered	quotedblleft	quotedblleft	0		default,ss10	
+periodcentered	periodcentered	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	
+periodcentered.lowered	periodcentered.lowered	qsTea	qsTea	0		default,ss10	
+periodcentered.lowered	periodcentered.lowered	qsDay	qsDay	0		default,ss10	
+periodcentered.lowered	periodcentered.lowered	qsNo	qsNo	0		default,ss10	
+periodcentered.lowered	periodcentered.lowered	qsIt	qsIt	0		default,ss10	
+periodcentered.lowered	periodcentered.lowered	qsUtter	qsUtter	0		default,ss10	
+quotedblleft	quotedblleft	qsTea	qsTea	-2	/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/glyph_data/punctuation.yaml:kern_groups.both.kern[0]	default,ss10	
+quotedblleft	quotedblleft	qsDay	qsDay	0		default,ss10	
+quotedblleft	quotedblleft	qsDay_qsUtter	qsDay_qsUtter	0		default	
+quotedblleft	quotedblleft	qsNo	qsNo	0		default,ss10	
+quotedblleft	quotedblleft	qsIt	qsIt	0		default,ss10	
+quotedblleft	quotedblleft	qsUtter	qsUtter	0		default,ss10	
+quotedblleft	quotedblleft	period	period	0		default,ss10	
+quotedblleft	quotedblleft	periodcentered	periodcentered	0		default,ss10	
+quotedblleft	quotedblleft	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+quotedblleft	quotedblleft	quotedblleft	quotedblleft	0		default,ss10	
+quotedblleft	quotedblleft	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	qsTea	qsTea	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	qsDay	qsDay	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	qsDay_qsUtter	qsDay_qsUtter	0		default	
+qsAngleParenLeft	qsAngleParenLeft	qsNo	qsNo	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	qsIt	qsIt	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	qsUtter	qsUtter	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	period	period	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	periodcentered	periodcentered	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	periodcentered.lowered	periodcentered.lowered	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	quotedblleft	quotedblleft	0		default,ss10	
+qsAngleParenLeft	qsAngleParenLeft	qsAngleParenLeft	qsAngleParenLeft	0		default,ss10	

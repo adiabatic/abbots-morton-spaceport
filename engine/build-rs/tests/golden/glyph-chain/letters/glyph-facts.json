@@ -1,0 +1,174 @@
+{
+ "format": "ams-glyph-facts/1",
+ "glyphs": {
+  "periodcentered": {},
+  "periodcentered.lowered": {},
+  "qsIt": {
+   "isolated": true
+  },
+  "qsIt.noentry": {},
+  "qsIt.sole": {
+   "isolated": true
+  },
+  "qsIt.sole.en-y0": {},
+  "qsIt.sole.en-y5": {},
+  "qsIt.sole.en-y5.en-ext-1": {},
+  "qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1": {},
+  "qsIt.sole.en-y5.ex-y0.ex-ext-1": {},
+  "qsIt.sole.locked": {},
+  "qsIt.sole.locked.ss06": {},
+  "qsIt.sole.ss06": {},
+  "qsIt.ss04": {},
+  "qsIt.ss04.noentry": {},
+  "qsIt.ss10": {},
+  "qsPea": {
+   "isolated": true
+  },
+  "qsPea.full": {
+   "isolated": true
+  },
+  "qsPea.full.en-y6": {},
+  "qsPea.full.locked": {},
+  "qsPea.half": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.en-y6.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.en-y6.ex-y6": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.ex-y5.locked": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.ex-y6": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.ex-y6.locked": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.noentry": {},
+  "qsPea.ss10": {},
+  "qsTea": {
+   "isolated": true,
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.full": {},
+  "qsTea.full.locked": {},
+  "qsTea.half": {
+   "isolated": true,
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.half.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.half.ex-y5.locked": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.noentry": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss02": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss02.noentry": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss02_ss03": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss02_ss03.noentry": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss02_ss03_ss05": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss02_ss03_ss05.noentry": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss02_ss05": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss02_ss05.noentry": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss03": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss03.noentry": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss03_ss05": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss03_ss05.noentry": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss05": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss05.noentry": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.ss10": {
+   "traits": [
+    "half"
+   ]
+  }
+ }
+}

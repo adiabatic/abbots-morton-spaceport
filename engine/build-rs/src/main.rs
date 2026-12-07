@@ -1,17 +1,18 @@
-//! `ams-build` is the command-line binary of the build crate. The crate sits beside the kernel crate (`engine/kernel-rs`), which it links by path for settlement and the late-formation guard, and the sweep crate (`engine/sweep-rs`). It answers the two author-facing settlement questions, `explain` and `probe`; the build does not run it. Its sources are outside every build stamp (`fingerprint.pipeline_code_paths`, `run_build.table_build_code_paths`), so an edit here moves no build. `engine/tools/build_exec.py` builds and runs it, `python -m engine.pipeline.explain` and `engine/tools/probe.py` run its two subcommands over the rune files' dump (`build_exec.run_command_line`), `make build-build` compiles the release binary, and `make build-check` is its gate.
+//! `ams-build` is the command-line binary of the build crate. The crate sits beside the kernel crate (`engine/kernel-rs`), which it links by path for settlement, the late-formation guard and the kern stage's resolution, and the sweep crate (`engine/sweep-rs`). It answers the two author-facing settlement questions, `explain` and `probe`, and runs the first half of the build's glyph chain, `glyph-chain`, beside the Python stages it ports; the build does not run it. Its sources are outside every build stamp (`fingerprint.pipeline_code_paths`, `run_build.table_build_code_paths`), so an edit here moves no build. `engine/tools/build_exec.py` builds and runs it, `python -m engine.pipeline.explain` and `engine/tools/probe.py` run its two subcommands over the rune files' dump (`build_exec.run_command_line`), `make build-build` compiles the release binary, and `make build-check` is its gate.
 //!
-//! The CLI follows the kernel's: positional arguments, flags scanned by hand, and stdout carrying the answer and nothing else. Each subcommand reads an `ams-spec/1` dump (`kernel_io.write_spec`, [`ams_kernel::parse::parse_spec`]) and settles in process ([`settle`]). The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off: the simulated prospect and the shifted follower prefer slots, which `AMS_SIMULATED_PROSPECT=0` and `AMS_FOLLOWER_PREFER_SLOTS=0` turn off for the Python side, the two command lines above included. A mode flag given twice is given once.
+//! The CLI follows the kernel's: positional arguments, flags scanned by hand, and stdout carrying the answer and nothing else. Each subcommand reads an `ams-spec/1` dump (`kernel_io.write_spec`, [`ams_kernel::parse::parse_spec`]), and `explain` and `probe` settle in process ([`settle`]). The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off: the simulated prospect and the shifted follower prefer slots, which `AMS_SIMULATED_PROSPECT=0` and `AMS_FOLLOWER_PREFER_SLOTS=0` turn off for the Python side, the two command lines above included. A mode flag given twice is given once.
 //!
 //! Every argument that starts with `-` is a flag; no sequence, window or feature name starts with one.
 //!
 //! - `ams-build explain <spec> <sequence>… [--features <list> | --features=<list>]… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each sequence under the configuration the features name, and writes each one's report ([`explain`]) and a newline, with a blank line between two reports. A sequence's positions are separated by colons, each a family's name, a boundary token's name or a code point: hexadecimal after an optional `U+` or `0x` ([`text::parse_sequence`]). A list is feature names separated by commas, an empty name skipped, and `--features` may be given more than once, its lists joined; a `--features` with a space takes the next argument as its list.
 //! - `ams-build probe <spec> <window>… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each window in every configuration [`probe::CONFIGS`] names, the settlement configurations and the isolated overlay, and writes one block per window ([`probe`]). A window is colon-separated code points, read after uppercasing ([`text::parse_window`]).
+//! - `ams-build glyph-chain <spec> <request> [--timings]` mints the build's glyphs over the tables the request names, runs the kern stage, the defect gates and the glyph-facts sidecar, writes the files the request names, and answers on stdout ([`glyph_chain`], whose docs give the request, the files, the answer and its errors). It settles nothing, so it takes no mode flag.
 //!
-//! Neither subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
+//! No subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
 //!
-//! A usage mistake exits 2 with the usage on stderr and nothing on stdout: a missing spec, sequence or window, an argument that is not valid Unicode, and, each named on the line before the usage, a flag the subcommand does not spell (`ams-build: unknown flag <flag>`), a `--features` with no list after it or a flag in its list's place (`ams-build: --features takes a list of feature names after it`), and a probe argument that is not a window (`ams-build: not a codepoint window: <window>`, the argument uppercased).
+//! A usage mistake exits 2 with the usage on stderr and nothing on stdout: a missing spec, sequence, window or request, a `glyph-chain` argument past its request, an argument that is not valid Unicode, and, each named on the line before the usage, a flag the subcommand does not spell (`ams-build: unknown flag <flag>`), a `--features` with no list after it or a flag in its list's place (`ams-build: --features takes a list of feature names after it`), and a probe argument that is not a window (`ams-build: not a codepoint window: <window>`, the argument uppercased).
 //!
-//! Bad input exits 1 with `ams-build: ` and a message on stderr and nothing on stdout. The message is one line but for an E-INCOMPARABLE refusal, whose engine message ends in a paste-ready `resolve:` stub. The messages are:
+//! Bad input exits 1 with `ams-build: ` and a message on stderr and nothing on stdout. For `explain` and `probe` the message is one line but for an E-INCOMPARABLE refusal, whose engine message ends in a paste-ready `resolve:` stub. The messages are:
 //!
 //! - `<spec>: <error>` for a spec that cannot be read, with the system's error, or parsed, with the parser's;
 //! - `cannot parse sequence position '<position>': not a qs-name, boundary token, or hex codepoint` for an explain position that is none of the three kinds, the position as given ([`text::parse_sequence`]);
@@ -20,15 +21,28 @@
 //! - `<spec>: <engine message>` for a formation question the guard cannot answer;
 //! - the engine's message as it stands for a window it refuses (`E-AMBIGUOUS: …`, `E-INCOMPARABLE: …`, `E-UNACCEPTED-EXIT: …`, or another message for a window with no candidate).
 //!
-//! Every text of a run settles before anything is written, so a run writes its answer whole or not at all, and fails on its first error in the order [`settle`] gives.
+//! Every text of a run settles before anything is written, so a run writes its answer whole or not at all, and fails on its first error in the order [`settle`] gives. `glyph-chain`'s own errors are its module's ([`glyph_chain`]).
 
 #![forbid(unsafe_code)]
 
+mod defects;
 mod explain;
+#[cfg(test)]
+mod fixture;
+mod geometry;
+mod glyph_chain;
+mod glyph_facts;
+mod gzip;
+mod kern_stage;
 mod literals;
+mod mint;
 mod probe;
+mod pyjson;
 mod settle;
+mod surface;
+mod tables;
 mod text;
+mod view;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -37,7 +51,7 @@ use ams_kernel::index::SpecIndex;
 
 use crate::settle::{Modes, Request, Settler};
 
-const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]";
+const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]";
 
 /// How a run ends: an answer on stdout, a usage mistake with the line that names it if any, or an error with its message.
 enum Failure {
@@ -59,6 +73,16 @@ fn main() -> ExitCode {
     let outcome = match command.as_str() {
         "explain" => plan_explain(rest).and_then(|plan| run_explain(&plan)),
         "probe" => plan_probe(rest).and_then(|plan| run_probe(&plan)),
+        "glyph-chain" => {
+            return match plan_glyph_chain(rest).and_then(|plan| run_glyph_chain(&plan)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(Failure::Usage(line)) => usage(line),
+                Err(Failure::Error(message)) => {
+                    eprintln!("ams-build: {message}");
+                    ExitCode::from(1)
+                }
+            };
+        }
         _ => Err(Failure::Usage(None)),
     };
     match outcome.and_then(|out| write_out(&out).map_err(Failure::Error)) {
@@ -246,6 +270,56 @@ fn run_probe(plan: &ProbePlan<'_>) -> Result<String, Failure> {
         out.push_str(&probe::render_window(&index, window, reports));
     }
     Ok(out)
+}
+
+/// What `glyph-chain` was asked for.
+struct GlyphChainPlan<'a> {
+    spec: &'a str,
+    request: &'a str,
+    timings: bool,
+}
+
+/// Reads `glyph-chain`'s arguments: the spec, the request and `--timings`, given once or more.
+fn plan_glyph_chain(rest: &[String]) -> Result<GlyphChainPlan<'_>, Failure> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut timings = false;
+    for argument in rest {
+        if argument == "--timings" {
+            timings = true;
+            continue;
+        }
+        if argument.starts_with('-') {
+            return Err(unknown_flag(argument));
+        }
+        positionals.push(argument);
+    }
+    let [spec, request] = positionals.as_slice() else {
+        return Err(Failure::Usage(None));
+    };
+    Ok(GlyphChainPlan {
+        spec,
+        request,
+        timings,
+    })
+}
+
+/// Runs the chain, writes the files the request names, then the answer, then the timings when asked.
+fn run_glyph_chain(plan: &GlyphChainPlan<'_>) -> Result<(), Failure> {
+    let mut timings = glyph_chain::Timings::default();
+    let outcome =
+        glyph_chain::run(plan.spec, plan.request, &mut timings).map_err(Failure::Error)?;
+    for (path, contents) in &outcome.files {
+        glyph_chain::write_output(path, contents).map_err(Failure::Error)?;
+    }
+    write_out(&outcome.answer).map_err(Failure::Error)?;
+    if plan.timings {
+        let mut stderr = std::io::stderr().lock();
+        stderr
+            .write_all(timings.text().as_bytes())
+            .and_then(|()| stderr.flush())
+            .map_err(|error| Failure::Error(format!("stderr: {error}")))?;
+    }
+    Ok(())
 }
 
 fn write_out(text: &str) -> Result<(), String> {
