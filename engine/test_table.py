@@ -9,8 +9,7 @@ import dataclasses
 
 import pytest
 
-from engine.pipeline import fixtures, kernel_exec, model, table
-from engine.pipeline.explain import explain_many, parse_sequence
+from engine.pipeline import fixtures, kernel_exec, kernel_io, model, table
 from engine.pipeline.kernel_exec import build_tables
 from engine.pipeline.table import (
     BOUNDARY_LOOKAHEAD_CLASS,
@@ -18,6 +17,7 @@ from engine.pipeline.table import (
     NA_LABEL,
     JoinRow,
 )
+from engine.tools import build_exec
 
 SPEC = fixtures.mini_spec()
 
@@ -611,13 +611,14 @@ def refuse_reworded_spec(spec, rune_name, marker):
     return dataclasses.replace(spec, runes=runes)
 
 
-def refusal_sentences(spec, window):
-    report = explain_many(spec, [(parse_sequence(spec, window), frozenset())])[0]
+def refusal_sentences(spec, window, scratch):
+    """The refusal lines of `ams-build explain`'s report for `window` over `spec`'s dump, each the text after its `(refuse)` stage: the elimination's description and the pointer to the record."""
+    dump = scratch / f"{len(list(scratch.iterdir()))}.json"
+    kernel_io.write_spec(spec, dump)
+    build_exec.ensure_built()
+    report = build_exec.run(["explain", str(dump), window]).decode()
     return [
-        elimination.description
-        for position in report.positions
-        for elimination in position.trace.eliminations
-        if elimination.stage == "refuse"
+        line.split("(refuse) ", 1)[1] for line in report.splitlines() if line.startswith("    - (refuse) ")
     ]
 
 
@@ -635,9 +636,11 @@ def test_a_refuse_why_rewording_leaves_the_tables_byte_identical_and_reaches_the
         ).read_bytes()
     assert table.table_digest(*tables["before"]) == table.table_digest(*tables["after"])
 
-    original = refusal_sentences(spec, REFUSAL_WINDOW)
+    scratch = tmp_path / "dumps"
+    scratch.mkdir()
+    original = refusal_sentences(spec, REFUSAL_WINDOW, scratch)
     assert any("extra-thick stroke" in sentence for sentence in original)
     assert not any(REWORDED_WHY in sentence for sentence in original)
-    after = refusal_sentences(reworded, REFUSAL_WINDOW)
+    after = refusal_sentences(reworded, REFUSAL_WINDOW, scratch)
     assert any(REWORDED_WHY in sentence for sentence in after)
     assert not any("extra-thick stroke" in sentence for sentence in after)

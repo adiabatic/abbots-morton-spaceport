@@ -11,7 +11,7 @@ use ams_kernel::index::SpecIndex;
 use ams_kernel::model::Sym;
 use ams_kernel::types::{EDGE, LeftContext, LeftOrdinals, RightToken, TokenKind, TransitionTrace};
 
-use crate::literals::HexInt;
+use crate::literals::Codepoint;
 use crate::text::{Formation, Tokenizer};
 
 /// What one position settled into: a token of the formed stream, or under an isolated overlay a raw token.
@@ -28,13 +28,13 @@ pub enum Outcome {
 /// One text to settle and the configuration to settle it under, its features sorted with no repeat.
 #[derive(Clone, Debug)]
 pub struct Request {
-    pub codepoints: Vec<HexInt>,
+    pub codepoints: Vec<Codepoint>,
     pub features: Vec<String>,
 }
 
 impl Request {
     /// A request for `codepoints` under `features`, which are sorted and deduplicated here.
-    pub fn new(codepoints: Vec<HexInt>, features: &[String]) -> Self {
+    pub fn new(codepoints: Vec<Codepoint>, features: &[String]) -> Self {
         let mut features = features.to_vec();
         features.sort();
         features.dedup();
@@ -258,7 +258,10 @@ mod tests {
             .iter()
             .map(|feature| (*feature).to_owned())
             .collect();
-        Request::new(values.iter().copied().map(HexInt::of).collect(), &features)
+        Request::new(
+            values.iter().copied().map(Codepoint::of).collect(),
+            &features,
+        )
     }
 
     fn labels(index: &SpecIndex, outcomes: &[Outcome]) -> Vec<String> {
@@ -318,7 +321,7 @@ mod tests {
 
     /// An unknown feature fails the batch only where a letter settles under it, naming the spec and the first unknown feature in sorted order; a refused window fails with the engine's message.
     #[test]
-    fn the_batch_fails_where_the_python_side_fails() {
+    fn an_unknown_feature_or_a_refused_window_fails_the_batch() {
         let index = fixtures::mini();
         let mut settler = Settler::new(&index, "spec.json", Modes::default());
         assert!(

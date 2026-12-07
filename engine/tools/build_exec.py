@@ -1,6 +1,6 @@
 """Build and run `ams-build` (`engine/build-rs`), the Rust binary of the build crate, which links the kernel crate by path and settles in process. Its `main.rs` lists the subcommands and what each reads and writes.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only. `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are, for a caller that holds them against another implementation's.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only. `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump.
 
 The module lives under `engine/tools` because the build does not run the binary: a module under `engine/pipeline` is in the tables' stamp (`fingerprint.pipeline_code_paths`).
 """
@@ -9,8 +9,13 @@ from __future__ import annotations
 
 import fcntl
 import subprocess
-from collections.abc import Sequence
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
+
+from engine.pipeline import kernel_exec, kernel_io
+from engine.pipeline.model import ResolvedSpec
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "build-rs" / "Cargo.toml"
@@ -67,11 +72,29 @@ def _finish_first_exec_scan() -> None:
         raise RunError(f"the build binary exited {finished.returncode} on its first run: {errors}")
 
 
+def _stale() -> bool:
+    """Whether the binary is missing or older than a file it is built from: a manifest, a lock or a source of this crate or of the kernel crate it links. Cargo decides what it compiles; this only says whether a build is likely to take more than a moment."""
+    try:
+        built = BINARY.stat().st_mtime
+    except FileNotFoundError:
+        return True
+    for crate in (MANIFEST.parent, MANIFEST.parent.parent / "kernel-rs"):
+        inputs = [crate / "Cargo.toml", crate / "Cargo.lock", *(crate / "src").rglob("*.rs")]
+        if any(path.is_file() and path.stat().st_mtime > built for path in inputs):
+            return True
+    return False
+
+
 def cargo_build(*, capture: bool = True) -> None:
-    """Build the binary in release mode, holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it."""
+    """Build the binary in release mode, holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, cargo's output is held, so a line on stderr says when the binary is out of date (`_stale`) and the build may take a while."""
     arguments = ["cargo", "build", "--release", "--manifest-path", str(MANIFEST)]
     try:
         with _RelinkLock(fcntl.LOCK_EX):
+            if capture and _stale():
+                sys.stderr.write(
+                    f"ams-build: compiling {MANIFEST.parent.relative_to(REPO_ROOT)} in release mode\n"
+                )
+                sys.stderr.flush()
             finished = subprocess.run(arguments, capture_output=capture, timeout=TIMEOUT)
             if finished.returncode == 0:
                 _finish_first_exec_scan()
@@ -132,6 +155,53 @@ def run(arguments: Sequence[str], *, timeout: float = TIMEOUT) -> bytes:
         errors = finished.stderr.decode(errors="replace").strip()
         raise RunError(f"the build binary exited {finished.returncode} on {arguments[0]}: {errors}")
     return finished.stdout
+
+
+HELP_FLAGS = frozenset(("-h", "--help"))
+
+
+def run_command_line(
+    subcommand: str,
+    arguments: Sequence[str] | None,
+    load_spec: Callable[[], ResolvedSpec],
+    usage: str,
+    help_text: str,
+) -> int:
+    """A command line over `ams-build <subcommand>`: run it on the spec `load_spec` loads and return the exit status the command line exits with. `arguments` default to this process's command line.
+
+    - With `-h` or `--help` among the arguments, `usage` and `help_text` go to stdout, and nothing is loaded or run; the status is 0.
+    - Otherwise the binary runs as `ams-build <subcommand> <dump> <mode flags> <arguments>`. The dump is `kernel_io.write_spec`'s, in a scratch directory removed when the run ends, and the mode flags are the ones this process's `AMS_SIMULATED_PROSPECT` and `AMS_FOLLOWER_PREFER_SLOTS` ask for (`kernel_exec.settlement_flags`).
+    - A usage mistake, the binary's exit 2, writes the line the binary names it with, if it gave one, and then `usage`, in place of the binary's usage, which names a binary and a `<spec>` the person did not type.
+    - A binary killed by a signal writes `ams-build: killed by signal <N>` and no stdout; the status is 128 plus the signal's number, as a shell gives it.
+    - Any other run writes the binary's stdout and stderr as they are and exits as it exited.
+    """
+    given = list(sys.argv[1:] if arguments is None else arguments)
+    if HELP_FLAGS & set(given):
+        sys.stdout.write(f"{usage}\n{help_text}")
+        sys.stdout.flush()
+        return 0
+    spec = load_spec()
+    ensure_built()
+    with tempfile.TemporaryDirectory() as scratch:
+        dump = Path(scratch) / "spec.json"
+        kernel_io.write_spec(spec, dump)
+        finished = invoke([subcommand, str(dump), *kernel_exec.settlement_flags(), *given])
+    if finished.returncode < 0:
+        signal = -finished.returncode
+        sys.stderr.write(f"ams-build: killed by signal {signal}\n")
+        sys.stderr.flush()
+        return 128 + signal
+    if finished.returncode == 2:
+        first = finished.stderr.decode().split("\n", 1)[0]
+        reason = f"{first}\n" if first.startswith("ams-build: ") else ""
+        sys.stderr.write(f"{reason}{usage}\n")
+        sys.stderr.flush()
+        return 2
+    sys.stdout.write(finished.stdout.decode())
+    sys.stdout.flush()
+    sys.stderr.write(finished.stderr.decode())
+    sys.stderr.flush()
+    return finished.returncode
 
 
 def main() -> None:

@@ -1,4 +1,4 @@
-//! The `probe` output: each window's settlement in every configuration [`CONFIGS`] names, its settled cells and the junctions between them. This documentation is its specification; the Python side's `engine/tools/probe.py` writes the same text.
+//! The `probe` output: each window's settlement in every configuration [`CONFIGS`] names, its settled cells and the junctions between them. This documentation is its specification; `engine/tools/probe.py` writes it through this binary.
 //!
 //! The output is one block per window, in argument order, and each block is what that window writes when probed alone, so the output of several windows is their blocks joined. A block is `=== window <window> ===`, the window's argument uppercased, and then for each configuration in [`CONFIGS`] order an empty line, `[<configuration>]`, and two lines:
 //!
@@ -12,7 +12,7 @@ use ams_kernel::types::{BOUNDARY_STANCE, adjustment_text};
 
 use crate::settle::Outcome;
 
-/// The configurations every window is probed in, in output order: the acceptance configurations, each named by its features joined by `+`, or `default` for none.
+/// The configurations every window is probed in, in output order, each named by its features joined by `+`, or `default` for none: the settlement configurations and the isolated overlay, as a set those of `conform.SETTLEMENT_CONFIGS` and `conform.OVERLAY_CONFIGS` together, which `engine/test_build_exec.py` holds equal.
 pub const CONFIGS: [&str; 7] = [
     "default",
     "ss03",
@@ -99,7 +99,7 @@ pub fn render_window(index: &SpecIndex, window: &str, reports: &[Vec<Outcome>]) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::literals::HexInt;
+    use crate::literals::Codepoint;
     use crate::settle::{Modes, Request, Settler};
     use ams_kernel::index::fixtures;
     use ams_kernel::types::TokenKind;
@@ -116,7 +116,7 @@ mod tests {
     fn a_block_lists_each_configurations_cells_and_junctions() {
         let index = fixtures::mini();
         let mut settler = Settler::new(&index, "spec.json", Modes::default());
-        let codepoints: Vec<HexInt> = [0xE650, 0xE652].into_iter().map(HexInt::of).collect();
+        let codepoints: Vec<Codepoint> = [0xE650, 0xE652].into_iter().map(Codepoint::of).collect();
         let settled = settler
             .settle(&[Request::new(codepoints, &[])])
             .expect("the fixture settles")

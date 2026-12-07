@@ -139,7 +139,7 @@ fn a_run_of_several_texts_writes_the_single_runs() {
     assert_eq!(answer(&line), blocks);
 }
 
-/// A probe block gives each acceptance configuration's cells and junctions; under the `ss10` overlay each letter is its default stance, which for ·Tea is the first name of its `policy.order` though no stance has it, as `model.Rune.default_stance` gives it.
+/// A probe block gives each probed configuration's cells and junctions; under the `ss10` overlay each letter is its default stance, which for ·Tea is the first name of its `policy.order` though no stance has it, as `model.Rune.default_stance` gives it.
 #[test]
 fn probe_writes_one_block_per_window() {
     let [spec] = specs_at("probe-block", [&probed_dump()]);
@@ -154,7 +154,7 @@ fn probe_writes_one_block_per_window() {
     assert_eq!(answer(&["probe", &spec, "e665:e652"]), expected);
 }
 
-/// The acceptance configurations, in the order the probe writes them.
+/// The configurations the probe walks, in the order it writes them.
 const CONFIGS: [&str; 7] = [
     "default",
     "ss03",
@@ -189,7 +189,7 @@ fn golden(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// Every short text of the probed fixture ([`short_texts`]) explained under each acceptance configuration, one run a configuration, and probed in one run, against `tests/golden/mini-explain.golden` and `tests/golden/mini-probe.golden`. The two files were generated once, from the Python tools this binary ports as they stand at commit 6d86f180, in process over the dump this test writes to `target/test-scratch/golden/spec-0.json`, read back with `kernel_io.read_spec`: `explain.main` once per text and configuration, each configuration's reports joined by blank lines as one run of the binary writes them and the configurations in [`CONFIGS`] order, and `probe.main` once over every text.
+/// Every short text of the probed fixture ([`short_texts`]) explained under each of [`CONFIGS`], one run a configuration, and probed in one run, against `tests/golden/mini-explain.golden` and `tests/golden/mini-probe.golden`. The two files are the output of the Python implementation of explain and probe at commit 6d86f180, run in process over the dump this test writes to `target/test-scratch/golden/spec-0.json`, read back with `kernel_io.read_spec`: `explain.main` once per text and configuration, each configuration's reports joined by blank lines as one run of the binary writes them and the configurations in [`CONFIGS`] order, and `probe.main` once over every text.
 #[test]
 fn every_short_text_of_the_fixture_reads_as_recorded() {
     let [spec] = specs_at("golden", [&probed_dump()]);
@@ -363,11 +363,75 @@ fn an_incomparable_window_fails_with_the_engines_whole_message() {
             "{line:?}"
         );
     }
+    let output = run(&["explain", &spec, "E001:E002:E003", "--features=ss10"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr_of(&output),
+        format!("ams-build: {spec}: ss10 is a feature this spec never mentions\n")
+    );
 }
 
-/// The two mode flags are accepted once each, by both subcommands.
+/// Over a spec whose guard cannot answer whether ·May+·It forms before a ·May, because answering settles ·It before ·May, which the engine refuses (`fixtures::ambiguous_dump`), the guard is asked only what formation asks: a letterless text and a text whose ligature ends it settle, a code point no text can hold and a probe's first unknown feature are their own errors, and only ·May·It·May, whose formation asks the question, fails with the guard's error, explained or probed; formation runs before any letter settles, so the guard's error wins over the unknown feature `ss10` there.
 #[test]
-fn the_mode_flags_are_accepted_once() {
+fn a_guard_that_cannot_answer_fails_only_where_formation_asks_it() {
+    let [spec] = specs_at("guarded", [&fixtures::ambiguous_dump(true)]);
+    assert_eq!(
+        answer(&["explain", &spec, "0020"]),
+        "sequence 0020   config default\nsettled: space\n\nposition 0: space\n  boundary token; splits run\n"
+    );
+    assert_eq!(
+        answer(&["explain", &spec, ""]),
+        "sequence    config default\nsettled: \n"
+    );
+    let guard = format!(
+        "{spec}: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsIt.yaml:policy.prefer[0] vs qsIt.yaml:policy.prefer[1]"
+    );
+    let formed = answer(&["explain", &spec, "E665:E670"]);
+    assert!(
+        formed.starts_with("sequence E665:E670   config default\nsettled: qsMay_qsIt.joined\n")
+    );
+    for (line, message) in [
+        (
+            vec!["explain", spec.as_str(), "E600"],
+            "U+E600 is not in the registry".to_owned(),
+        ),
+        (
+            vec!["probe", spec.as_str(), "E665:E670"],
+            format!("{spec}: ss03 is a feature this spec never mentions"),
+        ),
+        (
+            vec!["explain", spec.as_str(), "E665:E670:E665"],
+            guard.clone(),
+        ),
+        (
+            vec![
+                "explain",
+                spec.as_str(),
+                "E665:E670:E665",
+                "--features",
+                "ss10",
+            ],
+            guard.clone(),
+        ),
+        (
+            vec!["probe", spec.as_str(), "E665:E670:E665"],
+            guard.clone(),
+        ),
+    ] {
+        let output = run(&line);
+        assert_eq!(output.status.code(), Some(1), "{line:?}");
+        assert!(output.stdout.is_empty(), "{line:?}");
+        assert_eq!(
+            stderr_of(&output),
+            format!("ams-build: {message}\n"),
+            "{line:?}"
+        );
+    }
+}
+
+/// Both subcommands take the two mode flags, and a mode flag given twice is given once.
+#[test]
+fn the_mode_flags_are_taken_however_often_they_are_given() {
     let [spec] = specs_at("modes", [&probed_dump()]);
     for command in [
         &["explain", spec.as_str(), "E665:E652"][..],
@@ -375,49 +439,73 @@ fn the_mode_flags_are_accepted_once() {
     ] {
         let mut line = command.to_vec();
         line.extend(["--candidacy-prospect", "--follower-prefer-slots-off"]);
-        answer(&line);
+        let once = answer(&line);
         line.push("--candidacy-prospect");
-        assert_eq!(run(&line).status.code(), Some(2), "{line:?}");
+        assert_eq!(answer(&line), once, "{line:?}");
     }
 }
 
-/// A missing subcommand, spec, sequence or window, an unknown subcommand, a flag a subcommand does not spell, and an argument the probe cannot read as a window exit 2 with the usage on stderr and nothing on stdout; the probe names the argument on the line before the usage.
+/// A missing subcommand, spec, sequence or window and an unknown subcommand exit 2 with the usage alone on stderr; a flag a subcommand does not spell, a help flag among them, a `--features` with no list, and an argument the probe cannot read as a window exit 2 with the line that names the mistake before the usage. Nothing goes to stdout.
 #[test]
 fn a_usage_mistake_exits_2() {
     let [spec] = specs_at("usage", [&probed_dump()]);
-    for line in [
-        &[][..],
-        &["settle"],
-        &["explain"],
-        &["explain", spec.as_str()],
-        &["explain", spec.as_str(), "E650", "--bogus"],
-        &["explain", spec.as_str(), "E650", "--features"],
-        &["explain", spec.as_str(), "E650", "--features", "--bogus"],
-        &["explain", spec.as_str(), "-E650"],
-        &["explain", spec.as_str(), "E650", "-h"],
-        &["explain", spec.as_str(), "--help"],
-        &["--help"],
-        &["probe"],
-        &["probe", spec.as_str()],
+    let list = "--features takes a list of feature names after it";
+    for (line, reason) in [
+        (&[][..], None),
+        (&["settle"], None),
+        (&["--help"], None),
+        (&["explain"], None),
+        (&["explain", spec.as_str()], None),
+        (&["probe"], None),
+        (&["probe", spec.as_str()], None),
+        (
+            &["explain", spec.as_str(), "E650", "--bogus"],
+            Some("unknown flag --bogus"),
+        ),
+        (
+            &["explain", spec.as_str(), "-E650"],
+            Some("unknown flag -E650"),
+        ),
+        (
+            &["explain", spec.as_str(), "E650", "-h"],
+            Some("unknown flag -h"),
+        ),
+        (
+            &["explain", spec.as_str(), "--help"],
+            Some("unknown flag --help"),
+        ),
+        (
+            &["probe", spec.as_str(), "--help"],
+            Some("unknown flag --help"),
+        ),
+        (
+            &["explain", spec.as_str(), "E650", "--features"],
+            Some(list),
+        ),
+        (
+            &["explain", spec.as_str(), "E650", "--features", "--bogus"],
+            Some(list),
+        ),
+        (
+            &["probe", spec.as_str(), "E665:E652", "qsMay"],
+            Some("not a codepoint window: QSMAY"),
+        ),
     ] {
         let output = run(line);
         assert_eq!(output.status.code(), Some(2), "{line:?}");
         assert!(output.stdout.is_empty(), "{line:?}");
+        let stderr = stderr_of(&output);
+        let usage = match reason {
+            Some(reason) => stderr
+                .strip_prefix(&format!("ams-build: {reason}\n"))
+                .unwrap_or_else(|| panic!("{line:?}: {stderr}")),
+            None => stderr.as_str(),
+        };
         assert!(
-            stderr_of(&output).starts_with("usage: ams-build explain "),
-            "{line:?}: {}",
-            stderr_of(&output)
+            usage.starts_with("usage: ams-build explain "),
+            "{line:?}: {stderr}"
         );
     }
-    let output = run(&["probe", &spec, "E665:E652", "qsMay"]);
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = stderr_of(&output);
-    let mut lines = stderr.lines();
-    assert_eq!(
-        lines.next(),
-        Some("ams-build: not a codepoint window: QSMAY")
-    );
-    assert!(lines.next().is_some_and(|line| line.starts_with("usage: ")));
 }
 
 /// A spec that does not read, a position that is none of the three kinds, a code point the registry does not hold or whose family the spec does not model, a feature the spec never mentions where a letter settles under it, a refused window, and a formation question the guard cannot answer exit 1 with one line on stderr and nothing on stdout.
@@ -439,7 +527,7 @@ fn bad_input_exits_1_with_a_one_line_message() {
         ),
         (
             vec!["explain", &mini, "qsMay:it's"],
-            "cannot parse sequence position \"it's\": not a qs-name, boundary token, or hex codepoint"
+            "cannot parse sequence position 'it's': not a qs-name, boundary token, or hex codepoint"
                 .to_owned(),
         ),
         (

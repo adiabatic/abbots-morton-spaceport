@@ -1,6 +1,6 @@
 """The settlement vocabulary: the types a window and its trace are stated in, boundary semantics, the tokenizer from codepoints to tokens, and ligature formation, which runs before settlement. Settlement itself runs in the crate under `engine/kernel-rs`, reached through `engine.pipeline.kernel_exec`. This module does not import `kernel_exec`.
 
-A `RightToken` is one raw lookahead slot. A `LeftContext` is the settled neighbor to the left. A `Candidate` is one option ranked at a position: a stance of the rune there, with its entry and the junction toward the next letter. `RankedCandidate` and `Elimination` are the ranked and eliminated candidates an explain trace lists, and a `TransitionTrace` is the full result for one position. `kernel_exec` decodes the crate's results into these types, so explain reports, review units, and conform windows all read the same objects.
+A `RightToken` is one raw lookahead slot. A `LeftContext` is the settled neighbor to the left. A `Candidate` is one option ranked at a position: a stance of the rune there, with its entry and the junction toward the next letter. `RankedCandidate` and `Elimination` are the ranked and eliminated candidates a trace lists, and a `TransitionTrace` is the full result for one position. `kernel_exec` decodes the crate's `settle-cases` results into these types.
 
 Space and ZWNJ split runs and determine word position. The namer dot does not split runs. A condition can address it as `is: namer-dot`, and because it has no join surface it breaks adjacency. A boundary position settles to `boundary_settled`, which this module computes without asking the kernel.
 
@@ -103,44 +103,8 @@ def is_boundary_settled(settled: Settled) -> bool:
     return settled.cell.stance == BOUNDARY_STANCE
 
 
-ISOLATED_OVERLAY_STAGE = "isolated-overlay"
-
-
-def isolated_overlay_settled(spec: ResolvedSpec, tokens: Sequence[RightToken]) -> list[Settled]:
-    """Return the stream the `overlay: isolated` stylistic set (ss10) renders for raw tokens: each letter as its rune's default-stance cell with no entry, exit, or junction, and each boundary token as its boundary cell. Nothing settles under the overlay, because the emitted font's ss10 input substitution replaces every letter with its anchor-free copy before formation runs. Read-back checks on every build that no copy appears in a formation sequence, marker line, ZWNJ lock class, or settlement input. So the stream depends only on the tokens and the spec, and no ligature forms: a ligature's components stay separate letters."""
-    stream: list[Settled] = []
-    for token in tokens:
-        if token.kind != "letter":
-            stream.append(boundary_settled(token.kind))
-            continue
-        rune = spec.runes[token.letter]
-        stream.append(
-            Settled(
-                cell=CellId(token.letter, rune.default_stance, None, None, ()), junction=None, extension=0
-            )
-        )
-    return stream
-
-
-def isolated_overlay_traces(spec: ResolvedSpec, tokens: Sequence[RightToken]) -> list[TransitionTrace]:
-    """Return `isolated_overlay_settled` as one trace per position, decided by `ISOLATED_OVERLAY_STAGE` (or `boundary` at a boundary) with no candidates or eliminations, so explain reports and review units do not show the overlay as a settlement."""
-    return [
-        TransitionTrace(
-            settled=settled,
-            joint_tiebreak=False,
-            prospect=0,
-            ranked=(),
-            eliminations=(),
-            decided_stage="boundary" if is_boundary_settled(settled) else ISOLATED_OVERLAY_STAGE,
-            runner_up=None,
-            notes=(),
-        )
-        for settled in isolated_overlay_settled(spec, tokens)
-    ]
-
-
 def cell_label(spec: ResolvedSpec, cell: CellId) -> str:
-    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts and explain output. `run_build.mint_cell_glyphs` also names each settled cell's compiled glyph with it and fails on a label over `geometry.MAX_GLYPH_NAME_BYTES`. `geometry.display_name` is a different form, which `geometry.realize` uses only when no name is passed. A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
+    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts; `ams-build` labels cells the same way (`ams_kernel::types::cell_label`). `run_build.mint_cell_glyphs` also names each settled cell's compiled glyph with it and fails on a label over `geometry.MAX_GLYPH_NAME_BYTES`. `geometry.display_name` is a different form, which `geometry.realize` uses only when no name is passed. A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
     if cell.stance == BOUNDARY_STANCE:
         return {"space": "space", "zwnj": "uni200C", "namer-dot": "periodcentered"}[cell.rune]
     if cell.stance == KERN_GLYPH_STANCE:

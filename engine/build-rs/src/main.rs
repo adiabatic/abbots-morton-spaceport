@@ -1,18 +1,20 @@
-//! `ams-build` is the command-line binary of the build crate. The crate sits beside the kernel crate (`engine/kernel-rs`), which it links by path for settlement and the late-formation guard, and the sweep crate (`engine/sweep-rs`). It answers the two author-facing settlement questions, `explain` and `probe`; the build does not run it. Its sources are outside every build stamp (`fingerprint.pipeline_code_paths`, `run_build.table_build_code_paths`), so an edit here moves no build. `engine/tools/build_exec.py` builds and runs it, `make build-build` compiles the release binary, and `make build-check` is its gate.
+//! `ams-build` is the command-line binary of the build crate. The crate sits beside the kernel crate (`engine/kernel-rs`), which it links by path for settlement and the late-formation guard, and the sweep crate (`engine/sweep-rs`). It answers the two author-facing settlement questions, `explain` and `probe`; the build does not run it. Its sources are outside every build stamp (`fingerprint.pipeline_code_paths`, `run_build.table_build_code_paths`), so an edit here moves no build. `engine/tools/build_exec.py` builds and runs it, `python -m engine.pipeline.explain` and `engine/tools/probe.py` run its two subcommands over the rune files' dump (`build_exec.run_command_line`), `make build-build` compiles the release binary, and `make build-check` is its gate.
 //!
-//! The CLI follows the kernel's: positional arguments, flags scanned by hand, and stdout carrying the answer and nothing else. Each subcommand reads an `ams-spec/1` dump (`kernel_io.write_spec`, [`ams_kernel::parse::parse_spec`]) and settles in process ([`settle`]). The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, each accepted at most once: the simulated prospect and the shifted follower prefer slots, which `AMS_SIMULATED_PROSPECT=0` and `AMS_FOLLOWER_PREFER_SLOTS=0` turn off for the Python side.
+//! The CLI follows the kernel's: positional arguments, flags scanned by hand, and stdout carrying the answer and nothing else. Each subcommand reads an `ams-spec/1` dump (`kernel_io.write_spec`, [`ams_kernel::parse::parse_spec`]) and settles in process ([`settle`]). The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off: the simulated prospect and the shifted follower prefer slots, which `AMS_SIMULATED_PROSPECT=0` and `AMS_FOLLOWER_PREFER_SLOTS=0` turn off for the Python side, the two command lines above included. A mode flag given twice is given once.
 //!
-//! - `ams-build explain <spec> <sequence>… [--features <list> | --features=<list>]… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each sequence under the configuration the features name, and writes each one's report ([`explain`]) and a newline, with a blank line between two reports. A sequence's positions are separated by colons, each a family's name, a boundary token's name or hexadecimal ([`text::parse_sequence`]). A list is feature names separated by commas, an empty name skipped, and `--features` may be given more than once, its lists joined; a `--features` with a space takes the next argument as its list, which must not itself read as a flag. An argument that starts with `-` is a sequence when it is `-` alone, when the `-` is followed by a decimal digit of any script or by `.` and one ([`literals::decimal_value`]), as in `-1` or `-1x`, or when it holds a space; any other is a flag, and a flag the subcommand does not spell is a usage mistake. That is the rule CPython 3.15.2's `argparse` applies to a parser with no option that looks like a negative number.
-//! - `ams-build probe <spec> <window>… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each window in every acceptance configuration and writes one block per window ([`probe`]). A window is colon-separated hexadecimal, read after uppercasing ([`text::parse_window`]); every argument but the spec and the two mode flags is a window.
+//! Every argument that starts with `-` is a flag; no sequence, window or feature name starts with one.
 //!
-//! Neither subcommand has a help flag: `-h` and `--help` are usage mistakes, as they are for the kernel's and the sweep's binaries.
+//! - `ams-build explain <spec> <sequence>… [--features <list> | --features=<list>]… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each sequence under the configuration the features name, and writes each one's report ([`explain`]) and a newline, with a blank line between two reports. A sequence's positions are separated by colons, each a family's name, a boundary token's name or a code point: hexadecimal after an optional `U+` or `0x` ([`text::parse_sequence`]). A list is feature names separated by commas, an empty name skipped, and `--features` may be given more than once, its lists joined; a `--features` with a space takes the next argument as its list.
+//! - `ams-build probe <spec> <window>… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each window in every configuration [`probe::CONFIGS`] names, the settlement configurations and the isolated overlay, and writes one block per window ([`probe`]). A window is colon-separated code points, read after uppercasing ([`text::parse_window`]).
 //!
-//! A usage mistake exits 2 with the usage on stderr and nothing on stdout: a missing spec, sequence or window, a `--features` with no list after it, a flag a subcommand does not spell or one given twice, an argument that is not valid Unicode, and a probe argument that is not a window, which the line before the usage names as `ams-build: not a codepoint window: <window>`, the argument uppercased.
+//! Neither subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
+//!
+//! A usage mistake exits 2 with the usage on stderr and nothing on stdout: a missing spec, sequence or window, an argument that is not valid Unicode, and, each named on the line before the usage, a flag the subcommand does not spell (`ams-build: unknown flag <flag>`), a `--features` with no list after it or a flag in its list's place (`ams-build: --features takes a list of feature names after it`), and a probe argument that is not a window (`ams-build: not a codepoint window: <window>`, the argument uppercased).
 //!
 //! Bad input exits 1 with `ams-build: ` and a message on stderr and nothing on stdout. The message is one line but for an E-INCOMPARABLE refusal, whose engine message ends in a paste-ready `resolve:` stub. The messages are:
 //!
 //! - `<spec>: <error>` for a spec that cannot be read, with the system's error, or parsed, with the parser's;
-//! - `cannot parse sequence position <position>: not a qs-name, boundary token, or hex codepoint` for an explain position that is none of the three kinds ([`text::parse_sequence`]);
+//! - `cannot parse sequence position '<position>': not a qs-name, boundary token, or hex codepoint` for an explain position that is none of the three kinds, the position as given ([`text::parse_sequence`]);
 //! - the tokenizer's three, for a code point no text can hold ([`text`]): `U+<hex> is not in the registry`, `U+<hex> (<family>) is registered but not modeled in this spec`, and `U+<hex> (<name>) is a boundary token no text can hold, since it names no boundary kind`;
 //! - `<spec>: <feature> is a feature this spec never mentions`, for a configuration under which a letter settles;
 //! - `<spec>: <engine message>` for a formation question the guard cannot answer;
@@ -77,30 +79,19 @@ fn usage(line: Option<String>) -> ExitCode {
     ExitCode::from(2)
 }
 
-/// The two mode flags, each accepted once. Returns `None` for an argument that is neither, and a usage failure for one given twice.
-fn mode_flag(argument: &str, modes: &mut Modes) -> Option<Result<(), Failure>> {
-    let flag = match argument {
-        "--candidacy-prospect" => &mut modes.simulated_prospect,
-        "--follower-prefer-slots-off" => &mut modes.follower_prefer_slots,
-        _ => return None,
-    };
-    if !*flag {
-        return Some(Err(Failure::Usage(None)));
+/// Turns off the mode a mode flag names and returns true, or returns false for any other argument. A flag given again changes nothing.
+fn mode_flag(argument: &str, modes: &mut Modes) -> bool {
+    match argument {
+        "--candidacy-prospect" => modes.simulated_prospect = false,
+        "--follower-prefer-slots-off" => modes.follower_prefer_slots = false,
+        _ => return false,
     }
-    *flag = false;
-    Some(Ok(()))
+    true
 }
 
-/// Whether an explain argument is a flag: it starts with `-` and is not `-` alone, not a `-` followed by a decimal digit of any script or by `.` and one (`-1`, `-1x`, `-.5`, `-٣`), and holds no space. Every other argument is a sequence or a list.
-fn flag_like(argument: &str) -> bool {
-    let Some(rest) = argument.strip_prefix('-') else {
-        return false;
-    };
-    let mut after = rest.strip_prefix('.').unwrap_or(rest).chars();
-    let negative = after
-        .next()
-        .is_some_and(|first| literals::decimal_value(first).is_some());
-    !rest.is_empty() && !negative && !argument.contains(' ')
+/// The usage mistake of a flag the subcommand does not spell.
+fn unknown_flag(argument: &str) -> Failure {
+    Failure::Usage(Some(format!("unknown flag {argument}")))
 }
 
 /// What `explain` was asked for.
@@ -120,8 +111,12 @@ fn plan_explain(rest: &[String]) -> Result<ExplainPlan<'_>, Failure> {
     while let Some(argument) = arguments.next() {
         let list = if argument == "--features" {
             match arguments.next() {
-                Some(list) if !flag_like(list) => Some(list.as_str()),
-                _ => return Err(Failure::Usage(None)),
+                Some(list) if !list.starts_with('-') => Some(list.as_str()),
+                _ => {
+                    return Err(Failure::Usage(Some(
+                        "--features takes a list of feature names after it".to_owned(),
+                    )));
+                }
             }
         } else {
             argument.strip_prefix("--features=")
@@ -132,13 +127,15 @@ fn plan_explain(rest: &[String]) -> Result<ExplainPlan<'_>, Failure> {
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned),
             );
-        } else if let Some(flag) = mode_flag(argument, &mut modes) {
-            flag?;
-        } else if flag_like(argument) {
-            return Err(Failure::Usage(None));
-        } else {
-            positionals.push(argument);
+            continue;
         }
+        if mode_flag(argument, &mut modes) {
+            continue;
+        }
+        if argument.starts_with('-') {
+            return Err(unknown_flag(argument));
+        }
+        positionals.push(argument);
     }
     let Some((spec, sequences)) = positionals.split_first() else {
         return Err(Failure::Usage(None));
@@ -157,7 +154,7 @@ fn plan_explain(rest: &[String]) -> Result<ExplainPlan<'_>, Failure> {
 /// What `probe` was asked for: the windows' arguments uppercased, beside their code points.
 struct ProbePlan<'a> {
     spec: &'a str,
-    windows: Vec<(String, Vec<literals::HexInt>)>,
+    windows: Vec<(String, Vec<literals::Codepoint>)>,
     modes: Modes,
 }
 
@@ -166,11 +163,13 @@ fn plan_probe(rest: &[String]) -> Result<ProbePlan<'_>, Failure> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut modes = Modes::default();
     for argument in rest {
-        if let Some(flag) = mode_flag(argument, &mut modes) {
-            flag?;
-        } else {
-            positionals.push(argument);
+        if mode_flag(argument, &mut modes) {
+            continue;
         }
+        if argument.starts_with('-') {
+            return Err(unknown_flag(argument));
+        }
+        positionals.push(argument);
     }
     let Some((spec, entries)) = positionals.split_first() else {
         return Err(Failure::Usage(None));
@@ -265,101 +264,97 @@ mod tests {
         line.iter().map(|word| (*word).to_owned()).collect()
     }
 
-    /// An explain line names its spec and one or more sequences; `--features <list>` and `--features=<list>` add to one list however often either is given, and each mode flag turns its mode off once.
+    /// The line a usage mistake names before the usage, or `None` for a plan that read or a bare usage mistake.
+    fn reason<T>(plan: Result<T, Failure>) -> Option<String> {
+        match plan {
+            Err(Failure::Usage(line)) => line,
+            _ => None,
+        }
+    }
+
+    /// An explain line names its spec and one or more sequences; `--features <list>` and `--features=<list>` add to one list however often either is given, and a mode flag turns its mode off however often it is given.
     #[test]
     fn an_explain_line_names_its_spec_its_sequences_and_its_configuration() {
         let line = words(&[
             "spec.json",
             "qsMay:qsIt",
             "--features=ss03,,ss05",
-            "-1",
+            "U+E650",
             "--features",
             "ss02",
             "--candidacy-prospect",
-            "a -b",
-            "--features",
-            "-1x",
+            "--candidacy-prospect",
         ]);
         let Ok(plan) = plan_explain(&line) else {
             panic!("a whole command line");
         };
         assert_eq!(plan.spec, "spec.json");
-        assert_eq!(plan.sequences, ["qsMay:qsIt", "-1", "a -b"]);
-        assert_eq!(plan.features, ["ss03", "ss05", "ss02", "-1x"]);
+        assert_eq!(plan.sequences, ["qsMay:qsIt", "U+E650"]);
+        assert_eq!(plan.features, ["ss03", "ss05", "ss02"]);
         assert!(!plan.modes.simulated_prospect && plan.modes.follower_prefer_slots);
     }
 
-    /// A missing sequence, a flag the subcommand does not spell, a help flag, an abbreviated flag, a mode flag given twice, and `--features` with no list or with a flag after it are usage mistakes.
+    /// Every argument that starts with `-` is a flag, and one the subcommand does not spell, a help flag and a negative-looking argument among them, is a usage mistake that names it; so is a `--features` with no list or with a flag in the list's place, and a missing spec or sequence.
     #[test]
     fn a_malformed_explain_line_is_refused() {
-        assert!(plan_explain(&words(&["spec.json"])).is_err());
-        assert!(plan_explain(&words(&[])).is_err());
+        assert!(matches!(
+            plan_explain(&words(&["spec.json"])),
+            Err(Failure::Usage(None))
+        ));
+        assert!(matches!(
+            plan_explain(&words(&[])),
+            Err(Failure::Usage(None))
+        ));
         for stray in [
-            &["--bogus"][..],
-            &["-x"],
-            &["-E650"],
-            &["--features"],
+            "--bogus",
+            "-x",
+            "-E650",
+            "-",
+            "-1",
+            "-1x",
+            "-h",
+            "--help",
+            "--feat=ss03",
+        ] {
+            let line = words(&["spec.json", "E650", stray]);
+            assert_eq!(
+                reason(plan_explain(&line)),
+                Some(format!("unknown flag {stray}")),
+                "{stray}"
+            );
+        }
+        for stray in [
+            &["--features"][..],
             &["--features", "--bogus"],
-            &["--features", "-x"],
-            &["-h"],
-            &["--help"],
-            &["--feat=ss03"],
-            &["-.x"],
-            &["--1"],
+            &["--features", "-1x"],
         ] {
             let mut line = words(&["spec.json", "E650"]);
             line.extend(words(stray));
-            assert!(plan_explain(&line).is_err(), "{stray:?}");
-        }
-        assert!(
-            plan_explain(&words(&[
-                "spec.json",
-                "E650",
-                "--follower-prefer-slots-off",
-                "--follower-prefer-slots-off"
-            ]))
-            .is_err()
-        );
-    }
-
-    /// An argument that is `-` alone, a `-` before a decimal digit of any script or before `.` and one, or that holds a space, is a sequence, as CPython 3.15.2's `argparse` reads it, whatever follows the digit.
-    #[test]
-    fn a_negative_looking_argument_is_a_sequence() {
-        for word in [
-            "-",
-            "-12",
-            "-.5",
-            "-1.5",
-            "-1x",
-            "-0xE650",
-            "-1:E650",
-            "-1_0",
-            "-\u{663}",
-            "-.\u{663}x",
-            "-x y",
-        ] {
-            let line = words(&["spec.json", word]);
-            let Ok(plan) = plan_explain(&line) else {
-                panic!("{word} is a sequence");
-            };
-            assert_eq!(plan.sequences, [word]);
+            assert_eq!(
+                reason(plan_explain(&line)).as_deref(),
+                Some("--features takes a list of feature names after it"),
+                "{stray:?}"
+            );
         }
     }
 
-    /// A probe line's windows are uppercased and read before the spec; an argument that is not a window is a usage mistake that names it.
+    /// A probe line's windows are uppercased and read before the spec; an argument that is not a window and a flag the subcommand does not spell are usage mistakes that name them.
     #[test]
     fn a_probe_line_reads_its_windows_first() {
-        let line = words(&["spec.json", "e665:e670", "--follower-prefer-slots-off"]);
+        let line = words(&["spec.json", "e665:u+e670", "--follower-prefer-slots-off"]);
         let Ok(plan) = plan_probe(&line) else {
             panic!("a whole command line");
         };
-        assert_eq!(plan.windows[0].0, "E665:E670");
+        assert_eq!(plan.windows[0].0, "E665:U+E670");
         assert!(!plan.modes.follower_prefer_slots);
-        let Err(Failure::Usage(Some(line))) = plan_probe(&words(&["spec.json", "E665", "--bogus"]))
-        else {
-            panic!("a stray argument is a usage mistake");
-        };
-        assert_eq!(line, "not a codepoint window: --BOGUS");
+        assert_eq!(
+            reason(plan_probe(&words(&["spec.json", "E665", "qsMay"]))).as_deref(),
+            Some("not a codepoint window: QSMAY")
+        );
+        assert_eq!(
+            reason(plan_probe(&words(&["spec.json", "E665", "--bogus"]))).as_deref(),
+            Some("unknown flag --bogus")
+        );
         assert!(matches!(
             plan_probe(&words(&["spec.json"])),
             Err(Failure::Usage(None))

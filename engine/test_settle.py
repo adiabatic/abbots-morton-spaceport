@@ -479,26 +479,6 @@ def test_tea_jai_tea_day_keeps_its_joins(real_settled, features):
     assert settled[2].cell == CellId("qsTea", "full", middle_join, "baseline", ())
 
 
-def test_tea_jai_clearance_does_not_enter_the_isolated_overlay(real_spec):
-    from engine.pipeline.explain import explain_many
-
-    reports = explain_many(
-        real_spec,
-        _requests(
-            real_spec,
-            (
-                ("qsWay qsGay qsTea qsJai", frozenset(("ss10",))),
-                ("qsGay qsTea qsJai qsUtter", frozenset(("ss10",))),
-            ),
-        ),
-    )
-    for report in reports:
-        assert len(report.settled) == len(report.codepoints)
-        for item in report.settled:
-            assert item.cell.entry is None and item.cell.exit is None and item.junction is None
-            assert item.cell.adjustments == ()
-
-
 # The orphaned-·Tea windows. In ·Day·Tea·Utter·Low and ·Oy·Tea·Utter·Low the predecessor would leave its baseline exit unjoined expecting ·Tea to join forward into ·Utter, and qsUtter's ·Low-scoped prefer then refuses that entry, leaving ·Tea joined on neither side. The three-letter `then:` chains on qsDay.policy.prefer[1] and qsOy/qsTea_qsOy.policy.prefer[0] keep the predecessor's exit in those windows, which matches the old font's `·Day ~b~ ·Tea | ·Utter.alt ~b~ ·Low` grouping. The other windows check that the predecessor still leaves its exit unjoined everywhere else. The depth-4 rows show the same change one letter further on: the entry-live exception in qsDay.policy.prefer[5] reads the fourth raw glyph, so in ·Pea·Day·Tea·Utter·Tea·May ·Day leaves its exit unjoined and ·Tea joins forward into ·Utter when the fourth letter after ·Day is one that would otherwise leave ·Utter joined on neither side (the innermost `then:` list of qsDay.policy.prefer[5]). ·Day keeps its exit when the tail can still join (·Pea, or the end of the text), and under ss03 ·Utter joins the following ·Tea at the x-height. These windows are five and six letters long, past the four-letter maximum length of the string replay and the conformance sweep, so only these rows check them.
 
 

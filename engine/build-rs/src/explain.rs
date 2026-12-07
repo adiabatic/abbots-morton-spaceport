@@ -1,4 +1,4 @@
-//! The `explain` report: one text settled under one configuration, and for each position the candidate table, every elimination with the record that caused it, and the ranking stage that chose the winner. This documentation is its specification; the Python side's `explain.ExplainReport.render` writes the same text. A position is a token of the formed stream, or under an isolated overlay, where nothing forms, a raw token ([`crate::settle`]).
+//! The `explain` report: one text settled under one configuration, and for each position the candidate table, every elimination with the record that caused it, and the ranking stage that chose the winner. This documentation is its specification; `python -m engine.pipeline.explain` writes it through this binary. A position is a token of the formed stream, or under an isolated overlay, where nothing forms, a raw token ([`crate::settle`]).
 //!
 //! A report is these lines, each ending in a newline but the last:
 //!
@@ -22,7 +22,7 @@ use ams_kernel::index::SpecIndex;
 use ams_kernel::model::Sym;
 use ams_kernel::types::{Candidate, CellId, TokenKind, cell_label, provenance_pointer};
 
-use crate::literals::HexInt;
+use crate::literals::Codepoint;
 use crate::settle::Outcome;
 
 /// The configuration a feature set names in a report and in the probe: its features sorted and joined by `+`, or `default` for none (`model.feature_config_token`).
@@ -73,12 +73,12 @@ fn height(index: &SpecIndex, height: Option<Sym>) -> &str {
 /// One report, as the module documentation specifies it, without a final newline.
 pub fn render(
     index: &SpecIndex,
-    codepoints: &[HexInt],
+    codepoints: &[Codepoint],
     features: &[String],
     outcomes: &[Outcome],
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
-    let sequence: Vec<String> = codepoints.iter().map(HexInt::hex4).collect();
+    let sequence: Vec<String> = codepoints.iter().map(Codepoint::hex4).collect();
     lines.push(format!(
         "sequence {}   config {}",
         sequence.join(":"),
@@ -295,9 +295,9 @@ mod tests {
                 stance: sym("full"),
             },
         ];
-        let codepoints: Vec<HexInt> = [0xE665, 0x200C, 0xE670, 0xB7, 0xE652]
+        let codepoints: Vec<Codepoint> = [0xE665, 0x200C, 0xE670, 0xB7, 0xE652]
             .into_iter()
-            .map(HexInt::of)
+            .map(Codepoint::of)
             .collect();
         let report = render(
             &index,

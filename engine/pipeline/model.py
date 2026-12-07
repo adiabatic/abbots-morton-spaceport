@@ -514,7 +514,7 @@ def raw_rename_map(spec: ResolvedSpec | None, features: frozenset[str]) -> dict[
 
 
 def isolated_overlay_active(spec: ResolvedSpec, features: Collection[str]) -> bool:
-    """Returns whether any active feature is registered with `overlay: isolated` (ss10). Under such a feature the emitted font replaces every letter's cmap glyph with its anchor-free `.ss10` copy before formation, so no ligature forms, nothing settles, and every junction is a break. Such a configuration has no settlement table, and consumers use the isolated stream instead (`settle.isolated_overlay_settled`)."""
+    """Returns whether any active feature is registered with `overlay: isolated` (ss10). Under such a feature the emitted font replaces every letter's cmap glyph with its anchor-free `.ss10` copy before formation, so no ligature forms, nothing settles, and every junction is a break. Such a configuration has no settlement table, and consumers use the isolated stream instead: the sweep's expected glyphs (`shapers.isolated_overlay_labels`), and `ams-build`'s overlay outcomes (`engine/build-rs/src/settle.rs`)."""
     return any(
         spec.registry.features.get(feature) is not None
         and spec.registry.features[feature].overlay == "isolated"
