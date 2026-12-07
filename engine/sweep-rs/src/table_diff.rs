@@ -1,4 +1,4 @@
-//! The review corpus's table diff, `ams-sweep table-diff`: for each settled configuration, the rows a build's settlement and join tables add, remove and change against the accepted snapshot's (`engine/review/snapshot.py`), and the certificates of both tables' rules, which is what `engine/review/build.py`'s `config_diffs` yields as each configuration's `ConfigDiff`. `engine/tools/table_diff_exec.py` writes the request, runs the subcommand and decodes the answer into the Python types (`tablediff.SettlementDiffEntry`, `tablediff.JoinDiffEntry`, `build.ConfigDiff`). This docstring is the specification of the diff; `engine/tools/table_diff_parity.py` holds the crate to the Python implementation (`engine/review/tablediff.py` with `build.config_diffs`) over fixtures, fuzzed tables and real builds.
+//! The review corpus's table diff, `ams-sweep table-diff`: for each settled configuration, the rows a build's settlement and join tables add, remove and change against the accepted snapshot's (`engine/review/snapshot.py`), and the certificates of both tables' rules. `engine/review/table_diff.py` writes the request, runs the subcommand and decodes the answer into the Python types (`tablediff.SettlementDiffEntry`, `tablediff.JoinDiffEntry`, `table_diff.ConfigDiff`), from which the corpus build finds its units and the accept's sweep its letters. This docstring is the specification of the diff.
 //!
 //! # The request
 //!
@@ -6,39 +6,39 @@
 //!
 //! # The tables
 //!
-//! A table is read in exactly the form the kernel writes it (`artifacts::settlement_tsv`, `artifacts::join_tsv`): its config comment naming the configuration (`# settlement table, config <config>`, `# join table, config <config>`), its column line, then one row a line. Lines end in a newline, which the last line may lack, and no line holds a carriage return. A row is never blank, never a comment and never the column line again. A settlement row has nine tab-separated fields: the input, five slots (backtrack and the four lookaheads), the outcome, the joint flag and the provenance. The input and the outcome are non-empty, the flag is `joint` or `-`, and the provenance is any text, compared as it is written. A slot is `-`, unconstrained, or its members separated by single spaces, none empty and none named twice; a slot is a set, so its members are compared and written in byte order whatever order the file lists them in. A join row has four: the left and right cells, the junction and the extension, the first three non-empty and the extension an integer written as Python's `str` writes one, within 64 bits. No two rows of a table share a key: a settlement row's key is its input and its five slots, a join row's its left and right. The Python loaders read more than this; [Where the Python implementation differs](#where-the-python-implementation-differs) lists what they read and this refuses.
+//! A table is read in exactly the form the kernel writes it (`artifacts::settlement_tsv`, `artifacts::join_tsv`): its config comment naming the configuration (`# settlement table, config <config>`, `# join table, config <config>`), its column line, then one row a line. Lines end in a newline, which the last line may lack, and no line holds a carriage return. A row is never blank, never a comment and never the column line again. A settlement row has nine tab-separated fields: the input, five slots (backtrack and the four lookaheads), the outcome, the joint flag and the provenance. The input and the outcome are non-empty, the flag is `joint` or `-`, and the provenance is any text, compared as it is written. A slot is `-`, unconstrained, or its members separated by single spaces, none empty and none named twice; a slot is a set, so its members are compared and written in byte order whatever order the file lists them in. A join row has four: the left and right cells, the junction and the extension, the first three non-empty and the extension an integer written as Python's `str` writes one, within 64 bits. No two rows of a table share a key: a settlement row's key is its input and its five slots, a join row's its left and right. [What this refuses](#what-this-refuses) lists what else a table must not hold.
 //!
 //! # Which configurations are diffed
 //!
-//! A configuration the snapshot does not hold, whose build has no settlement table, is `absent`. One the snapshot holds, whose build has both tables, each holding the same bytes as the snapshot's once unpacked (`tablediff.same_table`), is `same`. Otherwise both sides are read, a missing build table as one with no rows, as is every table of a configuration the snapshot does not hold, and the configuration is `unchanged` when the diff below has no entry, and `changed` otherwise.
+//! A configuration the snapshot does not hold, whose build has no settlement table, is `absent`. One the snapshot holds, whose build has both tables, each holding the same bytes as the snapshot's once unpacked, is `same`. Otherwise both sides are read, a missing build table as one with no rows, as is every table of a configuration the snapshot does not hold, and the configuration is `unchanged` when the diff below has no entry, and `changed` otherwise.
 //!
 //! # The settlement diff
 //!
-//! A row whose key both sides hold is passed over when its value (outcome, joint flag, provenance) is the same on both, and is otherwise a `changed` entry, or a `provenance-only` one when only the provenance differs. A row only the snapshot holds is `removed`, and a row only the build holds `added`. Removals and additions are then grouped by input: each group of removals, by the order its input first appears among them, holds its rows in the snapshot's order, and each group of additions holds its rows in the build's order. An input with both a removal group and an addition group is paired into one `regrouped` entry, whose members are its removals and then its additions and whose key is its first removal's. The entries come in this order: the changed and provenance-only entries in the snapshot's row order; the regrouped entries by input in byte order; the removal groups not paired, in their order; then the addition groups not paired, in theirs. This is `tablediff.diff_settlement`.
+//! A row whose key both sides hold is passed over when its value (outcome, joint flag, provenance) is the same on both, and is otherwise a `changed` entry, or a `provenance-only` one when only the provenance differs. A row only the snapshot holds is `removed`, and a row only the build holds `added`. Removals and additions are then grouped by input: each group of removals, by the order its input first appears among them, holds its rows in the snapshot's order, and each group of additions holds its rows in the build's order. An input with both a removal group and an addition group is paired into one `regrouped` entry, whose members are its removals and then its additions and whose key is its first removal's. The entries come in this order: the changed and provenance-only entries in the snapshot's row order; the regrouped entries by input in byte order; the removal groups not paired, in their order; then the addition groups not paired, in theirs.
 //!
 //! # The join diff
 //!
-//! In the snapshot's row order, a row both sides hold with another value (junction or extension) is `changed` and a row only the snapshot holds is `removed`; then, in the build's row order, each row only the build holds is `added`. Join rows are never paired. This is `tablediff.diff_joins`.
+//! In the snapshot's row order, a row both sides hold with another value (junction or extension) is `changed` and a row only the snapshot holds is `removed`; then, in the build's row order, each row only the build holds is `added`. Join rows are never paired.
 //!
 //! # Certificates
 //!
-//! A `changed` configuration carries the certificates of both tables' rules, as `build.config_diffs` does. The snapshot's are its certificates file read whole, one JSON object a line, `{"rule":…, "text":…, "under":…}` and no other field, as `snapshot._write_certificates` writes it: `rule` is the line's index, `text` null or a list of code points, `under` null or a configuration. There must be one for each of the snapshot's rules, and each is paired with its rule's input. A configuration the snapshot does not hold has none.
+//! A `changed` configuration carries the certificates of both tables' rules. The snapshot's are its certificates file read whole, one JSON object a line, `{"rule":…, "text":…, "under":…}` and no other field, as `snapshot._write_certificates` writes it: `rule` is the line's index, `text` null or a list of code points, `under` null or a configuration. There must be one for each of the snapshot's rules, and each is paired with its rule's input. A configuration the snapshot does not hold has none.
 //!
 //! The build's are read only where some settlement row changed, from its windows head, as `table.read_windows_head` reads it. The head is the segment format's (`row_delta.parse_head`): exactly the fields `row_delta.Head.document` writes, its format, the output its file is named for, its generation and content as integers, its merge by key, its base and segments each exactly `row_delta.Part.document`'s fields and named for the output and the generation, and its stamps. The head file must be the one the `head_file` stamp names, by name, size and SHA-256 (`table._head_file_bytes`), and unpack to one line ending in its newline: this format's marker (`table.WINDOWS_FORMAT`), a tab and a JSON object holding at least the keys `table._windows_of` reads without a default, and `certificates`, holding no key twice, with nothing after it. Its `config` must be the configuration and its `inputs` the head's `inputs` stamp. Its rules are each the nine fields `artifacts::write_windows` writes, with their types (an input and an outcome string, five slots each null or a list of strings, a provenance list of strings, a boolean flag), and their inputs must be the build's settlement rows' inputs, in order; its certificates must be one token list a rule. The values of the keys this diff does not read are not checked, and the line is read as it streams, keeping only what the diff reads. Each certificate is spelled as `snapshot.certificate_text` spells it, over the `ams-spec/1` dump `--spec=` names: a guard certificate ([`ams_kernel::certificate::GUARD_MARKER`] and a configuration) drops those two tokens; a token list left empty has no text; a boundary label (`table.BOUNDARY_LEFT_LABELS` of the registry's boundary tokens) is its token's code point, and any other token must name a rune, whose sequence's members, or the rune itself when it has none, each give their code point. A rune with no code point, a token naming nothing, and a code point outside Unicode's range do not spell out. Each certificate is paired with its rule's input and outcome.
 //!
 //! The spec is read only when a certificate is spelled. Without `--spec=`, the answer stops at the first configuration whose build certificates would be spelled, with an `unspelled` line naming it, and the caller asks again from that configuration with the spec, so a caller that holds no spec loads one only when a settlement row changed.
 //!
-//! # Where the Python implementation differs
+//! # What this refuses
 //!
-//! This refuses every input below, which `build.config_diffs` reads, each as the writers never write it. `engine/tools/table_diff_parity.py` writes each into fuzzed cases.
+//! Beside what the sections above require, this refuses each of these, none of which the kernel's writers or `snapshot.take` writes:
 //!
-//! - In a table: a config comment or column line missing or naming another configuration, an empty file among them; a comment line, a column line again, a blank line or a line of whitespace alone below the column line, and a data row Python takes for one of those, whose first field begins with `#` or is the column line's first field (`input`, `left`); a carriage return, at which Python ends a line; an empty input, outcome, cell or junction; a slot with an empty member, an empty slot field among them, or a member named twice; a joint flag other than `joint` or `-`, which Python reads as not joint; an extension Python's `int` reads but `str` does not write (`+1`, `01`, `-0`, ` 2`, `1_0`) or beyond 64 bits; two rows with one key, of which Python keeps the last value at the first row's place.
-//! - In a snapshot's certificates file: a field besides `rule`, `text` and `under`; a `rule` other than its line's index; a `text` other than null or a list of code points (Python takes any iterable, a string among them); an `under` other than null or a string.
-//! - In a head: a field besides the ones `row_delta.Head.document` or `Part.document` writes, or a count written as a string, which Python's `int` reads.
-//! - In a head file: more than one line, or a line without its newline, where Python reads the first line alone; a head line naming another configuration; a key twice, of which Python keeps the last; no `certificates`, where Python reads none, or a count of them other than the rules', where Python pairs them as far as both go; a rule whose fields are not the types above, where Python takes any iterable.
-//! - In any gzip file ([`crate::gzip`]): an empty file, which Python reads as empty, and zero bytes after the last member, which Python skips.
+//! - In a table: a config comment or column line missing or naming another configuration, an empty file among them; below the column line, a comment line, a column line again, a blank line, a line of whitespace alone, or a data row whose first field begins with `#` or is the column line's first field (`input`, `left`); a carriage return anywhere; an empty input, outcome, cell or junction; a slot with an empty member, an empty slot field among them, or a member named twice; a joint flag other than `joint` or `-`; an extension written otherwise than as Python's `str` writes an integer (`+1`, `01`, `-0`, ` 2`, `1_0`), or beyond 64 bits; two rows with one key.
+//! - In a snapshot's certificates file: a field besides `rule`, `text` and `under`; a `rule` other than its line's index; a `text` other than null or a list of code points; an `under` other than null or a string.
+//! - In a head: a field besides the ones `row_delta.Head.document` or `Part.document` writes, or a count written as a string.
+//! - In a head file: more than one line, or a line without its newline; a head line naming another configuration; a key twice; no `certificates`, or a count of them other than the rules'; a rule whose fields are not the types above.
+//! - In any gzip file ([`crate::gzip`]): an empty file, and zero bytes after the last member.
 //!
-//! The one input this reads and `build.config_diffs` refuses: a head line whose values of the keys this diff does not read (`cells`, `deep_classes`, `imports`, `cited_provenance`, `fold_order`, `buckets` and the cells beside a boundary) are not the shapes `table._windows_of` builds its table from.
+//! The values of the head line's keys this diff does not read (`cells`, `deep_classes`, `imports`, `cited_provenance`, `fold_order`, `buckets` and the cells beside a boundary) are not checked.
 //!
 //! # The answer
 //!
@@ -1305,10 +1305,20 @@ fn answer(files: &ConfigFiles, spelling: &mut LazySpelling<'_>) -> Result<(Vec<u
             .map(String::as_str)
             .eq(new_rows.iter().map(|(key, _)| key.input))
         {
-            return Err(format!(
-                "{}'s {config} settlement table and windows head hold different rules; run `uv run python -m engine.pipeline.run_build`",
-                files.new.settlement
-            ));
+            let table = Path::new(&files.new.settlement);
+            let build = table.parent().map_or_else(
+                || ".".to_owned(),
+                |directory| directory.display().to_string(),
+            );
+            return Err(if table.is_file() {
+                format!(
+                    "{build}'s {config} settlement table and windows head hold different rules; run `uv run python -m engine.pipeline.run_build`"
+                )
+            } else {
+                format!(
+                    "{build} holds a {config} windows head but no {config} settlement table; run `uv run python -m engine.pipeline.run_build`"
+                )
+            });
         }
         for (position, tokens) in head.certificates.iter().enumerate() {
             new_certificates.push(spelling.certificate(tokens).map_err(|error| {
@@ -1549,7 +1559,7 @@ mod tests {
         }
     }
 
-    /// The fixture's diff in `tablediff.diff_settlement`'s order: the changed row, the regrouped ·Pea with its removal then its two additions, the removal of ·May, the addition of ·Oy.
+    /// The fixture's diff in the settlement diff's order: the changed row, the regrouped ·Pea with its removal then its two additions, the removal of ·May, the addition of ·Oy.
     #[test]
     fn the_settlement_diff_buckets_pairs_and_orders_its_entries() {
         assert_eq!(
@@ -1565,6 +1575,37 @@ mod tests {
             ]
         );
         assert_eq!(diff(SETTLEMENT_OLD, SETTLEMENT_OLD), Vec::<String>::new());
+    }
+
+    /// Each of a settlement row's five slots lands in its own place in the key, the backtrack first and the four lookaheads in order, and the answer writes them in that order, so two slots transposed anywhere fail here.
+    #[test]
+    fn each_slot_lands_in_its_place_in_the_key_and_the_answer() {
+        let text = settlement("qsPea\tb1\tl1\tl2b l2\tl3\tl4\tqsPea.full\t-\tp\n");
+        let rows = read_settlement(&text, "default").expect("a row with every slot set");
+        let (key, value) = &rows[0];
+        assert_eq!(
+            key.slots.each_ref().map(|slot| slot.as_deref()),
+            [
+                Some("b1"),
+                Some("l1"),
+                Some("l2 l2b"),
+                Some("l3"),
+                Some("l4")
+            ]
+        );
+        let entry = SettlementEntry {
+            bucket: Bucket::Removed,
+            key,
+            old: Some(value),
+            new: None,
+            paired: Vec::new(),
+        };
+        let mut out = Vec::new();
+        push_settlement_entry(&mut out, &entry);
+        assert_eq!(
+            String::from_utf8(out).expect("UTF-8"),
+            "[\"removed\",[\"qsPea\",[\"b1\"],[\"l1\"],[\"l2\",\"l2b\"],[\"l3\"],[\"l4\"]],[\"qsPea.full\",false,\"p\"],null,[]]"
+        );
     }
 
     /// A slot is a set: listing its members in another order moves no row, and a row whose only change is its provenance is provenance-only.
@@ -1648,7 +1689,7 @@ mod tests {
         );
     }
 
-    /// A table is read only in the form the kernel writes it: everything the Python loader would skip or read leniently is refused, naming the line.
+    /// A table is read only in the form the kernel writes it: anything else is refused, naming the line.
     #[test]
     fn a_table_not_in_the_kernel_s_form_is_refused() {
         let row = "qsIt\t-\t-\t-\t-\t-\tqsIt.sole\t-\t\n";

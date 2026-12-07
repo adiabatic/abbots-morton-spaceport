@@ -149,7 +149,7 @@ def _write_certificates(target: Path, certificates: Sequence[Certificate]) -> No
 
 
 def _rule_inputs(path: Path) -> list[str]:
-    """The input label of each rule of a settlement table, in rule order, opened as `tablediff.load_settlement` opens it."""
+    """The input label of each rule of a settlement table, in rule order, opened gzipped or plain (`tablediff.open_table`)."""
     inputs: list[str] = []
     with tablediff.open_table(path) as handle:
         for line in handle:
@@ -293,17 +293,6 @@ class Snapshot:
 
     def joins_path(self, config: str) -> Path:
         return self.directory / joins_name(config)
-
-    def settlement(self, config: str) -> dict[tablediff.SettlementKey, tablediff.SettlementValue]:
-        """The accepted settlement rows of `config`, in rule order, or none for a configuration the snapshot does not cover."""
-        if config not in self.configs:
-            return {}
-        return tablediff.load_settlement(self.settlement_path(config), config)
-
-    def joins(self, config: str) -> dict[tablediff.JoinKey, tablediff.JoinValue]:
-        if config not in self.configs:
-            return {}
-        return tablediff.load_joins(self.joins_path(config), config)
 
     def outcomes(self, config: str) -> list[str]:
         """The cell each accepted settlement rule of `config` settles its input to, in rule order, the order `certificates` follows."""

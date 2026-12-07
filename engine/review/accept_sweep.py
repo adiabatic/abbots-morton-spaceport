@@ -16,7 +16,16 @@ from pathlib import Path
 
 from engine.pipeline import fingerprint
 from engine.pipeline.labels import spec_alphabet
-from engine.review import build, diff_units, review_scan, snapshot, sweep_record, tablediff, window_diff
+from engine.review import (
+    build,
+    diff_units,
+    review_scan,
+    snapshot,
+    sweep_record,
+    table_diff,
+    tablediff,
+    window_diff,
+)
 from engine.review.ink import features_for
 from engine.tools import memory_budget, peak_rss, sweep_binary
 
@@ -97,7 +106,7 @@ def plan(
     ] = run_diffs,
     say: Callable[[str], None] = lambda _line: None,
 ) -> Plan:
-    """The sweep's work for the build in `tables` against `accepted`: the window diff (`diff`, `run_diffs`) of each configuration where some letter's rules changed and spell out, from the same row diff the corpus build reads (`build.config_diffs`), and then each such configuration's part of the scan's request, in configuration order: the corpus build's letters for it (`diff_units.scan_letters`), each spelled letter carrying the witnesses the diff made for its cell changes, spelled over the spec (`window_diff.spell`), shortest first, less those the corpus build's input sweep makes (`_beyond_the_sweep`). A plan with no configuration when no letter's rules changed. The spec is loaded from `repo_root` only when some configuration's rows changed; `say` hears the diff's line before it runs."""
+    """The sweep's work for the build in `tables` against `accepted`: the window diff (`diff`, `run_diffs`) of each configuration where some letter's rules changed and spell out, from the same row diff the corpus build reads (`table_diff.config_diffs`), and then each such configuration's part of the scan's request, in configuration order: the corpus build's letters for it (`diff_units.scan_letters`), each spelled letter carrying the witnesses the diff made for its cell changes, spelled over the spec (`window_diff.spell`), shortest first, less those the corpus build's input sweep makes (`_beyond_the_sweep`). A plan with no configuration when no letter's rules changed. The spec is loaded from `repo_root` only when some configuration's rows changed; `say` hears the diff's line before it runs. Raises `SweepError` with the table diff's refusal of an input, which names the file and what mends it (`table_diff.config_diffs`), and when the table diff cannot run."""
     loaded = [spec]
 
     def spec_of():
@@ -106,12 +115,19 @@ def plan(
         return loaded[0]
 
     changed: dict[str, tuple[review_scan.ScanLetter, ...]] = {}
-    for found in build.config_diffs(accepted, Path(tables), spec_of):
-        letters, _provenance = diff_units.changed_letters(found.settlement)
-        scanned = diff_units.scan_letters(spec_of(), letters, found.old_certificates, found.new_certificates)
-        if any(letter.word is not None for letter in scanned):
-            changed[found.config] = scanned
-        del found
+    try:
+        for found in table_diff.config_diffs(accepted, Path(tables), spec_of):
+            letters, _provenance = diff_units.changed_letters(found.settlement)
+            scanned = diff_units.scan_letters(
+                spec_of(), letters, found.old_certificates, found.new_certificates
+            )
+            if any(letter.word is not None for letter in scanned):
+                changed[found.config] = scanned
+            del found
+    except table_diff.TableDiffRefusal as refusal:
+        raise SweepError(str(refusal)) from None
+    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+        raise SweepError(f"the table diff cannot run: {error}") from None
     if not changed:
         return Plan()
     width, fit = diff_width(len(changed))
@@ -300,7 +316,7 @@ def ensure(
     scan: Callable[[Plan], review_scan.ReviewScan] = run_scan,
     say: Callable[[str], None] = print,
 ) -> Outcome:
-    """Find the sweep's record for the current inputs: the current snapshot under `home`, the build in `tables`, the corpus build's context and the sweep's method (`sweep_record.METHOD`), at `record_path`, by default `var/review/accept-sweep.json` beside the store (`sweep_record.RECORD_RELATIVE`). When none is there and `run` is set, run the sweep (`plan`, its window diffs through `diff`, its scan through `scan`, `merge_finds`), printing what each step runs, at the end what it found and what it cost, and a line for each unwitnessed cell change (`unwitnessed_lines`), and write the record; with no letter whose rules changed it writes a record that found nothing and diffs and shapes nothing. Raises `SweepError` when the snapshot or a windows output does not read, or the scan cannot run."""
+    """Find the sweep's record for the current inputs: the current snapshot under `home`, the build in `tables`, the corpus build's context and the sweep's method (`sweep_record.METHOD`), at `record_path`, by default `var/review/accept-sweep.json` beside the store (`sweep_record.RECORD_RELATIVE`). When none is there and `run` is set, run the sweep (`plan`, its window diffs through `diff`, its scan through `scan`, `merge_finds`), printing what each step runs, at the end what it found and what it cost, and a line for each unwitnessed cell change (`unwitnessed_lines`), and write the record; with no letter whose rules changed it writes a record that found nothing and diffs and shapes nothing. Raises `SweepError` when the snapshot or a windows output does not read, when the table diff refuses an input or cannot run, or when the scan cannot run."""
     path = Path(record_path) if record_path is not None else Path(store).parent / sweep_record.RECORD_RELATIVE
     directory = snapshot.current(Path(home))
     if directory is None:

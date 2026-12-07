@@ -14,6 +14,7 @@ from engine.pipeline import kernel_exec
 from engine.tools import artifact_cycle as ac
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
+from engine.tools import build_exec
 from engine.tools import engine_gate as rg
 from engine.tools import sweep_binary
 
@@ -74,6 +75,11 @@ class TestHermeticChildren:
                 ["cargo", "build", "--release", "--manifest-path", str(sweep_binary.MANIFEST)],
                 "engine/sweep-rs/",
             ),
+            ([str(build_exec.BINARY), "explain", "/scratch/spec.json", "E650"], "engine/build-rs/"),
+            (
+                ["cargo", "build", "--release", "--manifest-path", str(build_exec.MANIFEST)],
+                "engine/build-rs/",
+            ),
         ],
     )
     def test_a_crates_binary_and_its_build_are_that_crates_children(self, argv, prefix):
@@ -102,22 +108,20 @@ class TestHermeticChildren:
         assert cc.crate_child(argv) is None
 
     def test_a_crates_inputs_are_its_files_and_what_its_build_reads(self):
-        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, and `uv.lock`, whose HarfBuzz pin its build script compiles."""
+        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, and `uv.lock`, whose HarfBuzz pin its build script compiles; the build crate's are its own and the kernel's."""
         files = {
             "engine/kernel-rs/src/engine.rs": "e",
             "engine/kernel-rs/Cargo.lock": "l",
             "engine/sweep-rs/src/review_scan.rs": "s",
+            "engine/build-rs/src/explain.rs": "b",
             "uv.lock": "u",
             "a.yaml": "1",
         }
+        kernel = {"engine/kernel-rs/src/engine.rs", "engine/kernel-rs/Cargo.lock"}
         assert cc.crate_inputs(files) == {
-            "engine/kernel-rs/": {"engine/kernel-rs/src/engine.rs", "engine/kernel-rs/Cargo.lock"},
-            "engine/sweep-rs/": {
-                "engine/kernel-rs/src/engine.rs",
-                "engine/kernel-rs/Cargo.lock",
-                "engine/sweep-rs/src/review_scan.rs",
-                "uv.lock",
-            },
+            "engine/kernel-rs/": kernel,
+            "engine/sweep-rs/": {*kernel, "engine/sweep-rs/src/review_scan.rs", "uv.lock"},
+            "engine/build-rs/": {*kernel, "engine/build-rs/src/explain.rs"},
         }
 
 

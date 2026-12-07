@@ -476,7 +476,7 @@ class TestTheSegments:
         assert run_build.serialized_tables(out_dir, "fp-sources") is not None
 
 
-# The functions outside engine/pipeline/table.py, the one Python reader of a configuration's table head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads a configuration's table head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. `table_diff_exec.request_document` names the head file to the sweep crate's table diff, the one other reader (`engine/sweep-rs/src/table_diff.rs`), which makes the same checks; the crate's own tests hold it to them.
+# The functions outside engine/pipeline/table.py, the one Python reader of a configuration's table head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads a configuration's table head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. `table_diff.request_document` names the head file to the sweep crate's table diff, the one other reader (`engine/sweep-rs/src/table_diff.rs`), which makes the same checks; the crate's own tests hold it to them, and `engine/test_review_table_diff.py` holds its refusals to `read_windows_head`'s.
 HEAD_NAME_READERS = {
     (
         "engine/pipeline/run_build.py",
@@ -495,14 +495,9 @@ HEAD_NAME_READERS = {
     ("engine/tools/artifact_cycle.py", "table_head_names"): "the head file whose existence it checks",
     ("engine/tools/memory_series.py", "counts"): "the head line of a payload read through its pipe",
     (
-        "engine/tools/table_diff_exec.py",
+        "engine/review/table_diff.py",
         "request_document",
     ): "the head file it names to the sweep crate's table diff, which checks it against its head's stamps as `_head_file_bytes` does",
-    ("engine/tools/table_diff_parity.py", "_write_head"): "the head file a fuzz case commits under its head",
-    (
-        "engine/tools/table_diff_parity.py",
-        "build_from_snapshot",
-    ): "the head file it links into a stand-in build",
 }
 
 

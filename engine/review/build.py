@@ -17,7 +17,7 @@ import subprocess
 import sys
 import urllib.request
 import warnings
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import combinations
@@ -25,7 +25,7 @@ from pathlib import Path
 
 from engine.pipeline import fingerprint, output_sink, spec_load, table
 from engine.pipeline.alphabet import ALPHABET
-from engine.review import diff_units, shards, snapshot, sweep_record, tablediff, unit_ids
+from engine.review import diff_units, shards, snapshot, sweep_record, table_diff, tablediff, unit_ids
 from engine.review.audit import (
     BATCH_SIZE,
     MACHINE_CHECKS,
@@ -39,7 +39,7 @@ from engine.review.audit import (
 )
 from engine.review.enrich import LETTERS, load_spec
 from engine.review.ink import PICTURE_VERIFICATION_METHOD, VERIFICATION_METHOD
-from engine.tools import console, peak_rss
+from engine.tools import console, peak_rss, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_OUT = REPO_ROOT / "engine" / "out" / "review"
@@ -312,27 +312,6 @@ def _relative(path: Path, repo_root: Path) -> str:
         return str(path)
 
 
-def _new_certificates(
-    new_dir: Path, config: str, spec, inputs: Sequence[str]
-) -> list[tuple[str, tuple[int, ...] | None]]:
-    """The new build's certificates under `config`, one (input label, text) pair per rule, read from its windows head (`table.read_windows_head`, the one reader of a table's head). A head that does not read, or whose rules are not the settlement table's, refuses the build, since the two would describe different builds."""
-    try:
-        _stamp, decision = table.read_windows_head(new_dir, config)
-    except (OSError, ValueError) as error:
-        raise SystemExit(
-            f"{new_dir}'s {config} windows head does not read ({error}); run `uv run python -m engine.pipeline.run_build`"
-        ) from None
-    if [rule.input_glyph for rule in decision.rules] != list(inputs):
-        raise SystemExit(
-            f"{new_dir}'s {config} settlement table and windows head hold different rules; run `uv run python -m engine.pipeline.run_build`"
-        )
-    try:
-        certificates = snapshot.certificates_of(spec, decision)
-    except snapshot.SnapshotError as error:
-        raise SystemExit(str(error)) from None
-    return [(rule.input_glyph, certificate.text) for rule, certificate in zip(decision.rules, certificates)]
-
-
 def _diff_inputs(
     accepted: snapshot.Snapshot | None, new_dir: Path, after_font: Path, sweep: Path | None = None
 ) -> list[Path]:
@@ -362,69 +341,11 @@ class FontChanges:
         return {"glyphs": dict(sorted(self.glyphs.items())), "kern": dict(sorted(self.kern.items()))}
 
 
-@dataclass(frozen=True)
-class ConfigDiff:
-    """One settled configuration's row diff between a snapshot and a build (`config_diffs`): its changed settlement and join rows, and the certificates of both tables' rules, each an (input label, certificate text) pair per rule in rule order, the build's only when a settlement row changed. `new_outcomes` pairs each of the build's rules' outcome with its certificate's text, for the glyph bucket, and is empty where `new_certificates` is."""
-
-    config: str
-    settlement: list[tablediff.SettlementDiffEntry]
-    joins: list[tablediff.JoinDiffEntry]
-    old_certificates: list[tuple[str, tuple[int, ...] | None]]
-    new_certificates: list[tuple[str, tuple[int, ...] | None]]
-    new_outcomes: list[tuple[str, tuple[int, ...] | None]]
-
-
 def load_quiet_spec(repo_root: Path = REPO_ROOT):
     """The spec under `repo_root`, loaded with its warnings suppressed, as the build loads it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_spec(repo_root)
-
-
-def config_diffs(accepted: snapshot.Snapshot, new_dir: Path, spec_of) -> Iterator[ConfigDiff]:
-    """Diff every settled configuration's tables in `accepted` against `new_dir`'s and yield each configuration whose rows changed (`ConfigDiff`). A configuration whose two tables hold the same bytes on both sides is passed over unparsed. `spec_of()` gives the spec, which spells the new build's certificates out, and is called only for a configuration whose rows changed. The corpus build (`table_diff_units`) and the accept's sweep (`engine/review/accept_sweep.py`) read the same diffs."""
-    for config in tablediff.SETTLED_CONFIGS:
-        new_settlement = new_dir / f"settlement-{config}.tsv"
-        new_joins = new_dir / f"joins-{config}.tsv"
-        held = config in accepted.configs
-        if not held and not new_settlement.is_file():
-            continue
-        if (
-            held
-            and new_settlement.is_file()
-            and new_joins.is_file()
-            and tablediff.same_table(accepted.settlement_path(config), new_settlement)
-            and tablediff.same_table(accepted.joins_path(config), new_joins)
-        ):
-            continue
-        old_rows = accepted.settlement(config)
-        new_rows = tablediff.load_settlement(new_settlement, config) if new_settlement.is_file() else {}
-        settlement_entries = tablediff.diff_settlement(old_rows, new_rows, config)
-        join_entries = tablediff.diff_joins(
-            accepted.joins(config),
-            tablediff.load_joins(new_joins, config) if new_joins.is_file() else {},
-            config,
-        )
-        if not settlement_entries and not join_entries:
-            continue
-        spec = spec_of()
-        old_certificates = accepted.certificates(config)
-        if len(old_certificates) != len(old_rows):
-            raise SystemExit(
-                f"{accepted.directory} holds {len(old_certificates)} {config} certificates for {len(old_rows)} rules; take the snapshot again"
-            )
-        new_certificates = (
-            _new_certificates(new_dir, config, spec, [key.input for key in new_rows])
-            if settlement_entries
-            else []
-        )
-        new_outcomes = [
-            (value.outcome, text) for value, (_label, text) in zip(new_rows.values(), new_certificates)
-        ]
-        old_pairs = [(key.input, certificate.text) for key, certificate in zip(old_rows, old_certificates)]
-        del old_rows, new_rows, old_certificates
-        yield ConfigDiff(config, settlement_entries, join_entries, old_pairs, new_certificates, new_outcomes)
-        del settlement_entries, join_entries, old_pairs, new_certificates, new_outcomes
 
 
 def table_diff_units(
@@ -439,8 +360,9 @@ def table_diff_units(
     extra_texts: Mapping[str, Sequence[str]] | None = None,
     scan_threads: int | None = None,
     finders: list[diff_units.UnitFinder] | None = None,
+    diff_peaks: list[peak_rss.ReapedPeaks] | None = None,
 ) -> tuple[list[diff_units.Unit], dict[str, diff_units.ConfigCounts]]:
-    """Diff every settled configuration's tables in `accepted` against `new_dir`'s (`config_diffs`) and find the units that show the changes (`diff_units.UnitFinder`, with `context` letters of context around a changed letter and each configuration's `extra_texts` beside the certificates): each diff is added to the finder as it streams and let go, and once the last is added the finder scans them all in one `review-scan` process at `scan_threads` threads (`UnitFinder.scan`; None derives the width, `review_scan.scan_threads`). Then the glyph bucket, the glyphs the two fonts draw differently (`diff_units.glyph_units`), and the kern bucket, the facing pairs whose value moved between the two `kern.tsv` (`diff_units.kern_units`), and merge them all (`diff_units.merge`). The spec is loaded from `repo_root` only when some configuration's rows changed. A glyph unit's certificates are the snapshot's in every configuration, and the new build's in each configuration whose rows changed; in one whose tables did not move they are the snapshot's. `font_changes`, when given, is filled with the counts of the two buckets, and `finders`, when given, with the finder, for the caller's summary of the scan."""
+    """Diff every settled configuration's tables in `accepted` against `new_dir`'s in the sweep binary (`table_diff.config_diffs`) and find the units that show the changes (`diff_units.UnitFinder`, with `context` letters of context around a changed letter and each configuration's `extra_texts` beside the certificates): each diff is added to the finder as it streams and let go, and once the last is added the finder scans them all in one `review-scan` process at `scan_threads` threads (`UnitFinder.scan`; None derives the width, `review_scan.scan_threads`). Then the glyph bucket, the glyphs the two fonts draw differently (`diff_units.glyph_units`), and the kern bucket, the facing pairs whose value moved between the two `kern.tsv` (`diff_units.kern_units`), and merge them all (`diff_units.merge`). The spec is loaded from `repo_root` only when some configuration's rows changed. An input the table diff refuses ends the build with `SystemExit` and the binary's message (`table_diff.TableDiffRefusal`). A glyph unit's certificates are the snapshot's in every configuration, and the new build's in each configuration whose rows changed; in one whose tables did not move they are the snapshot's. `font_changes`, when given, is filled with the counts of the two buckets, `finders` with the finder, for the caller's summary of the scan, and `diff_peaks` with the table diff's processes' peaks."""
     finder: diff_units.UnitFinder | None = None
     new_outcomes: dict[str, list[tuple[str, tuple[int, ...] | None]]] = {}
     inventory = diff_units.load_inventory(new_dir / "kern-inventory.json")
@@ -451,26 +373,29 @@ def table_diff_units(
             loaded[0] = load_quiet_spec(repo_root)
         return loaded[0]
 
-    for diff in config_diffs(accepted, new_dir, spec_of):
-        if finder is None:
-            finder = diff_units.UnitFinder(
-                spec_of(),
-                fonts,
-                tablediff.SETTLED_CONFIGS,
-                diff_units.inventory_texts(inventory),
-                context,
+    try:
+        for diff in table_diff.config_diffs(accepted, new_dir, spec_of, peaks=diff_peaks):
+            if finder is None:
+                finder = diff_units.UnitFinder(
+                    spec_of(),
+                    fonts,
+                    tablediff.SETTLED_CONFIGS,
+                    diff_units.inventory_texts(inventory),
+                    context,
+                )
+            if diff.new_outcomes:
+                new_outcomes[diff.config] = diff.new_outcomes
+            finder.add_config(
+                diff.config,
+                diff.settlement,
+                diff.joins,
+                diff.old_certificates,
+                diff.new_certificates,
+                (extra_texts or {}).get(diff.config, ()),
             )
-        if diff.new_outcomes:
-            new_outcomes[diff.config] = diff.new_outcomes
-        finder.add_config(
-            diff.config,
-            diff.settlement,
-            diff.joins,
-            diff.old_certificates,
-            diff.new_certificates,
-            (extra_texts or {}).get(diff.config, ()),
-        )
-        del diff
+            del diff
+    except table_diff.TableDiffRefusal as error:
+        raise SystemExit(str(error)) from None
     if finder is not None:
         finder.scan(threads=scan_threads)
         if finders is not None:
@@ -567,6 +492,7 @@ def build_table_diff(
     fonts = diff_units.Fonts(before_font, after_font)
     font_changes = FontChanges()
     finders: list[diff_units.UnitFinder] = []
+    diff_peaks: list[peak_rss.ReapedPeaks] = []
     units, counts = (
         table_diff_units(
             accepted,
@@ -579,6 +505,7 @@ def build_table_diff(
             extra_texts=sweep_record.texts(swept),
             scan_threads=scan_threads,
             finders=finders,
+            diff_peaks=diff_peaks,
         )
         if accepted is not None
         else ([], {})
@@ -740,9 +667,15 @@ def build_table_diff(
     shaped = sum(record.texts for record in counts.values())
     seconds = sum(record.seconds for record in counts.values())
     scanned = finders[0].scanned if finders else None
+    diff_peak = max((peaks.resident for peaks in diff_peaks if peaks.resident is not None), default=None)
     console.say(
         f"review.build table-diff: {len(units)} units against "
         + (f"the snapshot {accepted.digest[:12]}" if accepted is not None else "no snapshot")
+        + (
+            f", its table diff peaking at {peak_rss.format_gb(diff_peak)} GB resident"
+            if diff_peak is not None
+            else ""
+        )
         + f"; {shaped} texts shaped in {seconds:.1f}s"
         + (
             f", {sum(map(len, sweep_record.texts(swept).values()))} of them the accept sweep's ({sweep_path})"
@@ -1472,14 +1405,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
     refuse_the_served_corpus(args.out)
-    manifest = build_table_diff(
-        args.out,
-        args.snapshot if args.snapshot is not None else snapshot.current(),
-        args.new_dir,
-        batch_size=args.batch_size,
-        sweep_path=REPO_ROOT / sweep_record.RECORD_RELATIVE,
-        scan_threads=args.scan_threads,
-    )
+    try:
+        manifest = build_table_diff(
+            args.out,
+            args.snapshot if args.snapshot is not None else snapshot.current(),
+            args.new_dir,
+            batch_size=args.batch_size,
+            sweep_path=REPO_ROOT / sweep_record.RECORD_RELATIVE,
+            scan_threads=args.scan_threads,
+        )
+    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+        raise SystemExit(f"review.build: the sweep binary failed: {error}") from None
     totals = manifest["totals"]
     print(
         f"Wrote {args.out} ({totals['units']} units, {totals['rows']} rows, {totals['batches']} batches)",

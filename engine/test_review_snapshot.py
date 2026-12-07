@@ -85,12 +85,15 @@ def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(buil
     assert list(table_module.materialized_windows(taken.windows, "ss04")) == rows
 
 
-def test_the_snapshot_tables_read_as_the_builds(taken, built):
+def test_the_snapshot_tables_are_the_builds_gzipped(taken, built):
+    """The snapshot holds each configuration's settlement and join tables as the build wrote them, gzipped, and nothing for a configuration it does not cover."""
     for config in tablediff.SETTLED_CONFIGS:
-        assert taken.settlement(config) == tablediff.load_settlement(built / f"settlement-{config}.tsv")
-        assert taken.joins(config) == tablediff.load_joins(built / f"joins-{config}.tsv")
-        assert tablediff.same_table(taken.settlement_path(config), built / f"settlement-{config}.tsv")
-    assert taken.settlement("ss10") == {} and taken.certificates("ss10") == []
+        for held, written in (
+            (taken.settlement_path(config), built / f"settlement-{config}.tsv"),
+            (taken.joins_path(config), built / f"joins-{config}.tsv"),
+        ):
+            assert gzip.decompress(held.read_bytes()) == written.read_bytes(), held.name
+    assert taken.outcomes("ss10") == [] and taken.certificates("ss10") == []
 
 
 def test_the_certificates_spell_what_the_witness_stage_settles(taken, built):
@@ -99,7 +102,7 @@ def test_the_certificates_spell_what_the_witness_stage_settles(taken, built):
         _stamp, decision = table_module.read_windows_head(built, config)
         certificates = taken.certificates(config)
         assert [certificate.rule for certificate in certificates] == list(range(len(decision.rules)))
-        assert len(certificates) == len(tablediff.load_settlement(built / f"settlement-{config}.tsv"))
+        assert len(certificates) == len(snapshot._rule_inputs(built / f"settlement-{config}.tsv"))
         for tokens, certificate in zip(decision.certificates, certificates):
             stream = tokens[2:] if tokens and tokens[0] == witness.GUARD_MARKER else tokens
             spelled = witness._token_text(SPEC, stream)

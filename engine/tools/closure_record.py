@@ -49,10 +49,11 @@ class Crate:
         )
 
 
-# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel, and the sweep binary, which links the kernel and whose build script compiles the HarfBuzz `uv.lock` pins.
+# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel; the sweep binary, which links the kernel and whose build script compiles the HarfBuzz `uv.lock` pins; and the build binary, which links the kernel.
 CRATES = (
     Crate(KERNEL_BINARY, KERNEL_PREFIX),
     Crate("ams-sweep", "engine/sweep-rs/", (KERNEL_PREFIX, "uv.lock")),
+    Crate("ams-build", "engine/build-rs/", (KERNEL_PREFIX,)),
 )
 
 

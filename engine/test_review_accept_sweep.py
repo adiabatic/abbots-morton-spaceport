@@ -21,6 +21,7 @@ from engine.review import (
     snapshot,
     status,
     sweep_record,
+    table_diff,
     window_diff,
 )
 from engine.review.verdict_store import AUTOSAVE_NAME
@@ -113,7 +114,7 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
 
 def test_the_changed_letters_are_the_ones_the_finder_finds_units_for(builds):
     _accepted, edited, taken, _home = builds
-    diffs = list(build.config_diffs(taken, edited, lambda: EDITED_SPEC))
+    diffs = list(table_diff.config_diffs(taken, edited, lambda: EDITED_SPEC))
     assert [diff.config for diff in diffs] == ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"]
     letters = {diff.config: diff_units.changed_letters(diff.settlement) for diff in diffs}
     assert {config: sorted(changed) for config, (changed, _prov) in letters.items() if changed} == {

@@ -1,10 +1,8 @@
-"""Run the sweep binary's `table-diff` (`engine/sweep-rs/src/table_diff.rs`, whose module docstring specifies the diff, its request and its answer) and decode its answer strictly into the review corpus's types: each configuration's `build.ConfigDiff`, holding `tablediff.SettlementDiffEntry` and `tablediff.JoinDiffEntry` entries and the certificates of both tables' rules. `config_diffs` yields what `build.config_diffs` yields, value for value and in the same order, and `engine/tools/table_diff_parity.py` holds the two equal. The corpus build and the accept's sweep call `build.config_diffs`.
+"""The Python side of the review corpus's table diff, which the sweep binary runs (`ams-sweep table-diff`, whose module docstring in `engine/sweep-rs/src/table_diff.rs` specifies the diff, its request and its answer): `config_diffs` writes the request, runs the binary and decodes its answer strictly into each changed configuration's `ConfigDiff`, holding `tablediff.SettlementDiffEntry` and `tablediff.JoinDiffEntry` entries and the certificates of both tables' rules. The corpus build (`build.table_diff_units`) and the accept's sweep (`accept_sweep.plan`) read their diffs from it.
 
-`config_diffs` writes the request (`request_document`) from the snapshot, which `snapshot.load` has checked, and the build directory, so every file name stays on this side, and reads the answer a line at a time, yielding each configuration while the binary diffs the next. It asks the binary first without a spec. The answer stops at the first configuration whose build certificates need spelling, and `config_diffs` then calls `spec_of()`, writes the spec's dump (`kernel_io.write_spec`) into a scratch directory it removes when it ends, and asks again from that configuration with it, so the spec is loaded only when a settlement row changed, as `build.config_diffs` loads it only for a configuration whose rows changed. It calls `spec_of()` for each changed configuration before yielding it, as `build.config_diffs` does.
+`config_diffs` writes the request (`request_document`) from the snapshot, which `snapshot.load` has checked, and the build directory, so every file name stays on this side, and reads the answer a line at a time, yielding each configuration while the binary diffs the next. It asks the binary first without a spec. The answer stops at the first configuration whose build certificates need spelling, and `config_diffs` then calls `spec_of()`, writes the spec's dump (`kernel_io.write_spec`) into a scratch directory it removes when it ends, and asks again from that configuration with it, so the spec is loaded only when a settlement row changed. It calls `spec_of()` for each changed configuration before yielding it.
 
-A refusal by the binary, an input its docstring does not admit, exits it 1, and `config_diffs` raises `SystemExit` with its message, as `build.config_diffs` refuses a snapshot or a build it cannot read. An answer that is not the one the docstring specifies, a usage error and any other failure of the binary raise `TableDiffAnswerError`, a `sweep_binary.SweepRunError`.
-
-The module lives under `engine/tools` beside `sweep_binary`, which builds and spawns the binary.
+A refusal by the binary, an input its docstring does not admit, exits it 1, and `config_diffs` raises `TableDiffRefusal` with its one-line message, which names the file and what is wrong in it. Three of the binary's refusals say what mends them: a windows head that does not read and a build whose settlement table and windows head hold different rules name the rebuild, and a snapshot whose certificates do not count its rules names a new snapshot. To any other refusal of a build's file or a snapshot's, `config_diffs` adds the same (`_remedied`), so every caller prints one message. Each caller turns the refusal into its own: the corpus build exits with it and the accept's sweep refuses with it. An answer that is not the one the docstring specifies, a usage error and any other failure of the binary raise `TableDiffAnswerError`, a `sweep_binary.SweepRunError`.
 """
 
 from __future__ import annotations
@@ -15,12 +13,14 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from engine.pipeline import kernel_io, table
-from engine.review import build, snapshot, tablediff
+from engine.review import snapshot, tablediff
 from engine.tools import sweep_binary
+from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 # The request's and the answer's `format` values, `table_diff.rs`'s `REQUEST_FORMAT` and `ANSWER_FORMAT`.
 REQUEST_FORMAT = "ams-table-diff-request/1"
@@ -39,8 +39,24 @@ class TableDiffAnswerError(sweep_binary.SweepRunError):
     """`table-diff` answered something other than what `table_diff.rs` specifies, or failed other than by refusing its input."""
 
 
+class TableDiffRefusal(RuntimeError):
+    """`table-diff` refused an input it does not read: a table, a certificates file, a windows head or head file that is not what `table_diff.rs` describes, or a snapshot or build whose parts do not agree. The message is the binary's one line."""
+
+
+@dataclass(frozen=True)
+class ConfigDiff:
+    """One settled configuration's row diff between a snapshot and a build (`config_diffs`): its changed settlement and join rows, and the certificates of both tables' rules, each an (input label, certificate text) pair per rule in rule order, the build's only when a settlement row changed. `new_outcomes` pairs each of the build's rules' outcome with its certificate's text, for the glyph bucket, and is empty where `new_certificates` is."""
+
+    config: str
+    settlement: list[tablediff.SettlementDiffEntry]
+    joins: list[tablediff.JoinDiffEntry]
+    old_certificates: list[tuple[str, tuple[int, ...] | None]]
+    new_certificates: list[tuple[str, tuple[int, ...] | None]]
+    new_outcomes: list[tuple[str, tuple[int, ...] | None]]
+
+
 def request_document(accepted: snapshot.Snapshot, new_dir: Path, configs: Sequence[str]) -> dict:
-    """The request for `configs`, in order: each configuration's snapshot files where `accepted` holds it (`snapshot.settlement_name`, `joins_name`, `certificates_name`), and the build's two tables, windows head and head file under `new_dir`, named as `build.config_diffs` and `table.read_windows_head` name them."""
+    """The request for `configs`, in order: each configuration's snapshot files where `accepted` holds it (`snapshot.settlement_name`, `joins_name`, `certificates_name`), and the build's two tables, windows head and head file under `new_dir`, the head and head file named as `table.read_windows_head` names them."""
     new_dir = Path(new_dir)
     return {
         "format": REQUEST_FORMAT,
@@ -73,8 +89,9 @@ def config_diffs(
     new_dir: Path,
     spec_of: Callable[[], Any],
     configs: Sequence[str] = tablediff.SETTLED_CONFIGS,
-) -> Iterator[build.ConfigDiff]:
-    """Diff `configs` between `accepted` and `new_dir` in the binary and yield each configuration whose rows changed, as `build.config_diffs` does (the module docstring)."""
+    peaks: list[ReapedPeaks] | None = None,
+) -> Iterator[ConfigDiff]:
+    """Diff `configs` between `accepted` and `new_dir`, every settled configuration by default, in the binary and yield each configuration whose rows changed, in order (the module docstring). A configuration whose two tables hold the same bytes on both sides is passed over unparsed. `peaks`, when given, gets each process's peaks as it ends, one process or two. Raises `TableDiffRefusal` for an input the binary refuses, after yielding the configurations it answered before it, its message carrying what mends it (`_remedied`)."""
     remaining = list(configs)
     spec_path: Path | None = None
     with contextlib.ExitStack() as scratch:
@@ -82,7 +99,14 @@ def config_diffs(
             document = request_document(accepted, new_dir, remaining)
             stopped_at: str | None = None
             answered = 0
-            for config, record in _answers(document, spec_path):
+            answers = _answers(document, spec_path, peaks)
+            while True:
+                try:
+                    config, record = next(answers)
+                except StopIteration:
+                    break
+                except TableDiffRefusal as refusal:
+                    raise TableDiffRefusal(_remedied(str(refusal), accepted, new_dir)) from None
                 if answered == len(remaining) or config != remaining[answered]:
                     expected = remaining[answered] if answered < len(remaining) else "nothing"
                     raise TableDiffAnswerError(
@@ -114,8 +138,28 @@ def config_diffs(
             remaining = remaining[remaining.index(stopped_at) :]
 
 
-def _answers(document: dict, spec_path: Path | None) -> Iterator[tuple[str, dict]]:
-    """Run `table-diff` over `document`, on its standard input, and yield each configuration's answer line, checked for its keys and state, as it arrives. An answer whose first line is not the format's, a line that is not a JSON object of a configuration's keys, an `unspelled` line that is not the last, and anything on stderr after a clean exit raise `TableDiffAnswerError`; an exit of 1 raises `SystemExit` with the binary's message. A caller that stops reading kills the binary."""
+# What the binary's refusals that name their mend say to do, so `_remedied` adds nothing to them.
+_REMEDIES = ("run `uv run python -m engine.pipeline.run_build`", "take the snapshot again")
+
+
+def _remedied(message: str, accepted: snapshot.Snapshot, new_dir: Path) -> str:
+    """The binary's refusal with what mends it where its own message says nothing: a refused file of the build is mended by rebuilding the build, and one of the snapshot by taking the snapshot again. A message that names a file of neither, or already says what mends it, is the binary's alone."""
+    if any(remedy in message for remedy in _REMEDIES):
+        return message
+    sides = (
+        (f"{accepted.directory}/", "take the snapshot again"),
+        (f"{new_dir}/", "rebuild it with `uv run python -m engine.pipeline.run_build`"),
+    )
+    for directory, remedy in sorted(sides, key=lambda side: -len(side[0])):
+        if directory in message:
+            return f"{message}; {remedy}"
+    return message
+
+
+def _answers(
+    document: dict, spec_path: Path | None, peaks: list[ReapedPeaks] | None = None
+) -> Iterator[tuple[str, dict]]:
+    """Run `table-diff` over `document`, on its standard input, and yield each configuration's answer line, checked for its keys and state, as it arrives. An answer whose first line is not the format's, a line that is not a JSON object of a configuration's keys, an `unspelled` line that is not the last, and anything on stderr after a clean exit raise `TableDiffAnswerError`; an exit of 1 raises `TableDiffRefusal` with the binary's message. The process's peaks are read as it is reaped (`peak_rss.reap_peaks_bytes`) and appended to `peaks` when it is given. A caller that stops reading kills the binary."""
     sweep_binary.ensure_built()
     arguments = ["table-diff", "-"]
     if spec_path is not None:
@@ -146,6 +190,9 @@ def _answers(document: dict, spec_path: Path | None) -> Iterator[tuple[str, dict
                     record = _config_line(_json_line(raw))
                     stopped = record["state"] == UNSPELLED
                     yield record["config"], record
+            reaped = reap_peaks_bytes(process)
+            if peaks is not None:
+                peaks.append(reaped)
             returncode = process.wait()
         except BaseException:
             process.kill()
@@ -154,7 +201,7 @@ def _answers(document: dict, spec_path: Path | None) -> Iterator[tuple[str, dict
         reader.join()
     errors = (taken[0] if taken else b"").decode(errors="replace").strip()
     if returncode == 1:
-        raise SystemExit(errors.removeprefix("ams-sweep: "))
+        raise TableDiffRefusal(errors.removeprefix("ams-sweep: "))
     if returncode != 0:
         raise TableDiffAnswerError(f"the sweep binary exited {returncode} on table-diff: {errors}")
     if errors:
@@ -317,8 +364,8 @@ def _text(value: object) -> tuple[int, ...] | None:
     return points
 
 
-def _config_diff(config: str, record: dict, *, held: bool) -> build.ConfigDiff:
-    """A changed configuration's answer line as `build.ConfigDiff`. Its old certificates are none where the snapshot does not hold the configuration, and its new ones none where no settlement row changed."""
+def _config_diff(config: str, record: dict, *, held: bool) -> ConfigDiff:
+    """A changed configuration's answer line as a `ConfigDiff`. Its old certificates are none where the snapshot does not hold the configuration, and its new ones none where no settlement row changed."""
     try:
         settlement = [_settlement_entry(item, config) for item in _list(record["settlement"], "settlement")]
         joins = [_join_entry(item, config) for item in _list(record["joins"], "joins")]
@@ -341,4 +388,4 @@ def _config_diff(config: str, record: dict, *, held: bool) -> build.ConfigDiff:
         )
     except (_Refused, ValueError, TypeError) as error:
         raise TableDiffAnswerError(f"table-diff's {config} answer: {error}") from None
-    return build.ConfigDiff(config, settlement, joins, old_certificates, new_certificates, new_outcomes)
+    return ConfigDiff(config, settlement, joins, old_certificates, new_certificates, new_outcomes)
