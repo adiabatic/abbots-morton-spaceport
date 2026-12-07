@@ -30,7 +30,7 @@ from engine.pipeline import (
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 from engine.pipeline.spec_load import load_default_spec
-from engine.tools import console, sweep_exec, sweep_runner
+from engine.tools import console, sweep_binary, sweep_exec, sweep_runner
 from engine.tools.cycle_timings import (
     CYCLE_RUN_ENV,
     REFUSED_STATUS,
@@ -201,7 +201,7 @@ def _sweep(
 ) -> conform.ConformReport:
     """Sweep every unit of `sweep_units` at `max_length`, `jobs` at a time and no more than there are units, through `sweep_runner.run_units`, and return the merged report; `run_font_conformance` writes it.
 
-    Every unit is one `ams-sweep sweep-font` process on a thread of this process (`sweep_runner.exhaustive_unit`), the per-edit sweep's as the deep sweep's (`engine/tools/deep_sweep.py`), so the sweep starts no Python worker process. Before any unit starts, this builds the binary (`sweep_exec.ensure_built`) and writes the spec dump and the facts file every unit reads (`kernel_exec._spec_dump`, `sweep_exec.sweep_facts`), the facts in a scratch directory it removes when the units are done. A settlement unit's walk settles in its own process with `max_length` as its horizon and shares no memo file with the build: it keeps every window it settles but the ones that spell out a whole text (`engine/kernel-rs/src/walk.rs`) until its last text, which at the per-edit maximum length holds tens of megabytes. When a unit raises, the units still queued never start and every running process is killed before the error propagates.
+    Every unit is one `ams-sweep sweep-font` process on a thread of this process (`sweep_runner.exhaustive_unit`), the per-edit sweep's as the deep sweep's (`engine/tools/deep_sweep.py`), so the sweep starts no Python worker process. Before any unit starts, this builds the binary (`sweep_binary.ensure_built`) and writes the spec dump and the facts file every unit reads (`kernel_exec._spec_dump`, `sweep_exec.sweep_facts`), the facts in a scratch directory it removes when the units are done. A settlement unit's walk settles in its own process with `max_length` as its horizon and shares no memo file with the build: it keeps every window it settles but the ones that spell out a whole text (`engine/kernel-rs/src/walk.rs`) until its last text, which at the per-edit maximum length holds tens of megabytes. When a unit raises, the units still queued never start and every running process is killed before the error propagates.
 
     Once every unit has returned, each configuration's units merge into its result (`conform.merge_unit_results`, in unit-slot order), whose sequences must be every text of its lengths (`config_texts`), or this raises before anything is written, and the configurations merge in `conform.ACCEPTANCE_CONFIGS` order, so the report is the same at any width and in any finishing order. At `conform.SWEEP_MAX_LENGTH` this writes the `conform-sweep` pool record (`cycle_timings.record_pool`): one observation per configuration, its units' highest peak footprint as each process's reap reads it (`sweep_runner.unit_peak`), beside this process's resident peak as the controller's.
     """
@@ -209,7 +209,7 @@ def _sweep(
     units = sweep_units(conform.spec_alphabet(spec), max_length)
     width = max(1, min(jobs, len(units)))
     expected = config_texts(spec, max_length)
-    sweep_exec.ensure_built()
+    sweep_binary.ensure_built()
     kernel_exec._spec_dump(spec)
     with tempfile.TemporaryDirectory(prefix="ams-conform-") as scratch:
         facts = sweep_exec.sweep_facts(Path(scratch) / "facts.json", font_path, spec, glyphs, kern_sides)

@@ -35,7 +35,7 @@ from engine.pipeline.model import (
 )
 from engine.pipeline.run_build_gates import sweep_units
 from engine.pipeline.shapers import Shaper
-from engine.tools import deep_sweep, sweep_exec, sweep_runner
+from engine.tools import deep_sweep, sweep_binary, sweep_exec, sweep_runner
 
 CONFIGS = ("default", "ss03")
 # The settlement configurations whose tables the mini font is compiled from: `CONFIGS`, and ss07, which ss06+ss07 settles as.
@@ -908,7 +908,7 @@ class TestTheInterface:
         for config, asked, refusal in refused:
             with pytest.raises(ValueError, match=refusal):
                 sweep_exec.sweep_font(mini.spec, facts, mini.font, config, **asked)
-        sweep_exec.ensure_built()
+        sweep_binary.ensure_built()
         files = [str(kernel_exec._spec_dump(mini.spec)), str(facts), str(mini.font)]
         for flags, refusal in (
             (["--features=ss10", "--settle-features=ss10"], "an overlay unit settles nothing"),
@@ -918,8 +918,8 @@ class TestTheInterface:
                 "the facts give no cosmetic renames for the features ss06,ss03",
             ),
         ):
-            with pytest.raises(sweep_exec.SweepRunError, match=refusal):
-                sweep_exec.run(["sweep-font", *files, "--max-length=2", *flags])
+            with pytest.raises(sweep_binary.SweepRunError, match=refusal):
+                sweep_binary.run(["sweep-font", *files, "--max-length=2", *flags])
 
     def test_facts_for_another_font_are_refused(self, mini, tmp_path):
         """Facts that name a glyph fewer than the font holds are another font's, and the binary refuses them with a message saying so."""
@@ -929,7 +929,7 @@ class TestTheInterface:
             facts[key] = facts[key][:-1]
         short = tmp_path / "short.json"
         short.write_text(json.dumps(facts))
-        with pytest.raises(sweep_exec.SweepRunError, match="the facts are another font's"):
+        with pytest.raises(sweep_binary.SweepRunError, match="the facts are another font's"):
             sweep_exec.sweep_font(mini.spec, short, mini.font, "default", 1)
 
     def test_a_list_takes_the_place_of_the_maximum_length_the_last_symbol_and_the_triggers(
@@ -953,10 +953,10 @@ class TestTheInterface:
         alphabet = conform.spec_alphabet(mini.spec)
         assert "A" not in alphabet
         with pytest.raises(
-            sweep_exec.SweepRunError, match="line 2: U\\+0041 is not a symbol of the facts' alphabet"
+            sweep_binary.SweepRunError, match="line 2: U\\+0041 is not a symbol of the facts' alphabet"
         ):
             sweep_exec.sweep_font(mini.spec, facts, mini.font, "default", texts=[alphabet[0], "A"])
-        with pytest.raises(sweep_exec.SweepRunError, match="line 1 holds no code point"):
+        with pytest.raises(sweep_binary.SweepRunError, match="line 1 holds no code point"):
             sweep_exec.sweep_font(mini.spec, facts, mini.font, "default", texts=[""])
 
     def test_two_cells_under_one_label_with_different_names_are_refused(self, mini, tmp_path, monkeypatch):

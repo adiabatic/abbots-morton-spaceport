@@ -20,7 +20,7 @@ DEEP_REPLAY = "engine/tools/deep_replay.py"
 DEEP_SWEEP = "engine/tools/deep_sweep.py"
 SWEEP_RUNNER = "engine/tools/sweep_runner.py"
 ACCEPT_SWEEP = "engine/review/accept_sweep.py"
-SWEEP_EXEC = "engine/tools/sweep_exec.py"
+REVIEW_SCAN = "engine/review/review_scan.py"
 ROOT_CONFTEST = "conftest.py"
 
 
@@ -83,10 +83,11 @@ FANOUTS: tuple[Fanout, ...] = (
         overrides=("AMS_LIGATURE_OUTGOING_THREADS",),
     ),
     Fanout(
-        name="the review corpus's candidate scan (`sweep_exec.review_scan`): threads of one `review-scan` crate process, each shaping a run of one configuration's candidates or one group of its join rows at a time",
-        width=(f"{SWEEP_EXEC}:review_scan_threads",),
-        constants=(f"{SWEEP_EXEC}:REVIEW_SCAN_WORKER_BYTES",),
+        name="the candidate scan of the review corpus build and of the accept's sweep (`review_scan.scan`): threads of one `review-scan` crate process, each shaping a run of one configuration's candidates or witnesses, or one group of its join rows, at a time",
+        width=(f"{REVIEW_SCAN}:scan_threads", f"{CYCLE}:corpus_scan_threads"),
+        constants=(f"{REVIEW_SCAN}:REVIEW_SCAN_WORKER_BYTES", f"{CYCLE}:CORPUS_BUILD_BYTES"),
         overrides=("AMS_REVIEW_SCAN_THREADS",),
+        flags=("engine/review/build.py --scan-threads",),
     ),
     Fanout(
         name="the deep replay (`make replay-deep`): a crate process per unit, one settlement configuration over the texts that end in one symbol",
@@ -130,12 +131,6 @@ FANOUTS: tuple[Fanout, ...] = (
         width=(f"{ACCEPT_SWEEP}:diff_width",),
         pools=(f"{ACCEPT_SWEEP}:run_diffs",),
         constants=(f"{ACCEPT_SWEEP}:WINDOW_DIFF_BYTES",),
-    ),
-    Fanout(
-        name="the accept's sweep tasks: a spawn process per settlement configuration and letter whose rules changed there",
-        width=(f"{ACCEPT_SWEEP}:sweep_width",),
-        pools=(f"{ACCEPT_SWEEP}:run_pool",),
-        constants=(f"{ACCEPT_SWEEP}:SWEEP_TASK_BYTES",),
     ),
     Fanout(
         name="a pytest `-n auto` pool, the font suite's or the engine suite's",

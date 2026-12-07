@@ -135,9 +135,9 @@ kernel-check:
 # Run this around any kernel-semantics change; no cycle gate runs the crate's own test suite. It runs the crate's fmt, clippy, and test gate and nothing else, and takes seconds once the crate is built. The spec-ingest parity check runs in the contracts lane instead: engine/test_kernel_io.py echoes the live dump through `spec-echo`. There is no settlement differential and no fixpoint byte comparison here, because there is no second implementation to compare against. Settlement is checked by the crate's own tests, by gate:conform's HarfBuzz shaping against a per-window re-settle keyed on the raw window, and by the build's witness stage. It takes no settings, so it reads no ARGS.
 kernel-gate: kernel-check
 
-# Builds the sweep binary (engine/sweep-rs) in release mode, with cargo's output on the terminal, after fetching the HarfBuzz source it compiles if that is not unpacked (engine/tools/harfbuzz_source.py). It goes through `sweep_exec.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
+# Builds the sweep binary (engine/sweep-rs) in release mode, with cargo's output on the terminal, after fetching the HarfBuzz source it compiles if that is not unpacked (engine/tools/harfbuzz_source.py). It goes through `sweep_binary.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
 sweep-build:
-	uv run python -m engine.tools.sweep_exec
+	uv run python -m engine.tools.sweep_binary
 
 # The sweep binary's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite. The crate's build script compiles HarfBuzz, so the source is fetched first. Run it around any change under engine/sweep-rs, and around a change to the kernel's settled-window walk (engine/kernel-rs/src/walk.rs), which the crate links; no cycle gate runs the crate's own tests.
 sweep-check:

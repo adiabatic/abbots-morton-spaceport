@@ -592,10 +592,10 @@ class TestSweepBinaryShapes:
 
     def test_a_feature_reaches_the_shaper(self, built):
         """A feature the font does not define changes nothing, and one HarfBuzz cannot read as a tag is the binary's error, not a silent no-op."""
-        from engine.tools import sweep_exec
+        from engine.tools import sweep_binary, sweep_exec
 
         out_path, _names = built
         text = chr(0xE670) + chr(0xE665)
         assert sweep_exec.shape(out_path, [text], features={"ss03"}) == sweep_exec.shape(out_path, [text])
-        with pytest.raises(sweep_exec.SweepRunError, match="cannot read the feature tag"):
+        with pytest.raises(sweep_binary.SweepRunError, match="cannot read the feature tag"):
             sweep_exec.shape(out_path, [text], features={"="})

@@ -15,6 +15,7 @@ from engine.tools import artifact_cycle as ac
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import engine_gate as rg
+from engine.tools import sweep_binary
 
 pytest_plugins = ("pytester",)
 
@@ -55,17 +56,29 @@ class TestHermeticChildren:
     )
     def test_everything_else_leaves_inputs_untraced(self, argv):
         assert not cc.hermetic_child(argv)
-        assert not cc.kernel_child(argv)
+        assert cc.crate_child(argv) is None
 
     @pytest.mark.parametrize(
-        "argv",
+        ("argv", "prefix"),
         [
-            [str(kernel_exec.BINARY), "settle-cases", "/scratch/spec.json", "/scratch/cases.tsv"],
-            ["cargo", "build", "--release", "--manifest-path", str(kernel_exec.MANIFEST)],
+            (
+                [str(kernel_exec.BINARY), "settle-cases", "/scratch/spec.json", "/scratch/cases.tsv"],
+                "engine/kernel-rs/",
+            ),
+            (
+                ["cargo", "build", "--release", "--manifest-path", str(kernel_exec.MANIFEST)],
+                "engine/kernel-rs/",
+            ),
+            ([str(sweep_binary.BINARY), "review-scan", "before.otf", "after.otf", "-"], "engine/sweep-rs/"),
+            (
+                ["cargo", "build", "--release", "--manifest-path", str(sweep_binary.MANIFEST)],
+                "engine/sweep-rs/",
+            ),
         ],
     )
-    def test_the_kernel_and_its_build_are_kernel_children(self, argv):
-        assert cc.kernel_child(argv)
+    def test_a_crates_binary_and_its_build_are_that_crates_children(self, argv, prefix):
+        crate = cc.crate_child(argv)
+        assert crate is not None and crate.prefix == prefix
         assert not cc.hermetic_child(argv)
 
     @pytest.mark.parametrize(
@@ -74,15 +87,38 @@ class TestHermeticChildren:
             ["cargo", "build", "--release"],
             ["cargo", "test", "--manifest-path", str(kernel_exec.MANIFEST)],
             ["cargo", "build", "--manifest-path", "/elsewhere/Cargo.toml"],
+            [
+                "cargo",
+                "build",
+                "--manifest-path",
+                str(kernel_exec.MANIFEST),
+                "--manifest-path",
+                str(sweep_binary.MANIFEST),
+            ],
             ["/opt/bin/other-kernel", "settle-cases"],
         ],
     )
     def test_other_cargo_and_other_binaries_are_not(self, argv):
-        assert not cc.kernel_child(argv)
+        assert cc.crate_child(argv) is None
 
-    def test_kernel_files_are_the_crates_labels(self):
-        files = {"engine/kernel-rs/src/engine.rs": "e", "engine/kernel-rs/Cargo.lock": "l", "a.yaml": "1"}
-        assert cc.kernel_files(files) == {"engine/kernel-rs/src/engine.rs", "engine/kernel-rs/Cargo.lock"}
+    def test_a_crates_inputs_are_its_files_and_what_its_build_reads(self):
+        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, and `uv.lock`, whose HarfBuzz pin its build script compiles."""
+        files = {
+            "engine/kernel-rs/src/engine.rs": "e",
+            "engine/kernel-rs/Cargo.lock": "l",
+            "engine/sweep-rs/src/review_scan.rs": "s",
+            "uv.lock": "u",
+            "a.yaml": "1",
+        }
+        assert cc.crate_inputs(files) == {
+            "engine/kernel-rs/": {"engine/kernel-rs/src/engine.rs", "engine/kernel-rs/Cargo.lock"},
+            "engine/sweep-rs/": {
+                "engine/kernel-rs/src/engine.rs",
+                "engine/kernel-rs/Cargo.lock",
+                "engine/sweep-rs/src/review_scan.rs",
+                "uv.lock",
+            },
+        }
 
 
 class TestReadNormalization:
@@ -202,13 +238,42 @@ class TestSelection:
         assert "engine/test_t.py::unflagged" not in cc.select(record, {**BASE_FILES, "a.yaml": "9"}).skip
 
     def test_a_test_that_spawned_the_kernel_runs_on_a_crate_edit_and_on_nothing_else_new(self):
-        settles = {"reads": ["a.yaml"], "modules": [], "kernel": True, "untraced_inputs": False}
+        settles = {
+            "reads": ["a.yaml"],
+            "modules": [],
+            "crates": ["engine/kernel-rs/"],
+            "untraced_inputs": False,
+        }
         record = _record(BASE_FILES, {**TESTS, "engine/test_t.py::settles": settles}, dict(STATIC))
         crate_edit = cc.select(record, {**BASE_FILES, "engine/kernel-rs/src/engine.rs": "9"})
         assert "engine/test_t.py::settles" not in crate_edit.skip
         assert "engine/test_t.py::reads_b" in crate_edit.skip
         other_edit = cc.select(record, {**BASE_FILES, "b.yaml": "9"})
         assert "engine/test_t.py::settles" in other_edit.skip
+
+    def test_a_test_that_spawned_the_sweep_binary_runs_on_its_crates_edit_and_the_kernels(self):
+        """The sweep binary links the kernel, so a test that spawned it runs on an edit to either crate, and on nothing else new; a test that spawned only the kernel skips a sweep crate edit; and an entry naming a crate the tree no longer lists runs."""
+        files = {**BASE_FILES, "engine/sweep-rs/src/review_scan.rs": "s"}
+        scans = {"reads": ["a.yaml"], "modules": [], "crates": ["engine/sweep-rs/"], "untraced_inputs": False}
+        settles = {"reads": [], "modules": [], "crates": ["engine/kernel-rs/"], "untraced_inputs": False}
+        gone = {"reads": [], "modules": [], "crates": ["engine/gone-rs/"], "untraced_inputs": False}
+        record = _record(
+            files,
+            {
+                **TESTS,
+                "engine/test_t.py::scans": scans,
+                "engine/test_t.py::settles": settles,
+                "engine/test_t.py::gone": gone,
+            },
+            dict(STATIC),
+        )
+        sweep_edit = cc.select(record, {**files, "engine/sweep-rs/src/review_scan.rs": "9"})
+        assert "engine/test_t.py::scans" not in sweep_edit.skip
+        assert "engine/test_t.py::settles" in sweep_edit.skip
+        assert "engine/test_t.py::gone" not in sweep_edit.skip
+        kernel_edit = cc.select(record, {**files, "engine/kernel-rs/src/engine.rs": "9"})
+        assert "engine/test_t.py::scans" not in kernel_edit.skip
+        assert "engine/test_t.py::scans" in cc.select(record, {**files, "b.yaml": "9"}).skip
 
     def test_a_dynamically_imported_modules_closure_counts(self):
         record = _record(BASE_FILES, TESTS, dict(STATIC))
@@ -400,7 +465,7 @@ class TestContractsLifecycle:
         recorded = ac.read_green_record(run.record_path)
         assert recorded is not None
         assert recorded["closures"]["tests"][collected[1]] == previous["closures"]["tests"][collected[1]] | {
-            "kernel": False
+            "crates": []
         }
 
     def test_a_tracked_unlink_and_reappearance_run_every_test(self, contracts_tree):
@@ -615,7 +680,7 @@ class TestMerge:
                 "engine/test_t.py::ran": {
                     "reads": ["fresh.yaml", "pkg/c.py"],
                     "modules": ["pkg/lazy.py"],
-                    "kernel": True,
+                    "crates": ["engine/sweep-rs/", "engine/kernel-rs/", "engine/sweep-rs/"],
                     "untraced_inputs": False,
                 },
                 "engine/test_t.py::new": {"reads": [], "modules": [], "untraced_inputs": True},
@@ -632,8 +697,8 @@ class TestMerge:
         assert merged["tests"]["engine/test_t.py::kept_off"]["reads"] == ["k.yaml"]
         assert merged["tests"]["engine/test_t.py::ran"]["reads"] == ["fresh.yaml", "pkg/c.py"]
         assert merged["tests"]["engine/test_t.py::new"]["untraced_inputs"] is True
-        assert merged["tests"]["engine/test_t.py::ran"]["kernel"] is True
-        assert merged["tests"]["engine/test_t.py::kept_off"]["kernel"] is False
+        assert merged["tests"]["engine/test_t.py::ran"]["crates"] == ["engine/kernel-rs/", "engine/sweep-rs/"]
+        assert merged["tests"]["engine/test_t.py::kept_off"]["crates"] == []
         assert set(merged["static"]) == {"engine/test_t.py", "pkg/lazy.py", "pkg/c.py", *cc.CONFTEST_PATHS}
         assert merged["tests"]["engine/test_t.py::ran"]["modules"] == ["pkg/c.py", "pkg/lazy.py"]
         assert "pkg/sib.py" in merged["static"]["engine/test_t.py"]
@@ -897,7 +962,7 @@ def test_dynamic_import():
 
 
 def _child(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, *args: str):
-    """The child's kernel is a script named like the kernel binary under the pytester root, because `kernel_child` decides by argv. Building the real kernel here, after pytester has pointed `HOME` at a scratch directory, would make cargo rebuild it against an empty registry, and the next build under the real `HOME` would rebuild it again."""
+    """The child's kernel is a script named like the kernel binary under the pytester root, because `crate_child` decides by argv. Building the real kernel here, after pytester has pointed `HOME` at a scratch directory, would make cargo rebuild it against an empty registry, and the next build under the real `HOME` would rebuild it again."""
     monkeypatch.setenv("PYTHONPATH", str(REPO_ROOT))
     pytester.makeconftest(CHILD_CONFTEST.format(root=str(REPO_ROOT)))
     pytester.makepyfile(test_child=CHILD_TESTS.format(root=str(REPO_ROOT)))
@@ -927,8 +992,8 @@ class TestTheRecorderEndToEnd:
             assert MANIFEST in tests[nodeid]["reads"], nodeid
             assert not tests[nodeid]["untraced_inputs"]
         assert not tests["test_child.py::test_hermetic_git_child"]["untraced_inputs"]
-        assert not tests["test_child.py::test_hermetic_git_child"]["kernel"]
-        assert tests["test_child.py::test_kernel_child"]["kernel"]
+        assert tests["test_child.py::test_hermetic_git_child"]["crates"] == []
+        assert tests["test_child.py::test_kernel_child"]["crates"] == ["engine/kernel-rs/"]
         assert not tests["test_child.py::test_kernel_child"]["untraced_inputs"]
         assert tests["test_child.py::test_ordinary_child"]["untraced_inputs"]
         assert tests["test_child.py::test_multiprocessing_child"]["untraced_inputs"]
@@ -995,7 +1060,7 @@ def test_the_real_suite_credits_a_session_fixtures_setup_to_every_requester(tmp_
     for name in ("test_first_requester", "test_second_requester"):
         closure = payload["tests"][f"{SESSION_FIXTURE_PROBE}::{name}"]
         assert MANIFEST in closure["reads"], name
-        assert closure["kernel"], name
+        assert closure["crates"] == ["engine/kernel-rs/"], name
         assert closure["untraced_inputs"], name
 
 

@@ -1,6 +1,6 @@
-"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), its window diff (`engine/review/window_diff.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; the window diff's refinement of deep slots, its witnesses and what it finds between two builds; one task's finds, where a change shows only in a witness longer than the corpus build's sweep reaches; the merge's order; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; the accept's flow around the sweep; and the pools' widths.
+"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), its window diff (`engine/review/window_diff.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; the window diff's refinement of deep slots, its witnesses and what it finds between two builds; the plan's request and the scan's finds, where a change shows only in a witness longer than the corpus build's sweep reaches; the merge's rules and order; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; the accept's flow around the sweep; and the window diffs' width.
 
-The fonts and tables are real builds of the pipeline's mini fixture spec, as `engine/test_review_diff_units.py` builds them: the edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel. Its cell change shows in `·Day·Utter·Tea`, two letters of context from ·Tea, so the tests run the corpus build's sweep at a context of 0 or 1 to stand for a change only a longer context shows, and the window diff finds that text as the change's cheapest witness. A certificate of ·Tea's rules shows the change too, so the tests that need a change no corpus-build candidate shows run their tasks without the certificates. The window diffs and the tasks run in this process; only the widths are computed for a pool.
+The fonts and tables are real builds of the pipeline's mini fixture spec, as `engine/test_review_diff_units.py` builds them: the edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel. Its cell change shows in `·Day·Utter·Tea`, two letters of context from ·Tea, so the tests run the corpus build's sweep at a context of 0 or 1 to stand for a change only a longer context shows, and the window diff finds that text as the change's cheapest witness. A certificate of ·Tea's rules shows the change too, so the tests that need a change no corpus-build candidate shows scan without the certificates. The window diffs run in this process, and the scan in the sweep binary.
 """
 
 import dataclasses
@@ -12,7 +12,17 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import fingerprint, fixtures, run_build
-from engine.review import accept, accept_sweep, build, diff_units, snapshot, status, sweep_record, window_diff
+from engine.review import (
+    accept,
+    accept_sweep,
+    build,
+    diff_units,
+    review_scan,
+    snapshot,
+    status,
+    sweep_record,
+    window_diff,
+)
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_review_diff_units import _mini_build, _without_tea_extension
 from engine.tools import memory_budget
@@ -49,15 +59,23 @@ def _units(out: Path, manifest: dict) -> list[dict]:
     return [unit for part in _shards(out, manifest) for unit in json.loads((out / part).read_text())]
 
 
-def _without_certificates(tasks, width):
-    """Run the tasks here, as the pool would, with no certificates, so the change stands for one no corpus-build candidate shows."""
-    assert width >= 1
-    return [accept_sweep.run_task(dataclasses.replace(task, certificates=())) for task in tasks]
+def _stripped(work: accept_sweep.Plan) -> accept_sweep.Plan:
+    """The plan with no certificate in its request, so the change stands for one no corpus-build candidate shows."""
+    return dataclasses.replace(
+        work,
+        configs=[
+            dataclasses.replace(
+                config,
+                letters=tuple(dataclasses.replace(letter, certificates=()) for letter in config.letters),
+            )
+            for config in work.configs
+        ],
+    )
 
 
-def _in_process(tasks, width):
-    assert width >= 1
-    return [accept_sweep.run_task(task) for task in tasks]
+def _without_certificates(work: accept_sweep.Plan) -> review_scan.ReviewScan:
+    """Run the plan's scan with no certificates (`_stripped`)."""
+    return accept_sweep.run_scan(_stripped(work))
 
 
 def _diffs_in_process(accepted, tables, configs):
@@ -66,18 +84,6 @@ def _diffs_in_process(accepted, tables, configs):
 
 
 # --- the context parameter ------------------------------------------------------------
-
-
-def test_the_sweep_holds_the_texts_of_any_context_and_counts_them():
-    alphabet = ("a", "b", " ")
-    for context in (0, 1, 2, 3):
-        layers = list(diff_units.sweep_layers(alphabet, "X", context))
-        assert len(layers) == diff_units.sweep_size(len(alphabet), context)
-        assert [total for total, _text in layers] == sorted(total for total, _text in layers)
-        assert all(len(text) == total + 1 and "X" in text for total, text in layers)
-    assert list(diff_units.sweep_texts(alphabet, "X")) == [
-        text for _total, text in diff_units.sweep_layers(alphabet, "X", diff_units.SWEEP_CONTEXT)
-    ]
 
 
 def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(builds, tmp_path):
@@ -181,76 +187,88 @@ def test_a_witness_spells_boundaries_ligatures_and_locked_inputs():
     assert window_diff.spell(SPEC, ("qsNowhere",)) is None
 
 
-# --- one task -------------------------------------------------------------------------
+# --- the scan -----------------------------------------------------------------------
 
 
-def test_a_task_returns_a_change_only_a_witness_shows_with_its_shortest_witness(builds):
-    """·Tea's cell change shows only after ·Day+Utter, two letters to its left, so a task whose corpus-build context is 0 or 1 finds it in the witness `·Day·Utter·Tea`, and one whose corpus-build context is 2 sees it among the corpus build's own candidates, shapes the witness once as one of them, and returns nothing."""
-    fonts = _fonts(builds)
-    alphabet = diff_units.spec_alphabet(EDITED_SPEC)
-    cell = diff_units.CellChange("qsTea", "qsTea.half.en-y5.en-ext-1", "qsTea.half.en-y5")
-    for ordinary in (0, 1):
-        found = diff_units.sweep_finds(
-            fonts,
-            "default",
-            "qsTea",
-            TEA,
-            alphabet,
-            words=(TEA,),
-            witnesses=(JUNCTION_TEXT + " ", JUNCTION_TEXT),
-            ordinary_context=ordinary,
-        )
-        assert found.cells == {cell: JUNCTION_TEXT} and not found.seen
-        assert found.texts == diff_units.sweep_size(len(alphabet), ordinary) + 2
-    seen = diff_units.sweep_finds(
-        fonts, "default", "qsTea", TEA, alphabet, words=(TEA,), witnesses=(JUNCTION_TEXT,), ordinary_context=2
+def _plan(builds, ordinary_context: int) -> accept_sweep.Plan:
+    _accepted, edited, taken, _home = builds
+    return accept_sweep.plan(
+        taken, edited, spec=EDITED_SPEC, ordinary_context=ordinary_context, diff=_diffs_in_process
     )
-    assert seen.cells == {} and seen.seen == {cell}
-    assert seen.texts == diff_units.sweep_size(len(alphabet), 2)
-    narrow = diff_units.sweep_finds(fonts, "default", "qsTea", TEA, alphabet, ordinary_context=0)
-    assert narrow.cells == {} and narrow.seen == frozenset()
+
+
+CELL = ("qsTea", "qsTea.half.en-y5.en-ext-1", "qsTea.half.en-y5")
+
+
+def test_a_change_only_a_witness_shows_is_found_with_its_shortest_witness(builds):
+    """·Tea's cell change shows only after ·Day+Utter, two letters to its left, so at a corpus-build context of 0 or 1, scanned without the certificates, it is found in the witness `·Day·Utter·Tea` under every configuration whose rules changed. At a context of 2 the corpus build's own sweep makes that text, so it is no witness, the candidates show the change, and nothing is found."""
+    for ordinary in (0, 1):
+        work = _stripped(_plan(builds, ordinary))
+        assert all(JUNCTION_TEXT in letter.witnesses for config in work.configs for letter in config.letters)
+        scanned = accept_sweep.run_scan(work)
+        assert all(answer.substitutions == () for answer in scanned.answers)
+        assert accept_sweep.merge_finds(scanned.answers) == {
+            config: [accept_sweep.SweepFind(JUNCTION_TEXT, CHANGE)] for config in CHANGED
+        }
+    work = _stripped(_plan(builds, 2))
+    assert all(JUNCTION_TEXT not in letter.witnesses for config in work.configs for letter in config.letters)
+    scanned = accept_sweep.run_scan(work)
+    assert all(
+        CELL in {(cell.rune, cell.old, cell.new) for cell in answer.substitutions}
+        for answer in scanned.answers
+    )
+    assert accept_sweep.merge_finds(scanned.answers) == {config: [] for config in CHANGED}
 
 
 def test_a_certificate_that_shows_the_change_makes_it_no_find(builds):
-    """The corpus build shapes the letter's certificates too, so a change one of them shows is shown already, however long the certificate."""
-    fonts = _fonts(builds)
-    alphabet = diff_units.spec_alphabet(EDITED_SPEC)
-    certificate = ""
-    found = diff_units.sweep_finds(
-        fonts,
-        "default",
-        "qsTea",
-        TEA,
-        alphabet,
-        certificates=(certificate,),
-        witnesses=(JUNCTION_TEXT,),
-        ordinary_context=0,
+    """The corpus build shapes the letter's certificates too, so a change one of them shows is shown already, however long the certificate and however short the context."""
+    scanned = accept_sweep.run_scan(_plan(builds, 0))
+    assert all(
+        CELL in {(cell.rune, cell.old, cell.new) for cell in answer.substitutions}
+        for answer in scanned.answers
     )
-    assert found.cells == {} and len(found.seen) == 1
-    assert found.texts == 1 + diff_units.sweep_size(len(alphabet), 0) + 1
+    assert accept_sweep.merge_finds(scanned.answers) == {config: [] for config in CHANGED}
 
 
-def test_the_plan_diffs_each_changed_configuration_and_makes_a_task_per_changed_letter(builds):
+def test_the_plan_diffs_each_changed_configuration_and_carries_its_letters_witnesses(builds):
+    """The plan's request is the corpus build's letters under each configuration whose rules changed, ·Tea with its certificates, carrying the witnesses the window diff made for its cell change, shortest first, beyond what the corpus build's sweep makes."""
     _accepted, edited, taken, _home = builds
-    planned = accept_sweep.plan(taken, edited, spec=EDITED_SPEC, ordinary_context=0, diff=_diffs_in_process)
+    planned = _plan(builds, 0)
     assert list(planned.diffs) == list(CHANGED)
-    assert [(task.config, task.rune, task.word) for task in planned.tasks] == [
-        (config, "qsTea", TEA) for config in CHANGED
-    ]
-    assert all(task.certificates and task.words == (TEA,) for task in planned.tasks)
-    assert all(task.witnesses[0] == JUNCTION_TEXT for task in planned.tasks)
-    task = planned.tasks[0]
-    assert task.texts == len(task.certificates) + diff_units.sweep_size(len(task.alphabet), 0) + len(
-        task.witnesses
+    assert [
+        (config.config, [(letter.rune, letter.word) for letter in config.letters])
+        for config in planned.configs
+    ] == [(config, [("qsTea", TEA)]) for config in CHANGED]
+    assert all(
+        letter.certificates and letter.witnesses[0] == JUNCTION_TEXT
+        for config in planned.configs
+        for letter in config.letters
     )
+    assert all(config.extra_texts == () and config.joins == () for config in planned.configs)
+    assert (planned.before, planned.after) == (str(taken.font), str(edited / "Senior-Regular.otf"))
+    assert planned.letters == len(CHANGED) and planned.witnesses >= len(CHANGED)
 
 
-def test_a_build_with_no_changed_letter_plans_no_diff_and_no_task(builds):
+def test_a_scan_width_that_is_no_count_is_the_sweeps_error(monkeypatch):
+    """An `AMS_REVIEW_SCAN_THREADS` that states no width makes the scan a `SweepError`, which the accept prints as a refusal, before anything is opened."""
+    monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "4 GB")
+    with pytest.raises(accept_sweep.SweepError, match="AMS_REVIEW_SCAN_THREADS"):
+        accept_sweep.run_scan(accept_sweep.Plan())
+
+
+def test_a_witness_the_corpus_builds_sweep_makes_is_no_witness():
+    """A witness that holds the spelling with no more than the context's symbols around it is a text of the corpus build's sweep, so it is left out; one longer, or one without the spelling, stays, shortest first."""
+    witnesses = {"T", "aT", "Tb", "aTb", "xyz", "abTcd"}
+    assert accept_sweep._beyond_the_sweep(witnesses, "T", 1) == ("aTb", "xyz", "abTcd")
+    assert accept_sweep._beyond_the_sweep(witnesses, "T", 2) == ("xyz", "abTcd")
+
+
+def test_a_build_with_no_changed_letter_plans_no_diff_and_no_scan(builds):
     accepted, _edited, taken, _home = builds
     planned = accept_sweep.plan(
         taken, accepted, spec=SPEC, diff=lambda *_args: pytest.fail("a window diff with no changed letter")
     )
-    assert planned == accept_sweep.Plan()
+    assert planned == accept_sweep.Plan() and planned.letters == 0
 
 
 def test_a_change_no_text_shows_is_unwitnessed():
@@ -266,52 +284,56 @@ def test_a_change_no_text_shows_is_unwitnessed():
         ),
         0.0,
     )
-    shown = _finds("default", "qsTea", "T", cells={diff_units.CellChange("qsTea", "qsTea.a", "qsTea.b"): "T"})
+    shown = _answer("default", witness_cells=(review_scan.WitnessCell("qsTea", "qsTea.a", "qsTea.b", "T"),))
     assert accept_sweep.unwitnessed({"default": found}, [shown]) == [
         {"config": "default", "change": "settlement qsIt: qsIt.c -> qsIt.d", "window": "qsIt.noentry uni200C"}
     ]
-    seen = _finds("default", "qsIt", "I", seen={diff_units.CellChange("qsIt", "qsIt.c", "qsIt.d")})
+    seen = _answer("default", substitutions=(_cell("qsIt", "qsIt.c", "qsIt.d"),))
     assert accept_sweep.unwitnessed({"default": found}, [shown, seen]) == []
 
 
 # --- the merge ------------------------------------------------------------------------
 
 
-def _finds(config, rune, word, *, seen=(), substituted=(), unattributed=(), cells=None, quiet=()):
-    return diff_units.SweepFinds(
-        config,
-        rune,
-        word,
-        10,
-        frozenset(seen),
-        frozenset(substituted),
-        frozenset(unattributed),
-        cells or {},
-        tuple(quiet),
-    )
+def _cell(rune: str, old: str, new: str) -> review_scan.ScanCell:
+    return review_scan.ScanCell(rune, old, new, 1, ("X",), (("#EDGE", "#EDGE"),))
 
 
-def test_the_merge_keeps_what_no_task_shows_shortest_text_first_whatever_the_order():
-    one = diff_units.CellChange("qsTea", "qsTea.a", "qsTea.b")
-    two = diff_units.CellChange("qsIt", "qsIt.a", "qsIt.b")
-    shown = diff_units.CellChange("qsIt", "qsIt.c", "qsIt.d")
-    finds = [
-        _finds("default", "qsTea", "T", cells={one: "zzzT", two: "bbIT"}),
-        _finds("default", "qsIt", "I", seen={shown}, cells={one: "aaaT", two: "abIT"}),
-        _finds("default", "qsAh", "A", cells={shown: "AAAA"}, quiet=("xAyz",)),
-        _finds("ss03", "qsAh", "A", quiet=("qAqq",)),
-        _finds("ss04", "qsAh", "A", unattributed={"A"}, quiet=("qAqq",)),
-        _finds("ss05", "qsAh", "A", substituted={"qsAh"}, quiet=("qAqq",)),
-        _finds(
+def _quiet(rune: str, unattributed: str | None = None) -> review_scan.ScanQuiet:
+    return review_scan.ScanQuiet(rune, unattributed, None, None, None)
+
+
+def _answer(config, *, substitutions=(), quiet=(), witness_cells=(), witness_quiet=()):
+    return review_scan.ScanAnswer(config, 10, substitutions, quiet, (), witness_cells, witness_quiet)
+
+
+def test_the_merge_keeps_what_no_candidate_shows_shortest_text_first():
+    """A witness cell stands where no candidate's substitution shows the change. A quiet witness stands only for a letter with a quiet record, which no candidate's substitution names, whose record holds no candidate whose ink differs with every glyph name alike, and that no standing cell change names."""
+    one = review_scan.WitnessCell("qsTea", "qsTea.a", "qsTea.b", "aaaT")
+    two = review_scan.WitnessCell("qsIt", "qsIt.a", "qsIt.b", "abIT")
+    shown = review_scan.WitnessCell("qsIt", "qsIt.c", "qsIt.d", "AAAA")
+    answers = [
+        _answer(
+            "default",
+            substitutions=(_cell("qsIt", "qsIt.c", "qsIt.d"),),
+            quiet=(_quiet("qsTea"), _quiet("qsAh")),
+            witness_cells=(shown, two, one),
+            witness_quiet=(("qsAh", "xAyz"),),
+        ),
+        _answer("ss03", quiet=(_quiet("qsAh"),), witness_quiet=(("qsAh", "qAqq"),)),
+        _answer("ss04", quiet=(_quiet("qsAh", "A"),), witness_quiet=(("qsAh", "qAqq"),)),
+        _answer(
+            "ss05", substitutions=(_cell("qsAh", "qsAh.x", "qsAh.y"),), witness_quiet=(("qsAh", "qAqq"),)
+        ),
+        _answer(
             "ss07",
-            "qsAh",
-            "A",
-            cells={diff_units.CellChange("qsAh", "qsAh.a", "qsAh.b"): "AAAA"},
-            quiet=("qA",),
+            quiet=(_quiet("qsAh"),),
+            witness_cells=(review_scan.WitnessCell("qsAh", "qsAh.a", "qsAh.b", "AAAA"),),
+            witness_quiet=(("qsAh", "qA"),),
         ),
     ]
-    merged = diff_units.merge_sweep_finds(finds)
-    assert merged == diff_units.merge_sweep_finds(reversed(finds))
+    merged = accept_sweep.merge_finds(answers)
+    assert merged == accept_sweep.merge_finds(reversed(answers))
     assert [(entry.text, entry.change) for entry in merged["default"]] == [
         ("aaaT", "settlement qsTea: qsTea.a -> qsTea.b"),
         ("abIT", "settlement qsIt: qsIt.a -> qsIt.b"),
@@ -385,6 +407,21 @@ def test_the_component_is_the_records_finds_and_the_fixed_value_for_none(tmp_pat
     assert sweep_record.component(found) == sweep_record.component(again) != sweep_record.NO_FINDS
     (path.parent / "other.json").write_text(json.dumps({**found, "format": "something-else"}))
     assert sweep_record.read(path.parent / "other.json") is None
+
+
+def test_a_record_whose_texts_no_scan_can_carry_reads_as_no_record(builds, tmp_path):
+    """A hand-edited record whose texts include an empty one, a lone surrogate, a code point past Unicode or a field that is no hexadecimal is refused as a malformed record is, so the corpus build reads it as no record and records the fixed `accept_sweep` component instead of failing."""
+    _accepted, edited, taken, _home = builds
+    path = tmp_path / "accept-sweep.json"
+    good = _record_for(path, taken, edited, {"default": [(JUNCTION_TEXT, CHANGE)]})
+    assert sweep_record.read(path) == good
+    for bad in ("", "D800", "110000", "E653:ZZ", "E653::E652"):
+        path.write_text(json.dumps({**good, "configs": {**good["configs"], "default": [bad]}}))
+        assert sweep_record.read(path) is None, bad
+    manifest = build.build_table_diff(
+        tmp_path / "out", taken.directory, edited, spec=EDITED_SPEC, context=0, sweep_path=path
+    )
+    assert manifest["inputs_fingerprint"]["accept_sweep"] == sweep_record.NO_FINDS
 
 
 def test_the_record_lists_unwitnessed_changes_outside_its_component(tmp_path):
@@ -571,7 +608,7 @@ def repo(tmp_path, builds):
     return tmp_path
 
 
-def _accept(root: Path, tables: Path, execute=_without_certificates, diff=_diffs_in_process, **kwargs) -> int:
+def _accept(root: Path, tables: Path, scan=_without_certificates, diff=_diffs_in_process, **kwargs) -> int:
     store = root / AUTOSAVE_NAME
     kwargs.setdefault(
         "sweep",
@@ -583,7 +620,7 @@ def _accept(root: Path, tables: Path, execute=_without_certificates, diff=_diffs
             spec=EDITED_SPEC,
             ordinary_context=0,
             diff=diff,
-            execute=execute,
+            scan=scan,
         ),
     )
     return accept.run(
@@ -604,7 +641,11 @@ def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpu
     path = repo / sweep_record.RECORD_RELATIVE
     assert _accept(repo, edited) == 1
     out = capsys.readouterr().out
-    assert f"{len(CHANGED)} tasks, one per configuration" in out and "found 1 change" in out
+    assert (
+        f"scanning the corpus build's candidates for {len(CHANGED)} letters under {len(CHANGED)} configurations"
+        in out
+        and "found 1 change" in out
+    )
     assert f"accept sweep: diffing the windows rows of {len(CHANGED)} configurations" in out
     assert "the accept's sweep found 1 change that the Queue does not show" in out
     assert "`make artifact-cycle` adds it to the corpus for verdicts" in out
@@ -614,12 +655,12 @@ def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpu
     assert {config: values for config, values in record["configs"].items() if values} == {
         config: ["E653:E67A:E652"] for config in CHANGED
     }
-    assert record["cost"]["tasks"] == len(CHANGED) and record["cost"]["width"] >= 1
+    assert record["cost"]["letters"] == len(CHANGED) and record["cost"]["threads_asked"] >= 1
     assert record["cost"]["configs"] == len(CHANGED) and record["cost"]["windows"] > 0
     assert sweep_record.unwitnessed(record) == []
-    assert _accept(repo, edited, execute=lambda _tasks, _width: pytest.fail("swept again")) == 1
+    assert _accept(repo, edited, scan=lambda _work: pytest.fail("swept again")) == 1
     assert "holds the sweep of these inputs" in capsys.readouterr().out
-    assert _accept(repo, edited, apply=True, execute=lambda _tasks, _width: pytest.fail("swept again")) == 1
+    assert _accept(repo, edited, apply=True, scan=lambda _work: pytest.fail("swept again")) == 1
     out = capsys.readouterr().out
     assert "the Queue does not show" in out and "Nothing was written." in out
     assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) is None
@@ -647,14 +688,17 @@ def test_the_apply_sweeps_before_it_takes_the_snapshot(repo, builds, capsys):
     _accepted, edited, _taken, _home = builds
     assert _accept(repo, edited, apply=True) == 1
     out = capsys.readouterr().out
-    assert f"{len(CHANGED)} tasks, one per configuration" in out and "the Queue does not show" in out
+    assert (
+        f"for {len(CHANGED)} letters under {len(CHANGED)} configurations" in out
+        and "the Queue does not show" in out
+    )
     assert "Nothing was written but the accept sweep's record" in out
     assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) is None
 
 
 def test_a_sweep_that_finds_nothing_lets_the_accept_through(repo, builds, capsys):
     _accepted, edited, _taken, _home = builds
-    assert _accept(repo, edited, execute=_in_process) == 0
+    assert _accept(repo, edited, scan=accept_sweep.run_scan) == 0
     out = capsys.readouterr().out
     assert "found nothing the corpus build's candidates do not show" in out and "ERROR" not in out
     assert not sweep_record.has_finds(sweep_record.read(repo / sweep_record.RECORD_RELATIVE))
@@ -671,7 +715,7 @@ def test_with_no_changed_letter_the_sweep_is_nothing(repo, builds, capsys):
         _accept(
             repo,
             accepted,
-            execute=lambda _tasks, _width: pytest.fail("a pool for no task"),
+            scan=lambda _work: pytest.fail("a scan with no changed letter"),
             diff=lambda *_args: pytest.fail("a window diff with no changed letter"),
         )
         == 0
@@ -679,7 +723,7 @@ def test_with_no_changed_letter_the_sweep_is_nothing(repo, builds, capsys):
     out = capsys.readouterr().out
     assert "no letter's rules changed since the accepted snapshot, so there is nothing to sweep" in out
     record = sweep_record.read(repo / sweep_record.RECORD_RELATIVE)
-    assert record is not None and record["cost"]["tasks"] == 0 and not sweep_record.has_finds(record)
+    assert record is not None and record["cost"]["letters"] == 0 and not sweep_record.has_finds(record)
 
 
 def test_a_retake_skips_the_sweep(repo, builds, capsys):
@@ -701,7 +745,7 @@ def test_a_retake_skips_the_sweep(repo, builds, capsys):
 
 
 def test_the_dry_run_only_reads_the_record_while_a_refusal_stands(repo, builds, capsys):
-    """While a refusal before the sweep stands (here a pass holding the pass lock), the dry run reads the record that answers for the inputs and sweeps nothing, so no pool runs beside a pass."""
+    """While a refusal before the sweep stands (here a pass holding the pass lock), the dry run reads the record that answers for the inputs and sweeps nothing, so no diff or scan runs beside a pass."""
     from engine.review.store_lock import hold_flock
     from engine.tools import store_guards
 
@@ -712,7 +756,7 @@ def test_the_dry_run_only_reads_the_record_while_a_refusal_stands(repo, builds, 
             _accept(
                 repo,
                 edited,
-                execute=lambda _tasks, _width: pytest.fail("swept beside a pass"),
+                scan=lambda _work: pytest.fail("swept beside a pass"),
                 diff=lambda *_args: pytest.fail("diffed beside a pass"),
             )
             == 1
@@ -722,22 +766,7 @@ def test_the_dry_run_only_reads_the_record_while_a_refusal_stands(repo, builds, 
     assert not (repo / sweep_record.RECORD_RELATIVE).exists()
 
 
-# --- the pool -------------------------------------------------------------------------
-
-
-def test_the_width_divides_the_memory_by_a_task_capped_at_the_cores_and_the_tasks(monkeypatch):
-    monkeypatch.setattr(memory_budget, "usable_cores", lambda: 18)
-    big = 48 * 2**30
-    assert accept_sweep.sweep_width(14, total_bytes=big)[0] == 14
-    assert accept_sweep.sweep_width(40, total_bytes=big)[0] == 18
-    assert accept_sweep.sweep_width(0, total_bytes=big)[0] == 1
-    reserve = memory_budget.os_reserve_bytes(total_bytes=big)
-    tight = reserve + 3 * accept_sweep.SWEEP_TASK_BYTES
-    width, fit = accept_sweep.sweep_width(14, total_bytes=tight)
-    assert width == 3 and fit == memory_budget.describe_fit(
-        accept_sweep.SWEEP_TASK_BYTES, cap=14, total_bytes=tight
-    )
-    assert accept_sweep.sweep_width(14, total_bytes=reserve)[0] == 1
+# --- the window diffs' width --------------------------------------------------------
 
 
 def test_the_diff_width_divides_the_memory_by_a_diff_capped_at_the_cores_and_the_configurations(monkeypatch):

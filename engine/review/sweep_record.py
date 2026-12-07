@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -20,8 +21,8 @@ RECORD_FORMAT = "ams-review-accept-sweep/2"
 RECORD_RELATIVE = Path("var") / "review" / "accept-sweep.json"
 # The `accept_sweep` component of a corpus built with no record, or with one that found nothing: the digest of a fixed text, so the component is a hash like the others.
 NO_FINDS = hashlib.sha256(b"ams-review-accept-sweep: no finds").hexdigest()
-# How the sweep looks past the corpus build's context: the window diff's witnesses (`engine/review/window_diff.py`). A change to what the diff or its witnesses find bumps it, so no record of the old method answers for the new.
-METHOD = "window-diff/1"
+# How the sweep looks past the corpus build's context: the window diff's witnesses (`engine/review/window_diff.py`), beside the corpus build's own candidates. A change to what the diff or its witnesses find, or to which candidates count as showing a change already, bumps it, so no record of the old method answers for the new.
+METHOD = "window-diff/2"
 
 
 @dataclass(frozen=True)
@@ -56,12 +57,25 @@ def encode(text: str) -> str:
     return ":".join(f"{ord(character):04X}" for character in text)
 
 
+_CODEPOINT = re.compile(r"[0-9A-Fa-f]{1,6}")
+
+
 def decode(codepoints: str) -> str:
     return "".join(chr(int(value, 16)) for value in codepoints.split(":") if value)
 
 
+def _spells_a_text(codepoints: object) -> bool:
+    """Whether a `configs` entry spells a text a corpus build can take as a candidate: colon-separated hexadecimal code points (`encode`), at least one, none a surrogate, which no scan request can carry, or past Unicode."""
+    if not isinstance(codepoints, str):
+        return False
+    values = codepoints.split(":")
+    return all(_CODEPOINT.fullmatch(value) for value in values) and all(
+        not 0xD800 <= int(value, 16) <= 0xDFFF and int(value, 16) <= 0x10FFFF for value in values
+    )
+
+
 def read(path: Path) -> dict | None:
-    """The record at `path`, or None when there is no file there, it does not read, or it is not an `ams-review-accept-sweep/2` document. The file's existence is asked first, so no file is opened when there is none."""
+    """The record at `path`, or None when there is no file there, it does not read, or it is not an `ams-review-accept-sweep/2` document, which includes one whose `configs` lists anything but texts `encode` writes, none empty and none holding a surrogate (`_spells_a_text`). The file's existence is asked first, so no file is opened when there is none."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -72,6 +86,11 @@ def read(path: Path) -> dict | None:
     if not isinstance(record, dict) or record.get("format") != RECORD_FORMAT:
         return None
     if not isinstance(record.get("key"), dict) or not isinstance(record.get("configs"), dict):
+        return None
+    if not all(
+        isinstance(values, list) and all(_spells_a_text(value) for value in values)
+        for values in record["configs"].values()
+    ):
         return None
     return record
 
@@ -85,14 +104,10 @@ def applicable(path: Path | None, key: SweepKey | None) -> dict | None:
 
 
 def texts(record: Mapping | None) -> dict[str, list[str]]:
-    """The record's texts by configuration, decoded, each configuration's in the record's order; none for no record."""
+    """The record's texts by configuration, decoded, each configuration's in the record's order; none for no record. `read` has refused a record whose `configs` holds anything else."""
     if record is None:
         return {}
-    return {
-        str(config): [decode(value) for value in values if isinstance(value, str)]
-        for config, values in record["configs"].items()
-        if isinstance(values, list)
-    }
+    return {str(config): [decode(value) for value in values] for config, values in record["configs"].items()}
 
 
 def has_finds(record: Mapping | None) -> bool:

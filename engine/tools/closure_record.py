@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
-SIDECAR_FORMAT = "ams-contracts-closures/2"
+SIDECAR_FORMAT = "ams-contracts-closures/3"
 SELECTION_FORMAT = "ams-contracts-selection/1"
 IGNORED_PREFIXES = (
     ".git/",
@@ -26,6 +27,33 @@ HERMETIC_GIT_SUBCOMMANDS = frozenset(("rev-parse", "cat-file", "archive"))
 KERNEL_PREFIX = "engine/kernel-rs/"
 KERNEL_BINARY = "ams-kernel"
 KERNEL_MANIFEST = KERNEL_PREFIX + "Cargo.toml"
+
+
+@dataclass(frozen=True)
+class Crate:
+    """A Rust crate of the tree whose binary a test may spawn, or whose `cargo build` its `ensure_built` runs on the way: the binary's name, the crate's directory, and what else the crate's build reads from the tree (`reads`: the directories of the crates it links by path, each ending in `/`, and the files its build script reads). Its binary reads the files its argv names, which its parent wrote to a scratch directory or read itself, its standard input, and its own build, which is made from the crate's inputs (`inputs`); cargo reads those and the registry crates the lockfile pins by hash."""
+
+    binary: str
+    prefix: str
+    reads: tuple[str, ...] = ()
+
+    @property
+    def manifest(self) -> str:
+        return self.prefix + "Cargo.toml"
+
+    def inputs(self, label: str) -> bool:
+        """Whether a repo-relative label is one of the crate's inputs: a file under its directory or a linked crate's, or a file its build script reads."""
+        return any(
+            label.startswith(read) if read.endswith("/") else label == read
+            for read in (self.prefix, *self.reads)
+        )
+
+
+# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel, and the sweep binary, which links the kernel and whose build script compiles the HarfBuzz `uv.lock` pins.
+CRATES = (
+    Crate(KERNEL_BINARY, KERNEL_PREFIX),
+    Crate("ams-sweep", "engine/sweep-rs/", (KERNEL_PREFIX, "uv.lock")),
+)
 
 
 def hermetic_child(argv: object) -> bool:
@@ -49,20 +77,24 @@ def _argv_strings(argv: object) -> list[str] | None:
         return None
 
 
-def kernel_child(argv: object) -> bool:
-    """Whether a spawned command is the kernel, or the `cargo build` of its crate that `kernel_exec.ensure_built` runs before a process first calls it. The kernel reads the files its argv names, which its parent wrote to a scratch directory from data the parent had already read, and its own binary, which is built from the crate's tracked sources. Cargo reads those sources and the registry crates the lockfile pins by hash. A test that spawns either has traced inputs once the crate's files are added to its closure, which `closure_of` does for every entry flagged `kernel`."""
+def crate_child(argv: object) -> Crate | None:
+    """The crate of `CRATES` a spawned command is the binary of, or the `cargo build` of, whose manifests are all that crate's, or None. A test that spawns either has traced inputs once the crate's inputs (`Crate.inputs`) are added to its closure, which `closure_of` does for every crate its entry names."""
     strings = _argv_strings(argv)
     if strings is None:
-        return False
+        return None
     head = os.path.basename(strings[0])
-    if head == KERNEL_BINARY:
-        return True
+    for crate in CRATES:
+        if head == crate.binary:
+            return crate
     if head != "cargo" or len(strings) < 2 or strings[1] != "build":
-        return False
-    manifests = [arg for flag, arg in zip(strings, strings[1:]) if flag == "--manifest-path"]
-    return bool(manifests) and all(
-        manifest.replace(os.sep, "/").endswith("/" + KERNEL_MANIFEST) for manifest in manifests
-    )
+        return None
+    manifests = [
+        arg.replace(os.sep, "/") for flag, arg in zip(strings, strings[1:]) if flag == "--manifest-path"
+    ]
+    for crate in CRATES:
+        if manifests and all(manifest.endswith("/" + crate.manifest) for manifest in manifests):
+            return crate
+    return None
 
 
 def source_of(rel: str) -> str:

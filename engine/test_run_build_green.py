@@ -672,7 +672,7 @@ class TestTheConformanceSweep:
         monkeypatch.setattr(run_build_gates, "load_build_kern_sides", lambda out_dir: None)
         monkeypatch.setattr(conform, "spec_alphabet", lambda spec: self.ALPHABET)
         built: list[str] = []
-        monkeypatch.setattr(run_build_gates.sweep_exec, "ensure_built", lambda: built.append("built"))
+        monkeypatch.setattr(run_build_gates.sweep_binary, "ensure_built", lambda: built.append("built"))
         monkeypatch.setattr(run_build_gates.kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
         monkeypatch.setattr(
             run_build_gates.sweep_exec, "sweep_facts", lambda path, font_path, spec, glyphs, kern_sides: path

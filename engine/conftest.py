@@ -4,7 +4,7 @@ Every test reads only checked-in inputs and what it builds itself, so the suite 
 
 A `sys.addaudithook` guard enforces that boundary. It is installed once per process and is active only during the setup, call, and teardown of an item this conftest governs. While it is active, any audited file operation on a path under the live trees (`engine/out/`, all of `tmp/` and `var/`, the fonts published under `site/`, the gate's exempt prefixes that are not source, and the root `verdicts-*` stores) raises `ContractsLaneViolation`, naming the test and the path. A phase that catches that exception still fails through `pytest_runtest_makereport`. The guard does not see subprocess children or `Path.exists()` and `os.stat`; `_audit` describes both gaps.
 
-The same hook records each contracts item's input closure. `engine.tools.contracts_closure` reads the record and decides when a closure lets a test be skipped. The recorder adds to an item's closure every repo file the item opens, including a font `uharfbuzz` maps (`_wrap_blob_reads` reports that read as an `open` event), and every module the item imports for the first time in this process. A child process leaves the item's inputs untraced, with two exceptions: the git commands `closure_record.hermetic_child` accepts, and the kernel or its cargo build (`closure_record.kernel_child`), which flags the item so the crate's sources are added to its closure. A multiprocessing worker raises no audit event, so `BaseProcess.start` is wrapped to report it. A file a module opens while its body is being imported is credited to that module (`_attribute_import_read`), so every test whose closure includes the module gets the read. What a fixture scoped wider than a function reads during its setup is credited to the fixture and added to every item that requests it, because the fixture sets up once, under a single item. The hook that records that setup is a plugin of its own (`_FixtureRecorder`), because pytest sets up a session fixture through a hook proxy that leaves this conftest out. A fixture built once a run (`build_once`) sets up in every worker but builds in one, so the worker that builds it records what the build added to the closure and every other worker adds that record to its own. `--closure-record PATH` makes the controller write every worker's closures to a sidecar at session end, and `--closure-skip PATH` deselects the contracts items a selection file names. The gate passes both options, and a bare `uv run pytest engine/` neither records nor skips.
+The same hook records each contracts item's input closure. `engine.tools.contracts_closure` reads the record and decides when a closure lets a test be skipped. The recorder adds to an item's closure every repo file the item opens, including a font `uharfbuzz` maps (`_wrap_blob_reads` reports that read as an `open` event), and every module the item imports for the first time in this process. A child process leaves the item's inputs untraced, with two exceptions: the git commands `closure_record.hermetic_child` accepts, and the binary of a crate `closure_record.CRATES` lists or its cargo build (`closure_record.crate_child`), which names the crate on the item so the crate's inputs are added to its closure. A multiprocessing worker raises no audit event, so `BaseProcess.start` is wrapped to report it. A file a module opens while its body is being imported is credited to that module (`_attribute_import_read`), so every test whose closure includes the module gets the read. What a fixture scoped wider than a function reads during its setup is credited to the fixture and added to every item that requests it, because the fixture sets up once, under a single item. The hook that records that setup is a plugin of its own (`_FixtureRecorder`), because pytest sets up a session fixture through a hook proxy that leaves this conftest out. A fixture built once a run (`build_once`) sets up in every worker but builds in one, so the worker that builds it records what the build added to the closure and every other worker adds that record to its own. `--closure-record PATH` makes the controller write every worker's closures to a sidecar at session end, and `--closure-skip PATH` deselects the contracts items a selection file names. The gate passes both options, and a bare `uv run pytest engine/` neither records nor skips.
 
 The autouse fixture `_redirect_cycle_writes` points every cycle write under `tmp_path` for every test under engine/, so running the suite never changes a file in the working repo.
 
@@ -63,7 +63,7 @@ _FORBIDDEN_TREES = frozenset(prefix.rstrip(os.sep) for prefix in _FORBIDDEN if p
 _ROOT_PREFIX = str(REPO_ROOT) + os.sep
 # Events whose first argument is a path the process reads, which the closure records. os.scandir and os.listdir are checked for violations but not recorded, because a listing changes only when an input is added or removed, and that diff runs the whole suite.
 _READ_EVENTS = frozenset(("open", "shutil.copyfile", "shutil.copytree", "shutil.move"))
-# Every way this interpreter starts a child that the hook can see. The events in `_ARGV_EVENTS` carry the child's argv as their second argument, which is passed to `closure_record.hermetic_child` and `kernel_child`; every other os.* event marks the item's inputs untraced. `subprocess` raises both of them for one child where it starts the child through `os.posix_spawn`, as it does on Linux for a child with no working directory of its own, so the second event has to classify the child as the first did.
+# Every way this interpreter starts a child that the hook can see. The events in `_ARGV_EVENTS` carry the child's argv as their second argument, which is passed to `closure_record.hermetic_child` and `crate_child`; every other os.* event marks the item's inputs untraced. `subprocess` raises both of them for one child where it starts the child through `os.posix_spawn`, as it does on Linux for a child with no working directory of its own, so the second event has to classify the child as the first did.
 _SPAWN_EVENTS = frozenset(
     ("subprocess.Popen", "os.fork", "os.forkpty", "os.posix_spawn", "os.exec", "os.spawn", "os.system")
 )
@@ -124,11 +124,11 @@ class ContractsLaneViolation(RuntimeError):
 
 @dataclass
 class _Sink:
-    """What one item, or one fixture's setup, depends on: the repo files it read, the modules it loaded for the first time in this process, whether it spawned the kernel, and whether it started a child the hook cannot follow."""
+    """What one item, or one fixture's setup, depends on: the repo files it read, the modules it loaded for the first time in this process, the directories of the crates whose binaries or builds it spawned, and whether it started a child the hook cannot follow."""
 
     reads: set[str] = field(default_factory=set)
     module_names: set[str] = field(default_factory=set)
-    kernel: bool = False
+    crates: set[str] = field(default_factory=set)
     untraced_inputs: bool = False
 
 
@@ -163,9 +163,9 @@ class _Guard:
         for sink in self.sinks():
             sink.untraced_inputs = True
 
-    def kernel(self) -> None:
+    def crate(self, prefix: str) -> None:
         for sink in self.sinks():
-            sink.kernel = True
+            sink.crates.add(prefix)
 
 
 _guard = _Guard()
@@ -219,8 +219,9 @@ def _audit(event: str, args: tuple[object, ...]) -> None:
         argv = args[1] if event in _ARGV_EVENTS and len(args) > 1 else None
         if closure_record.hermetic_child(argv):
             return
-        if closure_record.kernel_child(argv):
-            _guard.kernel()
+        crate = closure_record.crate_child(argv)
+        if crate is not None:
+            _guard.crate(crate.prefix)
         else:
             _guard.spawn()
 
@@ -269,7 +270,7 @@ def _finish_item(item: pytest.Item) -> None:
     _item_closures[item.nodeid] = {
         "reads": sorted(reads),
         "modules": sorted(modules),
-        "kernel": any(sink.kernel for sink in sinks),
+        "crates": sorted(set().union(*(sink.crates for sink in sinks))),
         "untraced_inputs": any(sink.untraced_inputs for sink in sinks),
     }
 
@@ -520,7 +521,7 @@ def _build_once(
 ) -> Path:
     """Return the directory `name` under `run_temp_root`, which the first process of the run to ask for it fills by calling `build` on it and every other process reads as it stands, so a fixture scoped wider than a function is built once a run and not once an xdist worker.
 
-    An exclusive lock beside the directory (`store_lock.hold_flock`) holds the other processes off until the build returns, and a record beside it, written last, marks the build done. For the length of the build the timings journal (`cycle_timings.JOURNAL`) is a file beside the record, as `_redirect_cycle_writes` points a test's, since a fixture scoped wider than a function is set up before that redirect: a corpus build's pool record, which the Rust build writes at any width, lands there and not in the live journal. A build that raised leaves no record, so the next process to ask removes what it left and builds again. The record holds what the build added to the input closure: its repo reads, the files of the modules it imported, and whether it spawned the kernel or an untraced child. A process that finds the build done adds the same to its own closure, so a test's recorded closure does not depend on which worker built the fixture.
+    An exclusive lock beside the directory (`store_lock.hold_flock`) holds the other processes off until the build returns, and a record beside it, written last, marks the build done. For the length of the build the timings journal (`cycle_timings.JOURNAL`) is a file beside the record, as `_redirect_cycle_writes` points a test's, since a fixture scoped wider than a function is set up before that redirect: a corpus build's pool record, which the Rust build writes at any width, lands there and not in the live journal. A build that raised leaves no record, so the next process to ask removes what it left and builds again. The record holds what the build added to the input closure: its repo reads, the files of the modules it imported, and the crates and untraced children it spawned. A process that finds the build done adds the same to its own closure, so a test's recorded closure does not depend on which worker built the fixture.
 
     Every worker reads the one copy, so nothing writes into it once it is built; a test that changes a fixture's files works on its own copy.
     """
@@ -538,8 +539,8 @@ def _build_once(
             if _guard.active:
                 for rel in built["reads"]:
                     _guard.read(rel)
-                if built["kernel"]:
-                    _guard.kernel()
+                for prefix in built["crates"]:
+                    _guard.crate(prefix)
                 if built["untraced_inputs"]:
                     _guard.spawn()
             return directory
@@ -560,7 +561,7 @@ def _build_once(
             json.dumps(
                 {
                     "reads": sorted(sink.reads | modules),
-                    "kernel": sink.kernel,
+                    "crates": sorted(sink.crates),
                     "untraced_inputs": sink.untraced_inputs,
                 }
             ),

@@ -2,9 +2,9 @@
 
 `config_diffs` writes the request (`request_document`) from the snapshot, which `snapshot.load` has checked, and the build directory, so every file name stays on this side, and reads the answer a line at a time, yielding each configuration while the binary diffs the next. It asks the binary first without a spec. The answer stops at the first configuration whose build certificates need spelling, and `config_diffs` then calls `spec_of()`, writes the spec's dump (`kernel_io.write_spec`) into a scratch directory it removes when it ends, and asks again from that configuration with it, so the spec is loaded only when a settlement row changed, as `build.config_diffs` loads it only for a configuration whose rows changed. It calls `spec_of()` for each changed configuration before yielding it, as `build.config_diffs` does.
 
-A refusal by the binary, an input its docstring does not admit, exits it 1, and `config_diffs` raises `SystemExit` with its message, as `build.config_diffs` refuses a snapshot or a build it cannot read. An answer that is not the one the docstring specifies, a usage error and any other failure of the binary raise `TableDiffAnswerError`, a `sweep_exec.SweepRunError`.
+A refusal by the binary, an input its docstring does not admit, exits it 1, and `config_diffs` raises `SystemExit` with its message, as `build.config_diffs` refuses a snapshot or a build it cannot read. An answer that is not the one the docstring specifies, a usage error and any other failure of the binary raise `TableDiffAnswerError`, a `sweep_binary.SweepRunError`.
 
-The module lives under `engine/tools` beside `sweep_exec`, which builds and spawns the binary.
+The module lives under `engine/tools` beside `sweep_binary`, which builds and spawns the binary.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any
 
 from engine.pipeline import kernel_io, table
 from engine.review import build, snapshot, tablediff
-from engine.tools import sweep_exec
+from engine.tools import sweep_binary
 
 # The request's and the answer's `format` values, `table_diff.rs`'s `REQUEST_FORMAT` and `ANSWER_FORMAT`.
 REQUEST_FORMAT = "ams-table-diff-request/1"
@@ -35,7 +35,7 @@ _JOIN_BUCKETS = frozenset({"added", "removed", "changed"})
 _MAX_CODE_POINT = 0x10FFFF
 
 
-class TableDiffAnswerError(sweep_exec.SweepRunError):
+class TableDiffAnswerError(sweep_binary.SweepRunError):
     """`table-diff` answered something other than what `table_diff.rs` specifies, or failed other than by refusing its input."""
 
 
@@ -116,11 +116,11 @@ def config_diffs(
 
 def _answers(document: dict, spec_path: Path | None) -> Iterator[tuple[str, dict]]:
     """Run `table-diff` over `document`, on its standard input, and yield each configuration's answer line, checked for its keys and state, as it arrives. An answer whose first line is not the format's, a line that is not a JSON object of a configuration's keys, an `unspelled` line that is not the last, and anything on stderr after a clean exit raise `TableDiffAnswerError`; an exit of 1 raises `SystemExit` with the binary's message. A caller that stops reading kills the binary."""
-    sweep_exec.ensure_built()
+    sweep_binary.ensure_built()
     arguments = ["table-diff", "-"]
     if spec_path is not None:
         arguments.append(f"--spec={spec_path}")
-    process = sweep_exec.spawn(arguments, stdin=subprocess.PIPE)
+    process = sweep_binary.spawn(arguments, stdin=subprocess.PIPE)
     assert process.stdin is not None and process.stdout is not None and process.stderr is not None
     stdout, stderr = process.stdout, process.stderr
     taken: list[bytes] = []

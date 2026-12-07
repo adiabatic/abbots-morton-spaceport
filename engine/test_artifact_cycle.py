@@ -284,6 +284,8 @@ def test_dry_run_plan_default():
         "engine.review.build",
         "--out",
         str(ac.next_corpus_dir()),
+        "--scan-threads",
+        "1",
     ]
     assert [step.name for step in plan.steps][:3] == ["build", "corpus-build", "land"]
     contracts_record = ac.contracts_green()
@@ -349,11 +351,41 @@ def test_dry_run_plan_conform_jobs_cap():
     assert _argv(single_by_name["gate:conform"])[-2:] == ["--jobs", "1"]
 
 
-def test_the_table_diff_build_is_passed_no_width():
-    """The table-diff build runs in one Python process, so its argv states no width, whatever the machine."""
+def test_the_table_diff_builds_scan_is_booked_as_its_one_core_beside_the_build_lanes_pools(monkeypatch):
+    """The corpus build is booked as one process in the build lane, and gate:conform's sweep and gate:engine-contracts' pool take the cores it and gate:make-test's pool leave, so while either runs the plan passes the build a scan of one thread, whatever the machine, and prints the line that says why."""
+    monkeypatch.delenv("AMS_REVIEW_SCAN_THREADS", raising=False)
     for ncores in (2, 18):
-        argv = _argv({step.name: step for step in _plan(ncores=ncores).steps}["corpus-build"])
-        assert argv[5:] == ["--out", str(ac.next_corpus_dir())]
+        plan = _plan(ncores=ncores)
+        argv = _argv({step.name: step for step in plan.steps}["corpus-build"])
+        assert argv[5:] == ["--out", str(ac.next_corpus_dir()), "--scan-threads", "1"]
+        assert plan.corpus_scan_threads == 1
+        assert (
+            "corpus-build --scan-threads         : 1  (the corpus build's process's one core"
+            in _plan_text(plan)
+        )
+    for skipped in ({"skip_conform": True}, {"skip_contracts": True}):
+        assert _plan(ncores=18, **skipped).corpus_scan_threads == 1
+
+
+def test_the_table_diff_builds_scan_takes_the_build_lane_when_no_pool_runs_beside_it(monkeypatch):
+    """With neither gate:conform nor gate:engine-contracts running, the scan takes the cores gate:make-test's pool leaves, the build lane's share beside it and every core without it, as many as `REVIEW_SCAN_WORKER_BYTES` fits beside that pool; `AMS_REVIEW_SCAN_THREADS` states it instead; and a pass that does not build the corpus passes no width."""
+    from engine.review import review_scan
+    from engine.tools import memory_budget
+
+    monkeypatch.delenv("AMS_REVIEW_SCAN_THREADS", raising=False)
+    quiet = {"skip_conform": True, "skip_contracts": True}
+    beside = _plan(ncores=18, **quiet)
+    assert beside.corpus_scan_threads == memory_budget.split_cores(18)[0] == 9
+    assert "the 9 of 18 cores gate:make-test's 9 leave" in beside.corpus_scan_reason
+    alone = _plan(ncores=18, skip_make_test=True, **quiet)
+    assert alone.corpus_scan_threads == 18 and "all 18 cores" in alone.corpus_scan_reason
+    tight = memory_budget.RESERVE_FLOOR_BYTES + 3 * review_scan.REVIEW_SCAN_WORKER_BYTES
+    assert _plan(ncores=18, skip_make_test=True, total_bytes=tight, **quiet).corpus_scan_threads == 3
+    monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "5")
+    stated = _plan(ncores=18)
+    assert stated.corpus_scan_threads == 5 and stated.corpus_scan_reason == "AMS_REVIEW_SCAN_THREADS states 5"
+    skipped = _plan(ncores=18, skip_corpus=True, corpus_note="inputs unchanged")
+    assert skipped.corpus_scan_threads == 0 and "--scan-threads" not in _plan_text(skipped)
 
 
 def test_dry_run_plan_conform_max_length():
@@ -2188,7 +2220,7 @@ def test_review_out_staging_plan(monkeypatch, tmp_path):
         review_out=staged_out,
     )
     by_name = {step.name: step for step in plan.steps}
-    assert _argv(by_name["corpus-build"])[5:] == ["--out", str(staged_out)]
+    assert _argv(by_name["corpus-build"])[5:7] == ["--out", str(staged_out)]
     assert "land" not in by_name
     assert plan.corpus_dir == staged_out
     assert plan.review_out == staged_out

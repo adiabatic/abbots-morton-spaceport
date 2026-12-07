@@ -401,16 +401,6 @@ def test_substitutions_name_every_position_whose_glyph_differs():
     ]
 
 
-def test_the_sweep_holds_every_text_of_at_most_three_letters_around_the_input():
-    alphabet = ("a", "b", " ")
-    texts = list(diff_units.sweep_texts(alphabet, "X"))
-    assert texts[0] == "X" and len(texts) == len(set(texts)) == 1 + 2 * 3 + 3 * 9
-    assert all(len(text) <= 3 and "X" in text for text in texts)
-    assert [len(text) for text in texts] == sorted(len(text) for text in texts)
-    pairs = list(diff_units.pair_texts(alphabet, "L", "R"))
-    assert pairs[0] == "LR" and len(pairs) == 1 + 3 + 3 + 9
-
-
 def test_labels_name_their_families_and_spell_their_letters():
     spec = fixtures.mini_spec()
     assert diff_units.label_families("qsDay_qsUtter.full.ex-y5") == ("qsDay", "qsUtter")

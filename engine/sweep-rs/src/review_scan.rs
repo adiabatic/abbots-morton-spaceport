@@ -1,4 +1,4 @@
-//! The review corpus's candidate scan, which `review-scan` runs ([`answer`]) and `engine/tools/sweep_exec.py`'s `review_scan` hands a request and reads the answer of: for each configuration of a table diff, every candidate text shaped in both fonts and reduced to what `diff_units.UnitFinder.add_config` keeps of it, then each changed join row's text search. This doc is the scan's specification, in `add_config`'s terms; `engine/tools/review_scan_parity.py` holds the two implementations equal.
+//! The review corpus's candidate scan, which `review-scan` runs ([`answer`]) and `engine/review/review_scan.py`'s `scan` hands a request and reads the answer of. For each configuration of a table diff it shapes every candidate text in both fonts and reduces the two runs to the cell changes they show, the changed letters' quiet records, and the prefixes and pairs the changed join rows are looked for in, then searches each changed join row's text; for the accept's sweep (`engine/review/accept_sweep.py`) it also shapes each letter's witnesses. The corpus build folds the answer into units (`diff_units.UnitFinder`), and the accept's sweep merges it into what the corpus does not show. This doc is the scan's specification.
 //!
 //! **Request.** One JSON object ([`parse_request`]) with exactly these keys:
 //!
@@ -6,37 +6,39 @@
 //! - `glyphs`: `[before, after]`, each font's glyph order, so a glyph id names the glyph at its index, as `Shaper.glyph_name` reads it (HarfBuzz's own names are cut at 63 bytes).
 //! - `unlike`: the glyph names both orders hold whose outline or origin differs in the two fonts (`diff_units.Fonts.drawn_alike` false), and nothing else. Every other name draws alike. It is not the glyphs `diff_units.glyph_changes` lists, which also counts a moved advance, sidebearing or cursive anchor: a glyph whose anchors alone move draws alike, and a text that holds it is quiet wherever its two runs' placements are equal.
 //! - `alphabet`: the alphabet's code points (`labels.spec_alphabet`), in the order the bounded pair search tries them.
-//! - `context`: how many symbols of context the input sweep puts around a changed letter (`UnitFinder.context`).
-//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on (`ink.features_for`); `letters`, the letters whose rows changed in the order `diff_units.changed_letters` lists them, each `{"rune", "word", "certificates"}`: the rune, its spelling (`UnitFinder._spelled`) or null, and the certificate texts of its rules in either table (`diff_units.rune_certificates`); `extra_texts`, the texts the accept's sweep found under it; and `joins`, its changed join rows in diff order, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font (`UnitFinder._inventory_pairs`) or null.
+//! - `context`: how many symbols of context the input sweep puts around a changed letter (`diff_units.SWEEP_CONTEXT` in the corpus build).
+//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on (`ink.features_for`); `letters`, the letters whose rows changed in the order `diff_units.changed_letters` lists them, each `{"rune", "word", "certificates", "witnesses"}`: the rune, its spelling (`diff_units.spelling`) or null, the certificate texts of its rules in either table (`diff_units.rune_certificates`), and the witnesses the accept's sweep shapes for it, which the corpus build's request leaves empty; `extra_texts`, the texts the accept's sweep found under it (`engine/review/sweep_record.py`); and `joins`, its changed join rows in diff order, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font (`diff_units.inventory_texts`) or null.
 //!
-//! A text is a JSON string, read as its code points. JSON can carry no lone surrogate, so a text holding one cannot be written as a request, and `sweep_exec.review_scan_request` refuses it, naming the configuration and the text.
+//! A text is a JSON string, read as its code points. JSON can carry no lone surrogate, so a text holding one cannot be written as a request, and `review_scan.write_request` refuses it, naming the configuration and the text.
 //!
-//! A writer owes two things the parser checks: a row's `inventory` is null unless the new table holds the row, since `UnitFinder._inventory_pairs` keys its texts by the new font's pairs and `add_config` tries one only for such a row; and a configuration's extra texts are distinct and none is empty, since `add_config` takes them as a set and an empty one shapes to no glyphs.
+//! A writer owes two things the parser checks: a row's `inventory` is null unless the new table holds the row, since the inventory's texts are runs of the new font; and a configuration's extra texts and each letter's witnesses are distinct and none is empty, since an empty text shapes to no glyphs.
 //!
-//! The parser refuses a field missing or unknown, a value of the wrong type, an empty name, spelling, extra text or inventory text, an empty certificate, a glyph named twice in one order, an `unlike` name either order lacks or given twice, an alphabet symbol, configuration, feature, letter, certificate of one letter, extra text, or join pair given twice in its list, a join row that neither table holds, and an inventory text for a row the new table does not hold. [`Scan::new`] refuses a feature HarfBuzz cannot read and a sweep too large to index; [`answer`] refuses a font whose glyph count is not the length of its order.
+//! The parser refuses a field missing or unknown, a value of the wrong type, an empty name, spelling, extra text, witness or inventory text, an empty certificate, a glyph named twice in one order, an `unlike` name either order lacks or given twice, an alphabet symbol, configuration, feature, letter, certificate or witness of one letter, extra text, or join pair given twice in its list, a join row that neither table holds, and an inventory text for a row the new table does not hold. [`Scan::new`] refuses a feature HarfBuzz cannot read and a sweep too large to index; [`answer`] refuses a font whose glyph count is not the length of its order.
 //!
-//! **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and for each letter with a spelling every text that holds the spelling with at most `context` alphabet symbols around it (`diff_units.sweep_texts`), each once, in (length, code points) order, which is the order of Python's `(len(text), text)` key over `str`. "First" below means least in that order.
+//! **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and for each letter with a spelling every text that holds the spelling with at most `context` alphabet symbols around it ([`sweep_texts`]), each once, in (length, code points) order, which is the order of Python's `(len(text), text)` key over `str`. "First" below means least in that order.
 //!
-//! **Shaping.** A text is shaped in each font as `engine/validation/shaping.py`'s `Shaper.shape` shapes it, through [`hb::Shaper`] at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), with the configuration's features on and `kern` off (`ink.kern_neutral`). A run is its glyph names, its clusters and each glyph's (x offset, y offset, x advance). A glyph id outside its font's order, a nonzero y advance and a cluster below the one before it are errors, as each raises in `Shaper.shape`.
+//! **Shaping.** A text is shaped in each font as `engine/validation/shaping.py`'s `Shaper.shape` shapes it, through [`hb::Shaper`] at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), with the configuration's features on and `kern` off (`ink.kern_neutral`). A run is its glyph names, its clusters and each glyph's (x offset, y offset, x advance). A glyph id outside its font's order, a nonzero y advance and a cluster below the one before it are errors, as each raises in `Shaper.shape`. A text's two runs draw alike when their glyph names are equal, their placements are equal, and every glyph draws alike; its ink differs with every glyph name alike when the names are equal and the runs do not draw alike.
 //!
-//! **The main scan.** Each candidate's two runs give, as `add_config`'s loop over its candidates does:
+//! **The main scan.** Each candidate's two runs give:
 //!
 //! - Its substitutions (`diff_units.substitutions`), where the two runs' glyph names differ: each code point position that starts a cluster in both runs, the first glyph of each cluster and the code points each covers ([`cluster_starts`]), where the two glyphs differ or cover different spans. The cell change is the rune (the base label of the after glyph, or of the before glyph where the before cluster covers more), the old glyph and the new. Each change keeps its shortest candidates and every (before, after) left glyph pair it is seen after, `#EDGE` at a run's start, and its old and new glyphs' base labels are substituted.
-//! - Where the glyph names are equal: where the placements are equal too and every glyph draws alike, a letter's `quiet_certificate` is the first such candidate among its certificates, and its `quiet` the first such candidate that holds its spelling; otherwise a letter's `unattributed` is the first candidate with equal names and different ink that holds its spelling.
+//! - Where the two runs draw alike, a letter's `quiet_certificate` is the first such candidate among its certificates, and its `quiet` the first such candidate that holds its spelling; where its ink differs with every glyph name alike, a letter's `unattributed` is the first such candidate that holds its spelling.
 //! - Each glyph of either run that is the left cell of a join row the run's table holds (the old table's for the before run, the new table's for the after run) gives a prefix, the candidate up to the end of that glyph's cluster; a cell keeps its least prefix by (length, code points), a side apiece.
 //! - Each join row's pair, as two adjacent glyph names, is seen in the first candidate whose runs hold it: the before run for a row only the old table holds, the after run for one only the new table holds, and both runs for one both tables hold.
 //!
 //! Every reduction is a least candidate, a least prefix, or a union, so the candidates can be cut into runs of [`CHUNK_TEXTS`] and their reductions merged in candidate order ([`Finds::absorb`]) to the same result.
 //!
-//! **The join search.** Each changed join row then takes, as `add_config`'s loop over its rows does, the text the main scan saw it in (source `candidate`, which a row with no text keeps too). A text holds the row when its before run has the pair adjacent if the old table holds the row and its after run does if the new one does. The kerning inventory's text (`inventory`), then the extended texts (`extended`: each of the left cell's prefixes on the sides whose table holds the row, followed by the right cell's spelling and nothing or one alphabet symbol, each once, in candidate order), are tried in turn, each list until one holds the row or one is no less than the text found, and the first that holds is taken. Last, the bounded search (`search`, `diff_units.pair_texts`): the two cells' spellings together, then with each alphabet symbol before, then after, then each pair of symbols around, in alphabet order, until one holds the row, which is taken, or one is no shorter than the text found. A row whose cells lack a spelling takes no extended or bounded texts.
+//! **Witnesses.** A configuration's witnesses are its letters' witnesses, each once, in candidate order, whichever letters list them. Each is shaped as a candidate is. Its substitutions, found as the main scan finds them, give each cell change its first witness, and where its ink differs with every glyph name alike it is the `quiet` witness of each letter that lists it, the letter's first such. Nothing else is kept of a witness: it gives no letter a quiet record, no join row a prefix or a pair, and a cell change it shows is a witness cell whether or not a candidate shows the change too, which the answer's `substitutions` tell. Each reduction is a first witness, so the witnesses can be cut into runs as the candidates are ([`WitnessFinds::absorb`]).
 //!
-//! **Counts.** A configuration's `texts` is the count `add_config` adds to `ConfigCounts.texts`: its candidates, and each distinct text the join search shaped, which `UnitFinder._pair_holds` shapes once a configuration however many rows try it.
+//! **The join search.** Each changed join row then takes the text the main scan saw it in (source `candidate`, which a row with no text keeps too). A text holds the row when its before run has the pair adjacent if the old table holds the row and its after run does if the new one does. The kerning inventory's text (`inventory`), then the extended texts (`extended`: each of the left cell's prefixes on the sides whose table holds the row, followed by the right cell's spelling and nothing or one alphabet symbol, each once, in candidate order), are tried in turn, each list until one holds the row or one is no less than the text found, and the first that holds is taken. Last, the bounded search (`search`): the two cells' spellings together, then with each alphabet symbol before, then after, then each pair of symbols around, in alphabet order, until one holds the row, which is taken, or one is no shorter than the text found. A row whose cells lack a spelling takes no extended or bounded texts.
 //!
-//! **Answer.** One JSON line ([`write_answer`]): `{"format": ANSWER_FORMAT, "configs": [...]}`, one object a configuration in request order, each with `config`, `texts`, `substitutions`, `quiet` and `joins`. `substitutions` lists the cell changes in the order the scan first meets them (by first candidate, then by position within it), the order `add_config` first offers them, each `{"rune", "old", "new", "length", "texts", "lefts"}`: the change, the length of its shortest candidates, those candidates in candidate order, and its left glyph pairs sorted. `quiet` lists, in request order, the letters no substitution of the configuration names, each `{"rune", "unattributed", "quiet_certificate", "quiet", "certificate"}`, the last its least certificate, each text or null (`diff_units._QuietRecord`). `joins` lists, in request order, each row's `{"text", "source"}`, the text null where none was found, the source one of `candidate`, `inventory`, `extended` and `search`.
+//! **Counts.** A configuration's `texts` counts what it shaped: its candidates, its witnesses, and each distinct text the join search shaped, which counts once however many of its rows try it.
 //!
-//! **Fan-out.** The main scan's items are each configuration's candidates in runs of [`CHUNK_TEXTS`], in configuration and candidate order. The join search's, after them, are each configuration's rows grouped by their two cells' spellings ([`row_groups`]), in configuration order and the order of each group's first row; a group searches its rows in order and shapes a text its rows try once, since rows of one spelling try the same bounded texts. Up to `workers` threads claim each list's items in order ([`claim`]), each with a shaper per font of its own, opened at its first item. A failure stops further claims and the earliest-listed failure is reported, before which every item has run, so the answer, and the failure where there is one, are the same at any width.
+//! **Answer.** One JSON line ([`write_answer`]): `{"format": ANSWER_FORMAT, "configs": [...]}`, one object a configuration in request order, each with `config`, `texts`, `substitutions`, `quiet`, `joins`, `witness_cells` and `witness_quiet`. `substitutions` lists the cell changes in the order the scan first meets them (by first candidate, then by position within it), each `{"rune", "old", "new", "length", "texts", "lefts"}`: the change, the length of its shortest candidates, those candidates in candidate order, and its left glyph pairs sorted. `quiet` lists, in request order, the letters no substitution of the configuration names, each `{"rune", "unattributed", "quiet_certificate", "quiet", "certificate"}`, the last its least certificate, each text or null (`diff_units._QuietRecord`). `joins` lists, in request order, each row's `{"text", "source"}`, the text null where none was found, the source one of `candidate`, `inventory`, `extended` and `search`. `witness_cells` lists the cell changes the witnesses show, in the order the witnesses first show them, each `{"rune", "old", "new", "text"}`, the text its first witness; `witness_quiet` lists, in request order, each letter with a quiet witness, `{"rune", "text"}`.
 //!
-//! **Failures.** Where texts fail to shape, the scan names the first of them in this order: every configuration's candidates, in configuration order and candidate order, before any of the join search's texts; then each configuration's row groups, in the order above, each group's rows in order, and each row's texts in the order its search tries them, skipping a text its group has already shaped. A text is shaped in the before font, then the after.
+//! **Fan-out.** The main scan's items are each configuration's candidates in runs of [`CHUNK_TEXTS`], in configuration and candidate order. The witnesses' items, after them, are each configuration's witnesses in runs of the same length, in the same order. The join search's, after those, are each configuration's rows grouped by their two cells' spellings ([`row_groups`]), in configuration order and the order of each group's first row; a group searches its rows in order and shapes a text its rows try once, since rows of one spelling try the same bounded texts. Up to `workers` threads claim each list's items in order ([`claim`]), each with a shaper per font of its own, opened at its first item. A failure stops further claims and the earliest-listed failure is reported, before which every item has run, so the answer, and the failure where there is one, are the same at any width.
+//!
+//! **Failures.** Where texts fail to shape, the scan names the first of them in this order: every configuration's candidates, in configuration order and candidate order; then every configuration's witnesses, in the same order; then each configuration's row groups, in the order above, each group's rows in order, and each row's texts in the order its search tries them, skipping a text its group has already shaped. A text is shaped in the before font, then the after.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -48,26 +50,26 @@ use serde_json::{Map, Value};
 
 use crate::hb::{self, ClusterLevel, Glyph};
 
-/// The value of every review-scan request's `format` key, which `sweep_exec.REVIEW_SCAN_REQUEST_FORMAT` writes.
-pub const REQUEST_FORMAT: &str = "ams-review-scan-request/1";
+/// The value of every review-scan request's `format` key, which `review_scan.REQUEST_FORMAT` writes.
+pub const REQUEST_FORMAT: &str = "ams-review-scan-request/2";
 
-/// The value of every review-scan answer's `format` key, which `sweep_exec.REVIEW_SCAN_ANSWER_FORMAT` reads.
-pub const ANSWER_FORMAT: &str = "ams-review-scan-answer/1";
+/// The value of every review-scan answer's `format` key, which `review_scan.ANSWER_FORMAT` reads.
+pub const ANSWER_FORMAT: &str = "ams-review-scan-answer/2";
 
-/// How many candidates of one configuration make one item of the main scan. A configuration's candidates (which `ConfigAnswer::texts` counts with the join search's) are many times this, so every worker stays busy to the end of the list while an item's reductions stay small beside its shaping.
+/// How many candidates, or witnesses, of one configuration make one item of the main scan or of the witnesses' scan. A configuration's candidates (which `ConfigAnswer::texts` counts with its witnesses and the join search's texts) are many times this, so every worker stays busy to the end of the list while an item's reductions stay small beside its shaping.
 pub const CHUNK_TEXTS: usize = 2048;
 
 /// The left glyph a substitution at a run's start is seen after (`diff_units.EDGE`).
 pub const EDGE: &str = "#EDGE";
 
 /// The authority for the request's fields, which no dataclass declares.
-const WRITER: &str = "sweep_exec.review_scan_request writes";
+const WRITER: &str = "review_scan.write_request writes";
 
 const REQUEST_FIELDS: &[&str] = &[
     "format", "glyphs", "unlike", "alphabet", "context", "configs",
 ];
 const CONFIG_FIELDS: &[&str] = &["config", "features", "letters", "extra_texts", "joins"];
-const LETTER_FIELDS: &[&str] = &["rune", "word", "certificates"];
+const LETTER_FIELDS: &[&str] = &["rune", "word", "certificates", "witnesses"];
 const JOIN_FIELDS: &[&str] = &[
     "left",
     "right",
@@ -98,12 +100,13 @@ pub struct ConfigRequest {
     pub joins: Vec<JoinRow>,
 }
 
-/// One letter whose rows changed: its rune, its spelling where it has one, and its rules' certificates.
+/// One letter whose rows changed: its rune, its spelling where it has one, its rules' certificates, and the witnesses the accept's sweep shapes for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Letter {
     pub rune: String,
     pub word: Option<Vec<u32>>,
     pub certificates: Vec<Vec<u32>>,
+    pub witnesses: Vec<Vec<u32>>,
 }
 
 /// One changed join row: its two cells, which tables hold it, its cells' spellings, and the kerning inventory's text for its pair.
@@ -298,10 +301,14 @@ fn letter(value: &Value) -> Result<Letter, IngestError> {
         format!("the certificate {}", spelled(text))
     })
     .map_err(|error| error.at("certificates"))?;
+    let witnesses = record.take("witnesses", |value| list(value, nonempty_text))?;
+    unique(&witnesses, |text| format!("the witness {}", spelled(text)))
+        .map_err(|error| error.at("witnesses"))?;
     Ok(Letter {
         rune: record.take("rune", name)?,
         word: record.take("word", |value| optional(value, nonempty_text))?,
         certificates,
+        witnesses,
     })
 }
 
@@ -465,7 +472,7 @@ impl Names {
     }
 }
 
-/// A configuration's candidates in (length, code points) order, each once, held in one buffer.
+/// A configuration's candidates, or its witnesses, in (length, code points) order, each once, held in one buffer.
 #[derive(Debug, Default)]
 struct Texts {
     points: Vec<u32>,
@@ -493,7 +500,7 @@ impl Texts {
         &self.points[self.starts[index]..self.starts[index + 1]]
     }
 
-    /// The index of `text`, which must be one of the candidates.
+    /// The index of `text` among the texts, or None.
     fn index_of(&self, text: &[u32]) -> Option<u32> {
         let (mut low, mut high) = (0, self.len());
         while low < high {
@@ -519,7 +526,7 @@ fn holds_word(text: &[u32], word: &[u32]) -> bool {
     text.windows(word.len()).any(|window| window == word)
 }
 
-/// How many texts the input sweep makes of one spelling: `total + 1` placements of each of the `symbols ** total` contexts of each size up to `context` (`diff_units.sweep_size`), or None past `usize`.
+/// How many texts the input sweep makes of one spelling: `total + 1` placements of each of the `symbols ** total` contexts of each size up to `context`, or None past `usize`.
 fn sweep_size(symbols: usize, context: usize) -> Option<usize> {
     let mut size: usize = 0;
     let mut contexts: usize = 1;
@@ -600,13 +607,15 @@ impl RowScan {
     }
 }
 
-/// One configuration, prepared: its features, its candidates, its letters and the candidates each owns as a certificate, and its join rows, by pair and by the left cell each side's prefixes are kept for.
+/// One configuration, prepared: its features, its candidates, its letters and the candidates each owns as a certificate, its witnesses and the letters that list each, and its join rows, by pair and by the left cell each side's prefixes are kept for.
 struct ConfigScan {
     name: String,
     features: hb::Features,
     texts: Texts,
     letters: Vec<LetterScan>,
     owners: HashMap<u32, Vec<usize>>,
+    witnesses: Texts,
+    witness_owners: HashMap<u32, Vec<usize>>,
     rows: Vec<RowScan>,
     row_of: HashMap<(u32, u32), usize>,
     lefts: [HashSet<u32>; 2],
@@ -687,7 +696,24 @@ impl Scan {
         }
         let texts = Texts::from_sorted(&candidates);
         drop(candidates);
+        let mut witnessed: Vec<Vec<u32>> = config
+            .letters
+            .iter()
+            .flat_map(|letter| letter.witnesses.iter().cloned())
+            .collect();
+        witnessed.sort_unstable_by(|left, right| text_order(left, right));
+        witnessed.dedup();
+        if u32::try_from(witnessed.len()).is_err() {
+            return Err(format!(
+                "{}: {} witnesses are too many to index",
+                config.config,
+                witnessed.len()
+            ));
+        }
+        let witnesses = Texts::from_sorted(&witnessed);
+        drop(witnessed);
         let mut owners: HashMap<u32, Vec<usize>> = HashMap::default();
+        let mut witness_owners: HashMap<u32, Vec<usize>> = HashMap::default();
         let mut letters = Vec::with_capacity(config.letters.len());
         for (at, letter) in config.letters.iter().enumerate() {
             for certificate in &letter.certificates {
@@ -695,6 +721,12 @@ impl Scan {
                     .index_of(certificate)
                     .expect("every certificate is a candidate");
                 owners.entry(index).or_default().push(at);
+            }
+            for witness in &letter.witnesses {
+                let index = witnesses
+                    .index_of(witness)
+                    .expect("every letter's witness is a witness");
+                witness_owners.entry(index).or_default().push(at);
             }
             letters.push(LetterScan {
                 rune: names.intern(&letter.rune),
@@ -738,6 +770,8 @@ impl Scan {
             texts,
             letters,
             owners,
+            witnesses,
+            witness_owners,
             rows,
             row_of,
             lefts,
@@ -999,6 +1033,54 @@ impl Finds {
     }
 }
 
+/// Calls `found` with each substitution of a text's two runs, whose glyph names differ, in position order (`diff_units.substitutions`): each code point position that starts a cluster in both runs where the two clusters' first glyphs differ or cover different spans, as its cell change and the (before, after) left glyph pair it is seen after. `starts` is scratch.
+fn substitutions(
+    scan: &Scan,
+    runs: &[Run; 2],
+    length: usize,
+    starts: &mut [Vec<(u32, usize, usize)>; 2],
+    mut found: impl FnMut(Cell, (u32, u32)),
+) {
+    let [before, after] = runs;
+    cluster_starts(&before.clusters, length, &mut starts[0]);
+    cluster_starts(&after.clusters, length, &mut starts[1]);
+    let (mut at_before, mut at_after) = (0, 0);
+    while at_before < starts[0].len() && at_after < starts[1].len() {
+        let (position_before, glyph_before, span_before) = starts[0][at_before];
+        let (position_after, glyph_after, span_after) = starts[1][at_after];
+        if position_before < position_after {
+            at_before += 1;
+            continue;
+        }
+        if position_after < position_before {
+            at_after += 1;
+            continue;
+        }
+        at_before += 1;
+        at_after += 1;
+        let old = before.names[glyph_before];
+        let new = after.names[glyph_after];
+        if old == new && span_before == span_after {
+            continue;
+        }
+        let rune = scan.names.base[if span_after >= span_before { new } else { old } as usize];
+        let left_before = glyph_before
+            .checked_sub(1)
+            .map_or(scan.edge, |left| before.names[left]);
+        let left_after = glyph_after
+            .checked_sub(1)
+            .map_or(scan.edge, |left| after.names[left]);
+        found(Cell { rune, old, new }, (left_before, left_after));
+    }
+}
+
+/// Whether two runs with equal glyph names draw alike: their placements are equal and every glyph draws alike.
+fn draws_alike(scan: &Scan, runs: &[Run; 2]) -> bool {
+    let [before, after] = runs;
+    before.positions == after.positions
+        && before.names.iter().all(|&name| scan.alike[name as usize])
+}
+
 /// The main scan over the candidates `start..end` of one configuration.
 fn scan_texts<S: Shape>(
     scan: &Scan,
@@ -1014,49 +1096,19 @@ fn scan_texts<S: Shape>(
         let text = config.texts.get(index);
         worker.shape(scan, config, text)?;
         let [before, after] = &worker.runs;
-        let same_names = before.names == after.names;
-        if !same_names {
-            cluster_starts(&before.clusters, text.len(), &mut starts[0]);
-            cluster_starts(&after.clusters, text.len(), &mut starts[1]);
-            let (mut at_before, mut at_after) = (0, 0);
-            while at_before < starts[0].len() && at_after < starts[1].len() {
-                let (position_before, glyph_before, span_before) = starts[0][at_before];
-                let (position_after, glyph_after, span_after) = starts[1][at_after];
-                if position_before < position_after {
-                    at_before += 1;
-                    continue;
-                }
-                if position_after < position_before {
-                    at_after += 1;
-                    continue;
-                }
-                at_before += 1;
-                at_after += 1;
-                let old = before.names[glyph_before];
-                let new = after.names[glyph_after];
-                if old == new && span_before == span_after {
-                    continue;
-                }
-                let rune =
-                    scan.names.base[if span_after >= span_before { new } else { old } as usize];
-                let left_before = glyph_before
-                    .checked_sub(1)
-                    .map_or(scan.edge, |left| before.names[left]);
-                let left_after = glyph_after
-                    .checked_sub(1)
-                    .map_or(scan.edge, |left| after.names[left]);
-                finds.offer(
-                    Cell { rune, old, new },
-                    index,
-                    text.len(),
-                    (left_before, left_after),
-                );
-                finds.substituted.insert(scan.names.base[old as usize]);
-                finds.substituted.insert(scan.names.base[new as usize]);
-            }
-        } else if before.positions == after.positions
-            && before.names.iter().all(|&name| scan.alike[name as usize])
-        {
+        if before.names != after.names {
+            substitutions(
+                scan,
+                &worker.runs,
+                text.len(),
+                &mut starts,
+                |cell, lefts| {
+                    finds.offer(cell, index, text.len(), lefts);
+                    finds.substituted.insert(scan.names.base[cell.old as usize]);
+                    finds.substituted.insert(scan.names.base[cell.new as usize]);
+                },
+            );
+        } else if draws_alike(scan, &worker.runs) {
             for &letter in config.owners.get(&index).map_or(&[][..], Vec::as_slice) {
                 finds.quiet_certificate[letter].get_or_insert(index);
             }
@@ -1123,7 +1175,80 @@ fn scan_texts<S: Shape>(
     Ok(finds)
 }
 
-/// Where a join row's text came from (`add_config`'s `source`).
+/// What the witnesses' scan keeps of a run of one configuration's witnesses, or of all of them once merged ([`WitnessFinds::absorb`]): each cell change a witness shows with its first witness, in the order first met, and each letter's first quiet witness.
+#[derive(Debug)]
+struct WitnessFinds {
+    cells: Vec<(Cell, u32)>,
+    met: HashSet<Cell>,
+    quiet: Vec<Option<u32>>,
+}
+
+impl WitnessFinds {
+    fn new(config: &ConfigScan) -> Self {
+        Self {
+            cells: Vec::new(),
+            met: HashSet::default(),
+            quiet: vec![None; config.letters.len()],
+        }
+    }
+
+    fn offer(&mut self, cell: Cell, index: u32) {
+        if self.met.insert(cell) {
+            self.cells.push((cell, index));
+        }
+    }
+
+    /// Merges the finds of a later run of the same configuration's witnesses into these, as one scan over both runs in order would have found them.
+    fn absorb(&mut self, later: Self) {
+        for (cell, index) in later.cells {
+            self.offer(cell, index);
+        }
+        for (slot, found) in self.quiet.iter_mut().zip(later.quiet) {
+            if slot.is_none() {
+                *slot = found;
+            }
+        }
+    }
+}
+
+/// The witnesses' scan over the witnesses `start..end` of one configuration.
+fn scan_witnesses<S: Shape>(
+    scan: &Scan,
+    config: &ConfigScan,
+    start: u32,
+    end: u32,
+    worker: &mut Worker<S>,
+) -> Result<WitnessFinds, String> {
+    let mut finds = WitnessFinds::new(config);
+    let mut starts: [Vec<(u32, usize, usize)>; 2] = Default::default();
+    for index in start..end {
+        let text = config.witnesses.get(index);
+        worker.shape(scan, config, text)?;
+        let [before, after] = &worker.runs;
+        if before.names != after.names {
+            substitutions(
+                scan,
+                &worker.runs,
+                text.len(),
+                &mut starts,
+                |cell, _lefts| {
+                    finds.offer(cell, index);
+                },
+            );
+        } else if !draws_alike(scan, &worker.runs) {
+            for &letter in config
+                .witness_owners
+                .get(&index)
+                .map_or(&[][..], Vec::as_slice)
+            {
+                finds.quiet[letter].get_or_insert(index);
+            }
+        }
+    }
+    Ok(finds)
+}
+
+/// Where a join row's text came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Candidate,
@@ -1153,10 +1278,10 @@ struct GroupFinds {
     shaped: Vec<Vec<u32>>,
 }
 
-/// The glyph names of each text a group's search shaped, before and after, so a text two rows of the group try is shaped once, as `UnitFinder._holds` keeps it.
+/// The glyph names of each text a group's search shaped, before and after, so a text two rows of the group try is shaped once.
 type Shaped = HashMap<Vec<u32>, [Vec<u32>; 2]>;
 
-/// Whether `text`'s runs hold the row's pair where its tables hold the row (`UnitFinder._pair_holds`), shaping the text the first time the group tries it.
+/// Whether `text`'s runs hold the row's pair where its tables hold the row, shaping the text the first time the group tries it.
 fn row_holds<S: Shape>(
     scan: &Scan,
     config: &ConfigScan,
@@ -1176,7 +1301,7 @@ fn row_holds<S: Shape>(
     Ok((!row.in_old() || holds(before)) && (!row.in_new() || holds(after)))
 }
 
-/// The extended texts of a row (`UnitFinder._extended_texts`): each of its left cell's prefixes on the sides whose table holds it, followed by its right cell's spelling and nothing or one alphabet symbol, each once, in candidate order.
+/// The extended texts of a row: each of its left cell's prefixes on the sides whose table holds it, followed by its right cell's spelling and nothing or one alphabet symbol, each once, in candidate order.
 fn extended_texts(scan: &Scan, row: &RowScan, finds: &Finds) -> Vec<Vec<u32>> {
     let Some(right) = &row.right_word else {
         return Vec::new();
@@ -1399,6 +1524,22 @@ pub struct JoinAnswer {
     pub source: Source,
 }
 
+/// One cell change a configuration's witnesses show, with its first witness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WitnessCellAnswer {
+    pub rune: String,
+    pub old: String,
+    pub new: String,
+    pub text: Vec<u32>,
+}
+
+/// One letter's first quiet witness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WitnessQuietAnswer {
+    pub rune: String,
+    pub text: Vec<u32>,
+}
+
 /// One configuration of an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigAnswer {
@@ -1407,9 +1548,11 @@ pub struct ConfigAnswer {
     pub substitutions: Vec<CellAnswer>,
     pub quiet: Vec<QuietAnswer>,
     pub joins: Vec<JoinAnswer>,
+    pub witness_cells: Vec<WitnessCellAnswer>,
+    pub witness_quiet: Vec<WitnessQuietAnswer>,
 }
 
-/// One item of the main scan: a configuration and a run of its candidates.
+/// One item of the main scan or of the witnesses' scan: a configuration and a run of its candidates or of its witnesses.
 struct TextsItem {
     config: usize,
     start: u32,
@@ -1425,17 +1568,11 @@ pub fn run<S: Shape>(
     run_chunked(scan, workers, CHUNK_TEXTS, open)
 }
 
-/// [`run`] with the main scan's items `chunk` candidates long, which a test varies to show the merge gives what one pass gives.
-fn run_chunked<S: Shape>(
-    scan: &Scan,
-    workers: usize,
-    chunk: usize,
-    open: &(impl Fn() -> Result<S, String> + Sync),
-) -> Result<Vec<ConfigAnswer>, String> {
-    let chunk = u32::try_from(chunk.max(1)).unwrap_or(u32::MAX);
+/// Each configuration's texts, as `texts` gives them, in runs of `chunk`, in configuration order and text order.
+fn texts_items(scan: &Scan, chunk: u32, texts: impl Fn(&ConfigScan) -> &Texts) -> Vec<TextsItem> {
     let mut items: Vec<TextsItem> = Vec::new();
     for (config, scanned) in scan.configs.iter().enumerate() {
-        let count = u32::try_from(scanned.texts.len()).expect("Scan::new indexes every candidate");
+        let count = u32::try_from(texts(scanned).len()).expect("Scan::new indexes every text");
         let mut start = 0;
         while start < count {
             let end = count.min(start.saturating_add(chunk));
@@ -1443,6 +1580,18 @@ fn run_chunked<S: Shape>(
             start = end;
         }
     }
+    items
+}
+
+/// [`run`] with the main scan's and the witnesses' items `chunk` texts long, which a test varies to show the merge gives what one pass gives.
+fn run_chunked<S: Shape>(
+    scan: &Scan,
+    workers: usize,
+    chunk: usize,
+    open: &(impl Fn() -> Result<S, String> + Sync),
+) -> Result<Vec<ConfigAnswer>, String> {
+    let chunk = u32::try_from(chunk.max(1)).unwrap_or(u32::MAX);
+    let items = texts_items(scan, chunk, |config| &config.texts);
     let open_worker = || open().map(Worker::new);
     let chunks = claim(
         &items,
@@ -1461,6 +1610,25 @@ fn run_chunked<S: Shape>(
     let mut finds: Vec<Finds> = scan.configs.iter().map(Finds::new).collect();
     for (item, found) in items.iter().zip(chunks) {
         finds[item.config].absorb(found);
+    }
+    let witness_items = texts_items(scan, chunk, |config| &config.witnesses);
+    let witnessed = claim(
+        &witness_items,
+        workers,
+        &open_worker,
+        &|worker, item: &TextsItem| {
+            scan_witnesses(
+                scan,
+                &scan.configs[item.config],
+                item.start,
+                item.end,
+                worker,
+            )
+        },
+    )?;
+    let mut witness_finds: Vec<WitnessFinds> = scan.configs.iter().map(WitnessFinds::new).collect();
+    for (item, found) in witness_items.iter().zip(witnessed) {
+        witness_finds[item.config].absorb(found);
     }
     let groups: Vec<(usize, Vec<usize>)> = scan
         .configs
@@ -1492,14 +1660,15 @@ fn run_chunked<S: Shape>(
         .configs
         .iter()
         .zip(finds)
+        .zip(witness_finds)
         .zip(rows)
         .zip(shaped)
-        .map(|(((config, found), rows), shaped)| {
+        .map(|((((config, found), witnessed), rows), shaped)| {
             let rows = rows
                 .into_iter()
                 .map(|row| row.expect("every row is in one group"))
                 .collect();
-            config_answer(scan, config, found, rows, shaped.len())
+            config_answer(scan, config, found, witnessed, rows, shaped.len())
         })
         .collect())
 }
@@ -1526,12 +1695,13 @@ fn config_answer(
     scan: &Scan,
     config: &ConfigScan,
     finds: Finds,
+    witnessed: WitnessFinds,
     rows: Vec<RowFound>,
     shaped: usize,
 ) -> ConfigAnswer {
     let names = &scan.names;
     let text = |index: Option<u32>| index.map(|index| config.texts.get(index).to_vec());
-    let texts = config.texts.len() + shaped;
+    let texts = config.texts.len() + config.witnesses.len() + shaped;
     let substitutions = finds
         .cells
         .iter()
@@ -1575,12 +1745,35 @@ fn config_answer(
         .into_iter()
         .map(|(text, source)| JoinAnswer { text, source })
         .collect();
+    let witness_cells = witnessed
+        .cells
+        .iter()
+        .map(|&(cell, index)| WitnessCellAnswer {
+            rune: names.name(cell.rune).to_owned(),
+            old: names.name(cell.old).to_owned(),
+            new: names.name(cell.new).to_owned(),
+            text: config.witnesses.get(index).to_vec(),
+        })
+        .collect();
+    let witness_quiet = config
+        .letters
+        .iter()
+        .zip(&witnessed.quiet)
+        .filter_map(|(letter, quiet)| {
+            quiet.map(|index| WitnessQuietAnswer {
+                rune: names.name(letter.rune).to_owned(),
+                text: config.witnesses.get(index).to_vec(),
+            })
+        })
+        .collect();
     ConfigAnswer {
         config: config.name.clone(),
         texts,
         substitutions,
         quiet,
         joins,
+        witness_cells,
+        witness_quiet,
     }
 }
 
@@ -1651,6 +1844,30 @@ pub fn write_answer(answers: &[ConfigAnswer]) -> String {
                 "{{\"text\":{},\"source\":{}}}",
                 json_optional(row.text.as_ref()),
                 json_string(row.source.as_str())
+            ));
+        }
+        out.push_str("],\"witness_cells\":[");
+        for (at, cell) in answer.witness_cells.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"rune\":{},\"old\":{},\"new\":{},\"text\":{}}}",
+                json_string(&cell.rune),
+                json_string(&cell.old),
+                json_string(&cell.new),
+                json_text(&cell.text)
+            ));
+        }
+        out.push_str("],\"witness_quiet\":[");
+        for (at, quiet) in answer.witness_quiet.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"rune\":{},\"text\":{}}}",
+                json_string(&quiet.rune),
+                json_text(&quiet.text)
             ));
         }
         out.push_str("]}");
@@ -1762,6 +1979,14 @@ mod tests {
             rune: rune.to_owned(),
             word: word.map(text),
             certificates: certificates.iter().map(|spelled| text(spelled)).collect(),
+            witnesses: Vec::new(),
+        }
+    }
+
+    fn witnessed(letter: Letter, witnesses: &[&str]) -> Letter {
+        Letter {
+            witnesses: witnesses.iter().map(|spelled| text(spelled)).collect(),
+            ..letter
         }
     }
 
@@ -1971,14 +2196,210 @@ mod tests {
         );
     }
 
-    /// Thirty symbols with two of context around each of three letters make each configuration's candidates several items long; the answer is the same at any width and any item length, the one-candidate items among them.
+    /// Three letters with witnesses and no context, so the candidates are the three spellings and `g3`'s certificate, read off the stand-in fonts by hand. The witnesses in candidate order are `ab`, `eb`, `fd`, `aab` and `cdb`. `ab` and `aab` show `b` after `a` drawn as `g1.after`, `ab` first, and `cdb` the after font's ligature of `c` and `d`; neither change is a candidate's, so every letter keeps its quiet record. `eb` sets `e` wider in the after font with every name alike, so it is the quiet witness of both letters that list it, and `fd` draws `g5` unlike, after `eb` in candidate order. `g0`'s one witness shows a substitution and is not quiet. The configuration shapes three candidates and five witnesses.
+    #[test]
+    fn the_witnesses_answer_as_read_by_hand() {
+        let witnesses = request(
+            6,
+            0,
+            vec![config(
+                "default",
+                vec![
+                    witnessed(letter("g1", Some("b"), &[]), &["aab", "eb", "cdb"]),
+                    witnessed(letter("g3", Some("d"), &["d"]), &["eb", "fd"]),
+                    witnessed(letter("g0", Some("a"), &[]), &["ab"]),
+                ],
+                &[],
+                Vec::new(),
+            )],
+        );
+        let answers = scanned(&witnesses, 1, CHUNK_TEXTS, &[]).expect("a clean scan");
+        let default = &answers[0];
+        assert_eq!(default.texts, 3 + 5);
+        assert!(default.substitutions.is_empty());
+        let quiet = |rune: &str, texts: [Option<&str>; 4]| QuietAnswer {
+            rune: rune.to_owned(),
+            unattributed: texts[0].map(text),
+            quiet_certificate: texts[1].map(text),
+            quiet: texts[2].map(text),
+            certificate: texts[3].map(text),
+        };
+        assert_eq!(
+            default.quiet,
+            vec![
+                quiet("g1", [None, None, Some("b"), None]),
+                quiet("g3", [None, Some("d"), Some("d"), Some("d")]),
+                quiet("g0", [None, None, Some("a"), None]),
+            ]
+        );
+        let cell = |rune: &str, old: &str, new: &str, spelled: &str| WitnessCellAnswer {
+            rune: rune.to_owned(),
+            old: old.to_owned(),
+            new: new.to_owned(),
+            text: text(spelled),
+        };
+        assert_eq!(
+            default.witness_cells,
+            vec![
+                cell("g1", "g1", "g1.after", "ab"),
+                cell("g2_g3", "g2", "g2_g3", "cdb"),
+            ]
+        );
+        let first = |rune: &str, spelled: &str| WitnessQuietAnswer {
+            rune: rune.to_owned(),
+            text: text(spelled),
+        };
+        assert_eq!(
+            default.witness_quiet,
+            vec![first("g1", "eb"), first("g3", "eb")]
+        );
+        for (workers, chunk) in [(2, 1), (3, 2), (8, CHUNK_TEXTS)] {
+            assert_eq!(
+                &scanned(&witnesses, workers, chunk, &[]).expect("a clean scan"),
+                &answers,
+                "{workers} workers, items of {chunk}"
+            );
+        }
+    }
+
+    /// A cell change a candidate shows is still a witness cell when a witness shows it too, with the witness's own first text: the answer lists what the witnesses show, and its `substitutions` what the candidates do.
+    #[test]
+    fn a_witness_cell_a_candidate_shows_is_listed_too() {
+        let shown = request(
+            6,
+            0,
+            vec![config(
+                "default",
+                vec![witnessed(letter("g1", Some("b"), &["ab"]), &["aab"])],
+                &[],
+                Vec::new(),
+            )],
+        );
+        let answers = scanned(&shown, 1, CHUNK_TEXTS, &[]).expect("a clean scan");
+        let cells: Vec<(&str, &str, &str)> = answers[0]
+            .substitutions
+            .iter()
+            .map(|cell| (cell.rune.as_str(), cell.old.as_str(), cell.new.as_str()))
+            .collect();
+        assert_eq!(cells, [("g1", "g1", "g1.after")]);
+        assert_eq!(
+            answers[0].witness_cells,
+            vec![WitnessCellAnswer {
+                rune: "g1".to_owned(),
+                old: "g1".to_owned(),
+                new: "g1.after".to_owned(),
+                text: text("aab"),
+            }]
+        );
+    }
+
+    /// A witness gives a join row neither its pair nor a prefix of its left cell: `ab` and `abe` hold `g0` before `g1.after` and `g1.after` before `g4`, yet the only candidate, `e`, holds neither, the first row has no spellings for the search, and the second's extended texts need a candidate's prefix of `g1.after`, so both rows end with no text, and the configuration shapes its one candidate and its two witnesses.
+    #[test]
+    fn a_witness_feeds_no_join_row() {
+        let rows = request(
+            6,
+            0,
+            vec![config(
+                "default",
+                vec![witnessed(letter("g4", Some("e"), &[]), &["ab", "abe"])],
+                &[],
+                vec![
+                    row(("g0", "g1.after"), (false, true), (None, None), None),
+                    row(("g1.after", "g4"), (false, true), (None, Some("e")), None),
+                ],
+            )],
+        );
+        let answers = scanned(&rows, 1, CHUNK_TEXTS, &[]).expect("a clean scan");
+        assert_eq!(
+            answers[0].joins,
+            vec![
+                found(None, Source::Candidate),
+                found(None, Source::Candidate)
+            ]
+        );
+        assert_eq!(answers[0].witness_cells.len(), 1);
+        assert_eq!(answers[0].texts, 1 + 2);
+    }
+
+    /// The bounded search tries the two spellings together, then with each symbol before them in alphabet order, then each after, then each pair around: a row whose pair only `bba` holds, `b` then `a`, is found there after the search has shaped `bb` and all six texts with a symbol before, and nothing more.
+    #[test]
+    fn the_bounded_search_tries_the_pair_then_each_symbol_before_then_after() {
+        let search = request(
+            6,
+            0,
+            vec![config(
+                "default",
+                Vec::new(),
+                &[],
+                vec![row(
+                    ("g1", "g0"),
+                    (false, true),
+                    (Some("b"), Some("b")),
+                    None,
+                )],
+            )],
+        );
+        let answers = scanned(&search, 1, CHUNK_TEXTS, &[]).expect("a clean scan");
+        assert_eq!(answers[0].joins, vec![found(Some("bba"), Source::Search)]);
+        assert_eq!(answers[0].texts, 1 + 6 + 1);
+    }
+
+    /// A witness that fails to shape is reported after every candidate's failure and before the join search's, at any width.
+    #[test]
+    fn a_witness_fails_after_the_candidates_and_before_the_join_search() {
+        let failing = request(
+            6,
+            0,
+            vec![
+                config(
+                    "default",
+                    vec![witnessed(letter("g1", Some("b"), &["ab"]), &["eb", "cdb"])],
+                    &[],
+                    vec![row(
+                        ("g1.after", "g4"),
+                        (false, true),
+                        (Some("b"), Some("e")),
+                        None,
+                    )],
+                ),
+                config("ss03", vec![letter("g3", Some("d"), &[])], &[], Vec::new()),
+            ],
+        );
+        for workers in [1, 2, 8] {
+            for chunk in [1, CHUNK_TEXTS] {
+                let candidate = scanned(&failing, workers, chunk, &["cdb", "d", "be"])
+                    .expect_err("a refused candidate");
+                assert_eq!(
+                    candidate,
+                    "ss03: shaping 0064 in the before font: the stand-in refuses it"
+                );
+                let witness = scanned(&failing, workers, chunk, &["cdb", "be"])
+                    .expect_err("a refused witness");
+                assert_eq!(
+                    witness,
+                    "default: shaping 0063 0064 0062 in the before font: the stand-in refuses it"
+                );
+                let search =
+                    scanned(&failing, workers, chunk, &["be"]).expect_err("a refused search text");
+                assert!(
+                    search.starts_with("default: shaping 0062 0065 in the before font"),
+                    "{search}"
+                );
+            }
+        }
+    }
+
+    /// Thirty symbols with two of context around each of three letters make each configuration's candidates several items long; the answer is the same at any width and any item length, the one-candidate and one-witness items among them.
     #[test]
     fn the_answer_does_not_depend_on_the_width_or_the_item_length() {
         let letters = || {
             vec![
-                letter("g1", Some("b"), &["ab"]),
+                witnessed(
+                    letter("g1", Some("b"), &["ab"]),
+                    &["aab", "cdab", "eb", "fb", "abcd", "eeee", "cdcdb"],
+                ),
                 letter("g4", Some("e"), &[]),
-                letter("g3", Some("d"), &["d"]),
+                witnessed(letter("g3", Some("d"), &["d"]), &["eb", "fd", "fdfd"]),
             ]
         };
         let joins = || {
@@ -2013,6 +2434,7 @@ mod tests {
         );
         let once = scanned(&wide, 1, usize::MAX, &[]).expect("a clean scan");
         assert!(once[0].texts > 3 * CHUNK_TEXTS);
+        assert!(!once[0].witness_cells.is_empty() && !once[0].witness_quiet.is_empty());
         for (workers, chunk) in [
             (1, CHUNK_TEXTS),
             (2, CHUNK_TEXTS),
@@ -2050,10 +2472,24 @@ mod tests {
         }
     }
 
-    /// Every text that holds the word with at most `context` symbols around it, each once: `sweep_size` counts placements, so a text two placements spell alike is counted twice there and made once here.
+    /// Every text that holds the word with at most `context` symbols around it, each once: `sweep_size` counts placements, so a text two placements spell alike is counted twice there and made once here. No context makes the word alone, and one symbol of it the word with each symbol before and after.
     #[test]
     fn the_sweep_makes_every_text_within_its_context() {
         let alphabet = [10, 11, 12];
+        let mut alone = Vec::new();
+        sweep_texts(&alphabet, &[7, 8], 0, &mut alone);
+        assert_eq!(alone, vec![vec![7, 8]]);
+        assert_eq!(sweep_size(3, 0), Some(1));
+        let mut one = Vec::new();
+        sweep_texts(&alphabet, &[7, 8], 1, &mut one);
+        one.sort_unstable();
+        let mut beside: Vec<Vec<u32>> = vec![vec![7, 8]];
+        for &symbol in &alphabet {
+            beside.extend([vec![symbol, 7, 8], vec![7, 8, symbol]]);
+        }
+        beside.sort_unstable();
+        assert_eq!(one, beside);
+        assert_eq!(sweep_size(3, 1), Some(1 + 2 * 3));
         let mut made = Vec::new();
         sweep_texts(&alphabet, &[7, 8], 2, &mut made);
         assert_eq!(made.len(), sweep_size(3, 2).expect("a small sweep"));
@@ -2108,20 +2544,32 @@ mod tests {
                 certificate: None,
             }],
             joins: vec![found(None, Source::Candidate)],
+            witness_cells: vec![WitnessCellAnswer {
+                rune: "qsTea".to_owned(),
+                old: "qsTea.half.en-y5.en-ext-1".to_owned(),
+                new: "qsTea.half.en-y5".to_owned(),
+                text: vec![0xE653, 0xE67A, 0xE652],
+            }],
+            witness_quiet: vec![WitnessQuietAnswer {
+                rune: "qsPea".to_owned(),
+                text: vec![0xE650, 0x20],
+            }],
         };
         assert_eq!(
             write_answer(&[answer]),
             concat!(
-                "{\"format\":\"ams-review-scan-answer/1\",\"configs\":[{\"config\":\"ss03+ss05\",\"texts\":3,",
+                "{\"format\":\"ams-review-scan-answer/2\",\"configs\":[{\"config\":\"ss03+ss05\",\"texts\":3,",
                 "\"substitutions\":[{\"rune\":\"qsTea\",\"old\":\"qsTea.half\",\"new\":\"qsTea.full\",\"length\":1,",
                 "\"texts\":[\"\\ue652\"],\"lefts\":[[\"#EDGE\",\"#EDGE\"]]}],",
                 "\"quiet\":[{\"rune\":\"qsPea\",\"unattributed\":null,\"quiet_certificate\":\" \\ue650\",\"quiet\":null,\"certificate\":null}],",
-                "\"joins\":[{\"text\":null,\"source\":\"candidate\"}]}]}\n"
+                "\"joins\":[{\"text\":null,\"source\":\"candidate\"}],",
+                "\"witness_cells\":[{\"rune\":\"qsTea\",\"old\":\"qsTea.half.en-y5.en-ext-1\",\"new\":\"qsTea.half.en-y5\",\"text\":\"\\ue653\\ue67a\\ue652\"}],",
+                "\"witness_quiet\":[{\"rune\":\"qsPea\",\"text\":\"\\ue650 \"}]}]}\n"
             )
         );
         assert_eq!(
             write_answer(&[]),
-            "{\"format\":\"ams-review-scan-answer/1\",\"configs\":[]}\n"
+            "{\"format\":\"ams-review-scan-answer/2\",\"configs\":[]}\n"
         );
     }
 
@@ -2135,7 +2583,7 @@ mod tests {
             "configs": [{
                 "config": "default",
                 "features": ["ss03"],
-                "letters": [{"rune": "qsPea", "word": "a", "certificates": ["ab", "b"]}],
+                "letters": [{"rune": "qsPea", "word": "a", "certificates": ["ab", "b"], "witnesses": ["bab"]}],
                 "extra_texts": ["ba", "a"],
                 "joins": [{
                     "left": "a", "right": "b", "old": true, "new": true,
@@ -2156,7 +2604,13 @@ mod tests {
         assert_eq!((parsed.alphabet, parsed.context), (vec![97, 98], 2));
         let config = &parsed.configs[0];
         assert_eq!(config.features, ["ss03"]);
-        assert_eq!(config.letters, [letter("qsPea", Some("a"), &["ab", "b"])]);
+        assert_eq!(
+            config.letters,
+            [witnessed(
+                letter("qsPea", Some("a"), &["ab", "b"]),
+                &["bab"]
+            )]
+        );
         assert_eq!(config.extra_texts, [text("ba"), text("a")]);
         assert_eq!(
             config.joins,
@@ -2168,7 +2622,7 @@ mod tests {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
 
-    /// Each malformation is refused with where it is: the format, a missing or unknown field, a value of the wrong type, an empty name, word, certificate or inventory text, anything listed twice, an `unlike` glyph one font lacks, a join row in neither table, and a code point that is not one.
+    /// Each malformation is refused with where it is: the format, a missing or unknown field, a value of the wrong type, an empty name, word, certificate, witness or inventory text, anything listed twice, an `unlike` glyph one font lacks, a join row in neither table, and a code point that is not one.
     #[test]
     fn a_malformed_request_is_refused_where_it_is_malformed() {
         type Mutation = Box<dyn Fn(&mut serde_json::Value)>;
@@ -2275,6 +2729,30 @@ mod tests {
                 "at configs.0.letters.0.certificates.0: expected a text",
             ),
             (
+                "a witness twice",
+                Box::new(|value| {
+                    value["configs"][0]["letters"][0]["witnesses"] = serde_json::json!(["ba", "ba"])
+                }),
+                "at configs.0.letters.0.witnesses.1: the witness 0062 0061 is listed twice",
+            ),
+            (
+                "an empty witness",
+                Box::new(|value| {
+                    value["configs"][0]["letters"][0]["witnesses"] = serde_json::json!([""])
+                }),
+                "at configs.0.letters.0.witnesses.0: expected a text, got the empty string",
+            ),
+            (
+                "a letter without its witnesses",
+                Box::new(|value| {
+                    value["configs"][0]["letters"][0]
+                        .as_object_mut()
+                        .expect("an object")
+                        .remove("witnesses");
+                }),
+                "missing [\"witnesses\"]",
+            ),
+            (
                 "an extra text twice",
                 Box::new(|value| {
                     value["configs"][0]["extra_texts"] = serde_json::json!(["ba", "ba"])
@@ -2335,7 +2813,7 @@ mod tests {
             parse_request("not json")
                 .expect_err("not JSON")
                 .to_string()
-                .starts_with("not an ams-review-scan-request/1 request")
+                .starts_with("not an ams-review-scan-request/2 request")
         );
     }
 
@@ -2348,7 +2826,7 @@ mod tests {
         assert!(error.starts_with("ss03: HarfBuzz cannot read"), "{error}");
     }
 
-    /// Two join rows of different spelling groups that try one text shape it once each, and the configuration counts it once, as `UnitFinder._pair_holds` shapes a text once a configuration: the first row's inventory text holds it, the second's does not, and neither has more to try.
+    /// Two join rows of different spelling groups that try one text shape it once each, and the configuration counts it once, as it counts each distinct text its join search shaped: the first row's inventory text holds it, the second's does not, and neither has more to try.
     #[test]
     fn a_text_two_groups_shape_is_counted_once() {
         let shared = request(

@@ -703,7 +703,7 @@ def _diverge(result: conform.ConformanceConfigResult, divergence: conform.Diverg
 
 def _thread_sweep(tmp_path, monkeypatch, swept):
     """Point `run_sweep` at `swept` in place of `sweep_runner.exhaustive_unit` for every unit, whatever its kind, handed what `sweep_runner.exhaustive_unit` is: the spec, the facts file, the font, the unit, the maximum length, the plan's window ceiling and the unit's `child`. The sweep binary, the spec dump, the facts file and the output directory are stubbed, and each configuration's text count is taken from the toy alphabet at the maximum length (`run_build_gates.config_texts`)."""
-    monkeypatch.setattr(deep_sweep.sweep_exec, "ensure_built", lambda: None)
+    monkeypatch.setattr(deep_sweep.sweep_binary, "ensure_built", lambda: None)
     monkeypatch.setattr(deep_sweep.kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
     monkeypatch.setattr(
         deep_sweep.sweep_exec, "sweep_facts", lambda path, font_path, spec, glyphs, kern_sides: path

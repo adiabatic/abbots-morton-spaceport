@@ -9,7 +9,7 @@ The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make 
 - the accept sweep's record for the current inputs holds changes the corpus was not built with (`accept_sweep.refusal`), which the next `make artifact-cycle` adds to the corpus;
 - a human unit of the corpus is blank, skipped, rejected or neither.
 
-Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/review/window_diff.py`), then the shaping of those witnesses beside the corpus build's candidates, split across processes, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. `--retake` skips the sweep with the verdict checks.
+Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/review/window_diff.py`), then the shaping of those witnesses beside the corpus build's candidates in one process of the sweep binary, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. `--retake` skips the sweep with the verdict checks.
 
 `--apply`, holding the pass lock and then the store's lock (`landing.locked`, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503), checks the verdicts again, then:
 
@@ -392,7 +392,7 @@ def run(
 def _dry_sweep(
     sweep: Callable[..., Outcome], store: Path, manifest: Mapping, *, blocked: bool
 ) -> tuple[Outcome | None, str | None]:
-    """The dry run's sweep: with the refusals so far `blocked`, only the record that answers for the current inputs, else the sweep itself, holding the pass lock, so no pass starts while its pool runs; then the refusal the record makes, if any (`accept_sweep.refusal`). Returns the sweep's outcome, None when no record answers, and the refusal."""
+    """The dry run's sweep: with the refusals so far `blocked`, only the record that answers for the current inputs, else the sweep itself, holding the pass lock, so no pass starts while it runs; then the refusal the record makes, if any (`accept_sweep.refusal`). Returns the sweep's outcome, None when no record answers, and the refusal."""
     from engine.review import accept_sweep
 
     swept: Outcome | None = None

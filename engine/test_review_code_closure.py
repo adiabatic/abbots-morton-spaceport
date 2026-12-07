@@ -2,7 +2,7 @@
 
 `fingerprint.review_code_paths` hashes engine/review/ minus `REVIEW_NON_BUILD_MODULES`, and that exclusion list must name exactly the modules the corpus build never imports. An excluded module that the build starts importing would leave the corpus stale after an edit to it. A hashed module that the build never imports forces a corpus rebuild for an edit that cannot change the corpus. These tests walk the import graph from `engine.review.build` and check the list in both directions, at module granularity.
 
-The walk expands engine/review, engine/pipeline and engine/validation, and records, without expanding, the modules the build reaches under engine/tools, which must all be in `WIDTH_AND_TELEMETRY_MODULES`, the set of engine/tools modules that cannot change a unit's output. A test checks that, so a new import of a module that could change output fails.
+The walk expands engine/review, engine/pipeline and engine/validation, and records, without expanding, the modules the build reaches under engine/tools. Each must be in `WIDTH_AND_TELEMETRY_MODULES`, the set of engine/tools modules that cannot change a unit's output, or in `fingerprint.REVIEW_TOOL_MODULES`, the modules that build and spawn the sweep binary the build scans its candidates with, which `review_code_paths` hashes beside the crate. A test checks that, so a new import of a module that could change output fails, and another that the build reaches every module `REVIEW_TOOL_MODULES` names.
 """
 
 from __future__ import annotations
@@ -107,11 +107,12 @@ def test_every_review_module_the_build_reaches_is_stamped():
 
 
 def test_no_stamped_review_module_is_outside_the_builds_reach():
+    """Of what `review_code_paths` hashes, the engine/review modules are the ones held to the import graph here; the engine/tools modules are `REVIEW_TOOL_MODULES`, which `test_the_build_reaches_every_stamped_tool_and_each_is_on_disk` checks, and the sweep crate is hashed whole."""
     reached = _reached_files_under(REVIEW_DIR)
     strays = _relative(
         path
         for path in fingerprint.review_code_paths(REPO_ROOT)
-        if path not in reached and path.name != "__init__.py"
+        if path.parent == REVIEW_DIR and path not in reached and path.name != "__init__.py"
     )
     assert strays == [], (
         "review_code hashes these modules but the corpus build never imports them, so an edit to one costs "
@@ -119,18 +120,36 @@ def test_no_stamped_review_module_is_outside_the_builds_reach():
     )
 
 
-def test_the_build_reaches_nothing_outside_the_three_trees_but_width_and_telemetry():
-    """Every module the build reaches outside the three expanded trees is in `WIDTH_AND_TELEMETRY_MODULES`, so a new import of a module that could change a unit's output fails here."""
+def _stamped_tools() -> frozenset[str]:
+    """`fingerprint.REVIEW_TOOL_MODULES` as module names."""
+    return frozenset(
+        ".".join(Path(relative).with_suffix("").parts) for relative in fingerprint.REVIEW_TOOL_MODULES
+    )
+
+
+def test_the_build_reaches_nothing_outside_the_three_trees_but_width_telemetry_and_the_stamped_tools():
+    """Every module the build reaches outside the three expanded trees is in `WIDTH_AND_TELEMETRY_MODULES` or is a module `review_code_paths` hashes (`fingerprint.REVIEW_TOOL_MODULES`), so a new import of a module that could change a unit's output while no component moves fails here."""
     outside = {name for name, path in _reached().items() if path.parent not in EXPANDED_DIRS}
     assert "engine.tools.console" in outside, (
         "the walk no longer crosses the engine/tools boundary at all, so this check exercises nothing; "
         "the build stopped printing its progress through console"
     )
-    assert outside <= WIDTH_AND_TELEMETRY_MODULES, (
+    allowed = WIDTH_AND_TELEMETRY_MODULES | _stamped_tools()
+    assert outside <= allowed, (
         "the corpus build reaches modules outside engine/review, engine/pipeline and engine/validation that "
-        "WIDTH_AND_TELEMETRY_MODULES does not vouch for — argue that each cannot move a unit's bytes before "
-        f"adding it: {sorted(outside - WIDTH_AND_TELEMETRY_MODULES)}"
+        "neither WIDTH_AND_TELEMETRY_MODULES vouches for nor review_code_paths hashes — argue that each cannot "
+        "move a unit's bytes before adding it to the first, or add it to fingerprint.REVIEW_TOOL_MODULES: "
+        f"{sorted(outside - allowed)}"
     )
+
+
+def test_the_build_reaches_every_stamped_tool_and_each_is_on_disk():
+    """`fingerprint.REVIEW_TOOL_MODULES` names only modules the corpus build reaches, so an edit to one that the build stopped running costs no corpus rebuild, and each is on disk, since `fingerprint.hash_paths` skips a missing file."""
+    reached = set(_reached())
+    stamped = _stamped_tools()
+    assert stamped, "REVIEW_TOOL_MODULES names no module, so this check exercises nothing"
+    assert sorted(stamped - reached) == []
+    assert sorted(name for name in stamped if _module_path(name) is None) == []
 
 
 def test_every_module_in_width_and_telemetry_is_on_disk():

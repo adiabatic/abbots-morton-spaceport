@@ -1,7 +1,7 @@
 """Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, with the units `engine/review/diff_units.py` finds, written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json. The engine-to-frontend contract checker (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus, the one the build has just written included. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
 
 Usage:
-    uv run python -m engine.review.build [--snapshot <dir>] [--new engine/out/build] [--out <dir>]
+    uv run python -m engine.review.build [--snapshot <dir>] [--new engine/out/build] [--out <dir>] [--scan-threads N]
     uv run python -m engine.review.build refresh-assets
 """
 
@@ -39,7 +39,7 @@ from engine.review.audit import (
 )
 from engine.review.enrich import LETTERS, load_spec
 from engine.review.ink import PICTURE_VERIFICATION_METHOD, VERIFICATION_METHOD
-from engine.tools import console
+from engine.tools import console, peak_rss
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_OUT = REPO_ROOT / "engine" / "out" / "review"
@@ -437,8 +437,10 @@ def table_diff_units(
     *,
     context: int = diff_units.SWEEP_CONTEXT,
     extra_texts: Mapping[str, Sequence[str]] | None = None,
+    scan_threads: int | None = None,
+    finders: list[diff_units.UnitFinder] | None = None,
 ) -> tuple[list[diff_units.Unit], dict[str, diff_units.ConfigCounts]]:
-    """Diff every settled configuration's tables in `accepted` against `new_dir`'s (`config_diffs`) and find the units that show the changes (`diff_units.UnitFinder`, with `context` letters of context around a changed letter and each configuration's `extra_texts` beside the certificates), then the glyph bucket, the glyphs the two fonts draw differently (`diff_units.glyph_units`), and the kern bucket, the facing pairs whose value moved between the two `kern.tsv` (`diff_units.kern_units`), and merge them all (`diff_units.merge`). The spec is loaded from `repo_root` only when some configuration's rows changed. A glyph unit's certificates are the snapshot's in every configuration, and the new build's in each configuration whose rows changed; in one whose tables did not move they are the snapshot's. `font_changes`, when given, is filled with the counts of the two buckets."""
+    """Diff every settled configuration's tables in `accepted` against `new_dir`'s (`config_diffs`) and find the units that show the changes (`diff_units.UnitFinder`, with `context` letters of context around a changed letter and each configuration's `extra_texts` beside the certificates): each diff is added to the finder as it streams and let go, and once the last is added the finder scans them all in one `review-scan` process at `scan_threads` threads (`UnitFinder.scan`; None derives the width, `review_scan.scan_threads`). Then the glyph bucket, the glyphs the two fonts draw differently (`diff_units.glyph_units`), and the kern bucket, the facing pairs whose value moved between the two `kern.tsv` (`diff_units.kern_units`), and merge them all (`diff_units.merge`). The spec is loaded from `repo_root` only when some configuration's rows changed. A glyph unit's certificates are the snapshot's in every configuration, and the new build's in each configuration whose rows changed; in one whose tables did not move they are the snapshot's. `font_changes`, when given, is filled with the counts of the two buckets, and `finders`, when given, with the finder, for the caller's summary of the scan."""
     finder: diff_units.UnitFinder | None = None
     new_outcomes: dict[str, list[tuple[str, tuple[int, ...] | None]]] = {}
     inventory = diff_units.load_inventory(new_dir / "kern-inventory.json")
@@ -469,6 +471,10 @@ def table_diff_units(
             (extra_texts or {}).get(diff.config, ()),
         )
         del diff
+    if finder is not None:
+        finder.scan(threads=scan_threads)
+        if finders is not None:
+            finders.append(finder)
 
     changed_glyphs = diff_units.glyph_changes(accepted.font, fonts.paths[1])
     extra: list[diff_units.Unit] = []
@@ -531,8 +537,9 @@ def build_table_diff(
     sweep_path: Path | None = None,
     context: int = diff_units.SWEEP_CONTEXT,
     accept_method: str = sweep_record.METHOD,
+    scan_threads: int | None = None,
 ) -> dict:
-    """Build the table-diff corpus into `out_dir`: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, and return the manifest. Each unit is one visible change (`diff_units`), in one of `diff_units.CLASSES`, shaped in the snapshot's font as before and the new build's as after, found with `context` letters of context around each changed letter. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates, and the units they show are units like any other. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font, so the app shell and the kerning view still boot. The manifest's `configs` is every settled configuration, the universe every unit's config badge is resolved against, `table_rows` counts each configuration's changed rows and `font_changes` the redrawn glyphs and moved kern pairs (`FontChanges`), `baseline.commit` is the commit the snapshot stands for (`snapshot.pointer_commit`), and `inputs_fingerprint` is `fingerprint.table_diff_values` over the snapshot's record, the tables' stamp of `new_dir` (`snapshot.tables_stamp`) and the sweep record that applies (`sweep_record.component`). The written corpus is checked with `check_shards` before the build returns."""
+    """Build the table-diff corpus into `out_dir`: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, and return the manifest. Each unit is one visible change (`diff_units`), in one of `diff_units.CLASSES`, shaped in the snapshot's font as before and the new build's as after, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (`table_diff_units`). `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates, and the units they show are units like any other. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font, so the app shell and the kerning view still boot. The manifest's `configs` is every settled configuration, the universe every unit's config badge is resolved against, `table_rows` counts each configuration's changed rows and `font_changes` the redrawn glyphs and moved kern pairs (`FontChanges`), `baseline.commit` is the commit the snapshot stands for (`snapshot.pointer_commit`), and `inputs_fingerprint` is `fingerprint.table_diff_values` over the snapshot's record, the tables' stamp of `new_dir` (`snapshot.tables_stamp`) and the sweep record that applies (`sweep_record.component`). The written corpus is checked with `check_shards` before the build returns."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     new_dir = Path(new_dir)
@@ -559,6 +566,7 @@ def build_table_diff(
     )
     fonts = diff_units.Fonts(before_font, after_font)
     font_changes = FontChanges()
+    finders: list[diff_units.UnitFinder] = []
     units, counts = (
         table_diff_units(
             accepted,
@@ -569,6 +577,8 @@ def build_table_diff(
             font_changes,
             context=context,
             extra_texts=sweep_record.texts(swept),
+            scan_threads=scan_threads,
+            finders=finders,
         )
         if accepted is not None
         else ([], {})
@@ -729,6 +739,7 @@ def build_table_diff(
         print(f"Pruned {len(pruned)} orphan shard(s): {', '.join(pruned)}", file=sys.stderr)
     shaped = sum(record.texts for record in counts.values())
     seconds = sum(record.seconds for record in counts.values())
+    scanned = finders[0].scanned if finders else None
     console.say(
         f"review.build table-diff: {len(units)} units against "
         + (f"the snapshot {accepted.digest[:12]}" if accepted is not None else "no snapshot")
@@ -736,6 +747,16 @@ def build_table_diff(
         + (
             f", {sum(map(len, sweep_record.texts(swept).values()))} of them the accept sweep's ({sweep_path})"
             if sweep_record.has_finds(swept)
+            else ""
+        )
+        + (
+            f", by one review-scan process asked for {scanned.threads_asked} threads, peaking at "
+            + (
+                "an unread resident size"
+                if scanned.peaks.resident is None
+                else f"{peak_rss.format_gb(scanned.peaks.resident)} GB resident"
+            )
+            if scanned is not None
             else ""
         ),
         file=sys.stderr,
@@ -1444,6 +1465,11 @@ def main(argv: list[str] | None = None) -> None:
         default=BUILD_OUT,
         help="the build to compare, whose tables, windows heads and Senior-Regular.otf it reads",
     )
+    parser.add_argument(
+        "--scan-threads",
+        type=int,
+        help="the candidate scan's width, which the artifact cycle's plan states (`artifact_cycle.corpus_scan_threads`); unstated, AMS_REVIEW_SCAN_THREADS or the width the memory allows (`review_scan.scan_threads`)",
+    )
     args = parser.parse_args(argv)
     refuse_the_served_corpus(args.out)
     manifest = build_table_diff(
@@ -1452,6 +1478,7 @@ def main(argv: list[str] | None = None) -> None:
         args.new_dir,
         batch_size=args.batch_size,
         sweep_path=REPO_ROOT / sweep_record.RECORD_RELATIVE,
+        scan_threads=args.scan_threads,
     )
     totals = manifest["totals"]
     print(

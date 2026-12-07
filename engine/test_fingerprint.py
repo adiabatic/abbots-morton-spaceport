@@ -45,6 +45,18 @@ def _fake_repo(tmp_path):
     (root / "engine" / "validation").mkdir(parents=True)
     (root / "engine" / "validation" / "shaping.py").write_text("SHAPER = 1\n")
     (root / "engine" / "review" / "build.py").write_text("BUILD = 1\n")
+    (root / "engine" / "sweep-rs" / "src").mkdir(parents=True)
+    (root / "engine" / "sweep-rs" / "Cargo.toml").write_text("[package]\nname = 'ams-sweep'\n")
+    (root / "engine" / "sweep-rs" / "Cargo.lock").write_text("sweep lock\n")
+    (root / "engine" / "sweep-rs" / "build.rs").write_text("fn main() {}\n")
+    (root / "engine" / "sweep-rs" / "src" / "review_scan.rs").write_text(
+        "// The scan.\nconst CHUNK: usize = 2048;\n"
+    )
+    (root / "engine" / "tools").mkdir(parents=True, exist_ok=True)
+    (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 1\n")
+    (root / "uv.lock").write_text(
+        '[[package]]\nname = "uharfbuzz"\nversion = "0.1.0"\nsdist = { url = "https://example.invalid/u.tar.gz", hash = "sha256:aa" }\n'
+    )
     (root / "engine" / "review" / "serve.py").write_text("SERVE = 1\n")
     (root / "engine" / "review" / "static" / "app.js").write_text("export const app = 1;\n")
     (root / "engine" / "pipeline" / "font_assembly.py").write_text("FONT_ASSEMBLY = 1\n")
@@ -61,7 +73,7 @@ COMPONENTS = (*fingerprint.STAGE_A_COMPONENTS, "review_code", "static", "font_in
 def _components(root: Path) -> dict:
     return {
         **fingerprint.stage_a(root),
-        "review_code": fingerprint.hash_paths(root, fingerprint.review_code_paths(root)),
+        "review_code": fingerprint.review_code_value(root),
         "static": fingerprint.hash_paths(root, fingerprint.static_paths(root)),
         "font_inputs": fingerprint.font_inputs_value(root),
     }
@@ -191,10 +203,51 @@ def test_review_code_excludes_the_non_build_modules(tmp_path):
     root = _fake_repo(tmp_path)
     for name in sorted(fingerprint.REVIEW_NON_BUILD_MODULES):
         assert root / "engine" / "review" / name not in fingerprint.review_code_paths(root)
-    before = fingerprint.hash_paths(root, fingerprint.review_code_paths(root))
+    before = fingerprint.review_code_value(root)
     for name in sorted(fingerprint.REVIEW_NON_BUILD_MODULES):
         (root / "engine" / "review" / name).write_text(f"# edited {name}\n")
-    assert fingerprint.hash_paths(root, fingerprint.review_code_paths(root)) == before
+    assert fingerprint.review_code_value(root) == before
+
+
+def test_review_code_covers_the_sweep_crate_the_leaf_and_the_harfbuzz_pin(tmp_path):
+    """The corpus build scans its candidates in the sweep binary, so `review_code` moves with an edit to the crate's code, its manifest, lock or build script, the build-and-spawn leaf, and the HarfBuzz the lock pins, and with nothing else: a whole-line comment in a crate source is prose, and the kernel crate the binary links moves `pipeline_code`, which the tables' stamp, the corpus's `tables` component, carries."""
+    assert {
+        REPO_ROOT / "engine" / "sweep-rs" / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")
+    } | set((REPO_ROOT / "engine" / "sweep-rs" / "src").rglob("*.rs")) | {
+        REPO_ROOT / relative for relative in fingerprint.REVIEW_TOOL_MODULES
+    } <= set(
+        fingerprint.review_code_paths(REPO_ROOT)
+    )
+    root = _fake_repo(tmp_path)
+    scan = root / "engine" / "sweep-rs" / "src" / "review_scan.rs"
+    values = [_components(root)]
+
+    def moved_only_review_code() -> None:
+        after = _components(root)
+        assert after["review_code"] != values[-1]["review_code"]
+        assert {key: after[key] for key in COMPONENTS if key != "review_code"} == {
+            key: values[-1][key] for key in COMPONENTS if key != "review_code"
+        }
+        values.append(after)
+
+    scan.write_text("// The scan, reworded.\nconst CHUNK: usize = 2048;\n")
+    assert _components(root) == values[-1]
+    scan.write_text("// The scan, reworded.\nconst CHUNK: usize = 1024;\n")
+    moved_only_review_code()
+    for name in ("Cargo.toml", "Cargo.lock", "build.rs"):
+        path = root / "engine" / "sweep-rs" / name
+        path.write_text(path.read_text() + "\n# edited\n")
+        moved_only_review_code()
+    (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 2\n")
+    moved_only_review_code()
+    lock = root / "uv.lock"
+    lock.write_text(lock.read_text().replace('version = "0.1.0"', 'version = "0.2.0"'))
+    assert _components(root)["review_code"] != values[-1]["review_code"]
+    values.append(_components(root))
+    (root / "engine" / "kernel-rs" / "src" / "guard.rs").write_text("const GUARD: bool = false;\n")
+    assert _components(root)["review_code"] == values[-1]["review_code"]
+    lock.unlink()
+    assert fingerprint.harfbuzz_pin_line(root) == "uharfbuzz\tunpinned"
 
 
 def test_stage_a_round_trip(tmp_path):

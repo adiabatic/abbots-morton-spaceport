@@ -25,6 +25,8 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "engine/review/accept.py",
             "engine/review/accept_sweep.py",
+            "engine/review/diff_units.py",
+            "engine/review/review_scan.py",
             "engine/review/window_diff.py",
             "engine/tools/store_guards.py",
         ),

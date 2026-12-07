@@ -39,6 +39,7 @@ from typing import Any, Callable, Iterable, Mapping
 import yaml
 
 from engine.pipeline import spec_load
+from engine.tools import harfbuzz_source
 from engine.tools.lock_digest import lock_digest  # re-exported: callers read `fingerprint.lock_digest`
 
 FORMAT = "ams-inputs-fingerprint/2"
@@ -141,13 +142,44 @@ REVIEW_NON_BUILD_MODULES = frozenset(
 )
 
 
+# The engine/tools modules the corpus build runs that build or spawn the sweep binary, whose `review-scan` the build scans its candidates with, as repo-relative paths: the build-and-spawn leaf, and the fetch of the HarfBuzz source the binary compiles, which `review_code_lines` also pins by the lock's hash. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review, engine/pipeline and engine/validation is one of these or a width or telemetry module.
+REVIEW_TOOL_MODULES = frozenset({"engine/tools/sweep_binary.py", "engine/tools/harfbuzz_source.py"})
+
+
 def review_code_paths(repo_root: Path) -> list[Path]:
-    """Return engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale. serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py moves a pass's corpus into place and carries the store onto it. accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, accept_sweep.py runs the accept's sweep and writes its record, which the build reads through sweep_record.py, and window_diff.py is the window diff that sweep runs first. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
-    return sorted(
-        path
-        for path in (Path(repo_root) / "engine" / "review").glob("*.py")
-        if path.name not in REVIEW_NON_BUILD_MODULES
+    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale; the engine/tools modules `REVIEW_TOOL_MODULES` names, which build and spawn the sweep binary; and the sweep crate (`engine/sweep-rs`) the binary is built from, its manifest, lock, build script and every source under src/, since the build's candidate scan runs in it (`ams-sweep review-scan`) and the crate is whole-tree hashed like the kernel in `pipeline_code_paths`. The kernel crate the binary links is not listed: it is in the tables' stamp (`table_code_paths`), which the corpus carries as its `tables` component and the readiness check recomputes from the sources, and `review-scan` settles nothing. serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py moves a pass's corpus into place and carries the store onto it. accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, accept_sweep.py runs the accept's sweep and writes its record, which the build reads through sweep_record.py, and window_diff.py is the window diff that sweep runs first. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
+    root = Path(repo_root)
+    sweep = root / "engine" / "sweep-rs"
+    return (
+        sorted(
+            path
+            for path in (root / "engine" / "review").glob("*.py")
+            if path.name not in REVIEW_NON_BUILD_MODULES
+        )
+        + sorted(root / relative for relative in REVIEW_TOOL_MODULES)
+        + [sweep / "Cargo.toml", sweep / "Cargo.lock", sweep / "build.rs"]
+        + sorted((sweep / "src").rglob("*.rs"))
     )
+
+
+def harfbuzz_pin_line(repo_root: Path) -> str:
+    """Return the line that names the HarfBuzz the sweep binary compiles: the uharfbuzz sdist `uv.lock` pins, by version and SHA-256 (`harfbuzz_source.locked_pin`), which the crate's build script compiles and the Python `Shaper` runs as a wheel of the same version. A lock that does not read, or pins no such sdist, gives a line saying so, so the value stays computable over a tree without a lock."""
+    try:
+        pin = harfbuzz_source.locked_pin(Path(repo_root) / "uv.lock")
+    except harfbuzz_source.HarfBuzzSourceError:
+        return f"{harfbuzz_source.PACKAGE}\tunpinned"
+    return f"{harfbuzz_source.PACKAGE}\t{pin.version}\tsha256:{pin.sha256}"
+
+
+def review_code_lines(repo_root: Path) -> list[str]:
+    """Return the sorted lines the `review_code` component hashes: `path_lines` over `review_code_paths`, each code file projected by `code_file_digest` as every component's is, and `harfbuzz_pin_line`."""
+    root = Path(repo_root)
+    return sorted([*path_lines(root, review_code_paths(root)), harfbuzz_pin_line(root)])
+
+
+def review_code_value(repo_root: Path) -> str:
+    """Return the `review_code` component: the digest of `review_code_lines`."""
+    return digest_lines(review_code_lines(repo_root))
 
 
 def static_files(static_dir: Path) -> list[Path]:
@@ -703,14 +735,14 @@ def font_inputs_value(repo_root: Path) -> str:
 def table_diff_values(
     repo_root: Path, snapshot_record: Path | None, tables: str | None, *, accept_sweep: str
 ) -> dict:
-    """Return the table-diff corpus's inputs fingerprint (`TABLE_DIFF_COMPONENTS`): `snapshot`, the sha256 of the record of the snapshot it compares against (`engine/review/snapshot.py`), None with no snapshot; `tables`, the tables' stamp, which the build copies from the windows heads of the build it compares and the readiness check recomputes from the sources (`run_build.tables_inputs`); `font_inputs` (`font_inputs_value`); `review_code`, the review modules the build runs (`review_code_paths`); `static`, the app's files (`static_paths`); and `accept_sweep`, which the caller gives: the digest of the accept's four-letter sweep record that applies to these inputs, or its fixed value when none applies or the one that applies found nothing (`engine/review/sweep_record.py`'s `component`)."""
+    """Return the table-diff corpus's inputs fingerprint (`TABLE_DIFF_COMPONENTS`): `snapshot`, the sha256 of the record of the snapshot it compares against (`engine/review/snapshot.py`), None with no snapshot; `tables`, the tables' stamp, which the build copies from the windows heads of the build it compares and the readiness check recomputes from the sources (`run_build.tables_inputs`); `font_inputs` (`font_inputs_value`); `review_code`, the review code the build runs and the sweep crate it scans with (`review_code_value`); `static`, the app's files (`static_paths`); and `accept_sweep`, which the caller gives: the digest of the accept's four-letter sweep record that applies to these inputs, or its fixed value when none applies or the one that applies found nothing (`engine/review/sweep_record.py`'s `component`)."""
     root = Path(repo_root)
     record = Path(snapshot_record) if snapshot_record is not None else None
     return {
         "snapshot": file_sha256(record) if record is not None and record.is_file() else None,
         "tables": tables,
         "font_inputs": font_inputs_value(root),
-        "review_code": hash_paths(root, review_code_paths(root)),
+        "review_code": review_code_value(root),
         "static": hash_paths(root, static_paths(root)),
         "accept_sweep": accept_sweep,
     }

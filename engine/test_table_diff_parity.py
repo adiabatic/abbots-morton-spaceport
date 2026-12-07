@@ -245,8 +245,8 @@ class _ScriptedBinary:
     def __init__(self, monkeypatch, runs):
         self.runs = list(runs)
         self.arguments: list[list[str]] = []
-        monkeypatch.setattr(table_diff_exec.sweep_exec, "ensure_built", lambda: None)
-        monkeypatch.setattr(table_diff_exec.sweep_exec, "spawn", self.spawn)
+        monkeypatch.setattr(table_diff_exec.sweep_binary, "ensure_built", lambda: None)
+        monkeypatch.setattr(table_diff_exec.sweep_binary, "spawn", self.spawn)
 
     def spawn(self, arguments, *, stdin):
         self.arguments.append(list(arguments))
