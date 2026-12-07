@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:22 at stances.sole.surface.unlocks[0].feature: feature 'ss06' is a cosmetic set (`overlay: cosmetic`), which redraws unjoined shapes after joining has settled and never steers a join, so no `when:` condition or unlock may name it",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.unlocks[0].feature",
+    "line": 22,
+    "message": "feature 'ss06' is a cosmetic set (`overlay: cosmetic`), which redraws unjoined shapes after joining has settled and never steers a join, so no `when:` condition or unlock may name it"
+   }
+  ]
+ }
+}

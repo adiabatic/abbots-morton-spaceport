@@ -1,0 +1,31 @@
+heights:
+  baseline: 0
+  x-height: 5
+  y6: 6
+  top: 8
+boundary_tokens:
+  space:
+    codepoint: 32
+    splits_runs: true
+features:
+  ss04:
+    kind: capability
+    description: test capability
+predicate_classes:
+  can-enter-at-baseline:
+    can_enter_at: baseline
+families:
+  qsDay:
+    codepoint: 58963
+  qsMay:
+    codepoint: 58981
+  qsIt:
+    codepoint: 58992
+  qsDay_qsIt:
+    sequence:
+    - qsDay
+    - qsIt
+  qsMay_qsDay_qsIt:
+    sequence:
+    - qsMay
+    - qsDay_qsIt

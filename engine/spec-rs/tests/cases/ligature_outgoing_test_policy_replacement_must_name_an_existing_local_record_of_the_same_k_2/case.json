@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_policy_replacement_must_name_an_existing_local_record_of_the_same_kind[policy.prefer[0]]",
+ "omissions": false
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_forbidden_stance_id",
+ "omissions": false
+}

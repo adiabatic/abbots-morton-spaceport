@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.extend[0].exit: extend target is ambiguous: stances ['bar', 'pole'] all offer exit 'baseline'; declare stance: explicitly (refuse-to-guess)",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.extend[0].exit",
+    "line": 23,
+    "message": "extend target is ambiguous: stances ['bar', 'pole'] all offer exit 'baseline'; declare stance: explicitly (refuse-to-guess)"
+   }
+  ]
+ }
+}

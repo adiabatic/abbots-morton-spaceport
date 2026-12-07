@@ -1,0 +1,829 @@
+//! The resolution stages of `load_spec` between linting and the kern glyphs: left-condition `bitmap:` resolution (`_resolve_left_bitmaps`), predicate-class evaluation, rune-local group resolution, ligature outgoing inheritance and left-facing ligature expansion.
+
+use std::collections::BTreeSet;
+
+use crate::lint::height_class;
+use crate::load::{FileContext, RECORD_KINDS, Warnings};
+use crate::model::*;
+use crate::ordered::OrderedMap;
+use crate::pyvalue::{Value, str_list_repr, str_repr};
+use crate::raw::{as_tuple, get, has, items, list, text};
+
+/// `_left_facing_conditions(raw)`: the key path of every top-level left-facing condition a rune authors, in the Python loader's order: each policy record's `when.left`, then per stance each unlock's `when.left` and each entry row's `from:` entries.
+fn left_facing_paths(raw: &Value) -> Vec<(String, Vec<PathStep>)> {
+    let mut found = Vec::new();
+    let policy = get(raw, "policy");
+    for kind in [
+        "refuse", "prefer", "extend", "contract", "pad_left", "resolve",
+    ] {
+        for (index, record) in list(policy.and_then(|policy| get(policy, kind)))
+            .iter()
+            .enumerate()
+        {
+            if let Some(Value::Dict(_)) = get(record, "when").and_then(|when| get(when, "left")) {
+                found.push((
+                    format!("policy.{kind}[{index}].when.left"),
+                    vec![
+                        PathStep::Key("policy".into()),
+                        PathStep::Key(kind.into()),
+                        PathStep::Index(index),
+                        PathStep::Key("when".into()),
+                        PathStep::Key("left".into()),
+                    ],
+                ));
+            }
+        }
+    }
+    for (stance_name, stance_raw) in items(get(raw, "stances")) {
+        let surface = get(stance_raw, "surface");
+        let base = vec![
+            PathStep::Key("stances".into()),
+            PathStep::Key(stance_name.into()),
+            PathStep::Key("surface".into()),
+        ];
+        for (index, unlock) in list(surface.and_then(|surface| get(surface, "unlocks")))
+            .iter()
+            .enumerate()
+        {
+            if let Some(Value::Dict(_)) = get(unlock, "when").and_then(|when| get(when, "left")) {
+                let mut steps = base.clone();
+                steps.extend([
+                    PathStep::Key("unlocks".into()),
+                    PathStep::Index(index),
+                    PathStep::Key("when".into()),
+                    PathStep::Key("left".into()),
+                ]);
+                found.push((
+                    format!("stances.{stance_name}.surface.unlocks[{index}].when.left"),
+                    steps,
+                ));
+            }
+        }
+        for (height, row) in items(surface.and_then(|surface| get(surface, "entries"))) {
+            for (index, condition) in list(get(row, "from")).iter().enumerate() {
+                if matches!(condition, Value::Dict(_)) {
+                    let mut steps = base.clone();
+                    steps.extend([
+                        PathStep::Key("entries".into()),
+                        PathStep::Key(height.into()),
+                        PathStep::Key("from".into()),
+                        PathStep::Index(index),
+                    ]);
+                    found.push((
+                        format!("stances.{stance_name}.surface.entries.{height}.from[{index}]"),
+                        steps,
+                    ));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[derive(Clone)]
+enum PathStep {
+    Key(String),
+    Index(usize),
+}
+
+fn follow<'a>(value: &'a Value, steps: &[PathStep]) -> Option<&'a Value> {
+    let mut current = value;
+    for step in steps {
+        current = match step {
+            PathStep::Key(key) => get(current, key)?,
+            PathStep::Index(index) => current.as_list()?.get(*index)?,
+        };
+    }
+    Some(current)
+}
+
+fn follow_mut<'a>(value: &'a mut Value, steps: &[PathStep]) -> Option<&'a mut Value> {
+    let mut current = value;
+    for step in steps {
+        current = match step {
+            PathStep::Key(key) => current.as_dict_mut()?.get_mut(key)?,
+            PathStep::Index(index) => match current {
+                Value::List(items) => items.get_mut(*index)?,
+                _ => return None,
+            },
+        };
+    }
+    Some(current)
+}
+
+/// `_resolve_left_bitmaps(contexts, rune_raws)`: rewrites each left condition's `bitmap:` to the `stance:` whose sole drawing it names, in place, reporting a bitmap the settled left cannot carry.
+pub fn resolve_left_bitmaps(contexts: &mut [FileContext], names: &[String]) {
+    let mut rewrites: Vec<(usize, Vec<PathStep>)> = Vec::new();
+    {
+        let raws: Vec<&Value> = contexts.iter().map(|context| &context.data).collect();
+        let rune_raw = |family: &str| {
+            names
+                .iter()
+                .position(|name| name == family)
+                .map(|index| raws[index])
+        };
+        for (context_index, context) in contexts.iter().enumerate() {
+            for (path, steps) in left_facing_paths(&context.data) {
+                let Some(condition) = follow(&context.data, &steps) else {
+                    continue;
+                };
+                let Some(bitmap) = get(condition, "bitmap").filter(|bitmap| !bitmap.is_none())
+                else {
+                    continue;
+                };
+                let bitmap_name = bitmap.as_str().unwrap_or_default();
+                let families = as_tuple(get(condition, "family"));
+                if families.is_empty() {
+                    context.error(
+                        &format!("{path}.bitmap"),
+                        "bitmap: needs family: beside it, naming the runes whose drawing this is",
+                    );
+                    continue;
+                }
+                if get(condition, "stance").is_some_and(|stance| !stance.is_none()) {
+                    context.error(
+                        &format!("{path}.bitmap"),
+                        "bitmap: and stance: name the same axis; write one or the other",
+                    );
+                    continue;
+                }
+                let mut resolved = true;
+                for family in &families {
+                    let Some(raw) = rune_raw(family) else {
+                        context.error(
+                            &format!("{path}.bitmap"),
+                            format!(
+                                "bitmap {}: {family} is not a modeled rune",
+                                str_repr(bitmap_name)
+                            ),
+                        );
+                        resolved = false;
+                        continue;
+                    };
+                    let stance_raw =
+                        get(raw, "stances").and_then(|stances| get(stances, bitmap_name));
+                    match stance_raw {
+                        None => {
+                            context.error(
+                                &format!("{path}.bitmap"),
+                                format!(
+                                    "bitmap {} names no stance of {family}: a bitmap is addressed by the stance whose base drawing it is",
+                                    str_repr(bitmap_name)
+                                ),
+                            );
+                            resolved = false;
+                        }
+                        Some(stance_raw)
+                            if get(stance_raw, "bitmaps").is_some_and(Value::truthy) =>
+                        {
+                            let mut siblings: Vec<&str> = items(get(stance_raw, "bitmaps"))
+                                .map(|(name, _)| name)
+                                .collect();
+                            siblings.sort();
+                            context.error(
+                                &format!("{path}.bitmap"),
+                                format!(
+                                    "bitmap {} is one of several drawings {family}.{bitmap_name} renders (siblings {}); the settled left carries stance and junction only, so a bitmap condition can name only a stance's sole drawing",
+                                    str_repr(bitmap_name),
+                                    str_list_repr(&siblings)
+                                ),
+                            );
+                            resolved = false;
+                        }
+                        Some(_) => {}
+                    }
+                }
+                if resolved {
+                    rewrites.push((context_index, steps));
+                }
+            }
+        }
+    }
+    for (context_index, steps) in rewrites {
+        if let Some(Value::Dict(condition)) = follow_mut(&mut contexts[context_index].data, &steps)
+            && let Some(bitmap) = condition.remove("bitmap")
+        {
+            condition.insert(Value::str("stance"), bitmap);
+        }
+    }
+}
+
+fn stance_satisfies(expression: &Value, stance_raw: &Value, is_ligature: bool) -> bool {
+    let surface = get(stance_raw, "surface");
+    let rows = |key: &str| surface.and_then(|surface| get(surface, key));
+    if let Some(height) = get(expression, "can_enter_at") {
+        let row = rows("entries")
+            .and_then(|entries| height.as_str().and_then(|height| get(entries, height)));
+        return row.is_some_and(|row| get(row, "selectable").is_none_or(Value::truthy));
+    }
+    if let Some(height) = get(expression, "can_exit_at") {
+        return rows("exits")
+            .is_some_and(|exits| height.as_str().is_some_and(|height| has(exits, height)));
+    }
+    if let Some(trait_name) = get(expression, "trait") {
+        return list(get(stance_raw, "traits"))
+            .iter()
+            .any(|item| crate::pyvalue::py_eq(item, trait_name));
+    }
+    if let Some(class) = get(expression, "height_class") {
+        if is_ligature {
+            return false;
+        }
+        let y_offset = get(stance_raw, "y_offset")
+            .cloned()
+            .unwrap_or(Value::int(0));
+        return height_class(list(get(stance_raw, "bitmap")).len(), &y_offset) == class.as_str();
+    }
+    if let Some(kind) = get(expression, "kind") {
+        return kind.as_str() == Some(if is_ligature { "ligature" } else { "letter" });
+    }
+    if let Some(stroke_at) = get(expression, "stroke_at") {
+        for (side, key) in [("entry", "entries"), ("exit", "exits")] {
+            let Some(wanted) = get(stroke_at, side).filter(|wanted| !wanted.is_none()) else {
+                continue;
+            };
+            let any = items(rows(key)).any(|(_, row)| {
+                get(row, "stroke").is_some_and(|stroke| crate::pyvalue::py_eq(stroke, wanted))
+            });
+            if !any {
+                return false;
+            }
+        }
+        return true;
+    }
+    if let Some(all) = get(expression, "all") {
+        return list(Some(all))
+            .iter()
+            .all(|sub| stance_satisfies(sub, stance_raw, is_ligature));
+    }
+    if let Some(union) = get(expression, "union") {
+        return list(Some(union))
+            .iter()
+            .any(|sub| stance_satisfies(sub, stance_raw, is_ligature));
+    }
+    false
+}
+
+/// `_evaluate_predicate_classes(registry_raw, rune_raws)`: each class's member runes, those with a stance that satisfies its expression.
+pub fn evaluate_predicate_classes(
+    registry_raw: &Value,
+    raws: &[(&str, &Value)],
+) -> OrderedMap<BTreeSet<String>> {
+    let mut members = OrderedMap::new();
+    for (class_name, expression) in items(get(registry_raw, "predicate_classes")) {
+        let mut matched = BTreeSet::new();
+        for (rune_name, rune_raw) in raws {
+            let is_ligature = has(rune_raw, "sequence");
+            if items(get(rune_raw, "stances"))
+                .any(|(_, stance_raw)| stance_satisfies(expression, stance_raw, is_ligature))
+            {
+                matched.insert(rune_name.to_string());
+            }
+        }
+        members.insert(class_name.to_string(), matched);
+    }
+    members
+}
+
+/// `_ligatures_by_trailing(rune_raws)`: the modeled ligatures by trailing component, in rune-name order.
+pub fn ligatures_by_trailing(raws: &[(&str, &Value)]) -> OrderedMap<Vec<String>> {
+    let mut sorted: Vec<&(&str, &Value)> = raws.iter().collect();
+    sorted.sort_by_key(|(name, _)| *name);
+    let mut by_trailing: OrderedMap<Vec<String>> = OrderedMap::new();
+    for (name, raw) in sorted {
+        let sequence = as_tuple(get(raw, "sequence"));
+        if let Some(last) = sequence.last() {
+            match by_trailing.get_mut(last) {
+                Some(names) => names.push(name.to_string()),
+                None => by_trailing.insert(last.clone(), vec![name.to_string()]),
+            }
+        }
+    }
+    by_trailing
+}
+
+/// `_expanded_family(family, by_trailing)`: the family list with each modeled ligature that ends in one of its families appended, once.
+pub fn expanded_family(family: &[String], by_trailing: &OrderedMap<Vec<String>>) -> Vec<String> {
+    let mut expanded = family.to_vec();
+    for name in family {
+        for ligature in by_trailing.get(name).into_iter().flatten() {
+            if !family.contains(ligature) && !expanded.contains(ligature) {
+                expanded.push(ligature.clone());
+            }
+        }
+    }
+    expanded
+}
+
+/// `_resolve_groups(context, policy_raw, classes, by_trailing)`: each rune-local group's member families.
+pub fn resolve_groups(
+    context: &FileContext,
+    policy_raw: Option<&Value>,
+    classes: &OrderedMap<BTreeSet<String>>,
+    by_trailing: &OrderedMap<Vec<String>>,
+    warnings: &Warnings,
+) -> OrderedMap<BTreeSet<String>> {
+    let mut resolved = OrderedMap::new();
+    for (group_name, group) in items(policy_raw.and_then(|policy| get(policy, "groups"))) {
+        let mut members: BTreeSet<String> = BTreeSet::new();
+        let qualified = |atom: &Value| {
+            get(atom, "trait").is_some_and(Value::truthy)
+                || get(atom, "stance").is_some_and(Value::truthy)
+        };
+        for atom in list(get(group, "union")) {
+            if qualified(atom) {
+                warnings.borrow_mut().push(format!(
+                    "{}: policy.groups.{group_name} carries a trait/stance qualifier; the frozen model resolves groups at family grain, so the qualifier is widened away",
+                    context.file
+                ));
+            }
+            members.extend(expanded_family(&as_tuple(get(atom, "family")), by_trailing));
+            for klass in as_tuple(get(atom, "class")) {
+                members.extend(classes.get(&klass).into_iter().flatten().cloned());
+            }
+        }
+        for atom in list(get(group, "minus")) {
+            let mut removed: BTreeSet<String> = as_tuple(get(atom, "family")).into_iter().collect();
+            for klass in as_tuple(get(atom, "class")) {
+                removed.extend(classes.get(&klass).into_iter().flatten().cloned());
+            }
+            if !qualified(atom) {
+                members.retain(|member| !removed.contains(member));
+            } else {
+                warnings.borrow_mut().push(format!(
+                    "{}: policy.groups.{group_name} subtracts a qualified atom; family-grain resolution keeps the families (the qualifier cannot be honored)",
+                    context.file
+                ));
+            }
+        }
+        resolved.insert(group_name.to_string(), members);
+    }
+    resolved
+}
+
+/// `outgoing_policy_record(record, source, target_stance)`: a trailing component's exit-side record projected onto a ligature stance, or None when it does not apply.
+pub fn outgoing_policy_record(
+    record: &PolicyRecord,
+    source: &Stance,
+    target_stance: &str,
+) -> Option<PolicyRecord> {
+    if record
+        .stance
+        .as_deref()
+        .is_some_and(|stance| stance != source.name)
+        || record.entry.is_some()
+    {
+        return None;
+    }
+    let when = &record.when;
+    if when.left.is_some() || when.word.is_some() || when.self_entry.is_some() {
+        return None;
+    }
+    let mut heights: BTreeSet<&str> = source.surface.exits.keys().collect();
+    heights.extend(
+        source
+            .surface
+            .unlocks
+            .iter()
+            .filter_map(|unlock| unlock.exit.as_deref()),
+    );
+    match record.kind.as_str() {
+        "prefer" => {
+            let only_exit =
+                |pattern: &OrderedMap<String>| pattern.len() == 1 && pattern.contains_key("exit");
+            let cell = record.cell.as_ref().filter(|cell| !cell.is_empty())?;
+            if !only_exit(cell) {
+                return None;
+            }
+            if let Some(over) = &record.over
+                && !only_exit(over)
+            {
+                return None;
+            }
+            for pattern in [Some(cell), record.over.as_ref()].into_iter().flatten() {
+                if pattern.is_empty() {
+                    continue;
+                }
+                let exit = pattern.get("exit").map(String::as_str).unwrap_or_default();
+                if exit != "none" && !heights.contains(exit) {
+                    return None;
+                }
+            }
+        }
+        "refuse" => {
+            if let Some(exit) = &record.exit
+                && !heights.contains(exit.as_str())
+            {
+                return None;
+            }
+        }
+        "extend" | "contract" => {
+            if !record
+                .exit
+                .as_deref()
+                .is_some_and(|exit| heights.contains(exit))
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let mut projected = record.clone();
+    projected.stance = Some(target_stance.to_string());
+    Some(projected)
+}
+
+struct Inheritance<'a> {
+    runes: &'a OrderedMap<Rune>,
+    contexts: &'a OrderedMap<&'a FileContext>,
+    resolved: OrderedMap<Rune>,
+    visiting: BTreeSet<String>,
+}
+
+impl Inheritance<'_> {
+    fn inherit(&mut self, name: &str) -> Rune {
+        if let Some(rune) = self.resolved.get(name) {
+            return rune.clone();
+        }
+        let rune = self.runes.get(name).expect("an inherited rune is loaded");
+        let context = *self.contexts.get(name).expect("every rune has a context");
+        if self.visiting.contains(name) {
+            context.error("sequence", "cyclic outgoing inheritance");
+            return rune.clone();
+        }
+        self.visiting.insert(name.to_string());
+        let mut stances = rune.stances.clone();
+        let mut kern_sources: OrderedMap<String> = OrderedMap::new();
+        let mut records: Vec<(&str, Vec<PolicyRecord>)> = RECORD_KINDS
+            .iter()
+            .map(|kind| (*kind, rune.policy.records(kind).clone()))
+            .collect();
+        let mut groups = rune.policy.groups.clone();
+        let source_rune = match &rune.sequence {
+            Some(sequence)
+                if sequence
+                    .last()
+                    .is_some_and(|last| self.runes.contains_key(last)) =>
+            {
+                Some(self.inherit(sequence.last().expect("checked")))
+            }
+            _ => None,
+        };
+        for (stance_name, stance) in rune.stances.iter() {
+            let raw = get(&context.data, "stances")
+                .and_then(|stances| get(stances, stance_name))
+                .unwrap_or(&Value::None);
+            let declaration = get(raw, "outgoing");
+            let path = format!("stances.{stance_name}.outgoing");
+            if rune.sequence.is_none() {
+                if has(raw, "outgoing") {
+                    context.error(&path, "outgoing is only valid on a ligature stance");
+                }
+                continue;
+            }
+            if let Some(exception) =
+                declaration.and_then(|declaration| get(declaration, "exception"))
+            {
+                if crate::pyvalue::strip(exception.as_str().unwrap_or_default()).is_empty() {
+                    context.error(&path, "an outgoing exception needs a reason");
+                }
+                continue;
+            }
+            let Some(source_rune) = &source_rune else {
+                context.error(&path, "the trailing component has no rune in the spec, so the stance must declare an outgoing exception");
+                continue;
+            };
+            let source_name = match text(
+                declaration.and_then(|declaration| get(declaration, "stance")),
+            ) {
+                Some(name) => name.to_string(),
+                None => {
+                    if source_rune.stances.len() == 1 {
+                        source_rune
+                            .stances
+                            .keys()
+                            .next()
+                            .expect("one stance")
+                            .to_string()
+                    } else {
+                        context.error(&path, "the trailing component has multiple stances; declare outgoing.stance explicitly");
+                        continue;
+                    }
+                }
+            };
+            let Some(source) = source_rune.stances.get(&source_name) else {
+                context.error(
+                    &path,
+                    format!(
+                        "unknown trailing stance {} on {}",
+                        str_repr(&source_name),
+                        source_rune.name
+                    ),
+                );
+                continue;
+            };
+            kern_sources.insert(stance_name.to_string(), source_name.clone());
+            let exceptions: Vec<(&str, &Value)> =
+                items(declaration.and_then(|declaration| get(declaration, "exceptions"))).collect();
+            let replacements: Vec<(&str, &Value)> =
+                items(declaration.and_then(|declaration| get(declaration, "replacements")))
+                    .collect();
+            let mut used: Vec<String> = Vec::new();
+            let excepted = |key: &str, used: &mut Vec<String>| -> bool {
+                let Some((_, reason)) = exceptions.iter().find(|(name, _)| *name == key) else {
+                    return false;
+                };
+                if !used.iter().any(|seen| seen == key) {
+                    used.push(key.to_string());
+                }
+                if crate::pyvalue::strip(reason.as_str().unwrap_or_default()).is_empty() {
+                    context.error(
+                        &format!("{path}.exceptions"),
+                        format!("{key} needs an exception reason"),
+                    );
+                }
+                true
+            };
+            let rename =
+                |condition: &Condition, groups: &mut OrderedMap<BTreeSet<String>>| -> Condition {
+                    fn walk(
+                        condition: &Condition,
+                        source: &Rune,
+                        groups: &mut OrderedMap<BTreeSet<String>>,
+                    ) -> Condition {
+                        let mut renamed = Vec::new();
+                        for group in &condition.klass {
+                            match source.policy.groups.get(group) {
+                                Some(members) => {
+                                    let key = format!("{}.{group}", source.name);
+                                    groups.insert(key.clone(), members.clone());
+                                    renamed.push(key);
+                                }
+                                None => renamed.push(group.clone()),
+                            }
+                        }
+                        Condition {
+                            klass: renamed,
+                            except: condition
+                                .except
+                                .iter()
+                                .map(|item| walk(item, source, groups))
+                                .collect(),
+                            then: condition
+                                .then
+                                .as_ref()
+                                .map(|then| Box::new(walk(then, source, groups))),
+                            ..condition.clone()
+                        }
+                    }
+                    walk(condition, source_rune, groups)
+                };
+            let rename_when = |value: &When, groups: &mut OrderedMap<BTreeSet<String>>| -> When {
+                When {
+                    right: value.right.as_ref().map(|right| rename(right, groups)),
+                    ..value.clone()
+                }
+            };
+            let mut exits = stance.surface.exits.clone();
+            let raw_exits = get(raw, "surface").and_then(|surface| get(surface, "exits"));
+            for (height, row) in source.surface.exits.iter() {
+                let key = format!("surface.exits.{height}");
+                if excepted(&key, &mut used) {
+                    continue;
+                }
+                let Some(local) = exits.get(height).cloned() else {
+                    context.error(&path, format!("preserved outgoing join loses {key}; declare ligature-local geometry or an explicit exception"));
+                    continue;
+                };
+                let scope: Vec<Condition> = row
+                    .scope
+                    .iter()
+                    .map(|item| rename(item, &mut groups))
+                    .collect();
+                let overrides = raw_exits
+                    .and_then(|exits| get(exits, height))
+                    .is_some_and(|row| has(row, "toward"));
+                if overrides && local.scope != row.scope {
+                    context.error(&path, format!("{key}.toward overrides the trailing component; declare an explicit exception"));
+                }
+                exits.insert(height.to_string(), SurfaceRow { scope, ..local });
+            }
+            let mut unlocks = stance.surface.unlocks.clone();
+            for (index, unlock) in source.surface.unlocks.iter().enumerate() {
+                if unlock.exit.is_none() || unlock.entry.is_some() || unlock.pairing.is_some() {
+                    continue;
+                }
+                if let Some(when) = &unlock.when
+                    && (when.left.is_some() || when.self_entry.is_some() || when.word.is_some())
+                {
+                    continue;
+                }
+                let key = format!("surface.unlocks[{index}]");
+                if !excepted(&key, &mut used) {
+                    let when = unlock
+                        .when
+                        .as_ref()
+                        .map(|when| rename_when(when, &mut groups));
+                    unlocks.push(Unlock {
+                        when,
+                        ..unlock.clone()
+                    });
+                }
+            }
+            for kind in RECORD_KINDS {
+                for (index, record) in source_rune.policy.records(kind).iter().enumerate() {
+                    let Some(projected) = outgoing_policy_record(record, source, stance_name)
+                    else {
+                        continue;
+                    };
+                    let key = format!("policy.{kind}[{index}]");
+                    if excepted(&key, &mut used) {
+                        if projected.bind.is_some()
+                            && !replacements.iter().any(|(name, _)| *name == key)
+                        {
+                            context.error(
+                                &format!("{path}.replacements"),
+                                format!("{key} binds a component bitmap; its exception needs a replacements entry naming the ligature-local policy"),
+                            );
+                        }
+                        continue;
+                    }
+                    if projected.bind.is_some() {
+                        context.error(&path, format!("{key} binds a component bitmap; declare an exception and a ligature-local policy"));
+                        continue;
+                    }
+                    let when = rename_when(&projected.when, &mut groups);
+                    let target = records
+                        .iter_mut()
+                        .find(|(name, _)| *name == kind)
+                        .expect("every kind");
+                    target.1.push(PolicyRecord { when, ..projected });
+                }
+            }
+            for (key, _) in &exceptions {
+                if !used.iter().any(|seen| seen == key) {
+                    context.error(
+                        &format!("{path}.exceptions"),
+                        format!(
+                            "{} does not name an applicable inherited exit, unlock, or policy",
+                            str_repr(key)
+                        ),
+                    );
+                }
+            }
+            for (key, replacement) in &replacements {
+                let replacement = replacement.as_str().unwrap_or_default();
+                let parsed = parse_replacement(replacement);
+                let usable = used.iter().any(|seen| seen == key)
+                    && key.starts_with("policy.")
+                    && parsed.is_some();
+                let Some((kind, index)) = parsed.filter(|_| usable) else {
+                    context.error(
+                        &format!("{path}.replacements"),
+                        format!("{} must name an excepted source policy and point to a local policy record", str_repr(key)),
+                    );
+                    continue;
+                };
+                let local_records = rune.policy.records(kind);
+                let applies = key.starts_with(&format!("policy.{kind}["))
+                    && index < local_records.len()
+                    && local_records[index]
+                        .stance
+                        .as_deref()
+                        .is_none_or(|stance| stance == stance_name);
+                if !applies {
+                    context.error(
+                        &format!("{path}.replacements"),
+                        format!("{} must name a local record of the same kind applicable to {stance_name}", str_repr(replacement)),
+                    );
+                }
+            }
+            let surface = Surface {
+                exits,
+                unlocks,
+                ..stance.surface.clone()
+            };
+            stances.insert(
+                stance_name.to_string(),
+                Stance {
+                    surface,
+                    ..stance.clone()
+                },
+            );
+        }
+        self.visiting.remove(name);
+        let mut policy = rune.policy.clone();
+        policy.groups = groups;
+        for (kind, items) in records {
+            *policy.records_mut(kind) = items;
+        }
+        let resolved = Rune {
+            stances,
+            policy,
+            kern: KernBlock {
+                records: rune.kern.records.clone(),
+                inherits: kern_sources,
+            },
+            ..rune.clone()
+        };
+        self.resolved.insert(name.to_string(), resolved.clone());
+        resolved
+    }
+}
+
+/// `re.fullmatch(r"policy\.(refuse|prefer|extend|contract)\[(\d+)\]", replacement)`: the kind and the index, over ASCII digits, the only ones the schema's pattern lets through.
+fn parse_replacement(replacement: &str) -> Option<(&'static str, usize)> {
+    let rest = replacement.strip_prefix("policy.")?;
+    let kind = RECORD_KINDS
+        .iter()
+        .find(|kind| rest.starts_with(&format!("{kind}[")))?;
+    let digits = rest[kind.len() + 1..].strip_suffix(']')?;
+    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    let index = digits.chars().fold(0usize, |index, ch| {
+        index
+            .saturating_mul(10)
+            .saturating_add(ch as usize - '0' as usize)
+    });
+    Some((kind, index))
+}
+
+/// `_inherit_ligature_outgoing(runes, contexts)`.
+pub fn inherit_ligature_outgoing(
+    runes: &OrderedMap<Rune>,
+    contexts: &OrderedMap<&FileContext>,
+) -> OrderedMap<Rune> {
+    let mut state = Inheritance {
+        runes,
+        contexts,
+        resolved: OrderedMap::new(),
+        visiting: BTreeSet::new(),
+    };
+    for name in runes.keys() {
+        state.inherit(name);
+    }
+    runes
+        .keys()
+        .map(|name| {
+            (
+                name.to_string(),
+                state
+                    .resolved
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| runes.get(name).cloned().unwrap_or_default()),
+            )
+        })
+        .collect()
+}
+
+fn expanded_left(condition: &Condition, by_trailing: &OrderedMap<Vec<String>>) -> Condition {
+    Condition {
+        family: expanded_family(&condition.family, by_trailing),
+        ..condition.clone()
+    }
+}
+
+fn expanded_when(when: &When, by_trailing: &OrderedMap<Vec<String>>) -> When {
+    When {
+        left: when
+            .left
+            .as_ref()
+            .map(|left| expanded_left(left, by_trailing)),
+        ..when.clone()
+    }
+}
+
+/// `_expand_ligature_lefts(runes, by_trailing)`: every family a `from:` scope or a `when.left` names also matches each modeled ligature that ends in it.
+pub fn expand_ligature_lefts(
+    mut runes: OrderedMap<Rune>,
+    by_trailing: &OrderedMap<Vec<String>>,
+) -> OrderedMap<Rune> {
+    if by_trailing.is_empty() {
+        return runes;
+    }
+    for (_, rune) in runes.iter_mut() {
+        for (_, stance) in rune.stances.iter_mut() {
+            for (_, row) in stance.surface.entries.iter_mut() {
+                row.scope = row
+                    .scope
+                    .iter()
+                    .map(|condition| expanded_left(condition, by_trailing))
+                    .collect();
+            }
+            for unlock in &mut stance.surface.unlocks {
+                unlock.when = unlock
+                    .when
+                    .as_ref()
+                    .map(|when| expanded_when(when, by_trailing));
+            }
+        }
+        for kind in ["refuse", "prefer", "extend", "contract", "resolve"] {
+            for record in rune.policy.records_mut(kind) {
+                record.when = expanded_when(&record.when, by_trailing);
+            }
+        }
+    }
+    runes
+}

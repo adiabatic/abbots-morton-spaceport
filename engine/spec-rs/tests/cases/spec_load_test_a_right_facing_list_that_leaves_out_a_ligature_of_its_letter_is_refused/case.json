@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_right_facing_list_that_leaves_out_a_ligature_of_its_letter_is_refused",
+ "omissions": true
+}

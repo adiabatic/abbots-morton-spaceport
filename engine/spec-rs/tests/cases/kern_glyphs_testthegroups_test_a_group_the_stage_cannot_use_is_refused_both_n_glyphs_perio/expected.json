@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:3 at kern_groups.both.glyphs: names 'comma', which the registry's kern_glyphs does not list; a kern group holds kern glyphs",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "kern_groups.both.glyphs",
+    "line": 3,
+    "message": "names 'comma', which the registry's kern_glyphs does not list; a kern group holds kern glyphs"
+   }
+  ]
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_explicit_policy_replacement_can_change_the_follower_condition",
+ "omissions": false
+}

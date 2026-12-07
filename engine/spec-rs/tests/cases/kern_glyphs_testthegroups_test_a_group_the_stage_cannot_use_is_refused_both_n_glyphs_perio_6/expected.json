@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:6 at kern_groups.same: shares period, quotedblleft with the group 'both', and neither group's marks lie strictly inside the other's; a mark reads its groups from the narrowest out, so two groups that share a mark nest",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "kern_groups.same",
+    "line": 6,
+    "message": "shares period, quotedblleft with the group 'both', and neither group's marks lie strictly inside the other's; a mark reads its groups from the narrowest out, so two groups that share a mark nest"
+   }
+  ]
+ }
+}

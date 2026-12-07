@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheLoader::test_a_listed_mark_loads_with_its_drawing_and_the_advance_the_font_gives_it",
+ "omissions": false
+}

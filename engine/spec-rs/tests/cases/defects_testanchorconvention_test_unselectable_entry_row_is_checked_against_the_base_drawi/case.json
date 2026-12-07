@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_defects.py::TestAnchorConvention::test_unselectable_entry_row_is_checked_against_the_base_drawing",
+ "omissions": false
+}

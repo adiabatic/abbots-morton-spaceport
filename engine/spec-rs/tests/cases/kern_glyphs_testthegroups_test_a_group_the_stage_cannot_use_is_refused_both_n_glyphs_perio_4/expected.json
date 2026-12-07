@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:2 at kern_groups.Both: 'Both' does not match required pattern '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "kern_groups.Both",
+    "line": 2,
+    "message": "'Both' does not match required pattern '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'"
+   }
+  ]
+ }
+}

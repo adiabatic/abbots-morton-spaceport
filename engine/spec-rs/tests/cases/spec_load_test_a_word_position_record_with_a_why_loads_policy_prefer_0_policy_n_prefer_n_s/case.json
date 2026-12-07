@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_word_position_record_with_a_why_loads[policy.prefer[0]-policy:\\n  prefer:\\n  - {stance: sole, when: {word: final}%s}\\n]",
+ "omissions": false
+}

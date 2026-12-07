@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_only_the_checkouts_own_store_is_held_to_a_ledger_by_default",
+ "omissions": false
+}

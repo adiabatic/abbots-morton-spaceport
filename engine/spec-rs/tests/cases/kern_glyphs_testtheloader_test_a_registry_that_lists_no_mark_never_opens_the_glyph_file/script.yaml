@@ -1,0 +1,18 @@
+heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
+boundary_tokens:
+  space: {codepoint: 0x0020, splits_runs: true}
+  zwnj: {codepoint: 0x200C, splits_runs: true}
+  namer-dot: {codepoint: 0x00B7, splits_runs: false}
+features:
+  ss10: {kind: taste, description: "isolated forms overlay", overlay: isolated}
+predicate_classes:
+  can-enter-at-baseline: {can_enter_at: baseline}
+  shorts: {height_class: short}
+families:
+  qsTea: {codepoint: 0xE652}
+  qsDay: {codepoint: 0xE653}
+  qsDay_qsUtter: {sequence: [qsDay, qsUtter]}
+  qsNo: {codepoint: 0xE666}
+  qsIt: {codepoint: 0xE670}
+  qsUtter: {codepoint: 0xE67A}
+kern_glyphs: []

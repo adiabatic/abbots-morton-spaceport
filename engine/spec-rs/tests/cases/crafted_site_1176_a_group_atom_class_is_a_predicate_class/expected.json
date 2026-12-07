@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.groups.pair.union[0].class: group atom class 'nope' is not a registry predicate class",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.groups.pair.union[0].class",
+    "line": 17,
+    "message": "group atom class 'nope' is not a registry predicate class"
+   }
+  ]
+ }
+}

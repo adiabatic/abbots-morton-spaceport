@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.prefer[0].when.word: a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].when.word",
+    "line": 23,
+    "message": "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it"
+   }
+  ]
+ }
+}

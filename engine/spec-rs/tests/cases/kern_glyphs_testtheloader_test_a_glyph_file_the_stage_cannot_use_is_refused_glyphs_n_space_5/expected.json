@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:15 at glyphs.period.prop.kern[0].right: `glyph` stands alone in a kern follower, and this one also sets family: a punctuation mark has one shape, and a record that kerns letters too is a second record",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "glyphs.period.prop.kern[0].right",
+    "line": 15,
+    "message": "`glyph` stands alone in a kern follower, and this one also sets family: a punctuation mark has one shape, and a record that kerns letters too is a second record"
+   }
+  ]
+ }
+}

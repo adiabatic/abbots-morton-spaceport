@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::TestVariationSequences::test_the_records_load_into_the_registry_and_stay_out_of_the_kernel_dump",
+ "omissions": false
+}

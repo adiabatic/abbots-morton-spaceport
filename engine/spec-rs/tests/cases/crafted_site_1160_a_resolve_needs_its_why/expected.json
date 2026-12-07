@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.resolve[0]: a resolve is a judgment call and its why: is mandatory",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.resolve[0]",
+    "line": 17,
+    "message": "a resolve is a judgment call and its why: is mandatory"
+   }
+  ]
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_family_list_out_of_code_point_order_is_refused[{family: qsIt, then: {family: [qsIt, qsMay]}}-policy.prefer[0].when.right.then.family-qsMay belongs before qsIt]",
+ "omissions": false
+}

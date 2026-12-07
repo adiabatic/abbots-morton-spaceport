@@ -1,0 +1,32 @@
+rune: qsIt
+codepoint: 58992
+ductus:
+  sole: 'A vertical stroke.
+
+    '
+stances:
+  sole:
+    motion: sole
+    bitmap:
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    surface:
+      entries:
+        baseline:
+          x: 0
+      exits:
+        baseline:
+          x: 1
+          unjoined: safe
+policy:
+  contract:
+  - exit: baseline
+    when:
+      feature: ss04
+      right:
+        family: qsDay
+    by: 1

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:9 at stances.sole.bitmap: a drawing of 12 rows at y_offset -3 has no height class: draw it Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.bitmap",
+    "line": 9,
+    "message": "a drawing of 12 rows at y_offset -3 has no height class: draw it Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)"
+   }
+  ]
+ }
+}

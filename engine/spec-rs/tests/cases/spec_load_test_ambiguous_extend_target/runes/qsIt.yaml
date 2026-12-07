@@ -1,0 +1,23 @@
+rune: qsIt
+codepoint: 0xE670
+ductus:
+  bar: |
+    A vertical stroke.
+  pole: |
+    Another vertical stroke.
+stances:
+  bar:
+    motion: bar
+    bitmap: ["#", "#", "#", "#", "#", "#"]
+    surface:
+      exits:
+        baseline: {x: 1, unjoined: safe}
+  pole:
+    motion: pole
+    bitmap: ["#", "#", "#", "#", "#", "#"]
+    surface:
+      exits:
+        baseline: {x: 1, unjoined: safe}
+policy:
+  extend:
+  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}

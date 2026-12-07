@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_sibling_drawing_keeps_its_stances_rows_and_y_offset",
+ "omissions": false
+}

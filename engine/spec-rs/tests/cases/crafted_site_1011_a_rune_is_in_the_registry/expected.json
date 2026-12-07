@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsOwe.yaml:1 at rune: rune 'qsOwe' is not in the registry's families table",
+  "issues": [
+   {
+    "file": "runes/qsOwe.yaml",
+    "path": "rune",
+    "line": 1,
+    "message": "rune 'qsOwe' is not in the registry's families table"
+   }
+  ]
+ }
+}

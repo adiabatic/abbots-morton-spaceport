@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.refuse[0].when.right.family: unknown family 'qsBogus'; every family reference must resolve against the registry",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.refuse[0].when.right.family",
+    "line": 23,
+    "message": "unknown family 'qsBogus'; every family reference must resolve against the registry"
+   }
+  ]
+ }
+}

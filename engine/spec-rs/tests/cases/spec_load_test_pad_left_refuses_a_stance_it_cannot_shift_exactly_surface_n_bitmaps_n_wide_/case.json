@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_pad_left_refuses_a_stance_it_cannot_shift_exactly[    surface:\\n-    bitmaps:\\n      wide:\\n        bitmap: [\"##\"]\\n    surface:\\n-may not declare bitmaps:]",
+ "omissions": false
+}

@@ -1,0 +1,27 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:4 at ductus.Invalid: 'Invalid' does not match required pattern '^[a-z][a-z0-9-]*$'\nrunes/qsIt.yaml:5 at ductus.sole: 'sole' is reserved for the only motion of a single-motion ductus; a rune with multiple motions may not use it\nrunes/qsIt.yaml:4 at ductus.Invalid: motion 'Invalid' is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.Invalid",
+    "line": 4,
+    "message": "'Invalid' does not match required pattern '^[a-z][a-z0-9-]*$'"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.sole",
+    "line": 5,
+    "message": "'sole' is reserved for the only motion of a single-motion ductus; a rune with multiple motions may not use it"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.Invalid",
+    "line": 4,
+    "message": "motion 'Invalid' is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus"
+   }
+  ]
+ }
+}

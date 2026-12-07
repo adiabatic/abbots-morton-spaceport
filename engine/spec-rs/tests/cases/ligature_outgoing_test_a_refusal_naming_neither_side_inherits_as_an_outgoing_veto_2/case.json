@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_a_refusal_naming_neither_side_inherits_as_an_outgoing_veto",
+ "omissions": false
+}

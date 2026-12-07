@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::TestVariationSequences::test_a_sequence_names_a_stance_its_rune_declares",
+ "omissions": false
+}

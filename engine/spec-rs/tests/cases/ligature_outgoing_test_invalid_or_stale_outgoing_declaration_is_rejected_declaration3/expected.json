@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:25 at stances.sole.outgoing.exceptions: 'policy.refuse[99]' does not name an applicable inherited exit, unlock, or policy",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.exceptions",
+    "line": 25,
+    "message": "'policy.refuse[99]' does not name an applicable inherited exit, unlock, or policy"
+   }
+  ]
+ }
+}

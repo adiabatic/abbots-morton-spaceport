@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_incoming_and_placement_policy_does_not_inherit[refuse-record2]",
+ "omissions": false
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_outgoing_inheritance_preserves_ligature_geometry_and_incoming_state",
+ "omissions": false
+}

@@ -11,6 +11,7 @@ WORKFLOWS = {
     "make kernel-gate": ".github/workflows/kernel.yml",
     "make sweep-check": ".github/workflows/sweep.yml",
     "make build-check": ".github/workflows/build.yml",
+    "make spec-check": ".github/workflows/spec.yml",
 }
 
 
@@ -60,6 +61,9 @@ def test_the_owed_gates_follow_the_changed_paths():
     ]
     assert owed_gates.owed(["engine/review/review_scan.py", "engine/review/diff_units.py"]) == [
         ("make review-accept", ["engine/review/review_scan.py", "engine/review/diff_units.py"])
+    ]
+    assert owed_gates.owed(["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"]) == [
+        ("make spec-check", ["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"])
     ]
     assert owed_gates.owed(
         ["engine/review/window_diff.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]

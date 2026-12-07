@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheGroups::test_a_narrower_group_s_record_outranks_a_broader_group_s",
+ "omissions": false
+}

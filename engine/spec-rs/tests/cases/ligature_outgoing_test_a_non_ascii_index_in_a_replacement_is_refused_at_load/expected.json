@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:28 at stances.sole.outgoing.replacements.policy.refuse[0]: 'policy.refuse[٠]' does not match required pattern '^policy\\\\.(refuse|prefer|extend|contract)\\\\[[0-9]+\\\\]$'",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.replacements.policy.refuse[0]",
+    "line": 28,
+    "message": "'policy.refuse[٠]' does not match required pattern '^policy\\\\.(refuse|prefer|extend|contract)\\\\[[0-9]+\\\\]$'"
+   }
+  ]
+ }
+}

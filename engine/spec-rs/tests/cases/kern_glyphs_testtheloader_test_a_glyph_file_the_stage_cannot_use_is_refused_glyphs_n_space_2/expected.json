@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:9 at glyphs.period.kern: the proportional fonts draw 'period' from its `.prop` record, so its `kern:` list goes there",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "glyphs.period.kern",
+    "line": 9,
+    "message": "the proportional fonts draw 'period' from its `.prop` record, so its `kern:` list goes there"
+   }
+  ]
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_pad_left_binds_a_padded_copy_of_the_stance_bitmap_on_its_exit",
+ "omissions": false
+}

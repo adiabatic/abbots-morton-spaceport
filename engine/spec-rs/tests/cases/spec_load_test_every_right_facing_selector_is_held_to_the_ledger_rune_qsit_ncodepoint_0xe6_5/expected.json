@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.prefer[0].when.right.then.family: this right-facing selector names qsDay but leaves out qsDay_qsIt, the ligature that begins with it: a toward:, when.right or then: matches only the families it names, so the record does not reach it. If the change belongs on it too, as it usually does for a ligature that enters with qsDay's own stroke at that height, add it to this list right after qsDay. If leaving it out is the author's decision, add this line to ligature-omissions.yaml:\n- {rune: qsIt, record: {kind: prefer, cell: {exit: none}, over: {exit: baseline}}, selector: when.right.then.family, lead: qsDay, ligature: qsDay_qsIt}",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].when.right.then.family",
+    "line": 23,
+    "message": "this right-facing selector names qsDay but leaves out qsDay_qsIt, the ligature that begins with it: a toward:, when.right or then: matches only the families it names, so the record does not reach it. If the change belongs on it too, as it usually does for a ligature that enters with qsDay's own stroke at that height, add it to this list right after qsDay. If leaving it out is the author's decision, add this line to ligature-omissions.yaml:\n- {rune: qsIt, record: {kind: prefer, cell: {exit: none}, over: {exit: baseline}}, selector: when.right.then.family, lead: qsDay, ligature: qsDay_qsIt}"
+   }
+  ]
+ }
+}

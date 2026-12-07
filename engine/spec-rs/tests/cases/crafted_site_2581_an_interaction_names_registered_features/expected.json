@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:7 at features.interactions: interaction names unregistered feature 'ss05'",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "features.interactions",
+    "line": 7,
+    "message": "interaction names unregistered feature 'ss05'"
+   }
+  ]
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.extend[0].entry: stance 'sole' declares no entry row at 'top' (unlock rows included)",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.extend[0].entry",
+    "line": 17,
+    "message": "stance 'sole' declares no entry row at 'top' (unlock rows included)"
+   }
+  ]
+ }
+}

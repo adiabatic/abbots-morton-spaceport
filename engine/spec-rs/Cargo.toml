@@ -1,0 +1,29 @@
+[package]
+name = "ams-spec"
+version = "0.1.0"
+edition = "2024"
+# The release that made `if let … && …` chains stable; clippy's `incompatible_msrv` lint refuses a standard-library item from a later one.
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "ams_spec"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ams-spec"
+path = "src/main.rs"
+
+[dependencies]
+# The YAML parser: its event stream, with a span for every node, which `src/yaml.rs` builds the documents and their line index from.
+saphyr-parser = "0.4.1"
+# The YAML 1.2 core schema's typing of a scalar (`Scalar::parse_from_cow_and_metadata`), so a scalar reads as the parser's own loader reads it.
+saphyr = { version = "0.4.1", default-features = false }
+# The schemas' `pattern`s and the loader's own name patterns.
+regex = "1"
+# Reads the JSON Schema files under engine/schema/ with their key order kept, which decides the order the validator reports errors in.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:18 at kern_glyphs[0]: 'comma' is no glyph of punctuation.yaml; a kern glyph is a punctuation mark drawn there",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "kern_glyphs[0]",
+    "line": 18,
+    "message": "'comma' is no glyph of punctuation.yaml; a kern glyph is a punctuation mark drawn there"
+   }
+  ]
+ }
+}

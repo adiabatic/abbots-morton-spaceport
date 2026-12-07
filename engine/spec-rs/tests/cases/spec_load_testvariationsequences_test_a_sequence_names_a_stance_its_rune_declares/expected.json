@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:13 at variation_sequences[0].runes.qsIt: qsIt declares no stance 'half'",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "variation_sequences[0].runes.qsIt",
+    "line": 13,
+    "message": "qsIt declares no stance 'half'"
+   }
+  ]
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern.py::TestRecordsBuiltByHand::test_deciders_sort_by_their_text",
+ "omissions": false
+}

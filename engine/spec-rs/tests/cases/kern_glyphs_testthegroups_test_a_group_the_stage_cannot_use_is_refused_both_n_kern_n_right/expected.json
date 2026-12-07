@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:2 at kern_groups.both: must satisfy exactly one of 2 alternatives, matched 0",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "kern_groups.both",
+    "line": 2,
+    "message": "must satisfy exactly one of 2 alternatives, matched 0"
+   }
+  ]
+ }
+}

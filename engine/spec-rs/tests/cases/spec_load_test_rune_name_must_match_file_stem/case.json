@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_rune_name_must_match_file_stem",
+ "omissions": false
+}

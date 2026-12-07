@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:24 at stances.sole.outgoing.replacements: policy.contract[0] binds a component bitmap; its exception needs a replacements entry naming the ligature-local policy",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.replacements",
+    "line": 24,
+    "message": "policy.contract[0] binds a component bitmap; its exception needs a replacements entry naming the ligature-local policy"
+   }
+  ]
+ }
+}

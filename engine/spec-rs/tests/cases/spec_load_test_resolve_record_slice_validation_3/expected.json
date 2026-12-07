@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:25 at policy.refuse[1]: record id 'dup' is already used by policy.refuse[0] — ids are unique within a rune",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.refuse[1]",
+    "line": 25,
+    "message": "record id 'dup' is already used by policy.refuse[0] — ids are unique within a rune"
+   }
+  ]
+ }
+}

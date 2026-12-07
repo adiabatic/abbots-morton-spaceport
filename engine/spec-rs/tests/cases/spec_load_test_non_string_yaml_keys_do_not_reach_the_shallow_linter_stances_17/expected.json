@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:7 at stances.17: keys must be strings, got 17",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.17",
+    "line": 7,
+    "message": "keys must be strings, got 17"
+   }
+  ]
+ }
+}

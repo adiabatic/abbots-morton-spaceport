@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.pad_left[0]: pad_left target is ambiguous: stances ['full', 'half']; declare stance: explicitly",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.pad_left[0]",
+    "line": 23,
+    "message": "pad_left target is ambiguous: stances ['full', 'half']; declare stance: explicitly"
+   }
+  ]
+ }
+}

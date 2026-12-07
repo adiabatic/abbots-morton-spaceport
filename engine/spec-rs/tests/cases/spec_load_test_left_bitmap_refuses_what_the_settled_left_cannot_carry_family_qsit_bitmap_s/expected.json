@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay.yaml:30 at policy.extend[0].when.left.bitmap: bitmap 'shortened-top' names no stance of qsIt: a bitmap is addressed by the stance whose base drawing it is",
+  "issues": [
+   {
+    "file": "runes/qsDay.yaml",
+    "path": "policy.extend[0].when.left.bitmap",
+    "line": 30,
+    "message": "bitmap 'shortened-top' names no stance of qsIt: a bitmap is addressed by the stance whose base drawing it is"
+   }
+  ]
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_an_absent_trailing_component_requires_a_full_stance_exception",
+ "omissions": false
+}

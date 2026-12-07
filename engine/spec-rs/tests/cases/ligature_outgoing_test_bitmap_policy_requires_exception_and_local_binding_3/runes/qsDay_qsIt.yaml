@@ -1,0 +1,47 @@
+rune: qsDay_qsIt
+ductus:
+  sole: 'A vertical stroke.
+
+    '
+stances:
+  sole:
+    motion: sole
+    bitmap:
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    surface:
+      entries:
+        baseline:
+          x: 0
+      exits:
+        baseline:
+          x: 3
+          unjoined: safe
+    outgoing:
+      exceptions:
+        policy.contract[0]: The combined drawing uses its own binding.
+      replacements:
+        policy.contract[0]: policy.contract[0]
+    bitmaps:
+      shortened:
+        bitmap:
+        - '## '
+        - '## '
+        - '## '
+        - '## '
+        - '## '
+        - '## '
+sequence:
+- qsDay
+- qsIt
+policy:
+  contract:
+  - exit: baseline
+    bind: shortened
+    when:
+      right:
+        family: qsDay

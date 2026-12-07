@@ -1,0 +1,30 @@
+rune: qsDay
+codepoint: 0xE653
+ductus:
+  sole: |
+    A stroke.
+stances:
+  sole:
+    motion: sole
+    bitmap:
+    - "###"
+    - "#  "
+    - "#  "
+    - "#  "
+    - "#  "
+    - "###"
+    bitmaps:
+      shortened-top:
+        bitmap:
+        - " ##"
+        - "#  "
+        - "#  "
+        - "#  "
+        - "#  "
+        - "###"
+    surface:
+      entries:
+        baseline: {x: 0}
+policy:
+  extend:
+  - {entry: baseline, by: 2, bind: shortened-top, when: {left: {family: qsIt, bitmap: shortened-top}}}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:2 at kern_groups.period: 'period' is a glyph of this file; name the group something else",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "kern_groups.period",
+    "line": 2,
+    "message": "'period' is a glyph of this file; name the group something else"
+   }
+  ]
+ }
+}

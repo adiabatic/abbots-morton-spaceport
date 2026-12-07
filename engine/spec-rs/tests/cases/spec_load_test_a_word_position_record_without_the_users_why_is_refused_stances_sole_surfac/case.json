@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_word_position_record_without_the_users_why_is_refused[stances.sole.surface.unlocks[0]-UNLOCK]",
+ "omissions": false
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_family_list_out_of_code_point_order_is_refused[{family: qsIt, except: [{family: qsMay}, {class: can-enter-at-baseline}, {family: qsDay}]}-policy.prefer[0].when.right.except-the entry naming qsDay belongs before the one naming qsMay]",
+ "omissions": false
+}

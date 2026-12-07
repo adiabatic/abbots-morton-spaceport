@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:4 at ductus.17: keys must be strings, got 17",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.17",
+    "line": 4,
+    "message": "keys must be strings, got 17"
+   }
+  ]
+ }
+}

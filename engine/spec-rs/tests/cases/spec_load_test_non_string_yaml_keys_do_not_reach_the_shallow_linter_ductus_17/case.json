@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_non_string_yaml_keys_do_not_reach_the_shallow_linter[ductus-17]",
+ "omissions": false
+}

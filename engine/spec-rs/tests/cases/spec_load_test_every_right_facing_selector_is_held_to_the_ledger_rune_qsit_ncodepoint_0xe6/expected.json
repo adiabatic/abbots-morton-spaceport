@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:20 at stances.sole.surface.exits.baseline.toward[0].family: this right-facing selector names qsDay but leaves out qsDay_qsIt, the ligature that begins with it: a toward:, when.right or then: matches only the families it names, so the record does not reach it. If the change belongs on it too, as it usually does for a ligature that enters with qsDay's own stroke at that height, add it to this list right after qsDay. If leaving it out is the author's decision, add this line to ligature-omissions.yaml:\n- {rune: qsIt, record: {kind: toward, stance: sole, exit: baseline}, selector: toward.family, lead: qsDay, ligature: qsDay_qsIt}",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.exits.baseline.toward[0].family",
+    "line": 20,
+    "message": "this right-facing selector names qsDay but leaves out qsDay_qsIt, the ligature that begins with it: a toward:, when.right or then: matches only the families it names, so the record does not reach it. If the change belongs on it too, as it usually does for a ligature that enters with qsDay's own stroke at that height, add it to this list right after qsDay. If leaving it out is the author's decision, add this line to ligature-omissions.yaml:\n- {rune: qsIt, record: {kind: toward, stance: sole, exit: baseline}, selector: toward.family, lead: qsDay, ligature: qsDay_qsIt}"
+   }
+  ]
+ }
+}

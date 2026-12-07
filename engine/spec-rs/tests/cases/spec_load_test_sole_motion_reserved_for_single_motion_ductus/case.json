@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_sole_motion_reserved_for_single_motion_ductus",
+ "omissions": false
+}

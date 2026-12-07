@@ -1,0 +1,14 @@
+rune: qsIt
+codepoint: 0xE670
+ductus:
+  sole: |
+    A vertical stroke.
+stances:
+  sole:
+    motion: sole
+    bitmap: [" #", " #", " #", " #", " #", " #"]
+    surface:
+      entries:
+        baseline: {x: 0, x_off_convention: true}
+      exits:
+        baseline: {x: 3, unjoined: safe}

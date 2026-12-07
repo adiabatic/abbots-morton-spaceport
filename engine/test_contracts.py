@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from engine.conftest import collect_ignore, governs, is_live_artifact_path
-from engine.tools import build_exec, contracts_closure, sweep_binary
+from engine.tools import build_exec, contracts_closure, spec_exec, sweep_binary
 
 pytest_plugins = ("pytester",)
 
@@ -207,11 +207,12 @@ class TestCollectionModes:
 
 
 def test_the_collection_walk_leaves_the_crate_and_the_build_output_alone():
-    """Collection under engine/ skips the crates' subtrees and the build output: the kernel crate, named from `contracts_closure.KERNEL_PREFIX`, the sweep crate, named from `sweep_binary.MANIFEST`, the build crate, named from `build_exec.MANIFEST`, and the build output. Together they hold nearly every entry a worker would otherwise visit. Every other subtree is still walked, so a test file in a new subtree is found."""
+    """Collection under engine/ skips the crates' subtrees and the build output: the kernel crate, named from `contracts_closure.KERNEL_PREFIX`, the sweep crate, named from `sweep_binary.MANIFEST`, the build crate, named from `build_exec.MANIFEST`, the spec crate, named from `spec_exec.MANIFEST`, and the build output. Together they hold nearly every entry a worker would otherwise visit. Every other subtree is still walked, so a test file in a new subtree is found."""
     assert set(collect_ignore) == {
         Path(contracts_closure.KERNEL_PREFIX).name,
         sweep_binary.MANIFEST.parent.name,
         build_exec.MANIFEST.parent.name,
+        spec_exec.MANIFEST.parent.name,
         "out",
     }
     assert all("/" not in name for name in collect_ignore)

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_exit_policy_keeps_feature_and_adjustment_terms[contract]",
+ "omissions": false
+}

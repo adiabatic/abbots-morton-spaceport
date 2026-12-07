@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at cosmetic[1].stance: stance 'sole' is already redrawn by cosmetic[0]",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "cosmetic[1].stance",
+    "line": 17,
+    "message": "stance 'sole' is already redrawn by cosmetic[0]"
+   }
+  ]
+ }
+}

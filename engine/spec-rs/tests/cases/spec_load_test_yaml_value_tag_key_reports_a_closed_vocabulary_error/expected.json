@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:21 at =: unknown key '=' (closed vocabulary; expected one of ['codepoint', 'cosmetic', 'ductus', 'kern', 'mono', 'notes', 'policy', 'rune', 'sequence', 'stances'])",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "=",
+    "line": 21,
+    "message": "unknown key '=' (closed vocabulary; expected one of ['codepoint', 'cosmetic', 'ductus', 'kern', 'mono', 'notes', 'policy', 'rune', 'sequence', 'stances'])"
+   }
+  ]
+ }
+}

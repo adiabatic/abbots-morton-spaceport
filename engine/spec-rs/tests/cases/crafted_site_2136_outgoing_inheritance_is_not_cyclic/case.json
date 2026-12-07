@@ -1,0 +1,4 @@
+{
+ "test": "crafted::site_2136_outgoing_inheritance_is_not_cyclic",
+ "omissions": false
+}

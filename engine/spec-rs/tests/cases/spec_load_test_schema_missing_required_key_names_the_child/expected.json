@@ -1,0 +1,27 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:7 at stances.sole.motion: missing required key 'motion'\nrunes/qsIt.yaml:7 at stances.sole.motion: stance 'sole' names motion None, which is not in the ductus\nrunes/qsIt.yaml:4 at ductus.sole: motion 'sole' is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.motion",
+    "line": 7,
+    "message": "missing required key 'motion'"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.motion",
+    "line": 7,
+    "message": "stance 'sole' names motion None, which is not in the ductus"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.sole",
+    "line": 4,
+    "message": "motion 'sole' is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus"
+   }
+  ]
+ }
+}

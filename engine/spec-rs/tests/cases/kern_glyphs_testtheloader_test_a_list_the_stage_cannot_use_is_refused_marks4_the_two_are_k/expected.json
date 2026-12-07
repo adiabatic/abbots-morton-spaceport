@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:18 at kern_glyphs: lists periodcentered without periodcentered.lowered; the font draws the namer dot as either glyph, so the two are kern glyphs together or not at all",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "kern_glyphs",
+    "line": 18,
+    "message": "lists periodcentered without periodcentered.lowered; the font draws the namer dot as either glyph, so the two are kern glyphs together or not at all"
+   }
+  ]
+ }
+}

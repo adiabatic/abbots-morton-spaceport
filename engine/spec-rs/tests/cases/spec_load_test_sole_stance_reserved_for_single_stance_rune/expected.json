@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:15 at stances.sole: 'sole' is reserved for the only stance of a single-stance rune; a rune with multiple stances may not use it",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole",
+    "line": 15,
+    "message": "'sole' is reserved for the only stance of a single-stance rune; a rune with multiple stances may not use it"
+   }
+  ]
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheGroups::test_a_mark_s_own_record_outranks_its_group_s_however_narrow",
+ "omissions": false
+}

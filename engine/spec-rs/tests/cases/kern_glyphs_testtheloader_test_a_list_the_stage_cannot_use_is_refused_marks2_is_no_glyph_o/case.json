@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheLoader::test_a_list_the_stage_cannot_use_is_refused[marks2-is no glyph of]",
+ "omissions": false
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.resolve[0]: resolve's against: names no record — qsIt has no record with id 'no-such'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.resolve[0]",
+    "line": 23,
+    "message": "resolve's against: names no record — qsIt has no record with id 'no-such'"
+   }
+  ]
+ }
+}

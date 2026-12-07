@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_codepoint_must_match_registry",
+ "omissions": false
+}

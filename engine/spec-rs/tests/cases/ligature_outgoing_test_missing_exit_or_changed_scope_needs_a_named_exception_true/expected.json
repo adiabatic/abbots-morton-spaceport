@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:7 at stances.sole.outgoing: preserved outgoing join loses surface.exits.baseline; declare ligature-local geometry or an explicit exception",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing",
+    "line": 7,
+    "message": "preserved outgoing join loses surface.exits.baseline; declare ligature-local geometry or an explicit exception"
+   }
+  ]
+ }
+}

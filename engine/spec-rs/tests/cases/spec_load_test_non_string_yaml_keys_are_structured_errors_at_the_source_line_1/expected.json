@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:18 at stances.sole.surface.entries.+1: keys must be strings, got 1",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.entries.+1",
+    "line": 18,
+    "message": "keys must be strings, got 1"
+   }
+  ]
+ }
+}

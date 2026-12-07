@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:13 at stances.sole.surface.unlocks[0].pairing.entry: unlock pairing references entry 'top', but 'sole' declares no entry row there",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.unlocks[0].pairing.entry",
+    "line": 13,
+    "message": "unlock pairing references entry 'top', but 'sole' declares no entry row there"
+   }
+  ]
+ }
+}

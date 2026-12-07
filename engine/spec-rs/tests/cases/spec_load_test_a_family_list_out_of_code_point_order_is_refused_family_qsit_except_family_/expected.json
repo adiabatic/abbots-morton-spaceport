@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.prefer[0].when.right.except: entries out of code-point order: the entry naming qsDay belongs before the one naming qsMay; order the entries that name a family by their first family, each ligature right after its lead letter",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].when.right.except",
+    "line": 23,
+    "message": "entries out of code-point order: the entry naming qsDay belongs before the one naming qsMay; order the entries that name a family by their first family, each ligature right after its lead letter"
+   }
+  ]
+ }
+}

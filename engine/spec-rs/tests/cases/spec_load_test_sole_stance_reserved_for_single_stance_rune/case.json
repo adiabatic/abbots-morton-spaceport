@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_sole_stance_reserved_for_single_stance_rune",
+ "omissions": false
+}

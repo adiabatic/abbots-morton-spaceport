@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheLoader::test_a_rune_s_glyph_follower_names_listed_marks_and_stands_alone[right0-is not one of the registry's kern_glyphs]",
+ "omissions": false
+}

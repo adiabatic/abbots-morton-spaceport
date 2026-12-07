@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:7 at mono.bitmap: a drawing of 3 rows at y_offset 0 has no height class: draw it Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "mono.bitmap",
+    "line": 7,
+    "message": "a drawing of 3 rows at y_offset 0 has no height class: draw it Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)"
+   }
+  ]
+ }
+}

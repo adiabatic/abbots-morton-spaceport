@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_implicit_single_stance_inherits_scope_and_tracks_component_edits",
+ "omissions": false
+}

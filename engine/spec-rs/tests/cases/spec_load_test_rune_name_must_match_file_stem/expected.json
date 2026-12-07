@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay.yaml:1 at rune: rune 'qsIt' does not match its file name 'qsDay'",
+  "issues": [
+   {
+    "file": "runes/qsDay.yaml",
+    "path": "rune",
+    "line": 1,
+    "message": "rune 'qsIt' does not match its file name 'qsDay'"
+   }
+  ]
+ }
+}

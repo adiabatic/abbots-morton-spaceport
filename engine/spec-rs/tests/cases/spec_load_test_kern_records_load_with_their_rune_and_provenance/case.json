@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_kern_records_load_with_their_rune_and_provenance",
+ "omissions": false
+}

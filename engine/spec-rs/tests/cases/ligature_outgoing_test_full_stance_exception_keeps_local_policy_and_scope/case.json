@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_full_stance_exception_keeps_local_policy_and_scope",
+ "omissions": false
+}

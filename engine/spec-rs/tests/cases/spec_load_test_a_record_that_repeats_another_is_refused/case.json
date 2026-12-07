@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_record_that_repeats_another_is_refused",
+ "omissions": false
+}

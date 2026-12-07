@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_records_that_differ_beyond_one_family_list_load[contract-{exit: baseline, by: 1, when: {right: {class: can-enter-at-baseline, except: [{family: qsDay}]}}}-{exit: baseline, by: 1, when: {right: {class: can-enter-at-baseline, except: [{family: qsMay}]}}}]",
+ "omissions": false
+}

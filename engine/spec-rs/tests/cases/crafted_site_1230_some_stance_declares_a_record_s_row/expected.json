@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.extend[0].exit: no stance declares a exit row at 'top'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.extend[0].exit",
+    "line": 17,
+    "message": "no stance declares a exit row at 'top'"
+   }
+  ]
+ }
+}

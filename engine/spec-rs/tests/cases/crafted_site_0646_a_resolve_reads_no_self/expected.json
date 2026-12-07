@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.resolve[0]: self: conditions on a resolve are not yet implemented (a resolve is consulted before any cell at its position is chosen)",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.resolve[0]",
+    "line": 17,
+    "message": "self: conditions on a resolve are not yet implemented (a resolve is consulted before any cell at its position is chosen)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.prefer[0].when.feature: feature 'ss09' is not registered in script.yaml",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].when.feature",
+    "line": 17,
+    "message": "feature 'ss09' is not registered in script.yaml"
+   }
+  ]
+ }
+}

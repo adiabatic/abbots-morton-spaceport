@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "ligature-omissions.yaml:1: the ligature-omission ledger is a YAML list of entries",
+  "issues": [
+   {
+    "file": "ligature-omissions.yaml",
+    "path": "",
+    "line": 1,
+    "message": "the ligature-omission ledger is a YAML list of entries"
+   }
+  ]
+ }
+}

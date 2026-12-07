@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.refuse[0].when.left.is: must be one of ['boundary', 'namer-dot'], got 'zwnj'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.refuse[0].when.left.is",
+    "line": 23,
+    "message": "must be one of ['boundary', 'namer-dot'], got 'zwnj'"
+   }
+  ]
+ }
+}

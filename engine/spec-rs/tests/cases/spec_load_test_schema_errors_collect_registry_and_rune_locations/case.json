@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_schema_errors_collect_registry_and_rune_locations",
+ "omissions": false
+}

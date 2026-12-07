@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_kern_record_must_name_what_the_runes_hold[{right: {family: qsIt, except: [{stance: half}]}, by: -1}-kern[0].right.except[0].stance-has a stance 'half']",
+ "omissions": false
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:27 at stances.sole.outgoing.replacements: 'policy.refuse[99]' must name a local record of the same kind applicable to sole",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.replacements",
+    "line": 27,
+    "message": "'policy.refuse[99]' must name a local record of the same kind applicable to sole"
+   }
+  ]
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:15 at glyphs.period.prop.kern[0].right.glyph: kern follower 'comma' is not one of the registry's kern_glyphs; a kern record names a punctuation mark only once the registry lists it",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "glyphs.period.prop.kern[0].right.glyph",
+    "line": 15,
+    "message": "kern follower 'comma' is not one of the registry's kern_glyphs; a kern record names a punctuation mark only once the registry lists it"
+   }
+  ]
+ }
+}

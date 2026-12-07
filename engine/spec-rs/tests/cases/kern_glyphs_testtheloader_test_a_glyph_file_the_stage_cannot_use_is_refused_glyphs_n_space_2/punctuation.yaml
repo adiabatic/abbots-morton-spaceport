@@ -1,0 +1,41 @@
+glyphs:
+  space:  # U+0020
+    advance_width: 7
+    bitmap: []
+
+  period:  # . U+002E, as Mono draws it
+    bitmap:
+      - "  #  "
+    kern:
+    - {right: {family: qsTea}, by: -1}
+
+  period.prop:  # . U+002E
+    bitmap:
+      - "#"
+      - "#"
+
+  periodcentered.prop:  # · U+00B7
+    y_offset: 3
+    bitmap:
+      - "#"
+      - "#"
+
+  periodcentered.lowered.prop:  # ·, lowered before Short letters
+    y_offset: 2
+    bitmap:
+      - "#"
+      - "#"
+
+  quotedblleft.prop:  # “ U+201C
+    y_offset: 5
+    bitmap:
+      - "# #"
+      - "# #"
+      - " ##"
+
+  qsAngleParenLeft:  # U+E66E
+    y_offset: -3
+    bitmap:
+      - " #"
+      - "# "
+      - " #"

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_bitmap_policy_requires_exception_and_local_binding",
+ "omissions": false
+}

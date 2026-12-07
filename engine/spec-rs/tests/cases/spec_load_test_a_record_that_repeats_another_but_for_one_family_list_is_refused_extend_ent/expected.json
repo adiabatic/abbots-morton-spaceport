@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:24 at policy.extend[1].when.left.family: policy.extend[1] repeats policy.extend[0] but for its when.left.family: a rune keeps one record per shape, so add qsTea to policy.extend[0].when.left.family and delete this record",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.extend[1].when.left.family",
+    "line": 24,
+    "message": "policy.extend[1] repeats policy.extend[0] but for its when.left.family: a rune keeps one record per shape, so add qsTea to policy.extend[0].when.left.family and delete this record"
+   }
+  ]
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:14 at variation_sequences[0].fonts: names a font twice: ['mono', 'mono']",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "variation_sequences[0].fonts",
+    "line": 14,
+    "message": "names a font twice: ['mono', 'mono']"
+   }
+  ]
+ }
+}

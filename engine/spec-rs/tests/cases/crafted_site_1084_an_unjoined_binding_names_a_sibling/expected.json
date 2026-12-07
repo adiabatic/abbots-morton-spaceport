@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:14 at stances.sole.surface.exits.baseline.unjoined: unjoined binding 'wide' names no bitmaps: sibling",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.exits.baseline.unjoined",
+    "line": 14,
+    "message": "unjoined binding 'wide' names no bitmaps: sibling"
+   }
+  ]
+ }
+}

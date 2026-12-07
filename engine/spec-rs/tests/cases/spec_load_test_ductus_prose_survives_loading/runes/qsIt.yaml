@@ -1,0 +1,20 @@
+rune: qsIt
+codepoint: 0xE670
+ductus:
+  sole: |
+    - Either written from top to bottom or bottom to top.
+stances:
+  sole:
+    motion: sole
+    bitmap:
+    - "#"
+    - "#"
+    - "#"
+    - "#"
+    - "#"
+    - "#"
+    surface:
+      entries:
+        baseline: {x: 0}
+      exits:
+        baseline: {x: 1, unjoined: safe}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheLoader::test_a_glyph_file_the_stage_cannot_use_is_refused[glyphs:\\n  space:  # U+0020\\n    advance_width: 7\\n    bitmap: []\\n\\n  period:  # . U+002E, as Mono draws it\\n    bitmap:\\n      - \"  #  \"\\n    kern:\\n    - {right: {family: qsTea}, by: -1}\\n\\n  period.prop:  # . U+002E\\n    bitmap:\\n      - \"#\"\\n      - \"#\"\\n\\n  periodcentered.prop:  # \\xb7 U+00B7\\n    y_offset: 3\\n    bitmap:\\n      - \"#\"\\n      - \"#\"\\n\\n  periodcentered.lowered.prop:  # \\xb7, lowered before Short letters\\n    y_offset: 2\\n    bitmap:\\n      - \"#\"\\n      - \"#\"\\n\\n  quotedblleft.prop:  # \\u201c U+201C\\n    y_offset: 5\\n    bitmap:\\n      - \"# #\"\\n      - \"# #\"\\n      - \" ##\"\\n\\n  qsAngleParenLeft:  # U+E66E\\n    y_offset: -3\\n    bitmap:\\n      - \" #\"\\n      - \"# \"\\n      - \" #\"\\n-its `kern:` list goes there]",
+ "omissions": false
+}

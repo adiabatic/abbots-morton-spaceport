@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheGroups::test_a_group_loads_with_its_marks_in_the_registry_s_order_and_its_records",
+ "omissions": false
+}

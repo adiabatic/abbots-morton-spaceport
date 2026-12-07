@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:28 at policy.prefer[0].when.right: a right-side then: chain may reach at most three letters past the immediate right neighbor — the depth-4 window edge, counting hops carried by except: entries",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].when.right",
+    "line": 28,
+    "message": "a right-side then: chain may reach at most three letters past the immediate right neighbor — the depth-4 window edge, counting hops carried by except: entries"
+   }
+  ]
+ }
+}

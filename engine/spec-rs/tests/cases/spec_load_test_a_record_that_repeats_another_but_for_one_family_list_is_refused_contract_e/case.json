@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_record_that_repeats_another_but_for_one_family_list_is_refused[contract-{exit: baseline, by: 1, when: {right: {family: qsDay}}}-{exit: baseline, by: 1, when: {right: {family: [qsTea, qsMay]}}}-policy.contract[1].when.right.family-add qsTea, qsMay to policy.contract[0].when.right.family]",
+ "omissions": false
+}

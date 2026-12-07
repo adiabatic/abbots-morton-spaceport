@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_only_exit_unlocks_without_incoming_context_inherit",
+ "omissions": false
+}

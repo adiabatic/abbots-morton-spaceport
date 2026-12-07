@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:22 at kern[0].right.family: kern follower 'qsMay' has no rune file; a kern record names only loaded runes",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "kern[0].right.family",
+    "line": 22,
+    "message": "kern follower 'qsMay' has no rune file; a kern record names only loaded runes"
+   }
+  ]
+ }
+}

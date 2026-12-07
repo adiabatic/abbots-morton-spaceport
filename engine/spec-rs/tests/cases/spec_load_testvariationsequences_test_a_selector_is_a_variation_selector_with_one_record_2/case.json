@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::TestVariationSequences::test_a_selector_is_a_variation_selector_with_one_record",
+ "omissions": false
+}

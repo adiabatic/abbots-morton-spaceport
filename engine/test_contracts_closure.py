@@ -16,7 +16,7 @@ from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import build_exec
 from engine.tools import engine_gate as rg
-from engine.tools import sweep_binary
+from engine.tools import spec_exec, sweep_binary
 
 pytest_plugins = ("pytester",)
 
@@ -80,6 +80,19 @@ class TestHermeticChildren:
                 ["cargo", "build", "--release", "--manifest-path", str(build_exec.MANIFEST)],
                 "engine/build-rs/",
             ),
+            (
+                [
+                    str(spec_exec.BINARY),
+                    *spec_exec.load_arguments(
+                        Path("/scratch/runes"), Path("/scratch/script.yaml"), Path("/scratch/schema")
+                    ),
+                ],
+                "engine/spec-rs/",
+            ),
+            (
+                ["cargo", "build", "--release", "--manifest-path", str(spec_exec.MANIFEST)],
+                "engine/spec-rs/",
+            ),
         ],
     )
     def test_a_crates_binary_and_its_build_are_that_crates_children(self, argv, prefix):
@@ -108,12 +121,16 @@ class TestHermeticChildren:
         assert cc.crate_child(argv) is None
 
     def test_a_crates_inputs_are_its_files_and_what_its_build_reads(self):
-        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, and `uv.lock`, whose HarfBuzz pin its build script compiles; the build crate's are its own and the kernel's."""
+        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, and `uv.lock`, whose HarfBuzz pin its build script compiles; the build crate's are its own and the kernel's; the spec crate's are its own and the checkout's rune store, schemas and ledger, which `spec_exec.load_arguments` names without its caller reading them."""
         files = {
             "engine/kernel-rs/src/engine.rs": "e",
             "engine/kernel-rs/Cargo.lock": "l",
             "engine/sweep-rs/src/review_scan.rs": "s",
             "engine/build-rs/src/explain.rs": "b",
+            "engine/spec-rs/src/load.rs": "p",
+            "glyph_data/runes/qsPea.yaml": "r",
+            "engine/schema/rune.schema.json": "j",
+            "engine/ligature-omissions.yaml": "o",
             "uv.lock": "u",
             "a.yaml": "1",
         }
@@ -122,6 +139,12 @@ class TestHermeticChildren:
             "engine/kernel-rs/": kernel,
             "engine/sweep-rs/": {*kernel, "engine/sweep-rs/src/review_scan.rs", "uv.lock"},
             "engine/build-rs/": {*kernel, "engine/build-rs/src/explain.rs"},
+            "engine/spec-rs/": {
+                "engine/spec-rs/src/load.rs",
+                "glyph_data/runes/qsPea.yaml",
+                "engine/schema/rune.schema.json",
+                "engine/ligature-omissions.yaml",
+            },
         }
 
 

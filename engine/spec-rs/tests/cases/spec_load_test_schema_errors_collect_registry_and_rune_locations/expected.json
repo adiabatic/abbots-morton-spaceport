@@ -1,0 +1,27 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:1 at heights.x-height: expected integer, got str ('wrong')\nrunes/qsIt.yaml:2 at codepoint: expected integer, got str ('wrong')\nrunes/qsMay.yaml:18 at stances.sole.surface.entries.baseline.anchor: unknown key 'anchor' (closed vocabulary; expected one of ['from', 'joined', 'joined_x', 'selectable', 'stroke', 'stub', 'x', 'x_off_convention'])",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "heights.x-height",
+    "line": 1,
+    "message": "expected integer, got str ('wrong')"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "codepoint",
+    "line": 2,
+    "message": "expected integer, got str ('wrong')"
+   },
+   {
+    "file": "runes/qsMay.yaml",
+    "path": "stances.sole.surface.entries.baseline.anchor",
+    "line": 18,
+    "message": "unknown key 'anchor' (closed vocabulary; expected one of ['from', 'joined', 'joined_x', 'selectable', 'stroke', 'stub', 'x', 'x_off_convention'])"
+   }
+  ]
+ }
+}

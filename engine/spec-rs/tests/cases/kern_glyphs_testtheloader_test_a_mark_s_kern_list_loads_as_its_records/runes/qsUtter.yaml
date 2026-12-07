@@ -1,0 +1,18 @@
+rune: qsUtter
+codepoint: 59002
+ductus:
+  sole: The sole motion.
+stances:
+  sole:
+    bitmap:
+    - '###'
+    - '#  '
+    - '#  '
+    - '#  '
+    - '#  '
+    - '###'
+    surface:
+      entries:
+        baseline:
+          x: 0
+    motion: sole

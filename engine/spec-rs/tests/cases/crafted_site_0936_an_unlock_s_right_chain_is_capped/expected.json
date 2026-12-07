@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:16 at stances.sole.surface.unlocks[0].when.right: a right-side then: chain may reach at most three letters past the immediate right neighbor — the depth-4 window edge, counting hops carried by except: entries",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.unlocks[0].when.right",
+    "line": 16,
+    "message": "a right-side then: chain may reach at most three letters past the immediate right neighbor — the depth-4 window edge, counting hops carried by except: entries"
+   }
+  ]
+ }
+}

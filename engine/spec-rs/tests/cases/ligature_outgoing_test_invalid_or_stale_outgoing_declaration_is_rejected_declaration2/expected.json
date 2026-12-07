@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:24 at stances.sole.outgoing: must satisfy exactly one of 2 alternatives, matched 0",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing",
+    "line": 24,
+    "message": "must satisfy exactly one of 2 alternatives, matched 0"
+   }
+  ]
+ }
+}

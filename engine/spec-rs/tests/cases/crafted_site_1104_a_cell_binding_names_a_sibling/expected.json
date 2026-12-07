@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:13 at stances.sole.surface.cells[0].bitmap: cell binding 'wide' names no bitmaps: sibling",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.cells[0].bitmap",
+    "line": 13,
+    "message": "cell binding 'wide' names no bitmaps: sibling"
+   }
+  ]
+ }
+}

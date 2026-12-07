@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "ligature-omissions.yaml:2 at [1]: this entry repeats [0]; delete it",
+  "issues": [
+   {
+    "file": "ligature-omissions.yaml",
+    "path": "[1]",
+    "line": 2,
+    "message": "this entry repeats [0]; delete it"
+   }
+  ]
+ }
+}

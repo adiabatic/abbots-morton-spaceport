@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_word_position_record_with_a_why_loads[policy.contract[0]-policy:\\n  contract:\\n  - {exit: baseline, by: 1, when: {word: medial}%s}\\n]",
+ "omissions": false
+}

@@ -1,0 +1,845 @@
+//! The loader's rules, one store per rule, as `engine/test_spec_load.py` holds Python's loader to them: each test writes a small rune store beside the checkout's schemas, loads it, and checks the issue's path, line and message, or what the loaded spec holds.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ams_spec::dump;
+use ams_spec::load::{Inputs, SpecIssue, SpecLoadError, load_spec, narrowed};
+use ams_spec::model::ResolvedSpec;
+
+const MINIMAL_REGISTRY: &str = "heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
+boundary_tokens:
+  space: {codepoint: 0x0020, splits_runs: true}
+features:
+  ss04: {kind: capability, description: \"test capability\"}
+  ss06: {kind: taste, description: \"test cosmetic\", overlay: cosmetic}
+predicate_classes:
+  can-enter-at-baseline: {can_enter_at: baseline}
+families:
+  qsDay: {codepoint: 0xE653}
+  qsMay: {codepoint: 0xE665}
+  qsIt: {codepoint: 0xE670}
+";
+
+const MINIMAL_RUNE: &str = "rune: qsIt
+codepoint: 0xE670
+ductus:
+  sole: |
+    A vertical stroke.
+stances:
+  sole:
+    motion: sole
+    bitmap:
+    - \"#\"
+    - \"#\"
+    - \"#\"
+    - \"#\"
+    - \"#\"
+    - \"#\"
+    surface:
+      entries:
+        baseline: {x: 0}
+      exits:
+        baseline: {x: 1, unjoined: safe}
+";
+
+const LIGATURE_REGISTRY_LINE: &str = "  qsDay_qsIt: {sequence: [qsDay, qsIt]}\n";
+
+const LIGATURE: &str = "rune: qsDay_qsIt
+sequence: [qsDay, qsIt]
+ductus:
+  sole: |
+    A stroke.
+stances:
+  sole:
+    motion: sole
+    outgoing: {exception: The drawing keeps no trailing stroke.}
+    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]
+    surface:
+      entries: {baseline: {x: 0}}
+";
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// A rune store written to its own directory under the system's temporary directory.
+struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    fn new(runes: &[(&str, &str)], registry: &str) -> Store {
+        let root = std::env::temp_dir().join(format!(
+            "ams-spec-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("runes")).unwrap();
+        for (name, text) in runes {
+            std::fs::write(root.join("runes").join(format!("{name}.yaml")), text).unwrap();
+        }
+        std::fs::write(root.join("script.yaml"), registry).unwrap();
+        Store { root }
+    }
+
+    fn with_ledger(self, ledger: &str) -> Store {
+        std::fs::write(self.root.join("ligature-omissions.yaml"), ledger).unwrap();
+        self
+    }
+
+    fn inputs(&self) -> Inputs {
+        let schema = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../schema");
+        let ledger = self.root.join("ligature-omissions.yaml");
+        Inputs {
+            runes_dir: self.root.join("runes").display().to_string(),
+            registry: self.root.join("script.yaml").display().to_string(),
+            schema_dir: schema.display().to_string(),
+            glyphs: self.root.join("punctuation.yaml").display().to_string(),
+            omissions: ledger.exists().then(|| ledger.display().to_string()),
+            root: None,
+        }
+    }
+
+    fn load(&self) -> (Result<ResolvedSpec, SpecLoadError>, Vec<String>) {
+        let loaded = load_spec(&self.inputs());
+        (loaded.result, loaded.warnings)
+    }
+
+    fn spec(&self) -> ResolvedSpec {
+        match self.load().0 {
+            Ok(spec) => spec,
+            Err(error) => panic!("the store does not load:\n{error}"),
+        }
+    }
+
+    fn issues(&self) -> Vec<SpecIssue> {
+        match self.load().0 {
+            Ok(_) => panic!("the store loads"),
+            Err(SpecLoadError::Spec(issues)) => issues,
+            Err(SpecLoadError::Py(error)) => {
+                panic!("not a SpecError: {}: {}", error.kind, error.message)
+            }
+        }
+    }
+
+    /// The one issue whose message holds `needle`.
+    fn issue(&self, needle: &str) -> SpecIssue {
+        let issues = self.issues();
+        issues
+            .iter()
+            .find(|issue| issue.message.contains(needle))
+            .cloned()
+            .unwrap_or_else(|| panic!("no issue says {needle:?}: {issues:#?}"))
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn it(text: &str) -> Store {
+    Store::new(&[("qsIt", text)], MINIMAL_REGISTRY)
+}
+
+fn with_policy(policy: &str) -> String {
+    format!("{MINIMAL_RUNE}policy:\n{policy}")
+}
+
+fn line_of(text: &str, line: &str) -> usize {
+    text.lines()
+        .position(|candidate| candidate == line)
+        .expect("the line is in the text")
+        + 1
+}
+
+#[test]
+fn a_minimal_rune_loads_and_dumps() {
+    let spec = it(MINIMAL_RUNE).spec();
+    let rune = spec.runes.get("qsIt").unwrap();
+    assert_eq!(
+        rune.ductus.get("sole").map(String::as_str),
+        Some("A vertical stroke.\n")
+    );
+    let dumped = dump::spec_bytes(&spec).unwrap();
+    assert!(dumped.starts_with(
+        "{\"format\":\"ams-spec/1\",\"runes\":{\"qsIt\":{\"name\":\"qsIt\",\"codepoint\":58992,"
+    ));
+    assert!(dumped.ends_with("}\n"));
+}
+
+#[test]
+fn a_forbidden_stance_id_is_refused() {
+    let issue = it(&MINIMAL_RUNE.replace("sole", "before-day")).issue("pen motions");
+    assert!(issue.path.starts_with("stances.before-day"), "{issue:?}");
+}
+
+#[test]
+fn a_lone_stance_and_a_lone_motion_must_be_sole() {
+    let stance = MINIMAL_RUNE.replacen("  sole:\n    motion", "  bar:\n    motion", 1);
+    assert_eq!(
+        it(&stance)
+            .issue("single-stance rune must name its only stance 'sole'")
+            .path,
+        "stances.bar"
+    );
+    let motion = MINIMAL_RUNE
+        .replace("  sole: |", "  bar: |")
+        .replace("motion: sole", "motion: bar");
+    assert_eq!(
+        it(&motion)
+            .issue("single-motion ductus must name its only motion 'sole'")
+            .path,
+        "ductus.bar"
+    );
+}
+
+#[test]
+fn sole_is_reserved_for_one_stance() {
+    let text = "rune: qsIt\ncodepoint: 0xE670\nductus:\n  full: |\n    A.\n  grounded: |\n    B.\nstances:\n  full:\n    motion: full\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n  sole:\n    motion: grounded\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n";
+    assert_eq!(
+        it(text).issue("reserved for the only stance").path,
+        "stances.sole"
+    );
+}
+
+#[test]
+fn ductus_parity_holds_both_ways() {
+    assert!(
+        it(&MINIMAL_RUNE.replace("motion: sole", "motion: pole"))
+            .issue("not in the ductus")
+            .message
+            .contains("'pole'")
+    );
+    let extra = MINIMAL_RUNE.replace("ductus:\n", "ductus:\n  pole: |\n    Another stroke.\n");
+    assert_eq!(it(&extra).issue("ductus parity").path, "ductus.pole");
+}
+
+#[test]
+fn a_list_as_a_motion_is_reported_not_raised() {
+    let text = MINIMAL_RUNE.replace("motion: sole", "motion: [sole]");
+    let store = it(&text);
+    assert_eq!(
+        store.issue("expected string").message,
+        "expected string, got list (['sole'])"
+    );
+    assert_eq!(
+        store.issue("not in the ductus").message,
+        "stance 'sole' names motion ['sole'], which is not in the ductus"
+    );
+}
+
+#[test]
+fn a_refusal_may_not_read_past_its_right_neighbor() {
+    let text = with_policy(
+        "  refuse:\n  - {exit: baseline, when: {right: {family: qsDay, then: {family: qsMay}}}}\n",
+    );
+    let issue = it(&text).issue("right.then is forbidden");
+    assert!(issue.message.contains("decidable one position to the left"));
+}
+
+#[test]
+fn a_right_chain_reaches_at_most_three_letters_past_the_neighbor() {
+    let chain = |hops: usize| {
+        let mut node = "{family: qsIt}".to_string();
+        for _ in 0..hops {
+            node = format!("{{family: qsDay, then: {node}}}");
+        }
+        with_policy(&format!(
+            "  prefer:\n  - cell: {{exit: none}}\n    over: {{exit: baseline}}\n    when: {{right: {node}}}\n"
+        ))
+    };
+    it(&chain(3)).spec();
+    assert_eq!(
+        it(&chain(4)).issue("at most three letters past").path,
+        "policy.prefer[0].when.right"
+    );
+}
+
+#[test]
+fn every_reference_resolves_against_the_registry() {
+    let family = with_policy("  refuse:\n  - {exit: baseline, when: {right: {family: qsBogus}}}\n");
+    assert!(
+        it(&family)
+            .issue("unknown family 'qsBogus'")
+            .path
+            .ends_with(".family")
+    );
+    let class = with_policy("  refuse:\n  - {exit: baseline, when: {right: {class: nope}}}\n");
+    assert!(
+        it(&class)
+            .issue("unknown class 'nope'")
+            .message
+            .contains("not a rune-local group")
+    );
+}
+
+#[test]
+fn a_family_list_out_of_code_point_order_is_refused_at_its_line() {
+    let registry = format!("{MINIMAL_REGISTRY}{LIGATURE_REGISTRY_LINE}");
+    let line = "  - {stance: sole, when: {right: {family: [qsMay, qsDay]}}}";
+    let text = with_policy(&format!("  prefer:\n{line}\n"));
+    let store = Store::new(&[("qsIt", &text)], &registry);
+    let issue = store.issue("code-point order");
+    assert_eq!(issue.path, "policy.prefer[0].when.right.family");
+    assert!(
+        issue
+            .message
+            .contains("qsDay belongs before qsMay; write [qsDay, qsMay]")
+    );
+    assert_eq!(issue.line, Some(line_of(&text, line)));
+}
+
+#[test]
+fn a_word_condition_needs_the_user_s_why() {
+    let text = with_policy("  prefer:\n  - {stance: sole, when: {word: initial}}\n");
+    assert_eq!(
+        it(&text)
+            .issue("never by where a letter sits in its word")
+            .path,
+        "policy.prefer[0].when.word"
+    );
+    let with_why = with_policy(
+        "  prefer:\n  - {stance: sole, when: {word: initial}, why: The Manual says so.}\n",
+    );
+    it(&with_why).spec();
+}
+
+#[test]
+fn a_prefer_over_needs_a_cell() {
+    let text = with_policy("  prefer:\n  - {over: {exit: baseline}, stance: sole}\n");
+    assert_eq!(
+        it(&text).issue("takes effect only beside a cell").path,
+        "policy.prefer[0].over"
+    );
+}
+
+#[test]
+fn the_codepoint_must_match_the_registry() {
+    let text = MINIMAL_RUNE.replace("codepoint: 0xE670", "codepoint: 0xE671");
+    assert!(
+        it(&text)
+            .issue("disagrees with the registry's")
+            .message
+            .starts_with("codepoint 0xE671 disagrees with the registry's 0xE670")
+    );
+}
+
+#[test]
+fn every_drawing_has_a_height_class() {
+    let short = MINIMAL_RUNE.replacen("    - \"#\"\n", "", 1);
+    assert!(
+        it(&short)
+            .issue("has no height class")
+            .message
+            .starts_with("a drawing of 5 rows at y_offset 0")
+    );
+    let sibling = MINIMAL_RUNE.replace(
+        "    surface:",
+        "    bitmaps:\n      tall: {bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]}\n    surface:",
+    );
+    assert_eq!(
+        it(&sibling).issue("a sibling drawing redraws").path,
+        "stances.sole.bitmaps.tall.bitmap"
+    );
+}
+
+#[test]
+fn a_rune_keeps_one_extend_record_per_shape() {
+    let repeat = with_policy(
+        "  extend:\n  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}\n  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}\n",
+    );
+    assert_eq!(
+        it(&repeat)
+            .issue("repeats policy.extend[0]; delete it")
+            .path,
+        "policy.extend[1]"
+    );
+    let widen = with_policy(
+        "  extend:\n  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}\n  - {exit: baseline, by: 1, when: {right: {family: qsMay}}}\n",
+    );
+    let issue = it(&widen).issue("a rune keeps one record per shape");
+    assert_eq!(issue.path, "policy.extend[1].when.right.family");
+    assert!(
+        issue
+            .message
+            .contains("so add qsMay to policy.extend[0].when.right.family")
+    );
+}
+
+#[test]
+fn an_extend_target_two_stances_offer_is_ambiguous() {
+    let text = "rune: qsIt\ncodepoint: 0xE670\nductus:\n  full: |\n    A.\n  half: |\n    B.\nstances:\n  full:\n    motion: full\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n    surface: {exits: {baseline: {x: 1}}}\n  half:\n    motion: half\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n    surface: {exits: {baseline: {x: 1}}}\npolicy:\n  extend:\n  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}\n";
+    let issue = it(text).issue("extend target is ambiguous");
+    assert!(
+        issue
+            .message
+            .contains("stances ['full', 'half'] all offer exit 'baseline'")
+    );
+}
+
+#[test]
+fn errors_carry_lines_and_collect_across_files() {
+    let bad = MINIMAL_RUNE.replace("    motion: sole\n", "    motion: sole\n    bogus: 1\n");
+    let store = Store::new(
+        &[("qsIt", &bad), ("qsMay", "rune: qsMay\n")],
+        MINIMAL_REGISTRY,
+    );
+    let issues = store.issues();
+    let unknown = issues
+        .iter()
+        .find(|issue| issue.path == "stances.sole.bogus")
+        .expect("the unknown key");
+    assert_eq!(unknown.line, Some(line_of(&bad, "    bogus: 1")));
+    assert!(
+        unknown
+            .message
+            .starts_with("unknown key 'bogus' (closed vocabulary; expected one of [")
+    );
+    assert!(issues.iter().any(|issue| issue.file.ends_with("qsMay.yaml")
+        && issue.message == "missing required key 'ductus'"));
+    let shown = SpecLoadError::Spec(issues).to_string();
+    assert!(shown.contains(&format!(
+        "qsIt.yaml:{} at stances.sole.bogus: unknown key 'bogus'",
+        line_of(&bad, "    bogus: 1")
+    )));
+}
+
+#[test]
+fn keys_must_be_strings() {
+    let scalar = MINIMAL_RUNE.replace("    motion: sole\n", "    motion: sole\n    17: x\n");
+    let issue = it(&scalar).issue("keys must be strings");
+    assert_eq!(
+        (issue.path.as_str(), issue.message.as_str()),
+        ("stances.sole.17", "keys must be strings, got 17")
+    );
+    let collection = MINIMAL_RUNE.replace(
+        "    motion: sole\n",
+        "    motion: sole\n    ? [a]\n    : x\n",
+    );
+    let issue = it(&collection).issue("collection key");
+    assert_eq!(
+        issue.message,
+        "keys must be strings, got collection key '[a]'"
+    );
+}
+
+#[test]
+fn rune_local_groups_resolve_and_warn() {
+    let text = with_policy(
+        "  groups:\n    vetoes:\n      union: [{family: qsDay, trait: half}, family: qsMay]\n",
+    );
+    let (result, warnings) = it(&text).load();
+    let spec = result.unwrap();
+    let groups = &spec.runes.get("qsIt").unwrap().policy.groups;
+    assert_eq!(
+        groups.get("vetoes").unwrap().iter().collect::<Vec<_>>(),
+        ["qsDay", "qsMay"]
+    );
+    assert!(warnings[0].ends_with("policy.groups.vetoes carries a trait/stance qualifier; the frozen model resolves groups at family grain, so the qualifier is widened away"));
+}
+
+#[test]
+fn a_resolve_names_a_record_and_needs_its_why() {
+    let tiebreak = with_policy(
+        "  resolve:\n  - {at: {right: {family: qsDay}}, pick: {exit: none}, why: tie.}\n",
+    );
+    assert!(
+        it(&tiebreak)
+            .issue("resolve tiebreak form (at:)")
+            .path
+            .starts_with("policy.resolve[0]")
+    );
+    let unknown = with_policy(
+        "  resolve:\n  - {against: {rune: qsMay, id: x}, pick: {exit: none}, why: tie.}\n",
+    );
+    let store = Store::new(&[("qsIt", &unknown)], MINIMAL_REGISTRY);
+    assert!(
+        store
+            .issue("resolve names unknown rune 'qsMay' in against:")
+            .path
+            == "policy.resolve[0]"
+    );
+}
+
+#[test]
+fn the_rune_name_matches_its_file() {
+    let store = Store::new(&[("qsMay", MINIMAL_RUNE)], MINIMAL_REGISTRY);
+    assert_eq!(
+        store.issue("does not match its file name").message,
+        "rune 'qsIt' does not match its file name 'qsMay'"
+    );
+}
+
+#[test]
+fn a_left_bitmap_resolves_to_the_stance_whose_sole_drawing_it_is() {
+    let day = "rune: qsDay\ncodepoint: 0xE653\nductus:\n  sole: |\n    A.\nstances:\n  sole:\n    motion: sole\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n    surface: {exits: {baseline: {x: 1}}}\n";
+    let text =
+        with_policy("  prefer:\n  - {stance: sole, when: {left: {family: qsDay, bitmap: sole}}}\n");
+    let spec = Store::new(&[("qsIt", &text), ("qsDay", day)], MINIMAL_REGISTRY).spec();
+    let left = spec.runes.get("qsIt").unwrap().policy.prefer[0]
+        .when
+        .left
+        .clone()
+        .unwrap();
+    assert_eq!(left.stance, ["sole"]);
+    let both = with_policy(
+        "  prefer:\n  - {stance: sole, when: {left: {family: qsDay, bitmap: sole, stance: sole}}}\n",
+    );
+    let store = Store::new(&[("qsIt", &both), ("qsDay", day)], MINIMAL_REGISTRY);
+    assert_eq!(
+        store.issue("name the same axis").path,
+        "policy.prefer[0].when.left.bitmap"
+    );
+}
+
+#[test]
+fn pad_left_binds_a_padded_copy_on_the_stance_s_exit() {
+    let text = with_policy("  pad_left:\n  - {by: 2, when: {right: {family: qsDay}}}\n");
+    let spec = it(&text).spec();
+    let rune = spec.runes.get("qsIt").unwrap();
+    let padded = rune
+        .stances
+        .get("sole")
+        .unwrap()
+        .bitmaps
+        .get("padded-left-2")
+        .unwrap();
+    assert_eq!(padded.rows[0], "  #");
+    let record = rune.policy.contract.last().unwrap();
+    assert_eq!(
+        (record.bind.as_deref(), record.exit.as_deref()),
+        (Some("padded-left-2"), Some("baseline"))
+    );
+    assert_eq!(
+        record.provenance.as_ref().unwrap().path,
+        "policy.pad_left[0]"
+    );
+}
+
+#[test]
+fn kern_is_the_last_key_and_names_what_the_runes_hold() {
+    let last = MINIMAL_RUNE.replace("ductus:", "kern: []\nductus:");
+    assert_eq!(it(&last).issue("kern: is the last key").path, "kern");
+    let stance =
+        format!("{MINIMAL_RUNE}kern:\n- {{stance: nope, right: {{family: qsIt}}, by: -1}}\n");
+    assert_eq!(
+        it(&stance)
+            .issue("kern record names unknown stance 'nope' of qsIt")
+            .path,
+        "kern[0].stance"
+    );
+    let follower = format!("{MINIMAL_RUNE}kern:\n- {{right: {{family: qsMay}}, by: -1}}\n");
+    assert_eq!(
+        it(&follower).issue("has no rune file").path,
+        "kern[0].right.family"
+    );
+    let kerned =
+        format!("{MINIMAL_RUNE}kern:\n- {{right: {{family: qsIt}}, by: -1, why: tight.}}\n");
+    let payload = dump::kern_payload_json(&it(&kerned).spec()).unwrap();
+    assert!(payload.contains("\"by\":-1,\"stance\":null,\"entry\":null,\"bitmap\":null,\"why\":\"tight.\",\"provenance\":["));
+}
+
+#[test]
+fn a_right_facing_list_that_leaves_out_a_ligature_is_held_to_the_ledger() {
+    let registry = format!("{MINIMAL_REGISTRY}{LIGATURE_REGISTRY_LINE}");
+    let text = with_policy(
+        "  contract:\n  - {exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}\n",
+    );
+    let line = "- {rune: qsIt, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}";
+    let store = Store::new(&[("qsIt", &text), ("qsDay_qsIt", LIGATURE)], &registry).with_ledger("");
+    let issue = store.issue("names qsDay but leaves out qsDay_qsIt");
+    assert_eq!(issue.path, "policy.contract[0].when.right.family");
+    assert!(
+        issue
+            .message
+            .ends_with(&format!("ligature-omissions.yaml:\n{line}"))
+    );
+    Store::new(&[("qsIt", &text), ("qsDay_qsIt", LIGATURE)], &registry)
+        .with_ledger(&format!("{line}\n"))
+        .spec();
+    let stale = Store::new(
+        &[("qsIt", MINIMAL_RUNE), ("qsDay_qsIt", LIGATURE)],
+        &registry,
+    )
+    .with_ledger(&format!("{line}\n"));
+    assert_eq!(stale.issue("this entry matches no omission").path, "[0]");
+}
+
+#[test]
+fn a_ligature_takes_its_trailing_component_s_outgoing_stroke() {
+    let registry = format!("{MINIMAL_REGISTRY}{LIGATURE_REGISTRY_LINE}");
+    let inheriting = LIGATURE.replace(
+        "    outgoing: {exception: The drawing keeps no trailing stroke.}\n",
+        "",
+    ) + "      exits: {baseline: {x: 1}}\n";
+    let spec = Store::new(
+        &[("qsIt", MINIMAL_RUNE), ("qsDay_qsIt", &inheriting)],
+        &registry,
+    )
+    .spec();
+    let ligature = spec.runes.get("qsDay_qsIt").unwrap();
+    assert_eq!(
+        ligature.kern.inherits.get("sole").map(String::as_str),
+        Some("sole")
+    );
+    let lost = LIGATURE.replace(
+        "    outgoing: {exception: The drawing keeps no trailing stroke.}\n",
+        "",
+    );
+    let store = Store::new(&[("qsIt", MINIMAL_RUNE), ("qsDay_qsIt", &lost)], &registry);
+    assert_eq!(
+        store
+            .issue("preserved outgoing join loses surface.exits.baseline")
+            .path,
+        "stances.sole.outgoing"
+    );
+}
+
+#[test]
+fn left_conditions_name_the_ligatures_that_end_in_their_families() {
+    let registry = "heights: {baseline: 0, x-height: 5, y6: 6, top: 8}\nboundary_tokens: {}\nfeatures: {}\npredicate_classes: {}\nfamilies:\n  qsDay: {codepoint: 0xE653}\n  qsIt: {codepoint: 0xE670}\n  qsDay_qsIt: {sequence: [qsDay, qsIt]}\n";
+    let text = with_policy("  prefer:\n  - {stance: sole, when: {left: {family: qsIt}}}\n");
+    let spec = Store::new(&[("qsIt", &text), ("qsDay_qsIt", LIGATURE)], registry).spec();
+    let left = spec.runes.get("qsIt").unwrap().policy.prefer[0]
+        .when
+        .left
+        .clone()
+        .unwrap();
+    assert_eq!(left.family, ["qsIt", "qsDay_qsIt"]);
+}
+
+#[test]
+fn a_cosmetic_record_redraws_a_stance_at_its_size() {
+    let record = |feature: &str, rows: usize| {
+        let bitmap = vec!["\"#\""; rows].join(", ");
+        format!(
+            "{MINIMAL_RUNE}cosmetic:\n- {{feature: {feature}, stance: sole, bitmap: [{bitmap}]}}\n"
+        )
+    };
+    let spec = it(&record("ss06", 6)).spec();
+    let extras = dump::extras_json(&spec);
+    assert!(extras.contains(
+        "\"cosmetic\":{\"qsIt\":[{\"rune\":\"qsIt\",\"feature\":\"ss06\",\"stance\":\"sole\""
+    ));
+    assert!(!dump::spec_bytes(&spec).unwrap().contains("ss06\",\"stance"));
+    assert!(it(&record("ss04", 6)).issue("is not a cosmetic set").path == "cosmetic[0].feature");
+    assert!(
+        it(&record("ss06", 9))
+            .issue("a cosmetic drawing keeps its stance's size")
+            .path
+            == "cosmetic[0].bitmap"
+    );
+}
+
+#[test]
+fn a_yaml_error_is_one_issue_at_the_parser_s_line() {
+    let issues = it("rune: qsIt\n  bad: [\n").issues();
+    assert_eq!(issues.len(), 1);
+    assert_eq!((issues[0].path.as_str(), issues[0].line), ("", Some(2)));
+    assert_eq!(
+        issues[0].message,
+        "mapping values are not allowed in this context"
+    );
+    assert!(issues[0].file.ends_with("runes/qsIt.yaml"));
+}
+
+#[test]
+fn a_key_written_twice_is_refused_at_its_second_line() {
+    let text = MINIMAL_RUNE.replace("    motion: sole\n", "    motion: sole\n    motion: sole\n");
+    let issue = it(&text).issue("already in this mapping");
+    assert_eq!(
+        issue.message,
+        "the key 'motion' is already in this mapping, at line 8"
+    );
+    assert_eq!(
+        (issue.path.as_str(), issue.line, issue.reader),
+        ("stances.sole", Some(9), true)
+    );
+}
+
+#[test]
+fn what_the_two_yaml_versions_read_differently_is_refused_at_its_line() {
+    let refused = |old: &str, new: &str| {
+        let issues = it(&MINIMAL_RUNE.replace(old, new)).issues();
+        assert_eq!(issues.len(), 1, "{issues:#?}");
+        let issue = issues[0].clone();
+        assert!(issue.reader && issue.file.ends_with("runes/qsIt.yaml"));
+        (issue.message, issue.line)
+    };
+    let exit = "baseline: {x: 1, unjoined: safe}";
+    assert_eq!(
+        refused(exit, "baseline: {x: 010, unjoined: safe}"),
+        (
+            "the integer 010 has a leading zero: write it without leading zeros, or quoted if a string is meant"
+                .to_string(),
+            Some(20)
+        )
+    );
+    assert_eq!(
+        refused(exit, "baseline: {x: 18446744073709551616, unjoined: safe}"),
+        (
+            "the integer 18446744073709551616 is outside the 64-bit range".to_string(),
+            Some(20)
+        )
+    );
+    assert_eq!(
+        refused(exit, "baseline: {x: !!int 1, unjoined: safe}"),
+        (
+            "the tag !!int is not allowed: write the value without it".to_string(),
+            Some(20)
+        )
+    );
+    assert_eq!(
+        refused("rune: qsIt\n", "%YAML 1.2\n---\nrune: qsIt\n"),
+        (
+            "the directive '%YAML 1.2' is not allowed: remove it".to_string(),
+            Some(1)
+        )
+    );
+}
+
+#[test]
+fn an_expansion_past_the_node_budget_is_one_issue() {
+    let laughs = (1..9).fold(
+        format!("{MINIMAL_RUNE}x0: &x0 [x, x, x, x, x, x, x, x, x, x]\n"),
+        |text, level| {
+            let refs = vec![format!("*x{}", level - 1); 10].join(", ");
+            format!("{text}x{level}: &x{level} [{refs}]\n")
+        },
+    );
+    let issues = it(&laughs).issues();
+    assert_eq!(issues.len(), 1, "{issues:#?}");
+    assert_eq!(
+        issues[0].message,
+        format!(
+            "the document's aliases expand it past {} nodes",
+            ams_spec::yaml::MAX_NODES
+        )
+    );
+    assert!(issues[0].reader);
+}
+
+#[test]
+fn a_ledger_the_reader_refuses_is_its_one_issue() {
+    let registry = format!("{MINIMAL_REGISTRY}{LIGATURE_REGISTRY_LINE}");
+    let text = with_policy(
+        "  contract:\n  - {exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}\n",
+    );
+    for ledger in ["- [\n", "- a\n- a: 1\n  a: 2\n"] {
+        let issues = Store::new(&[("qsIt", &text), ("qsDay_qsIt", LIGATURE)], &registry)
+            .with_ledger(ledger)
+            .issues();
+        assert_eq!(issues.len(), 1, "{issues:#?}");
+        assert!(issues[0].reader && issues[0].file.ends_with("ligature-omissions.yaml"));
+    }
+}
+
+#[test]
+fn scalars_read_by_the_yaml_1_2_core_schema() {
+    let yes = MINIMAL_RUNE.replace("baseline: {x: 0}", "baseline: {x: 0, selectable: yes}");
+    let issue = it(&yes).issue("expected boolean");
+    assert_eq!(
+        (issue.path.as_str(), issue.message.as_str()),
+        (
+            "stances.sole.surface.entries.baseline.selectable",
+            "expected boolean, got str ('yes')"
+        )
+    );
+    let octal = MINIMAL_RUNE.replace(
+        "baseline: {x: 1, unjoined: safe}",
+        "baseline: {x: 0o12, unjoined: safe}",
+    );
+    let spec = it(&octal).spec();
+    let row = spec
+        .runes
+        .get("qsIt")
+        .unwrap()
+        .stances
+        .get("sole")
+        .unwrap()
+        .surface
+        .exits
+        .get("baseline")
+        .unwrap()
+        .clone();
+    assert_eq!(row.x, 10);
+    let underscored = MINIMAL_RUNE.replace(
+        "baseline: {x: 1, unjoined: safe}",
+        "baseline: {x: 1_0, unjoined: safe}",
+    );
+    assert_eq!(
+        it(&underscored).issue("expected integer").message,
+        "expected integer, got str ('1_0')"
+    );
+    let dated =
+        with_policy("  prefer:\n  - {stance: sole, when: {word: initial}, why: 2001-12-14}\n");
+    it(&dated).spec();
+    let merged = MINIMAL_RUNE.replace(
+        "baseline: {x: 1, unjoined: safe}",
+        "baseline: {<<: {x: 1}, unjoined: safe}",
+    );
+    assert!(
+        it(&merged)
+            .issue("unknown key '<<'")
+            .path
+            .ends_with("exits.baseline.<<")
+    );
+}
+
+#[test]
+fn the_switch_narrows_to_exactly_the_named_runes() {
+    let registry = format!("{MINIMAL_REGISTRY}{LIGATURE_REGISTRY_LINE}");
+    let store = Store::new(
+        &[("qsIt", MINIMAL_RUNE), ("qsDay_qsIt", LIGATURE)],
+        &registry,
+    );
+    let refuse = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        narrowed(store.spec(), &names).unwrap_err().to_string()
+    };
+    assert_eq!(refuse(&[]), "AMS_RUNES: names no runes");
+    assert_eq!(
+        refuse(&["qsIt", "qsNope"]),
+        "AMS_RUNES: names runes the store does not hold: qsNope"
+    );
+    assert_eq!(
+        refuse(&["qsDay_qsIt"]),
+        "AMS_RUNES: names ligatures without every component they name: qsDay_qsIt"
+    );
+    let small = narrowed(store.spec(), &["qsIt".to_string()]).unwrap();
+    assert!(small.narrowed);
+    assert_eq!(small.runes.keys().collect::<Vec<_>>(), ["qsIt"]);
+    let alone = Store::new(&[("qsIt", MINIMAL_RUNE)], MINIMAL_REGISTRY);
+    assert!(
+        !narrowed(alone.spec(), &["qsIt".to_string()])
+            .unwrap()
+            .narrowed
+    );
+}
+
+#[test]
+fn a_file_the_reader_refuses_is_one_issue_and_the_others_still_load() {
+    let dangling = MINIMAL_RUNE.replace("motion: sole", "motion: pole");
+    let store = Store::new(
+        &[("qsIt", &dangling), ("qsMay", "rune: qsMay\n  bad: [\n")],
+        MINIMAL_REGISTRY,
+    );
+    let issues = store.issues();
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.file.ends_with("qsMay.yaml") && issue.path.is_empty())
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.message.contains("not in the ductus"))
+    );
+    assert!(
+        !issues
+            .iter()
+            .any(|issue| issue.message.contains("must be a YAML mapping"))
+    );
+}

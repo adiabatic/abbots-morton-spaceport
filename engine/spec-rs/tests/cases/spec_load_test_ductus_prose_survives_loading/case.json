@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_ductus_prose_survives_loading",
+ "omissions": false
+}

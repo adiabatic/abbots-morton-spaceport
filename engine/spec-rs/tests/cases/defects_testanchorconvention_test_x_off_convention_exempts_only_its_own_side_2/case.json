@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_defects.py::TestAnchorConvention::test_x_off_convention_exempts_only_its_own_side",
+ "omissions": false
+}

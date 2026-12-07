@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_family_lists_in_code_point_order_load[{family: [qsDay, qsIt], then: {family: [qsMay, qsIt]}}]",
+ "omissions": false
+}

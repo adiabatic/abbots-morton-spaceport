@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_cosmetic.py::TestTheLoader::test_a_cosmetic_record_loads_with_its_drawing_and_provenance",
+ "omissions": false
+}

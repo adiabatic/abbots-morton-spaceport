@@ -1,0 +1,12 @@
+heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
+boundary_tokens:
+  space: {codepoint: 0x0020, splits_runs: true}
+features:
+  ss04: {kind: capability, description: "test capability"}
+  ss06: {kind: taste, description: "test cosmetic", overlay: cosmetic}
+predicate_classes:
+  can-enter-at-baseline: {can_enter_at: baseline}
+families:
+  qsDay: {codepoint: 0xE653}
+  qsMay: {codepoint: 0xE665}
+  qsIt: {codepoint: 0xE670}

@@ -1,0 +1,27 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:8 at stances.sole.motion: stance 'sole' names motion 'pole', which is not in the ductus\nrunes/qsIt.yaml:4 at ductus.sole: motion 'sole' is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus\nrunes/qsIt.yaml:23 at policy.refuse[0].when.right.family: unknown family 'qsBogus'; every family reference must resolve against the registry",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.motion",
+    "line": 8,
+    "message": "stance 'sole' names motion 'pole', which is not in the ductus"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.sole",
+    "line": 4,
+    "message": "motion 'sole' is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.refuse[0].when.right.family",
+    "line": 23,
+    "message": "unknown family 'qsBogus'; every family reference must resolve against the registry"
+   }
+  ]
+ }
+}

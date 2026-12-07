@@ -1,0 +1,21 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:26 at policy.pad_left[0]: pad_left pads 'sole''s one bitmap, so the stance may not declare bitmaps:\nrunes/qsIt.yaml:18 at stances.sole.bitmaps.wide.bitmap: a sibling drawing redraws stance 'sole' and keeps its 6 rows and y_offset 0; this one has 1 rows at y_offset 0",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.pad_left[0]",
+    "line": 26,
+    "message": "pad_left pads 'sole''s one bitmap, so the stance may not declare bitmaps:"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.bitmaps.wide.bitmap",
+    "line": 18,
+    "message": "a sibling drawing redraws stance 'sole' and keeps its 6 rows and y_offset 0; this one has 1 rows at y_offset 0"
+   }
+  ]
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_a_non_ascii_index_in_a_replacement_is_refused_at_load",
+ "omissions": false
+}

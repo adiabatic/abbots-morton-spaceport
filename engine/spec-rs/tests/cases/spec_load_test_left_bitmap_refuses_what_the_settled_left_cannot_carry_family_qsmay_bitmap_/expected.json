@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay.yaml:30 at policy.extend[0].when.left.bitmap: bitmap 'climbing-loop': qsMay is not a modeled rune",
+  "issues": [
+   {
+    "file": "runes/qsDay.yaml",
+    "path": "policy.extend[0].when.left.bitmap",
+    "line": 30,
+    "message": "bitmap 'climbing-loop': qsMay is not a modeled rune"
+   }
+  ]
+ }
+}

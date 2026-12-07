@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_unknown_class",
+ "omissions": false
+}

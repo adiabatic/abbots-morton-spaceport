@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:24 at policy.contract[1].when.right.family: policy.contract[1] repeats policy.contract[0] but for its when.right.family: a rune keeps one record per shape, so add qsTea, qsMay to policy.contract[0].when.right.family and delete this record",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.contract[1].when.right.family",
+    "line": 24,
+    "message": "policy.contract[1] repeats policy.contract[0] but for its when.right.family: a rune keeps one record per shape, so add qsTea, qsMay to policy.contract[0].when.right.family and delete this record"
+   }
+  ]
+ }
+}

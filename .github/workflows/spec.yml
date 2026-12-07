@@ -1,0 +1,43 @@
+name: Spec loader checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - 'engine/spec-rs/**'
+      - 'engine/schema/**'
+      - '.github/workflows/spec.yml'
+  pull_request:
+    paths:
+      - 'engine/spec-rs/**'
+      - 'engine/schema/**'
+      - '.github/workflows/spec.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spec-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The crate's fmt, clippy and test gate, on each platform the fleet builds on. The crate's tests read the JSON Schema files under engine/schema/ beside the crate's own sources. One platform's failure leaves the other's run to finish, so a run says which of them fail.
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      # Pinned so that a new clippy release cannot fail the gate on code nobody touched.
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.100.0
+
+      - name: Run the spec loader gate
+        run: make spec-check

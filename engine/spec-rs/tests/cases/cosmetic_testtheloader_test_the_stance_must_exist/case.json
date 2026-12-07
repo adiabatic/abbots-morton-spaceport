@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_cosmetic.py::TestTheLoader::test_the_stance_must_exist",
+ "omissions": false
+}

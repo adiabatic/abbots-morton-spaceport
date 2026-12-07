@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:16 at policy.order[0]: order names unknown stance 'bogus'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.order[0]",
+    "line": 16,
+    "message": "order names unknown stance 'bogus'"
+   }
+  ]
+ }
+}

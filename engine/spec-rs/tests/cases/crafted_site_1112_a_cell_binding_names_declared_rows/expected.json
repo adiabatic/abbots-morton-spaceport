@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:15 at stances.sole.surface.cells[0].entry: cell binding references entry 'top', but 'sole' declares no entry row at 'top'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.cells[0].entry",
+    "line": 15,
+    "message": "cell binding references entry 'top', but 'sole' declares no entry row at 'top'"
+   }
+  ]
+ }
+}

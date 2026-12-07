@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:16 at cosmetic[0].y_offset: the cosmetic drawing's y_offset -3 differs from stance 'sole''s 0",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "cosmetic[0].y_offset",
+    "line": 16,
+    "message": "the cosmetic drawing's y_offset -3 differs from stance 'sole''s 0"
+   }
+  ]
+ }
+}

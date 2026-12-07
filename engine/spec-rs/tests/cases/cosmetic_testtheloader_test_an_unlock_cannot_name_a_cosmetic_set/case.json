@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_cosmetic.py::TestTheLoader::test_an_unlock_cannot_name_a_cosmetic_set",
+ "omissions": false
+}

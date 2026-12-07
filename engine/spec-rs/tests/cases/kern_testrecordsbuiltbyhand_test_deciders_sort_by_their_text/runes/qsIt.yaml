@@ -1,0 +1,56 @@
+rune: qsIt
+codepoint: 58992
+ductus:
+  sole: The sole motion.
+stances:
+  sole:
+    bitmap:
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    surface:
+      entries:
+        baseline:
+          x: 0
+      exits:
+        baseline:
+          x: 1
+          unjoined: safe
+    motion: sole
+kern:
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1
+- right:
+    family: qsTea
+  by: -1

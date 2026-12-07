@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:21 at stances.sole.bitmaps.reach.bitmap: a sibling drawing redraws stance 'sole' and keeps its 9 rows and y_offset -3; this one has 9 rows at y_offset 0",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.bitmaps.reach.bitmap",
+    "line": 21,
+    "message": "a sibling drawing redraws stance 'sole' and keeps its 9 rows and y_offset -3; this one has 9 rows at y_offset 0"
+   }
+  ]
+ }
+}

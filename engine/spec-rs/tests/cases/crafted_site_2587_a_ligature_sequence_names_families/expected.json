@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:13 at families.qsDay_qsIt.sequence[1]: unknown family 'qsBogus' in ligature sequence",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "families.qsDay_qsIt.sequence[1]",
+    "line": 13,
+    "message": "unknown family 'qsBogus' in ligature sequence"
+   }
+  ]
+ }
+}

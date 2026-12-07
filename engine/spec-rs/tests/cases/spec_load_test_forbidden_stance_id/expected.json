@@ -1,0 +1,57 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:4 at ductus.before-day: matches a forbidden form\nrunes/qsIt.yaml:7 at stances.before-day: matches a forbidden form\nrunes/qsIt.yaml:8 at stances.before-day.motion: matches a forbidden form\nrunes/qsIt.yaml:7 at stances.before-day: stance ID 'before-day' matches the forbidden pattern (before|after|noentry|noexit|nonjoining|ss[0-9]); stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)\nrunes/qsIt.yaml:8 at stances.before-day.motion: motion name 'before-day' matches the forbidden pattern (before|after|noentry|noexit|nonjoining|ss[0-9]); stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)\nrunes/qsIt.yaml:4 at ductus.before-day: motion name 'before-day' matches the forbidden pattern (before|after|noentry|noexit|nonjoining|ss[0-9]); stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)\nrunes/qsIt.yaml:7 at stances.before-day: single-stance rune must name its only stance 'sole' (the reserved name for one-stance runes; the pen-motion label lives in the ductus prose), not 'before-day'\nrunes/qsIt.yaml:4 at ductus.before-day: single-motion ductus must name its only motion 'sole' (the reserved name for one-motion runes; the pen-motion label lives in the ductus prose), not 'before-day'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.before-day",
+    "line": 4,
+    "message": "matches a forbidden form"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.before-day",
+    "line": 7,
+    "message": "matches a forbidden form"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.before-day.motion",
+    "line": 8,
+    "message": "matches a forbidden form"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.before-day",
+    "line": 7,
+    "message": "stance ID 'before-day' matches the forbidden pattern (before|after|noentry|noexit|nonjoining|ss[0-9]); stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.before-day.motion",
+    "line": 8,
+    "message": "motion name 'before-day' matches the forbidden pattern (before|after|noentry|noexit|nonjoining|ss[0-9]); stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.before-day",
+    "line": 4,
+    "message": "motion name 'before-day' matches the forbidden pattern (before|after|noentry|noexit|nonjoining|ss[0-9]); stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.before-day",
+    "line": 7,
+    "message": "single-stance rune must name its only stance 'sole' (the reserved name for one-stance runes; the pen-motion label lives in the ductus prose), not 'before-day'"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.before-day",
+    "line": 4,
+    "message": "single-motion ductus must name its only motion 'sole' (the reserved name for one-motion runes; the pen-motion label lives in the ductus prose), not 'before-day'"
+   }
+  ]
+ }
+}

@@ -1,0 +1,42 @@
+rune: qsDay_qsIt
+ductus:
+  full: A full stroke.
+  half: A half stroke.
+stances:
+  full:
+    motion: full
+    bitmap:
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    surface:
+      entries:
+        baseline:
+          x: 0
+      exits:
+        baseline:
+          x: 3
+          unjoined: safe
+  half:
+    motion: half
+    bitmap:
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    surface:
+      entries:
+        baseline:
+          x: 0
+      exits:
+        baseline:
+          x: 3
+          unjoined: safe
+sequence:
+- qsDay
+- qsIt

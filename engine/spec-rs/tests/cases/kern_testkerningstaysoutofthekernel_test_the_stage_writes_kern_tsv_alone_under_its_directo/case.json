@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern.py::TestKerningStaysOutOfTheKernel::test_the_stage_writes_kern_tsv_alone_under_its_directory",
+ "omissions": false
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_cosmetic.py::TestTheLoader::test_the_drawing_keeps_its_stance_size",
+ "omissions": false
+}
