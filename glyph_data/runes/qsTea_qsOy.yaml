@@ -88,6 +88,8 @@ policy:
       This is the ·It-then-·No exception in qsOy.policy.prefer[0], but for ·Tea+Oy.
   groups: {}
 kern:
+- {right: {family: qsSee, stance: straighter}, by: -1}
+- {right: {family: qsSee, stance: straightest}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -1}
 - {right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsEt}, by: 0}

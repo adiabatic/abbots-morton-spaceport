@@ -242,4 +242,6 @@ policy:
       - {family: qsUtter}
 kern:
 - {stance: loop, entry: x-height, right: {family: qsThaw}, by: -2}
+- {stance: loop, entry: x-height, right: {family: qsSee, stance: straighter}, by: -1}
+- {stance: loop, entry: x-height, right: {family: qsSee, stance: straightest}, by: -1}
 - {stance: loop, entry: x-height, right: {family: qsAwe}, by: -1}

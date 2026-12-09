@@ -69,6 +69,8 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {right: {family: qsSee, stance: straighter}, by: -1}
+- {right: {family: qsSee, stance: straightest}, by: -1}
 - {right: {family: qsEt}, by: -1}
 - {right: {family: qsEight}, by: -1}
 - {right: {family: qsAwe}, by: -1}

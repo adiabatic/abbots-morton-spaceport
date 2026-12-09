@@ -67,6 +67,8 @@ policy:
 kern:
 - {right: {family: qsPea}, by: -1}
 - {right: {family: qsTea_qsOy}, by: -1}
+- {right: {family: qsSee, stance: straighter}, by: -1}
+- {right: {family: qsSee, stance: straightest}, by: -1}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsEt}, by: -1}
 - {right: {family: qsEight}, by: -1}

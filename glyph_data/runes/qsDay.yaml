@@ -190,6 +190,10 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsPea}, by: -3}
+- {stance: full, right: {family: qsSee, stance: straighter}, by: -1}
+- {stance: full, right: {family: qsSee, stance: straightest}, by: -1}
+- {stance: half, right: {family: qsSee, stance: straighter}, by: -1}
+- {stance: half, right: {family: qsSee, stance: straightest}, by: -1}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsEt}, by: -2}
 - {right: {family: qsEight}, by: -3}

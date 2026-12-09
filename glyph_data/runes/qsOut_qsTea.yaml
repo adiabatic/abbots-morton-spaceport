@@ -67,6 +67,10 @@ kern:
 - {stance: sole, entry: baseline, right: {family: qsVie}, by: -1}
 - {stance: sole, entry: none, right: {family: qsVie}, by: -1}
 - {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsVie}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsSee, stance: curled-over}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsSee, stance: normal}, by: -1}
+- {stance: sole, entry: none, right: {family: qsSee, stance: curled-over}, by: -1}
+- {stance: sole, entry: none, right: {family: qsSee, stance: normal}, by: -1}
 - {stance: sole, entry: baseline, right: {family: qsNo, stance: flipped}, by: -1}
 - {stance: sole, entry: none, right: {family: qsNo, stance: flipped}, by: -1}
 - {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsNo, stance: flipped}, by: -1}

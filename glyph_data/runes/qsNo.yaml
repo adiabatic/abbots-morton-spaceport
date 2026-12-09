@@ -210,6 +210,10 @@ kern:
 - {stance: flipped, right: {family: qsTea_qsOy}, by: -1}
 - {right: {family: qsThey}, by: -1}
 - {stance: flipped, right: {family: qsThey}, by: 0}
+- {stance: flipped, right: {family: qsSee, stance: straighter}, by: -1}
+- {stance: flipped, right: {family: qsSee, stance: straightest}, by: -1}
+- {stance: loop, right: {family: qsSee, stance: curled-over}, by: -1}
+- {stance: loop, right: {family: qsSee, stance: normal}, by: -1}
 - {stance: flipped, right: {family: qsJay}, by: -1}
 - {stance: flipped, right: {family: qsYe}, by: -1}
 - {right: {family: qsWay}, by: -2}

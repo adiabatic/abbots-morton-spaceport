@@ -70,6 +70,8 @@ kern:
 - {right: {family: qsPea, stance: full}, by: -3}
 - {right: {family: qsPea, stance: half, exit: x-height}, by: -3}
 - {right: {family: qsPea, stance: half, exit: y6}, by: -3}
+- {right: {family: qsSee, stance: straighter}, by: -1}
+- {right: {family: qsSee, stance: straightest}, by: -2}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsEt}, by: -2}
 - {right: {family: qsEight}, by: -2}
