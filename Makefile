@@ -202,9 +202,13 @@ draft-release:
 woff2: all
 	find site -maxdepth 1 -name '*.otf' -print0 | xargs -0 -n1 -P "$$(uv run python -c 'from engine.tools.memory_budget import usable_cores; print(usable_cores())')" woff2_compress
 
-# Deletes what `make all` and `make woff2` publish into site/ (the six fonts, Junior's feature files, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. Leaves engine/out/ in place.
+# Deletes what `make all` and `make woff2` publish into site/ (the six fonts, Junior's feature files, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. In each crate's target/ it deletes the debug profile that `cargo test` and clippy build (the *-check targets), the rustdoc output, the tests' scratch directories, and the kernel's snapshot-remake/ target (`REMAKE_CARGO_TARGET` in engine/review/accept.py), and keeps release/ whole: every caller of a crate's binary runs `cargo build --release` first, and without release/'s intermediates that build would compile the crate from scratch. It keeps the sweep crate's harfbuzz/ too, the pinned source its build compiles. Leaves engine/out/ in place.
 clean:
 	find . -type d -name __pycache__ -not -path './.uv-cache/*' -not -path './.venv/*' -exec rm -rf {} +
 	find . -type f \( -name '*.pyc' -o -name '*.pyo' \) -not -path './.uv-cache/*' -not -path './.venv/*' -delete
 	rm -rf .pytest_cache .ruff_cache
 	rm -f site/AbbotsMortonSpaceport*.otf site/AbbotsMortonSpaceport*.fea site/DepartureMono-Regular.otf site/*.woff2 site/print.pdf
+	for crate in kernel sweep build spec; do \
+		target=engine/$$crate-rs/target; \
+		rm -rf $$target/debug $$target/doc $$target/.rustdoc_fingerprint.json $$target/test-scratch $$target/tmp $$target/snapshot-remake; \
+	done
