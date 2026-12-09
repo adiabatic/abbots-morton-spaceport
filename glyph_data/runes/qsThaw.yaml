@@ -89,6 +89,7 @@ kern:
 - {right: {family: qsWay, stance: half}, by: -2}
 - {right: {family: qsMay}, by: -1}
 - {right: {family: qsMay, stance: grounded-loop}, by: 0}
+- {right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -1}
 - {right: {family: qsEat}, by: -1}
 - {right: {family: qsAt}, by: -1}

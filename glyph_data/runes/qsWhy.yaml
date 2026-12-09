@@ -117,6 +117,7 @@ kern:
 - {right: {family: qsWay}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -2}
 - {right: {family: qsWhy}, by: -1}
+- {right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -1}
 - {right: {family: qsAh}, by: -1}
 - {right: {family: qsOut}, by: -1}

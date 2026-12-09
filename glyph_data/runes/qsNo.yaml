@@ -219,5 +219,6 @@ kern:
 - {right: {family: qsWay}, by: -2}
 - {stance: flipped, right: {family: qsWay, stance: full}, by: 0}
 - {stance: loop, right: {family: qsWay, stance: half}, by: -3}
+- {stance: loop, right: {family: qsLow}, by: -1}
 - {stance: flipped, right: {family: qsEt}, by: -1}
 - {stance: flipped, right: {family: qsOy}, by: -1}

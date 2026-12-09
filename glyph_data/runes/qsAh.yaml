@@ -68,6 +68,7 @@ kern:
 - {right: {family: qsSee, stance: curled-over}, by: -1}
 - {right: {family: qsSee, stance: normal}, by: -1}
 - {right: {family: qsIng}, by: -1}
+- {right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -2}
 - {right: {family: qsAt}, by: -3}
 - {right: {family: qsAh}, by: -3}
