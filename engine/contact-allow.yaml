@@ -782,13 +782,13 @@
 - signature: dangle:qsSee.normal.en-y0:exit:top
   why: ·See entered at the baseline keeps the same crest on a declined exit.
 - signature: dangle:qsSee.normal.en-y0.en-con-1:exit:top
-  why: ·See entered at the baseline with its entry a pixel shorter, after ·No.alt, keeps the same crest on a declined exit.
+  why: ·See entered at the baseline with its entry a pixel shorter, after ·No.alt or ·Et, keeps the same crest on a declined exit.
 - signature: dangle:qsSee.normal.locked:exit:top
   why: The ZWNJ-locked copy of ·See's crest; identical drawing.
 - signature: dangle:qsSee_qsUtter.sole:exit:x-height
   why: The ligature's x-height bar is drawn in every context, and the old font has no unjoined form of ·See·Utter, so a declined exit keeps it.
 
-# ·See·Pea joins at y6 in the old font (baseline row E65A:E650, junction y6). The curled-over crest's hook at y7, one row above the junction, is one column left of ·Pea's left side, an off-junction contact the old font also draws. There is one signature per curled-over variant (bare, entered, entered with the baseline entry extension after ·Ye, two pixels after the loop and three after the climbing loop, entered with the baseline entry a pixel shorter after ·No.alt, ZWNJ-locked) and ·Pea follower (full and half, with and without their onward exits).
+# ·See·Pea joins at y6 in the old font (baseline row E65A:E650, junction y6). The curled-over crest's hook at y7, one row above the junction, is one column left of ·Pea's left side, an off-junction contact the old font also draws. There is one signature per curled-over variant (bare, entered, entered with the baseline entry extension after ·Ye, two pixels after the loop and three after the climbing loop, entered with the baseline entry a pixel shorter after ·No.alt or ·Et, ZWNJ-locked) and ·Pea follower (full and half, with and without their onward exits).
 - signature: contact:qsSee.curled-over.en-y0.ex-y6:qsPea.full.en-y6:y7
 - signature: contact:qsSee.curled-over.en-y0.ex-y6:qsPea.full.en-y6.ex-y0:y7
 - signature: contact:qsSee.curled-over.en-y0.ex-y6:qsPea.half.en-y6.ex-y5:y7

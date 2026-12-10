@@ -184,12 +184,18 @@ policy:
     entry: baseline
     by: 1
     when:
-      left: {family: qsNo}
+      left:
+        family:
+        - qsNo
+        - qsEt
   - stance: curled-over
     entry: baseline
     by: 1
     when:
-      left: {family: qsNo}
+      left:
+        family:
+        - qsNo
+        - qsEt
   resolve: []
   groups: {}
 kern:
