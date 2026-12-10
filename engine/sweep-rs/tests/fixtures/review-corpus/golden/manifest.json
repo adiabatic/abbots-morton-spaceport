@@ -1,0 +1,146 @@
+{
+ "format": "ams-review-manifest/2",
+ "mode": "table-diff",
+ "generated_at": "2026-10-11T08:52:00Z",
+ "repo_head": "unknown",
+ "inputs_fingerprint": {
+  "snapshot": "6cf7630500a150612e83f94b7433c7efb06c54c8fa615f123f7d7a471c8b7431",
+  "tables": null,
+  "font_inputs": "font-inputs",
+  "review_code": "review-code",
+  "static": "static",
+  "accept_sweep": "9e14762eeb3bdcf52df5a9ba5f31013088f5638e4583bd193facecb0dada3e3d"
+ },
+ "source": {
+  "snapshot": "snapshot",
+  "new": "new"
+ },
+ "baseline": {
+  "commit": null,
+  "taken_at": "2026-12-01T00:00:00Z",
+  "digest": "af1427d680f6ea3709659de4b67fec924193c3f95661ee9d41a07f4de099d939",
+  "present": true
+ },
+ "fonts": {
+  "before": {
+   "file": "fonts/before.otf",
+   "family": "AMS Review Before",
+   "source": "snapshot/Senior-Regular.otf",
+   "sha256": "8b13f54881e4e6ab8b5422ff767216fb1cfac799f16dc77dd70b29b124c4cbe9",
+   "upem": 1000
+  },
+  "after": {
+   "file": "fonts/after.otf",
+   "family": "AMS Review After",
+   "source": "new/Senior-Regular.otf",
+   "sha256": "4cf01bcb07b2776892f42e1cb7942a8a738fc84f526a32fdc2027b73a651320b",
+   "upem": 1000
+  }
+ },
+ "alphabet": {
+  "built": 44,
+  "total": 44
+ },
+ "configs": [
+  "default",
+  "ss03",
+  "ss04",
+  "ss05",
+  "ss03+ss05",
+  "ss07"
+ ],
+ "feature_descriptions": {
+  "ss03": "let letters join to a full-size \u00b7Tea at the x-height",
+  "ss04": "allow \u00b7It to join at the baseline on both sides",
+  "ss05": "allow \u00b7Tea to join at the baseline on both sides",
+  "ss06": "use gapped \u00b7Owe (doesn\u2019t connect at the top)",
+  "ss07": "allow \u00b7Owe\u00b7Day to join at the x-height again",
+  "ss10": "suppress all joins for the wrapped letter(s)"
+ },
+ "batch_size": 300,
+ "human_unit_ids": [
+  "u-SGrvrMgGZTu"
+ ],
+ "totals": {
+  "units": 7,
+  "rows": 7,
+  "batches": 1
+ },
+ "machine_approved": {
+  "units": 3,
+  "rows": 7,
+  "method": "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u2014 the placed ink is identical under every config, so only glyph names differ.",
+  "by_class": {
+   "glyphs": 2,
+   "kerning": 1
+  },
+  "checks": {
+   "ink_identical": {
+    "units": 3,
+    "rows": 3,
+    "method": "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u2014 the placed ink is identical under every config, so only glyph names differ."
+   },
+   "picture_identical": {
+    "units": 0,
+    "rows": 0,
+    "method": "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u2014 both fonts paint exactly the same pixels under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement."
+   }
+  }
+ },
+ "table_rows": {},
+ "font_changes": {
+  "glyphs": {
+   "anchors": 2,
+   "outline": 1
+  },
+  "kern": {
+   "added": 2,
+   "changed": 1,
+   "removed": 1
+  }
+ },
+ "classes": [
+  {
+   "id": "glyphs",
+   "title": "Glyphs",
+   "summary": "A glyph draws differently than in the accepted build: its outline, its advance and sidebearing, or its cursive anchors moved, with the tables unchanged.",
+   "section": "open-questions",
+   "no_verdict": false,
+   "why": "Each unit is one glyph both fonts have whose drawing differs, shown in the shortest certificate that settles to it, else its code point alone, else a kerning-inventory text that holds it. Glyphs outside Quikscript are listed under the group non-quikscript.",
+   "unit_count": 3,
+   "row_count": 3,
+   "machine_approved_count": 2,
+   "machine_checks": {
+    "ink_identical": 2,
+    "picture_identical": 0
+   },
+   "shards": [
+    "units/glyphs.json"
+   ],
+   "batches": [
+    0
+   ]
+  },
+  {
+   "id": "kerning",
+   "title": "Kerning",
+   "summary": "A facing pair is kerned by another value than in the accepted build; judged in the kerning view.",
+   "section": "no-review-needed",
+   "no_verdict": true,
+   "why": "Each unit is one facing pair whose kern value moved, drawn with kerning on in its kerning-inventory text. Kern values are authored and judged in the kerning view (the header's Kerning button), so these take no verdict here.",
+   "unit_count": 4,
+   "row_count": 4,
+   "machine_approved_count": 1,
+   "machine_checks": {
+    "ink_identical": 1,
+    "picture_identical": 0
+   },
+   "shards": [
+    "units/kerning.json"
+   ],
+   "batches": []
+  }
+ ],
+ "build_command": "uv run python -m engine.review.build",
+ "serve_command": "uv run python -m engine.review.serve"
+}

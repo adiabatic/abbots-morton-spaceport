@@ -19,9 +19,11 @@ miniz_oxide = { version = "0.9", default-features = false, features = ["with-all
 serde = "1"
 # The head file's SHA-256 for the table diff (`table_diff.rs`), the version and features the kernel already links, so the lock gains no crate; the kernel's own wrapper is private to it.
 sha2 = { version = "0.11", default-features = false }
-# The pin checker's (`check-pins`): read-fonts reads the font's layout tables and CFF charset (`layout.rs`), skrifa draws a glyph's outline for the break-isolation check (`pin_check.rs`), with `std` alone of its features (it needs `std` or `libm` for its float arithmetic, and the checker shapes nothing through skrifa, so its `autohint_shaping` is left out).
+# The pin checker's (`check-pins`) and the review corpus's: read-fonts reads the font's layout tables and CFF charset (`layout.rs`) and evaluates the corpus's charstrings (`review_outline.rs`), skrifa draws a glyph's outline for the break-isolation check (`pin_check.rs`), with `std` alone of its features (it needs `std` or `libm` for its float arithmetic, and the checker shapes nothing through skrifa, so its `autohint_shaping` is left out).
 read-fonts = "0.47"
 skrifa = { version = "0.50", default-features = false, features = ["std"] }
+# SHA-1 for the review corpus's cluster ids and delta digests (`review_fragment.rs`, `review_ink.rs`), which hash a `repr` as `hashlib.sha1` does, from the RustCrypto family `sha2` is of, its `digest` already in the lock.
+sha1 = { version = "0.11", default-features = false }
 
 [build-dependencies]
 cc = "1"

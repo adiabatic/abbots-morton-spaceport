@@ -790,9 +790,21 @@ pub trait Shape {
     ) -> Result<(), String>;
 }
 
-/// The two fonts' shapers one worker opens.
-struct FontPair {
+/// The two fonts' shapers one worker opens, here and in the corpus build's scan (`review_units.rs`).
+pub(crate) struct FontPair {
     shapers: [hb::Shaper; 2],
+}
+
+impl FontPair {
+    /// Opens a shaper over each font at HarfBuzz's default cluster level.
+    pub(crate) fn open(before: &Path, after: &Path) -> Result<Self, String> {
+        Ok(Self {
+            shapers: [
+                hb::Shaper::open(before, ClusterLevel::MonotoneGraphemes)?,
+                hb::Shaper::open(after, ClusterLevel::MonotoneGraphemes)?,
+            ],
+        })
+    }
 }
 
 impl Shape for FontPair {
@@ -804,6 +816,22 @@ impl Shape for FontPair {
         out: &mut Vec<Glyph>,
     ) -> Result<(), String> {
         self.shapers[side].shape(text, features, out)
+    }
+}
+
+/// What `Shaper.shape` raises on in a shaped glyph, here and in the corpus build's runs (`review_ink.rs`): a nonzero y advance, a cluster below `last`, the one before it, and a glyph id outside an order of `glyphs` names.
+pub(crate) fn glyph_fault(glyph: &Glyph, last: Option<u32>, glyphs: usize) -> Option<String> {
+    if glyph.y_advance != 0 {
+        Some(format!("glyph id {} has a nonzero y advance", glyph.id))
+    } else if last.is_some_and(|last| glyph.cluster < last) {
+        Some(format!("cluster {} follows a greater one", glyph.cluster))
+    } else if glyph.id as usize >= glyphs {
+        Some(format!(
+            "glyph id {} is outside the font's glyph order",
+            glyph.id
+        ))
+    } else {
+        None
     }
 }
 
@@ -863,23 +891,7 @@ impl<S: Shape> Worker<S> {
             run.positions.clear();
             let order = &scan.gid_names[side];
             for glyph in &self.glyphs {
-                let fault = if glyph.y_advance != 0 {
-                    Some(format!("glyph id {} has a nonzero y advance", glyph.id))
-                } else if run
-                    .clusters
-                    .last()
-                    .is_some_and(|&last| glyph.cluster < last)
-                {
-                    Some(format!("cluster {} follows a greater one", glyph.cluster))
-                } else if glyph.id as usize >= order.len() {
-                    Some(format!(
-                        "glyph id {} is outside the font's glyph order",
-                        glyph.id
-                    ))
-                } else {
-                    None
-                };
-                if let Some(fault) = fault {
+                if let Some(fault) = glyph_fault(glyph, run.clusters.last().copied(), order.len()) {
                     return Err(format!(
                         "{}: shaping {} in the {} font: {fault}",
                         config.name,
@@ -1897,14 +1909,7 @@ pub fn answer(
         }
     }
     let scan = Scan::new(request)?;
-    let open = || -> Result<FontPair, String> {
-        Ok(FontPair {
-            shapers: [
-                hb::Shaper::open(before, ClusterLevel::MonotoneGraphemes)?,
-                hb::Shaper::open(after, ClusterLevel::MonotoneGraphemes)?,
-            ],
-        })
-    };
+    let open = || FontPair::open(before, after);
     Ok(write_answer(&run(&scan, workers, &open)?))
 }
 

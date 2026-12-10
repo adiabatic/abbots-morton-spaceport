@@ -1,0 +1,292 @@
+"""Write the inputs of `review-corpus`'s golden test (`engine/sweep-rs/tests/review_corpus.rs`) into `review-corpus/` beside this file: a snapshot that holds no configuration, so the table diff answers every one absent, and a build with no tables, whose fonts and kern tables differ.
+
+- `snapshot/`: `Senior-Regular.otf`, the four cursive lookups' font of `make_fonts.py`; `kern.tsv.gz`, a kern table of three pairs gzipped as `snapshot._gzip_copy` packs one; and `snapshot.json`, the record `snapshot.load` checks, its digest `snapshot._digest`'s.
+- `new/`: `Senior-Regular.otf`, the same font with ·C (`qsC`) a pixel taller and a lookup that moves ·A's and ·B's cursive anchors, which the junction classifier refuses; `kern.tsv`, the kern table with one value moved, one pair gone, one added, and one between two glyphs outside Quikscript; and `kern-inventory.json`, whose pairs are that table's rows, the first with a witness.
+- `static/`: two app files, one in a subdirectory, and a dot file the copy leaves out, and no `index.html`, so the build writes its placeholder.
+
+`engine/test_review_corpus.py` builds the same inputs with `build.build_table_diff` and holds the result to the golden corpus under `review-corpus/golden/`. Run it from the repository root, after a change to it, with `uv run python engine/sweep-rs/tests/fixtures/make_review_corpus.py`, then write the golden corpus again as `tests/review_corpus.rs` says.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+from fontTools.fontBuilder import FontBuilder
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[3]))
+
+import make_fonts  # noqa: E402
+
+from engine.review import snapshot  # noqa: E402
+
+OUT = HERE / "review-corpus"
+# The fonts' `head` creation and modification times, in seconds since 1904: the start of 2026.
+EPOCH = 3_849_984_000
+HEADER = "# kern table\nleading\tleading_side\tfollowing\tfollowing_side\tby\trecord\tconfigs\tmixed\n"
+OLD_KERN = [
+    ("qsPea", "qsPea", "qsTea", "qsTea", -1, "glyph_data/runes/qsPea.yaml:kern[0]", "default,ss03", ""),
+    ("qsTea", "qsTea", "qsPea", "qsPea", 2, "", "default,ss03,ss04,ss05,ss03+ss05,ss07", ""),
+    ("qsDay", "qsDay", "qsDay", "qsDay", 0, "", "default", ""),
+]
+NEW_KERN = [
+    ("qsPea", "qsPea", "qsTea", "qsTea", -2, "glyph_data/runes/qsPea.yaml:kern[0]", "default,ss03", ""),
+    ("qsDay", "qsDay", "qsKey", "qsKey", 1, "glyph_data/runes/qsDay.yaml:kern[2]", "ss04", ""),
+    ("exclam", "exclam", "exclam", "exclam", 1, "", "default,ss03,ss04,ss05,ss03+ss05,ss07,ss10", ""),
+]
+MOVED = "lookup moved {\n    pos cursive qsA <anchor 0 250> <anchor 500 250>;\n    pos cursive qsB <anchor 0 300> <anchor NULL>;\n} moved;\n"
+
+
+def _save(builder: FontBuilder, path: Path) -> None:
+    """Save the font with its `head` times fixed, so the fixtures are the same bytes each time they are written."""
+    head = builder.font["head"]
+    head.created = head.modified = EPOCH  # pyright: ignore[reportAttributeAccessIssue]
+    builder.font.recalcTimestamp = False
+    builder.save(str(path))
+
+
+def _font(path: Path, taller: bool) -> None:
+    letters = [
+        (name, point, (50, 0, 300, 300) if taller and name == "qsC" else box)
+        for name, point, box in make_fonts.LETTERS
+    ]
+    order = [".notdef", *(name for name, _, _ in letters), *(copy for copy, _, _ in make_fonts.COPIES)]
+    charstrings = {".notdef": make_fonts._charstring(None, make_fonts.ADVANCE)}
+    metrics = {".notdef": (make_fonts.ADVANCE, 0)}
+    for name, _, box in letters:
+        charstrings[name] = make_fonts._charstring(box, make_fonts.ADVANCE)
+        metrics[name] = (make_fonts.ADVANCE, box[0])
+    for copy, box, advance in make_fonts.COPIES:
+        charstrings[copy] = make_fonts._charstring(box, advance)
+        metrics[copy] = (advance, box[0])
+    builder = FontBuilder(make_fonts.UPEM, isTTF=False)
+    builder.setupGlyphOrder(order)
+    builder.setupCharacterMap({point: name for name, point, _ in letters})
+    builder.setupCFF("PinFixture", {"FullName": "Pin Fixture"}, charstrings, {})
+    builder.setupHorizontalMetrics(metrics)
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable({"familyName": "Pin Fixture", "styleName": "Regular"})
+    builder.setupOS2()
+    builder.setupPost()
+    fea = make_fonts.FOUR + make_fonts.FEATURE + make_fonts.SS01
+    if taller:
+        fea = (
+            make_fonts.FOUR
+            + MOVED
+            + make_fonts.FEATURE.replace("lookup y8;", "lookup moved;")
+            + make_fonts.SS01
+        )
+    addOpenTypeFeaturesFromString(builder.font, fea)
+    _save(builder, path)
+
+
+def _table(rows) -> str:
+    return HEADER + "".join("\t".join(map(str, row)) + "\n" for row in rows)
+
+
+# The shapes font's glyphs, each a Type 2 program: a contour closed by an explicit line back to its start, a lone `moveTo` before a contour and one at the end, a line of no length, lines with no `moveTo` before them, lines and curves of every operator the compile's specializer writes, a hinted glyph and one drawn through a local and a global subroutine.
+SHAPES = {
+    "closed": [
+        50,
+        0,
+        "rmoveto",
+        100,
+        0,
+        "rlineto",
+        0,
+        100,
+        "rlineto",
+        -100,
+        0,
+        "rlineto",
+        0,
+        -100,
+        "rlineto",
+        "endchar",
+    ],
+    "lone": [100, 100, "rmoveto", 50, 0, "rmoveto", 50, 0, "rlineto", 0, 50, "rlineto", "endchar"],
+    "trailing": [0, 0, "rmoveto", 100, 0, "rlineto", 0, 100, "rlineto", 10, 10, "rmoveto", "endchar"],
+    "zero": [0, 0, "rmoveto", 100, 0, "rlineto", 0, 0, "rlineto", 0, 100, "rlineto", "endchar"],
+    "nomove": [100, 0, "rlineto", 0, 100, "rlineto", "endchar"],
+    "lines": [
+        0,
+        0,
+        "rmoveto",
+        100,
+        50,
+        -100,
+        "hlineto",
+        50,
+        30,
+        "vlineto",
+        10,
+        10,
+        20,
+        20,
+        "rlineto",
+        "endchar",
+    ],
+    "curves": [
+        *(0, 0, "rmoveto"),
+        *(10, 20, 30, 40, 50, 60, "rrcurveto"),
+        *(5, 10, 20, 30, 40, "hhcurveto"),
+        *(5, 10, 20, 30, 40, "vvcurveto"),
+        *(10, 20, 30, 40, 50, "hvcurveto"),
+        *(10, 20, 30, 40, "vhcurveto"),
+        *(10, 20, 30, 40, 50, 60, 70, 80, "rcurveline"),
+        *(10, 20, 10, 20, 30, 40, 50, 60, "rlinecurve"),
+        "endchar",
+    ],
+    "hinted": [
+        10,
+        20,
+        "hstem",
+        30,
+        40,
+        "vstem",
+        "hintmask",
+        b"\xc0",
+        0,
+        0,
+        "rmoveto",
+        50,
+        0,
+        "rlineto",
+        "hintmask",
+        b"\x80",
+        0,
+        50,
+        "rlineto",
+        "endchar",
+    ],
+    "subrs": [0, 0, "rmoveto", -107, "callsubr", -107, "callgsubr", "endchar"],
+}
+# One font a refusal, each with one glyph: a fixed-point operand whose point is whole, one whose point is not, a flex, and an accented character.
+REFUSED = {
+    "fixed-whole": [0, 0, "rmoveto", 50.0, 0, "rlineto", 0, 50, "rlineto", "endchar"],
+    "fixed-fraction": [0, 0, "rmoveto", 50.5, 0, "rlineto", 0, 50, "rlineto", "endchar"],
+    "flex": [0, 0, "rmoveto", 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 50, "flex", "endchar"],
+    "seac": [0, 0, 65, 66, "endchar"],
+}
+
+
+def _program_font(path: Path, programs: dict) -> None:
+    """A CFF font of `.notdef` and one glyph a program, with a local and a global subroutine that each draw a line. A `float` in a program is written as a fixed-point operand, which fontTools' own compiler writes as an integer where it is whole, and which fontTools reads back as a `float` either way."""
+    from fontTools.cffLib import GlobalSubrsIndex, SubrsIndex
+    from fontTools.misc.psCharStrings import T2CharString
+
+    def encode_fixed(f, pack=struct.pack):
+        return b"\xff" + pack(">l", round(f * 65536))
+
+    class FixedT2CharString(T2CharString):
+        def getFixedEncoder(self):
+            return encode_fixed
+
+    order = [".notdef", *programs]
+    builder = FontBuilder(make_fonts.UPEM, isTTF=False)
+    builder.setupGlyphOrder(order)
+    builder.setupCharacterMap({})
+    blank = {name: make_fonts._charstring(None, make_fonts.ADVANCE) for name in order}
+    builder.setupCFF("OutlineFixture", {"FullName": "Outline Fixture"}, blank, {})
+    cff = builder.font["CFF "].cff
+    top = cff.topDictIndex[0]
+    private = top.Private
+    private.Subrs = SubrsIndex()
+    private.Subrs.append(T2CharString(program=[100, 0, "rlineto", "return"], private=private))
+    cff.GlobalSubrs = GlobalSubrsIndex()
+    cff.GlobalSubrs.append(T2CharString(program=[0, 100, "rlineto", "return"], private=private))
+    top.GlobalSubrs = cff.GlobalSubrs
+    for name, program in programs.items():
+        top.CharStrings[name] = FixedT2CharString(
+            program=program, private=private, globalSubrs=cff.GlobalSubrs
+        )
+    builder.setupHorizontalMetrics({name: (make_fonts.ADVANCE, 0) for name in order})
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable({"familyName": "Outline Fixture", "styleName": "Regular"})
+    builder.setupOS2()
+    builder.setupPost()
+    _save(builder, path)
+
+
+def _outline_fonts() -> None:
+    """Write the outline reader's fixtures under `review-corpus/outlines/`: the shapes font and the `repr` fontTools' `DecomposingRecordingPen` records of each of its glyphs, by name, and one font a refusal."""
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.ttLib import TTFont
+
+    directory = OUT / "outlines"
+    shutil.rmtree(directory, ignore_errors=True)
+    directory.mkdir(parents=True)
+    _program_font(directory / "shapes.otf", SHAPES)
+    font = TTFont(str(directory / "shapes.otf"))
+    glyph_set = font.getGlyphSet()
+    reprs = {}
+    for name in font.getGlyphOrder():
+        pen = DecomposingRecordingPen(glyph_set)
+        glyph_set[name].draw(pen)
+        reprs[name] = repr(tuple((operator, tuple(points)) for operator, points in pen.value))
+    (directory / "shapes.json").write_text(json.dumps(reprs, indent=1) + "\n", encoding="utf-8")
+    for name, program in REFUSED.items():
+        _program_font(directory / f"{name}.otf", {name: program})
+
+
+def main() -> None:
+    _outline_fonts()
+    shutil.rmtree(OUT / "snapshot", ignore_errors=True)
+    shutil.rmtree(OUT / "new", ignore_errors=True)
+    shutil.rmtree(OUT / "static", ignore_errors=True)
+    for directory in ("snapshot", "new", "static/sub"):
+        (OUT / directory).mkdir(parents=True)
+    _font(OUT / "snapshot" / snapshot.FONT_NAME, taller=False)
+    _font(OUT / "new" / snapshot.FONT_NAME, taller=True)
+    with open(OUT / "snapshot" / snapshot.KERN_NAME, "wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as packed:
+            packed.write(_table(OLD_KERN).encode())
+    (OUT / "new" / snapshot.KERN_SOURCE).write_text(_table(NEW_KERN), encoding="utf-8")
+    sides = ["qsPea", "qsTea", "qsDay", "qsKey", "exclam"]
+    inventory = {
+        "sides": [{"name": side} for side in sides],
+        "pairs": [
+            {"lead": 0, "follow": 1, "witness": 0},
+            {"lead": 2, "follow": 3, "witness": None},
+            {"lead": 4, "follow": 4, "witness": None},
+        ],
+        "texts": [{"cp": [0xE650, 0xE652, 0xE650], "config": 0, "glyphs": [0, 1]}],
+        "configs": ["default"],
+        "glyphs": [{"name": "qsA"}, {"name": "qsC"}],
+    }
+    (OUT / "new" / "kern-inventory.json").write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8")
+    (OUT / "static" / "app.js").write_text("// the app\n", encoding="utf-8")
+    (OUT / "static" / "sub" / "style.css").write_text("/* a style */\n", encoding="utf-8")
+    (OUT / "static" / ".hidden").write_text("left out\n", encoding="utf-8")
+    files = {}
+    for name in (snapshot.FONT_NAME, snapshot.KERN_NAME):
+        digest, length = snapshot._content(OUT / "snapshot" / name)
+        files[name] = {"sha256": digest, "bytes": length}
+    record = {
+        "format": snapshot.SNAPSHOT_FORMAT,
+        "digest": None,
+        "taken_at": "2026-12-01T00:00:00Z",
+        "python": "3.15.2",
+        "tables_stamp": None,
+        "configs": [],
+        "source": "engine/out/build",
+        "files": files,
+        "windows": {},
+    }
+    record["digest"] = snapshot._digest(record)
+    (OUT / "snapshot" / snapshot.RECORD_NAME).write_text(
+        json.dumps(record, indent=1) + "\n", encoding="utf-8"
+    )
+    snapshot.load(OUT / "snapshot")
+    print(f"wrote the review corpus's golden inputs under {OUT}")
+
+
+if __name__ == "__main__":
+    main()

@@ -502,6 +502,10 @@ HEAD_NAME_READERS = {
         "engine/tools/glyph_chain_exec.py",
         "request_document",
     ): "the head file it names to the build crate's glyph chain, which checks it against its head's stamps as `_head_file_bytes` does",
+    (
+        "engine/tools/review_corpus_parity.py",
+        "stand_in_build",
+    ): "the head file of a snapshot it links into a stand-in build directory, which the corpus builds' table diff checks against its head's stamps",
 }
 
 

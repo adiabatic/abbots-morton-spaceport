@@ -1,0 +1,20 @@
+{
+ "format": "ams-review-snapshot/6",
+ "digest": "af1427d680f6ea3709659de4b67fec924193c3f95661ee9d41a07f4de099d939",
+ "taken_at": "2026-12-01T00:00:00Z",
+ "python": "3.15.2",
+ "tables_stamp": null,
+ "configs": [],
+ "source": "engine/out/build",
+ "files": {
+  "Senior-Regular.otf": {
+   "sha256": "8b13f54881e4e6ab8b5422ff767216fb1cfac799f16dc77dd70b29b124c4cbe9",
+   "bytes": 1132
+  },
+  "kern.tsv.gz": {
+   "sha256": "e9c8d56935406969a1fca694a332472e668af967d56c4f2cfabe1b259082db3a",
+   "bytes": 262
+  }
+ },
+ "windows": {}
+}

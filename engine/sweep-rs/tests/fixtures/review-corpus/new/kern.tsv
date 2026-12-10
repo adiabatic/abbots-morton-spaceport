@@ -1,0 +1,5 @@
+# kern table
+leading	leading_side	following	following_side	by	record	configs	mixed
+qsPea	qsPea	qsTea	qsTea	-2	glyph_data/runes/qsPea.yaml:kern[0]	default,ss03	
+qsDay	qsDay	qsKey	qsKey	1	glyph_data/runes/qsDay.yaml:kern[2]	ss04	
+exclam	exclam	exclam	exclam	1		default,ss03,ss04,ss05,ss03+ss05,ss07,ss10	

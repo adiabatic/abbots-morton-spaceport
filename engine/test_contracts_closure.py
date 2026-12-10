@@ -122,11 +122,12 @@ class TestHermeticChildren:
         assert cc.crate_child(argv) is None
 
     def test_a_crates_inputs_are_its_files_and_what_its_build_reads(self):
-        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, and `uv.lock`, whose HarfBuzz pin its build script compiles; the build crate's are its own and the kernel's; the spec crate's are its own and the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names without its caller reading them, and no other file under glyph_data/."""
+        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, `uv.lock`, whose HarfBuzz pin its build script compiles, and the review app's files, which its corpus build copies from the directory its request names; the build crate's are its own and the kernel's; the spec crate's are its own and the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names without its caller reading them, and no other file under glyph_data/."""
         files = {
             "engine/kernel-rs/src/engine.rs": "e",
             "engine/kernel-rs/Cargo.lock": "l",
             "engine/sweep-rs/src/review_scan.rs": "s",
+            "engine/review/static/app.js": "a",
             "engine/build-rs/src/explain.rs": "b",
             "engine/spec-rs/src/load.rs": "p",
             "glyph_data/runes/qsPea.yaml": "r",
@@ -141,7 +142,12 @@ class TestHermeticChildren:
         kernel = {"engine/kernel-rs/src/engine.rs", "engine/kernel-rs/Cargo.lock"}
         assert cc.crate_inputs(files) == {
             "engine/kernel-rs/": kernel,
-            "engine/sweep-rs/": {*kernel, "engine/sweep-rs/src/review_scan.rs", "uv.lock"},
+            "engine/sweep-rs/": {
+                *kernel,
+                "engine/sweep-rs/src/review_scan.rs",
+                "uv.lock",
+                "engine/review/static/app.js",
+            },
             "engine/build-rs/": {*kernel, "engine/build-rs/src/explain.rs"},
             "engine/spec-rs/": {
                 "engine/spec-rs/src/load.rs",

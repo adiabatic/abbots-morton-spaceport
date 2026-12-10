@@ -188,6 +188,27 @@ pub fn run(plan: &Plan<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// Answers `request`, a request document's text, with the spec dump at `spec` when one is given, for a caller in this process (`review_corpus`): each configuration's line of the answer [`run`] writes, without its newline, goes to `each` as soon as it is decided, until the answer ends or `each` returns false. A failure is the message [`run`] exits with.
+pub(crate) fn answer_lines(
+    request: &str,
+    spec: Option<&str>,
+    mut each: impl FnMut(&[u8]) -> Result<bool, String>,
+) -> Result<(), String> {
+    let request =
+        parse_request(request).map_err(|error| format!("the table diff's request: {error}"))?;
+    let mut spelling = LazySpelling {
+        path: spec,
+        loaded: None,
+    };
+    for files in &request.configs {
+        let (line, stop) = answer(files, &mut spelling)?;
+        if !each(&line)? || stop {
+            break;
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- the request
 
 /// One parsed request.
@@ -343,7 +364,7 @@ fn parse_request(text: &str) -> Result<Request, String> {
 // ---------------------------------------------------------------- the files
 
 /// A file's bytes, unpacked when its name ends in `.gz`.
-fn unpacked(path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn unpacked(path: &str) -> Result<Vec<u8>, String> {
     let raw = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
     if path.ends_with(".gz") {
         gzip::gunzip(&raw).map_err(|error| format!("{path}: {error}"))
@@ -352,7 +373,7 @@ fn unpacked(path: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-fn utf8(path: &str, bytes: Vec<u8>) -> Result<String, String> {
+pub(crate) fn utf8(path: &str, bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|error| format!("{path}: not UTF-8 ({error})"))
 }
 
@@ -643,9 +664,13 @@ fn check_part(value: &Value, what: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A build's windows head and head file, as the module docstring says.
-fn read_head(config: &str, files: &NewFiles) -> Result<HeadRules, String> {
-    let head_path = files.head.as_str();
+/// A windows head's `inputs` stamp, the head read and checked as [`read_head`] reads it, for the review corpus's tables' stamp (`snapshot.tables_stamp`).
+pub(crate) fn head_inputs(head_path: &str) -> Result<String, String> {
+    head_document(head_path).map(|(_, inputs)| inputs)
+}
+
+/// A windows head read and checked as the module docstring says: its stamps and its `inputs` stamp.
+fn head_document(head_path: &str) -> Result<(Map<String, Value>, String), String> {
     let text = utf8(head_path, unpacked(head_path)?)?;
     let value: Value =
         serde_json::from_str(&text).map_err(|error| format!("{head_path}: not JSON: {error}"))?;
@@ -690,9 +715,18 @@ fn read_head(config: &str, files: &NewFiles) -> Result<HeadRules, String> {
         return Err(at("the head's stamps are not an object".to_owned()));
     };
     let inputs = match stamps.get(INPUTS_STAMP) {
-        Some(Value::String(inputs)) => inputs.as_str(),
+        Some(Value::String(inputs)) => inputs.clone(),
         _ => return Err(at(format!("the head records no {INPUTS_STAMP} stamp"))),
     };
+    Ok((stamps.clone(), inputs))
+}
+
+/// A build's windows head and head file, as the module docstring says.
+fn read_head(config: &str, files: &NewFiles) -> Result<HeadRules, String> {
+    let head_path = files.head.as_str();
+    let at = |error: String| format!("{head_path}: {error}");
+    let (stamps, inputs) = head_document(head_path)?;
+    let inputs = inputs.as_str();
     let null = Value::Null;
     let recorded = record(
         stamps.get(HEAD_FILE_STAMP).unwrap_or(&null),

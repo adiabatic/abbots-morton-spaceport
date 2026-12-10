@@ -1,0 +1,194 @@
+[
+ {
+  "id": "u-Hr6phQbzfvh",
+  "content_key": "64b80fd7737c866ac15915a3abc609eaf3c14a866a992a716cdf59e88f62079f",
+  "ink_identical": true,
+  "picture_identical": false,
+  "no_verdict": false,
+  "kerning": false,
+  "cluster": null,
+  "class": "glyphs",
+  "group": "non-quikscript",
+  "row_key": "glyph qsA: anchors",
+  "codepoints": "E650",
+  "text_entities": "&#xE650;",
+  "notation": "\u00b7Pea",
+  "notation_tokens": [
+   "\u00b7Pea"
+  ],
+  "configs": [
+   "default",
+   "ss03",
+   "ss04",
+   "ss05",
+   "ss03+ss05",
+   "ss07"
+  ],
+  "config_note": null,
+  "config_gate": null,
+  "render_groups": [
+   {
+    "configs": [
+     "default",
+     "ss03",
+     "ss04",
+     "ss05",
+     "ss03+ss05",
+     "ss07"
+    ]
+   }
+  ],
+  "kinds": [
+   "anchors"
+  ],
+  "before": {
+   "glyphs": [
+    "qsA"
+   ],
+   "junctions": []
+  },
+  "after": {
+   "cells": [
+    "qsA"
+   ],
+   "junctions": [],
+   "extensions": []
+  },
+  "diff_positions": [],
+  "pair": null,
+  "pair_codepoints": null,
+  "highlight": null,
+  "boundary_marks": [],
+  "summary": "qsA is drawn differently than in the accepted build: its cursive anchors changed",
+  "explain": "glyphs (anchors): qsA is drawn differently than in the accepted build: its cursive anchors changed.\n  configurations: default, ss03, ss04, ss05, ss03+ss05, ss07\n  text: \u00b7Pea (its code point alone)\nglyph qsA: anchors:\n  changed: cursive anchors\n  facts:   095a6464a3ba -> 2210e4482caf",
+  "provenance": []
+ },
+ {
+  "id": "u-MFhS1ssuTYM",
+  "content_key": "79164fd7dc53bdc285f0cd53296279dc86706b12ebe8a3f08a21ef463499b4d5",
+  "ink_identical": true,
+  "picture_identical": false,
+  "no_verdict": false,
+  "kerning": false,
+  "cluster": null,
+  "class": "glyphs",
+  "group": "non-quikscript",
+  "row_key": "glyph qsB: anchors",
+  "codepoints": "E651",
+  "text_entities": "&#xE651;",
+  "notation": "\u00b7Bay",
+  "notation_tokens": [
+   "\u00b7Bay"
+  ],
+  "configs": [
+   "default",
+   "ss03",
+   "ss04",
+   "ss05",
+   "ss03+ss05",
+   "ss07"
+  ],
+  "config_note": null,
+  "config_gate": null,
+  "render_groups": [
+   {
+    "configs": [
+     "default",
+     "ss03",
+     "ss04",
+     "ss05",
+     "ss03+ss05",
+     "ss07"
+    ]
+   }
+  ],
+  "kinds": [
+   "anchors"
+  ],
+  "before": {
+   "glyphs": [
+    "qsB"
+   ],
+   "junctions": []
+  },
+  "after": {
+   "cells": [
+    "qsB"
+   ],
+   "junctions": [],
+   "extensions": []
+  },
+  "diff_positions": [],
+  "pair": null,
+  "pair_codepoints": null,
+  "highlight": null,
+  "boundary_marks": [],
+  "summary": "qsB is drawn differently than in the accepted build: its cursive anchors changed",
+  "explain": "glyphs (anchors): qsB is drawn differently than in the accepted build: its cursive anchors changed.\n  configurations: default, ss03, ss04, ss05, ss03+ss05, ss07\n  text: \u00b7Bay (its code point alone)\nglyph qsB: anchors:\n  changed: cursive anchors\n  facts:   6260e597e5c4 -> ff7dab3184d5",
+  "provenance": []
+ },
+ {
+  "id": "u-SGrvrMgGZTu",
+  "content_key": "9719a423897c7aa0f66d63481b87276eff41b7bc41ef01c34bfbd7a2317d20c5",
+  "ink_identical": false,
+  "picture_identical": false,
+  "no_verdict": false,
+  "kerning": false,
+  "cluster": "c-0b2ac871",
+  "class": "glyphs",
+  "group": "non-quikscript",
+  "row_key": "glyph qsC: outline",
+  "codepoints": "E652",
+  "text_entities": "&#xE652;",
+  "notation": "\u00b7Tea",
+  "notation_tokens": [
+   "\u00b7Tea"
+  ],
+  "configs": [
+   "default",
+   "ss03",
+   "ss04",
+   "ss05",
+   "ss03+ss05",
+   "ss07"
+  ],
+  "config_note": null,
+  "config_gate": null,
+  "render_groups": [
+   {
+    "configs": [
+     "default",
+     "ss03",
+     "ss04",
+     "ss05",
+     "ss03+ss05",
+     "ss07"
+    ]
+   }
+  ],
+  "kinds": [
+   "outline"
+  ],
+  "before": {
+   "glyphs": [
+    "qsC"
+   ],
+   "junctions": []
+  },
+  "after": {
+   "cells": [
+    "qsC"
+   ],
+   "junctions": [],
+   "extensions": []
+  },
+  "diff_positions": [],
+  "pair": null,
+  "pair_codepoints": null,
+  "highlight": null,
+  "boundary_marks": [],
+  "summary": "qsC is drawn differently than in the accepted build: its outline changed",
+  "explain": "glyphs (outline): qsC is drawn differently than in the accepted build: its outline changed.\n  configurations: default, ss03, ss04, ss05, ss03+ss05, ss07\n  text: \u00b7Tea (its code point alone)\nglyph qsC: outline:\n  changed: outline\n  facts:   6e5bc8732b92 -> 88626619be62",
+  "provenance": []
+ }
+]

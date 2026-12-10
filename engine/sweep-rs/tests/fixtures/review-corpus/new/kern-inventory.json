@@ -1,0 +1,61 @@
+{
+ "sides": [
+  {
+   "name": "qsPea"
+  },
+  {
+   "name": "qsTea"
+  },
+  {
+   "name": "qsDay"
+  },
+  {
+   "name": "qsKey"
+  },
+  {
+   "name": "exclam"
+  }
+ ],
+ "pairs": [
+  {
+   "lead": 0,
+   "follow": 1,
+   "witness": 0
+  },
+  {
+   "lead": 2,
+   "follow": 3,
+   "witness": null
+  },
+  {
+   "lead": 4,
+   "follow": 4,
+   "witness": null
+  }
+ ],
+ "texts": [
+  {
+   "cp": [
+    58960,
+    58962,
+    58960
+   ],
+   "config": 0,
+   "glyphs": [
+    0,
+    1
+   ]
+  }
+ ],
+ "configs": [
+  "default"
+ ],
+ "glyphs": [
+  {
+   "name": "qsA"
+  },
+  {
+   "name": "qsC"
+  }
+ ]
+}

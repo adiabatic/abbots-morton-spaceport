@@ -1,0 +1,1891 @@
+//! The review corpus build, `ams-sweep review-corpus <request> [--threads=N]`: the whole output directory `engine/review/build.py`'s `build_table_diff` writes, built in this process from one request. `engine/tools/review_corpus_exec.py` writes the request, runs the subcommand and reads its answer. This restates `build_table_diff` and `table_diff_units`, and is their specification in the crate; `build.py`'s docstrings say what the corpus is for.
+//!
+//! **Request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `out`, the output directory; `snapshot`, the accepted snapshot's directory, which `snapshot.load` has checked, or null; `new`, the build directory; `after_font`, the new font; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes, or null; `repo_root`, which the manifest's paths are relative to and git runs in; `static_dir`, the app's files; `sweep_record`, where the accept's sweep writes its record, or null; `accept_method`, the sweep method a record must name; `context`, the letters of context the candidate scan puts around a changed letter; `batch_size`, a positive count; `alphabet`, the build alphabet's code points (`alphabet.ALPHABET`), each once; `repo_head`, the manifest's `repo_head`; and `inputs_fingerprint`, exactly the `font_inputs`, `review_code` and `static` components of `fingerprint.table_diff_values`, which hash Python sources and the rune store; and `resolved`, the snapshot's directory (null exactly when `snapshot` is), the build's directory and the before and after fonts as the caller resolved them (`Path.resolve()`). Every path is written as Python's `str(Path)` writes it. The manifest names each of those four paths relative to `repo_root` when its resolved form lies under `repo_root`, the two compared component by component as given, and otherwise as the request names it, as `build._relative` and `build._copy_font` do; the crate resolves no path of its own, since its file system's spelling of a path, its case on macOS among others, need not be the one Python keeps.
+//!
+//! **What this computes.** The manifest's other components: `snapshot`, the SHA-256 of the snapshot's `snapshot.json`; `tables`, the `inputs` stamp every settled configuration's windows head records, or null when one does not read or two differ (`snapshot.tables_stamp`); and `accept_sweep`, which is the record's digest when the record at `sweep_record` applies to these inputs and found texts, and `sweep_record.NO_FINDS` otherwise ([`SweepRecord`]). The table diff runs in this process ([`crate::table_diff::answer_lines`]), and so does the candidate scan ([`crate::review_units::Finder::scan`], the only fan-out, `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism). `generated_at` is the latest modification time of the inputs `build._diff_inputs` lists, read as `datetime.fromtimestamp` reads a float timestamp, to the second, and floored at [`UNIT_ASSEMBLY_EPOCH`]. `baseline.commit` is the last commit that changed `engine/review-snapshot.json`, when the pointer it holds names the snapshot (`snapshot.pointer_commit`), through `git log` and `git show` in `repo_root`.
+//!
+//! **Output.** The shards (`units/<class>.json`, each `json.dumps(list, indent=1)` and a newline, staged to `.partial` and renamed), both fonts under `fonts/`, the static app files and, last, `manifest.json`, then the `units/*.json` files no class lists are deleted. A font or static file already holding the bytes it would get is left in place.
+//!
+//! **Answer.** One JSON line, [`ANSWER_FORMAT`]: `{"format", "state": "unspelled"}` when a configuration changed and the request names no spec, which writes nothing, and the caller asks again with the spec; otherwise `{"format", "state": "built", "units", "rows", "batches", "snapshot", "texts", "scan_ms", "threads", "sweep_texts", "pruned"}`: the corpus's totals, the snapshot's digest or null, the texts the scan shaped and its milliseconds, the scan's width, the accept's sweep's texts taken as candidates, and the orphan shards deleted, sorted.
+//!
+//! **What this refuses that Python reads.** A sweep record whose key matches but writes its context otherwise than as an integer; a snapshot record whose digest, time or configurations are not what `snapshot.take` writes; a snapshot whose certificates and outcomes differ in count where a glyph changed; and what [`crate::review_units`] and [`crate::table_diff`] refuse.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::time::{Instant, UNIX_EPOCH};
+
+use serde_json::{Map, Value};
+use sha2::Digest as _;
+
+use crate::pyform::{Json, hex, sha256_hex};
+use crate::review_fragment::{FragmentMeta, LETTERS, fragment};
+use crate::review_ink::Fonts;
+use crate::review_units::{
+    Certificate, ConfigCounts, ConfigDiff, Finder, Inventory, InventoryTexts, SETTLED_CONFIGS,
+    SpecView, Subject, Text, Unit, certificate_witnesses, config_diff, glyph_units, kern_changes,
+    kern_units, merge, read_kern,
+};
+
+/// The value of every request's `format` key, which `review_corpus_exec.REQUEST_FORMAT` writes.
+pub const REQUEST_FORMAT: &str = "ams-review-corpus-request/1";
+
+/// The value of every answer's `format` key, which `review_corpus_exec.ANSWER_FORMAT` reads.
+pub const ANSWER_FORMAT: &str = "ams-review-corpus-answer/1";
+
+/// `build.MANIFEST_FORMAT` and `build.MODE`.
+const MANIFEST_FORMAT: &str = "ams-review-manifest/2";
+const MODE: &str = "table-diff";
+
+/// `build.BUILD_COMMAND` and `build.SERVE_COMMAND`.
+const BUILD_COMMAND: &str = "uv run python -m engine.review.build";
+const SERVE_COMMAND: &str = "uv run python -m engine.review.serve";
+
+/// The floor of `generated_at` (`build.UNIT_ASSEMBLY_EPOCH`).
+pub const UNIT_ASSEMBLY_EPOCH: &str = "2026-10-11T08:52:00Z";
+
+/// `snapshot.SNAPSHOT_FORMAT`, `snapshot.POINTER_FORMAT` and the pointer's path in the checkout (`snapshot.POINTER_RELATIVE`).
+const SNAPSHOT_FORMAT: &str = "ams-review-snapshot/6";
+const POINTER_FORMAT: &str = "ams-review-snapshot-pointer/1";
+const POINTER_RELATIVE: &str = "engine/review-snapshot.json";
+
+/// `sweep_record.RECORD_FORMAT` and `sweep_record.NO_FINDS`.
+const SWEEP_FORMAT: &str = "ams-review-accept-sweep/2";
+const NO_FINDS: &str = "9e14762eeb3bdcf52df5a9ba5f31013088f5638e4583bd193facecb0dada3e3d";
+
+/// `build.FEATURE_DESCRIPTIONS`.
+const FEATURE_DESCRIPTIONS: [(&str, &str); 6] = [
+    (
+        "ss03",
+        "let letters join to a full-size \u{b7}Tea at the x-height",
+    ),
+    (
+        "ss04",
+        "allow \u{b7}It to join at the baseline on both sides",
+    ),
+    (
+        "ss05",
+        "allow \u{b7}Tea to join at the baseline on both sides",
+    ),
+    (
+        "ss06",
+        "use gapped \u{b7}Owe (doesn\u{2019}t connect at the top)",
+    ),
+    (
+        "ss07",
+        "allow \u{b7}Owe\u{b7}Day to join at the x-height again",
+    ),
+    ("ss10", "suppress all joins for the wrapped letter(s)"),
+];
+
+/// `ink.VERIFICATION_METHOD` and `ink.PICTURE_VERIFICATION_METHOD`.
+const VERIFICATION_METHOD: &str = "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u{2014} the placed ink is identical under every config, so only glyph names differ.";
+const PICTURE_VERIFICATION_METHOD: &str = "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u{2014} both fonts paint exactly the same pixels under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement.";
+
+/// `build._FALLBACK_INDEX` with its commands filled in.
+const FALLBACK_INDEX: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>AMS review corpus (placeholder)</title>\n</head>\n<body>\n<main>\n<h1>AMS review corpus</h1>\n<p>This is the generator's placeholder page: the static app sources were not present under <code>engine/review/static/</code> when this directory was built. The data payload is complete \u{2014} <a href=\"manifest.json\">manifest.json</a> plus the unit shards under <code>units/</code>, and both fonts under <code>fonts/</code>.</p>\n<p>Rebuild with <code>uv run python -m engine.review.build</code>; serve with <code>uv run python -m engine.review.serve</code>.</p>\n</main>\n</body>\n</html>\n";
+
+/// One table-diff class (`diff_units.DiffClass`).
+struct DiffClass {
+    id: &'static str,
+    title: &'static str,
+    summary: &'static str,
+    why: &'static str,
+    no_verdict: bool,
+}
+
+/// The classes in the sidebar's order within each section (`diff_units.CLASSES`).
+const CLASSES: [DiffClass; 5] = [
+    DiffClass {
+        id: "joins",
+        title: "Joins",
+        summary: "Two settled cells meet differently: a pair the accepted build joins or breaks is gone, a new pair appears, or a pair's junction or extension moves.",
+        why: "A join row is the junction and extension the tables give two adjacent cells. Each unit is one changed row with a text that holds the pair side by side in the font of each side the row exists on.",
+        no_verdict: false,
+    },
+    DiffClass {
+        id: "settlement",
+        title: "Settlement",
+        summary: "A letter settles to a different cell than in the accepted build after the same neighbor, or its rules changed with nothing visible.",
+        why: "Each unit is one substitution, a letter after its left neighbor settling to another cell, found by shaping the certificates of the letter's rules and every text of at most three letters that holds it in both fonts. A letter whose rules changed and that no such text shows differently is a unit of its own, machine-approved when every candidate draws alike.",
+        no_verdict: false,
+    },
+    DiffClass {
+        id: "glyphs",
+        title: "Glyphs",
+        summary: "A glyph draws differently than in the accepted build: its outline, its advance and sidebearing, or its cursive anchors moved, with the tables unchanged.",
+        why: "Each unit is one glyph both fonts have whose drawing differs, shown in the shortest certificate that settles to it, else its code point alone, else a kerning-inventory text that holds it. Glyphs outside Quikscript are listed under the group non-quikscript.",
+        no_verdict: false,
+    },
+    DiffClass {
+        id: "kerning",
+        title: "Kerning",
+        summary: "A facing pair is kerned by another value than in the accepted build; judged in the kerning view.",
+        why: "Each unit is one facing pair whose kern value moved, drawn with kerning on in its kerning-inventory text. Kern values are authored and judged in the kerning view (the header's Kerning button), so these take no verdict here.",
+        no_verdict: true,
+    },
+    DiffClass {
+        id: "provenance-only",
+        title: "Provenance only",
+        summary: "A letter's rules credit other records and settle as before; nothing to judge.",
+        why: "These letters' settlement rows keep their keys, outcomes and joint flags and differ only in the records they name, so no text renders differently.",
+        no_verdict: true,
+    },
+];
+
+/// The review app's sections, in the order the manifest lists their classes (`audit.SECTIONS`).
+const SECTIONS: [&str; 2] = ["open-questions", "no-review-needed"];
+
+/// A class's section (`audit.class_section`).
+fn class_section(no_verdict: bool, human_units: usize) -> &'static str {
+    if no_verdict || human_units == 0 {
+        SECTIONS[1]
+    } else {
+        SECTIONS[0]
+    }
+}
+
+/// What `review-corpus` was asked for: the request (`-` for standard input) and the scan's width.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Plan<'a> {
+    pub request: &'a str,
+    pub threads: Option<usize>,
+}
+
+/// Reads `review-corpus`'s arguments, returning `None` on a usage error: one positional and at most one `--threads=` with a positive count written in ASCII digits.
+pub fn plan(rest: &[String]) -> Option<Plan<'_>> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut threads: Option<usize> = None;
+    for argument in rest {
+        if let Some(value) = argument.strip_prefix("--threads=") {
+            let count = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| value.parse::<usize>().ok())
+                .flatten()
+                .filter(|count| *count > 0)?;
+            if threads.replace(count).is_some() {
+                return None;
+            }
+        } else if argument.starts_with("--") {
+            return None;
+        } else {
+            positionals.push(argument);
+        }
+    }
+    let [request] = positionals[..] else {
+        return None;
+    };
+    Some(Plan { request, threads })
+}
+
+/// Builds the corpus the request asks for and writes the answer.
+pub fn run(plan: &Plan<'_>) -> Result<(), String> {
+    let text = crate::read_input(plan.request)?;
+    let request = parse_request(&text).map_err(|error| format!("{}: {error}", plan.request))?;
+    drop(text);
+    let workers = plan
+        .threads
+        .unwrap_or(1)
+        .min(ams_kernel::fanout::available_threads());
+    let answer = build(&request, workers)?;
+    crate::write_out(&format!("{}\n", answer.compact()))
+}
+
+// ---------------------------------------------------------------- the request
+
+/// One parsed request.
+#[derive(Debug, PartialEq, Eq)]
+struct Request {
+    out: String,
+    snapshot: Option<String>,
+    new: String,
+    after_font: String,
+    spec: Option<String>,
+    repo_root: String,
+    static_dir: String,
+    sweep_record: Option<String>,
+    accept_method: String,
+    context: usize,
+    batch_size: usize,
+    alphabet: Vec<u32>,
+    repo_head: String,
+    font_inputs: String,
+    review_code: String,
+    static_value: String,
+    resolved: Resolved,
+}
+
+/// The paths the manifest names, as the caller resolved them (`Path.resolve()`).
+#[derive(Debug, PartialEq, Eq)]
+struct Resolved {
+    snapshot: Option<String>,
+    new: String,
+    before_font: String,
+    after_font: String,
+}
+
+const RESOLVED_FIELDS: [&str; 4] = ["snapshot", "new", "before_font", "after_font"];
+
+const REQUEST_FIELDS: [&str; 16] = [
+    "format",
+    "out",
+    "snapshot",
+    "new",
+    "after_font",
+    "spec",
+    "repo_root",
+    "static_dir",
+    "sweep_record",
+    "accept_method",
+    "context",
+    "batch_size",
+    "alphabet",
+    "repo_head",
+    "inputs_fingerprint",
+    "resolved",
+];
+
+const PYTHON_COMPONENTS: [&str; 3] = ["font_inputs", "review_code", "static"];
+
+fn fields<'v>(
+    value: &'v Value,
+    what: &str,
+    names: &[&str],
+) -> Result<&'v Map<String, Value>, String> {
+    let Value::Object(map) = value else {
+        return Err(format!("{what} is not an object"));
+    };
+    if let Some(stray) = map.keys().find(|key| !names.contains(&key.as_str())) {
+        return Err(format!(
+            "{what} holds {stray:?}, which is not one of its fields"
+        ));
+    }
+    if let Some(missing) = names.iter().find(|name| !map.contains_key(**name)) {
+        return Err(format!("{what} has no {missing:?}"));
+    }
+    Ok(map)
+}
+
+fn text_field(map: &Map<String, Value>, name: &str) -> Result<String, String> {
+    match &map[name] {
+        Value::String(text) if !text.is_empty() => Ok(text.clone()),
+        _ => Err(format!("{name} is not a non-empty string")),
+    }
+}
+
+fn optional_text_field(map: &Map<String, Value>, name: &str) -> Result<Option<String>, String> {
+    if map[name].is_null() {
+        Ok(None)
+    } else {
+        text_field(map, name).map(Some)
+    }
+}
+
+fn count_field(map: &Map<String, Value>, name: &str) -> Result<usize, String> {
+    map[name]
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(|| format!("{name} is not a count"))
+}
+
+fn parse_request(text: &str) -> Result<Request, String> {
+    let value: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    let map = fields(&value, "the request", &REQUEST_FIELDS)?;
+    if map["format"].as_str() != Some(REQUEST_FORMAT) {
+        return Err(format!("the request is not an {REQUEST_FORMAT} document"));
+    }
+    let resolved = fields(&map["resolved"], "resolved", &RESOLVED_FIELDS)?;
+    let resolved = Resolved {
+        snapshot: optional_text_field(resolved, "snapshot")?,
+        new: text_field(resolved, "new")?,
+        before_font: text_field(resolved, "before_font")?,
+        after_font: text_field(resolved, "after_font")?,
+    };
+    if resolved.snapshot.is_some() != map["snapshot"].is_string() {
+        return Err("resolved.snapshot is not null exactly when snapshot is".to_owned());
+    }
+    let components = fields(
+        &map["inputs_fingerprint"],
+        "inputs_fingerprint",
+        &PYTHON_COMPONENTS,
+    )?;
+    let batch_size = count_field(map, "batch_size")?;
+    if batch_size == 0 {
+        return Err("batch_size is not a positive count".to_owned());
+    }
+    let Value::Array(points) = &map["alphabet"] else {
+        return Err("alphabet is not a list".to_owned());
+    };
+    let mut alphabet = Vec::with_capacity(points.len());
+    for point in points {
+        let point = point
+            .as_u64()
+            .and_then(|point| u32::try_from(point).ok())
+            .filter(|point| char::from_u32(*point).is_some())
+            .ok_or("alphabet holds something other than a code point")?;
+        if alphabet.contains(&point) {
+            return Err(format!("alphabet lists U+{point:04X} twice"));
+        }
+        alphabet.push(point);
+    }
+    Ok(Request {
+        out: text_field(map, "out")?,
+        snapshot: optional_text_field(map, "snapshot")?,
+        new: text_field(map, "new")?,
+        after_font: text_field(map, "after_font")?,
+        spec: optional_text_field(map, "spec")?,
+        repo_root: text_field(map, "repo_root")?,
+        static_dir: text_field(map, "static_dir")?,
+        sweep_record: optional_text_field(map, "sweep_record")?,
+        accept_method: text_field(map, "accept_method")?,
+        context: count_field(map, "context")?,
+        batch_size,
+        alphabet,
+        repo_head: text_field(map, "repo_head")?,
+        font_inputs: text_field(components, "font_inputs")?,
+        review_code: text_field(components, "review_code")?,
+        static_value: text_field(components, "static")?,
+        resolved,
+    })
+}
+
+// ---------------------------------------------------------------- files
+
+/// The SHA-256 of a file's bytes, streamed (`fingerprint.file_sha256`).
+fn file_sha256(path: &Path) -> Result<String, String> {
+    let mut file =
+        std::fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut digest = sha2::Sha256::new();
+    let mut buffer = vec![0u8; 1 << 18];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+    }
+    Ok(hex(&digest.finalize()))
+}
+
+/// A file's text, unpacked when its name ends in `.gz` (`table_diff::unpacked`).
+fn read_text(path: &Path) -> Result<String, String> {
+    let path = path.to_string_lossy();
+    crate::table_diff::utf8(&path, crate::table_diff::unpacked(&path)?)
+}
+
+/// A path as the manifest names it (`build._relative`): `resolved`, the path the caller resolved, relative to `root` when it lies under it, compared component by component as given, and otherwise `given`, the path as the request names it.
+fn relative(given: &str, resolved: &str, root: &str) -> String {
+    match Path::new(resolved).strip_prefix(root) {
+        Ok(rest) if rest.as_os_str().is_empty() => ".".to_owned(),
+        Ok(rest) => rest.to_string_lossy().into_owned(),
+        Err(_) => given.to_owned(),
+    }
+}
+
+/// Writes `bytes` to `path` through `path` with `.partial` added, renamed into place (`build._write_json`, `output_sink.replace_output`).
+fn replace_file(
+    path: &Path,
+    fill: impl FnOnce(&mut std::fs::File) -> Result<(), String>,
+) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    let mut staging = path.as_os_str().to_owned();
+    staging.push(".partial");
+    let staging = PathBuf::from(staging);
+    let outcome = (|| {
+        let mut file = std::fs::File::create(&staging)
+            .map_err(|error| format!("{}: {error}", staging.display()))?;
+        fill(&mut file)?;
+        file.flush()
+            .map_err(|error| format!("{}: {error}", staging.display()))?;
+        drop(file);
+        std::fs::rename(&staging, path).map_err(|error| format!("{}: {error}", path.display()))
+    })();
+    if outcome.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    outcome
+}
+
+fn write_all(file: &mut std::fs::File, bytes: &[u8]) -> Result<(), String> {
+    file.write_all(bytes).map_err(|error| error.to_string())
+}
+
+/// Whether `path` is a regular file whose bytes are `source`'s (`output_sink._holds_file`).
+fn holds_file(path: &Path, source: &Path) -> Result<bool, String> {
+    let Ok(found) = std::fs::metadata(path) else {
+        return Ok(false);
+    };
+    let wanted =
+        std::fs::metadata(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    if !found.is_file() || found.len() != wanted.len() {
+        return Ok(false);
+    }
+    let theirs = std::fs::read(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    Ok(std::fs::read(path).is_ok_and(|ours| ours == theirs))
+}
+
+/// Copies `source` over `target` through a staging file, unless `target` already holds its bytes.
+fn copy_kept(source: &Path, target: &Path) -> Result<(), String> {
+    if holds_file(target, source)? {
+        return Ok(());
+    }
+    replace_file(target, |file| {
+        let mut reader = std::fs::File::open(source)
+            .map_err(|error| format!("{}: {error}", source.display()))?;
+        std::io::copy(&mut reader, file)
+            .map(|_| ())
+            .map_err(|error| format!("{}: {error}", source.display()))
+    })
+}
+
+/// Writes `json.dumps(payload, indent=1)` and a newline to `path` through a staging file (`build._write_json`).
+fn write_json(path: &Path, payload: &Json) -> Result<(), String> {
+    let mut text = String::new();
+    payload.indented(&mut text, 0);
+    text.push('\n');
+    replace_file(path, |file| write_all(file, text.as_bytes()))
+}
+
+/// The static app files under `dir` relative to it, sorted, leaving out any path with a part that starts with a dot (`fingerprint.static_files`).
+fn static_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    fn walk(root: &Path, at: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
+        let entries =
+            std::fs::read_dir(at).map_err(|error| format!("{}: {error}", at.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("{}: {error}", at.display()))?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let kind = entry
+                .file_type()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if kind.is_dir() {
+                walk(root, &path, found)?;
+            } else if std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+                found.push(path.strip_prefix(root).expect("under the root").to_owned());
+            }
+        }
+        Ok(())
+    }
+    let mut found = Vec::new();
+    if dir.is_dir() {
+        walk(dir, dir, &mut found)?;
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Copies the static app files into `out`, and the fallback `index.html` when they hold none (`build.copy_static`).
+fn copy_static(out: &Path, static_dir: &Path) -> Result<(), String> {
+    let files = static_files(static_dir)?;
+    for rel in &files {
+        copy_kept(&static_dir.join(rel), &out.join(rel))?;
+    }
+    if !files.iter().any(|rel| rel == Path::new("index.html")) {
+        let target = out.join("index.html");
+        let kept = std::fs::metadata(&target).is_ok_and(|meta| meta.is_file())
+            && std::fs::read(&target).is_ok_and(|bytes| bytes == FALLBACK_INDEX.as_bytes());
+        if !kept {
+            replace_file(&target, |file| write_all(file, FALLBACK_INDEX.as_bytes()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The units per em of the font at `path`.
+fn upem(path: &Path) -> Result<u16, String> {
+    use read_fonts::TableProvider as _;
+    let data = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let font = read_fonts::FontRef::new(&data)
+        .map_err(|error| format!("{}: not a font: {error}", path.display()))?;
+    font.head()
+        .map(|head| head.units_per_em())
+        .map_err(|error| format!("{}: the head table: {error}", path.display()))
+}
+
+/// Copies one font into the corpus as `fonts/<name>` and returns its manifest record (`build._copy_font`), `named` its `source`.
+fn copy_font(
+    source: &str,
+    out: &Path,
+    name: &str,
+    family: &str,
+    named: &str,
+    expected: &str,
+) -> Result<Json, String> {
+    let target = out.join("fonts").join(name);
+    let kept = std::fs::metadata(&target).is_ok_and(|meta| meta.is_file())
+        && file_sha256(&target).is_ok_and(|digest| digest == expected);
+    if !kept {
+        replace_file(&target, |file| {
+            let bytes = std::fs::read(source).map_err(|error| format!("{source}: {error}"))?;
+            let digest = sha256_hex(&bytes);
+            if digest != expected {
+                return Err(format!(
+                    "{source} changed between this build's load ({expected}) and its copy ({digest}), so the units would describe a font other than the one shipped beside them; rebuild the corpus"
+                ));
+            }
+            write_all(file, &bytes)
+        })?;
+    }
+    Ok(Json::Map(vec![
+        ("file".into(), Json::str(format!("fonts/{name}"))),
+        ("family".into(), Json::str(family)),
+        ("source".into(), Json::str(named)),
+        ("sha256".into(), Json::str(expected)),
+        ("upem".into(), Json::Int(i64::from(upem(&target)?))),
+    ]))
+}
+
+// ---------------------------------------------------------------- the stamps
+
+/// The days since 1970-01-01 as a civil (year, month, day).
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = u32::try_from(doy - (153 * mp + 2) / 5 + 1).expect("a day of the month");
+    let month = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).expect("a month");
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// A file's modification time as Python's `datetime.fromtimestamp(st_mtime, tz=utc)` reads it, to the second: the float `st_mtime`, its fraction rounded half to even to microseconds.
+fn mtime_second(path: &Path) -> Option<i64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(UNIX_EPOCH).ok()?;
+    #[allow(clippy::cast_precision_loss)]
+    let timestamp = since.as_secs() as f64 + f64::from(since.subsec_nanos()) * 1e-9;
+    let whole = timestamp.trunc();
+    let micros = (timestamp - whole) * 1e6;
+    let mut rounded = micros.round();
+    if (micros - rounded).abs() == 0.5 {
+        rounded = 2.0 * (micros / 2.0).round();
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let second = whole as i64;
+    Some(if rounded >= 1e6 { second + 1 } else { second })
+}
+
+/// `build._generated_at`: the latest modification time of the inputs that exist, as an ISO UTC time to the second, floored at [`UNIT_ASSEMBLY_EPOCH`].
+fn generated_at(inputs: &[PathBuf]) -> Result<String, String> {
+    let latest = inputs
+        .iter()
+        .filter_map(|path| mtime_second(path))
+        .max()
+        .ok_or("none of the corpus's inputs exists")?;
+    let (year, month, day) = civil(latest.div_euclid(86_400));
+    let seconds = latest.rem_euclid(86_400);
+    let stamp = format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    );
+    Ok(stamp.max(UNIT_ASSEMBLY_EPOCH.to_owned()))
+}
+
+/// One configuration's windows head in a build directory (`table.windows_head_path`).
+fn windows_head(new: &str, config: &str) -> PathBuf {
+    Path::new(new).join(format!("windows-{config}.tsv.gz.head"))
+}
+
+/// The build's tables' stamp (`snapshot.tables_stamp`): the `inputs` stamp every configuration's windows head records, or none when a head is missing or two differ. A head that is there and does not read as the table diff reads one ([`crate::table_diff::head_inputs`]) is refused, where `snapshot.tables_stamp` reads some such heads and takes others as no stamp.
+fn tables_stamp(new: &str) -> Result<Option<String>, String> {
+    let mut stamps: BTreeSet<String> = BTreeSet::new();
+    for config in SETTLED_CONFIGS {
+        let head = windows_head(new, config);
+        if !head.exists() {
+            return Ok(None);
+        }
+        stamps.insert(crate::table_diff::head_inputs(&head.to_string_lossy())?);
+    }
+    Ok((stamps.len() == 1).then(|| stamps.pop_first().expect("one stamp")))
+}
+
+/// Runs git in `root` and returns its standard output, or none when it cannot run or fails (`snapshot._git`).
+fn git(root: &str, arguments: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(arguments)
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8(output.stdout).ok())
+        .flatten()
+}
+
+/// The commit the snapshot with `digest` stands for (`snapshot.pointer_commit`): the last commit that changed the pointer, when the pointer it holds names `digest`.
+fn pointer_commit(digest: &str, root: &str) -> Option<String> {
+    let commit = git(root, &["log", "-1", "--format=%H", "--", POINTER_RELATIVE])?;
+    let commit = commit.trim();
+    if commit.is_empty() {
+        return None;
+    }
+    let shown = git(root, &["show", &format!("{commit}:{POINTER_RELATIVE}")])?;
+    let pointer: Value = serde_json::from_str(&shown).ok()?;
+    let named = pointer.get("digest").and_then(Value::as_str)?;
+    let valid = pointer.get("format").and_then(Value::as_str) == Some(POINTER_FORMAT)
+        && named.len() == 64
+        && named
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    (valid && named == digest).then(|| commit.to_owned())
+}
+
+// ---------------------------------------------------------------- the snapshot and the sweep record
+
+/// What the build reads of a snapshot's `snapshot.json`.
+struct Snapshot {
+    directory: String,
+    record_path: PathBuf,
+    digest: String,
+    taken_at: Option<String>,
+    configs: Vec<String>,
+}
+
+impl Snapshot {
+    fn read(directory: &str) -> Result<Self, String> {
+        let record_path = Path::new(directory).join("snapshot.json");
+        let shown = record_path.display();
+        let value: Value = serde_json::from_str(&read_text(&record_path)?)
+            .map_err(|error| format!("{shown}: not JSON: {error}"))?;
+        if value.get("format").and_then(Value::as_str) != Some(SNAPSHOT_FORMAT) {
+            return Err(format!("{shown} is not an {SNAPSHOT_FORMAT} record"));
+        }
+        let digest = value
+            .get("digest")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{shown} records no digest"))?
+            .to_owned();
+        let taken_at = match value.get("taken_at") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(taken_at)) => Some(taken_at.clone()),
+            Some(_) => return Err(format!("{shown} records a taken_at that is not a time")),
+        };
+        let configs = match value.get("configs") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(configs)) => configs
+                .iter()
+                .map(|config| config.as_str().map(str::to_owned))
+                .collect::<Option<Vec<String>>>()
+                .ok_or_else(|| format!("{shown} lists a configuration that is not a name"))?,
+            Some(_) => return Err(format!("{shown} lists no configurations")),
+        };
+        Ok(Self {
+            directory: directory.to_owned(),
+            record_path,
+            digest,
+            taken_at,
+            configs,
+        })
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        Path::new(&self.directory).join(name)
+    }
+
+    /// The cell each accepted settlement rule of `config` settles to, paired with its certificate's text, in rule order (`Snapshot.outcomes` beside `Snapshot.certificates`).
+    fn outcome_texts(&self, config: &str) -> Result<Vec<(String, Option<Text>)>, String> {
+        let table_path = self.file(&format!("settlement-{config}.tsv.gz"));
+        let table = read_text(&table_path)?;
+        let mut outcomes = Vec::new();
+        for line in table.split_terminator('\n') {
+            if line.starts_with('#') || line.starts_with("input\t") || line.trim().is_empty() {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            let outcome = fields
+                .len()
+                .checked_sub(3)
+                .map(|at| fields[at])
+                .ok_or_else(|| {
+                    format!(
+                        "{}: a rule of fewer than three fields",
+                        table_path.display()
+                    )
+                })?;
+            outcomes.push(outcome.to_owned());
+        }
+        let certificates_path = self.file(&format!("certificates-{config}.ndjson.gz"));
+        let shown = certificates_path.display();
+        let text = read_text(&certificates_path)?;
+        let mut texts = Vec::new();
+        for line in text.split_terminator('\n') {
+            let record: Value = serde_json::from_str(line)
+                .map_err(|error| format!("{shown}: not JSON: {error}"))?;
+            let points = match record.get("text") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(points)) => Some(
+                    points
+                        .iter()
+                        .map(|point| point.as_u64().and_then(|point| u32::try_from(point).ok()))
+                        .collect::<Option<Text>>()
+                        .ok_or_else(|| {
+                            format!("{shown}: a certificate's text holds no code point")
+                        })?,
+                ),
+                Some(_) => return Err(format!("{shown}: a certificate's text is not a list")),
+            };
+            texts.push(points);
+        }
+        if texts.len() != outcomes.len() {
+            return Err(format!(
+                "{shown} holds {} certificates for {} rules; take the snapshot again",
+                texts.len(),
+                outcomes.len()
+            ));
+        }
+        Ok(outcomes.into_iter().zip(texts).collect())
+    }
+}
+
+/// The accept sweep's record that applies to a build's inputs (`sweep_record.applicable`).
+struct SweepRecord {
+    path: PathBuf,
+    key: Value,
+    configs: Map<String, Value>,
+    texts: Vec<(String, Vec<Text>)>,
+}
+
+impl SweepRecord {
+    /// Whether a `configs` entry spells a text (`sweep_record._spells_a_text`).
+    fn spells(value: &Value) -> Option<Text> {
+        let text = value.as_str()?;
+        text.split(':')
+            .map(|part| {
+                ((1..=6).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                    .then(|| u32::from_str_radix(part, 16).ok())
+                    .flatten()
+                    .filter(|point| !(0xD800..=0xDFFF).contains(point) && *point <= 0x10_FFFF)
+            })
+            .collect()
+    }
+
+    /// The record at `path` when its key is the key of these inputs, as `sweep_record.read` and `applicable` read it: none for no file, a file that does not read as an `ams-review-accept-sweep/2` document, or another key.
+    fn applicable(
+        path: Option<&str>,
+        key: Option<[(&str, Value); 5]>,
+    ) -> Result<Option<Self>, String> {
+        let (Some(path), Some(key)) = (path, key) else {
+            return Ok(None);
+        };
+        let path = PathBuf::from(path);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Ok(None);
+        };
+        let Ok(Value::Object(record)) = serde_json::from_str::<Value>(&text) else {
+            return Ok(None);
+        };
+        if record.get("format").and_then(Value::as_str) != Some(SWEEP_FORMAT) {
+            return Ok(None);
+        }
+        let (Some(Value::Object(found)), Some(Value::Object(configs))) =
+            (record.get("key"), record.get("configs"))
+        else {
+            return Ok(None);
+        };
+        let mut texts = Vec::with_capacity(configs.len());
+        for (config, values) in configs {
+            let Value::Array(values) = values else {
+                return Ok(None);
+            };
+            let Some(decoded) = values
+                .iter()
+                .map(Self::spells)
+                .collect::<Option<Vec<Text>>>()
+            else {
+                return Ok(None);
+            };
+            texts.push((config.clone(), decoded));
+        }
+        if found.len() != key.len() || key.iter().any(|(name, _)| !found.contains_key(*name)) {
+            return Ok(None);
+        }
+        if key
+            .iter()
+            .any(|(name, wanted)| !wanted.is_number() && found[*name] != *wanted)
+        {
+            return Ok(None);
+        }
+        for (name, wanted) in &key {
+            let (Value::Number(wanted), held) = (wanted, &found[*name]) else {
+                continue;
+            };
+            let wanted = wanted.as_u64().expect("the context is a count");
+            let equal = match held {
+                Value::Number(number) if number.as_u64().is_some() => {
+                    number.as_u64() == Some(wanted)
+                }
+                Value::Number(number) if number.as_i64().is_some() => false,
+                Value::Number(number) => {
+                    #[allow(clippy::cast_precision_loss)]
+                    let equal = number.as_f64() == Some(wanted as f64);
+                    equal
+                }
+                Value::Bool(flag) => u64::from(*flag) == wanted,
+                _ => false,
+            };
+            if !equal {
+                return Ok(None);
+            }
+            if !held.is_u64() {
+                return Err(format!(
+                    "{}: the key's {name} is {held}, which `sweep_record.write` never writes, in a record that applies to these inputs otherwise; run the accept's sweep again",
+                    path.display()
+                ));
+            }
+        }
+        Ok(Some(Self {
+            path,
+            key: Value::Object(found.clone()),
+            configs: configs.clone(),
+            texts,
+        }))
+    }
+
+    fn has_finds(&self) -> bool {
+        self.texts.iter().any(|(_, texts)| !texts.is_empty())
+    }
+
+    /// The `accept_sweep` component (`sweep_record.component`).
+    fn component(record: Option<&Self>) -> Result<String, String> {
+        let Some(record) = record.filter(|record| record.has_finds()) else {
+            return Ok(NO_FINDS.to_owned());
+        };
+        let mut canonical = String::new();
+        canonical.push_str("{\"configs\":");
+        sorted_json(&Value::Object(record.configs.clone()), &mut canonical)?;
+        canonical.push_str(",\"key\":");
+        sorted_json(&record.key, &mut canonical)?;
+        canonical.push('}');
+        Ok(sha256_hex(canonical.as_bytes()))
+    }
+
+    fn texts_of(&self, config: &str) -> &[Text] {
+        self.texts
+            .iter()
+            .find(|(known, _)| known == config)
+            .map_or(&[], |(_, texts)| texts.as_slice())
+    }
+}
+
+/// `json.dumps(value, sort_keys=True, separators=(",", ":"))` of a record's key or texts, which hold no float.
+fn sorted_json(value: &Value, out: &mut String) -> Result<(), String> {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+        Value::Number(number) if number.is_i64() || number.is_u64() => {
+            out.push_str(&number.to_string())
+        }
+        Value::Number(number) => {
+            return Err(format!(
+                "the accept sweep's record holds the number {number}, which it never writes"
+            ));
+        }
+        Value::String(text) => out.push_str(&ams_kernel::emit::json_string(text)),
+        Value::Array(items) => {
+            out.push('[');
+            for (at, item) in items.iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                sorted_json(item, out)?;
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (at, key) in keys.into_iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                out.push_str(&ams_kernel::emit::json_string(key));
+                out.push(':');
+                sorted_json(&map[key], out)?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- the units
+
+/// What the units' build found beside its units: each configuration's counts, the redrawn glyphs and moved kern pairs by kind, and the scan's texts and time.
+#[derive(Default)]
+struct Found {
+    units: Vec<Unit>,
+    counts: Vec<(String, ConfigCounts)>,
+    glyphs: BTreeMap<String, usize>,
+    kern: BTreeMap<String, usize>,
+    texts: usize,
+    scan_ms: u128,
+}
+
+/// What mends a refused file, added where the table diff's message names none (`table_diff._remedied`).
+fn remedied(message: String, snapshot: Option<&str>, new: &str) -> String {
+    const REMEDIES: [&str; 2] = [
+        "run `uv run python -m engine.pipeline.run_build`",
+        "take the snapshot again",
+    ];
+    if REMEDIES.iter().any(|remedy| message.contains(remedy)) {
+        return message;
+    }
+    let mut sides = vec![(
+        format!("{new}/"),
+        "rebuild it with `uv run python -m engine.pipeline.run_build`",
+    )];
+    if let Some(snapshot) = snapshot {
+        sides.push((format!("{snapshot}/"), "take the snapshot again"));
+    }
+    sides.sort_by_key(|(directory, _)| std::cmp::Reverse(directory.len()));
+    for (directory, remedy) in sides {
+        if message.contains(&directory) {
+            return format!("{message}; {remedy}");
+        }
+    }
+    message
+}
+
+/// The table diff's request over every settled configuration (`table_diff.request_document`).
+fn table_diff_request(snapshot: &Snapshot, new: &str) -> String {
+    let path = |path: PathBuf| Json::str(path.to_string_lossy());
+    let configs = SETTLED_CONFIGS
+        .iter()
+        .map(|config| {
+            let old = if snapshot.configs.iter().any(|known| known == config) {
+                Json::Map(vec![
+                    (
+                        "settlement".into(),
+                        path(snapshot.file(&format!("settlement-{config}.tsv.gz"))),
+                    ),
+                    (
+                        "joins".into(),
+                        path(snapshot.file(&format!("joins-{config}.tsv.gz"))),
+                    ),
+                    (
+                        "certificates".into(),
+                        path(snapshot.file(&format!("certificates-{config}.ndjson.gz"))),
+                    ),
+                ])
+            } else {
+                Json::Null
+            };
+            let new = Path::new(new);
+            Json::Map(vec![
+                ("config".into(), Json::str(*config)),
+                ("old".into(), old),
+                (
+                    "new".into(),
+                    Json::Map(vec![
+                        (
+                            "settlement".into(),
+                            path(new.join(format!("settlement-{config}.tsv"))),
+                        ),
+                        (
+                            "joins".into(),
+                            path(new.join(format!("joins-{config}.tsv"))),
+                        ),
+                        (
+                            "head".into(),
+                            path(new.join(format!("windows-{config}.tsv.gz.head"))),
+                        ),
+                        (
+                            "head_file".into(),
+                            path(new.join(format!("windows-{config}.head.json.gz"))),
+                        ),
+                    ]),
+                ),
+            ])
+        })
+        .collect();
+    Json::Map(vec![
+        (
+            "format".into(),
+            Json::str(crate::table_diff::REQUEST_FORMAT),
+        ),
+        ("configs".into(), Json::List(configs)),
+    ])
+    .compact()
+}
+
+/// Whether the table diff left a configuration's rows changed or unspelled, which the build cannot read without the spec.
+fn needs_spec(line: &[u8]) -> Result<bool, String> {
+    let record: Value = serde_json::from_slice(line)
+        .map_err(|error| format!("the table diff's answer: {error}"))?;
+    Ok(matches!(
+        record.get("state").and_then(Value::as_str),
+        Some("changed" | "unspelled")
+    ))
+}
+
+/// The units of a snapshot against a build (`build.table_diff_units`), or none when a configuration changed and the request names no spec.
+fn find_units(
+    request: &Request,
+    snapshot: &Snapshot,
+    sweep: Option<&SweepRecord>,
+    workers: usize,
+) -> Result<Option<(Found, Fonts)>, String> {
+    let diff_request = table_diff_request(snapshot, &request.new);
+    let refused = |message: String| remedied(message, Some(&snapshot.directory), &request.new);
+    let spec = match &request.spec {
+        Some(path) => {
+            let text = crate::read_input(path)?;
+            let spec =
+                ams_kernel::parse::parse_spec(&text).map_err(|error| format!("{path}: {error}"))?;
+            Some(SpecView::of(&spec))
+        }
+        None => {
+            let mut unspelled = false;
+            crate::table_diff::answer_lines(&diff_request, None, |line| {
+                unspelled = needs_spec(line)?;
+                Ok(!unspelled)
+            })
+            .map_err(refused)?;
+            if unspelled {
+                return Ok(None);
+            }
+            None
+        }
+    };
+    let inventory = Inventory::load(&Path::new(&request.new).join("kern-inventory.json"))?;
+    let inventory_texts: InventoryTexts =
+        inventory.as_ref().map(Inventory::texts).unwrap_or_default();
+    let fonts = Fonts::open(
+        &snapshot.file("Senior-Regular.otf"),
+        Path::new(&request.after_font),
+    )?;
+    let universe: Vec<String> = SETTLED_CONFIGS
+        .iter()
+        .map(|config| (*config).to_owned())
+        .collect();
+    let mut found = Found::default();
+    let mut new_outcomes: Vec<(String, Vec<Certificate>)> = Vec::new();
+    let mut finder: Option<Finder<'_>> = None;
+    if let Some(spec) = &spec {
+        let mut failure: Option<String> = None;
+        crate::table_diff::answer_lines(&diff_request, request.spec.as_deref(), |line| {
+            let record: Value = serde_json::from_slice(line)
+                .map_err(|error| format!("the table diff's answer: {error}"))?;
+            if record.get("state").and_then(Value::as_str) != Some("changed") {
+                return Ok(true);
+            }
+            let diff: ConfigDiff = config_diff(&record)?;
+            drop(record);
+            let finder = finder.get_or_insert_with(|| {
+                Finder::new(
+                    spec,
+                    &fonts,
+                    &SETTLED_CONFIGS,
+                    &inventory_texts,
+                    request.context,
+                )
+            });
+            let extra = sweep.map_or(&[][..], |sweep| sweep.texts_of(&diff.config));
+            if let Err(error) = finder.add_config(&diff, extra) {
+                failure = Some(error);
+                return Ok(false);
+            }
+            if !diff.new_outcomes.is_empty() {
+                new_outcomes.push((diff.config.clone(), diff.new_outcomes));
+            }
+            Ok(true)
+        })
+        .map_err(refused)?;
+        if let Some(failure) = failure {
+            return Err(failure);
+        }
+    }
+    if let Some(finder) = &mut finder {
+        let started = Instant::now();
+        finder.scan(workers)?;
+        found.scan_ms = started.elapsed().as_millis();
+    }
+    let changed_glyphs = fonts.glyph_changes()?;
+    let mut extra: Vec<Unit> = Vec::new();
+    if !changed_glyphs.is_empty() {
+        let mut before: Vec<(String, Vec<Certificate>)> = Vec::new();
+        for config in &snapshot.configs {
+            before.push((config.clone(), snapshot.outcome_texts(config)?));
+        }
+        let mut certificates = certificate_witnesses(&before, "before");
+        certificates.extend(certificate_witnesses(&new_outcomes, "after"));
+        extra.extend(glyph_units(
+            &changed_glyphs,
+            &fonts,
+            &universe,
+            &certificates,
+            &inventory_texts,
+        )?);
+    }
+    let new_kern = Path::new(&request.new).join("kern.tsv");
+    let new_rows = if new_kern.is_file() {
+        read_kern(&read_text(&new_kern)?, &new_kern.to_string_lossy())?
+    } else {
+        Vec::new()
+    };
+    let old_kern = snapshot.file("kern.tsv.gz");
+    let old_rows = read_kern(&read_text(&old_kern)?, &old_kern.to_string_lossy())?;
+    let changed_kern = kern_changes(&old_rows, &new_rows);
+    extra.extend(kern_units(
+        &changed_kern,
+        &universe,
+        inventory.as_ref(),
+        &new_rows,
+    ));
+    for change in &changed_glyphs {
+        for kind in &change.differs {
+            *found.glyphs.entry((*kind).to_owned()).or_default() += 1;
+        }
+    }
+    for (change, _, _) in &changed_kern {
+        *found.kern.entry(change.bucket().to_owned()).or_default() += 1;
+    }
+    match finder {
+        Some(finder) => {
+            found.units = finder.units(extra)?;
+            found.texts = finder.counts.iter().map(|(_, counts)| counts.texts).sum();
+            found.counts = finder.counts;
+        }
+        None => found.units = merge(extra),
+    }
+    Ok(Some((found, fonts)))
+}
+
+/// The rows a unit stands for, for its class's `row_count` (`build._unit_rows`).
+fn unit_rows(unit: &Unit, rows: &mut HashSet<(String, &'static str, String)>) {
+    for (config, entries) in &unit.rows {
+        for entry in entries {
+            rows.insert((config.clone(), entry.table(), entry.label()));
+        }
+    }
+    for part in unit.parts() {
+        match &part.subject {
+            Subject::Glyph(glyph) => {
+                rows.insert(("font".to_owned(), "glyph", glyph.name.clone()));
+            }
+            Subject::Kern(kern) => {
+                rows.insert((
+                    "font".to_owned(),
+                    "kern",
+                    format!("{} + {}", kern.leading_side, kern.following_side),
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A human unit's place in the triage order: its class's index, its group's families by code point, its text's length and code points, and its id.
+type TriageKey = (usize, Vec<i64>, usize, Vec<u32>, String);
+
+/// The sort key a corpus pages its human units in (`audit.triage_key`).
+fn triage_key(
+    class_index: usize,
+    meta: &FragmentMeta,
+) -> (usize, Vec<i64>, usize, Vec<u32>, String) {
+    let ranks = meta
+        .group
+        .split(':')
+        .map(|name| {
+            LETTERS
+                .iter()
+                .find(|(_, family)| *family == name)
+                .map_or(1_000_000, |(code, _)| i64::from(*code))
+        })
+        .collect();
+    let codepoints = meta.codepoints.clone().unwrap_or_default();
+    (
+        class_index,
+        ranks,
+        codepoints.len(),
+        codepoints,
+        meta.id.clone(),
+    )
+}
+
+// ---------------------------------------------------------------- the build
+
+/// Builds the corpus the request asks for and returns the answer, as the module docstring says.
+fn build(request: &Request, workers: usize) -> Result<Json, String> {
+    let out = PathBuf::from(&request.out);
+    std::fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
+    let snapshot = request
+        .snapshot
+        .as_deref()
+        .map(Snapshot::read)
+        .transpose()?;
+    let before_font = snapshot.as_ref().map_or_else(
+        || request.after_font.clone(),
+        |snapshot| {
+            snapshot
+                .file("Senior-Regular.otf")
+                .to_string_lossy()
+                .into_owned()
+        },
+    );
+    let before_digest = file_sha256(Path::new(&before_font))?;
+    let after_digest = file_sha256(Path::new(&request.after_font))?;
+    let tables = tables_stamp(&request.new)
+        .map_err(|message| remedied(message, request.snapshot.as_deref(), &request.new))?;
+    let key = match (&snapshot, &tables) {
+        (Some(snapshot), Some(tables))
+            if !snapshot.digest.is_empty() && !tables.is_empty() && !after_digest.is_empty() =>
+        {
+            Some([
+                ("snapshot", Value::String(snapshot.digest.clone())),
+                ("tables", Value::String(tables.clone())),
+                ("font", Value::String(after_digest.clone())),
+                ("ordinary_context", Value::from(request.context)),
+                ("method", Value::String(request.accept_method.clone())),
+            ])
+        }
+        _ => None,
+    };
+    let sweep = SweepRecord::applicable(request.sweep_record.as_deref(), key)?;
+    let (found, fonts) = match &snapshot {
+        Some(snapshot) => match find_units(request, snapshot, sweep.as_ref(), workers)? {
+            Some((found, fonts)) => (found, Some(fonts)),
+            None => {
+                return Ok(Json::Map(vec![
+                    ("format".into(), Json::str(ANSWER_FORMAT)),
+                    ("state".into(), Json::str("unspelled")),
+                ]));
+            }
+        },
+        None => (Found::default(), None),
+    };
+    let digests = [before_digest.as_str(), after_digest.as_str()];
+    write_corpus(
+        request,
+        &out,
+        snapshot.as_ref(),
+        sweep.as_ref(),
+        found,
+        fonts.as_ref(),
+        &before_font,
+        digests,
+        tables,
+        workers,
+    )
+}
+
+/// Writes the shards, the fonts, the static files and the manifest, prunes the orphan shards, and returns the answer.
+#[allow(clippy::too_many_arguments)]
+fn write_corpus(
+    request: &Request,
+    out: &Path,
+    snapshot: Option<&Snapshot>,
+    sweep: Option<&SweepRecord>,
+    found: Found,
+    fonts: Option<&Fonts>,
+    before_font: &str,
+    [before_digest, after_digest]: [&str; 2],
+    tables: Option<String>,
+    workers: usize,
+) -> Result<Json, String> {
+    let universe: Vec<String> = SETTLED_CONFIGS
+        .iter()
+        .map(|config| (*config).to_owned())
+        .collect();
+    let mut by_class: Vec<Vec<(Json, FragmentMeta)>> = CLASSES.iter().map(|_| Vec::new()).collect();
+    let mut rows_by_class: Vec<HashSet<(String, &'static str, String)>> =
+        CLASSES.iter().map(|_| HashSet::new()).collect();
+    let mut ids_seen: HashSet<String> = HashSet::new();
+    let unit_count = found.units.len();
+    if let Some(fonts) = fonts {
+        for unit in &found.units {
+            let (json, meta) = fragment(unit, fonts, &universe)?;
+            if !ids_seen.insert(meta.id.clone()) {
+                return Err(format!(
+                    "two table-diff units share the id {}: {}",
+                    meta.id, meta.row_key
+                ));
+            }
+            let class = CLASSES
+                .iter()
+                .position(|class| class.id == meta.class)
+                .expect("every unit's class is a table-diff class");
+            unit_rows(unit, &mut rows_by_class[class]);
+            by_class[class].push((json, meta));
+        }
+    }
+    let mut present: Vec<usize> = (0..CLASSES.len())
+        .filter(|&class| !by_class[class].is_empty())
+        .collect();
+    let sections: Vec<&'static str> = (0..CLASSES.len())
+        .map(|class| {
+            class_section(
+                CLASSES[class].no_verdict,
+                by_class[class]
+                    .iter()
+                    .filter(|(_, meta)| !meta.needs_no_verdict())
+                    .count(),
+            )
+        })
+        .collect();
+    present.sort_by_key(|&class| {
+        SECTIONS
+            .iter()
+            .position(|section| *section == sections[class])
+    });
+    let mut human: Vec<(TriageKey, String)> = Vec::new();
+    for (index, &class) in present.iter().enumerate() {
+        for (_, meta) in &by_class[class] {
+            if !meta.needs_no_verdict() {
+                human.push((triage_key(index, meta), meta.id.clone()));
+            }
+        }
+    }
+    human.sort();
+    let human_unit_ids: Vec<String> = human.into_iter().map(|(_, id)| id).collect();
+    let position: std::collections::HashMap<&str, usize> = human_unit_ids
+        .iter()
+        .enumerate()
+        .map(|(at, id)| (id.as_str(), at))
+        .collect();
+    let batch_size = request.batch_size;
+    let mut classes_meta: Vec<Json> = Vec::new();
+    let mut machine_by_class: Vec<(&'static str, usize)> = Vec::new();
+    let mut machine_rows = 0;
+    let mut check_totals = [0usize; 2];
+    let mut total_rows = 0;
+    for &class in &present {
+        let mut shard = std::mem::take(&mut by_class[class]);
+        shard.sort_by(|left, right| left.1.id.cmp(&right.1.id));
+        let checks = [
+            shard.iter().filter(|(_, meta)| meta.ink_identical).count(),
+            shard
+                .iter()
+                .filter(|(_, meta)| meta.picture_identical)
+                .count(),
+        ];
+        let machine_count = shard
+            .iter()
+            .filter(|(_, meta)| meta.machine_approved())
+            .count();
+        let id = CLASSES[class].id;
+        let name = format!("units/{id}.json");
+        let batches: BTreeSet<usize> = shard
+            .iter()
+            .filter_map(|(_, meta)| position.get(meta.id.as_str()).map(|at| at / batch_size))
+            .collect();
+        let row_count = rows_by_class[class].len();
+        total_rows += row_count;
+        if machine_count > 0 {
+            machine_by_class.push((id, machine_count));
+            machine_rows += row_count;
+        }
+        check_totals[0] += checks[0];
+        check_totals[1] += checks[1];
+        let unit_total = shard.len();
+        write_json(
+            &out.join(&name),
+            &Json::List(shard.into_iter().map(|(json, _)| json).collect()),
+        )?;
+        classes_meta.push(Json::Map(vec![
+            ("id".into(), Json::str(id)),
+            ("title".into(), Json::str(CLASSES[class].title)),
+            ("summary".into(), Json::str(CLASSES[class].summary)),
+            ("section".into(), Json::str(sections[class])),
+            ("no_verdict".into(), Json::Bool(CLASSES[class].no_verdict)),
+            ("why".into(), Json::str(CLASSES[class].why)),
+            ("unit_count".into(), Json::int(unit_total)),
+            ("row_count".into(), Json::int(row_count)),
+            ("machine_approved_count".into(), Json::int(machine_count)),
+            (
+                "machine_checks".into(),
+                Json::Map(vec![
+                    ("ink_identical".into(), Json::int(checks[0])),
+                    ("picture_identical".into(), Json::int(checks[1])),
+                ]),
+            ),
+            ("shards".into(), Json::List(vec![Json::str(&name)])),
+            (
+                "batches".into(),
+                Json::List(batches.into_iter().map(Json::int).collect()),
+            ),
+        ]));
+    }
+    let fonts_meta = Json::Map(vec![
+        (
+            "before".into(),
+            copy_font(
+                before_font,
+                out,
+                "before.otf",
+                "AMS Review Before",
+                &relative(
+                    before_font,
+                    &request.resolved.before_font,
+                    &request.repo_root,
+                ),
+                before_digest,
+            )?,
+        ),
+        (
+            "after".into(),
+            copy_font(
+                &request.after_font,
+                out,
+                "after.otf",
+                "AMS Review After",
+                &relative(
+                    &request.after_font,
+                    &request.resolved.after_font,
+                    &request.repo_root,
+                ),
+                after_digest,
+            )?,
+        ),
+    ]);
+    let mut inputs: Vec<PathBuf> = vec![
+        PathBuf::from(&request.after_font),
+        Path::new(&request.new).join("kern.tsv"),
+        Path::new(&request.new).join("kern-inventory.json"),
+    ];
+    if let Some(sweep) = sweep.filter(|sweep| sweep.has_finds()) {
+        inputs.push(sweep.path.clone());
+    }
+    if let Some(snapshot) = snapshot {
+        inputs.push(snapshot.record_path.clone());
+    }
+    for config in SETTLED_CONFIGS {
+        let new = Path::new(&request.new);
+        inputs.push(new.join(format!("settlement-{config}.tsv")));
+        inputs.push(new.join(format!("joins-{config}.tsv")));
+        inputs.push(windows_head(&request.new, config));
+    }
+    let snapshot_component = snapshot
+        .map(|snapshot| file_sha256(&snapshot.record_path))
+        .transpose()?;
+    let baseline = match snapshot {
+        Some(snapshot) => Json::Map(vec![
+            (
+                "commit".into(),
+                Json::opt_str(pointer_commit(&snapshot.digest, &request.repo_root)),
+            ),
+            ("taken_at".into(), Json::opt_str(snapshot.taken_at.clone())),
+            ("digest".into(), Json::str(&snapshot.digest)),
+            ("present".into(), Json::Bool(true)),
+        ]),
+        None => Json::Map(vec![
+            ("commit".into(), Json::Null),
+            ("taken_at".into(), Json::Null),
+            ("digest".into(), Json::Null),
+            ("present".into(), Json::Bool(false)),
+        ]),
+    };
+    let alphabet_built = request
+        .alphabet
+        .iter()
+        .filter(|point| LETTERS.iter().any(|(code, _)| code == *point))
+        .count();
+    let methods = [
+        ("ink_identical", VERIFICATION_METHOD),
+        ("picture_identical", PICTURE_VERIFICATION_METHOD),
+    ];
+    let counts_of = |map: &BTreeMap<String, usize>| {
+        Json::Map(
+            map.iter()
+                .map(|(kind, count)| (kind.clone(), Json::int(*count)))
+                .collect(),
+        )
+    };
+    let batches = human_unit_ids.len().div_ceil(batch_size);
+    let manifest = Json::Map(vec![
+        ("format".into(), Json::str(MANIFEST_FORMAT)),
+        ("mode".into(), Json::str(MODE)),
+        ("generated_at".into(), Json::str(generated_at(&inputs)?)),
+        ("repo_head".into(), Json::str(&request.repo_head)),
+        (
+            "inputs_fingerprint".into(),
+            Json::Map(vec![
+                ("snapshot".into(), Json::opt_str(snapshot_component)),
+                ("tables".into(), Json::opt_str(tables)),
+                ("font_inputs".into(), Json::str(&request.font_inputs)),
+                ("review_code".into(), Json::str(&request.review_code)),
+                ("static".into(), Json::str(&request.static_value)),
+                (
+                    "accept_sweep".into(),
+                    Json::str(SweepRecord::component(sweep)?),
+                ),
+            ]),
+        ),
+        (
+            "source".into(),
+            Json::Map(vec![
+                (
+                    "snapshot".into(),
+                    Json::opt_str(snapshot.map(|snapshot| {
+                        relative(
+                            &snapshot.directory,
+                            request.resolved.snapshot.as_deref().unwrap_or_default(),
+                            &request.repo_root,
+                        )
+                    })),
+                ),
+                (
+                    "new".into(),
+                    Json::str(relative(
+                        &request.new,
+                        &request.resolved.new,
+                        &request.repo_root,
+                    )),
+                ),
+            ]),
+        ),
+        ("baseline".into(), baseline),
+        ("fonts".into(), fonts_meta),
+        (
+            "alphabet".into(),
+            Json::Map(vec![
+                ("built".into(), Json::int(alphabet_built)),
+                ("total".into(), Json::int(LETTERS.len())),
+            ]),
+        ),
+        ("configs".into(), Json::strs(&universe)),
+        (
+            "feature_descriptions".into(),
+            Json::Map(
+                FEATURE_DESCRIPTIONS
+                    .iter()
+                    .map(|(tag, text)| ((*tag).to_owned(), Json::str(*text)))
+                    .collect(),
+            ),
+        ),
+        ("batch_size".into(), Json::int(batch_size)),
+        ("human_unit_ids".into(), Json::strs(&human_unit_ids)),
+        (
+            "totals".into(),
+            Json::Map(vec![
+                ("units".into(), Json::int(unit_count)),
+                ("rows".into(), Json::int(total_rows)),
+                ("batches".into(), Json::int(batches)),
+            ]),
+        ),
+        (
+            "machine_approved".into(),
+            Json::Map(vec![
+                (
+                    "units".into(),
+                    Json::int(machine_by_class.iter().map(|(_, count)| count).sum()),
+                ),
+                ("rows".into(), Json::int(machine_rows)),
+                ("method".into(), Json::str(VERIFICATION_METHOD)),
+                (
+                    "by_class".into(),
+                    Json::Map(
+                        machine_by_class
+                            .iter()
+                            .map(|(class, count)| ((*class).to_owned(), Json::int(*count)))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "checks".into(),
+                    Json::Map(
+                        methods
+                            .iter()
+                            .zip(check_totals)
+                            .map(|((check, method), total)| {
+                                (
+                                    (*check).to_owned(),
+                                    Json::Map(vec![
+                                        ("units".into(), Json::int(total)),
+                                        ("rows".into(), Json::int(total)),
+                                        ("method".into(), Json::str(*method)),
+                                    ]),
+                                )
+                            })
+                            .collect(),
+                    ),
+                ),
+            ]),
+        ),
+        (
+            "table_rows".into(),
+            Json::Map(
+                universe
+                    .iter()
+                    .filter_map(|config| {
+                        found
+                            .counts
+                            .iter()
+                            .find(|(known, _)| known == config)
+                            .map(|(_, counts)| (config.clone(), counts.record()))
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "font_changes".into(),
+            Json::Map(vec![
+                ("glyphs".into(), counts_of(&found.glyphs)),
+                ("kern".into(), counts_of(&found.kern)),
+            ]),
+        ),
+        ("classes".into(), Json::List(classes_meta)),
+        ("build_command".into(), Json::str(BUILD_COMMAND)),
+        ("serve_command".into(), Json::str(SERVE_COMMAND)),
+    ]);
+    copy_static(out, Path::new(&request.static_dir))?;
+    write_json(&out.join("manifest.json"), &manifest)?;
+    let pruned = prune_orphan_shards(out, &present)?;
+    let sweep_texts = sweep.filter(|sweep| sweep.has_finds()).map_or(0, |sweep| {
+        sweep.texts.iter().map(|(_, texts)| texts.len()).sum()
+    });
+    Ok(Json::Map(vec![
+        ("format".into(), Json::str(ANSWER_FORMAT)),
+        ("state".into(), Json::str("built")),
+        ("units".into(), Json::int(unit_count)),
+        ("rows".into(), Json::int(total_rows)),
+        ("batches".into(), Json::int(batches)),
+        (
+            "snapshot".into(),
+            Json::opt_str(snapshot.map(|snapshot| snapshot.digest.clone())),
+        ),
+        ("texts".into(), Json::int(found.texts)),
+        (
+            "scan_ms".into(),
+            Json::int(usize::try_from(found.scan_ms).unwrap_or(usize::MAX)),
+        ),
+        ("threads".into(), Json::int(workers)),
+        ("sweep_texts".into(), Json::int(sweep_texts)),
+        ("pruned".into(), Json::strs(&pruned)),
+    ]))
+}
+
+/// Deletes the `units/*.json` files no present class lists and returns their names, sorted (`build._prune_orphan_shards`).
+fn prune_orphan_shards(out: &Path, present: &[usize]) -> Result<Vec<String>, String> {
+    let units = out.join("units");
+    if !units.is_dir() {
+        return Ok(Vec::new());
+    }
+    let keep: HashSet<String> = present
+        .iter()
+        .map(|&class| format!("{}.json", CLASSES[class].id))
+        .collect();
+    let mut removed = Vec::new();
+    let entries =
+        std::fs::read_dir(&units).map_err(|error| format!("{}: {error}", units.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("{}: {error}", units.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if name.ends_with(".json")
+            && !keep.contains(&name)
+            && std::fs::metadata(&path).is_ok_and(|meta| meta.is_file())
+        {
+            std::fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            removed.push(name);
+        }
+    }
+    removed.sort();
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A modification time to the second as `datetime.fromtimestamp(os.stat(path).st_mtime)` reads it, half a microsecond and less below a second rounding up, as CPython 3.15 rounded these on the M5 Pro MacBook Pro.
+    #[test]
+    fn a_modification_time_rounds_as_python_reads_it() {
+        let directory = std::env::temp_dir().join(format!("ams-mtime-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("a temporary directory");
+        let path = directory.join("input");
+        std::fs::write(&path, b"").expect("a file");
+        for (nanos, second) in [
+            (1_733_700_000_999_999_500u64, 1_733_700_001),
+            (1_733_700_000_999_999_499, 1_733_700_001),
+            (1_733_700_000_000_000_500, 1_733_700_000),
+            (1_733_700_000_000_001_500, 1_733_700_000),
+            (1_733_700_000_999_999_999, 1_733_700_001),
+        ] {
+            let time = UNIX_EPOCH + std::time::Duration::from_nanos(nanos);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(time))
+                .expect("the time sets");
+            assert_eq!(mtime_second(&path), Some(second), "{nanos}");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+        assert_eq!(
+            generated_at(&[directory.join("gone")]).err().as_deref(),
+            Some("none of the corpus's inputs exists")
+        );
+    }
+
+    /// A temporary directory of this test's own, cleared first.
+    fn scratch(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("ams-review-corpus-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a temporary directory");
+        directory
+    }
+
+    /// A record applies only when every field of its key is these inputs', and its context is refused for a float or a boolean only in a record that otherwise applies.
+    #[test]
+    fn a_sweep_record_applies_to_its_key_alone() {
+        let directory = scratch("sweep");
+        let key = |context: u64| {
+            Some([
+                ("snapshot", Value::from("s")),
+                ("tables", Value::from("t")),
+                ("font", Value::from("f")),
+                ("ordinary_context", Value::from(context)),
+                ("method", Value::from("window-diff/2")),
+            ])
+        };
+        let record = |context: Value, method: &str| {
+            let path = directory.join(format!("{}-{context}.json", method.replace('/', "-")));
+            let document = serde_json::json!({
+                "format": SWEEP_FORMAT,
+                "key": {"snapshot": "s", "tables": "t", "font": "f", "ordinary_context": context, "method": method},
+                "configs": {"default": ["E650:E652"]},
+            });
+            std::fs::write(&path, document.to_string()).expect("a record");
+            path.to_string_lossy().into_owned()
+        };
+        let applies =
+            SweepRecord::applicable(Some(&record(Value::from(2u64), "window-diff/2")), key(2))
+                .expect("a record that reads");
+        assert!(applies.is_some_and(|record| record.has_finds()));
+        let other = record(serde_json::json!(2.0), "window-diff/1");
+        assert!(matches!(
+            SweepRecord::applicable(Some(&other), key(2)),
+            Ok(None)
+        ));
+        for (context, wanted) in [(serde_json::json!(2.0), 2), (serde_json::json!(true), 1)] {
+            let path = record(context, "window-diff/2");
+            assert!(SweepRecord::applicable(Some(&path), key(wanted)).is_err());
+        }
+        assert!(matches!(
+            SweepRecord::applicable(Some(&record(Value::from(3u64), "window-diff/2")), key(2)),
+            Ok(None)
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A build with no windows heads has no tables' stamp, and one with a head that does not read is refused.
+    #[test]
+    fn a_missing_head_gives_no_stamp_and_a_malformed_one_is_refused() {
+        let directory = scratch("heads");
+        let new = directory.to_string_lossy().into_owned();
+        assert_eq!(tables_stamp(&new), Ok(None));
+        for config in SETTLED_CONFIGS {
+            std::fs::write(windows_head(&new, config), "{\"format\": 1}").expect("a head");
+        }
+        assert!(tables_stamp(&new).is_err());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A path the caller resolved under the checkout is named relative to it, compared as given, so a spelling the file system would fold is not folded; any other is named as the request names it.
+    #[test]
+    fn a_path_is_named_relative_to_the_checkout_as_resolved() {
+        assert_eq!(relative("new", "/r/new", "/r"), "new");
+        assert_eq!(relative("/r", "/r", "/r"), ".");
+        assert_eq!(relative("../x/new", "/x/new", "/r"), "../x/new");
+        assert_eq!(relative("/R/new", "/R/new", "/r"), "/R/new");
+        assert_eq!(relative("/rr/new", "/rr/new", "/r"), "/rr/new");
+    }
+
+    /// A civil date from days since the epoch, the leap day and the turn of a century among them.
+    #[test]
+    fn days_are_civil_dates() {
+        assert_eq!(civil(0), (1970, 1, 1));
+        assert_eq!(civil(11_016), (2000, 2, 29));
+        assert_eq!(civil(20_065), (2024, 12, 8));
+        assert_eq!(civil(-1), (1969, 12, 31));
+    }
+
+    /// The table diff's refusals gain what mends them where they name a file of the build or the snapshot and say nothing of their own.
+    #[test]
+    fn a_refusal_names_its_mend() {
+        assert_eq!(
+            remedied("b/x: bad".to_owned(), Some("s"), "b"),
+            "b/x: bad; rebuild it with `uv run python -m engine.pipeline.run_build`"
+        );
+        assert_eq!(
+            remedied("s/x: bad".to_owned(), Some("s"), "b"),
+            "s/x: bad; take the snapshot again"
+        );
+        assert_eq!(
+            remedied(
+                "b/x: bad; take the snapshot again".to_owned(),
+                Some("s"),
+                "b"
+            ),
+            "b/x: bad; take the snapshot again"
+        );
+        assert_eq!(remedied("other".to_owned(), Some("s"), "b"), "other");
+    }
+
+    /// The key and texts of a record are written with their keys sorted and no float.
+    #[test]
+    fn a_record_is_written_with_sorted_keys() {
+        let value: Value =
+            serde_json::from_str(r#"{"b":[1,"·"],"a":{"d":null,"c":true}}"#).expect("JSON");
+        let mut out = String::new();
+        sorted_json(&value, &mut out).expect("no float");
+        assert_eq!(out, r#"{"a":{"c":true,"d":null},"b":[1,"\u00b7"]}"#);
+        assert!(sorted_json(&serde_json::json!(2.5), &mut String::new()).is_err());
+    }
+
+    /// A request names its files, its scan's context, its batch size and its alphabet, and the three components Python computes; anything else is refused.
+    #[test]
+    fn a_request_is_read_strictly() {
+        let document = serde_json::json!({
+            "format": REQUEST_FORMAT, "out": "o", "snapshot": null, "new": "n", "after_font": "n/f.otf",
+            "spec": null, "repo_root": "/r", "static_dir": "s", "sweep_record": null,
+            "accept_method": "window-diff/2", "context": 2, "batch_size": 300, "alphabet": [32, 58960],
+            "repo_head": "abc", "inputs_fingerprint": {"font_inputs": "f", "review_code": "c", "static": "s"},
+            "resolved": {"snapshot": null, "new": "/r/n", "before_font": "/r/n/f.otf", "after_font": "/r/n/f.otf"}
+        });
+        let request = parse_request(&document.to_string()).expect("a request");
+        assert_eq!(
+            (request.context, request.batch_size, request.alphabet.len()),
+            (2, 300, 2)
+        );
+        for (field, value) in [
+            ("batch_size", serde_json::json!(0)),
+            ("alphabet", serde_json::json!([32, 32])),
+            ("snapshot", serde_json::json!("")),
+            ("snapshot", serde_json::json!("s")),
+            (
+                "inputs_fingerprint",
+                serde_json::json!({"font_inputs": "f"}),
+            ),
+        ] {
+            let mut wrong = document.clone();
+            wrong[field] = value;
+            assert!(parse_request(&wrong.to_string()).is_err(), "{field}");
+        }
+        assert!(plan(&["-".to_owned(), "--threads=0".to_owned()]).is_none());
+        assert_eq!(
+            plan(&["r.json".to_owned(), "--threads=4".to_owned()]),
+            Some(Plan {
+                request: "r.json",
+                threads: Some(4)
+            })
+        );
+    }
+}
