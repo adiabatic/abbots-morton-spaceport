@@ -1,24 +1,31 @@
 """The accept's sweep, which `make review-accept` runs before it takes the snapshot, so no settlement change enters the accepted snapshot unless a text in the Queue shows it.
 
-The corpus build (`engine.review.build`) finds a letter's changes by shaping the certificates of its rules and every text that holds it with at most `diff_units.SWEEP_CONTEXT` letters of context around it, so a change that only a longer context shows can be missed. The sweep closes that gap in two steps. The window diff (`engine/review/window_diff.py`) compares the accepted snapshot's windows rows with the new build's under each configuration whose rules changed (`diff_units.changed_letters`, the letters the corpus build finds units for), one configuration a process (`run_diffs`, `diff_width`); it finds every window whose outcome changed, whatever the length of the text that reaches it, and makes witness texts for each cell change. Then one `review-scan` process of the sweep binary (`engine/review/review_scan.py`, `run_scan`) shapes, under each such configuration, the corpus build's candidates for its changed letters (`diff_units.scan_letters`, the letters and certificates the corpus build's request holds) and, beside them, each letter's witnesses that the corpus build's input sweep does not make, and the merge keeps only what no candidate shows (`merge_finds`). A cell change the diff found that neither a candidate nor a witness shows is unwitnessed (`unwitnessed`): the record lists it and the accept prints it with the window that makes it.
+The corpus build (`engine.review.build`, which the sweep binary runs, `engine/sweep-rs/src/review_units.rs`) finds a letter's changes by shaping the certificates of its rules and every text that holds it with at most `sweep_record.SWEEP_CONTEXT` letters of context around it, so a change that only a longer context shows can be missed. The sweep closes that gap in two steps. The window diff (`engine/review/window_diff.py`) compares the accepted snapshot's windows rows with the new build's under each configuration whose rules changed (`changed_letters`, the letters the corpus build finds units for), one configuration a process (`run_diffs`, `diff_width`); it finds every window whose outcome changed, whatever the length of the text that reaches it, and makes witness texts for each cell change. Then one `review-scan` process of the sweep binary (`engine/review/review_scan.py`, `run_scan`) shapes, under each such configuration, the corpus build's candidates for its changed letters (`scan_letters`, the letters and certificates the corpus build scans) and, beside them, each letter's witnesses that the corpus build's input sweep does not make, and the merge keeps only what no candidate shows (`merge_finds`). A cell change the diff found that neither a candidate nor a witness shows is unwitnessed (`unwitnessed`): the record lists it and the accept prints it with the window that makes it.
 
 `ensure` writes what the sweep found to its record (`engine/review/sweep_record.py`), keyed by the inputs it swept, and a record whose key is the current inputs' answers for them, so no sweep runs again until an input moves. `refusal` is the accept's refusal while the record holds finds that the served corpus was not built with; the next corpus build reads the record, and the units its texts show are ordinary units of the corpus.
 """
 
 from __future__ import annotations
 
+import hashlib
+import logging
+import marshal
 import multiprocessing
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import warnings
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.ttLib import TTFont
+
 from engine.pipeline import fingerprint
 from engine.pipeline.labels import spec_alphabet
+from engine.pipeline.model import ResolvedSpec
 from engine.review import (
-    build,
-    diff_units,
+    review_corpus,
     review_scan,
     snapshot,
     sweep_record,
@@ -26,10 +33,12 @@ from engine.review import (
     tablediff,
     window_diff,
 )
-from engine.review.ink import features_for
+from engine.review.enrich import load_spec as load_store
 from engine.tools import memory_budget, peak_rss, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+# The built font has epoch-zero head timestamps, and fontTools logs a "timestamp seems very low" warning for each one it opens.
+logging.getLogger("fontTools.ttLib.tables._h_e_a_d").setLevel(logging.ERROR)
 # The peak footprint of one window diff (`window_diff.run_config`), the divisor of the diff's width (`diff_width`): a spawn process that streams two windows outputs of one configuration a group of rows at a time and holds the witness graph, at most a few million (left, input, right1, outcome) edges packed one integer each, the deep classes of both heads, and every changed window as six label ids. The accept's sweep of the ·Gay ~b~ ·Ooze edit against a snapshot taken before it, on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode on 2026-11-30: its six diffs, about 35 million rows a side each and 98,825 changed windows in 89 cell changes in all, read 0.19 GB peak footprint at most (the record's `cost.peak_diff_bytes`). A changed window costs about 0.1 KB as ids, so an edit that changes three million windows of a configuration, a tenth of it, adds about 0.3 GB; the constant is the reading plus that, rounded up to the next tenth of a gigabyte. The accept holds the pass lock while the diffs run, as it does for the scan after them, so nothing is booked beside it; each record's `cost.peak_diff_bytes` is the reading to re-measure it from.
 WINDOW_DIFF_BYTES = 500_000_000
 
@@ -40,14 +49,14 @@ class SweepError(RuntimeError):
 
 @dataclass(frozen=True)
 class Plan:
-    """The sweep's work for one build against one snapshot: the two fonts' paths (the snapshot's, then the new build's), each configuration where some letter's rules changed and spell out, as its part of the scan's request (`review_scan.ScanConfig`: the corpus build's letters, `diff_units.scan_letters`, each spelled one carrying its witnesses, and no extra texts or join rows), the window diff of each such configuration, the alphabet, and the corpus build's context."""
+    """The sweep's work for one build against one snapshot: the two fonts' paths (the snapshot's, then the new build's), each configuration where some letter's rules changed and spell out, as its part of the scan's request (`review_scan.ScanConfig`: the corpus build's letters, `scan_letters`, each spelled one carrying its witnesses), the window diff of each such configuration, the alphabet, and the corpus build's context."""
 
     before: str = ""
     after: str = ""
     configs: list[review_scan.ScanConfig] = field(default_factory=list)
     diffs: dict[str, window_diff.ConfigDiff] = field(default_factory=dict)
     alphabet: tuple[str, ...] = ()
-    ordinary_context: int = diff_units.SWEEP_CONTEXT
+    ordinary_context: int = sweep_record.SWEEP_CONTEXT
 
     @property
     def letters(self) -> int:
@@ -61,7 +70,124 @@ class Plan:
 
 
 def load_spec(repo_root: Path = REPO_ROOT):
-    return build.load_quiet_spec(repo_root)
+    """The spec of the store under `repo_root`, loaded with its warnings suppressed."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return load_store(repo_root)
+
+
+def base_label(name: str) -> str:
+    """A glyph or label's rune part: `qsDay_qsUtter` of `qsDay_qsUtter.full.ex-y5`, `qsTea` of `qsTea.noentry`."""
+    return name.split(".", 1)[0]
+
+
+def features_for(config: str) -> dict[str, bool]:
+    """The HarfBuzz features a configuration turns on: none for `default`, otherwise one for each `+`-joined tag."""
+    if config == "default":
+        return {}
+    return {tag: True for tag in config.split("+")}
+
+
+def changed_letters(
+    settlement: Iterable[tablediff.SettlementDiffEntry],
+) -> tuple[dict[str, set[str]], set[str]]:
+    """The letters one configuration's settlement row diff changed, by rune (the input's `base_label`, so a `.noentry` input is its letter), each with the buckets its rows changed in, and the letters with a row that changed only the records it credits, some of which may have other changed rows too: the letters the corpus build finds units for (`Finder::add_config` in `engine/sweep-rs/src/review_units.rs`)."""
+    changed: dict[str, set[str]] = {}
+    provenance: set[str] = set()
+    for entry in settlement:
+        rune = base_label(entry.key.input)
+        if entry.bucket == "provenance-only":
+            provenance.add(rune)
+        else:
+            changed.setdefault(rune, set()).add(entry.bucket)
+    return changed, provenance
+
+
+def rune_certificates(
+    runes: Container[str], *tables: Iterable[tuple[str, tuple[int, ...] | None]]
+) -> dict[str, set[str]]:
+    """The certificate texts of every rule whose input is one of `runes`, by rune, from each table's (input label, certificate text) pairs, a rule with an empty certificate left out."""
+    found: dict[str, set[str]] = {}
+    for pairs in tables:
+        for label, values in pairs:
+            rune = base_label(label)
+            if values and rune in runes:
+                found.setdefault(rune, set()).add("".join(map(chr, values)))
+    return found
+
+
+def spelling(spec: ResolvedSpec, label: str) -> tuple[int, ...] | None:
+    """The code points a settlement input or cell label spells: its rune's, a ligature's components', or None for a label naming no rune with code points."""
+    base = base_label(label)
+    rune = spec.runes.get(base)
+    if rune is None:
+        return None
+    values: list[int] = []
+    for part in rune.sequence or (base,):
+        component = spec.runes.get(part)
+        if component is None or component.codepoint is None:
+            return None
+        values.append(component.codepoint)
+    return tuple(values)
+
+
+def _text_order(text: str) -> tuple[int, str]:
+    return (len(text), text)
+
+
+def scan_letters(
+    spec: ResolvedSpec,
+    changed: Iterable[str],
+    old_certificates: Iterable[tuple[str, tuple[int, ...] | None]],
+    new_certificates: Iterable[tuple[str, tuple[int, ...] | None]],
+) -> tuple[review_scan.ScanLetter, ...]:
+    """The letters of `changed`, in the order `changed_letters` gives them, as the candidate scan reads them: each rune, the text it spells or None (`spelling`), and the certificate texts of its rules in either table (`rune_certificates`), shortest first. These are the letters and certificates the corpus build scans for the same configuration, so the accept's sweep shapes the corpus build's candidates."""
+    runes = list(changed)
+    certificates = rune_certificates(set(runes), old_certificates, new_certificates)
+    letters: list[review_scan.ScanLetter] = []
+    for rune in runes:
+        values = spelling(spec, rune)
+        letters.append(
+            review_scan.ScanLetter(
+                rune,
+                None if values is None else "".join(map(chr, values)),
+                tuple(sorted(certificates.get(rune, ()), key=_text_order)),
+            )
+        )
+    return tuple(letters)
+
+
+def _shape_key(glyph_set, name: str) -> tuple[bytes, int, int]:
+    """A glyph's decomposed outline as `DecomposingRecordingPen` records it, split into a shape key and an origin: the sha1 of the marshal version 2 bytes of the outline translated so its least x and least y are 0, and that x and y. Two glyphs key alike exactly when they draw the same outline at the same origin."""
+    pen = DecomposingRecordingPen(glyph_set)
+    glyph_set[name].draw(pen)
+    value = tuple((operator, tuple(points)) for operator, points in pen.value)
+    if not value:
+        return (b"", 0, 0)
+    points = [point for _operator, points in value for point in points if point is not None]
+    if not points:
+        return (hashlib.sha1(marshal.dumps(value, 2)).digest(), 0, 0)
+    origin_x = min(point[0] for point in points)
+    origin_y = min(point[1] for point in points)
+    canonical = tuple(
+        (
+            operator,
+            tuple(point if point is None else (point[0] - origin_x, point[1] - origin_y) for point in points),
+        )
+        for operator, points in value
+    )
+    return (hashlib.sha1(marshal.dumps(canonical, 2)).digest(), origin_x, origin_y)
+
+
+def unlike(before: Path, after: Path) -> list[str]:
+    """Every glyph name both fonts have that does not draw the same outline at the same origin in both (`_shape_key`), sorted: the candidate scan's `unlike`, the glyphs the corpus build finds drawn differently (`Fonts::unlike` in `engine/sweep-rs/src/review_ink.rs`). A glyph whose advance, sidebearing or cursive anchors alone moved is not in it."""
+    glyph_sets = [TTFont(str(path)).getGlyphSet() for path in (before, after)]
+    orders = [set(review_scan.glyph_order(Path(path))) for path in (before, after)]
+    return sorted(
+        name
+        for name in orders[0] & orders[1]
+        if _shape_key(glyph_sets[0], name) != _shape_key(glyph_sets[1], name)
+    )
 
 
 def diff_width(configs: int, *, total_bytes: int | None = None) -> tuple[int, str]:
@@ -100,13 +226,13 @@ def plan(
     *,
     spec=None,
     repo_root: Path = REPO_ROOT,
-    ordinary_context: int = diff_units.SWEEP_CONTEXT,
+    ordinary_context: int = sweep_record.SWEEP_CONTEXT,
     diff: Callable[
         [snapshot.Snapshot, Path, Sequence[str]], Mapping[str, window_diff.ConfigDiff]
     ] = run_diffs,
     say: Callable[[str], None] = lambda _line: None,
 ) -> Plan:
-    """The sweep's work for the build in `tables` against `accepted`: the window diff (`diff`, `run_diffs`) of each configuration where some letter's rules changed and spell out, from the same row diff the corpus build reads (`table_diff.config_diffs`), and then each such configuration's part of the scan's request, in configuration order: the corpus build's letters for it (`diff_units.scan_letters`), each spelled letter carrying the witnesses the diff made for its cell changes, spelled over the spec (`window_diff.spell`), shortest first, less those the corpus build's input sweep makes (`_beyond_the_sweep`). A plan with no configuration when no letter's rules changed. The spec is loaded from `repo_root` only when some configuration's rows changed; `say` hears the diff's line before it runs. Raises `SweepError` with the table diff's refusal of an input, which names the file and what mends it (`table_diff.config_diffs`), and when the table diff cannot run."""
+    """The sweep's work for the build in `tables` against `accepted`: the window diff (`diff`, `run_diffs`) of each configuration where some letter's rules changed and spell out, from the same row diff the corpus build reads (`table_diff.config_diffs`), and then each such configuration's part of the scan's request, in configuration order: the corpus build's letters for it (`scan_letters`), each spelled letter carrying the witnesses the diff made for its cell changes, spelled over the spec (`window_diff.spell`), shortest first, less those the corpus build's input sweep makes (`_beyond_the_sweep`). A plan with no configuration when no letter's rules changed. The spec is loaded from `repo_root` only when some configuration's rows changed; `say` hears the diff's line before it runs. Raises `SweepError` with the table diff's refusal of an input, which names the file and what mends it (`table_diff.config_diffs`), and when the table diff cannot run."""
     loaded = [spec]
 
     def spec_of():
@@ -117,10 +243,8 @@ def plan(
     changed: dict[str, tuple[review_scan.ScanLetter, ...]] = {}
     try:
         for found in table_diff.config_diffs(accepted, Path(tables), spec_of):
-            letters, _provenance = diff_units.changed_letters(found.settlement)
-            scanned = diff_units.scan_letters(
-                spec_of(), letters, found.old_certificates, found.new_certificates
-            )
+            letters, _provenance = changed_letters(found.settlement)
+            scanned = scan_letters(spec_of(), letters, found.old_certificates, found.new_certificates)
             if any(letter.word is not None for letter in scanned):
                 changed[found.config] = scanned
             del found
@@ -143,7 +267,7 @@ def plan(
             for labels in cell.witnesses:
                 text = window_diff.spell(spec_of(), labels)
                 if text:
-                    witnesses.setdefault(diff_units.base_label(cell.input), set()).add(text)
+                    witnesses.setdefault(base_label(cell.input), set()).add(text)
         configs.append(
             review_scan.ScanConfig(
                 config,
@@ -161,8 +285,6 @@ def plan(
                     )
                     for letter in scanned
                 ),
-                (),
-                (),
             )
         )
     return Plan(
@@ -186,19 +308,18 @@ def _beyond_the_sweep(witnesses: Iterable[str], word: str, context: int) -> tupl
 
 
 def run_scan(work: Plan, *, threads: int | None = None) -> review_scan.ReviewScan:
-    """Run the plan's scan in one `review-scan` process (`review_scan.scan`) asked for `threads` threads, the width `review_scan.scan_threads` derives when None, over the plan's fonts, with the glyphs whose outlines differ as the corpus build finds them (`diff_units.Fonts.unlike`). Nothing is booked beside it: the accept holds the pass lock while it sweeps. Raises `SweepError` when `AMS_REVIEW_SCAN_THREADS` states no width, or the binary does not build, refuses the request, or fails."""
+    """Run the plan's scan in one `review-scan` process (`review_scan.scan`) asked for `threads` threads, the width `review_corpus.scan_threads` derives when None, over the plan's fonts, with the glyphs whose outlines differ as the corpus build finds them (`unlike`). Nothing is booked beside it: the accept holds the pass lock while it sweeps. Raises `SweepError` when `AMS_REVIEW_SCAN_THREADS` states no width, or the binary does not build, refuses the request, or fails."""
     if threads is None:
         try:
-            threads = review_scan.scan_threads()
+            threads = review_corpus.scan_threads()
         except RuntimeError as error:
             raise SweepError(f"the accept sweep's scan has no width: {error}") from None
-    fonts = diff_units.Fonts(Path(work.before), Path(work.after))
     try:
         return review_scan.scan(
             Path(work.before),
             Path(work.after),
             work.configs,
-            unlike=fonts.unlike(),
+            unlike=unlike(Path(work.before), Path(work.after)),
             alphabet=work.alphabet,
             context=work.ordinary_context,
             threads=threads,
@@ -226,7 +347,7 @@ def merge_finds(answers: Iterable[review_scan.ScanAnswer]) -> dict[str, list[Swe
             for cell in answer.witness_cells
             if (cell.rune, cell.old, cell.new) not in seen
         }
-        moved = {diff_units.base_label(name) for _rune, old, new in cells for name in (old, new)}
+        moved = {base_label(name) for _rune, old, new in cells for name in (old, new)}
         entries = {
             SweepFind(text, f"settlement {rune}: {old} -> {new}") for (rune, old, new), text in cells.items()
         }
@@ -254,7 +375,7 @@ def unwitnessed(
     missing: list[dict[str, str]] = []
     for config, found in diffs.items():
         for cell in found.cells:
-            rune = diff_units.base_label(cell.input)
+            rune = base_label(cell.input)
             if (rune, cell.old, cell.new) not in shown.get(config, ()):
                 missing.append(
                     {
@@ -309,7 +430,7 @@ def ensure(
     run: bool = True,
     spec=None,
     repo_root: Path = REPO_ROOT,
-    ordinary_context: int = diff_units.SWEEP_CONTEXT,
+    ordinary_context: int = sweep_record.SWEEP_CONTEXT,
     diff: Callable[
         [snapshot.Snapshot, Path, Sequence[str]], Mapping[str, window_diff.ConfigDiff]
     ] = run_diffs,

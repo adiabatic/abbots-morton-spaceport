@@ -1,9 +1,10 @@
-"""Tests for the table-diff corpus (`engine/review/diff_units.py` and `build.build_table_diff`): the units an edit's visible changes make, folded across configurations and left neighbors and merged where they show one text, with their clusters, groups, pair bands and ids, the quiet and provenance units, a join row no text holds, the zero-unit corpus of an empty diff and of a machine with no snapshot, and the table-diff contract predicates.
+"""Tests for the units of the table-diff corpus, which the sweep binary builds (`ams-sweep review-corpus`, `engine/sweep-rs/src/review_units.rs`), through `build.build_table_diff`: the units an edit's visible changes make, folded across configurations and left neighbors and merged where they show one text, with their clusters, groups, pair bands and ids, the quiet and provenance units, a join row no text holds, the glyph and kern units, the zero-unit corpus of an empty diff and of a machine with no snapshot, and the table-diff contract predicates over the corpus written. The crate's unit tests hold the parts these units are made of: the merge, the fold, the identity, the substitutions and the ink comparison.
 
 Every corpus here is built from real builds of the pipeline's mini fixture spec (`fixtures.mini_spec`): its tables and windows heads from `run_build.build_tables`, and its font compiled from them as the readback tests compile one, without the kern stage, whose ss10 rule the mini ·May does not meet. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
 """
 
 import dataclasses
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -11,10 +12,8 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import compile_font, emit_gpos, emit_gsub, fixtures, run_build
-from engine.review import build, diff_units, snapshot, sweep_record, tablediff, unit_ids
+from engine.review import build, snapshot, sweep_record, tablediff, unit_ids
 from engine.review.enrich import LETTERS
-from engine.review.ink import IDENTITY_DIFF
-from engine.validation.shaping import ShapeResult, Shaper
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHANGED = ("default", "ss04", "ss05", "ss07")
@@ -75,7 +74,6 @@ def _units(shards):
     return [unit for shard in shards.values() for unit in shard]
 
 
-TEXT = "\ue653\ue67a\ue652"
 JUNCTION = "join qsDay_qsUtter.full.ex-y5 + qsTea.half.en-y5"
 
 
@@ -92,10 +90,9 @@ def test_the_corpus_passes_the_contract_check_and_needs_no_unit_store(corpus):
     assert [meta["id"] for meta in manifest["classes"]] == ["joins", "provenance-only"]
 
 
-def test_the_edited_junction_is_one_unit_for_its_join_rows_and_its_cell_change(corpus, builds):
-    """·Day+Utter ~x~ ·Tea, the edited junction, is one unit: the extended pair the accepted build had, the pair the edit settles instead and ·Tea's cell change show the same text under the same configurations, so they merge, in the `joins` class, carrying all three changes' kinds and rows, and the picture differs in the two fonts."""
+def test_the_edited_junction_is_one_unit_for_its_join_rows_and_its_cell_change(corpus):
+    """·Day+Utter ~x~ ·Tea, the edited junction, is one unit: the extended pair the accepted build had, the pair the edit settles instead and ·Tea's cell change show the same text under the same configurations, so they merge, in the `joins` class, carrying all three changes' kinds and rows, and the picture differs in the two fonts, so no machine check approves it. Its badge is the one clause that selects the configurations it holds under."""
     _out, _manifest, shards = corpus
-    accepted, edited, _taken = builds
     unit = _junction_unit(shards)
     assert unit["row_key"].split("; ") == [
         f"{JUNCTION}: none -> x-height+0",
@@ -105,13 +102,11 @@ def test_the_edited_junction_is_one_unit_for_its_join_rows_and_its_cell_change(c
     assert unit["class"] == "joins" and unit["kinds"] == ["added", "changed", "removed"]
     assert unit["configs"] == list(CHANGED)
     assert not unit["ink_identical"] and not unit["picture_identical"]
-    comparator = diff_units.Fonts(accepted / "Senior-Regular.otf", edited / "Senior-Regular.otf").comparator
-    assert all(comparator.config_diff(TEXT, config) != IDENTITY_DIFF for config in CHANGED)
     assert unit["before"]["glyphs"] == ["qsDay_qsUtter.full.ex-y5", "qsTea.half.en-y5.en-ext-1"]
     assert unit["after"]["cells"] == ["qsDay_qsUtter.full.ex-y5", "qsTea.half.en-y5"]
     assert unit["summary"].endswith("(one picture for 2 join rows and 1 cell change)")
-    gate, note = build.config_badge(CHANGED, tablediff.SETTLED_CONFIGS)
-    assert (unit["config_gate"], unit["config_note"]) == (gate, note) and note == "only when ss03 is off"
+    assert unit["config_gate"] == [{"feature": "ss03", "state": "off", "text": "only when ss03 is off"}]
+    assert unit["config_note"] == "only when ss03 is off"
 
 
 def test_a_cell_change_folds_its_left_neighbors_into_one_change_they_are_evidence_of(corpus):
@@ -125,16 +120,10 @@ def test_a_cell_change_folds_its_left_neighbors_into_one_change_they_are_evidenc
     assert lefts == ["qsDay_qsUtter.full.en-y5.ex-y5", "qsDay_qsUtter.full.ex-y5"]
 
 
-def test_units_that_show_the_same_pixels_share_a_cluster(corpus, builds):
-    """Units over other texts that show the junction's pixels share its Queue card, whose id is the digest of the ink deltas; units of another picture are on other cards."""
+def test_units_that_show_the_same_pixels_share_a_cluster(corpus):
+    """Units over other texts that show the junction's pixels share its Queue card; units of another picture are on other cards."""
     _out, _manifest, shards = corpus
-    accepted, edited, _taken = builds
-    from engine.review.ink import delta_digest
-
-    fonts = diff_units.Fonts(accepted / "Senior-Regular.otf", edited / "Senior-Regular.otf")
-    digests = [delta_digest(fonts.comparator.config_diff(TEXT, config)) for config in CHANGED]
     unit = _junction_unit(shards)
-    assert unit["cluster"] == diff_units.cluster_id(digests)
     sharing = [other for other in shards["joins"] if other["cluster"] == unit["cluster"]]
     assert len(sharing) > 1 and {other["codepoints"] for other in sharing} > {unit["codepoints"]}
     assert len({other["cluster"] for other in _units(shards) if other["cluster"]}) > 1
@@ -162,67 +151,12 @@ def test_groups_are_family_pairs_and_the_band_covers_the_change(corpus):
     assert unit["highlight"]["before"]["x_max"] > unit["highlight"]["after"]["x_max"]
 
 
-def test_ids_are_their_identity_digests_and_move_with_what_a_unit_shows(corpus):
+def test_ids_are_their_content_keys_and_each_is_one_units(corpus):
     _out, _manifest, shards = corpus
     ids = [unit["id"] for unit in _units(shards)]
     assert len(ids) == len(set(ids))
     for unit in _units(shards):
         assert unit["id"] == unit_ids.unit_id_for(unit["content_key"])
-    cell = diff_units.CellChange("qsTea", "qsTea.x", "qsTea.y")
-    unit = diff_units.Unit(
-        diff_units.SETTLEMENT, cell, ("default",), "\ue652", ("changed",), "a test", lefts=(("a", "a"),)
-    )
-    first = diff_units.unit_identity(unit, "E652", ["qsTea.x"], ["qsTea.y"])
-    for moved in (
-        dataclasses.replace(unit, configs=("default", "ss03")),
-        dataclasses.replace(unit, subject=diff_units.CellChange("qsTea", "qsTea.x", "qsTea.z")),
-    ):
-        assert first != diff_units.unit_identity(moved, "E652", ["qsTea.x"], ["qsTea.y"])
-    assert first != diff_units.unit_identity(unit, "E652", ["qsTea.x"], ["qsTea.z"])
-    for evidence in (
-        dataclasses.replace(unit, found_by="another search"),
-        dataclasses.replace(unit, lefts=(("a", "a"), ("b", "b")), left="b"),
-    ):
-        assert first == diff_units.unit_identity(evidence, "E652", ["qsTea.x"], ["qsTea.y"])
-    join = diff_units.Unit(
-        diff_units.JOIN,
-        diff_units.JoinChange("qsIt.x", "qsTea.x", None, ("x-height", 0)),
-        ("default",),
-        "\ue652",
-        ("added",),
-        "a test",
-    )
-    (merged,) = diff_units.merge([unit, join])
-    assert first != diff_units.unit_identity(merged, "E652", ["qsTea.x"], ["qsTea.y"])
-
-
-def test_merge_joins_units_that_show_one_text_under_one_configuration_set_and_no_others():
-    def unit(kind, subject, configs=("default",), text: str | None = "ab", kinds=("changed",)):
-        return diff_units.Unit(kind, subject, configs, text, kinds, "a test", {configs[0]: ()})
-
-    cell = unit(
-        diff_units.SETTLEMENT, diff_units.CellChange("qsTea", "qsTea.x", "qsTea.y"), kinds=("regrouped",)
-    )
-    removed = unit(
-        diff_units.JOIN, diff_units.JoinChange("qsIt.a", "qsTea.x", ("x-height", 1), None), kinds=("removed",)
-    )
-    added = unit(
-        diff_units.JOIN, diff_units.JoinChange("qsIt.a", "qsTea.y", None, ("x-height", 0)), kinds=("added",)
-    )
-    elsewhere = unit(
-        diff_units.JOIN, diff_units.JoinChange("qsIt.a", "qsTea.y", None, ("x-height", 0)), configs=("ss04",)
-    )
-    textless = unit(
-        diff_units.JOIN, diff_units.JoinChange("qsIt.b", "qsTea.y", None, ("x-height", 0)), text=None
-    )
-    quiet = unit(diff_units.QUIET, "qsTea")
-    merged = diff_units.merge([cell, removed, added, elsewhere, textless, quiet])
-    assert [len(item.parts) for item in merged] == [3, 1, 1, 1]
-    first, *rest = merged
-    assert first.kind == diff_units.JOIN and first.subject == removed.subject
-    assert [part.kind for part in first.parts] == [diff_units.JOIN, diff_units.JOIN, diff_units.SETTLEMENT]
-    assert first.kinds == ("added", "regrouped", "removed")
-    assert rest == [elsewhere, textless, quiet]
 
 
 def test_rows_that_move_only_provenance_are_a_unit_that_takes_no_verdict(corpus):
@@ -284,15 +218,9 @@ def test_a_join_row_no_text_holds_is_a_unit_shown_by_its_notation(builds, tmp_pa
     assert unit["codepoints"] is None and unit["text_entities"] is None and unit["pair"] is None
     assert unit["notation"] == unit["row_key"] == "join qsTea.full + qsMay.loop.en-y9: none -> x-height+0"
     assert unit["configs"] == ["ss04"] and unit["kinds"] == ["added"]
-    assert unit["cluster"] == diff_units.structural_cluster(
-        diff_units.Unit(
-            diff_units.JOIN,
-            diff_units.JoinChange("a", "b", None, ("x-height", 0)),
-            ("ss07",),
-            None,
-            ("added",),
-            "",
-        )
+    # A textless unit's card is what it is with its old and new values, so every added join row at the x-height with no extension shares it.
+    assert (
+        unit["cluster"] == "c-" + hashlib.sha1(repr(("join", None, ("x-height", 0))).encode()).hexdigest()[:8]
     )
     assert manifest["human_unit_ids"] == [unit["id"]]
 
@@ -318,11 +246,13 @@ def test_no_snapshot_builds_a_corpus_with_no_units_over_the_after_font_alone(bui
 
 
 def test_two_builds_of_the_same_inputs_write_the_same_bytes(corpus, builds, tmp_path):
-    """The determinism gate: a second build of the same snapshot and tables writes a byte-identical manifest and shards, `generated_at` included, because the stamp is the latest input mtime (`build._generated_at`)."""
+    """The determinism gate: a second build of the same snapshot and tables, its candidate scan at another width, writes a byte-identical manifest and shards, `generated_at` included, because the stamp is the latest input mtime."""
     out, _manifest, _shards = corpus
     _accepted, edited, taken = builds
     again = tmp_path / "again"
-    build.build_table_diff(again, taken.directory, edited, spec=_without_tea_extension(fixtures.mini_spec()))
+    build.build_table_diff(
+        again, taken.directory, edited, spec=_without_tea_extension(fixtures.mini_spec()), scan_threads=3
+    )
     first = {path.relative_to(out): path.read_bytes() for path in out.rglob("*") if path.is_file()}
     second = {path.relative_to(again): path.read_bytes() for path in again.rglob("*") if path.is_file()}
     assert sorted(first) == sorted(second)
@@ -370,52 +300,6 @@ def test_the_unit_predicates_hold_the_table_diff_shape(corpus):
         ({"codepoints": None, "notation_tokens": None}, "a unit with no text carries no"),
     ):
         assert any(phrase in error for error in build.check_unit({**unit, **broken})), phrase
-
-
-def _run(names, clusters, advances=None):
-    positions = tuple((0, 0, advance) for advance in (advances or [100] * len(names)))
-    return ShapeResult(tuple(names), tuple(clusters), positions)
-
-
-def test_substitutions_name_every_position_whose_glyph_differs():
-    before = _run(["qsDay.full", "qsTea.half.en-y5.en-ext-1", "qsMay.loop"], [0, 1, 2])
-    after = _run(["qsDay.full", "qsTea.half.en-y5", "qsMay.loop"], [0, 1, 2])
-    assert diff_units.substitutions("abc", before, after) == [
-        (
-            1,
-            diff_units.Substitution(
-                "qsTea", "qsDay.full", "qsDay.full", "qsTea.half.en-y5.en-ext-1", "qsTea.half.en-y5"
-            ),
-        )
-    ]
-    assert diff_units.substitutions("abc", before, before) == []
-    formed = _run(["qsDay_qsUtter.full", "qsTea.half"], [0, 2])
-    apart = _run(["qsDay.full", "qsUtter.mono", "qsTea.half"], [0, 1, 2])
-    assert diff_units.substitutions("abc", apart, formed) == [
-        (
-            0,
-            diff_units.Substitution(
-                "qsDay_qsUtter", diff_units.EDGE, diff_units.EDGE, "qsDay.full", "qsDay_qsUtter.full"
-            ),
-        )
-    ]
-
-
-def test_labels_name_their_families_and_spell_their_letters():
-    spec = fixtures.mini_spec()
-    assert diff_units.label_families("qsDay_qsUtter.full.ex-y5") == ("qsDay", "qsUtter")
-    assert diff_units.label_families("uni200C") == () and diff_units.label_families(diff_units.EDGE) == ()
-    assert diff_units.spelling(spec, "qsTea.noentry") == (0xE652,)
-    assert diff_units.spelling(spec, "qsDay_qsUtter") == (0xE653, 0xE67A)
-    assert diff_units.spelling(spec, "qsNowhere") is None
-
-
-def test_the_fold_takes_the_text_that_shows_the_change_under_the_most_configurations():
-    finder = diff_units.UnitFinder.__new__(diff_units.UnitFinder)
-    per_config = {"default": {"ab"}, "ss03": {"cd"}, "ss04": {"cd"}, "ss05": {"abc"}}
-    shows = {("ab", "ss05"), ("cd", "default")}
-    covered = list(finder._cover(per_config, lambda text, config: (text, config) in shows))
-    assert covered == [("cd", frozenset({"default", "ss03", "ss04"})), ("abc", frozenset({"ss05"}))]
 
 
 # --- the glyph and kern buckets ------------------------------------------------------
@@ -473,103 +357,15 @@ def test_a_glyph_outside_quikscript_is_shown_by_its_code_point_alone_in_its_own_
     """The namer dot is in no Quikscript family, so its unit is in the non-Quikscript group, over U+00B7 alone; its wider advance moves no ink in that text, so the unit is machine-approved."""
     _out, manifest, units = glyph_corpus
     (dot,) = [unit for unit in units if unit["row_key"] == "glyph periodcentered: metrics"]
-    assert dot["codepoints"] == "00B7" and dot["group"] == diff_units.NON_QUIKSCRIPT_GROUP
+    assert dot["codepoints"] == "00B7" and dot["group"] == "non-quikscript"
     assert "its code point alone" in dot["explain"]
     assert dot["ink_identical"] is True and dot["cluster"] is None
     assert dot["id"] not in manifest["human_unit_ids"]
 
 
-def test_glyph_changes_read_outline_metrics_and_anchors_and_leave_out_the_lookup_an_anchor_sits_in(
-    builds, tmp_path
-):
-    accepted, _edited, _taken = builds
-    assert diff_units.glyph_changes(accepted / "Senior-Regular.otf", accepted / "Senior-Regular.otf") == []
-    edited = tmp_path / "Senior-Regular.otf"
-    _edited_font(accepted / "Senior-Regular.otf", edited)
-    changes = diff_units.glyph_changes(accepted / "Senior-Regular.otf", edited)
-    assert [(change.name, change.differs) for change in changes] == [
-        ("periodcentered", ("metrics",)),
-        (MOVED_GLYPH, ("anchors",)),
-    ]
-    assert all(change.old != change.new for change in changes)
-    records = [(0, [1, 2], None), (3, None, [4, 5])]
-    assert diff_units._anchor_pairs(records) == diff_units._anchor_pairs(
-        [(7, [1, 2], None), (9, None, [4, 5])]
-    )
-
-
-def test_a_glyph_unit_merges_with_a_join_unit_over_the_same_text_and_a_kern_unit_merges_with_neither():
-    def unit(kind, subject, text="ab", kinds=("changed",)):
-        return diff_units.Unit(kind, subject, ("default",), text, kinds, "a test")
-
-    join = unit(
-        diff_units.JOIN, diff_units.JoinChange("qsIt.a", "qsTea.x", ("x-height", 1), None), kinds=("removed",)
-    )
-    glyph = unit(
-        diff_units.GLYPH, diff_units.GlyphChange("qsTea.x", "a", "b", ("outline",)), kinds=("outline",)
-    )
-    other = unit(
-        diff_units.GLYPH, diff_units.GlyphChange("qsTea.y", "a", "c", ("anchors",)), kinds=("anchors",)
-    )
-    kern = unit(diff_units.KERN, diff_units.KernChange("qsIt", "qsTea[half]", "qsIt", "qsTea", -1, 0))
-    kern_too = unit(diff_units.KERN, diff_units.KernChange("qsIt", "qsTea[full]", "qsIt", "qsTea", None, -1))
-    merged = diff_units.merge([glyph, kern, join, other, kern_too])
-    assert [[part.kind for part in item.parts] for item in merged] == [
-        [diff_units.JOIN, diff_units.GLYPH, diff_units.GLYPH],
-        [diff_units.KERN, diff_units.KERN],
-    ]
-    assert merged[0].kinds == ("anchors", "outline", "removed")
-    assert diff_units.CLASS_OF_KIND[merged[0].kind] == "joins"
-    assert merged[1].kerning and not merged[0].kerning
-    assert "1 join row and 2 redrawn glyphs" in diff_units._summary(merged[0])
-    (glyphs,) = diff_units.merge([glyph, other])
-    assert diff_units.CLASS_OF_KIND[glyphs.kind] == "glyphs"
-    assert diff_units._label(glyphs) == "glyph qsTea.x: outline; glyph qsTea.y: anchors"
-
-
 def _kern_table(rows) -> str:
     header = "# kern table\nleading\tleading_side\tfollowing\tfollowing_side\tby\trecord\tconfigs\tmixed\n"
     return header + "".join("\t".join(map(str, row)) + "\n" for row in rows)
-
-
-def test_kern_changes_diff_by_side_pair_and_pass_over_a_pair_kerned_by_nothing(tmp_path):
-    every = ",".join(tablediff.SETTLED_CONFIGS)
-    old = tmp_path / "old.tsv"
-    new = tmp_path / "new.tsv"
-    old.write_text(
-        _kern_table(
-            [
-                ("qsIt", "qsIt", "qsTea", "qsTea[half]", -1, "glyph_data/runes/qsIt.yaml:kern[0]", every, ""),
-                ("qsIt", "qsIt", "qsMay", "qsMay", 0, "", every, ""),
-                ("qsIt", "qsIt", "qsDay", "qsDay", -1, "glyph_data/runes/qsIt.yaml:kern[1]", every, ""),
-            ]
-        ),
-        encoding="utf-8",
-    )
-    new.write_text(
-        _kern_table(
-            [
-                ("qsIt", "qsIt", "qsTea", "qsTea[half]", -2, "glyph_data/runes/qsIt.yaml:kern[0]", every, ""),
-                ("qsIt", "qsIt", "qsPea", "qsPea", 1, "glyph_data/runes/qsIt.yaml:kern[1]", "default", ""),
-                ("qsIt", "qsIt", "qsLow", "qsLow", 0, "", every, ""),
-            ]
-        ),
-        encoding="utf-8",
-    )
-    changes = diff_units.kern_changes(diff_units.load_kern(old), diff_units.load_kern(new))
-    assert [
-        (change.following_side, change.old, change.new, change.bucket, index)
-        for change, _row, index in changes
-    ] == [
-        ("qsDay", -1, None, "removed", None),
-        ("qsPea", None, 1, "added", 1),
-        ("qsTea[half]", -1, -2, "changed", 0),
-    ]
-    units = diff_units.kern_units(changes, tablediff.SETTLED_CONFIGS)
-    assert [unit.text for unit in units] == ["", "", ""]
-    assert units[1].configs == ("default",) and units[2].configs == tablediff.SETTLED_CONFIGS
-    assert units[2].records == ("glyph_data/runes/qsIt.yaml:kern[0]",)
-    assert all(unit.kind == diff_units.KERN and unit.found_by == "the two letters alone" for unit in units)
 
 
 def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdict(builds, tmp_path):
@@ -604,29 +400,6 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     assert unit["provenance"] == ["glyph_data/runes/qsTea.yaml:kern[0]"]
     assert "the kerning inventory's witness of the pair" in unit["explain"]
     assert any("kerning must be true" in error for error in build.check_unit({**unit, "kerning": False}))
-
-
-def test_the_kerned_comparator_shapes_with_kerning_on_where_the_other_turns_it_off(builds):
-    accepted, _edited, _taken = builds
-    seen: list[dict] = []
-
-    class Recording(Shaper):
-        def __init__(self, shaper):
-            self.shaper = shaper
-
-        def shape(self, text, features=None):
-            seen.append(dict(features or {}))
-            return self.shaper.shape(text, features)
-
-    fonts = diff_units.Fonts(accepted / "Senior-Regular.otf", accepted / "Senior-Regular.otf")
-    for kerning in (False, True):
-        comparator = fonts.comparator_for(kerning)
-        shaper, outlines = comparator._sides["before"]
-        comparator._sides["before"] = (Recording(shaper), outlines)
-        comparator.run_ink("before", TEXT, {"ss03": True})
-    assert seen == [{"ss03": True, "kern": False}, {"ss03": True, "kern": True}]
-    assert fonts.comparator_for(True) is fonts.comparator_for(True)
-    assert isinstance(fonts.comparator_for(True), diff_units.KernedInkComparator)
 
 
 def test_the_manifest_carries_the_table_diff_fingerprint(corpus, builds):

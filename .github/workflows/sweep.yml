@@ -12,7 +12,9 @@ on:
       - 'uv.lock'
       - 'postscript_glyph_names.yaml'
       - 'engine/review/fixtures/mini/Senior-Regular.otf'
+      - 'engine/review/fixtures/ink/before.otf'
       - 'reference/DepartureMono-Regular.otf'
+      - 'doc/glyph-names.md'
       - '.github/workflows/sweep.yml'
   pull_request:
     paths:
@@ -22,7 +24,9 @@ on:
       - 'uv.lock'
       - 'postscript_glyph_names.yaml'
       - 'engine/review/fixtures/mini/Senior-Regular.otf'
+      - 'engine/review/fixtures/ink/before.otf'
       - 'reference/DepartureMono-Regular.otf'
+      - 'doc/glyph-names.md'
       - '.github/workflows/sweep.yml'
 
 permissions:

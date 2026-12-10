@@ -67,7 +67,7 @@ def _rel(repo_root, path) -> str:
 
 def table_diff_inputs(repo_root, snapshot_home=None, build_out=None) -> dict:
     """Return the table-diff components the sources and the current snapshot give now (`fingerprint.table_diff_values`): the record of the snapshot `current` names under `snapshot_home`, by default `var/keep/review-snapshot` under `repo_root`, the tables' stamp the sources give (`run_build.tables_inputs`), or with `build_out` the stamp the windows heads of the build there carry (`snapshot.tables_stamp`), which is what a build over it would copy, the artifact cycle's question when it decides whether to skip the corpus build, and the accept sweep's record under `repo_root` that applies to the snapshot, that stamp and the Senior-Regular.otf in `build_out`, by default engine/out/build (`sweep_record.component_for`). The modules are imported here, at the call, so the server loads them only when it first answers /status."""
-    from engine.review import diff_units, snapshot, sweep_record
+    from engine.review import snapshot, sweep_record
 
     root = Path(repo_root)
     home = Path(snapshot_home) if snapshot_home is not None else root / SNAPSHOT_HOME
@@ -89,7 +89,7 @@ def table_diff_inputs(repo_root, snapshot_home=None, build_out=None) -> dict:
             record,
             tables,
             built / snapshot.FONT_NAME,
-            diff_units.SWEEP_CONTEXT,
+            sweep_record.SWEEP_CONTEXT,
         ),
     )
 

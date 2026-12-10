@@ -198,16 +198,18 @@ REVIEW_NON_BUILD_MODULES = frozenset(
         "kern_routes.py",
         "kern_writer.py",
         "window_diff.py",
+        "table_diff.py",
+        "review_scan.py",
     }
 )
 
 
-# The engine/tools modules the corpus build runs that build or spawn the sweep binary, whose `table-diff` the build diffs the snapshot's tables against the build's with and whose `review-scan` it scans its candidates with, as repo-relative paths: the build-and-spawn leaf, and the fetch of the HarfBuzz source the binary compiles, which `review_code_lines` also pins by the lock's hash. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review, engine/pipeline and engine/validation is one of these or a width or telemetry module.
+# The engine/tools modules the corpus build runs that build or spawn the sweep binary, whose `review-corpus` builds the corpus, as repo-relative paths: the build-and-spawn leaf, and the fetch of the HarfBuzz source the binary compiles, which `review_code_lines` also pins by the lock's hash. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review and engine/pipeline is one of these or a width or telemetry module.
 REVIEW_TOOL_MODULES = frozenset({"engine/tools/sweep_binary.py", "engine/tools/harfbuzz_source.py"})
 
 
 def review_code_paths(repo_root: Path) -> list[Path]:
-    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale; engine/validation/*.py, the shaper and the junction classifier the build reads its units' glyphs and junctions with (`engine/review/diff_units.py`, `engine/review/ink.py`), hashed whole; the engine/tools modules `REVIEW_TOOL_MODULES` names, which build and spawn the sweep binary; and the sweep crate (`sweep_crate_paths`) the binary is built from, its manifest, lock, build script and every source under src/, since the build's table diff and candidate scan run in it (`ams-sweep table-diff`, `review-scan`) and the crate is whole-tree hashed like the kernel in `pipeline_code_paths`. The kernel crate the binary links is not listed: it is in the tables' stamp (`table_code_paths`), which the corpus carries as its `tables` component and the readiness check recomputes from the sources, and `review-scan` settles nothing. serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py moves a pass's corpus into place and carries the store onto it. accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, accept_sweep.py runs the accept's sweep and writes its record, which the build reads through sweep_record.py, and window_diff.py is the window diff that sweep runs first. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
+    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale: the command line, the binary's caller and the contract checker; the engine/tools modules `REVIEW_TOOL_MODULES` names, which build and spawn the sweep binary; and the sweep crate (`sweep_crate_paths`) the binary is built from, its manifest, lock, build script and every source under src/, since the corpus is built in it (`ams-sweep review-corpus`) and the crate is whole-tree hashed like the kernel in `pipeline_code_paths`. The kernel crate the binary links is not listed: it is in the tables' stamp (`table_code_paths`), which the corpus carries as its `tables` component and the readiness check recomputes from the sources, and the corpus build settles nothing. serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py moves a pass's corpus into place and carries the store onto it. accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, accept_sweep.py runs the accept's sweep and writes its record, which the build reads through sweep_record.py, window_diff.py is the window diff that sweep runs first, and table_diff.py and review_scan.py run the sweep's table diff and candidate scan in processes of the sweep binary, which the corpus build runs inside its own process instead. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
     root = Path(repo_root)
     return (
         sorted(
@@ -215,7 +217,6 @@ def review_code_paths(repo_root: Path) -> list[Path]:
             for path in (root / "engine" / "review").glob("*.py")
             if path.name not in REVIEW_NON_BUILD_MODULES
         )
-        + sorted((root / "engine" / "validation").glob("*.py"))
         + sorted(root / relative for relative in REVIEW_TOOL_MODULES)
         + sweep_crate_paths(root)
     )
@@ -460,7 +461,7 @@ def cursive_anchor_map(font) -> dict[str, list]:
 
 
 def glyph_facts(font, names: Iterable[str] | None = None) -> dict[str, tuple]:
-    """Return, for each glyph `names` lists (every glyph of the font, sorted, when it is None), what decides how the compiled glyph renders apart from GSUB: its decomposed outline (`DecomposingRecordingPen`, so a change inside a subroutine still shows), its `hmtx` advance and left sidebearing, and its cursive-attachment records (`cursive_anchor_map`, None for a glyph none names), as one (outline, metrics, anchors) tuple. The review corpus's table-diff mode compares them between the accepted font and an edit's (`engine/review/diff_units.py`)."""
+    """Return, for each glyph `names` lists (every glyph of the font, sorted, when it is None), what decides how the compiled glyph renders apart from GSUB: its decomposed outline (`DecomposingRecordingPen`, so a change inside a subroutine still shows), its `hmtx` advance and left sidebearing, and its cursive-attachment records (`cursive_anchor_map`, None for a glyph none names), as one (outline, metrics, anchors) tuple. The review corpus build compares the same facts between the accepted font and an edit's in the sweep binary (`glyph_changes` in `engine/sweep-rs/src/review_ink.rs`)."""
     from fontTools.pens.recordingPen import DecomposingRecordingPen
 
     glyph_set = font.getGlyphSet()

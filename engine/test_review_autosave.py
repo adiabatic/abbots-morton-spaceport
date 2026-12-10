@@ -40,7 +40,7 @@ from engine.review.serve import (
 )
 from engine.pipeline.emit_gsub import namer_dot_lookup
 from engine.tools.review_server import force_reload
-from engine.validation.shaping import Shaper
+from engine.pipeline.shapers import Shaper
 from engine.review.store_lock import store_lock
 from engine.review.verdict_store import (
     MalformedSet,
@@ -180,12 +180,14 @@ def test_the_namer_dots_stand_in_shapes_as_the_dot_and_changes_nothing_else(tmp_
     for tag in tags:
         if tag not in ("cmap", "head"):
             assert after.getTableData(tag) == before.getTableData(tag), tag
-    shaper = Shaper(derived)
     assert (
-        shaper.shape("\ue650\uf8ff").names
-        == shaper.shape("\ue650\u00b7").names
-        == ("qsPea.alt", "periodcentered")
+        _names(derived, "\ue650\uf8ff") == _names(derived, "\ue650\u00b7") == ("qsPea.alt", "periodcentered")
     )
+
+
+def _names(font: Path, text: str) -> tuple[str, ...]:
+    """The glyph names HarfBuzz shapes `text` to in `font`."""
+    return tuple(glyph["name"] for glyph in Shaper(font).shape(text, frozenset()))
 
 
 def test_the_namer_dots_stand_in_refuses_a_font_it_cannot_patch(tmp_path):
@@ -207,13 +209,13 @@ def test_the_namer_dots_stand_in_keeps_the_dot_lowering_that_reads_the_next_lett
     )
     derived = tmp_path / "derived.otf"
     derived.write_bytes(namer_dot_stand_in_font(source))
-    dot_alone = Shaper(source).shape("\u00b7").names
-    together = Shaper(source).shape("\u00b7\ue650").names
+    dot_alone = _names(source, "\u00b7")
+    together = _names(source, "\u00b7\ue650")
     assert dot_alone[0] != together[0], (
         "the namer dot's form no longer depends on the letter after it, so Chromium's run split at U+00B7 draws it the same: "
         "the stand-in (`namer_dot_stand_in_font` and the app's `namerDotStandIn`) can go"
     )
-    assert Shaper(derived).shape("\uf8ff\ue650").names == together == ("periodcentered.lowered", "qsPea")
+    assert _names(derived, "\uf8ff\ue650") == together == ("periodcentered.lowered", "qsPea")
 
 
 def test_the_servers_watch_never_reloads_a_tab_when_the_corpus_changes(tmp_path):

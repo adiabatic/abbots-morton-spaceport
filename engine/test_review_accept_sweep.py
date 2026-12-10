@@ -4,6 +4,8 @@ The fonts and tables are real builds of the pipeline's mini fixture spec, as `en
 """
 
 import dataclasses
+import datetime
+import importlib.util
 import json
 import os
 import shutil
@@ -11,12 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fingerprint, fixtures, run_build
+from engine.pipeline import fingerprint, fixtures, kernel_io, run_build
 from engine.review import (
     accept,
     accept_sweep,
     build,
-    diff_units,
     review_scan,
     snapshot,
     status,
@@ -45,11 +46,6 @@ def builds(tmp_path_factory):
     home = root / "home"
     taken = snapshot.take(accepted, home, spec=SPEC)
     return accepted, edited, taken, home
-
-
-def _fonts(builds) -> diff_units.Fonts:
-    accepted, edited, _taken, _home = builds
-    return diff_units.Fonts(accepted / "Senior-Regular.otf", edited / "Senior-Regular.otf")
 
 
 def _shards(out: Path, manifest: dict) -> dict[str, bytes]:
@@ -94,7 +90,9 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
     stray = tmp_path / "stray.json"
     sweep_record.write(
         stray,
-        sweep_record.SweepKey("0" * 64, "fp-edited", "0" * 64, diff_units.SWEEP_CONTEXT, sweep_record.METHOD),
+        sweep_record.SweepKey(
+            "0" * 64, "fp-edited", "0" * 64, sweep_record.SWEEP_CONTEXT, sweep_record.METHOD
+        ),
         ran_at=STAMP,
         cost={},
         configs=("default",),
@@ -105,22 +103,77 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
         taken.directory,
         edited,
         spec=EDITED_SPEC,
-        context=diff_units.SWEEP_CONTEXT,
+        context=sweep_record.SWEEP_CONTEXT,
         sweep_path=stray,
     )
     assert named == plain and plain["inputs_fingerprint"]["accept_sweep"] == sweep_record.NO_FINDS
     assert _shards(tmp_path / "named", named) == _shards(tmp_path / "plain", plain)
 
 
-def test_the_changed_letters_are_the_ones_the_finder_finds_units_for(builds):
+def test_the_changed_letters_are_the_ones_the_corpus_build_finds_units_for(builds, tmp_path):
+    """The letters `changed_letters` reads off each configuration's row diff are the ones the corpus build finds units for: ·Tea under every configuration whose ·Tea is half at the x-height, where the corpus holds its cell change, and under ss03 only in its provenance."""
     _accepted, edited, taken, _home = builds
     diffs = list(table_diff.config_diffs(taken, edited, lambda: EDITED_SPEC))
     assert [diff.config for diff in diffs] == ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"]
-    letters = {diff.config: diff_units.changed_letters(diff.settlement) for diff in diffs}
+    letters = {diff.config: accept_sweep.changed_letters(diff.settlement) for diff in diffs}
     assert {config: sorted(changed) for config, (changed, _prov) in letters.items() if changed} == {
         config: ["qsTea"] for config in CHANGED
     }
     assert letters["ss03"] == ({}, {"qsTea"})
+    manifest = build.build_table_diff(tmp_path / "out", taken.directory, edited, spec=EDITED_SPEC)
+    cells = [unit for unit in _units(tmp_path / "out", manifest) if "settlement qsTea:" in unit["row_key"]]
+    assert [unit["configs"] for unit in cells] == [list(CHANGED)]
+
+
+def test_a_configuration_turns_on_its_features():
+    assert accept_sweep.features_for("default") == {}
+    assert accept_sweep.features_for("ss03") == {"ss03": True}
+    assert accept_sweep.features_for("ss02+ss03+ss05") == {"ss02": True, "ss03": True, "ss05": True}
+
+
+def test_the_scan_letters_spell_their_runes_and_hold_their_certificates_shortest_first():
+    """A letter is its rune, the text it spells, a ligature's being its components' (`spelling`), or None for a label no rune spells, and its rules' certificates in either table, shortest first, a rule with no certificate left out; the letters keep the order they are asked for."""
+    pea, may, day, utter = "\ue650", "\ue665", "\ue653", "\ue67a"
+    assert accept_sweep.spelling(SPEC, "qsTea.noentry") == (0xE652,)
+    assert accept_sweep.spelling(SPEC, "qsDay_qsUtter") == (0xE653, 0xE67A)
+    assert accept_sweep.spelling(SPEC, "qsNowhere") is None
+    letters = accept_sweep.scan_letters(
+        SPEC,
+        ["qsMay", "qsNowhere"],
+        [("qsMay.loop", tuple(map(ord, pea + may))), ("qsMay.half", ())],
+        [("qsMay.loop.ex-y5", tuple(map(ord, day + utter))), ("qsOy.sole", (0xE679,))],
+    )
+    assert letters == (
+        review_scan.ScanLetter("qsMay", may, (pea + may, day + utter)),
+        review_scan.ScanLetter("qsNowhere", None, ()),
+    )
+
+
+def test_the_scan_letters_are_the_ones_the_corpus_builds_finder_scans():
+    """The letters the accept's sweep scans for a changed configuration (`changed_letters`, then `scan_letters`) are the ones the corpus build's finder queues for it (`Finder::add_config` in `engine/sweep-rs/src/review_units.rs`), which `sweep_record.METHOD` rests on. Both sides are held to the files `engine/sweep-rs/tests/fixtures/make_review_units.py` writes: here, the letters this side reads off its table-diff answer line, decoded as `table_diff.config_diffs` decodes one, over the mini spec, are its `letters.json`, its spec dump is the mini spec's, and every file is what the writer writes now; the crate's test holds the finder to the same `letters.json` over the same line and dump."""
+    path = Path(__file__).resolve().parent / "sweep-rs" / "tests" / "fixtures" / "make_review_units.py"
+    loader = importlib.util.spec_from_file_location("make_review_units", path)
+    assert loader is not None and loader.loader is not None
+    writer = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(writer)
+    directory = path.parent / "review-units"
+    written = writer.files()
+    assert sorted(entry.name for entry in directory.iterdir()) == sorted(written)
+    for name, data in written.items():
+        assert (directory / name).read_bytes() == data, f"{name} is not what {path.name} writes"
+    record = table_diff._config_line(table_diff._json_line((directory / "changed-config.json").read_bytes()))
+    diff = table_diff._config_diff(record["config"], record, held=True)
+    changed, _provenance = accept_sweep.changed_letters(diff.settlement)
+    letters = accept_sweep.scan_letters(SPEC, changed, diff.old_certificates, diff.new_certificates)
+    assert [
+        {
+            "rune": letter.rune,
+            "spelling": None if letter.word is None else [ord(point) for point in letter.word],
+            "certificates": [[ord(point) for point in text] for text in letter.certificates],
+        }
+        for letter in letters
+    ] == json.loads((directory / "letters.json").read_text(encoding="utf-8"))
+    assert (directory / "spec.json").read_bytes() == kernel_io.spec_bytes(SPEC)
 
 
 # --- the window diff -----------------------------------------------------------------
@@ -245,7 +298,6 @@ def test_the_plan_diffs_each_changed_configuration_and_carries_its_letters_witne
         for config in planned.configs
         for letter in config.letters
     )
-    assert all(config.extra_texts == () and config.joins == () for config in planned.configs)
     assert (planned.before, planned.after) == (str(taken.font), str(edited / "Senior-Regular.otf"))
     assert planned.letters == len(CHANGED) and planned.witnesses >= len(CHANGED)
 
@@ -305,7 +357,7 @@ def _quiet(rune: str, unattributed: str | None = None) -> review_scan.ScanQuiet:
 
 
 def _answer(config, *, substitutions=(), quiet=(), witness_cells=(), witness_quiet=()):
-    return review_scan.ScanAnswer(config, 10, substitutions, quiet, (), witness_cells, witness_quiet)
+    return review_scan.ScanAnswer(config, 10, substitutions, quiet, witness_cells, witness_quiet)
 
 
 def test_the_merge_keeps_what_no_candidate_shows_shortest_text_first():
@@ -506,7 +558,8 @@ def test_a_record_with_finds_is_an_input_whose_time_stamps_the_corpus(builds, tm
         context=0,
         sweep_path=path,
     )
-    assert manifest["generated_at"] == build._generated_at(path)
+    stamp = datetime.datetime.fromtimestamp(path.stat().st_mtime, tz=datetime.UTC).replace(microsecond=0)
+    assert manifest["generated_at"] == stamp.isoformat().replace("+00:00", "Z")
 
 
 # --- the fingerprint and the corpus skip ----------------------------------------------
@@ -531,14 +584,14 @@ def test_the_fingerprint_component_moves_with_an_applicable_record_with_finds(bu
         before["accept_sweep"] == sweep_record.NO_FINDS and tuple(before) == fingerprint.TABLE_DIFF_COMPONENTS
     )
     path = root / sweep_record.RECORD_RELATIVE
-    _record_for(path, taken, build_out, {}, diff_units.SWEEP_CONTEXT)
+    _record_for(path, taken, build_out, {}, sweep_record.SWEEP_CONTEXT)
     assert status.table_diff_inputs(root, build_out=build_out) == before
     record = _record_for(
         path,
         taken,
         build_out,
         {"default": [(JUNCTION_TEXT, CHANGE)]},
-        diff_units.SWEEP_CONTEXT,
+        sweep_record.SWEEP_CONTEXT,
     )
     after = status.table_diff_inputs(root, build_out=build_out)
     assert after == {**before, "accept_sweep": sweep_record.component(record)}
@@ -559,14 +612,14 @@ def test_the_cycle_rebuilds_a_corpus_once_a_record_with_finds_applies(builds, tm
     kwargs = {"spec": EDITED_SPEC, "repo_root": root, "sweep_path": path}
     build.build_table_diff(corpus, current, build_out, **kwargs)
     assert corpus_build_skippable(root, corpus)
-    _record_for(path, taken, build_out, {}, diff_units.SWEEP_CONTEXT)
+    _record_for(path, taken, build_out, {}, sweep_record.SWEEP_CONTEXT)
     assert corpus_build_skippable(root, corpus)
     _record_for(
         path,
         taken,
         build_out,
         {"default": [(JUNCTION_TEXT, CHANGE)]},
-        diff_units.SWEEP_CONTEXT,
+        sweep_record.SWEEP_CONTEXT,
     )
     assert not corpus_build_skippable(root, corpus)
     shutil.rmtree(corpus)

@@ -109,7 +109,7 @@ export function triageOrder(unit) {
   return typeof unit?.order === 'number' ? unit.order : Number.POSITIVE_INFINITY;
 }
 
-// Whether a unit's samples render with kerning on: a table-diff corpus's kern unit, which shows a kern value and which the build shapes with kerning on in both fonts (`diff_units.KernedInkComparator`). Every other unit renders with kerning off, as the build shapes it.
+// Whether a unit's samples render with kerning on: a table-diff corpus's kern unit, which shows a kern value and which the build shapes with kerning on in both fonts (`Fonts::runs` in engine/sweep-rs/src/review_ink.rs). Every other unit renders with kerning off, as the build shapes it.
 export function drawnWithKerning(unit) {
   return unit?.kerning === true;
 }

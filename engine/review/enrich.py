@@ -1,4 +1,4 @@
-"""The review corpus's letter names and the spec it loads: each Quikscript code point's family (`LETTERS`), a text's letter-name notation (`notation`, `notation_tokens`) and numeric character references (`text_entities`), and the resolved spec of a checkout (`load_spec`), which spells the new build's rule certificates out."""
+"""The review corpus's letter table and the spec it loads: each Quikscript code point's family (`LETTERS`), which the contract checker ranks a human unit's group by (`build.check_shards`, `audit.family_ranks`), and the resolved spec of a checkout (`load_spec`), which spells the new build's rule certificates out. The sweep binary holds the same table and writes a text's letter-name notation from it (`engine/sweep-rs/src/review_fragment.rs`)."""
 
 from __future__ import annotations
 
@@ -55,49 +55,6 @@ LETTERS: dict[int, str] = {
     0xE67D: "qsFoot",
     0xE67E: "qsOoze",
 }
-
-SPACE = 0x0020
-NAMER_DOT = 0x00B7
-ZWNJ = 0x200C
-
-_SPECIAL_DISPLAY = {"qsIng": "·-ing", "qsJai": "·J’ai"}
-_BOUNDARY_NOTATION = {SPACE: "␣", NAMER_DOT: "·", ZWNJ: "◊ZWNJ"}
-
-
-def letter_display(family: str) -> str:
-    return _SPECIAL_DISPLAY.get(family, "·" + family[2:])
-
-
-def notation(codepoint_values: tuple[int, ...]) -> str:
-    """The caption form: letters concatenate (·Tea·Oy), boundary tokens are space-separated (◊ZWNJ ·Tea·Oy, ␣, ·)."""
-    parts: list[str] = []
-    previous_was_letter = False
-    for value in codepoint_values:
-        if value in LETTERS:
-            token = letter_display(LETTERS[value])
-            parts.append(token if previous_was_letter else (" " + token if parts else token))
-            previous_was_letter = True
-        else:
-            token = _BOUNDARY_NOTATION.get(value, f"U+{value:04X}")
-            parts.append((" " if parts else "") + token)
-            previous_was_letter = False
-    return "".join(parts)
-
-
-def notation_tokens(codepoint_values: tuple[int, ...]) -> tuple[str, ...]:
-    """Display tokens aligned one-to-one with codepoint positions: letter names (·May) and the boundary tokens (◊ZWNJ, ␣, ·) as `notation` renders them, so joining them with `notation`'s spacing rule reproduces the caption string."""
-    return tuple(
-        (
-            letter_display(LETTERS[value])
-            if value in LETTERS
-            else _BOUNDARY_NOTATION.get(value, f"U+{value:04X}")
-        )
-        for value in codepoint_values
-    )
-
-
-def text_entities(codepoint_values: tuple[int, ...]) -> str:
-    return "".join(f"&#x{value:04X};" for value in codepoint_values)
 
 
 def load_spec(repo_root: Path = REPO_ROOT) -> ResolvedSpec:

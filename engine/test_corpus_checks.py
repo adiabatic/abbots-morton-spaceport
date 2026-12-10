@@ -1,6 +1,6 @@
-"""Tests for the review corpus's contract checks, each run against a corpus that breaks one predicate, and for the build steps that refuse instead of producing a bad value.
+"""Tests for the review corpus's contract checks, each run against a corpus that breaks one predicate, and for a build with nothing to show, which writes a corpus instead of refusing.
 
-`check_unit`, `check_shards` (through `_CorpusCheck`), `check_manifest` and the file predicates (`_check_output_files`) are the review corpus's contract, which the build runs over what it writes and `check_output_dir` runs over a written corpus, a real table-diff build among them in `engine/test_review_diff_units.py`. A violation appears only as one line in a `contract check failed` list, not as a named failing test, so this module tests the checker itself. It runs `check_manifest` and `check_shards` over the checked-in fixture corpus, which passes as shipped and carries no fonts or index page, and then with one field broken at a time. It runs the file predicates over small corpora under tmp_path with one file missing or wrong.
+`check_unit`, `check_shards` (through `_CorpusCheck`), `check_manifest` and the file predicates (`_check_output_files`) are the review corpus's contract, which `check_output_dir` runs over a written corpus, a real table-diff build among them in `engine/test_review_diff_units.py`; the sweep binary runs the same per-unit and per-shard predicates over what it writes before it writes the manifest (`engine/sweep-rs/src/review_check.rs`), and its own tests hold the check that a font copy is the font the build loaded. A violation appears only as one line in a `contract check failed` list, not as a named failing test, so this module tests the checker itself. It runs `check_manifest` and `check_shards` over the checked-in fixture corpus, which passes as shipped and carries no fonts or index page, and then with one field broken at a time. It runs the file predicates over small corpora under tmp_path with one file missing or wrong.
 """
 
 import copy
@@ -14,8 +14,6 @@ import pytest
 from engine.review import shards
 from engine.review.build import (
     _check_output_files,
-    _copy_font,
-    _sha256,
     build_table_diff,
     check_manifest,
     check_output_dir,
@@ -131,6 +129,41 @@ def test_a_missing_or_empty_shard_fails_the_build(tmp_path):
     _expect_error(_check_output_files(tmp_path, manifest), "is empty")
 
 
+# --- hand edits the binary's own check refuses too (`engine/sweep-rs/src/review_check.rs`) -------------
+
+
+def test_a_class_record_whose_no_verdict_is_an_integer_fails_the_check():
+    """A class that takes verdicts whose record says, with the integer 1, that it takes none: the manifest's half refuses the value and the shards' half the units that take verdicts in it."""
+    manifest, by_class = _corpus()
+    meta = next(meta for meta in manifest["classes"] if meta["no_verdict"] is False)
+    meta["no_verdict"] = 1
+    _expect_error(check_manifest(manifest), f"classes[{meta['id']}].no_verdict must be a bool")
+    _expect_error(check_shards(manifest, by_class), "in a class whose no_verdict is 1")
+
+
+def test_a_batch_size_that_is_a_boolean_fails_the_check():
+    """A batch size of `true`, which Python counts as 1, makes the classes' batches and the batch total disagree with the slices of the triage index."""
+    manifest, by_class = _corpus()
+    manifest["batch_size"] = True
+    _expect_error(check_shards(manifest, by_class), "totals.batches does not count the slices")
+
+
+def test_code_points_with_an_empty_part_are_a_contract_error_and_raise_nothing(tmp_path):
+    """Code points with an empty part are not colon-joined hex: `check_unit` reports them, and the shards' half and the check of a corpus on disk report them too instead of raising while they order the human units."""
+    manifest, by_class = _corpus()
+    unit = _unit(by_class, PLAIN_UNIT)
+    parts = unit["codepoints"].split(":")
+    unit["codepoints"] = ":".join([parts[0], "", *parts[1:]])
+    _expect_error(check_unit(unit), "codepoints must be colon-joined uppercase hex")
+    _expect_error(check_shards(manifest, by_class), "codepoints must be colon-joined uppercase hex")
+    corpus = tmp_path / "corpus"
+    shutil.copytree(FIXTURES, corpus, ignore=shutil.ignore_patterns("mini", "*.md", "*.py"))
+    for meta in manifest["classes"]:
+        (whole,) = shards.class_shards(meta)
+        (corpus / whole).write_text(json.dumps(by_class[meta["id"]], indent=1) + "\n", encoding="ascii")
+    _expect_error(check_output_dir(corpus), "codepoints must be colon-joined uppercase hex")
+
+
 def test_a_shard_that_is_not_a_json_array_fails_the_check(tmp_path):
     """The app parses each class's shard whole as an array of units, so `check_output_dir` reads every shard back and reports one that is not an array."""
     corpus = tmp_path / "corpus"
@@ -174,16 +207,6 @@ def test_a_table_diff_build_with_no_snapshot_writes_a_corpus_with_no_units(tmp_p
     assert manifest["totals"]["units"] == 0 and manifest["classes"] == []
     assert manifest["baseline"]["present"] is False
     assert check_output_dir(out) == []
-
-
-def test_a_font_that_moved_since_load_fails_the_copy(tmp_path):
-    """`_copy_font` compares the copy it ships with the digest the build took when it loaded the font. Without this, a run_build that finished between the load and the copy would leave units that describe the old font beside an `after.otf` that is the new one."""
-    digest = _sha256(MINI_FONT)
-    record = _copy_font(MINI_FONT, tmp_path, "after.otf", "AMS Review After", REPO_ROOT, digest)
-    assert record["sha256"] == digest
-    with pytest.raises(SystemExit) as raised:
-        _copy_font(MINI_FONT, tmp_path, "after.otf", "AMS Review After", REPO_ROOT, "0" * 64)
-    assert str(MINI_FONT) in str(raised.value)
 
 
 def test_a_manifest_with_no_classes_draws_no_error():

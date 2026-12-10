@@ -1,4 +1,4 @@
-"""Build and spawn `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, of the review corpus's scan and table diff, and of the `data-expect` pin checker. Its `main.rs` lists the subcommands and what each reads and writes. This module is the build-and-spawn half every caller of the binary shares; the callers hold their subcommands' requests and answers: `engine/tools/sweep_exec.py` the sweeps' and `shape`'s, `engine/review/review_scan.py` the review corpus's scan, `engine/review/table_diff.py` the review corpus's table diff, and `engine/tools/pins_exec.py` the pin checker's `check-pins`, `check-texts` and `parse-glyph-names`.
+"""Build and spawn `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, of the review corpus's scan and table diff, and of the `data-expect` pin checker. Its `main.rs` lists the subcommands and what each reads and writes. This module is the build-and-spawn half every caller of the binary shares; the callers hold their subcommands' requests and answers: `engine/tools/sweep_exec.py` the sweeps' and `shape`'s, `engine/review/review_corpus.py` the review corpus build's, `engine/review/review_scan.py` and `engine/review/table_diff.py` the accept sweep's scan and table diff, and `engine/tools/pins_exec.py` the pin checker's `check-pins`, `check-texts` and `parse-glyph-names`.
 
 The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked. `run` runs the binary to completion and returns its stdout; `run_reaped` also feeds it standard input from a thread, passes its progress lines on, and returns its peaks.
 
@@ -123,12 +123,22 @@ def adopt_parent_build() -> None:
     _BUILT = True
 
 
-def spawn(arguments: Sequence[str], *, stdin: int | None, stderr: int = subprocess.PIPE) -> subprocess.Popen:
-    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. Raises `SweepRunError` for a missing binary."""
+def spawn(
+    arguments: Sequence[str],
+    *,
+    stdin: int | None,
+    stderr: int = subprocess.PIPE,
+    pass_fds: Sequence[int] = (),
+) -> subprocess.Popen:
+    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. `pass_fds` are descriptors the binary inherits under the same numbers, such as the corpus build's lifeline (`review_corpus._ask`). Raises `SweepRunError` for a missing binary."""
     try:
         with _RelinkLock(fcntl.LOCK_SH):
             return subprocess.Popen(
-                [str(BINARY), *arguments], stdin=stdin, stdout=subprocess.PIPE, stderr=stderr
+                [str(BINARY), *arguments],
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=stderr,
+                pass_fds=tuple(pass_fds),
             )
     except FileNotFoundError:
         raise _no_binary() from None

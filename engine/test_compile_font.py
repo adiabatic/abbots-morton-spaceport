@@ -97,17 +97,35 @@ class TestBuildMiniFont:
         ]
 
     def test_curs_anchors_close_the_junction(self, built):
+        """·It·May joins at the baseline: of the cursive lookups the `curs` feature names, exactly one holds both ·It's exit anchor and ·May's entry anchor, and both are at y 0."""
         out_path, _names = built
-        from engine.validation.classify import JunctionClassifier
+        from fontTools.ttLib import TTFont
 
-        classifier = JunctionClassifier(out_path)
-        shaped_names = []
         from engine.pipeline.shapers import Shaper
 
-        shaper = Shaper(out_path)
-        for glyph in shaper.shape(chr(0xE670) + chr(0xE665), frozenset()):
-            shaped_names.append(glyph["name"])
-        assert classifier.classify(shaped_names[0], shaped_names[1]) == "y0"
+        left, right = [
+            glyph["name"] for glyph in Shaper(out_path).shape(chr(0xE670) + chr(0xE665), frozenset())
+        ]
+        gpos = TTFont(str(out_path))["GPOS"].table
+        indices = {
+            index
+            for record in gpos.FeatureList.FeatureRecord
+            if record.FeatureTag == "curs"
+            for index in record.Feature.LookupListIndex
+        }
+        joined = []
+        for index in sorted(indices):
+            exits, entries = {}, {}
+            for subtable in gpos.LookupList.Lookup[index].SubTable:
+                subtable = getattr(subtable, "ExtSubTable", subtable)
+                for glyph, record in zip(subtable.Coverage.glyphs, subtable.EntryExitRecord):
+                    if record.ExitAnchor is not None:
+                        exits[glyph] = record.ExitAnchor.YCoordinate
+                    if record.EntryAnchor is not None:
+                        entries[glyph] = record.EntryAnchor.YCoordinate
+            if left in exits and right in entries:
+                joined.append((exits[left], entries[right]))
+        assert joined == [(0, 0)]
 
     def test_a_group_over_the_limit_raises_before_the_save(self, inputs, tmp_path, monkeypatch):
         """A format-2 chained-context subtable whose rule tables pass `GROUP_RULE_BYTES_LIMIT` stops the build between the pack and `font.save`, where hb.repack would raise `RepackerError` and fontTools' fallback serializer would recompile GSUB for many minutes. The pack here is followed by a group over the limit (`_oversize_group`) in the font's first chained-context lookup."""

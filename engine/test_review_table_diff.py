@@ -1,6 +1,6 @@
-"""Tests for the Python side of the review corpus's table diff (`engine/review/table_diff.py`), at the boundary with the sweep binary (`ams-sweep table-diff`). The crate's own tests in `engine/sweep-rs/src/table_diff.rs`, `gzip.rs` and `tests/table_diff.rs` pin the diff, its readers and its refusals; `table_diff.rs`'s module docstring specifies them.
+"""Tests for the Python side of the review corpus's table diff (`engine/review/table_diff.py`), which the accept's sweep runs, at the boundary with the sweep binary (`ams-sweep table-diff`). The crate's own tests in `engine/sweep-rs/src/table_diff.rs`, `gzip.rs` and `tests/table_diff.rs` pin the diff, its readers and its refusals; `table_diff.rs`'s module docstring specifies them.
 
-Here: kernel builds of the pipeline's mini fixture spec before and after an edit, diffed both ways and against themselves; the build's certificates as the crate reads them, held equal to what `snapshot.take` writes for the same build; a windows head or head file tampered each way `table.read_windows_head` refuses, which the crate refuses too; `engine/test_review_tablediff.py`'s tables, whose entries come in the specified order; the spec loaded only when a settlement row changed; a refusal, as the binary's one-line message, before which the configurations answered come through, and as the corpus build's and the accept's sweep's own refusals; the protocol against a scripted stand-in for the binary; the decoder's reading and refusals; and the request.
+Here: kernel builds of the pipeline's mini fixture spec before and after an edit, diffed both ways and against themselves; the build's certificates as the crate reads them, held equal to what `snapshot.take` writes for the same build; a windows head or head file tampered each way `table.read_windows_head` refuses, which the crate refuses too; `engine/test_review_tablediff.py`'s tables, whose entries come in the specified order; the spec loaded only when a settlement row changed; a refusal, as the binary's one-line message, before which the configurations answered come through, and as the accept's sweep's own refusal; the protocol against a scripted stand-in for the binary; the decoder's reading and refusals; and the request.
 
 The mini builds hold only tables, windows heads and stand-ins for the font and the kern table, which `snapshot.take` copies without reading.
 """
@@ -16,13 +16,12 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import fixtures, kernel_io, row_delta, run_build, table
-from engine.review import accept_sweep, build, diff_units, snapshot, table_diff, tablediff
+from engine.review import accept_sweep, snapshot, table_diff, tablediff
 from engine.test_review_diff_units import _without_tea_extension
 from engine.test_review_tablediff import JOINS_NEW, JOINS_OLD, SETTLEMENT_NEW, SETTLEMENT_OLD
 
 SPEC = fixtures.mini_spec()
 EDITED_SPEC = _without_tea_extension(fixtures.mini_spec())
-FIXTURE_FONT = Path(__file__).resolve().parent / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
 
 
 def _tables_build(spec, out: Path, inputs: str) -> Path:
@@ -377,14 +376,10 @@ def test_a_refusal_that_says_what_mends_it_or_names_no_side_s_file_is_the_binary
     ) == (f"{tmp_path}/build/joins-ss03.tsv: line 2: x{REBUILD}")
 
 
-def test_the_corpus_build_and_the_accept_s_sweep_refuse_with_the_binary_s_message(tmp_path):
-    """The corpus build turns a refusal into its exit with the refusal's message, and the accept's sweep into a `SweepError` with it, which the accept prints as a refusal: both name the refused file and what mends it."""
+def test_the_accept_s_sweep_refuses_with_the_binary_s_message(tmp_path):
+    """The accept's sweep turns a refusal into a `SweepError` with the refusal's message, which the accept prints as a refusal: it names the refused file and what mends it. The corpus build's refusal, which the binary's own table diff makes in process, is `engine/test_review_corpus.py`'s."""
     accepted, new_dir = _refused_build(tmp_path)
     expected = f'{new_dir}/settlement-default.tsv: line 5: the joint flag is "maybe", not joint or -{REBUILD}'
-    fonts = diff_units.Fonts(*(FIXTURE_FONT,) * 2)
-    with pytest.raises(SystemExit) as exited:
-        build.table_diff_units(accepted, new_dir, fonts, SPEC)
-    assert str(exited.value) == expected
     with pytest.raises(accept_sweep.SweepError) as refused:
         accept_sweep.plan(accepted, new_dir, spec=SPEC, diff=lambda *_args: pytest.fail("a window diff"))
     assert str(refused.value) == expected
@@ -412,7 +407,8 @@ def test_a_refusal_after_a_yield_ends_the_diff_there(tmp_path):
     first = next(diffs)
     assert first.config == "default" and [entry.bucket for entry in first.joins] == ["changed"]
     with pytest.raises(
-        table_diff.TableDiffRefusal, match="settlement-ss03.tsv: line 5: the joint flag .*rebuild it with"
+        table_diff.TableDiffRefusal,
+        match="settlement-ss03.tsv: line 5: the joint flag .*rebuild it with",
     ):
         next(diffs)
 

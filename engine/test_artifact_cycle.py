@@ -369,7 +369,7 @@ def test_the_table_diff_builds_scan_is_booked_as_its_one_core_beside_the_build_l
 
 def test_the_table_diff_builds_scan_takes_the_build_lane_when_no_pool_runs_beside_it(monkeypatch):
     """With neither gate:conform nor gate:engine-contracts running, the scan takes the cores gate:make-test's pool leaves, the build lane's share beside it and every core without it, as many as `REVIEW_SCAN_WORKER_BYTES` fits beside that pool; `AMS_REVIEW_SCAN_THREADS` states it instead; and a pass that does not build the corpus passes no width."""
-    from engine.review import review_scan
+    from engine.review import review_corpus
     from engine.tools import memory_budget
 
     monkeypatch.delenv("AMS_REVIEW_SCAN_THREADS", raising=False)
@@ -379,7 +379,7 @@ def test_the_table_diff_builds_scan_takes_the_build_lane_when_no_pool_runs_besid
     assert "the 9 of 18 cores gate:make-test's 9 leave" in beside.corpus_scan_reason
     alone = _plan(ncores=18, skip_make_test=True, **quiet)
     assert alone.corpus_scan_threads == 18 and "all 18 cores" in alone.corpus_scan_reason
-    tight = memory_budget.RESERVE_FLOOR_BYTES + 3 * review_scan.REVIEW_SCAN_WORKER_BYTES
+    tight = memory_budget.RESERVE_FLOOR_BYTES + 3 * review_corpus.REVIEW_SCAN_WORKER_BYTES
     assert _plan(ncores=18, skip_make_test=True, total_bytes=tight, **quiet).corpus_scan_threads == 3
     monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "5")
     stated = _plan(ncores=18)
@@ -2651,7 +2651,7 @@ def test_make_test_exempt_classification():
         assert not ac.make_test_exempt(path), path
     for path in (
         "engine/sweep-rs/tests/check_pins.rs",
-        "engine/validation/shaping.py",
+        "engine/review/review_corpus.py",
         "engine/sweep-rs/srcs.rs",
     ):
         assert ac.make_test_exempt(path), path

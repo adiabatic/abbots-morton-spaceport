@@ -242,7 +242,7 @@ test('explainRuns is lossless over synthetic dumps, including back-to-back and b
   }
 });
 
-// explain-samples.json holds the explain text of three units of a real table-diff corpus, the one engine/test_review_diff_units.py builds from two builds of the mini fixture spec, as `diff_units._explain` writes it.
+// explain-samples.json holds the explain text of three units of a real table-diff corpus, the one engine/test_review_diff_units.py builds from two builds of the mini fixture spec, as the corpus build writes it (`explain` in engine/sweep-rs/src/review_fragment.rs).
 test('explainRuns is lossless over real build explain strings and finds their every stylistic set', () => {
   const seen = new Set();
   for (const sample of explainSamples) {

@@ -20,7 +20,7 @@ DEEP_REPLAY = "engine/tools/deep_replay.py"
 DEEP_SWEEP = "engine/tools/deep_sweep.py"
 SWEEP_RUNNER = "engine/tools/sweep_runner.py"
 ACCEPT_SWEEP = "engine/review/accept_sweep.py"
-REVIEW_SCAN = "engine/review/review_scan.py"
+REVIEW_CORPUS = "engine/review/review_corpus.py"
 ROOT_CONFTEST = "conftest.py"
 
 
@@ -83,9 +83,9 @@ FANOUTS: tuple[Fanout, ...] = (
         overrides=("AMS_LIGATURE_OUTGOING_THREADS",),
     ),
     Fanout(
-        name="the candidate scan of the review corpus build and of the accept's sweep (`review_scan.scan`): threads of one `review-scan` crate process, each shaping a run of one configuration's candidates or witnesses, or one group of its join rows, at a time",
-        width=(f"{REVIEW_SCAN}:scan_threads", f"{CYCLE}:corpus_scan_threads"),
-        constants=(f"{REVIEW_SCAN}:REVIEW_SCAN_WORKER_BYTES", f"{CYCLE}:CORPUS_BUILD_BYTES"),
+        name="the candidate scan of the review corpus build, threads of its one `review-corpus` crate process (`review_corpus.build_corpus`), and of the accept's sweep, threads of one `review-scan` crate process (`review_scan.scan`): each thread shapes a run of one configuration's candidates or witnesses, or one group of its join rows, at a time",
+        width=(f"{REVIEW_CORPUS}:scan_threads", f"{CYCLE}:corpus_scan_threads"),
+        constants=(f"{REVIEW_CORPUS}:REVIEW_SCAN_WORKER_BYTES", f"{CYCLE}:CORPUS_BUILD_BYTES"),
         overrides=("AMS_REVIEW_SCAN_THREADS",),
         flags=("engine/review/build.py --scan-threads",),
     ),

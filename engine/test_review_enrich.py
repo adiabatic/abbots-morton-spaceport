@@ -1,10 +1,10 @@
-"""Tests for the review corpus's letter names and notation: the letter table against doc/glyph-names.md, the caption notation and its tokens, the numeric character references, and the order of the content-derived unit ids."""
+"""Tests for the review corpus's letter table against doc/glyph-names.md and the order of the content-derived unit ids. The sweep binary writes a text's letter-name notation from its own copy of the table, which its unit tests hold to the same document (`engine/sweep-rs/src/review_fragment.rs`)."""
 
 import random
 import re
 from pathlib import Path
 
-from engine.review.enrich import LETTERS, letter_display, notation, notation_tokens, text_entities
+from engine.review.enrich import LETTERS
 from engine.review.unit_ids import BASE58_ALPHABET, unit_id_for
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -14,28 +14,8 @@ def test_letter_table_matches_glyph_names_doc():
     doc = (REPO_ROOT / "doc" / "glyph-names.md").read_text(encoding="utf-8")
     rows = re.findall(r"\|\s*(·\S+)\s*\|\s*U\+([0-9A-F]{4})\s*\|\s*(qs\w+)\s*\|", doc)
     assert len(rows) == len(LETTERS)
-    for display, hex_value, family in rows:
-        codepoint = int(hex_value, 16)
-        assert LETTERS[codepoint] == family
-        assert letter_display(family) == display
-
-
-def test_notation_examples():
-    assert notation((0x200C, 0xE652, 0xE679)) == "◊ZWNJ ·Tea·Oy"
-    assert notation((0xE650, 0xE665)) == "·Pea·May"
-    assert notation((0x00B7, 0xE679)) == "· ·Oy"
-    assert notation((0xE650, 0x0020, 0xE650)) == "·Pea ␣ ·Pea"
-
-
-def test_text_entities_are_numeric_references():
-    assert text_entities((0x200C, 0xE652)) == "&#x200C;&#xE652;"
-
-
-def test_notation_tokens_align_one_to_one_with_codepoints():
-    assert notation_tokens((0x200C, 0xE652, 0xE679)) == ("◊ZWNJ", "·Tea", "·Oy")
-    assert notation_tokens((0x00B7, 0xE679)) == ("·", "·Oy")
-    assert notation_tokens((0xE650, 0x0020, 0xE650)) == ("·Pea", "␣", "·Pea")
-    assert notation_tokens((0xE664, 0xE65D)) == ("·-ing", "·J’ai")
+    for _display, hex_value, family in rows:
+        assert LETTERS[int(hex_value, 16)] == family
 
 
 def test_a_unit_ids_string_order_is_the_integer_order_of_the_word_it_encodes():

@@ -23,6 +23,8 @@ RECORD_RELATIVE = Path("var") / "review" / "accept-sweep.json"
 NO_FINDS = hashlib.sha256(b"ams-review-accept-sweep: no finds").hexdigest()
 # How the sweep looks past the corpus build's context: the window diff's witnesses (`engine/review/window_diff.py`), beside the corpus build's own candidates. A change to what the diff or its witnesses find, or to which candidates count as showing a change already, bumps it, so no record of the old method answers for the new.
 METHOD = "window-diff/2"
+# Letters of context around a changed letter that the corpus build's candidate scan puts in its texts, at most three letters with the letter itself, so every cycle pass builds the corpus in seconds: the context the corpus build asks the sweep binary for (`review_corpus.request_document`) and a record's key carries (`SweepKey.ordinary_context`). The accept's sweep shapes the window diff's witnesses beside these candidates, which reach whatever context a change needs.
+SWEEP_CONTEXT = 2
 
 
 @dataclass(frozen=True)

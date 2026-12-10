@@ -69,15 +69,15 @@ def test_the_switch_refuses_an_alphabet_other_than_the_one_it_names(whole_spec, 
 
 
 def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_switch():
-    """A fresh process under the switch imports `ALPHABET` as the narrowed spec's alphabet, the boundary tokens beside the named letters' code points, and the name the review build imports is that set."""
+    """A fresh process under the switch imports `ALPHABET` as the narrowed spec's alphabet, the boundary tokens beside the named letters' code points, and the name the review build's request takes its alphabet from (`review_corpus.ALPHABET`) is that set."""
     probe = (
         "import json\n"
         "from engine.pipeline import alphabet, manual_pins, spec_load\n"
-        "from engine.review import build\n"
+        "from engine.review import review_corpus\n"
         "print(json.dumps({\n"
         "    'alphabet': sorted(alphabet.ALPHABET),\n"
         "    'spec_codepoints': sorted(manual_pins.spec_codepoints(spec_load.load_default_spec())),\n"
-        "    'imported': build.ALPHABET is alphabet.ALPHABET,\n"
+        "    'imported': review_corpus.ALPHABET is alphabet.ALPHABET,\n"
         "}))\n"
     )
     environment = {**os.environ, spec_load.RUNES_ENV: SMALL}

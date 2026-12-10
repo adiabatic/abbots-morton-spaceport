@@ -58,8 +58,6 @@ def _fake_repo(tmp_path):
     (root / "engine" / "kernel-rs" / "Cargo.toml").write_text("[package]\nname = 'kernel'\n")
     (root / "engine" / "kernel-rs" / "Cargo.lock").write_text("lock\n")
     (root / "engine" / "kernel-rs" / "src" / "guard.rs").write_text("const GUARD: bool = true;\n")
-    (root / "engine" / "validation").mkdir(parents=True)
-    (root / "engine" / "validation" / "shaping.py").write_text("SHAPER = 1\n")
     (root / "engine" / "review" / "build.py").write_text("BUILD = 1\n")
     (root / "engine" / "sweep-rs" / "src").mkdir(parents=True)
     (root / "engine" / "sweep-rs" / "Cargo.toml").write_text("[package]\nname = 'ams-sweep'\n")
@@ -227,15 +225,13 @@ def test_review_code_excludes_the_non_build_modules(tmp_path):
     assert fingerprint.review_code_value(root) == before
 
 
-def test_review_code_covers_the_sweep_crate_the_leaf_the_shaper_and_the_harfbuzz_pin(tmp_path):
-    """The corpus build scans its candidates in the sweep binary and reads its units' glyphs and junctions with engine/validation's shaper and classifier, so `review_code` moves with an edit to the crate's code, its manifest, lock or build script, the build-and-spawn leaf, engine/validation, and the HarfBuzz the lock pins: a whole-line comment in a crate source is prose, and the kernel crate the binary links moves `pipeline_code`, which the tables' stamp, the corpus's `tables` component, carries. The pin gate checks the pins in the same crate, so an edit to one of the checker's files there (`fingerprint.PIN_CHECKER_FILES`: the manifest, lock and build script among them) moves `pipeline_code` as well, while an edit to the scan's source moves `review_code` alone."""
+def test_review_code_covers_the_sweep_crate_the_leaf_and_the_harfbuzz_pin(tmp_path):
+    """The corpus is built in the sweep binary, so `review_code` moves with an edit to the crate's code, its manifest, lock or build script, the build-and-spawn leaf, and the HarfBuzz the lock pins: a whole-line comment in a crate source is prose, and the kernel crate the binary links moves `pipeline_code`, which the tables' stamp, the corpus's `tables` component, carries. The pin gate checks the pins in the same crate, so an edit to one of the checker's files there (`fingerprint.PIN_CHECKER_FILES`: the manifest, lock and build script among them) moves `pipeline_code` as well, while an edit to the scan's source moves `review_code` alone."""
     assert {
         REPO_ROOT / "engine" / "sweep-rs" / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")
     } | set((REPO_ROOT / "engine" / "sweep-rs" / "src").rglob("*.rs")) | {
         REPO_ROOT / relative for relative in fingerprint.REVIEW_TOOL_MODULES
-    } | set(
-        (REPO_ROOT / "engine" / "validation").glob("*.py")
-    ) <= set(
+    } <= set(
         fingerprint.review_code_paths(REPO_ROOT)
     )
     root = _fake_repo(tmp_path)
@@ -261,8 +257,6 @@ def test_review_code_covers_the_sweep_crate_the_leaf_the_shaper_and_the_harfbuzz
         path.write_text(path.read_text() + "\n# edited\n")
         moved_only("review_code", "pipeline_code")
     (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 2\n")
-    moved_only("review_code")
-    (root / "engine" / "validation" / "shaping.py").write_text("SHAPER = 2\n")
     moved_only("review_code")
     lock = root / "uv.lock"
     lock.write_text(lock.read_text().replace('version = "0.1.0"', 'version = "0.2.0"'))
@@ -534,7 +528,7 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
 
 
 def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
-    """Editing the pin checker the Manual-pin gate runs, one of its sources in the sweep crate or the module that runs and decodes it (engine/tools/pins_exec.py), moves `pipeline_code` and the run_build skip key but not `tables_value`, so `--gates-only` can re-run the gates over the enumeration on disk while a full run still rebuilds everything. `gate_side_paths` is the only subtraction `table_code_paths` makes, so each file is checked by path. conform.py and the kernel crate stay in the tables' stamp, and engine/validation, which only the review corpus reads, is in neither."""
+    """Editing the pin checker the Manual-pin gate runs, one of its sources in the sweep crate or the module that runs and decodes it (engine/tools/pins_exec.py), moves `pipeline_code` and the run_build skip key but not `tables_value`, so `--gates-only` can re-run the gates over the enumeration on disk while a full run still rebuilds everything. `gate_side_paths` is the only subtraction `table_code_paths` makes, so each file is checked by path. conform.py and the kernel crate stay in the tables' stamp."""
     root = _fake_repo(tmp_path)
     checker = [
         root / "engine" / "sweep-rs" / "src" / "pin_check.rs",
@@ -546,7 +540,6 @@ def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_pa
     for path in checker:
         assert path not in fingerprint.table_code_paths(root)
         assert path in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "validation" / "shaping.py" not in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "pipeline" / "conform.py" in fingerprint.table_code_paths(root)
     assert root / "engine" / "kernel-rs" / "src" / "guard.rs" in fingerprint.table_code_paths(root)
     before = _code_keyed(root)

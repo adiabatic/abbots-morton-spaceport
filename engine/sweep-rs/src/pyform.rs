@@ -1,6 +1,6 @@
-//! The two Python text forms the review corpus's files and identities are made of, so the corpus the crate writes ([`crate::review_corpus`]) is byte for byte the one `engine/review/build.py` writes.
+//! The two Python text forms the review corpus's files and unit identities are written in ([`crate::review_corpus`] writes the corpus), so a unit's identity, which its id is made from (`unit_ids.unit_id_for`), hashes the same text on every corpus its content appears on, and a manifest `build.refresh_assets` rewrites keeps the form it was written in.
 //!
-//! [`Json`] is a JSON document as `json.dumps` writes one with its default `ensure_ascii`: [`Json::compact`] with `separators=(",", ":")`, as a unit's identity is hashed (`diff_units.unit_identity`), and [`Json::indented`] with `indent=1`, as the shards and the manifest are written (`build._write_json`), where an item separator is `,` and a key separator `: `, each nested item on a line of its own indented one space a level, and an empty list or mapping `[]` or `{}`. A mapping keeps its keys in the order they are given, as a Python `dict` keeps its insertion order. Strings are escaped as [`ams_kernel::emit::json_string`] escapes them, which is `json.dumps`'s escaping. No document here holds a float.
+//! [`Json`] is a JSON document as `json.dumps` writes one with its default `ensure_ascii`: [`Json::compact`] with `separators=(",", ":")`, as a unit's identity is hashed ([`crate::review_fragment::unit_identity`]), and [`Json::indented`] with `indent=1`, as the corpus's shards and manifest are written, and as `build._write_json` writes the manifest when `refresh_assets` rewrites it, where an item separator is `,` and a key separator `: `, each nested item on a line of its own indented one space a level, and an empty list or mapping `[]` or `{}`. A mapping keeps its keys in the order they are given, as a Python `dict` keeps its insertion order. Strings are escaped as [`ams_kernel::emit::json_string`] escapes them, which is `json.dumps`'s escaping. No document here holds a float.
 //!
 //! [`Py`] is a value of the few Python types the corpus hashes the `repr` of (`None`, `int`, `str` and `tuple`), and [`Py::repr`] writes that `repr`: a string as [`crate::pystr::repr`] quotes it, which is Python's quoting for every character up to U+00FF, so a string holding a character past it is refused rather than written in a form Python might not write, an integer in decimal, and a tuple in parentheses with `, ` between its items and a trailing comma after a lone item. [`Py`]'s order is Python's where Python orders the two values: integers by value, strings by code point, tuples item by item with a shorter prefix first. Python refuses to order `None` against anything but itself and a value of one type against another; this places `None` first and then integers, strings and tuples, an order no reading here depends on, since none of them compares such a pair.
 
@@ -130,6 +130,42 @@ impl Json {
             Py::Str(text) => Self::Str(text.clone()),
             Py::Tuple(items) => Self::List(items.iter().map(Self::from_py).collect()),
         }
+    }
+
+    /// A mapping's value under `key`, or none when it lacks the key or is not a mapping.
+    pub fn get(&self, key: &str) -> Option<&Self> {
+        match self {
+            Self::Map(items) => items
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            Self::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_list(&self) -> Option<&[Self]> {
+        match self {
+            Self::List(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub fn is_map(&self) -> bool {
+        matches!(self, Self::Map(_))
     }
 }
 

@@ -1,14 +1,14 @@
-//! The review corpus build, `ams-sweep review-corpus <request> [--threads=N]`: the whole output directory `engine/review/build.py`'s `build_table_diff` writes, built in this process from one request. `engine/tools/review_corpus_exec.py` writes the request, runs the subcommand and reads its answer. This restates `build_table_diff` and `table_diff_units`, and is their specification in the crate; `build.py`'s docstrings say what the corpus is for.
+//! The review corpus build, `ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]`: the whole output directory the review app reads, built in this process from one request. With `--lifeline` the process exits as soon as the pipe it names closes ([`watch`]), which is how the caller's end, by any signal, stops the build. `engine/review/review_corpus.py` writes the request, runs the subcommand and reads its answer for `engine/review/build.py`'s `build_table_diff`, whose command line the artifact cycle and `make review-build` run. This module specifies the build; `build.py`'s docstrings say what the corpus is for, and its contract checker (`build.check_output_dir`) reads the corpus this writes.
 //!
-//! **Request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `out`, the output directory; `snapshot`, the accepted snapshot's directory, which `snapshot.load` has checked, or null; `new`, the build directory; `after_font`, the new font; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes, or null; `repo_root`, which the manifest's paths are relative to and git runs in; `static_dir`, the app's files; `sweep_record`, where the accept's sweep writes its record, or null; `accept_method`, the sweep method a record must name; `context`, the letters of context the candidate scan puts around a changed letter; `batch_size`, a positive count; `alphabet`, the build alphabet's code points (`alphabet.ALPHABET`), each once; `repo_head`, the manifest's `repo_head`; and `inputs_fingerprint`, exactly the `font_inputs`, `review_code` and `static` components of `fingerprint.table_diff_values`, which hash Python sources and the rune store; and `resolved`, the snapshot's directory (null exactly when `snapshot` is), the build's directory and the before and after fonts as the caller resolved them (`Path.resolve()`). Every path is written as Python's `str(Path)` writes it. The manifest names each of those four paths relative to `repo_root` when its resolved form lies under `repo_root`, the two compared component by component as given, and otherwise as the request names it, as `build._relative` and `build._copy_font` do; the crate resolves no path of its own, since its file system's spelling of a path, its case on macOS among others, need not be the one Python keeps.
+//! **Request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `out`, the output directory; `snapshot`, the accepted snapshot's directory, which `snapshot.load` has checked, or null; `new`, the build directory; `after_font`, the new font; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes, or null; `repo_root`, which the manifest's paths are relative to; `static_dir`, the app's files; `sweep_record`, where the accept's sweep writes its record, or null; `accept_method`, the sweep method a record must name; `context`, the letters of context the candidate scan puts around a changed letter; `batch_size`, a positive count; `alphabet`, the build alphabet's code points (`alphabet.ALPHABET`), each once; `repo_head`, the manifest's `repo_head`; `commit`, the commit the snapshot stands for, which the caller finds with `git log` (`snapshot.pointer_commit`), or null, which it is when `snapshot` is; `inputs_fingerprint`, exactly the `font_inputs`, `review_code` and `static` components of `fingerprint.table_diff_values`, which hash Python sources and the rune store; and `resolved`, the snapshot's directory (null exactly when `snapshot` is), the build's directory and the before and after fonts as the caller resolved them (`Path.resolve()`). Every path is written as Python's `str(Path)` writes it. The manifest names each of those four paths relative to `repo_root` when its resolved form lies under `repo_root`, the two compared component by component as given, and otherwise as the request names it; the crate resolves no path of its own, since its file system's spelling of a path, its case on macOS among others, need not be the one Python keeps.
 //!
-//! **What this computes.** The manifest's other components: `snapshot`, the SHA-256 of the snapshot's `snapshot.json`; `tables`, the `inputs` stamp every settled configuration's windows head records, or null when one does not read or two differ (`snapshot.tables_stamp`); and `accept_sweep`, which is the record's digest when the record at `sweep_record` applies to these inputs and found texts, and `sweep_record.NO_FINDS` otherwise ([`SweepRecord`]). The table diff runs in this process ([`crate::table_diff::answer_lines`]), and so does the candidate scan ([`crate::review_units::Finder::scan`], the only fan-out, `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism). `generated_at` is the latest modification time of the inputs `build._diff_inputs` lists, read as `datetime.fromtimestamp` reads a float timestamp, to the second, and floored at [`UNIT_ASSEMBLY_EPOCH`]. `baseline.commit` is the last commit that changed `engine/review-snapshot.json`, when the pointer it holds names the snapshot (`snapshot.pointer_commit`), through `git log` and `git show` in `repo_root`.
+//! **What this computes.** The manifest's other components: `snapshot`, the SHA-256 of the snapshot's `snapshot.json`; `tables`, the `inputs` stamp every settled configuration's windows head records, or null when one does not read or two differ (`snapshot.tables_stamp`); and `accept_sweep`, which is the record's digest when the record at `sweep_record` applies to these inputs and found texts, and `sweep_record.NO_FINDS` otherwise ([`SweepRecord`]). The table diff runs in this process ([`crate::table_diff::answer_lines`]), and so does the candidate scan ([`crate::review_units::Finder::scan`], the only fan-out, `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism). `generated_at` is the latest modification time of the build's inputs ([`generated_at`]): the after font, the build's `kern.tsv` and kerning inventory, the accept sweep's record when one with finds applies, the snapshot's `snapshot.json`, and each settled configuration's settlement and join tables and windows head, read as `datetime.fromtimestamp` reads a float timestamp, to the second, and floored at [`UNIT_ASSEMBLY_EPOCH`]. `baseline.commit` is the request's `commit`; the build runs no git.
 //!
-//! **Output.** The shards (`units/<class>.json`, each `json.dumps(list, indent=1)` and a newline, staged to `.partial` and renamed), both fonts under `fonts/`, the static app files and, last, `manifest.json`, then the `units/*.json` files no class lists are deleted. A font or static file already holding the bytes it would get is left in place.
+//! **Output.** The shards (`units/<class>.json`, each `json.dumps(list, indent=1)` and a newline, staged to `.partial` and renamed), both fonts under `fonts/`, the static app files and, last, `manifest.json`, once every fragment and the manifest's records of them pass the contract check ([`crate::review_check`]); then the `units/*.json` files no class lists are deleted. A corpus that fails the check ends the build with the check's errors, leaving the files written before it and no new manifest. A font or static file already holding the bytes it would get is left in place, and each font and static copy appends what it did to the artifact cycle's counts file for its pass when [`OUTPUT_COUNTS_ENV`] names one, as `output_sink` counts a copy.
 //!
 //! **Answer.** One JSON line, [`ANSWER_FORMAT`]: `{"format", "state": "unspelled"}` when a configuration changed and the request names no spec, which writes nothing, and the caller asks again with the spec; otherwise `{"format", "state": "built", "units", "rows", "batches", "snapshot", "texts", "scan_ms", "threads", "sweep_texts", "pruned"}`: the corpus's totals, the snapshot's digest or null, the texts the scan shaped and its milliseconds, the scan's width, the accept's sweep's texts taken as candidates, and the orphan shards deleted, sorted.
 //!
-//! **What this refuses that Python reads.** A sweep record whose key matches but writes its context otherwise than as an integer; a snapshot record whose digest, time or configurations are not what `snapshot.take` writes; a snapshot whose certificates and outcomes differ in count where a glyph changed; and what [`crate::review_units`] and [`crate::table_diff`] refuse.
+//! **What this refuses.** A sweep record whose key matches but writes its context otherwise than as an integer, which `sweep_record.write` never writes; a snapshot record whose digest, time or configurations are not what `snapshot.take` writes; a snapshot whose certificates and outcomes differ in count where a glyph changed; and what [`crate::review_units`] and [`crate::table_diff`] refuse. A refused input, a file that does not read or write and a corpus that fails its contract check exit 1 with the message that says which.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Read as _, Write as _};
@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use sha2::Digest as _;
 
 use crate::pyform::{Json, hex, sha256_hex};
+use crate::review_check::{self, Check};
 use crate::review_fragment::{FragmentMeta, LETTERS, fragment};
 use crate::review_ink::Fonts;
 use crate::review_units::{
@@ -27,13 +28,13 @@ use crate::review_units::{
     kern_units, merge, read_kern,
 };
 
-/// The value of every request's `format` key, which `review_corpus_exec.REQUEST_FORMAT` writes.
+/// The value of every request's `format` key, which `review_corpus.REQUEST_FORMAT` writes.
 pub const REQUEST_FORMAT: &str = "ams-review-corpus-request/1";
 
-/// The value of every answer's `format` key, which `review_corpus_exec.ANSWER_FORMAT` reads.
+/// The value of every answer's `format` key, which `review_corpus.ANSWER_FORMAT` reads.
 pub const ANSWER_FORMAT: &str = "ams-review-corpus-answer/1";
 
-/// `build.MANIFEST_FORMAT` and `build.MODE`.
+/// The manifest's `format` and `mode`, which the contract checker holds a corpus to (`build.MANIFEST_FORMAT`, `build.MODE`).
 const MANIFEST_FORMAT: &str = "ams-review-manifest/2";
 const MODE: &str = "table-diff";
 
@@ -41,19 +42,17 @@ const MODE: &str = "table-diff";
 const BUILD_COMMAND: &str = "uv run python -m engine.review.build";
 const SERVE_COMMAND: &str = "uv run python -m engine.review.serve";
 
-/// The floor of `generated_at` (`build.UNIT_ASSEMBLY_EPOCH`).
+/// The floor of `generated_at` ([`generated_at`]). The stamp is the corpus's identity: the app and the server take a verdict store stamped for this corpus as already carried onto it, the land carries the store onto a corpus by unit id only when the stamp moves, and a pass tells the open tabs to move only when the served stamp moves. Bump it whenever a change to this crate re-keys units without changing any input: without the floor the stamp would not move, the land would not carry the store, and the store and an open tab's saves still on the old ids would be taken as carried onto the re-keyed corpus, leaving their verdicts on ids the corpus does not have.
 pub const UNIT_ASSEMBLY_EPOCH: &str = "2026-10-11T08:52:00Z";
 
-/// `snapshot.SNAPSHOT_FORMAT`, `snapshot.POINTER_FORMAT` and the pointer's path in the checkout (`snapshot.POINTER_RELATIVE`).
+/// `snapshot.SNAPSHOT_FORMAT`.
 const SNAPSHOT_FORMAT: &str = "ams-review-snapshot/6";
-const POINTER_FORMAT: &str = "ams-review-snapshot-pointer/1";
-const POINTER_RELATIVE: &str = "engine/review-snapshot.json";
 
 /// `sweep_record.RECORD_FORMAT` and `sweep_record.NO_FINDS`.
 const SWEEP_FORMAT: &str = "ams-review-accept-sweep/2";
 const NO_FINDS: &str = "9e14762eeb3bdcf52df5a9ba5f31013088f5638e4583bd193facecb0dada3e3d";
 
-/// `build.FEATURE_DESCRIPTIONS`.
+/// The manifest's `feature_descriptions`: what each stylistic set README lists does, in shorter words, which the app shows beside a configuration badge's clause and the contract check requires of every clause's feature; `engine/test_review_corpus.py` holds a built manifest's to README's list.
 const FEATURE_DESCRIPTIONS: [(&str, &str); 6] = [
     (
         "ss03",
@@ -78,14 +77,14 @@ const FEATURE_DESCRIPTIONS: [(&str, &str); 6] = [
     ("ss10", "suppress all joins for the wrapped letter(s)"),
 ];
 
-/// `ink.VERIFICATION_METHOD` and `ink.PICTURE_VERIFICATION_METHOD`.
+/// How each machine check approves a unit, as the manifest's `machine_approved` record states it: ink identity ([`crate::review_ink`]'s placed outlines) and picture identity (its pixel cells).
 const VERIFICATION_METHOD: &str = "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u{2014} the placed ink is identical under every config, so only glyph names differ.";
 const PICTURE_VERIFICATION_METHOD: &str = "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u{2014} both fonts paint exactly the same pixels under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement.";
 
 /// `build._FALLBACK_INDEX` with its commands filled in.
 const FALLBACK_INDEX: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>AMS review corpus (placeholder)</title>\n</head>\n<body>\n<main>\n<h1>AMS review corpus</h1>\n<p>This is the generator's placeholder page: the static app sources were not present under <code>engine/review/static/</code> when this directory was built. The data payload is complete \u{2014} <a href=\"manifest.json\">manifest.json</a> plus the unit shards under <code>units/</code>, and both fonts under <code>fonts/</code>.</p>\n<p>Rebuild with <code>uv run python -m engine.review.build</code>; serve with <code>uv run python -m engine.review.serve</code>.</p>\n</main>\n</body>\n</html>\n";
 
-/// One table-diff class (`diff_units.DiffClass`).
+/// One table-diff class: its id, the sidebar's title and summary, the explain panel's account of its units, and whether its units take a verdict.
 struct DiffClass {
     id: &'static str,
     title: &'static str,
@@ -94,7 +93,7 @@ struct DiffClass {
     no_verdict: bool,
 }
 
-/// The classes in the sidebar's order within each section (`diff_units.CLASSES`).
+/// The classes in the sidebar's order within each section; `build.CLASS_IDS` names them for the contract checker.
 const CLASSES: [DiffClass; 5] = [
     DiffClass {
         id: "joins",
@@ -145,19 +144,28 @@ fn class_section(no_verdict: bool, human_units: usize) -> &'static str {
     }
 }
 
-/// What `review-corpus` was asked for: the request (`-` for standard input) and the scan's width.
+/// What `review-corpus` was asked for: the request (`-` for standard input), the scan's width, and the lifeline to watch, if any.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan<'a> {
     pub request: &'a str,
     pub threads: Option<usize>,
+    pub lifeline: Option<&'a str>,
 }
 
-/// Reads `review-corpus`'s arguments, returning `None` on a usage error: one positional and at most one `--threads=` with a positive count written in ASCII digits.
+/// How the process exits when its lifeline closes ([`watch`]).
+pub const LIFELINE_EXIT: i32 = 3;
+
+/// Reads `review-corpus`'s arguments, returning `None` on a usage error: one positional, at most one `--threads=` with a positive count written in ASCII digits, and at most one `--lifeline=` naming a path.
 pub fn plan(rest: &[String]) -> Option<Plan<'_>> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut threads: Option<usize> = None;
+    let mut lifeline: Option<&str> = None;
     for argument in rest {
-        if let Some(value) = argument.strip_prefix("--threads=") {
+        if let Some(path) = argument.strip_prefix("--lifeline=") {
+            if path.is_empty() || lifeline.replace(path).is_some() {
+                return None;
+            }
+        } else if let Some(value) = argument.strip_prefix("--threads=") {
             let count = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
                 .then(|| value.parse::<usize>().ok())
                 .flatten()
@@ -174,11 +182,33 @@ pub fn plan(rest: &[String]) -> Option<Plan<'_>> {
     let [request] = positionals[..] else {
         return None;
     };
-    Some(Plan { request, threads })
+    Some(Plan {
+        request,
+        threads,
+        lifeline,
+    })
 }
 
-/// Builds the corpus the request asks for and writes the answer.
+/// Opens the lifeline at `path`, the read end of a pipe whose write end the caller holds open for as long as it waits on this process (a descriptor it passed down, named as `/dev/fd/<n>`), and watches it from a thread of its own: when every write end is closed, which the kernel does for a caller that ends by any signal, SIGKILL among them, the read sees the end of the file and the process exits at once with [`LIFELINE_EXIT`], wherever the build stands, so no corpus is finished for a caller that is gone. The manifest is the build's last file, so a build stopped this way leaves none. The caller writes nothing on the pipe; anything written to it is read and passed over. The line saying why goes to stderr only as far as it can, since stderr is most likely a pipe to the caller that is gone, and a failed write must not keep the thread from ending the process.
+fn watch(path: &str) -> Result<(), String> {
+    let mut lifeline =
+        std::fs::File::open(path).map_err(|error| format!("--lifeline={path}: {error}"))?;
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 64];
+        while matches!(lifeline.read(&mut buffer), Ok(read) if read > 0) {}
+        let _ = std::io::stderr().write_all(
+            b"ams-sweep: review-corpus: the lifeline closed, so the caller is gone; stopping before the manifest is written\n",
+        );
+        std::process::exit(LIFELINE_EXIT);
+    });
+    Ok(())
+}
+
+/// Builds the corpus the request asks for and writes the answer, watching the lifeline first when the plan names one ([`watch`]), so the build stops even while it waits for its request.
 pub fn run(plan: &Plan<'_>) -> Result<(), String> {
+    if let Some(path) = plan.lifeline {
+        watch(path)?;
+    }
     let text = crate::read_input(plan.request)?;
     let request = parse_request(&text).map_err(|error| format!("{}: {error}", plan.request))?;
     drop(text);
@@ -208,6 +238,7 @@ struct Request {
     batch_size: usize,
     alphabet: Vec<u32>,
     repo_head: String,
+    commit: Option<String>,
     font_inputs: String,
     review_code: String,
     static_value: String,
@@ -225,7 +256,7 @@ struct Resolved {
 
 const RESOLVED_FIELDS: [&str; 4] = ["snapshot", "new", "before_font", "after_font"];
 
-const REQUEST_FIELDS: [&str; 16] = [
+const REQUEST_FIELDS: [&str; 17] = [
     "format",
     "out",
     "snapshot",
@@ -240,6 +271,7 @@ const REQUEST_FIELDS: [&str; 16] = [
     "batch_size",
     "alphabet",
     "repo_head",
+    "commit",
     "inputs_fingerprint",
     "resolved",
 ];
@@ -303,6 +335,9 @@ fn parse_request(text: &str) -> Result<Request, String> {
     if resolved.snapshot.is_some() != map["snapshot"].is_string() {
         return Err("resolved.snapshot is not null exactly when snapshot is".to_owned());
     }
+    if map["snapshot"].is_null() && !map["commit"].is_null() {
+        return Err("commit names a commit for no snapshot".to_owned());
+    }
     let components = fields(
         &map["inputs_fingerprint"],
         "inputs_fingerprint",
@@ -341,6 +376,7 @@ fn parse_request(text: &str) -> Result<Request, String> {
         batch_size,
         alphabet,
         repo_head: text_field(map, "repo_head")?,
+        commit: optional_text_field(map, "commit")?,
         font_inputs: text_field(components, "font_inputs")?,
         review_code: text_field(components, "review_code")?,
         static_value: text_field(components, "static")?,
@@ -374,7 +410,7 @@ fn read_text(path: &Path) -> Result<String, String> {
     crate::table_diff::utf8(&path, crate::table_diff::unpacked(&path)?)
 }
 
-/// A path as the manifest names it (`build._relative`): `resolved`, the path the caller resolved, relative to `root` when it lies under it, compared component by component as given, and otherwise `given`, the path as the request names it.
+/// A path as the manifest names it: `resolved`, the path the caller resolved, relative to `root` when it lies under it, compared component by component as given, and otherwise `given`, the path as the request names it.
 fn relative(given: &str, resolved: &str, root: &str) -> String {
     match Path::new(resolved).strip_prefix(root) {
         Ok(rest) if rest.as_os_str().is_empty() => ".".to_owned(),
@@ -383,11 +419,11 @@ fn relative(given: &str, resolved: &str, root: &str) -> String {
     }
 }
 
-/// Writes `bytes` to `path` through `path` with `.partial` added, renamed into place (`build._write_json`, `output_sink.replace_output`).
+/// Fills `path` with `.partial` added and renames it over `path`, so a reader gets the old bytes or the new ones and never a torn file, and returns the bytes written; a fill that fails leaves `path` as it was and removes the staging file.
 fn replace_file(
     path: &Path,
     fill: impl FnOnce(&mut std::fs::File) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     let mut staging = path.as_os_str().to_owned();
@@ -400,7 +436,11 @@ fn replace_file(
         file.flush()
             .map_err(|error| format!("{}: {error}", staging.display()))?;
         drop(file);
-        std::fs::rename(&staging, path).map_err(|error| format!("{}: {error}", path.display()))
+        let written = std::fs::metadata(&staging)
+            .map_err(|error| format!("{}: {error}", staging.display()))?
+            .len();
+        std::fs::rename(&staging, path).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(written)
     })();
     if outcome.is_err() {
         let _ = std::fs::remove_file(&staging);
@@ -412,32 +452,91 @@ fn write_all(file: &mut std::fs::File, bytes: &[u8]) -> Result<(), String> {
     file.write_all(bytes).map_err(|error| error.to_string())
 }
 
-/// Whether `path` is a regular file whose bytes are `source`'s (`output_sink._holds_file`).
-fn holds_file(path: &Path, source: &Path) -> Result<bool, String> {
-    let Ok(found) = std::fs::metadata(path) else {
-        return Ok(false);
-    };
-    let wanted =
-        std::fs::metadata(source).map_err(|error| format!("{}: {error}", source.display()))?;
-    if !found.is_file() || found.len() != wanted.len() {
-        return Ok(false);
-    }
-    let theirs = std::fs::read(source).map_err(|error| format!("{}: {error}", source.display()))?;
-    Ok(std::fs::read(path).is_ok_and(|ours| ours == theirs))
+/// The variable that names the artifact cycle's counts file for its pass (`output_sink.OUTPUT_COUNTS_ENV`), which this process inherits.
+pub const OUTPUT_COUNTS_ENV: &str = "AMS_OUTPUT_COUNTS";
+
+/// What a copy into the corpus did with its target, as the pass's counts file names it (`output_sink`'s outcomes): written after the compare found other bytes or no file, written over a target that is not a regular file, which the compare never opens, or left in place holding the bytes it would get.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Changed,
+    Written,
+    Kept,
 }
 
-/// Copies `source` over `target` through a staging file, unless `target` already holds its bytes.
-fn copy_kept(source: &Path, target: &Path) -> Result<(), String> {
-    if holds_file(target, source)? {
+impl Outcome {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Changed => "changed",
+            Self::Written => "written",
+            Self::Kept => "kept",
+        }
+    }
+}
+
+/// Appends `<outcome>\t<bytes>` and a newline to the counts file [`OUTPUT_COUNTS_ENV`] names, when it names one, in one write opened for appending. It never creates the file, so a process that outlives its pass counts nothing, and a line that cannot be written is lost rather than failing the copy it counts.
+fn count(outcome: Outcome, bytes: u64) {
+    let Some(path) = std::env::var_os(OUTPUT_COUNTS_ENV).filter(|path| !path.is_empty()) else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
+        let _ = file.write_all(format!("{}\t{bytes}\n", outcome.name()).as_bytes());
+    }
+}
+
+/// What copying over `target` does (`output_sink._compare`): [`Outcome::Kept`] when it is a regular file, of `size` bytes when a size is given, that `same` finds holds the new bytes, [`Outcome::Changed`] when it is missing or another regular file, and [`Outcome::Written`] when it is not a regular file, which it never opens.
+fn compare(
+    target: &Path,
+    size: Option<u64>,
+    same: impl FnOnce(&mut std::fs::File) -> Result<bool, String>,
+) -> Result<Outcome, String> {
+    let shown = |error: std::io::Error| format!("{}: {error}", target.display());
+    let found = match std::fs::metadata(target) {
+        Ok(found) => found,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Outcome::Changed),
+        Err(error) => return Err(shown(error)),
+    };
+    if !found.is_file() {
+        return Ok(Outcome::Written);
+    }
+    if size.is_some_and(|size| size != found.len()) {
+        return Ok(Outcome::Changed);
+    }
+    match std::fs::File::open(target) {
+        Ok(mut file) => Ok(if same(&mut file)? {
+            Outcome::Kept
+        } else {
+            Outcome::Changed
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Outcome::Changed),
+        Err(error) => Err(shown(error)),
+    }
+}
+
+/// Whether an open file holds exactly `bytes`.
+fn holds(file: &mut std::fs::File, bytes: &[u8]) -> Result<bool, String> {
+    let mut held = Vec::with_capacity(bytes.len());
+    file.read_to_end(&mut held)
+        .map_err(|error| error.to_string())?;
+    Ok(held == bytes)
+}
+
+/// Puts `bytes` at `target` through a staging file, unless `target` already holds them, and counts what it did.
+fn write_kept(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    let size = u64::try_from(bytes.len()).expect("a length fits a u64");
+    let outcome = compare(target, Some(size), |file| holds(file, bytes))?;
+    if outcome == Outcome::Kept {
+        count(Outcome::Kept, size);
         return Ok(());
     }
-    replace_file(target, |file| {
-        let mut reader = std::fs::File::open(source)
-            .map_err(|error| format!("{}: {error}", source.display()))?;
-        std::io::copy(&mut reader, file)
-            .map(|_| ())
-            .map_err(|error| format!("{}: {error}", source.display()))
-    })
+    let written = replace_file(target, |file| write_all(file, bytes))?;
+    count(outcome, written);
+    Ok(())
+}
+
+/// Copies `source` over `target` through a staging file, unless `target` already holds its bytes, and counts what it did.
+fn copy_kept(source: &Path, target: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    write_kept(target, &bytes)
 }
 
 /// Writes `json.dumps(payload, indent=1)` and a newline to `path` through a staging file (`build._write_json`).
@@ -445,7 +544,7 @@ fn write_json(path: &Path, payload: &Json) -> Result<(), String> {
     let mut text = String::new();
     payload.indented(&mut text, 0);
     text.push('\n');
-    replace_file(path, |file| write_all(file, text.as_bytes()))
+    replace_file(path, |file| write_all(file, text.as_bytes())).map(|_| ())
 }
 
 /// The static app files under `dir` relative to it, sorted, leaving out any path with a part that starts with a dot (`fingerprint.static_files`).
@@ -478,19 +577,14 @@ fn static_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(found)
 }
 
-/// Copies the static app files into `out`, and the fallback `index.html` when they hold none (`build.copy_static`).
+/// Copies the static app files into `out`, and the fallback `index.html` when they hold none (`build.copy_static`), each left in place where it already holds the bytes it would get, and each counted.
 fn copy_static(out: &Path, static_dir: &Path) -> Result<(), String> {
     let files = static_files(static_dir)?;
     for rel in &files {
         copy_kept(&static_dir.join(rel), &out.join(rel))?;
     }
     if !files.iter().any(|rel| rel == Path::new("index.html")) {
-        let target = out.join("index.html");
-        let kept = std::fs::metadata(&target).is_ok_and(|meta| meta.is_file())
-            && std::fs::read(&target).is_ok_and(|bytes| bytes == FALLBACK_INDEX.as_bytes());
-        if !kept {
-            replace_file(&target, |file| write_all(file, FALLBACK_INDEX.as_bytes()))?;
-        }
+        write_kept(&out.join("index.html"), FALLBACK_INDEX.as_bytes())?;
     }
     Ok(())
 }
@@ -506,7 +600,7 @@ fn upem(path: &Path) -> Result<u16, String> {
         .map_err(|error| format!("{}: the head table: {error}", path.display()))
 }
 
-/// Copies one font into the corpus as `fonts/<name>` and returns its manifest record (`build._copy_font`), `named` its `source`.
+/// Copies one font into the corpus as `fonts/<name>` and returns its manifest record, `named` its `source`. The copy is checked against `expected`, the digest the build took when it loaded the font, so the units never describe a font other than the one shipped beside them, and one already there with that digest is left in place.
 fn copy_font(
     source: &str,
     out: &Path,
@@ -516,10 +610,16 @@ fn copy_font(
     expected: &str,
 ) -> Result<Json, String> {
     let target = out.join("fonts").join(name);
-    let kept = std::fs::metadata(&target).is_ok_and(|meta| meta.is_file())
-        && file_sha256(&target).is_ok_and(|digest| digest == expected);
-    if !kept {
-        replace_file(&target, |file| {
+    let outcome = compare(&target, None, |_| {
+        file_sha256(&target).map(|digest| digest == expected)
+    })?;
+    if outcome == Outcome::Kept {
+        let size = std::fs::metadata(&target)
+            .map_err(|error| format!("{}: {error}", target.display()))?
+            .len();
+        count(Outcome::Kept, size);
+    } else {
+        let written = replace_file(&target, |file| {
             let bytes = std::fs::read(source).map_err(|error| format!("{source}: {error}"))?;
             let digest = sha256_hex(&bytes);
             if digest != expected {
@@ -529,6 +629,7 @@ fn copy_font(
             }
             write_all(file, &bytes)
         })?;
+        count(outcome, written);
     }
     Ok(Json::Map(vec![
         ("file".into(), Json::str(format!("fonts/{name}"))),
@@ -572,7 +673,7 @@ fn mtime_second(path: &Path) -> Option<i64> {
     Some(if rounded >= 1e6 { second + 1 } else { second })
 }
 
-/// `build._generated_at`: the latest modification time of the inputs that exist, as an ISO UTC time to the second, floored at [`UNIT_ASSEMBLY_EPOCH`].
+/// The manifest's `generated_at`: the latest modification time of the inputs that exist, as an ISO UTC time to the second, floored at [`UNIT_ASSEMBLY_EPOCH`]. Two builds of the same inputs write the same stamp, and it moves whenever an input changes.
 fn generated_at(inputs: &[PathBuf]) -> Result<String, String> {
     let latest = inputs
         .iter()
@@ -606,40 +707,6 @@ fn tables_stamp(new: &str) -> Result<Option<String>, String> {
         stamps.insert(crate::table_diff::head_inputs(&head.to_string_lossy())?);
     }
     Ok((stamps.len() == 1).then(|| stamps.pop_first().expect("one stamp")))
-}
-
-/// Runs git in `root` and returns its standard output, or none when it cannot run or fails (`snapshot._git`).
-fn git(root: &str, arguments: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .args(arguments)
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8(output.stdout).ok())
-        .flatten()
-}
-
-/// The commit the snapshot with `digest` stands for (`snapshot.pointer_commit`): the last commit that changed the pointer, when the pointer it holds names `digest`.
-fn pointer_commit(digest: &str, root: &str) -> Option<String> {
-    let commit = git(root, &["log", "-1", "--format=%H", "--", POINTER_RELATIVE])?;
-    let commit = commit.trim();
-    if commit.is_empty() {
-        return None;
-    }
-    let shown = git(root, &["show", &format!("{commit}:{POINTER_RELATIVE}")])?;
-    let pointer: Value = serde_json::from_str(&shown).ok()?;
-    let named = pointer.get("digest").and_then(Value::as_str)?;
-    let valid = pointer.get("format").and_then(Value::as_str) == Some(POINTER_FORMAT)
-        && named.len() == 64
-        && named
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-    (valid && named == digest).then(|| commit.to_owned())
 }
 
 // ---------------------------------------------------------------- the snapshot and the sweep record
@@ -937,7 +1004,7 @@ struct Found {
     scan_ms: u128,
 }
 
-/// What mends a refused file, added where the table diff's message names none (`table_diff._remedied`).
+/// What mends a refused file, added where the table diff's message names none, as the accept's sweep adds it (`table_diff._remedied`).
 fn remedied(message: String, snapshot: Option<&str>, new: &str) -> String {
     const REMEDIES: [&str; 2] = [
         "run `uv run python -m engine.pipeline.run_build`",
@@ -962,7 +1029,7 @@ fn remedied(message: String, snapshot: Option<&str>, new: &str) -> String {
     message
 }
 
-/// The table diff's request over every settled configuration (`table_diff.request_document`).
+/// The table diff's request over every settled configuration, as the accept's sweep writes one (`table_diff.request_document`).
 fn table_diff_request(snapshot: &Snapshot, new: &str) -> String {
     let path = |path: PathBuf| Json::str(path.to_string_lossy());
     let configs = SETTLED_CONFIGS
@@ -1034,7 +1101,7 @@ fn needs_spec(line: &[u8]) -> Result<bool, String> {
     ))
 }
 
-/// The units of a snapshot against a build (`build.table_diff_units`), or none when a configuration changed and the request names no spec.
+/// The units of a snapshot against a build, or none when a configuration changed and the request names no spec: each changed configuration's diff added to the finder as it streams, the candidate scan over all of them, then the glyph units of the glyphs the two fonts draw differently and the kern units of the facing pairs whose value moved, all merged ([`crate::review_units::merge`]).
 fn find_units(
     request: &Request,
     snapshot: &Snapshot,
@@ -1133,14 +1200,18 @@ fn find_units(
             &inventory_texts,
         )?);
     }
+    let kern_rows = |path: &Path| {
+        read_text(path)
+            .and_then(|text| read_kern(&text, &path.to_string_lossy()))
+            .map_err(refused)
+    };
     let new_kern = Path::new(&request.new).join("kern.tsv");
     let new_rows = if new_kern.is_file() {
-        read_kern(&read_text(&new_kern)?, &new_kern.to_string_lossy())?
+        kern_rows(&new_kern)?
     } else {
         Vec::new()
     };
-    let old_kern = snapshot.file("kern.tsv.gz");
-    let old_rows = read_kern(&read_text(&old_kern)?, &old_kern.to_string_lossy())?;
+    let old_rows = kern_rows(&snapshot.file("kern.tsv.gz"))?;
     let changed_kern = kern_changes(&old_rows, &new_rows);
     extra.extend(kern_units(
         &changed_kern,
@@ -1167,7 +1238,7 @@ fn find_units(
     Ok(Some((found, fonts)))
 }
 
-/// The rows a unit stands for, for its class's `row_count` (`build._unit_rows`).
+/// The rows a unit stands for, for its class's `row_count`: each changed table row by configuration, each redrawn glyph and each kern pair.
 fn unit_rows(unit: &Unit, rows: &mut HashSet<(String, &'static str, String)>) {
     for (config, entries) in &unit.rows {
         for entry in entries {
@@ -1360,6 +1431,14 @@ fn write_corpus(
         .map(|(at, id)| (id.as_str(), at))
         .collect();
     let batch_size = request.batch_size;
+    let descriptions = Json::Map(
+        FEATURE_DESCRIPTIONS
+            .iter()
+            .map(|(tag, text)| ((*tag).to_owned(), Json::str(*text)))
+            .collect(),
+    );
+    let batch_value = Json::int(batch_size);
+    let mut check = Check::new(&descriptions, Some(&batch_value));
     let mut classes_meta: Vec<Json> = Vec::new();
     let mut machine_by_class: Vec<(&'static str, usize)> = Vec::new();
     let mut machine_rows = 0;
@@ -1394,11 +1473,7 @@ fn write_corpus(
         check_totals[0] += checks[0];
         check_totals[1] += checks[1];
         let unit_total = shard.len();
-        write_json(
-            &out.join(&name),
-            &Json::List(shard.into_iter().map(|(json, _)| json).collect()),
-        )?;
-        classes_meta.push(Json::Map(vec![
+        let meta = Json::Map(vec![
             ("id".into(), Json::str(id)),
             ("title".into(), Json::str(CLASSES[class].title)),
             ("summary".into(), Json::str(CLASSES[class].summary)),
@@ -1420,7 +1495,13 @@ fn write_corpus(
                 "batches".into(),
                 Json::List(batches.into_iter().map(Json::int).collect()),
             ),
-        ]));
+        ]);
+        check.class(&meta, shard.iter().map(|(json, _)| json));
+        write_json(
+            &out.join(&name),
+            &Json::List(shard.into_iter().map(|(json, _)| json).collect()),
+        )?;
+        classes_meta.push(meta);
     }
     let fonts_meta = Json::Map(vec![
         (
@@ -1476,10 +1557,7 @@ fn write_corpus(
         .transpose()?;
     let baseline = match snapshot {
         Some(snapshot) => Json::Map(vec![
-            (
-                "commit".into(),
-                Json::opt_str(pointer_commit(&snapshot.digest, &request.repo_root)),
-            ),
+            ("commit".into(), Json::opt_str(request.commit.clone())),
             ("taken_at".into(), Json::opt_str(snapshot.taken_at.clone())),
             ("digest".into(), Json::str(&snapshot.digest)),
             ("present".into(), Json::Bool(true)),
@@ -1560,15 +1638,7 @@ fn write_corpus(
             ]),
         ),
         ("configs".into(), Json::strs(&universe)),
-        (
-            "feature_descriptions".into(),
-            Json::Map(
-                FEATURE_DESCRIPTIONS
-                    .iter()
-                    .map(|(tag, text)| ((*tag).to_owned(), Json::str(*text)))
-                    .collect(),
-            ),
-        ),
+        ("feature_descriptions".into(), descriptions.clone()),
         ("batch_size".into(), Json::int(batch_size)),
         ("human_unit_ids".into(), Json::strs(&human_unit_ids)),
         (
@@ -1645,6 +1715,10 @@ fn write_corpus(
         ("serve_command".into(), Json::str(SERVE_COMMAND)),
     ]);
     copy_static(out, Path::new(&request.static_dir))?;
+    let errors = check.finish(&manifest);
+    if !errors.is_empty() {
+        return Err(review_check::failure(&errors));
+    }
     write_json(&out.join("manifest.json"), &manifest)?;
     let pruned = prune_orphan_shards(out, &present)?;
     let sweep_texts = sweep.filter(|sweep| sweep.has_finds()).map_or(0, |sweep| {
@@ -1671,7 +1745,7 @@ fn write_corpus(
     ]))
 }
 
-/// Deletes the `units/*.json` files no present class lists and returns their names, sorted (`build._prune_orphan_shards`).
+/// Deletes the `units/*.json` files no present class lists and returns their names, sorted. It runs only after the manifest is written, so a build that stops leaves orphan files rather than a manifest that names a deleted shard.
 fn prune_orphan_shards(out: &Path, present: &[usize]) -> Result<Vec<String>, String> {
     let units = out.join("units");
     if !units.is_dir() {
@@ -1850,14 +1924,83 @@ mod tests {
         assert!(sorted_json(&serde_json::json!(2.5), &mut String::new()).is_err());
     }
 
-    /// A request names its files, its scan's context, its batch size and its alphabet, and the three components Python computes; anything else is refused.
+    /// A font copy is checked against the digest the build took when it loaded the font: a font that moved since is refused, naming it, and the copy already there stays as it was with no staging file beside it, so the units never describe a font other than the one shipped beside them. A copy of the font the digest names is written once and then left in place.
+    #[test]
+    fn a_font_that_moved_since_load_is_refused_and_the_copy_left_as_it_was() {
+        let directory = scratch("font-copy");
+        let fonts = directory.join("fonts");
+        std::fs::create_dir_all(&fonts).expect("a fonts directory");
+        std::fs::write(fonts.join("after.otf"), b"the font the units describe").expect("a copy");
+        let moved = directory.join("moved.otf");
+        std::fs::write(&moved, b"a font that moved since the build loaded it").expect("a font");
+        let moved = moved.to_string_lossy().into_owned();
+        let refused = copy_font(
+            &moved,
+            &directory,
+            "after.otf",
+            "AMS Review After",
+            "moved.otf",
+            &"0".repeat(64),
+        )
+        .expect_err("a moved font is refused");
+        assert!(
+            refused.contains(&moved) && refused.contains("rebuild the corpus"),
+            "{refused}"
+        );
+        assert_eq!(
+            std::fs::read(fonts.join("after.otf")).expect("the copy reads"),
+            b"the font the units describe"
+        );
+        assert!(!fonts.join("after.otf.partial").exists());
+        let font = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/review-corpus/new/Senior-Regular.otf");
+        let font = font.to_string_lossy().into_owned();
+        let digest = file_sha256(Path::new(&font)).expect("the font reads");
+        let record = copy_font(
+            &font,
+            &directory,
+            "before.otf",
+            "AMS Review Before",
+            "new/Senior-Regular.otf",
+            &digest,
+        )
+        .expect("the font copies");
+        assert_eq!(
+            record.get("sha256").and_then(Json::as_str),
+            Some(digest.as_str())
+        );
+        let first = std::fs::metadata(fonts.join("before.otf"))
+            .expect("the copy")
+            .modified()
+            .expect("a time");
+        copy_font(
+            &font,
+            &directory,
+            "before.otf",
+            "AMS Review Before",
+            "new/Senior-Regular.otf",
+            &digest,
+        )
+        .expect("the font copies again");
+        assert_eq!(
+            std::fs::metadata(fonts.join("before.otf"))
+                .expect("the copy")
+                .modified()
+                .expect("a time"),
+            first
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A request names its files, its scan's context, its batch size and its alphabet, the snapshot's commit, and the three components Python computes; anything else is refused, a commit with no snapshot among it.
     #[test]
     fn a_request_is_read_strictly() {
         let document = serde_json::json!({
             "format": REQUEST_FORMAT, "out": "o", "snapshot": null, "new": "n", "after_font": "n/f.otf",
             "spec": null, "repo_root": "/r", "static_dir": "s", "sweep_record": null,
             "accept_method": "window-diff/2", "context": 2, "batch_size": 300, "alphabet": [32, 58960],
-            "repo_head": "abc", "inputs_fingerprint": {"font_inputs": "f", "review_code": "c", "static": "s"},
+            "repo_head": "abc", "commit": null,
+            "inputs_fingerprint": {"font_inputs": "f", "review_code": "c", "static": "s"},
             "resolved": {"snapshot": null, "new": "/r/n", "before_font": "/r/n/f.otf", "after_font": "/r/n/f.otf"}
         });
         let request = parse_request(&document.to_string()).expect("a request");
@@ -1865,11 +2008,27 @@ mod tests {
             (request.context, request.batch_size, request.alphabet.len()),
             (2, 300, 2)
         );
+        let mut taken = document.clone();
+        taken["snapshot"] = serde_json::json!("s");
+        taken["resolved"]["snapshot"] = serde_json::json!("/r/s");
+        taken["commit"] = serde_json::json!("a46962322a6d2a671b17ccb26832af47389fd4c0");
+        assert_eq!(
+            parse_request(&taken.to_string())
+                .expect("a request")
+                .commit
+                .as_deref(),
+            Some("a46962322a6d2a671b17ccb26832af47389fd4c0")
+        );
         for (field, value) in [
             ("batch_size", serde_json::json!(0)),
             ("alphabet", serde_json::json!([32, 32])),
             ("snapshot", serde_json::json!("")),
             ("snapshot", serde_json::json!("s")),
+            (
+                "commit",
+                serde_json::json!("a46962322a6d2a671b17ccb26832af47389fd4c0"),
+            ),
+            ("commit", serde_json::json!("")),
             (
                 "inputs_fingerprint",
                 serde_json::json!({"font_inputs": "f"}),
@@ -1880,11 +2039,26 @@ mod tests {
             assert!(parse_request(&wrong.to_string()).is_err(), "{field}");
         }
         assert!(plan(&["-".to_owned(), "--threads=0".to_owned()]).is_none());
+        assert!(plan(&["-".to_owned(), "--lifeline=".to_owned()]).is_none());
+        assert!(
+            plan(&[
+                "-".to_owned(),
+                "--lifeline=a".to_owned(),
+                "--lifeline=b".to_owned()
+            ])
+            .is_none()
+        );
+        assert_eq!(
+            plan(&["-".to_owned(), "--lifeline=/dev/fd/3".to_owned()])
+                .and_then(|plan| plan.lifeline),
+            Some("/dev/fd/3")
+        );
         assert_eq!(
             plan(&["r.json".to_owned(), "--threads=4".to_owned()]),
             Some(Plan {
                 request: "r.json",
-                threads: Some(4)
+                threads: Some(4),
+                lifeline: None,
             })
         );
     }

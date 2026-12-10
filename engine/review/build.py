@@ -1,4 +1,4 @@
-"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, with the units `engine/review/diff_units.py` finds, written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json. The engine-to-frontend contract checker (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus, the one the build has just written included. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
+"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, which the sweep binary builds (`ams-sweep review-corpus`, through `engine/review/review_corpus.py`; `engine/sweep-rs/src/review_corpus.rs` specifies the corpus), written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json, once the corpus passes its contract check (`engine/sweep-rs/src/review_check.rs`). The engine-to-frontend contract checker here (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus on disk. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
 
 Usage:
     uv run python -m engine.review.build [--snapshot <dir>] [--new engine/out/build] [--out <dir>] [--scan-threads N]
@@ -8,24 +8,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import datetime
 import http.client
 import json
-import shutil
 import socket
-import subprocess
 import sys
 import urllib.request
-import warnings
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from functools import lru_cache
-from itertools import combinations
+from collections.abc import Mapping
 from pathlib import Path
 
-from engine.pipeline import fingerprint, output_sink, spec_load, table
-from engine.pipeline.alphabet import ALPHABET
-from engine.review import diff_units, shards, snapshot, sweep_record, table_diff, tablediff, unit_ids
+from engine.pipeline import fingerprint, output_sink, spec_load
+from engine.review import review_corpus, shards, snapshot, sweep_record, tablediff, unit_ids
 from engine.review.audit import (
     BATCH_SIZE,
     MACHINE_CHECKS,
@@ -37,9 +29,8 @@ from engine.review.audit import (
     parse_codepoints,
     triage_key,
 )
-from engine.review.enrich import LETTERS, load_spec
-from engine.review.ink import PICTURE_VERIFICATION_METHOD, VERIFICATION_METHOD
-from engine.tools import console, peak_rss, sweep_binary
+from engine.review.enrich import LETTERS
+from engine.tools import console, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_OUT = REPO_ROOT / "engine" / "out" / "review"
@@ -52,6 +43,13 @@ SERVE_COMMAND = "uv run python -m engine.review.serve"
 REVIEW_SERVER_PORT = 7294
 
 BUILD_OUT = REPO_ROOT / "engine" / "out" / "build"
+
+# The table-diff classes in the manifest's order within a section, the ones that take no verdict, and what a fragment's `kinds` name: the row buckets (`tablediff.DIFF_BUCKETS`), the kind of a substitution unit whose letter's own rows did not change, and what a redrawn glyph's drawing changed in. The crate's `CLASSES` in `engine/sweep-rs/src/review_corpus.rs` is the class table these ids name.
+CLASS_IDS = ("joins", "settlement", "glyphs", "kerning", "provenance-only")
+NO_VERDICT_CLASS_IDS = frozenset({"kerning", "provenance-only"})
+CONTEXT_KIND = "context"
+GLYPH_KINDS = ("outline", "metrics", "anchors")
+KINDS = (*tablediff.DIFF_BUCKETS, CONTEXT_KIND, *GLYPH_KINDS)
 
 _FALLBACK_INDEX = """<!DOCTYPE html>
 <html lang="en">
@@ -74,149 +72,8 @@ def _sha256(path: Path) -> str:
     return fingerprint.file_sha256(Path(path))
 
 
-def _alphabet_meta() -> dict:
-    """Return the alphabet count shown on the corpus chip. `built` counts the letters the build's alphabet (`alphabet.ALPHABET`) holds without its boundary tokens: every letter with a rune under glyph_data/runes/, or the narrowed set while the alphabet switch (`spec_load.RUNES_ENV`) is set. `total` counts the whole Quikscript alphabet."""
-    return {"built": len(ALPHABET & set(LETTERS)), "total": len(LETTERS)}
-
-
-def _upem(path: Path) -> int:
-    from fontTools.ttLib import TTFont
-
-    return TTFont(str(path))["head"].unitsPerEm  # pyright: ignore[reportAttributeAccessIssue]
-
-
-def _repo_head(repo_root: Path) -> str:
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except OSError, subprocess.CalledProcessError:
-        return "unknown"
-
-
-UNIT_ASSEMBLY_EPOCH = "2026-10-11T08:52:00Z"
-
-
-def _generated_at(*inputs: Path) -> str:
-    """Return the manifest's `generated_at` stamp: the latest input mtime as UTC ISO, floored at UNIT_ASSEMBLY_EPOCH. It is the same for consecutive builds of the same inputs (the determinism gate, `test_two_builds_of_the_same_inputs_write_the_same_bytes` in engine/test_review_diff_units.py) and changes whenever an input changes. The stamp is the corpus's identity: the app and the server take an ams-review-verdicts/1 document stamped for this corpus as already carried onto it, the land carries the store onto a corpus by unit id only when the stamp moves, and a pass tells the open tabs to move only when the served stamp moves. Bump the epoch whenever a build-code change re-keys units without changing any input: without the floor the stamp would not move, the land would not carry the store, and the store and an open tab's saves still on the old ids would be taken as carried onto the re-keyed corpus, leaving their verdicts on ids the corpus no longer has."""
-    latest = max(path.stat().st_mtime for path in inputs if path.exists())
-    stamp = (
-        datetime.datetime.fromtimestamp(latest, tz=datetime.timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
-    return max(stamp, UNIT_ASSEMBLY_EPOCH)
-
-
-FEATURE_DESCRIPTIONS = {
-    "ss03": "let letters join to a full-size ·Tea at the x-height",
-    "ss04": "allow ·It to join at the baseline on both sides",
-    "ss05": "allow ·Tea to join at the baseline on both sides",
-    "ss06": "use gapped ·Owe (doesn’t connect at the top)",
-    "ss07": "allow ·Owe·Day to join at the x-height again",
-    "ss10": "suppress all joins for the wrapped letter(s)",
-}
-
-
-def _config_features(config: str) -> frozenset[str]:
-    return frozenset() if config == "default" else frozenset(config.split("+"))
-
-
-GATE_CONSTRAINT_CAP = 3
-
-
-def _candidate_constraint_sets(tags, size):
-    """Yield every assignment of on/off to `size` of the `tags`, most-on first and then in tag order. Most-on first makes an inclusion gate outrank an exclusion gate that selects the same configs, so a lone feature's gate reads "only when ss03 is on" instead of an equivalent negative phrasing."""
-    for on_count in range(size, -1, -1):
-        for combination in combinations(tags, size):
-            for on_tags in combinations(combination, on_count):
-                yield {tag: tag in set(on_tags) for tag in combination}
-
-
-def _gate_clauses(constraints) -> list[dict]:
-    """Return a resolved constraint mapping as the badge's ordered clauses, on before off and each group in tag order, each clause carrying the text the app prints for it. The `text` fields are the only place this wording is defined: config_note joins them, and the app renders them as given."""
-    ordered = [
-        (tag, "on" if on else "off")
-        for wanted in (True, False)
-        for tag, on in sorted(constraints.items())
-        if on == wanted
-    ]
-    return [
-        {
-            "feature": tag,
-            "state": state,
-            "text": f"{'only when' if index == 0 else 'and'} {tag} is {state}",
-        }
-        for index, (tag, state) in enumerate(ordered)
-    ]
-
-
-@lru_cache(maxsize=None)
-def _config_badge(
-    unit_configs: tuple[str, ...], full_configs: tuple[str, ...]
-) -> tuple[list[dict] | None, str | None]:
-    covered = set(unit_configs)
-    if covered >= set(full_configs):
-        return None, None
-    universe = list(full_configs)
-    tags = sorted({tag for config in universe for tag in _config_features(config)})
-    for size in range(1, min(GATE_CONSTRAINT_CAP, len(tags)) + 1):
-        for constraints in _candidate_constraint_sets(tags, size):
-            selected = {
-                config
-                for config in universe
-                if all((tag in _config_features(config)) == on for tag, on in constraints.items())
-            }
-            if selected == covered:
-                clauses = _gate_clauses(constraints)
-                return clauses, " ".join(clause["text"] for clause in clauses)
-    return None, "only under: " + ", ".join(unit_configs)
-
-
-def config_badge(unit_configs, full_configs) -> tuple[list[dict] | None, str | None]:
-    """Return the unit's config badge as (gate, note). The gate is the smallest conjunction of feature on/off constraints that selects exactly the configs the unit's change shows under, one clause per constraint; the app draws each clause as a chip in that feature's color. The note is the clauses joined, kept as a string for hover text.
-
-    Both are None when the unit covers every config of `full_configs`, which is the common case. When no conjunction of at most GATE_CONSTRAINT_CAP constraints selects exactly the set, the gate is None and the note is the literal "only under: <set>", as for a glyph only the ss10 overlay reaches, which is outside the roster.
-    """
-    return _config_badge(tuple(unit_configs), tuple(full_configs))
-
-
-def _copy_font(
-    source: Path, out_dir: Path, name: str, family: str, repo_root: Path, expected_sha256: str
-) -> dict:
-    """Copy one font into the corpus as `fonts/<name>` and return its manifest record. The copy is renamed into place (`output_sink.replace_output`), so a tab that fetches it mid-copy gets the old font or the new one, and it is checked against `expected_sha256`, the digest the build took when it loaded the font, so the units never describe a font other than the one shipped beside them. A copy already there with that digest is left in place, since it is that font."""
-    target = out_dir / "fonts" / name
-
-    def copy_checked(staging: Path) -> None:
-        shutil.copyfile(source, staging)
-        digest = _sha256(staging)
-        if digest != expected_sha256:
-            raise SystemExit(
-                f"{source} changed between this build's load ({expected_sha256}) and its copy ({digest}), "
-                "so the units would describe a font other than the one shipped beside them; rebuild the corpus"
-            )
-
-    output_sink.replace_output(target, writer=copy_checked, sha256=expected_sha256, keep_if_equal=True)
-    try:
-        rel = str(source.resolve().relative_to(repo_root))
-    except ValueError:
-        rel = str(source)
-    return {
-        "file": f"fonts/{name}",
-        "family": family,
-        "source": rel,
-        "sha256": expected_sha256,
-        "upem": _upem(target),
-    }
-
-
 def copy_static(out_dir: Path, static_dir: Path = STATIC_DIR) -> list[str]:
-    """Copy the static app files (`fingerprint.static_files`) into `out_dir`, and a fallback `index.html` naming the build and serve commands when the listing holds no `index.html`, and return their paths relative to it. Each file is renamed into place (`output_sink.replace_output`), so a tab that fetches it mid-copy gets the old bytes or the new ones, and one that already holds the bytes it would get is left in place."""
+    """Copy the static app files (`fingerprint.static_files`) into `out_dir`, and a fallback `index.html` naming the build and serve commands when the listing holds no `index.html`, and return their paths relative to it. Each file is renamed into place (`output_sink.replace_output`), so a tab that fetches it mid-copy gets the old bytes or the new ones, and one that already holds the bytes it would get is left in place. The corpus build copies the same files the same way in the sweep binary."""
     copied: list[str] = []
     if static_dir.is_dir():
         for source in fingerprint.static_files(static_dir):
@@ -259,11 +116,11 @@ def refresh_assets(out_dir: Path, repo_root: Path = REPO_ROOT) -> list[str]:
 
 
 def _write_json(path: Path, payload) -> None:
-    """Write `payload` to `path` as indented ASCII JSON through a staging file that is renamed into place, streaming a non-empty list one element at a time.
+    """Write `payload` to `path` as indented ASCII JSON through a staging file that is renamed into place, streaming a non-empty list one element at a time, as the corpus build writes its shards and manifest.
 
-    The build writes manifest.json, a dict that goes through `json.dumps` whole, and each class's shard (`_write_shard`), a list, through it. Each list element is serialized inside a one-element list and the list's framing is stripped, so the C encoder writes the depth-1 indent (it handles `indent` for a one-shot dump on Python 3.14) and the bytes equal `json.dumps(payload, indent=1, ensure_ascii=True) + "\\n"`. Serializing a large list whole that way holds two full-size copies of the string at once, because the concatenation cannot resize the serialized string in place. `JSONEncoder.iterencode` would be simpler, but it uses the pure-Python encoder when it is not one-shot, which makes the write several times slower; stripping the framing adds under a third, a couple of seconds across the whole units directory.
+    `refresh_assets` writes manifest.json, a dict that goes through `json.dumps` whole. A list's elements are each serialized inside a one-element list and the list's framing is stripped, so the C encoder writes the depth-1 indent (it handles `indent` for a one-shot dump on Python 3.14) and the bytes equal `json.dumps(payload, indent=1, ensure_ascii=True) + "\\n"`. Serializing a large list whole that way holds two full-size copies of the string at once, because the concatenation cannot resize the serialized string in place. `JSONEncoder.iterencode` would be simpler, but it uses the pure-Python encoder when it is not one-shot, which makes the write several times slower; stripping the framing adds under a third.
 
-    The staging file is needed because nothing downstream detects a half-written corpus file: a failed encode or a killed build must leave the previous file intact, not a truncated shard or an empty manifest.
+    The staging file is needed because nothing downstream detects a half-written corpus file: a failed encode or a killed write must leave the previous file intact, not a truncated shard or an empty manifest.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     staging = path.with_name(path.name + ".partial")
@@ -284,171 +141,6 @@ def _write_json(path: Path, payload) -> None:
         staging.unlink(missing_ok=True)
 
 
-def _write_shard(out_dir: Path, class_id: str, fragments: list[dict]) -> list[str]:
-    """Write one class's fragments, in the order passed, which is id order, as its shard `units/<class-id>.json`, a JSON array written through `_write_json`, and return the manifest's `shards` list for the class: that one path. The bytes equal `json.dumps(fragments, indent=1, ensure_ascii=True) + "\\n"`, and the app fetches and parses the file whole."""
-    name = f"units/{class_id}.json"
-    _write_json(Path(out_dir) / name, fragments)
-    return [name]
-
-
-def _prune_orphan_shards(out_dir: Path, manifest: dict) -> list[str]:
-    """Delete the units/*.json files the manifest no longer references, the shards of classes that are gone. It runs only after the manifest is written, so a crash mid-build leaves orphan files instead of a manifest that names a deleted shard. It only considers *.json files directly under units/."""
-    units_dir = Path(out_dir) / "units"
-    if not units_dir.is_dir():
-        return []
-    keep = {Path(part).name for meta in manifest["classes"] for part in shards.class_shards(meta)}
-    removed: list[str] = []
-    for shard in units_dir.glob("*.json"):
-        if shard.is_file() and shard.name not in keep:
-            shard.unlink()
-            removed.append(shard.name)
-    return sorted(removed)
-
-
-def _relative(path: Path, repo_root: Path) -> str:
-    try:
-        return str(Path(path).resolve().relative_to(repo_root))
-    except ValueError:
-        return str(path)
-
-
-def _diff_inputs(
-    accepted: snapshot.Snapshot | None, new_dir: Path, after_font: Path, sweep: Path | None = None
-) -> list[Path]:
-    """The files a table-diff build reads, whose latest modification time is its `generated_at`: the snapshot's record, the new build's tables and windows heads, its font, its kern table and its kerning inventory, and `sweep`, the accept sweep's record when one with finds applies, whose texts add units."""
-    paths = [after_font, new_dir / snapshot.KERN_SOURCE, new_dir / "kern-inventory.json"]
-    if sweep is not None:
-        paths.append(sweep)
-    if accepted is not None:
-        paths.append(accepted.directory / snapshot.RECORD_NAME)
-    for config in tablediff.SETTLED_CONFIGS:
-        paths += [
-            new_dir / f"settlement-{config}.tsv",
-            new_dir / f"joins-{config}.tsv",
-            table.windows_head_path(new_dir, config),
-        ]
-    return paths
-
-
-@dataclass
-class FontChanges:
-    """What a table-diff build found outside the tables: the glyphs both fonts have that draw differently, by what changed in them (`diff_units.glyph_changes`), and the kern pairs whose value moved, by bucket (`diff_units.kern_changes`)."""
-
-    glyphs: dict[str, int] = field(default_factory=dict)
-    kern: dict[str, int] = field(default_factory=dict)
-
-    def record(self) -> dict:
-        return {"glyphs": dict(sorted(self.glyphs.items())), "kern": dict(sorted(self.kern.items()))}
-
-
-def load_quiet_spec(repo_root: Path = REPO_ROOT):
-    """The spec under `repo_root`, loaded with its warnings suppressed, as the build loads it."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return load_spec(repo_root)
-
-
-def table_diff_units(
-    accepted: snapshot.Snapshot,
-    new_dir: Path,
-    fonts: diff_units.Fonts,
-    spec=None,
-    repo_root: Path = REPO_ROOT,
-    font_changes: FontChanges | None = None,
-    *,
-    context: int = diff_units.SWEEP_CONTEXT,
-    extra_texts: Mapping[str, Sequence[str]] | None = None,
-    scan_threads: int | None = None,
-    finders: list[diff_units.UnitFinder] | None = None,
-    diff_peaks: list[peak_rss.ReapedPeaks] | None = None,
-) -> tuple[list[diff_units.Unit], dict[str, diff_units.ConfigCounts]]:
-    """Diff every settled configuration's tables in `accepted` against `new_dir`'s in the sweep binary (`table_diff.config_diffs`) and find the units that show the changes (`diff_units.UnitFinder`, with `context` letters of context around a changed letter and each configuration's `extra_texts` beside the certificates): each diff is added to the finder as it streams and let go, and once the last is added the finder scans them all in one `review-scan` process at `scan_threads` threads (`UnitFinder.scan`; None derives the width, `review_scan.scan_threads`). Then the glyph bucket, the glyphs the two fonts draw differently (`diff_units.glyph_units`), and the kern bucket, the facing pairs whose value moved between the two `kern.tsv` (`diff_units.kern_units`), and merge them all (`diff_units.merge`). The spec is loaded from `repo_root` only when some configuration's rows changed. An input the table diff refuses ends the build with `SystemExit` and the binary's message (`table_diff.TableDiffRefusal`). A glyph unit's certificates are the snapshot's in every configuration, and the new build's in each configuration whose rows changed; in one whose tables did not move they are the snapshot's. `font_changes`, when given, is filled with the counts of the two buckets, `finders` with the finder, for the caller's summary of the scan, and `diff_peaks` with the table diff's processes' peaks."""
-    finder: diff_units.UnitFinder | None = None
-    new_outcomes: dict[str, list[tuple[str, tuple[int, ...] | None]]] = {}
-    inventory = diff_units.load_inventory(new_dir / "kern-inventory.json")
-    loaded = [spec]
-
-    def spec_of():
-        if loaded[0] is None:
-            loaded[0] = load_quiet_spec(repo_root)
-        return loaded[0]
-
-    try:
-        for diff in table_diff.config_diffs(accepted, new_dir, spec_of, peaks=diff_peaks):
-            if finder is None:
-                finder = diff_units.UnitFinder(
-                    spec_of(),
-                    fonts,
-                    tablediff.SETTLED_CONFIGS,
-                    diff_units.inventory_texts(inventory),
-                    context,
-                )
-            if diff.new_outcomes:
-                new_outcomes[diff.config] = diff.new_outcomes
-            finder.add_config(
-                diff.config,
-                diff.settlement,
-                diff.joins,
-                diff.old_certificates,
-                diff.new_certificates,
-                (extra_texts or {}).get(diff.config, ()),
-            )
-            del diff
-    except table_diff.TableDiffRefusal as error:
-        raise SystemExit(str(error)) from None
-    if finder is not None:
-        finder.scan(threads=scan_threads)
-        if finders is not None:
-            finders.append(finder)
-
-    changed_glyphs = diff_units.glyph_changes(accepted.font, fonts.paths[1])
-    extra: list[diff_units.Unit] = []
-    if changed_glyphs:
-        certificates = diff_units.certificate_witnesses(
-            {
-                config: list(zip(accepted.outcomes(config), (c.text for c in accepted.certificates(config))))
-                for config in accepted.configs
-            },
-            "before",
-        ) + diff_units.certificate_witnesses(new_outcomes, "after")
-        extra += diff_units.glyph_units(
-            changed_glyphs,
-            fonts,
-            tablediff.SETTLED_CONFIGS,
-            certificates,
-            diff_units.inventory_texts(inventory),
-        )
-    new_kern = new_dir / snapshot.KERN_SOURCE
-    new_kern_rows = diff_units.load_kern(new_kern) if new_kern.is_file() else []
-    changed_kern = diff_units.kern_changes(diff_units.load_kern(accepted.kern), new_kern_rows)
-    extra += diff_units.kern_units(changed_kern, tablediff.SETTLED_CONFIGS, inventory, new_kern_rows)
-    if font_changes is not None:
-        for change in changed_glyphs:
-            for kind in change.differs:
-                font_changes.glyphs[kind] = font_changes.glyphs.get(kind, 0) + 1
-        for change, _row, _index in changed_kern:
-            font_changes.kern[change.bucket] = font_changes.kern.get(change.bucket, 0) + 1
-    if finder is None:
-        return diff_units.merge(extra), {}
-    return finder.units(extra), finder.counts
-
-
-def _unit_rows(unit: diff_units.Unit) -> set[tuple[str, str, str]]:
-    """The rows a unit stands for, for its class's `row_count`: each changed table row by configuration, each redrawn glyph and each kern pair."""
-    rows = {
-        (config, entry.table, entry.key.label())
-        for config, entries in unit.rows.items()
-        for entry in entries
-        for _member in (entry.paired or (entry,))
-    }
-    for part in unit.parts:
-        if isinstance(part.subject, diff_units.GlyphChange):
-            rows.add(("font", "glyph", part.subject.name))
-        elif isinstance(part.subject, diff_units.KernChange):
-            rows.add(("font", "kern", f"{part.subject.leading_side} + {part.subject.following_side}"))
-    return rows
-
-
 def build_table_diff(
     out_dir: Path,
     snapshot_dir: Path | None,
@@ -460,258 +152,51 @@ def build_table_diff(
     batch_size: int = BATCH_SIZE,
     static_dir: Path = STATIC_DIR,
     sweep_path: Path | None = None,
-    context: int = diff_units.SWEEP_CONTEXT,
+    context: int = sweep_record.SWEEP_CONTEXT,
     accept_method: str = sweep_record.METHOD,
     scan_threads: int | None = None,
 ) -> dict:
-    """Build the table-diff corpus into `out_dir`: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, and return the manifest. Each unit is one visible change (`diff_units`), in one of `diff_units.CLASSES`, shaped in the snapshot's font as before and the new build's as after, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (`table_diff_units`). `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates, and the units they show are units like any other. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font, so the app shell and the kerning view still boot. The manifest's `configs` is every settled configuration, the universe every unit's config badge is resolved against, `table_rows` counts each configuration's changed rows and `font_changes` the redrawn glyphs and moved kern pairs (`FontChanges`), `baseline.commit` is the commit the snapshot stands for (`snapshot.pointer_commit`), and `inputs_fingerprint` is `fingerprint.table_diff_values` over the snapshot's record, the tables' stamp of `new_dir` (`snapshot.tables_stamp`) and the sweep record that applies (`sweep_record.component`). The written corpus is checked with `check_shards` before the build returns."""
+    """Build the table-diff corpus into `out_dir` in the sweep binary (`review_corpus.build_corpus`) and return its manifest: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, each unit one visible change, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (None derives the width, `review_corpus.scan_threads`), the spec `spec`, or the store under `repo_root`, spelling the changed letters. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font. `out_dir` is made first, so a build refused before the binary runs leaves it as a refused build in the binary does. A snapshot or an input the build refuses, and a build the binary cannot finish, end it with `SystemExit` and the message that says why (`review_corpus.CorpusRefusal`). It prints the orphan shards the build deleted, if any, and its summary line (`review_corpus.summary_line`)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    new_dir = Path(new_dir)
-    after_font = Path(after_font) if after_font is not None else new_dir / "Senior-Regular.otf"
-    universe = list(tablediff.SETTLED_CONFIGS)
-    accepted: snapshot.Snapshot | None = None
-    if snapshot_dir is not None:
-        try:
-            accepted = snapshot.load(Path(snapshot_dir))
-        except snapshot.SnapshotError as error:
-            raise SystemExit(str(error)) from None
-    before_font = accepted.font if accepted is not None else after_font
-    font_digests = {"before": _sha256(before_font), "after": _sha256(after_font)}
-    tables_stamp = snapshot.tables_stamp(new_dir)
-    swept = sweep_record.applicable(
-        sweep_path,
-        sweep_record.key_for(
-            accepted.digest if accepted is not None else None,
-            tables_stamp,
-            font_digests["after"],
-            context,
-            accept_method,
-        ),
-    )
-    fonts = diff_units.Fonts(before_font, after_font)
-    font_changes = FontChanges()
-    finders: list[diff_units.UnitFinder] = []
-    diff_peaks: list[peak_rss.ReapedPeaks] = []
-    units, counts = (
-        table_diff_units(
-            accepted,
+    try:
+        answer = review_corpus.build_corpus(
+            out_dir,
+            snapshot_dir,
             new_dir,
-            fonts,
-            spec,
-            repo_root,
-            font_changes,
+            after_font=after_font,
+            spec=spec,
+            repo_root=repo_root,
+            batch_size=batch_size,
+            static_dir=static_dir,
+            sweep_path=sweep_path,
             context=context,
-            extra_texts=sweep_record.texts(swept),
-            scan_threads=scan_threads,
-            finders=finders,
-            diff_peaks=diff_peaks,
+            accept_method=accept_method,
+            threads=scan_threads,
         )
-        if accepted is not None
-        else ([], {})
-    )
-
-    by_class: dict[str, list[dict]] = {cls.id: [] for cls in diff_units.CLASSES}
-    rows_by_class: dict[str, set[tuple[str, str, str]]] = {cls.id: set() for cls in diff_units.CLASSES}
-    ids_seen: set[str] = set()
-    for unit in units:
-        fragment = diff_units.fragment(unit, fonts, universe, config_badge)
-        if fragment["id"] in ids_seen:
-            raise SystemExit(f"two table-diff units share the id {fragment['id']}: {fragment['row_key']}")
-        ids_seen.add(fragment["id"])
-        by_class[fragment["class"]].append(fragment)
-        rows_by_class[fragment["class"]].update(_unit_rows(unit))
-
-    present = [cls for cls in diff_units.CLASSES if by_class[cls.id]]
-    sections = {
-        cls.id: class_section(
-            cls.no_verdict, sum(1 for fragment in by_class[cls.id] if not needs_no_verdict(fragment))
-        )
-        for cls in present
-    }
-    # The classes in the sidebar's order, so batches, `[` and `]`, and the first unverdicted unit follow the sidebar. A class's section depends on no verdict, so no sidebar entry moves as verdicts land.
-    present.sort(key=lambda cls: SECTIONS.index(sections[cls.id]))
-    rank = family_ranks(dict(LETTERS))
-    human = sorted(
-        (
-            triage_key(
-                index,
-                fragment["group"],
-                parse_codepoints(fragment["codepoints"]) if fragment["codepoints"] else (),
-                fragment["id"],
-                rank,
-            ),
-            fragment["id"],
-        )
-        for index, cls in enumerate(present)
-        for fragment in by_class[cls.id]
-        if not needs_no_verdict(fragment)
-    )
-    human_unit_ids = [unit_id for _key, unit_id in human]
-    position = {unit_id: index for index, unit_id in enumerate(human_unit_ids)}
-
-    classes_meta: list[dict] = []
-    shards_by_class: dict[str, list[dict]] = {}
-    machine_by_class: dict[str, int] = {}
-    check_totals = {check_id: 0 for check_id in MACHINE_CHECKS}
-    for cls in present:
-        shard = sorted(by_class[cls.id], key=lambda fragment: fragment["id"])
-        check_counts = {
-            check_id: sum(1 for fragment in shard if fragment.get(check_id) is True)
-            for check_id in MACHINE_CHECKS
-        }
-        machine_count = sum(1 for fragment in shard if machine_approved(fragment))
-        parts = _write_shard(out_dir, cls.id, shard)
-        shards_by_class[cls.id] = shard
-        if machine_count:
-            machine_by_class[cls.id] = machine_count
-        for check_id, count in check_counts.items():
-            check_totals[check_id] += count
-        classes_meta.append(
-            {
-                "id": cls.id,
-                "title": cls.title,
-                "summary": cls.summary,
-                "section": sections[cls.id],
-                "no_verdict": cls.no_verdict,
-                "why": cls.why,
-                "unit_count": len(shard),
-                "row_count": len(rows_by_class[cls.id]),
-                "machine_approved_count": machine_count,
-                "machine_checks": check_counts,
-                "shards": parts,
-                "batches": sorted(
-                    {
-                        position[fragment["id"]] // batch_size
-                        for fragment in shard
-                        if fragment["id"] in position
-                    }
-                ),
-            }
-        )
-
-    fonts_meta = {
-        "before": _copy_font(
-            before_font, out_dir, "before.otf", "AMS Review Before", repo_root, font_digests["before"]
-        ),
-        "after": _copy_font(
-            after_font, out_dir, "after.otf", "AMS Review After", repo_root, font_digests["after"]
-        ),
-    }
-    machine_units = sum(machine_by_class.values())
-    methods = {"ink_identical": VERIFICATION_METHOD, "picture_identical": PICTURE_VERIFICATION_METHOD}
-    manifest = {
-        "format": MANIFEST_FORMAT,
-        "mode": MODE,
-        "generated_at": _generated_at(
-            *_diff_inputs(
-                accepted, new_dir, after_font, sweep_path if sweep_record.has_finds(swept) else None
-            )
-        ),
-        "repo_head": _repo_head(repo_root),
-        "inputs_fingerprint": fingerprint.table_diff_values(
-            repo_root,
-            accepted.directory / snapshot.RECORD_NAME if accepted is not None else None,
-            tables_stamp,
-            accept_sweep=sweep_record.component(swept),
-        ),
-        "source": {
-            "snapshot": None if accepted is None else _relative(accepted.directory, repo_root),
-            "new": _relative(new_dir, repo_root),
-        },
-        "baseline": (
-            accepted.baseline(snapshot.pointer_commit(accepted.digest, repo_root))
-            if accepted is not None
-            else dict(snapshot.ABSENT_BASELINE)
-        ),
-        "fonts": fonts_meta,
-        "alphabet": _alphabet_meta(),
-        "configs": universe,
-        "feature_descriptions": dict(FEATURE_DESCRIPTIONS),
-        "batch_size": batch_size,
-        "human_unit_ids": human_unit_ids,
-        "totals": {
-            "units": len(units),
-            "rows": sum(meta["row_count"] for meta in classes_meta),
-            "batches": (len(human_unit_ids) + batch_size - 1) // batch_size,
-        },
-        "machine_approved": {
-            "units": machine_units,
-            "rows": sum(len(rows_by_class[cls_id]) for cls_id in machine_by_class),
-            "method": VERIFICATION_METHOD,
-            "by_class": machine_by_class,
-            "checks": {
-                check_id: {
-                    "units": check_totals[check_id],
-                    "rows": check_totals[check_id],
-                    "method": methods[check_id],
-                }
-                for check_id in MACHINE_CHECKS
-            },
-        },
-        "table_rows": {config: counts[config].record() for config in universe if config in counts},
-        "font_changes": font_changes.record(),
-        "classes": classes_meta,
-        "build_command": BUILD_COMMAND,
-        "serve_command": SERVE_COMMAND,
-    }
-    copy_static(out_dir, static_dir)
-    errors = check_shards(manifest, shards_by_class)
-    if errors:
-        raise SystemExit("contract check failed:\n" + "\n".join(errors[:CONTRACT_ERRORS_SHOWN]))
-    # The manifest is the last file the build writes, after the shards, the fonts and the static app files, and only once the contract check passes, so a corpus whose manifest parses and names no missing shard is one a build finished (`shards.missing_shards`).
-    _write_json(out_dir / "manifest.json", manifest)
-    pruned = _prune_orphan_shards(out_dir, manifest)
-    if pruned:
-        print(f"Pruned {len(pruned)} orphan shard(s): {', '.join(pruned)}", file=sys.stderr)
-    shaped = sum(record.texts for record in counts.values())
-    seconds = sum(record.seconds for record in counts.values())
-    scanned = finders[0].scanned if finders else None
-    diff_peak = max((peaks.resident for peaks in diff_peaks if peaks.resident is not None), default=None)
-    console.say(
-        f"review.build table-diff: {len(units)} units against "
-        + (f"the snapshot {accepted.digest[:12]}" if accepted is not None else "no snapshot")
-        + (
-            f", its table diff peaking at {peak_rss.format_gb(diff_peak)} GB resident"
-            if diff_peak is not None
-            else ""
-        )
-        + f"; {shaped} texts shaped in {seconds:.1f}s"
-        + (
-            f", {sum(map(len, sweep_record.texts(swept).values()))} of them the accept sweep's ({sweep_path})"
-            if sweep_record.has_finds(swept)
-            else ""
-        )
-        + (
-            f", by one review-scan process asked for {scanned.threads_asked} threads, peaking at "
-            + (
-                "an unread resident size"
-                if scanned.peaks.resident is None
-                else f"{peak_rss.format_gb(scanned.peaks.resident)} GB resident"
-            )
-            if scanned is not None
-            else ""
-        ),
-        file=sys.stderr,
-    )
-    return manifest
+    except review_corpus.CorpusRefusal as error:
+        raise SystemExit(str(error)) from None
+    if answer.pruned:
+        print(f"Pruned {len(answer.pruned)} orphan shard(s): {', '.join(answer.pruned)}", file=sys.stderr)
+    console.say(review_corpus.summary_line(answer, sweep_path), file=sys.stderr)
+    return json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
 
 
-# --- the contract checker (shared between the build's self-check and the tests) ---------
+# --- the contract checker, over a corpus on disk ----------------------------------------
 
 # The junction vocabulary a unit's `before.junctions` and `after.junctions` take: `break`, `lig`, `absent`, or `y` followed by a height.
 _JUNCTION_TOKENS = ("break", "lig", "absent")
 
 
 def is_junction_token(token) -> bool:
-    """Return whether `token` is in the junction vocabulary: `break`, `lig`, `absent`, or `y` followed by a height. The compound tokens `JunctionClassifier.classify` emits when two heights join at once (`y0+y5`) are excluded, because a unit's junctions are single-height."""
+    """Return whether `token` is in the junction vocabulary: `break`, `lig`, `absent`, or `y` followed by a height. The compound tokens the junction classifier gives where two heights join at once (`y0+y5`) are excluded, because a unit's junctions are single-height."""
     return isinstance(token, str) and (
         token in _JUNCTION_TOKENS or (token.startswith("y") and token[1:].isdigit())
     )
 
 
 def check_manifest(manifest: dict) -> list[str]:
-    """The manifest's half of the contract check: its stamps, the triage index, the inputs fingerprint (`fingerprint.TABLE_DIFF_COMPONENTS`, with `snapshot` null exactly when no snapshot is present), the configurations (every settled one, the universe the badges are resolved against), the totals and the machine-approval record, the fonts, the snapshot it was built against (`baseline`, which says when none is present, in which case the corpus holds no units), the redrawn glyphs and moved kern pairs (`font_changes`), and each class's record, in section order, every class one of `diff_units.CLASS_IDS` and taking no verdict exactly when it is one of `diff_units.NO_VERDICT_CLASS_IDS`."""
+    """The manifest's half of the contract check: its stamps, the triage index, the inputs fingerprint (`fingerprint.TABLE_DIFF_COMPONENTS`, with `snapshot` null exactly when no snapshot is present), the configurations (every settled one, the universe the badges are resolved against), the totals and the machine-approval record, the fonts, the snapshot it was built against (`baseline`, which says when none is present, in which case the corpus holds no units), the redrawn glyphs and moved kern pairs (`font_changes`), and each class's record, in section order, every class one of `CLASS_IDS` and taking no verdict exactly when it is one of `NO_VERDICT_CLASS_IDS`. The build checks its fragments against the manifest it is about to write in the binary (`review_check.rs`); this half runs over a corpus on disk (`check_output_dir`)."""
     errors: list[str] = []
 
     def need(condition: object, message: str) -> None:
@@ -832,8 +317,8 @@ def check_manifest(manifest: dict) -> list[str]:
     for meta in classes or ():
         identifier = meta.get("id", "<missing>")
         need(
-            identifier in diff_units.CLASS_IDS,
-            f"classes[{identifier}] is not a table-diff class ({', '.join(diff_units.CLASS_IDS)})",
+            identifier in CLASS_IDS,
+            f"classes[{identifier}] is not a table-diff class ({', '.join(CLASS_IDS)})",
         )
         need(isinstance(meta.get("why"), str), f"classes[{identifier}].why must be a string")
         for key in ("title", "summary"):
@@ -843,8 +328,8 @@ def check_manifest(manifest: dict) -> list[str]:
             )
         need(isinstance(meta.get("no_verdict"), bool), f"classes[{identifier}].no_verdict must be a bool")
         need(
-            meta.get("no_verdict") is (identifier in diff_units.NO_VERDICT_CLASS_IDS),
-            f"classes[{identifier}].no_verdict must be {identifier in diff_units.NO_VERDICT_CLASS_IDS}",
+            meta.get("no_verdict") is (identifier in NO_VERDICT_CLASS_IDS),
+            f"classes[{identifier}].no_verdict must be {identifier in NO_VERDICT_CLASS_IDS}",
         )
         section = meta.get("section")
         need(section in SECTIONS, f"classes[{identifier}].section must be one of {', '.join(SECTIONS)}")
@@ -875,12 +360,8 @@ def check_manifest(manifest: dict) -> list[str]:
     return errors
 
 
-# How many lines of a failing contract check the build prints.
-CONTRACT_ERRORS_SHOWN = 20
-
-
 def check_unit(unit: dict) -> list[str]:
-    """The per-unit half of the contract check, over one fragment: the identity and its stamp, the machine flags, the class and the group, the row key, the text, the junctions, the highlight, the notation, the summary and explain, the config badge, and the cluster. `check_shards` and `check_output_dir` run it over a corpus held in memory or read back from disk."""
+    """The per-unit half of the contract check, over one fragment: the identity and its stamp, the machine flags, the class and the group, the row key, the text, the junctions, the highlight, the notation, the summary and explain, the config badge, and the cluster. `check_shards` and `check_output_dir` run it over a corpus read back from disk; the build runs the same predicates in the binary (`check_unit` in `engine/sweep-rs/src/review_check.rs`) before it writes the manifest."""
     errors: list[str] = []
     identifier = unit.get("id", "<missing>")
 
@@ -924,11 +405,11 @@ def check_unit(unit: dict) -> list[str]:
     for key in ("class", "group", "notation", "summary", "row_key", "explain"):
         need(isinstance(unit.get(key), str) and unit.get(key) != "", f"{key} must be a nonempty string")
     need(
-        unit.get("class") in diff_units.CLASS_IDS,
-        f"class must be a table-diff class ({', '.join(diff_units.CLASS_IDS)})",
+        unit.get("class") in CLASS_IDS,
+        f"class must be a table-diff class ({', '.join(CLASS_IDS)})",
     )
     need(
-        unit.get("no_verdict") is (unit.get("class") in diff_units.NO_VERDICT_CLASS_IDS),
+        unit.get("no_verdict") is (unit.get("class") in NO_VERDICT_CLASS_IDS),
         "no_verdict must be true exactly on a unit of a class that takes no verdict",
     )
     need(isinstance(unit.get("configs"), list) and unit.get("configs"), "configs must be a nonempty list")
@@ -976,8 +457,8 @@ def check_unit(unit: dict) -> list[str]:
         )
     kinds = unit.get("kinds")
     need(
-        isinstance(kinds, list) and kinds and all(kind in diff_units.KINDS for kind in kinds),
-        f"kinds must be a nonempty list of the row buckets, {diff_units.CONTEXT_KIND} and the glyph kinds ({', '.join(diff_units.KINDS)})",
+        isinstance(kinds, list) and kinds and all(kind in KINDS for kind in kinds),
+        f"kinds must be a nonempty list of the row buckets, {CONTEXT_KIND} and the glyph kinds ({', '.join(KINDS)})",
     )
     need(isinstance(unit.get("provenance"), list), "provenance must be a list")
     need(isinstance(unit.get("boundary_marks"), list), "boundary_marks must be a list")
@@ -991,7 +472,7 @@ def check_unit(unit: dict) -> list[str]:
     if codepoints is not None:
         need(
             isinstance(codepoints, str)
-            and all(all(ch in "0123456789ABCDEF" for ch in part) for part in codepoints.split(":")),
+            and all(part and all(ch in "0123456789ABCDEF" for ch in part) for part in codepoints.split(":")),
             "codepoints must be colon-joined uppercase hex",
         )
         entities = unit.get("text_entities")
@@ -1088,10 +569,10 @@ def check_unit(unit: dict) -> list[str]:
         need(cluster is None, "machine-approved and no-verdict units must carry cluster null")
     kinds = unit.get("kinds")
     need(
-        isinstance(kinds, list) and all(kind in diff_units.KINDS for kind in kinds),
-        f"kinds must name the row buckets and {diff_units.CONTEXT_KIND} ({', '.join(diff_units.KINDS)})",
+        isinstance(kinds, list) and all(kind in KINDS for kind in kinds),
+        f"kinds must name the row buckets and {CONTEXT_KIND} ({', '.join(KINDS)})",
     )
-    # A unit that shows several changes names each in its row key, joined by `; `, and stands in `joins` when any of them is a join row, else in `settlement` when any is a cell change (`diff_units.KIND_PRECEDENCE`); a unit in `glyphs` shows only redrawn glyphs, and one in `kerning` only kern pairs.
+    # A unit that shows several changes names each in its row key, joined by `; `, and stands in `joins` when any of them is a join row, else in `settlement` when any is a cell change (`merge` in `engine/sweep-rs/src/review_units.rs`); a unit in `glyphs` shows only redrawn glyphs, and one in `kerning` only kern pairs.
     changes = str(unit.get("row_key") or "").split("; ")
     if unit.get("class") in ("joins", "settlement"):
         need(
@@ -1109,6 +590,13 @@ def check_unit(unit: dict) -> list[str]:
         "kerning must be true exactly on a unit of the kerning class, which is drawn with kerning on",
     )
     return errors
+
+
+def _is_codepoints(value) -> bool:
+    """Whether `value` is code points as a fragment writes them: colon-joined uppercase hexadecimal, no part empty."""
+    return isinstance(value, str) and all(
+        part and all(ch in "0123456789ABCDEF" for ch in part) for part in value.split(":")
+    )
 
 
 class _CorpusCheck:
@@ -1155,10 +643,12 @@ class _CorpusCheck:
             errors.append(f"duplicate unit id {unit_id}")
         self._seen_ids.add(unit_id)
         if not needs_no_verdict(unit) and isinstance(unit_id, str):
+            codepoints = unit.get("codepoints")
+            # Codepoints that are not colon-joined hex, which `check_unit` reports, order as a unit with no text, so the triage check reads them without raising.
             self._human_units[unit_id] = (
                 str(unit.get("class")),
                 str(unit.get("group") or ""),
-                unit.get("codepoints"),
+                codepoints if _is_codepoints(codepoints) else None,
             )
         if unit.get("no_verdict") != bool(meta.get("no_verdict")):
             errors.append(
@@ -1255,7 +745,7 @@ class _CorpusCheck:
 
 
 def check_shards(manifest: dict, shards_by_class: dict[str, list[dict]]) -> list[str]:
-    """Run the per-unit and cross-unit contract checks over shard payloads held in memory, keyed by class id. The build passes the dicts it serialized and `check_output_dir` passes the shards it re-parsed from disk. A class missing from the mapping is skipped here and reported by the caller.
+    """Run the per-unit and cross-unit contract checks over shard payloads held in memory, keyed by class id: `check_output_dir` passes the shards it re-parsed from disk, which is what the binary's own check (`Check` in `engine/sweep-rs/src/review_check.rs`) ran over before it wrote the manifest. A class missing from the mapping is skipped here and reported by the caller.
 
     The cross-unit predicates check what no single fragment can: every unit id is unique, each class's counts and machine checks are the manifest's, the manifest's `human_unit_ids` lists the human units in `audit.triage_key` order, and every class's `batches` are the slices its units occupy in it.
     """
@@ -1275,7 +765,7 @@ def check_shards(manifest: dict, shards_by_class: dict[str, list[dict]]) -> list
 
 
 def _check_output_files(out_dir: Path, manifest: dict, repo_root: Path | None = None) -> list[str]:
-    """Check the files beside the manifest: every shard the manifest lists is present and non-empty (a check that opens none), index.html exists, and each copied font matches the sha256 the manifest records and, when `repo_root` resolves its `source`, the font it was copied from, byte for byte, since the kern units show the `kern` lookup. A build already guarantees the source comparison (`_copy_font` checks the copy against the digest taken at load), and the cycle's corpus skip and `make verdict-ready` compare the manifest's after-font sha256 with `engine/out/build/Senior-Regular.otf`; the comparison here is for `check_output_dir` and `refresh_assets`."""
+    """Check the files beside the manifest: every shard the manifest lists is present and non-empty (a check that opens none), index.html exists, and each copied font matches the sha256 the manifest records and, when `repo_root` resolves its `source`, the font it was copied from, byte for byte, since the kern units show the `kern` lookup. A build already guarantees the source comparison (the binary checks each copy against the digest it took when it loaded the font, `copy_font` in `engine/sweep-rs/src/review_corpus.rs`), and the cycle's corpus skip and `make verdict-ready` compare the manifest's after-font sha256 with `engine/out/build/Senior-Regular.otf`; the comparison here is for `check_output_dir` and `refresh_assets`."""
     errors: list[str] = []
     for meta in manifest.get("classes", ()):
         for part in shards.class_shards(meta):
@@ -1401,7 +891,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--scan-threads",
         type=int,
-        help="the candidate scan's width, which the artifact cycle's plan states (`artifact_cycle.corpus_scan_threads`); unstated, AMS_REVIEW_SCAN_THREADS or the width the memory allows (`review_scan.scan_threads`)",
+        help="the candidate scan's width, the threads of the sweep binary's process that scan at once, which the artifact cycle's plan states (`artifact_cycle.corpus_scan_threads`); unstated, AMS_REVIEW_SCAN_THREADS or the width the memory allows (`review_corpus.scan_threads`)",
     )
     args = parser.parse_args(argv)
     refuse_the_served_corpus(args.out)

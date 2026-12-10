@@ -1,6 +1,15 @@
-//! The review corpus's units: the visible changes a table diff makes, folded across the configurations they hold under, and the glyph and kern changes beside them. This restates `engine/review/diff_units.py`'s `UnitFinder` (`add_config`, `scan`, `units` and what they call), `merge`, `glyph_units`, `kern_changes` and `kern_units`, and is their specification in the crate; `diff_units.py`'s module docstring says what each kind of unit is and why.
+//! The review corpus's units: the visible changes a table diff makes, folded across the configurations they hold under, and the glyph and kern changes beside them. This module is their specification: how a diff's units are found ([`Finder`]), folded ([`Finder::units`]) and merged ([`merge`]), and the glyph and kern units ([`glyph_units`], [`kern_changes`], [`kern_units`]).
 //!
-//! **Input.** Each configuration whose rows changed comes from the table diff ([`crate::table_diff`]) as its settlement and join entries and both tables' certificates ([`ConfigDiff`], `table_diff.ConfigDiff`). [`Finder::add_config`] counts its rows, keeps its settlement entries by letter (an input's base label, the label up to its first dot) and each letter's buckets, and queues its part of the candidate scan: its changed letters in the order their first entry lists them, each with its spelling ([`SpecView::spelled`]) and its rules' certificate texts in either table, shortest first; the accept's sweep's texts under it; and its join rows, each with its cells' spellings and the kerning inventory's shortest text whose run in the new font holds the pair, where the new table holds it. [`Finder::scan`] writes one request (`review_scan.write_request`'s document), reads it as the scan reads every request ([`review_scan::parse_request`]), and runs it in this process ([`review_scan::run`]), its fonts' glyphs drawing alike or not as [`Fonts::unlike`] reads them.
+//! **Kinds** ([`Kind`]). A changed row is evidence and never a unit: a settlement row is a class-compressed rule over many windows, and one join change re-folds many rules. A unit is one visible change:
+//!
+//! - A settlement unit is one cell change ([`CellChange`]): a letter the accepted build settles to one cell and the new build to another, folded across the left neighbors it does so after. A cell's label already names its entry height and adjustments, so the left glyph adds nothing visible: the left glyphs each substitution was seen after ([`Substitution`]) are evidence the explain panel lists, not part of what the unit is.
+//! - A join unit is one changed join row ([`JoinChange`]): its left and right cells, and the junction and extension each table gives the pair, none on a side whose table lacks the pair.
+//! - A quiet unit stands for a letter whose settlement rows changed under a configuration where no candidate text shows it settled differently. It is machine-approved when every candidate draws alike in both fonts or differs only where another glyph's name differs, which is that glyph's own change; otherwise it is a human unit over the shortest text whose ink differs with every glyph name alike.
+//! - A provenance unit stands for a letter whose rows differ only in the records they credit, and takes no verdict.
+//! - A glyph unit is one glyph both fonts have that draws differently ([`GlyphChange`]): its decomposed outline, its advance and left side bearing, or its cursive anchors. A bitmap, anchor or advance edit leaves the settlement and join tables as they were, so only this kind shows it. A glyph only one font has is the row diff's to show: a stance rename shows there as removed and added rows whose drawings match, which the ink check approves. The glyphs outside Quikscript count too, a Latin glyph's edit being as visible as a letter's.
+//! - A kern unit is one facing pair whose kern value moved ([`KernChange`]). It is drawn with kerning on ([`Unit::kerning`]) and takes no verdict: the kerning view (`#view=kern`) is where kern values are authored and judged.
+//!
+//! **Input.** Each configuration whose rows changed comes from the table diff ([`crate::table_diff`]) as its settlement and join entries and both tables' certificates ([`ConfigDiff`], read by [`config_diff`]). [`Finder::add_config`] counts its rows, keeps its settlement entries by letter (an input's base label, the label up to its first dot) and each letter's buckets, and queues its part of the candidate scan: its changed letters in the order their first entry lists them, each with its spelling ([`SpecView::spelled`]) and its rules' certificate texts in either table, shortest first; the accept's sweep's texts under it; and its join rows, each with its cells' spellings and the kerning inventory's shortest text whose run in the new font holds the pair, where the new table holds it. [`Finder::scan`] writes one request (`review_scan.write_request`'s document), reads it as the scan reads every request ([`review_scan::parse_request`]), and runs it in this process ([`review_scan::run`]), its fonts' glyphs drawing alike or not as [`Fonts::unlike`] reads them.
 //!
 //! **The fold** ([`Finder::units`]). The cell changes, in (rune, old, new) order, each folded over the configurations whose candidates showed it ([`cover`]: of the texts the remaining configurations found, the first sixteen by (length, code points), the one that shows the change under the most remaining configurations, the first on a tie; a configuration whose own shortest texts do not hold a text is asked whether the text's two runs show the change); then the quiet letters, by rune, grouped by their text (the unattributed text, or else the first of the quiet certificate, the quiet text, the least certificate and the spelling), the attributed first; then the letters whose rows changed only in the records they credit, by rune, grouped by their shortest new certificate or spelling; then the join rows, by (left, right, `repr` of the old value, `repr` of the new), each folded over the configurations its text holds the pair under, then a unit with no text for the configurations no text was found for. A unit's configurations are listed in the settled configurations' order.
 //!
@@ -10,7 +19,7 @@
 //!
 //! **Kern units** ([`kern_changes`], [`kern_units`]). Two `kern.tsv` tables are diffed by (leading side, following side): every pair whose value differs, a pair one table lacks counting as 0. A changed pair's text is the kerning inventory's witness of its pair where the inventory's pairs are the new table's rows side for side, else its two runes' letters; its configurations are the settled ones its row names, or `default`.
 //!
-//! **What this refuses that Python reads.** A kern table holding a row whose fields are not the eight `kern.TSV_COLUMNS` with an integer value written as Python's `str` writes one, a blank line, or two rows of one facing pair (the Python reader takes a value it cannot read as 0 and the last of two rows); and a kerning inventory that is there but does not parse as one or holds an index past its lists (the Python reader takes it as no inventory, or no witness).
+//! **What this refuses.** A kern table holding a row whose fields are not the eight `kern.TSV_COLUMNS` with an integer value written as Python's `str` writes one, a blank line, or two rows of one facing pair; and a kerning inventory that is there but does not parse as one or holds an index past its lists.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -26,19 +35,19 @@ use crate::review_scan;
 /// The configurations the build settles, in the order a unit lists its configurations (`tablediff.SETTLED_CONFIGS`).
 pub const SETTLED_CONFIGS: [&str; 6] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"];
 
-/// The left glyph at a run's start (`diff_units.EDGE`).
+/// The left glyph at a run's start.
 pub const EDGE: &str = "#EDGE";
 
-/// How many of a change's shortest texts the fold tries (`diff_units.FOLD_CANDIDATES`).
+/// How many of a change's shortest texts the fold tries.
 const FOLD_CANDIDATES: usize = 16;
 
-/// How many of a glyph's shortest certificates, or kerning-inventory texts, are shaped (`diff_units.GLYPH_CERTIFICATE_TRIES`).
+/// How many of a glyph's shortest certificates, or kerning-inventory texts, are shaped.
 const GLYPH_TRIES: usize = 8;
 
-/// The overlay configuration (`diff_units.OVERLAY_CONFIG`).
+/// The overlay configuration, the last a glyph unit's text is looked for under ([`glyph_units`]).
 pub const OVERLAY: &str = "ss10";
 
-/// The kind a substitution unit carries when its letter's own rows did not change (`diff_units.CONTEXT_KIND`).
+/// The kind a substitution unit carries when its letter's own rows did not change, one of the kinds `build.KINDS` admits.
 pub const CONTEXT_KIND: &str = "context";
 
 /// A text: its code points.
@@ -49,7 +58,7 @@ pub fn text_order(left: &[u32], right: &[u32]) -> std::cmp::Ordering {
     left.len().cmp(&right.len()).then_with(|| left.cmp(right))
 }
 
-/// A glyph or label's rune part (`diff_units.base_label`): the name up to its first dot.
+/// A glyph or label's rune part: the name up to its first dot.
 pub fn base_label(name: &str) -> &str {
     name.split_once('.').map_or(name, |(head, _)| head)
 }
@@ -186,7 +195,7 @@ impl Entry {
         }
     }
 
-    /// `diff_units._entry_key`.
+    /// The entry's table, bucket and label, which a merged unit keeps each row once by.
     fn key(&self) -> (&'static str, Bucket, String) {
         (self.table(), self.bucket(), self.label())
     }
@@ -195,7 +204,7 @@ impl Entry {
 /// A certificate's (label, text) pair: a rule's input or outcome, and the text it spells, or none.
 pub type Certificate = (String, Option<Text>);
 
-/// One changed configuration's diff (`table_diff.ConfigDiff`).
+/// One changed configuration's diff, read from its line of the table diff's answer ([`config_diff`]).
 #[derive(Debug)]
 pub struct ConfigDiff {
     pub config: String,
@@ -406,7 +415,7 @@ impl SpecView {
         Self { runes, boundary }
     }
 
-    /// The code points a settlement input or cell label spells (`diff_units.spelling`): its rune's, a ligature's components', or none for a label naming no rune with code points.
+    /// The code points a settlement input or cell label spells, as `accept_sweep.spelling` reads them too: its rune's, a ligature's components', or none for a label naming no rune with code points.
     pub fn spelling(&self, label: &str) -> Option<Vec<i64>> {
         let base = base_label(label);
         let (_, sequence) = self.runes.get(base)?;
@@ -418,7 +427,7 @@ impl SpecView {
             .collect()
     }
 
-    /// The text a label spells (`diff_units.spelled`); a code point that is not a character is an error, which Python carries into the scan's request and the request refuses.
+    /// The text a label spells ([`Self::spelling`]); a code point that is not a character is an error.
     pub fn spelled(&self, label: &str) -> Result<Option<Text>, String> {
         self.spelling(label)
             .map(|values| values.into_iter().map(code_point).collect())
@@ -447,7 +456,7 @@ fn code_point(value: i64) -> Result<u32, String> {
 
 // ---------------------------------------------------------------- substitutions
 
-/// One visible substitution (`diff_units.Substitution`).
+/// One visible substitution: the rune, the glyph left of it in each run, and its old and new glyphs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Substitution {
     pub rune: String,
@@ -457,7 +466,7 @@ pub struct Substitution {
     pub new: String,
 }
 
-/// A rune and the cell each font settles it to (`diff_units.CellChange`), ordered by (rune, old, new).
+/// A rune and the cell each font settles it to, ordered by (rune, old, new).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CellChange {
     pub rune: String,
@@ -473,7 +482,7 @@ impl CellChange {
     }
 }
 
-/// Each code point position a cluster of `run` starts at, with its first glyph and how many code points it covers (`diff_units._cluster_starts`), in position order.
+/// Each code point position a cluster of `run` starts at, with its first glyph and how many code points it covers, in position order.
 pub fn cluster_starts(run: &Run, length: usize) -> BTreeMap<u32, (usize, usize)> {
     let mut starts = BTreeMap::new();
     let clusters = &run.clusters;
@@ -490,7 +499,7 @@ pub fn cluster_starts(run: &Run, length: usize) -> BTreeMap<u32, (usize, usize)>
     starts
 }
 
-/// Every position where both runs start a cluster and the two glyphs differ, with its substitution, in position order (`diff_units.substitutions`).
+/// Every position where both runs start a cluster and the two glyphs differ, with its substitution, in position order.
 pub fn substitutions(
     fonts: &Fonts,
     length: usize,
@@ -542,7 +551,7 @@ fn pairs(run: &Run) -> HashSet<(u32, u32)> {
 
 // ---------------------------------------------------------------- units
 
-/// What a unit is (`diff_units.Unit.kind`).
+/// A unit's kind, as the module doc's **Kinds** paragraph says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
     Settlement,
@@ -565,7 +574,7 @@ impl Kind {
         }
     }
 
-    /// The class a unit of this kind stands in (`diff_units.CLASS_OF_KIND`).
+    /// The class a unit of this kind stands in, one of `build.CLASS_IDS`.
     pub fn class_id(self) -> &'static str {
         match self {
             Self::Settlement | Self::Quiet => "settlement",
@@ -576,12 +585,12 @@ impl Kind {
         }
     }
 
-    /// Whether a unit of this kind takes no verdict (`diff_units.NO_VERDICT_KINDS`).
+    /// Whether a unit of this kind takes no verdict.
     pub fn no_verdict(self) -> bool {
         matches!(self, Self::Provenance | Self::Kern)
     }
 
-    /// `diff_units.KIND_PRECEDENCE`, for the kinds that merge.
+    /// Where a merged unit's members of this kind come (join, settlement, glyph, kern), or none for a kind that does not merge.
     fn precedence(self) -> Option<u8> {
         match self {
             Self::Join => Some(0),
@@ -593,7 +602,7 @@ impl Kind {
     }
 }
 
-/// One changed join row (`diff_units.JoinChange`).
+/// One changed join row: its cells, and the junction and extension each table gives the pair, none where a table lacks it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JoinChange {
     pub left: String,
@@ -612,7 +621,7 @@ impl JoinChange {
     }
 }
 
-/// One facing pair whose kern value moved (`diff_units.KernChange`).
+/// One facing pair whose kern value moved: its leading and following sides, its row's `leading` and `following`, and each table's value, none where a table lacks the pair.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct KernChange {
     pub leading_side: String,
@@ -633,7 +642,7 @@ impl KernChange {
     }
 }
 
-/// What a unit is (`diff_units.Unit.subject`).
+/// What a unit shows: a cell change, a join row, a glyph, a facing pair, or a letter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subject {
     Cell(CellChange),
@@ -654,7 +663,7 @@ fn kern_value_py(value: Option<i64>) -> Py {
 }
 
 impl Subject {
-    /// What a unit is as its id and the merge order read it (`diff_units._subject_key`).
+    /// What a unit is as its id and the merge order read it.
     pub fn key(&self) -> Py {
         let strs = |items: &[&str]| items.iter().map(|item| Py::str(*item)).collect::<Vec<Py>>();
         Py::Tuple(match self {
@@ -677,7 +686,7 @@ impl Subject {
     }
 }
 
-/// One review unit before it is written (`diff_units.Unit`).
+/// One review unit before it is written ([`crate::review_fragment::fragment`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
     pub kind: Kind,
@@ -734,7 +743,7 @@ impl Unit {
     }
 }
 
-/// `diff_units.merge`, as the module docstring says.
+/// Merges the units that show the same thing, as the module doc's **Merge** paragraph says.
 pub fn merge(units: Vec<Unit>) -> Vec<Unit> {
     let mut groups: Vec<Vec<Unit>> = Vec::new();
     let mut group_of: HashMap<(Text, Vec<String>, bool), usize> = HashMap::new();
@@ -810,7 +819,7 @@ pub fn merge(units: Vec<Unit>) -> Vec<Unit> {
 
 // ---------------------------------------------------------------- the finder
 
-/// What one configuration's diff held (`diff_units.ConfigCounts`): changed rows by bucket, the changed letters and the texts the scan shaped.
+/// What one configuration's diff held: changed rows by bucket, the changed letters and the texts the scan shaped.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigCounts {
     pub settlement: BTreeMap<&'static str, usize>,
@@ -820,7 +829,7 @@ pub struct ConfigCounts {
 }
 
 impl ConfigCounts {
-    /// `ConfigCounts.record`.
+    /// The counts as the manifest's `table_rows` records them for the configuration.
     pub fn record(&self) -> Json {
         let counts = |map: &BTreeMap<&'static str, usize>| {
             Json::Map(
@@ -838,7 +847,7 @@ impl ConfigCounts {
     }
 }
 
-/// One letter's quiet record (`diff_units._QuietRecord`).
+/// One letter's quiet record under one configuration: its unattributed text, quiet certificate, quiet text and least certificate, each a text or none.
 #[derive(Clone, Debug, Default)]
 struct QuietRecord {
     unattributed: Option<Text>,
@@ -847,13 +856,13 @@ struct QuietRecord {
     certificate: Option<Text>,
 }
 
-/// The shortest texts one change was seen in under one configuration (`diff_units._Shortest`).
+/// The shortest texts one change was seen in under one configuration.
 #[derive(Clone, Debug)]
 struct Shortest {
     texts: BTreeSet<Text>,
 }
 
-/// What `add_config` keeps of a configuration until the scan answers (`diff_units._Queued`).
+/// What [`Finder::add_config`] keeps of a configuration until the scan answers.
 struct Queued {
     config: String,
     request: Json,
@@ -863,10 +872,10 @@ struct Queued {
     new_shortest: HashMap<String, Text>,
 }
 
-/// The kerning inventory's texts by configuration, each as its text and the glyph names its run holds (`diff_units.inventory_texts`).
+/// The kerning inventory's texts by configuration, each as its text and the glyph names its run holds ([`Inventory::texts`]).
 pub type InventoryTexts = BTreeMap<String, Vec<(Text, Vec<String>)>>;
 
-/// Where a join row's text came from, as the corpus names it (`diff_units.JOIN_SOURCES`).
+/// Where a join row's text came from, as the corpus names it.
 fn join_source(source: review_scan::Source) -> &'static str {
     match source {
         review_scan::Source::Candidate => "a candidate text",
@@ -894,7 +903,7 @@ type JoinFinds = Vec<(String, Option<Text>, &'static str)>;
 /// A quiet letter's group: whether its text is unattributed, and the text.
 type QuietKey = (bool, Option<Text>);
 
-/// Collects one diff's visible changes and folds them into units (`diff_units.UnitFinder`).
+/// Collects one diff's visible changes and folds them into units.
 pub struct Finder<'a> {
     spec: &'a SpecView,
     fonts: &'a Fonts,
@@ -942,7 +951,7 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// Takes one configuration's diff (`UnitFinder.add_config`).
+    /// Takes one configuration's diff and queues its part of the candidate scan, as the module doc's **Input** paragraph says.
     pub fn add_config(&mut self, diff: &ConfigDiff, extra_texts: &[Text]) -> Result<(), String> {
         let config = diff.config.clone();
         if self.counts.iter().any(|(known, _)| *known == config) {
@@ -1133,7 +1142,7 @@ impl<'a> Finder<'a> {
         best
     }
 
-    /// Scans every configuration added in this process at `workers` threads and takes in its answers (`UnitFinder.scan`).
+    /// Scans every configuration added in this process at `workers` threads and takes in its answers.
     pub fn scan(&mut self, workers: usize) -> Result<(), String> {
         if self.queued.is_empty() {
             return Ok(());
@@ -1336,7 +1345,7 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// Folds every change found into units and merges them with `extra` (`UnitFinder.units`).
+    /// Folds every change found into units and merges them with `extra`, as the module doc's **The fold** and **Merge** paragraphs say.
     pub fn units(&self, extra: Vec<Unit>) -> Result<Vec<Unit>, String> {
         if !self.queued.is_empty() {
             return Err(format!(
@@ -1557,7 +1566,7 @@ fn surrogate(config: &str, spelled: &str) -> String {
     )
 }
 
-/// Folds one change's texts across configurations (`UnitFinder._cover`): (text, the configurations it shows the change under) until every configuration is covered.
+/// Folds one change's texts across configurations: (text, the configurations it shows the change under) until every configuration is covered.
 fn cover(
     per_config: &[(String, &BTreeSet<Text>)],
     shows: impl Fn(&[u32], &str) -> Result<bool, String>,
@@ -1609,7 +1618,7 @@ fn cover(
 
 // ---------------------------------------------------------------- glyph units
 
-/// A certificate as the glyph bucket reads it (`diff_units.OutcomeText`): its rule's outcome, its text, its configuration and its side.
+/// A certificate as the glyph units read it: its rule's outcome, its text, its configuration and its side.
 #[derive(Clone, Debug)]
 pub struct OutcomeText {
     pub outcome: String,
@@ -1618,7 +1627,7 @@ pub struct OutcomeText {
     pub side: &'static str,
 }
 
-/// The certificates of one side's tables (`diff_units.certificate_witnesses`), a rule with no text left out.
+/// The certificates of one side's tables, a rule with no text left out.
 pub fn certificate_witnesses(
     outcomes: &[(String, Vec<Certificate>)],
     side: &'static str,
@@ -1639,7 +1648,7 @@ pub fn certificate_witnesses(
     found
 }
 
-/// A rune name's letters as text (`diff_units.spelling_text`), from the family code points, a ligature's from its components.
+/// A rune name's letters as text, from the family code points, a ligature's from its components.
 pub fn spelling_text(rune: &str) -> Text {
     rune.split('_')
         .filter_map(|part| {
@@ -1670,7 +1679,7 @@ fn glyph_configs(
     Ok(held)
 }
 
-/// One unit for each changed glyph (`diff_units.glyph_units`).
+/// One unit for each changed glyph, as the module doc's **Glyph units** paragraph says.
 pub fn glyph_units(
     changes: &[GlyphChange],
     fonts: &Fonts,
@@ -1815,7 +1824,7 @@ pub fn glyph_units(
 
 // ---------------------------------------------------------------- kern units
 
-/// One row of a `kern.tsv` (`diff_units.KernRow`).
+/// One row of a `kern.tsv`, less its `mixed` field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernRow {
     pub leading: String,
@@ -1840,7 +1849,7 @@ pub fn python_int(field: &str) -> Option<i64> {
     field.parse().ok()
 }
 
-/// The rows of a `kern.tsv`'s text, in table order (`diff_units.load_kern`), refusing what the module docstring says.
+/// The rows of a `kern.tsv`'s text, in table order, refusing what the module doc says.
 pub fn read_kern(text: &str, path: &str) -> Result<Vec<KernRow>, String> {
     const COLUMNS: &str =
         "leading\tleading_side\tfollowing\tfollowing_side\tby\trecord\tconfigs\tmixed";
@@ -1892,7 +1901,7 @@ pub fn read_kern(text: &str, path: &str) -> Result<Vec<KernRow>, String> {
     Ok(rows)
 }
 
-/// Every facing pair whose value differs between two kern tables (`diff_units.kern_changes`), with the row it stands for and that row's index in the new table.
+/// Every facing pair whose value differs between two kern tables, a pair one table lacks counting as 0, with the row it stands for and that row's index in the new table.
 pub fn kern_changes(old: &[KernRow], new: &[KernRow]) -> Vec<(KernChange, KernRow, Option<usize>)> {
     let old_rows: HashMap<(&str, &str), &KernRow> = old
         .iter()
@@ -1974,7 +1983,7 @@ fn named(value: &Value, what: &str) -> Result<Vec<String>, String> {
 }
 
 impl Inventory {
-    /// The inventory at `path` (`diff_units.load_inventory`), or none where there is no file; one that does not read is an error.
+    /// The inventory at `path`, or none where there is no file; one that does not read is an error.
     pub fn load(path: &Path) -> Result<Option<Self>, String> {
         if !path.exists() {
             return Ok(None);
@@ -2043,7 +2052,7 @@ impl Inventory {
         })
     }
 
-    /// The inventory's texts by configuration (`diff_units.inventory_texts`).
+    /// The inventory's texts by configuration, each with the glyph names its run holds.
     pub fn texts(&self) -> InventoryTexts {
         let mut found: InventoryTexts = BTreeMap::new();
         for (text, config, glyphs) in &self.texts {
@@ -2061,7 +2070,7 @@ impl Inventory {
         found
     }
 
-    /// Whether the inventory's pairs are `rows`, side for side (`diff_units.inventory_matches`).
+    /// Whether the inventory's pairs are `rows`, side for side.
     fn matches(&self, rows: &[KernRow]) -> bool {
         self.pairs.len() == rows.len()
             && self.pairs.iter().zip(rows).all(|((lead, follow, _), row)| {
@@ -2070,7 +2079,7 @@ impl Inventory {
     }
 }
 
-/// One unit for each changed facing pair (`diff_units.kern_units`).
+/// One unit for each changed facing pair, as the module doc's **Kern units** paragraph says.
 pub fn kern_units(
     changes: &[(KernChange, KernRow, Option<usize>)],
     universe: &[String],
@@ -2136,7 +2145,7 @@ mod tests {
         format!("qsIt\t{leading_side}\tqsTea\t{following_side}\t{by}\t{record}\t{configs}\t\n")
     }
 
-    /// `engine/test_review_diff_units.py`'s kern diff: a changed value, an added pair, a removed one, and a pair kerned by 0 the other table lacks, which is no change.
+    /// A kern diff: a changed value, an added pair, a removed one, and a pair kerned by 0 the other table lacks, which is no change.
     #[test]
     fn kern_tables_diff_by_side_pair() {
         let header = "# kern table\nleading\tleading_side\tfollowing\tfollowing_side\tby\trecord\tconfigs\tmixed\n";
@@ -2234,5 +2243,871 @@ mod tests {
     fn a_rune_spells_its_letters() {
         assert_eq!(spelling_text("qsDay_qsUtter"), vec![0xE653, 0xE67A]);
         assert_eq!(spelling_text("periodcentered"), Vec::<u32>::new());
+    }
+
+    /// A label spells its rune's code point whatever stance suffixes follow its base label, a ligature spells its components' in order, and a name no rune has spells nothing; the runes are the pipeline's mini fixture spec's.
+    #[test]
+    fn a_label_spells_its_runes_code_points() {
+        let rune = |codepoint: Option<i64>, sequence: &[&str]| (codepoint, strings(sequence));
+        let spec = SpecView {
+            runes: HashMap::from([
+                ("qsTea".to_owned(), rune(Some(0xE652), &[])),
+                ("qsDay".to_owned(), rune(Some(0xE653), &[])),
+                ("qsUtter".to_owned(), rune(Some(0xE67A), &[])),
+                (
+                    "qsDay_qsUtter".to_owned(),
+                    rune(None, &["qsDay", "qsUtter"]),
+                ),
+            ]),
+            boundary: Vec::new(),
+        };
+        assert_eq!(spec.spelling("qsTea.noentry"), Some(vec![0xE652]));
+        assert_eq!(spec.spelling("qsDay_qsUtter"), Some(vec![0xE653, 0xE67A]));
+        assert_eq!(spec.spelling("qsNowhere"), None);
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    fn text(spelled: &str) -> Text {
+        spelled.chars().map(u32::from).collect()
+    }
+
+    /// A unit found by a test, under `configs`, over `spelled` or no text, with `kinds`.
+    fn unit(
+        kind: Kind,
+        subject: Subject,
+        configs: &[&str],
+        spelled: Option<&str>,
+        kinds: &[&str],
+    ) -> Unit {
+        Unit::new(
+            kind,
+            subject,
+            strings(configs),
+            spelled.map(text),
+            strings(kinds),
+            "a test",
+        )
+    }
+
+    fn join(
+        left: &str,
+        right: &str,
+        old: Option<(&str, i64)>,
+        new: Option<(&str, i64)>,
+    ) -> Subject {
+        let value = |value: Option<(&str, i64)>| {
+            value.map(|(junction, extension)| (junction.to_owned(), extension))
+        };
+        Subject::Join(JoinChange {
+            left: left.to_owned(),
+            right: right.to_owned(),
+            old: value(old),
+            new: value(new),
+        })
+    }
+
+    /// A cell change and the join rows removed and added over its text, under one configuration set, merge into one join unit whose members are the join rows and then the cell change, whose subject is the first join row's and whose kinds are theirs together; a unit under other configurations, a unit with no text and a quiet unit stay as they are.
+    #[test]
+    fn merge_joins_units_that_show_one_text_under_one_configuration_set_and_no_others() {
+        let cell = unit(
+            Kind::Settlement,
+            Subject::Cell(CellChange {
+                rune: "qsTea".to_owned(),
+                old: "qsTea.x".to_owned(),
+                new: "qsTea.y".to_owned(),
+            }),
+            &["default"],
+            Some("ab"),
+            &["regrouped"],
+        );
+        let removed = unit(
+            Kind::Join,
+            join("qsIt.a", "qsTea.x", Some(("x-height", 1)), None),
+            &["default"],
+            Some("ab"),
+            &["removed"],
+        );
+        let added = unit(
+            Kind::Join,
+            join("qsIt.a", "qsTea.y", None, Some(("x-height", 0))),
+            &["default"],
+            Some("ab"),
+            &["added"],
+        );
+        let elsewhere = unit(
+            Kind::Join,
+            join("qsIt.a", "qsTea.y", None, Some(("x-height", 0))),
+            &["ss04"],
+            Some("ab"),
+            &["changed"],
+        );
+        let textless = unit(
+            Kind::Join,
+            join("qsIt.b", "qsTea.y", None, Some(("x-height", 0))),
+            &["default"],
+            None,
+            &["changed"],
+        );
+        let quiet = unit(
+            Kind::Quiet,
+            Subject::Letter("qsTea".to_owned()),
+            &["default"],
+            Some("ab"),
+            &["changed"],
+        );
+        let merged = merge(vec![
+            cell,
+            removed.clone(),
+            added,
+            elsewhere.clone(),
+            textless.clone(),
+            quiet.clone(),
+        ]);
+        let sizes: Vec<usize> = merged.iter().map(|item| item.parts().len()).collect();
+        assert_eq!(sizes, [3, 1, 1, 1]);
+        let first = &merged[0];
+        assert_eq!((first.kind, &first.subject), (Kind::Join, &removed.subject));
+        let kinds: Vec<Kind> = first.parts().iter().map(|part| part.kind).collect();
+        assert_eq!(kinds, [Kind::Join, Kind::Join, Kind::Settlement]);
+        assert_eq!(first.kinds, ["added", "regrouped", "removed"]);
+        assert_eq!(merged[1..], [elsewhere, textless, quiet]);
+    }
+
+    /// Two redrawn glyphs merge with a join row over the same text into one unit in the `joins` class, the join row first, whose summary counts its one picture's members, while the kern units over that text merge only with each other and are drawn with kerning on; the two redrawn glyphs alone are one unit in `glyphs` whose row key names each.
+    #[test]
+    fn a_glyph_unit_merges_with_a_join_unit_over_the_same_text_and_a_kern_unit_merges_with_neither()
+    {
+        let redrawn = |name: &str, new: &str, differs: &'static str| {
+            Subject::Glyph(GlyphChange {
+                name: name.to_owned(),
+                old: "a".to_owned(),
+                new: new.to_owned(),
+                differs: vec![differs],
+            })
+        };
+        let kerned = |following_side: &str, old: Option<i64>, new: Option<i64>| {
+            Subject::Kern(KernChange {
+                leading_side: "qsIt".to_owned(),
+                following_side: following_side.to_owned(),
+                leading: "qsIt".to_owned(),
+                following: "qsTea".to_owned(),
+                old,
+                new,
+            })
+        };
+        let joined = unit(
+            Kind::Join,
+            join("qsIt.a", "qsTea.x", Some(("x-height", 1)), None),
+            &["default"],
+            Some("ab"),
+            &["removed"],
+        );
+        let glyph = unit(
+            Kind::Glyph,
+            redrawn("qsTea.x", "b", "outline"),
+            &["default"],
+            Some("ab"),
+            &["outline"],
+        );
+        let other = unit(
+            Kind::Glyph,
+            redrawn("qsTea.y", "c", "anchors"),
+            &["default"],
+            Some("ab"),
+            &["anchors"],
+        );
+        let kern = unit(
+            Kind::Kern,
+            kerned("qsTea[half]", Some(-1), Some(0)),
+            &["default"],
+            Some("ab"),
+            &["changed"],
+        );
+        let kern_too = unit(
+            Kind::Kern,
+            kerned("qsTea[full]", None, Some(-1)),
+            &["default"],
+            Some("ab"),
+            &["changed"],
+        );
+        let merged = merge(vec![glyph.clone(), kern, joined, other.clone(), kern_too]);
+        let kinds: Vec<Vec<Kind>> = merged
+            .iter()
+            .map(|item| item.parts().iter().map(|part| part.kind).collect())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                vec![Kind::Join, Kind::Glyph, Kind::Glyph],
+                vec![Kind::Kern, Kind::Kern]
+            ]
+        );
+        assert_eq!(merged[0].kinds, ["anchors", "outline", "removed"]);
+        assert_eq!(merged[0].kind.class_id(), "joins");
+        assert!(merged[1].kerning() && !merged[0].kerning());
+        let summary = crate::review_fragment::summary(&merged[0]);
+        assert!(
+            summary.contains("1 join row and 2 redrawn glyphs"),
+            "{summary}"
+        );
+        let glyphs = merge(vec![glyph, other]);
+        assert_eq!(glyphs.len(), 1);
+        assert_eq!(glyphs[0].kind.class_id(), "glyphs");
+        assert_eq!(
+            crate::review_fragment::label(&glyphs[0]),
+            "glyph qsTea.x: outline; glyph qsTea.y: anchors"
+        );
+    }
+
+    /// The fold takes, of the texts the remaining configurations found, the one that shows the change under the most of them, asking a configuration whose own texts do not hold a text whether its runs show the change, until every configuration is covered: `cd` covers ss03 and ss04, which found it, and `default`, where it shows the change, so it is taken before `ab`, which covers `default` and ss05; `abc` then covers ss05.
+    #[test]
+    fn the_fold_takes_the_text_that_shows_the_change_under_the_most_configurations() {
+        let found: Vec<(String, BTreeSet<Text>)> = [
+            ("default", "ab"),
+            ("ss03", "cd"),
+            ("ss04", "cd"),
+            ("ss05", "abc"),
+        ]
+        .iter()
+        .map(|(config, spelled)| ((*config).to_owned(), BTreeSet::from([text(spelled)])))
+        .collect();
+        let per_config: Vec<(String, &BTreeSet<Text>)> = found
+            .iter()
+            .map(|(config, texts)| (config.clone(), texts))
+            .collect();
+        let shows = |shown: &[u32], config: &str| -> Result<bool, String> {
+            Ok([("ab", "ss05"), ("cd", "default")]
+                .iter()
+                .any(|(spelled, at)| text(spelled) == shown && *at == config))
+        };
+        let configs = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        assert_eq!(
+            cover(&per_config, shows).expect("a fold"),
+            [
+                (text("cd"), configs(&["default", "ss03", "ss04"])),
+                (text("abc"), configs(&["ss05"])),
+            ]
+        );
+    }
+
+    // ------------------------------------------------------------ the finder over the mini bundle's font
+
+    const PEA: u32 = 0xE650;
+    const TEA: u32 = 0xE652;
+    const DAY: u32 = 0xE653;
+    const MAY: u32 = 0xE665;
+    const OY: u32 = 0xE679;
+    const UTTER: u32 = 0xE67A;
+
+    /// How many letters of context the corpus build's candidate scan puts around a changed letter (`sweep_record.SWEEP_CONTEXT`).
+    const CONTEXT: usize = 2;
+
+    /// The frozen mini bundle's font.
+    fn mini_font() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../review/fixtures/mini/Senior-Regular.otf")
+    }
+
+    /// A file `engine/sweep-rs/tests/fixtures/make_review_units.py` writes, whose docstring says what each holds.
+    fn units_fixture(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/review-units")
+            .join(name)
+    }
+
+    fn read_fixture(name: &str) -> String {
+        std::fs::read_to_string(units_fixture(name))
+            .unwrap_or_else(|error| panic!("{name} reads: {error}"))
+    }
+
+    /// The pipeline's mini fixture spec, read from its dump.
+    fn mini_spec() -> SpecView {
+        let spec = ams_kernel::parse::parse_spec(&read_fixture("spec.json"))
+            .unwrap_or_else(|error| panic!("the mini spec's dump parses: {error}"));
+        SpecView::of(&spec)
+    }
+
+    fn open(before: &Path, after: &Path) -> Fonts {
+        Fonts::open(before, after).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// The mini bundle's font, then its copy with `qsTea.full` 50 units wider, so a text holding it draws differently with every glyph name alike, written under the scratch directory of the test `name`. The copy's `hmtx` advance is patched in place, which leaves the table's checksum and the font's stale, and neither HarfBuzz nor read-fonts checks them.
+    fn edited_pair(name: &str) -> Fonts {
+        use read_fonts::TableProvider as _;
+        let mut data = std::fs::read(mini_font()).expect("the mini font reads");
+        let at = {
+            let font = read_fonts::FontRef::new(&data).expect("the mini font parses");
+            let gid = crate::layout::glyph_order(&font)
+                .expect("the mini font's glyph order")
+                .iter()
+                .position(|glyph| glyph == "qsTea.full")
+                .expect("the mini font has qsTea.full");
+            let metrics = font.hhea().expect("an hhea table").number_of_h_metrics();
+            assert!(
+                gid < usize::from(metrics),
+                "qsTea.full has an advance of its own"
+            );
+            let hmtx = font
+                .table_directory
+                .table_records()
+                .iter()
+                .find(|record| record.tag() == read_fonts::types::Tag::new(b"hmtx"))
+                .expect("an hmtx table");
+            usize::try_from(hmtx.offset()).expect("an offset in memory") + 4 * gid
+        };
+        let advance = u16::from_be_bytes([data[at], data[at + 1]]) + 50;
+        data[at..at + 2].copy_from_slice(&advance.to_be_bytes());
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-scratch/review-units")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the scratch directory is makeable");
+        let edited = directory.join("edited.otf");
+        std::fs::write(&edited, data).expect("the edited copy writes");
+        open(&mini_font(), &edited)
+    }
+
+    /// A string of code points, as a request writes a text.
+    fn spelled(points: &[u32]) -> String {
+        points
+            .iter()
+            .map(|&point| char::from_u32(point).expect("a character"))
+            .collect()
+    }
+
+    /// A settlement entry for `label` with no slot set: its old value's outcome `a`, its new value's `b`, or `a` again in a provenance-only entry, and no value on a side its bucket lacks.
+    fn settlement_entry(label: &str, bucket: Bucket) -> Arc<SettlementEntry> {
+        let value = |outcome: &str, provenance: &str| {
+            Some(SettlementValue {
+                outcome: outcome.to_owned(),
+                joint: false,
+                provenance: provenance.to_owned(),
+            })
+        };
+        Arc::new(SettlementEntry {
+            bucket,
+            key: SettlementKey {
+                input: label.to_owned(),
+                slots: Default::default(),
+            },
+            old: if bucket == Bucket::Added {
+                None
+            } else {
+                value("a", "old")
+            },
+            new: match bucket {
+                Bucket::Removed => None,
+                Bucket::ProvenanceOnly => value("a", "new"),
+                _ => value("b", "new"),
+            },
+            paired: Vec::new(),
+        })
+    }
+
+    /// A join entry of the two cells, its old value `x-height` 0 where the old table holds it and its new one `baseline` 1 where the new table does.
+    fn join_entry(left: &str, right: &str, old: bool, new: bool) -> Arc<JoinEntry> {
+        Arc::new(JoinEntry {
+            bucket: match (old, new) {
+                (true, true) => Bucket::Changed,
+                (true, false) => Bucket::Removed,
+                _ => Bucket::Added,
+            },
+            left: left.to_owned(),
+            right: right.to_owned(),
+            old: old.then(|| ("x-height".to_owned(), 0)),
+            new: new.then(|| ("baseline".to_owned(), 1)),
+        })
+    }
+
+    fn certificates(items: &[(&str, &[u32])]) -> Vec<Certificate> {
+        items
+            .iter()
+            .map(|(label, points)| ((*label).to_owned(), Some(points.to_vec())))
+            .collect()
+    }
+
+    /// Three configurations' diffs over the mini spec, each with its extra texts. `default` changes ·May's rules, a label no rune spells and ·Oy's provenance alone, with two extra texts and four join rows: one its candidates hold, one an extended text holds (the left cell's prefix is a certificate), one only the before font's table holds, and one no text holds. `ss04` changes nothing but ·Oy's provenance, so its rows are found by the kerning inventory or the bounded search. `ss05` changes ·Tea, whose quiet record the edited font fills.
+    fn synthetic() -> Vec<(ConfigDiff, Vec<Text>)> {
+        let diff = |config: &str,
+                    settlement: Vec<Arc<SettlementEntry>>,
+                    joins: Vec<Arc<JoinEntry>>,
+                    old: Vec<Certificate>,
+                    new: Vec<Certificate>| ConfigDiff {
+            config: config.to_owned(),
+            settlement,
+            joins,
+            old_certificates: old,
+            new_certificates: new,
+            new_outcomes: Vec::new(),
+        };
+        vec![
+            (
+                diff(
+                    "default",
+                    vec![
+                        settlement_entry("qsMay.loop", Bucket::Changed),
+                        settlement_entry("qsNothing", Bucket::Added),
+                        settlement_entry("qsOy", Bucket::ProvenanceOnly),
+                    ],
+                    vec![
+                        join_entry("qsMay.loop.ex-y5", "qsOy.sole.en-y5", true, true),
+                        join_entry("qsDay_qsUtter.full", "qsTea.full", false, true),
+                        join_entry("qsTea.full", "qsOy.sole.en-y5", true, false),
+                        join_entry("qsPea.full", "qsPea.missing", true, true),
+                    ],
+                    certificates(&[("qsMay.loop", &[PEA, MAY]), ("qsMay.half", &[])]),
+                    certificates(&[
+                        ("qsMay.loop.ex-y5", &[DAY, UTTER]),
+                        ("qsOy.sole", &[OY, PEA]),
+                        ("qsOy.sole", &[OY]),
+                    ]),
+                ),
+                vec![vec![TEA; 5], vec![MAY, TEA]],
+            ),
+            (
+                diff(
+                    "ss04",
+                    vec![settlement_entry("qsOy", Bucket::ProvenanceOnly)],
+                    vec![
+                        join_entry("qsPea.half.ex-y6", "qsPea.full.en-y6", false, true),
+                        join_entry("qsPea.full", "qsTea.full", true, true),
+                    ],
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                Vec::new(),
+            ),
+            (
+                diff(
+                    "ss05",
+                    vec![
+                        settlement_entry("qsTea.full", Bucket::Changed),
+                        settlement_entry("qsTea.half", Bucket::Removed),
+                    ],
+                    Vec::new(),
+                    certificates(&[("qsTea.full", &[TEA, PEA])]),
+                    certificates(&[("qsTea.full", &[PEA, TEA])]),
+                ),
+                Vec::new(),
+            ),
+        ]
+    }
+
+    /// The kerning inventory's texts: under ss04, ·Pea·Pea, whose run in the new font holds the half ·Pea before the full one.
+    fn synthetic_inventory() -> InventoryTexts {
+        BTreeMap::from([(
+            "ss04".to_owned(),
+            vec![(
+                vec![PEA, PEA],
+                strings(&["qsPea.half.ex-y6", "qsPea.full.en-y6"]),
+            )],
+        )])
+    }
+
+    /// A finder over the two fonts with the synthetic diffs added.
+    fn synthetic_finder<'a>(
+        spec: &'a SpecView,
+        fonts: &'a Fonts,
+        inventory: &'a InventoryTexts,
+    ) -> Finder<'a> {
+        let mut finder = Finder::new(spec, fonts, &SETTLED_CONFIGS, inventory, CONTEXT);
+        for (diff, extra) in synthetic() {
+            finder
+                .add_config(&diff, &extra)
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        finder
+    }
+
+    /// The corpus's words for each source of a join row's text.
+    const JOIN_SOURCES: [&str; 4] = [
+        "a candidate text",
+        "the kerning inventory",
+        "a text that settles the left cell, then the right letter",
+        "the bounded pair search",
+    ];
+
+    /// A changed glyph at position 1 is one substitution, with the glyph left of it in each run; identical runs give none; and a ligature formed at position 0, which covers more than the glyph it replaces, is the ligature's rune's, its left glyphs the run's edge on both sides. The runs are named by the mini bundle's font, whose full ·Tea at the baseline losing its entry extension stands for a half ·Tea at the x-height losing its own.
+    #[test]
+    fn substitutions_name_every_position_whose_glyph_differs() {
+        let fonts = open(&mini_font(), &mini_font());
+        let run = |names: &[&str], clusters: &[u32]| Run {
+            names: names
+                .iter()
+                .map(|name| fonts.names.id(name).expect("a glyph of the mini font"))
+                .collect(),
+            clusters: clusters.to_vec(),
+            ..Run::default()
+        };
+        let substitution = |rune: &str, left: &str, old: &str, new: &str| Substitution {
+            rune: rune.to_owned(),
+            left_before: left.to_owned(),
+            left_after: left.to_owned(),
+            old: old.to_owned(),
+            new: new.to_owned(),
+        };
+        let before = run(
+            &["qsDay.full", "qsTea.full.en-y0.en-ext-1", "qsMay.loop"],
+            &[0, 1, 2],
+        );
+        let after = run(
+            &["qsDay.full", "qsTea.full.en-y0", "qsMay.loop"],
+            &[0, 1, 2],
+        );
+        assert_eq!(
+            substitutions(&fonts, 3, &before, &after),
+            [(
+                1,
+                substitution(
+                    "qsTea",
+                    "qsDay.full",
+                    "qsTea.full.en-y0.en-ext-1",
+                    "qsTea.full.en-y0"
+                )
+            )]
+        );
+        assert!(substitutions(&fonts, 3, &before, &before).is_empty());
+        let formed = run(&["qsDay_qsUtter.full", "qsTea.half.en-y5"], &[0, 2]);
+        let apart = run(
+            &["qsDay.full", "qsUtter.mono", "qsTea.half.en-y5"],
+            &[0, 1, 2],
+        );
+        assert_eq!(
+            substitutions(&fonts, 3, &apart, &formed),
+            [(
+                0,
+                substitution("qsDay_qsUtter", EDGE, "qsDay.full", "qsDay_qsUtter.full")
+            )]
+        );
+    }
+
+    /// Each configuration's part of the request: its changed letters in the order its settlement entries first name them, with their spellings and both tables' certificates of their rules, shortest first, the extra texts shortest first, and each join row with its cells' spellings and the kerning inventory's text for a row the new table holds; the letters whose rows changed only in their provenance are no letters of the request, and no letter carries a witness. The rows and counts are kept at once, and nothing is scanned until [`Finder::scan`]: the finder folds no units before it, and takes a configuration once.
+    #[test]
+    fn add_config_queues_the_request_the_scan_reads() {
+        let (spec, fonts, inventory) = (
+            mini_spec(),
+            edited_pair("add-config"),
+            synthetic_inventory(),
+        );
+        let mut finder = synthetic_finder(&spec, &fonts, &inventory);
+        let requests: Vec<Value> = finder
+            .queued
+            .iter()
+            .map(|item| serde_json::from_str(&item.request.compact()).expect("a request is JSON"))
+            .collect();
+        let word = |points: &[u32]| Value::String(spelled(points));
+        let row = |left: &str, right: &str, old: bool, new: bool, words: [&[u32]; 2]| {
+            serde_json::json!({
+                "left": left, "right": right, "old": old, "new": new,
+                "left_word": word(words[0]), "right_word": word(words[1]), "inventory": null,
+            })
+        };
+        let letter = |rune: &str, spelling: Option<&[u32]>, texts: &[&[u32]]| {
+            serde_json::json!({
+                "rune": rune,
+                "word": spelling.map_or(Value::Null, word),
+                "certificates": texts.iter().map(|text| word(text)).collect::<Vec<_>>(),
+                "witnesses": [],
+            })
+        };
+        let mut inventoried = row(
+            "qsPea.half.ex-y6",
+            "qsPea.full.en-y6",
+            false,
+            true,
+            [&[PEA], &[PEA]],
+        );
+        inventoried["inventory"] = word(&[PEA, PEA]);
+        assert_eq!(
+            requests,
+            [
+                serde_json::json!({
+                    "config": "default",
+                    "features": [],
+                    "letters": [
+                        letter("qsMay", Some(&[MAY]), &[&[PEA, MAY], &[DAY, UTTER]]),
+                        letter("qsNothing", None, &[]),
+                    ],
+                    "extra_texts": [word(&[MAY, TEA]), word(&[TEA; 5])],
+                    "joins": [
+                        row("qsMay.loop.ex-y5", "qsOy.sole.en-y5", true, true, [&[MAY], &[OY]]),
+                        row("qsDay_qsUtter.full", "qsTea.full", false, true, [&[DAY, UTTER], &[TEA]]),
+                        row("qsTea.full", "qsOy.sole.en-y5", true, false, [&[TEA], &[OY]]),
+                        row("qsPea.full", "qsPea.missing", true, true, [&[PEA], &[PEA]]),
+                    ],
+                }),
+                serde_json::json!({
+                    "config": "ss04",
+                    "features": ["ss04"],
+                    "letters": [],
+                    "extra_texts": [],
+                    "joins": [
+                        inventoried,
+                        row("qsPea.full", "qsTea.full", true, true, [&[PEA], &[TEA]]),
+                    ],
+                }),
+                serde_json::json!({
+                    "config": "ss05",
+                    "features": ["ss05"],
+                    "letters": [letter("qsTea", Some(&[TEA]), &[&[PEA, TEA], &[TEA, PEA]])],
+                    "extra_texts": [],
+                    "joins": [],
+                }),
+            ]
+        );
+        let (_, default) = &finder.counts[0];
+        assert_eq!((default.letters, default.texts), (2, 0));
+        let runes: BTreeSet<&str> = finder.rows.keys().map(String::as_str).collect();
+        assert_eq!(
+            runes,
+            BTreeSet::from(["qsMay", "qsNothing", "qsOy", "qsTea"])
+        );
+        let refused = finder
+            .units(Vec::new())
+            .expect_err("no units before the scan");
+        assert!(refused.contains("added but not scanned"), "{refused}");
+        let (again, _) = synthetic().swap_remove(2);
+        let refused = finder
+            .add_config(&again, &[])
+            .expect_err("ss05 is added once");
+        assert!(refused.contains("ss05 is added already"), "{refused}");
+    }
+
+    /// The scan's answer over the synthetic diffs, taken into the finder's tables, reaches every source a join row's text comes from, each in the corpus's words, a row no text holds, and every field of a quiet record, so the finder's taking of it is exercised on each path; each configuration counts the texts it shaped.
+    #[test]
+    fn the_answer_over_the_synthetic_diffs_reaches_every_source_and_every_quiet_reading() {
+        let (spec, fonts, inventory) = (mini_spec(), edited_pair("answer"), synthetic_inventory());
+        let mut finder = synthetic_finder(&spec, &fonts, &inventory);
+        finder.scan(2).unwrap_or_else(|error| panic!("{error}"));
+        let finds: Vec<&(String, Option<Text>, &str)> =
+            finder.joins.iter().flat_map(|(_, found)| found).collect();
+        assert_eq!(finds.len(), 6);
+        let sources: BTreeSet<&str> = finds.iter().map(|(_, _, source)| *source).collect();
+        assert_eq!(sources, BTreeSet::from(JOIN_SOURCES));
+        assert!(finds.iter().any(|(_, text, _)| text.is_none()));
+        let quiet: Vec<&QuietRecord> = finder
+            .quiet
+            .values()
+            .flatten()
+            .map(|(_, record)| record)
+            .collect();
+        assert!(quiet.iter().any(|record| record.unattributed.is_some()));
+        assert!(
+            quiet
+                .iter()
+                .any(|record| record.quiet_certificate.is_some())
+        );
+        assert!(quiet.iter().any(|record| record.quiet.is_some()));
+        assert!(quiet.iter().any(|record| record.certificate.is_some()));
+        let configs: Vec<&str> = finder
+            .counts
+            .iter()
+            .map(|(config, _)| config.as_str())
+            .collect();
+        assert_eq!(configs, ["default", "ss04", "ss05"]);
+        assert!(finder.counts.iter().all(|(_, counts)| counts.texts > 0));
+    }
+
+    /// The units the finder folds from the scan's answer: a join unit for every join row of every configuration, each found by a source the answer names, in the corpus's words, or a unit with no text; ·Tea's quiet unit under ss05; and ·Oy's provenance unit, one for both configurations, its text the shortest new certificate under `default` and its letter alone under ss04, which are one text.
+    #[test]
+    fn the_finder_folds_the_scans_answer_into_units() {
+        let (spec, fonts, inventory) = (mini_spec(), edited_pair("fold"), synthetic_inventory());
+        let mut finder = synthetic_finder(&spec, &fonts, &inventory);
+        finder.scan(2).unwrap_or_else(|error| panic!("{error}"));
+        let units = finder
+            .units(Vec::new())
+            .unwrap_or_else(|error| panic!("{error}"));
+        let joins: Vec<&Unit> = units
+            .iter()
+            .flat_map(Unit::parts)
+            .filter(|part| part.kind == Kind::Join)
+            .collect();
+        let pairs: BTreeSet<(&str, &str)> = joins
+            .iter()
+            .map(|part| match &part.subject {
+                Subject::Join(change) => (change.left.as_str(), change.right.as_str()),
+                other => panic!("a join unit shows {other:?}"),
+            })
+            .collect();
+        let rows: Vec<(ConfigDiff, Vec<Text>)> = synthetic();
+        let synthetic_pairs: BTreeSet<(&str, &str)> = rows
+            .iter()
+            .flat_map(|(diff, _)| &diff.joins)
+            .map(|entry| (entry.left.as_str(), entry.right.as_str()))
+            .collect();
+        assert_eq!(pairs, synthetic_pairs);
+        assert!(
+            joins
+                .iter()
+                .filter(|part| part.text.is_some())
+                .all(|part| JOIN_SOURCES.contains(&part.found_by.as_str()))
+        );
+        assert!(joins.iter().any(|part| part.text.is_none()));
+        let tea: Vec<&Unit> = units
+            .iter()
+            .filter(|unit| {
+                unit.kind == Kind::Quiet && unit.subject == Subject::Letter("qsTea".to_owned())
+            })
+            .collect();
+        assert_eq!(tea.len(), 1);
+        assert_eq!(tea[0].configs, ["ss05"]);
+        let provenance: Vec<(&[String], Option<&Text>)> = units
+            .iter()
+            .filter(|unit| unit.kind == Kind::Provenance)
+            .map(|unit| (unit.configs.as_slice(), unit.text.as_ref()))
+            .collect();
+        assert_eq!(
+            provenance,
+            [(&strings(&["default", "ss04"])[..], Some(&vec![OY]))]
+        );
+    }
+
+    /// The private `take` reads an answer as the corpus keeps it: a cell change's shortest candidates and left glyphs, a quiet record by letter, a provenance record from the configuration's own diff, each join row's text with its source in the corpus's words, and the count of texts shaped.
+    #[test]
+    fn a_literal_answer_fills_the_finders_tables() {
+        let (spec, fonts) = (mini_spec(), open(&mini_font(), &mini_font()));
+        let inventory = InventoryTexts::new();
+        let mut finder = Finder::new(&spec, &fonts, &SETTLED_CONFIGS, &inventory, CONTEXT);
+        let (diff, extra) = synthetic().swap_remove(0);
+        finder
+            .add_config(&diff, &extra)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let found = |text: Option<&[u32]>, source| review_scan::JoinAnswer {
+            text: text.map(<[u32]>::to_vec),
+            source,
+        };
+        let answer = review_scan::ConfigAnswer {
+            config: "default".to_owned(),
+            texts: 41,
+            substitutions: vec![review_scan::CellAnswer {
+                rune: "qsMay".to_owned(),
+                old: "qsMay.loop".to_owned(),
+                new: "qsMay.half".to_owned(),
+                length: 2,
+                texts: vec![vec![PEA, MAY]],
+                lefts: vec![(EDGE.to_owned(), EDGE.to_owned())],
+            }],
+            quiet: vec![review_scan::QuietAnswer {
+                rune: "qsNothing".to_owned(),
+                unattributed: None,
+                quiet_certificate: None,
+                quiet: None,
+                certificate: None,
+            }],
+            joins: vec![
+                found(Some(&[PEA, MAY]), review_scan::Source::Candidate),
+                found(Some(&[DAY, UTTER, TEA]), review_scan::Source::Extended),
+                found(None, review_scan::Source::Candidate),
+                found(Some(&[PEA, PEA]), review_scan::Source::Search),
+            ],
+            witness_cells: Vec::new(),
+            witness_quiet: Vec::new(),
+        };
+        let mut queued = std::mem::take(&mut finder.queued);
+        assert_eq!(queued.len(), 1);
+        let item = queued.pop().expect("one configuration queued");
+        finder
+            .take(item, answer)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let cell = CellChange {
+            rune: "qsMay".to_owned(),
+            old: "qsMay.loop".to_owned(),
+            new: "qsMay.half".to_owned(),
+        };
+        let shortest: Vec<(&str, &BTreeSet<Text>)> = finder.substitutions[&cell]
+            .iter()
+            .map(|(config, shortest)| (config.as_str(), &shortest.texts))
+            .collect();
+        assert_eq!(shortest, [("default", &BTreeSet::from([vec![PEA, MAY]]))]);
+        assert_eq!(
+            finder.lefts[&cell],
+            BTreeSet::from([(EDGE.to_owned(), EDGE.to_owned())])
+        );
+        let quiet: Vec<(&str, &str, [bool; 4])> = finder
+            .quiet
+            .iter()
+            .flat_map(|(rune, records)| {
+                records.iter().map(move |(config, record)| {
+                    (
+                        rune.as_str(),
+                        config.as_str(),
+                        [
+                            record.unattributed.is_some(),
+                            record.quiet_certificate.is_some(),
+                            record.quiet.is_some(),
+                            record.certificate.is_some(),
+                        ],
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(quiet, [("qsNothing", "default", [false; 4])]);
+        assert_eq!(
+            finder.provenance,
+            BTreeMap::from([(
+                "qsOy".to_owned(),
+                vec![("default".to_owned(), Some(vec![OY]))]
+            )])
+        );
+        let joins: Vec<(Option<&Text>, &str)> = finder
+            .joins
+            .iter()
+            .flat_map(|(_, found)| found)
+            .map(|(_, text, source)| (text.as_ref(), *source))
+            .collect();
+        assert_eq!(
+            joins,
+            [
+                (Some(&vec![PEA, MAY]), JOIN_SOURCES[0]),
+                (Some(&vec![DAY, UTTER, TEA]), JOIN_SOURCES[2]),
+                (None, JOIN_SOURCES[0]),
+                (Some(&vec![PEA, PEA]), JOIN_SOURCES[3]),
+            ]
+        );
+        assert_eq!(finder.counts[0].1.texts, 41);
+    }
+
+    /// The letters the corpus build's finder queues for a changed configuration are the ones the accept's sweep scans for it (`accept_sweep.scan_letters`), which `sweep_record.METHOD` rests on: over the table diff's answer line and the mini spec's dump that `engine/sweep-rs/tests/fixtures/make_review_units.py` writes, [`Finder::add_config`] queues the letters of its `letters.json`, each its rune, its spelling's code points or null and its certificates' code points, shortest first, in order; `engine/test_review_accept_sweep.py` holds that file to what the accept's sweep reads off the same line.
+    #[test]
+    fn the_finder_scans_the_letters_the_accepts_sweep_scans() {
+        let record: Value = serde_json::from_str(&read_fixture("changed-config.json"))
+            .expect("the answer line is JSON");
+        let diff = config_diff(&record).unwrap_or_else(|error| panic!("{error}"));
+        let (spec, fonts) = (mini_spec(), open(&mini_font(), &mini_font()));
+        let inventory = InventoryTexts::new();
+        let mut finder = Finder::new(&spec, &fonts, &SETTLED_CONFIGS, &inventory, CONTEXT);
+        finder
+            .add_config(&diff, &[])
+            .unwrap_or_else(|error| panic!("{error}"));
+        let request: Value =
+            serde_json::from_str(&finder.queued[0].request.compact()).expect("a request is JSON");
+        let points = |text: &Value| {
+            text.as_str()
+                .map_or(Value::Null, |text| text.chars().map(u32::from).collect())
+        };
+        let queued: Vec<Value> = request["letters"]
+            .as_array()
+            .expect("a list of letters")
+            .iter()
+            .map(|letter| {
+                serde_json::json!({
+                    "rune": letter["rune"],
+                    "spelling": points(&letter["word"]),
+                    "certificates": letter["certificates"]
+                        .as_array()
+                        .expect("a list of certificates")
+                        .iter()
+                        .map(points)
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let expected: Value =
+            serde_json::from_str(&read_fixture("letters.json")).expect("the letters are JSON");
+        assert_eq!(Value::Array(queued), expected);
     }
 }

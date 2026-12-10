@@ -1,6 +1,6 @@
-"""Tests for the review-app build: the corpus contract checker over engine/review/fixtures/ (the checker the build runs over what it writes and `check_output_dir` runs over a written corpus), the manifest's class records, the config badge text, the app shell and its scripts, the assets refresh, the shard writer, `_write_json`, and the refusal to build into the served corpus while the review server listens.
+"""Tests for the review-app build's Python: the corpus contract checker over engine/review/fixtures/ (the checker `check_output_dir` runs over a written corpus), the manifest's class records, the app shell and its scripts, the app copy and the assets refresh, `_write_json`, and the refusal to build into the served corpus while the review server listens.
 
-No test here reads the live corpus. The build checks the per-unit and per-shard contracts over every unit it writes and fails on any violation, and what the manifest writer computes from its own inputs (the fingerprint and the feature descriptions) needs no separate check. A real table-diff build's corpus is checked in `engine/test_review_diff_units.py`, and the build writes its manifest last, so the currency check in `artifact_cycle.corpus_build_skippable` never takes an unfinished corpus for a finished one.
+No test here reads the live corpus. The sweep binary builds the corpus, checks the per-unit and per-shard contracts over every unit it writes before it writes the manifest, and its own tests hold the config badge, the feature descriptions, the font copies and the shard writer (`engine/sweep-rs/src/review_fragment.rs`, `review_corpus.rs` and `tests/review_corpus.rs`). A real table-diff build's corpus is checked in `engine/test_review_diff_units.py`, and the build writes its manifest last, so the currency check in `artifact_cycle.corpus_build_skippable` never takes an unfinished corpus for a finished one.
 """
 
 import copy
@@ -15,20 +15,15 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import fingerprint
-from engine.review import diff_units, shards
+from engine.review import shards
 from engine.review import build as review_build
 from engine.review.build import (
-    FEATURE_DESCRIPTIONS,
     STATIC_DIR,
-    _prune_orphan_shards,
     _write_json,
-    _write_shard,
     check_manifest,
     check_shards,
     check_unit,
-    config_badge,
 )
-from engine.review.tablediff import SETTLED_CONFIGS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = REPO_ROOT / "engine" / "review" / "fixtures"
@@ -69,7 +64,7 @@ def test_each_fixture_unit_s_key_is_the_identity_of_what_it_shows():
 
 def test_fixture_units_exercise_the_contract_branches():
     units = _load_fixture_units()
-    assert {unit["class"] for unit in units} == set(diff_units.CLASS_IDS)
+    assert {unit["class"] for unit in units} == set(review_build.CLASS_IDS)
     assert any(len(unit["configs"]) > 1 for unit in units)
     assert any("&#x200C;" in (unit["text_entities"] or "") for unit in units)
     assert any("&#x00B7;" in (unit["text_entities"] or "") for unit in units)
@@ -171,76 +166,6 @@ def test_check_shards_flags_human_unit_ids_that_do_not_match_batches():
     by_class = {meta["id"]: list(shards.iter_class_fragments(FIXTURES, meta)) for meta in manifest["classes"]}
     manifest["human_unit_ids"].pop()
     assert any("human_unit_ids" in error for error in check_shards(manifest, by_class))
-
-
-def _note(unit_configs, full_configs=SETTLED_CONFIGS):
-    return config_badge(unit_configs, full_configs)[1]
-
-
-def _gate(unit_configs, full_configs=SETTLED_CONFIGS):
-    return config_badge(unit_configs, full_configs)[0]
-
-
-def test_config_note_covers_the_general_gated_excluded_and_fallback_cases():
-    full = SETTLED_CONFIGS
-    assert _note(full) is None
-    assert _note(("ss03", "ss03+ss05")) == "only when ss03 is on"
-    assert _note(("default", "ss04", "ss05", "ss07")) == "only when ss03 is off"
-    assert _note(("ss07",)) == "only when ss07 is on"
-    assert _note(("ss04", "ss07")) == "only under: ss04, ss07"
-
-
-def test_a_config_outside_the_roster_reads_as_the_literal_set():
-    """A glyph only the ss10 overlay reaches is a unit under ss10 alone (`diff_units.OVERLAY_CONFIG`), which the roster leaves out, so no conjunction selects it and the badge names it."""
-    assert _gate(("ss10",)) is None
-    assert _note(("ss10",)) == "only under: ss10"
-
-
-def test_config_badge_caches_list_and_tuple_equivalents_together():
-    full = SETTLED_CONFIGS
-    from_lists = config_badge(["ss03"], list(full))
-    from_tuples = config_badge(("ss03",), full)
-    assert from_lists is from_tuples
-
-
-def test_config_gate_pins_a_narrower_set_than_one_feature_can_describe():
-    """A config set narrower than "every config with ss03 on" can still be described by a feature conjunction: a unit can differ under ss03 alone because turning ss05 on as well produces a different unit. Such a set resolves to the conjunction that selects it, so the badge names the features in their own colors instead of listing configs."""
-    assert _note(("ss03",)) == "only when ss03 is on and ss05 is off"
-    assert _note(("ss05",)) == "only when ss05 is on and ss03 is off"
-    assert _note(("ss03+ss05",)) == "only when ss03 is on and ss05 is on"
-    assert _note(("default", "ss04", "ss07")) == "only when ss03 is off and ss05 is off"
-
-
-def test_config_gate_leaves_the_literal_fallback_to_sets_no_conjunction_pins():
-    """The literal fallback remains for a disjunction such as ss04 or ss07, which no conjunction selects, because every conjunction that admits both also admits default, and for a set that needs more constraints than `GATE_CONSTRAINT_CAP`, such as default alone, which only every set off selects. Default with ss03, which every set but ss03 off selects, needs exactly `GATE_CONSTRAINT_CAP` constraints and so gets its gate."""
-    assert _gate(("ss04", "ss07")) is None
-    assert _note(("ss04", "ss07")) == "only under: ss04, ss07"
-    assert _gate(("default",)) is None
-    assert _note(("default",)) == "only under: default"
-    assert _note(("default", "ss03")) == "only when ss04 is off and ss05 is off and ss07 is off"
-
-
-def test_config_gate_clauses_carry_their_own_prose_and_the_note_is_their_join():
-    """The clause `text` fields are the only copy of the badge's wording: the app renders each as one chip, and the note is their join. On-constraints come first, which puts the lit chip at the head of the badge."""
-    gate = _gate(("ss03",))
-    assert gate is not None
-    assert gate == [
-        {"feature": "ss03", "state": "on", "text": "only when ss03 is on"},
-        {"feature": "ss05", "state": "off", "text": "and ss05 is off"},
-    ]
-    assert _note(("ss03",)) == " ".join(clause["text"] for clause in gate)
-
-
-def test_feature_descriptions_keys_match_the_readme_stylistic_set_list():
-    """`FEATURE_DESCRIPTIONS` copies README's "Stylistic sets" section by hand with shorter wording, so only the set of keys is compared. Adding or removing a stylistic set in the README fails this test until the build's map is updated."""
-    import re
-
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    section = readme.split("## Stylistic sets", 1)[1].split("\n## ", 1)[0]
-    readme_sets = set(re.findall(r"^- `(ss\d+)`:", section, re.MULTILINE))
-    assert readme_sets, "no `ssNN` bullets found under README's Stylistic sets heading"
-    assert set(FEATURE_DESCRIPTIONS) == readme_sets
-    assert all(isinstance(text, str) and text for text in FEATURE_DESCRIPTIONS.values())
 
 
 class _HtmlSanity(HTMLParser):
@@ -444,8 +369,8 @@ def test_the_app_copy_and_the_static_component_leave_out_dotfiles(tmp_path):
     ]
 
 
-def test_the_app_and_font_copies_never_leave_a_truncated_file_in_place(tmp_path, monkeypatch):
-    """`copy_static` and `_copy_font` write the running app's files, which a tab can fetch mid-copy, so each copy goes to a `.partial` file that is renamed into place. A copy that fails halfway, or a font whose digest does not match, leaves the served file as it was and no staging file behind."""
+def test_the_app_copy_never_leaves_a_truncated_file_in_place(tmp_path, monkeypatch):
+    """`copy_static` writes the running app's files, which a tab can fetch mid-copy, so each copy goes to a `.partial` file that is renamed into place. A copy that fails halfway leaves the served file as it was and no staging file behind."""
     static = tmp_path / "static"
     static.mkdir()
     (static / "app.js").write_text("new app\n")
@@ -454,7 +379,7 @@ def test_the_app_and_font_copies_never_leave_a_truncated_file_in_place(tmp_path,
     corpus.mkdir()
     (corpus / "app.js").write_text("old app\n")
     (corpus / "index.html").write_text("old index\n")
-    real_copyfile = review_build.shutil.copyfile
+    real_copyfile = shutil.copyfile
 
     def copy_half_of_the_index(source, target):
         if Path(source).name != "index.html":
@@ -462,37 +387,24 @@ def test_the_app_and_font_copies_never_leave_a_truncated_file_in_place(tmp_path,
         Path(target).write_bytes(Path(source).read_bytes()[:3])
         raise OSError("disk full")
 
-    monkeypatch.setattr(review_build.shutil, "copyfile", copy_half_of_the_index)
+    monkeypatch.setattr(shutil, "copyfile", copy_half_of_the_index)
     with pytest.raises(OSError):
         review_build.copy_static(corpus, static)
     assert (corpus / "app.js").read_text() == "new app\n"
     assert (corpus / "index.html").read_text() == "old index\n"
-    monkeypatch.setattr(review_build.shutil, "copyfile", real_copyfile)
-
-    font = tmp_path / "Senior-Regular.otf"
-    font.write_bytes(b"a font that moved since the build loaded it")
-    (corpus / "fonts").mkdir()
-    (corpus / "fonts" / "after.otf").write_bytes(b"the font the units describe")
-    with pytest.raises(SystemExit):
-        review_build._copy_font(font, corpus, "after.otf", "AMS Review After", tmp_path, "0" * 64)
-    assert (corpus / "fonts" / "after.otf").read_bytes() == b"the font the units describe"
     assert not list(corpus.rglob("*.partial"))
 
 
-def test_a_second_copy_into_the_same_corpus_leaves_the_unchanged_app_files_and_fonts_in_place(tmp_path):
-    """`copy_static` and `_copy_font` leave a copy that already holds the bytes they would put there in place, so a corpus build over an unchanged app and unchanged fonts rewrites none of them, and each keeps its inode and modification time, here set long ago so that any write would move it. `_copy_font` compares the copy with the digest the build took at load, so the font it keeps is the one the units describe. A changed app file is copied into place, and the fallback index.html a tree without one gets is kept the same way."""
+def test_a_second_copy_into_the_same_corpus_leaves_the_unchanged_app_files_in_place(tmp_path):
+    """`copy_static` leaves a copy that already holds the bytes it would put there in place, so an assets refresh over an unchanged app rewrites none of them, and each keeps its inode and modification time, here set long ago so that any write would move it. A changed app file is copied into place, and the fallback index.html a tree without one gets is kept the same way."""
     static = tmp_path / "static"
     static.mkdir()
     (static / "app.js").write_text("app\n")
-    font_digest = hashlib.sha256((MINI / "Senior-Regular.otf").read_bytes()).hexdigest()
     corpus = tmp_path / "corpus"
-    copies = [corpus / "app.js", corpus / "index.html", corpus / "fonts" / "after.otf"]
+    copies = [corpus / "app.js", corpus / "index.html"]
 
-    def copy() -> dict:
-        review_build.copy_static(corpus, static)
-        return review_build._copy_font(
-            MINI / "Senior-Regular.otf", corpus, "after.otf", "AMS Review After", REPO_ROOT, font_digest
-        )
+    def copy() -> list[str]:
+        return review_build.copy_static(corpus, static)
 
     first = copy()
     for path in copies:
@@ -504,51 +416,6 @@ def test_a_second_copy_into_the_same_corpus_leaves_the_unchanged_app_files_and_f
     copy()
     assert (corpus / "app.js").read_text() == "new\n"
     assert (corpus / "app.js").stat().st_mtime_ns != 1_000_000_000
-
-
-def _padded(count: int, filler: int = 0) -> list[dict]:
-    return [{"id": f"u-{index:04d}", "pad": "x" * filler} for index in range(count)]
-
-
-def test_write_shard_writes_a_class_as_one_file_of_one_json_array(tmp_path):
-    """A class is one `units/<class-id>.json` file whose bytes match one `json.dumps` call, which the app fetches and parses whole, and the manifest's `shards` list for it names that file alone."""
-    fragments = _padded(24, 600)
-    assert _write_shard(tmp_path, "big", fragments) == ["units/big.json"]
-    path = tmp_path / "units" / "big.json"
-    assert path.read_bytes() == (json.dumps(fragments, indent=1, ensure_ascii=True) + "\n").encode("utf-8")
-    assert sorted(entry.name for entry in (tmp_path / "units").iterdir()) == ["big.json"]
-
-
-def test_write_shard_writes_an_empty_class_as_one_empty_array(tmp_path):
-    assert _write_shard(tmp_path, "empty", []) == ["units/empty.json"]
-    assert (tmp_path / "units" / "empty.json").read_bytes() == b"[]\n"
-
-
-def test_write_shard_leaves_no_staging_file_behind_when_serializing_fails(tmp_path):
-    """A shard is staged and renamed (`_write_json`): an encode that fails partway must leave the previous build's units in place, with no truncated shard or leftover `.partial` file."""
-    with pytest.raises(TypeError):
-        _write_shard(tmp_path, "big", [{"id": "u-0000"}, {"id": object()}])
-    assert list((tmp_path / "units").iterdir()) == []
-
-
-def test_prune_orphan_shards_removes_only_unreferenced_json(tmp_path):
-    """Every shard the manifest lists is kept, and the shard of a class the manifest no longer lists is removed; a file that is not JSON is left alone."""
-    units = tmp_path / "units"
-    units.mkdir()
-    for name in ("a.json", "b.json", "c.json"):
-        (units / name).write_text("[]", encoding="utf-8")
-    (units / "stray.txt").write_text("keep me", encoding="utf-8")
-    manifest = {"classes": [{"shards": ["units/a.json"]}, {"shards": ["units/c.json"]}]}
-    removed = _prune_orphan_shards(tmp_path, manifest)
-    assert removed == ["b.json"]
-    assert (units / "a.json").exists()
-    assert (units / "c.json").exists()
-    assert (units / "stray.txt").exists()
-    assert not (units / "b.json").exists()
-
-
-def test_prune_orphan_shards_no_units_dir_is_noop(tmp_path):
-    assert _prune_orphan_shards(tmp_path, {"classes": []}) == []
 
 
 @pytest.mark.parametrize(

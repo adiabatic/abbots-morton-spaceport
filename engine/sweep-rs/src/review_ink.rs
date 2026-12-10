@@ -1,14 +1,14 @@
-//! The two fonts a review corpus compares, the snapshot's (`before`) and the new build's (`after`), as the corpus build reads them ([`Fonts`]): each text shaped in both under a configuration, each glyph's outline and what it draws, the junctions between adjacent glyphs, and the readings `engine/review/ink.py` takes of a unit's text. This restates `ink.py`, `diff_units.Fonts` and `diff_units.KernedInkComparator`, `diff_units.glyph_changes` and the glyph facts it reads (`fingerprint.glyph_facts`), and is their specification in the crate.
+//! The two fonts a review corpus compares, the snapshot's (`before`) and the new build's (`after`), as the corpus build reads them ([`Fonts`]): each text shaped in both under a configuration, each glyph's outline and what it draws, the junctions between adjacent glyphs, the readings of a unit's text in both fonts (whether their ink is identical, and the ink delta under each configuration), and the glyphs whose facts differ ([`Fonts::glyph_changes`]). This module is their specification.
 //!
-//! **Fonts.** Each font is read whole: its glyph order from its CFF charset ([`crate::layout::glyph_order`], which refuses a font with no CFF table, so every outline here is a CFF charstring), a HarfBuzz shaper at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), as `engine/validation/shaping.py`'s `Shaper` shapes, whose glyph count must be the order's length, and its junction classifier ([`crate::layout::JunctionClassifier`]), or none where the classifier refuses the font, as `diff_units._classifier` gives none. Glyph names are interned once across both fonts ([`Names`]), so a run's names compare across fonts as `ShapeResult.names` do.
+//! **Fonts.** Each font is read whole: its glyph order from its CFF charset ([`crate::layout::glyph_order`], which refuses a font with no CFF table, so every outline here is a CFF charstring), a HarfBuzz shaper at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), whose glyph count must be the order's length, and its junction classifier ([`crate::layout::JunctionClassifier`]), or none where the classifier refuses the font. Glyph names are interned once across both fonts ([`Names`]), so a run's glyphs compare across fonts by name, not by glyph id.
 //!
-//! **Shaping.** A text is shaped in each font with the configuration's features on (`ink.features_for`: none for `default`, else each `+`-joined tag once) and `kern` off (`ink.kern_neutral`), or on for a kern unit's readings (`KernedInkComparator`). A glyph id outside the order, a nonzero y advance and a cluster below the one before it are errors, as `Shaper.shape` raises on each.
+//! **Shaping.** A text is shaped in each font with the configuration's features on ([`features_for`]: none for `default`, else each `+`-joined tag once) and `kern` off, or on for a kern unit's readings. A glyph id outside the order, a nonzero y advance and a cluster below the one before it are errors.
 //!
-//! **Outlines.** A glyph's outline is the sequence fontTools' `DecomposingRecordingPen` records from its charstring ([`crate::review_outline`], which says what it refuses): `moveTo`, `lineTo` and `curveTo` with their points, and `closePath`, every point a whole number. As `ink.OutlineIntern` keys it, an outline is its shape (the outline moved so its least x and least y are 0) and that origin; an outline with no point is its own shape at the origin, and a glyph that draws nothing has no shape at all and puts down no ink. Two glyphs draw alike (`Fonts.drawn_alike`) when their shapes and origins are equal.
+//! **Outlines.** A glyph's outline is the sequence fontTools' `DecomposingRecordingPen` records from its charstring ([`crate::review_outline`], which says what it refuses): `moveTo`, `lineTo` and `curveTo` with their points, and `closePath`, every point a whole number. An outline is keyed ([`Fonts::shape_key`]) as its shape (the outline moved so its least x and least y are 0) and that origin; an outline with no point is its own shape at the origin, and a glyph that draws nothing has no shape at all and puts down no ink. Two glyphs draw alike when their shapes and origins are equal.
 //!
-//! **Ink.** A run's ink is a piece for each glyph with a shape, in run order: its shape, its x (the pen position, which each glyph's x advance moves, plus the glyph's x offset and its shape's origin x), its y (the y offset plus the origin y), and its origin x. A text's ink is identical under a configuration (`InkComparator.pieces_identical`) when both fonts' pieces, read without their origins, are the same multiset. [`Fonts::config_diff`] is `InkComparator.config_diff`: the identity delta for identical ink; else, where every piece of both runs has a picture (its shape filled on the 50-unit pixel grid under nonzero winding at a placement on the grid, `ink.rectilinear_cells`; a shape that draws no point is an empty picture), the pixel delta of the two runs' unions (`ink._picture_diff`), with the longest tail of pieces whose after union is the before union moved by whole columns put back and that move the shift; and otherwise the outline delta (`InkComparator._piece_diff`), the pieces only one run has once the common prefix and the common uniformly shifted suffix are stripped. A delta's digest is `d-` and the first twelve hexadecimal digits of the SHA-1 of its `repr` ([`Delta::digest`]).
+//! **Ink.** A run's ink is a piece for each glyph with a shape, in run order: its shape, its x (the pen position, which each glyph's x advance moves, plus the glyph's x offset and its shape's origin x), its y (the y offset plus the origin y), and its origin x. A text's ink is identical under a configuration ([`Fonts::ink_identical`]) when both fonts' pieces, read without their origins, are the same multiset. [`Fonts::config_diff`] gives the ink delta: the identity delta for identical ink; else, where every piece of both runs has a picture (its shape filled on the 50-unit pixel grid under nonzero winding at a placement on the grid, [`rectilinear_cells`]; a shape that draws no point is an empty picture), the pixel delta of the two runs' unions ([`picture_diff`]), with the longest tail of pieces whose after union is the before union moved by whole columns put back and that move the shift; and otherwise the outline delta, the pieces only one run has once the common prefix and the common uniformly shifted suffix are stripped. A delta's digest is `d-` and the first twelve hexadecimal digits of the SHA-1 of its `repr` ([`Delta::digest`]).
 //!
-//! **Glyph facts.** A glyph's facts (`fingerprint.glyph_facts`) are its outline, its `hmtx` advance and left side bearing, and its cursive-attachment records: for each format 1 subtable of every GPOS lookup of type 3, an extension's included, whose lookup the `kern` feature alone does not reach (`fingerprint.kern_only_lookups`, through the lookups a contextual rule of any format invokes), the entry and exit anchor of each glyph its coverage lists. [`glyph_changes`] lists the glyphs both orders name whose outline, metrics or anchors (each glyph's distinct (entry, exit) pairs, without the lookup each sits in, sorted by `repr`) differ, sorted by name, each with the SHA-256 of the `repr` of its facts in each font (`diff_units.facts_digest`); two font files with the same bytes have none.
+//! **Glyph facts.** A glyph's facts (`fingerprint.glyph_facts`) are its outline, its `hmtx` advance and left side bearing, and its cursive-attachment records: for each format 1 subtable of every GPOS lookup of type 3, an extension's included, whose lookup the `kern` feature alone does not reach (`fingerprint.kern_only_lookups`, through the lookups a contextual rule of any format invokes), the entry and exit anchor of each glyph its coverage lists. [`Fonts::glyph_changes`] lists the glyphs both orders name whose outline, metrics or anchors (each glyph's distinct (entry, exit) pairs, without the lookup each sits in, sorted by `repr`) differ, sorted by name, each with the SHA-256 of the `repr` of its facts in each font; two font files with the same bytes have none.
 //!
 //! **The character map.** [`Fonts::cmap_texts`] reads each font's best character map as `TTFont.getBestCmap` picks it, the first of (3, 10), (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1) and (0, 0) the font holds, as fontTools decodes its format 4 or 12 subtable (a format 4 subtable's last segment left out, and a code a glyph index array maps to 0 kept, mapped to `.notdef`). A best subtable of any other format, and a glyph id past the order, are errors.
 
@@ -27,7 +27,7 @@ use crate::hb::{self, ClusterLevel};
 use crate::layout::{self, JunctionClassifier};
 use crate::pyform::{Py, sha1_hex, sha256_hex};
 
-/// Font units per pixel of the grid a picture is read on (`classify.PIXEL_SIZE`).
+/// Font units per pixel of the grid a picture is read on, the font's pixel ([`crate::layout::PIXEL_SIZE`]).
 pub const PIXEL: i64 = 50;
 
 /// The sides of a comparison, in the order every pair here holds them.
@@ -125,10 +125,10 @@ pub type ShapeId = u32;
 /// Where a glyph's shape sits in its own frame: the shape and its origin, or none for a glyph that draws nothing.
 pub type ShapeKey = Option<(ShapeId, i64, i64)>;
 
-/// A shape's filled grid cells (`ink.rectilinear_cells`), shared by its placements.
+/// A shape's filled grid cells ([`rectilinear_cells`]), shared by its placements.
 pub type Picture = Rc<BTreeSet<(i64, i64)>>;
 
-/// The shapes both fonts of a comparison share (`ink.OutlineIntern`).
+/// The shapes both fonts of a comparison share, each held once, with whether it draws a point and its grid cells once they are read.
 #[derive(Default)]
 struct Intern {
     ids: HashMap<Outline, ShapeId>,
@@ -176,7 +176,7 @@ impl Intern {
     }
 }
 
-/// The grid cells a rectilinear outline fills under nonzero winding (`ink.rectilinear_cells`), or none for a curve, a contour left open, or a vertex off the grid.
+/// The grid cells a rectilinear outline fills under nonzero winding, or none for a curve, a contour left open, or a vertex off the grid.
 pub fn rectilinear_cells(outline: &[Seg]) -> Option<BTreeSet<(i64, i64)>> {
     let mut verticals: Vec<(i64, i64, i64, i64)> = Vec::new();
     let mut rows: BTreeSet<i64> = BTreeSet::new();
@@ -263,7 +263,7 @@ pub struct Fonts {
     features: RefCell<HashMap<(String, bool), Rc<hb::Features>>>,
 }
 
-/// The features a configuration turns on, `ink.features_for`'s keys: none for `default`, else each `+`-joined tag once, in order.
+/// The features a configuration turns on: none for `default`, else each `+`-joined tag once, in order.
 pub fn features_for(config: &str) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     if config.is_empty() || config == "default" {
@@ -347,7 +347,7 @@ impl DeltaPart {
     }
 }
 
-/// One configuration's ink delta (`InkComparator.config_diff`): what only the before font paints, what only the after font paints, and the shift of the followers that only slid.
+/// One configuration's ink delta ([`Fonts::config_diff`]): what only the before font paints, what only the after font paints, and the shift of the followers that only slid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Delta {
     pub lost: DeltaPart,
@@ -364,7 +364,7 @@ impl Delta {
         }
     }
 
-    /// `ink.IDENTITY_DIFF`: nothing lost, nothing gained, nothing shifted.
+    /// Whether this is the identity delta: nothing lost, nothing gained, nothing shifted.
     pub fn is_identity(&self) -> bool {
         self.lost.is_empty() && self.gained.is_empty() && self.shift == 0
     }
@@ -373,7 +373,7 @@ impl Delta {
         Py::Tuple(vec![self.lost.py(), self.gained.py(), Py::Int(self.shift)]).repr()
     }
 
-    /// `ink.delta_digest`.
+    /// The delta's digest: `d-` and the first twelve hexadecimal digits of the SHA-1 of its `repr`.
     pub fn digest(&self) -> Result<String, String> {
         Ok(format!("d-{}", &sha1_hex(self.repr()?.as_bytes())[..12]))
     }
@@ -463,7 +463,7 @@ impl Fonts {
         Ok(run)
     }
 
-    /// `text` shaped in both fonts under `config`, with `kern` off, or on when `kerning` (`diff_units.Fonts.runs`).
+    /// `text` shaped in both fonts under `config`, with `kern` off, or on when `kerning`, each shaped once.
     pub fn runs(&self, text: &[u32], config: &str, kerning: bool) -> Result<Rc<[Run; 2]>, String> {
         let key = (text.to_vec(), config.to_owned(), kerning);
         if let Some(found) = self.runs.borrow().get(&key) {
@@ -485,7 +485,7 @@ impl Fonts {
         &self.sides[side].outlines[gid as usize]
     }
 
-    /// The glyph's shape and origin in one font (`OutlineCache.shape_key`), placed once.
+    /// The glyph's shape and origin in one font, placed once.
     pub fn shape_key(&self, side: usize, gid: u32) -> Result<ShapeKey, String> {
         if let Some(found) = self.sides[side].keys.borrow().get(&gid) {
             return Ok(*found);
@@ -495,7 +495,7 @@ impl Fonts {
         Ok(key)
     }
 
-    /// Every glyph name both fonts have that does not draw alike, sorted (`diff_units.Fonts.unlike`).
+    /// Every glyph name both fonts have that does not draw alike, sorted.
     pub fn unlike(&self) -> Result<Vec<String>, String> {
         let after: HashMap<&str, usize> = self.sides[1]
             .order
@@ -518,7 +518,7 @@ impl Fonts {
         Ok(found)
     }
 
-    /// The junction between each pair of adjacent glyphs of a run (`diff_units._junctions`): the lowest height they join at (`y5` of `y5+y8`), or `break`, every pair a break in a font with no classifier.
+    /// The junction between each pair of adjacent glyphs of a run: the lowest height they join at (`y5` of `y5+y8`), or `break`, every pair a break in a font with no classifier.
     pub fn junctions(&self, side: usize, run: &Run) -> Vec<String> {
         run.ids
             .windows(2)
@@ -532,7 +532,7 @@ impl Fonts {
             .collect()
     }
 
-    /// One run's ink, in run order (`InkComparator.run_ink`).
+    /// One run's ink, in run order.
     pub fn run_ink(&self, side: usize, run: &Run) -> Result<Vec<Piece>, String> {
         let mut pieces = Vec::new();
         let mut pen: i64 = 0;
@@ -569,7 +569,7 @@ impl Fonts {
         Ok([self.run_ink(0, &runs[0])?, self.run_ink(1, &runs[1])?])
     }
 
-    /// Whether both fonts put the same ink in the same places under every configuration (`InkComparator.ink_identical`).
+    /// Whether both fonts put the same ink in the same places under every configuration.
     pub fn ink_identical(
         &self,
         text: &[u32],
@@ -585,7 +585,7 @@ impl Fonts {
         Ok(true)
     }
 
-    /// Whether every configuration's delta is the identity (`InkComparator.picture_identical`).
+    /// Whether every configuration's delta is the identity.
     pub fn picture_identical(
         &self,
         text: &[u32],
@@ -623,7 +623,7 @@ impl Fonts {
         pieces.iter().map(|piece| self.piece_cells(piece)).collect()
     }
 
-    /// The ink delta under one configuration (`InkComparator.config_diff`).
+    /// The ink delta under one configuration, read as the module doc's **Ink.** paragraph says.
     pub fn config_diff(&self, text: &[u32], config: &str, kerning: bool) -> Result<Delta, String> {
         let [before, after] = self.ink_pair(text, config, kerning)?;
         if Self::sorted_pieces(&before) == Self::sorted_pieces(&after) {
@@ -724,7 +724,7 @@ impl Fonts {
         }
     }
 
-    /// Each glyph name either font's best character map maps a code point to, with those code points, the lowest first (`diff_units._cmap_texts`).
+    /// Each glyph name either font's best character map maps a code point to, with those code points, the lowest first.
     pub fn cmap_texts(&self) -> Result<BTreeMap<String, Vec<u32>>, String> {
         let mut found: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
         for side in &self.sides {
@@ -741,7 +741,7 @@ impl Fonts {
             .collect())
     }
 
-    /// Every glyph both fonts name whose facts differ, sorted by name ([`glyph_changes`]).
+    /// Every glyph both fonts name whose facts differ, sorted by name, as the module doc's **Glyph facts** paragraph says.
     pub fn glyph_changes(&self) -> Result<Vec<GlyphChange>, String> {
         if sha256_hex(&self.sides[0].data) == sha256_hex(&self.sides[1].data) {
             return Ok(Vec::new());
@@ -820,7 +820,7 @@ pub fn spelled(text: &[u32]) -> String {
     parts.join(" ")
 }
 
-/// One glyph both fonts have that draws differently (`diff_units.GlyphChange`): its name, its facts' digest in each font, and what differs, in `GLYPH_KINDS` order.
+/// One glyph both fonts have that draws differently: its name, its facts' digest in each font, and what differs, of `outline`, `metrics` and `anchors`, in that order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GlyphChange {
     pub name: String,
@@ -845,7 +845,7 @@ struct Facts {
 }
 
 impl Facts {
-    /// `diff_units.facts_digest`.
+    /// The SHA-256 of the `repr` of the facts as one (outline, metrics, anchors) tuple.
     fn digest(&self) -> Result<String, String> {
         let metrics = self.metrics.map_or(Py::None, |(advance, bearing)| {
             Py::pair(Py::Int(advance), Py::Int(bearing))
@@ -920,7 +920,7 @@ fn invoked(lookup: &read_fonts::tables::gpos::PositionLookup<'_>) -> Result<Vec<
     Ok(found)
 }
 
-/// Each glyph's cursive anchor pairs, from every cursive lookup the `kern` feature alone does not reach (`fingerprint.cursive_anchor_map`, without the lookup indices `diff_units._anchor_pairs` drops).
+/// Each glyph's cursive anchor pairs, from every cursive lookup the `kern` feature alone does not reach (`fingerprint.cursive_anchor_map`'s records, without the lookup each sits in).
 ///
 /// This walk restates part of `layout.rs`'s `JunctionClassifier`, a pin checker file, which `fingerprint.PIN_CHECKER_FILES` puts in the build's `pipeline_code` stamp; sharing the code would put the review corpus's in that stamp, so each keeps its own.
 fn cursive_anchors(
@@ -1127,7 +1127,7 @@ fn best_cmap(side: &Side) -> Result<Vec<(u32, u32)>, String> {
     Ok(pairs)
 }
 
-/// `ink._picture_diff`.
+/// The pixel delta of two runs' pictures: the longest tail of pieces whose after union is the before union moved by whole columns is put back by that move, which is the shift, and the cells only the before union and only the after union fill are moved so the least column of either is 0.
 fn picture_diff(before: &[Rc<BTreeSet<(i64, i64)>>], after: &[Rc<BTreeSet<(i64, i64)>>]) -> Delta {
     let (mut tail, mut shift) = (0usize, 0i64);
     let mut before_tail: BTreeSet<(i64, i64)> = BTreeSet::new();
@@ -1218,7 +1218,7 @@ mod tests {
         ]
     }
 
-    /// A pixel square fills its one cell, a two-pixel one its four, a contour left open, a curve and an off-grid vertex none, as `ink.rectilinear_cells` reads them.
+    /// A pixel square fills its one cell, a two-pixel one its four, a contour left open, a curve and an off-grid vertex none.
     #[test]
     fn a_rectilinear_outline_fills_its_cells() {
         assert_eq!(
@@ -1268,7 +1268,7 @@ mod tests {
         assert_eq!(Delta::identity().digest().as_deref(), Ok("d-f923c43ec75a"));
     }
 
-    /// An outline's `repr` is `RecordingPen.value`'s as `ink.OutlineCache.outline` tuples it.
+    /// An outline's `repr` is that of `RecordingPen.value` made a tuple, as `fingerprint.glyph_facts` makes it.
     #[test]
     fn an_outline_reprs_as_the_recording_pen_records_it() {
         assert_eq!(
@@ -1278,11 +1278,649 @@ mod tests {
         assert_eq!(outline_py(&[]).repr().as_deref(), Ok("()"));
     }
 
-    /// `ink.features_for` with `kern` added by `kern_neutral` or turned on for a kern unit.
+    /// `default` turns on no feature, and any other configuration each of its `+`-joined tags once, in order.
     #[test]
     fn a_configuration_names_its_features() {
         assert!(features_for("default").is_empty());
         assert_eq!(features_for("ss03+ss05"), ["ss03", "ss05"]);
         assert_eq!(features_for("ss03+ss03"), ["ss03"]);
+    }
+
+    /// The outline of closed contours, each a `moveTo`, a `lineTo` to each later point and a `closePath`.
+    fn closed(contours: &[&[(i64, i64)]]) -> Outline {
+        let mut outline = Vec::new();
+        for contour in contours {
+            outline.push(Seg {
+                op: Op::MoveTo,
+                points: vec![contour[0]],
+            });
+            outline.extend(contour[1..].iter().map(|&point| Seg {
+                op: Op::LineTo,
+                points: vec![point],
+            }));
+            outline.push(Seg {
+                op: Op::ClosePath,
+                points: Vec::new(),
+            });
+        }
+        outline
+    }
+
+    fn cells(list: &[(i64, i64)]) -> Option<BTreeSet<(i64, i64)>> {
+        Some(list.iter().copied().collect())
+    }
+
+    /// A two-column, three-row block fills its six cells.
+    #[test]
+    fn a_block_fills_its_six_cells() {
+        let outline = closed(&[&[(0, 0), (100, 0), (100, 150), (0, 150)]]);
+        assert_eq!(
+            rectilinear_cells(&outline),
+            cells(&[(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)])
+        );
+    }
+
+    /// A single concave contour, as a stroke turning a corner compiles to, fills the cells its outline encloses, not its bounding box.
+    #[test]
+    fn an_l_shape_fills_its_outline_not_its_bounding_box() {
+        let outline = closed(&[&[(0, 0), (100, 0), (100, 50), (50, 50), (50, 150), (0, 150)]]);
+        assert_eq!(
+            rectilinear_cells(&outline),
+            cells(&[(0, 0), (1, 0), (0, 1), (0, 2)])
+        );
+    }
+
+    /// Two contours wound in opposite directions, as a closed loop's counter is drawn: the winding number cancels inside the hole, so the cells are the ring.
+    #[test]
+    fn a_donuts_hole_stays_empty() {
+        let outer: &[(i64, i64)] = &[(0, 0), (200, 0), (200, 200), (0, 200)];
+        let hole: &[(i64, i64)] = &[(50, 50), (50, 150), (150, 150), (150, 50)];
+        let ring: BTreeSet<(i64, i64)> = (0..4)
+            .flat_map(|column| (0..4).map(move |row| (column, row)))
+            .filter(|&(column, row)| !((1..=2).contains(&column) && (1..=2).contains(&row)))
+            .collect();
+        assert_eq!(rectilinear_cells(&closed(&[outer, hole])), Some(ring));
+    }
+
+    /// Two contours wound in the same direction: the overlap has winding number two and stays filled, so crossing strokes leave no hole, and the shared column is filled once.
+    #[test]
+    fn two_overlapping_rectangles_fill_their_union() {
+        let left: &[(i64, i64)] = &[(0, 0), (100, 0), (100, 100), (0, 100)];
+        let right: &[(i64, i64)] = &[(50, 0), (150, 0), (150, 100), (50, 100)];
+        assert_eq!(
+            rectilinear_cells(&closed(&[left, right])),
+            cells(&[(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)])
+        );
+    }
+
+    /// An outline with anything but straight grid edges has no cells, which leaves its window to a human.
+    #[test]
+    fn a_curve_has_no_cells() {
+        let outline = vec![
+            Seg {
+                op: Op::MoveTo,
+                points: vec![(0, 0)],
+            },
+            Seg {
+                op: Op::CurveTo,
+                points: vec![(50, 100), (100, 100), (100, 0)],
+            },
+            Seg {
+                op: Op::ClosePath,
+                points: Vec::new(),
+            },
+        ];
+        assert_eq!(rectilinear_cells(&outline), None);
+    }
+
+    /// A rectangle three and a half pixels tall is rectilinear but off the grid, so a cell center could lie on an edge: it has no cells rather than rounded ones.
+    #[test]
+    fn an_off_grid_height_has_no_cells() {
+        let outline = closed(&[&[(0, 0), (100, 0), (100, 175), (0, 175)]]);
+        assert_eq!(rectilinear_cells(&outline), None);
+    }
+
+    /// A contour that is never closed has no cells rather than an empty picture: a CFF outline has no open contour, so an open one is not the kind of outline the grid reading handles.
+    #[test]
+    fn an_unclosed_contour_has_no_cells() {
+        let mut outline = closed(&[&[(0, 0), (100, 0), (100, 150)]]);
+        outline.pop();
+        assert_eq!(rectilinear_cells(&outline), None);
+    }
+
+    /// The repository's root, two directories above the crate.
+    fn repo() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// The frozen `before` font beside the review fixtures (`engine/review/fixtures/README.md`).
+    fn before_font() -> PathBuf {
+        repo().join("engine/review/fixtures/ink/before.otf")
+    }
+
+    /// The frozen mini bundle's font.
+    fn mini_font() -> PathBuf {
+        repo().join("engine/review/fixtures/mini/Senior-Regular.otf")
+    }
+
+    /// A font `engine/sweep-rs/tests/fixtures/make_review_ink.py` writes, whose docstring says what each holds.
+    fn ink_font(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/review-ink")
+            .join(name)
+    }
+
+    fn open(before: &Path, after: &Path) -> Fonts {
+        Fonts::open(before, after).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn configs(list: &[&str]) -> Vec<String> {
+        list.iter().map(|&config| config.to_owned()).collect()
+    }
+
+    /// The cells one font paints for the whole text under a configuration, the union of every piece's picture, or none when a piece has no picture.
+    fn run_cells(
+        fonts: &Fonts,
+        side: usize,
+        text: &[u32],
+        config: &str,
+    ) -> Option<BTreeSet<(i64, i64)>> {
+        let runs = fonts.runs(text, config, false).expect("the text shapes");
+        let ink = fonts.run_ink(side, &runs[side]).expect("the run is inked");
+        let pictures = fonts.run_pictures(&ink)?;
+        Some(
+            pictures
+                .iter()
+                .flat_map(|cells| cells.iter().copied())
+                .collect(),
+        )
+    }
+
+    /// The reference picture reading of one configuration: the pieces are the same, or both fonts' whole-run cell unions are.
+    fn picture_equal(fonts: &Fonts, text: &[u32], config: &str) -> bool {
+        if fonts
+            .ink_identical(text, &configs(&[config]), false)
+            .expect("the text shapes")
+        {
+            return true;
+        }
+        let before = run_cells(fonts, 0, text, config);
+        before.is_some() && before == run_cells(fonts, 1, text, config)
+    }
+
+    /// The marker text: the space, then ·A and the inset ·B.
+    const MARKER_TEXT: [u32; 3] = [0x20, 0xE001, 0xE002];
+
+    /// A run's names are the whole shaped run, the inkless space included, so a caller can compare it with a recorded glyph list, while its ink holds a piece only for ·A and ·B, each at its placed position with the own-frame origin that tells two glyphs drawing the same strokes from different frames apart.
+    #[test]
+    fn a_run_keeps_the_inkless_markers_its_ink_leaves_out() {
+        let marker = ink_font("marker.otf");
+        let fonts = open(&marker, &marker);
+        let runs = fonts
+            .runs(&MARKER_TEXT, "default", false)
+            .expect("the text shapes");
+        let names: Vec<&str> = runs[0].names.iter().map(|&id| fonts.name(id)).collect();
+        assert_eq!(names, ["space", "qsA", "qsB"]);
+        let ink = fonts.run_ink(0, &runs[0]).expect("the run is inked");
+        let placed: Vec<(i64, i64, i64)> = ink
+            .iter()
+            .map(|&(_, x, y, origin)| (x, y, origin))
+            .collect();
+        assert_eq!(placed, [(100, 0, 0), (250, 0, 50)]);
+    }
+
+    /// A run's ink holds one piece for each of the run's glyphs with a shape, in run order, each piece that glyph's shape and no name, which keeps glyph names out of every piece comparison: the marker run's inked glyphs are ·A and ·B, and its pieces are their shapes.
+    #[test]
+    fn a_runs_ink_is_its_inked_glyphs_without_their_names() {
+        let marker = ink_font("marker.otf");
+        let fonts = open(&marker, &marker);
+        let runs = fonts
+            .runs(&MARKER_TEXT, "default", false)
+            .expect("the text shapes");
+        let mut inked = Vec::new();
+        for (&name, &gid) in runs[0].names.iter().zip(&runs[0].ids) {
+            if let Some((shape, _, _)) = fonts.shape_key(0, gid).expect("a glyph is keyed") {
+                inked.push((fonts.name(name), shape));
+            }
+        }
+        let ink = fonts.run_ink(0, &runs[0]).expect("the run is inked");
+        assert_eq!(
+            inked.iter().map(|&(name, _)| name).collect::<Vec<_>>(),
+            ["qsA", "qsB"]
+        );
+        assert_eq!(
+            ink.iter().map(|piece| piece.0).collect::<Vec<_>>(),
+            inked.iter().map(|&(_, shape)| shape).collect::<Vec<_>>()
+        );
+    }
+
+    /// ·A and ·C draw the same outline at the same advance under different names, so in each font they put down the same ink.
+    #[test]
+    fn a_runs_ink_is_blind_to_the_glyph_name() {
+        let marker = ink_font("marker.otf");
+        let fonts = open(&marker, &marker);
+        let a = fonts.runs(&[0xE001], "default", false).expect("·A shapes");
+        let c = fonts.runs(&[0xE003], "default", false).expect("·C shapes");
+        for side in 0..2 {
+            assert_ne!(a[side].names, c[side].names);
+            assert_eq!(
+                fonts.run_ink(side, &a[side]).expect("·A is inked"),
+                fonts.run_ink(side, &c[side]).expect("·C is inked")
+            );
+        }
+    }
+
+    /// A shape's cells are indexed from its own leftmost, lowest point, not from where it is placed, so one reading serves every placement of the shape in both fonts: ·B, inset 50 units in its own frame, fills the two-column, three-row block from cell (0, 0).
+    #[test]
+    fn the_intern_reads_a_shape_in_its_own_frame() {
+        let marker = ink_font("marker.otf");
+        let fonts = open(&marker, &marker);
+        let runs = fonts.runs(&[0xE002], "default", false).expect("·B shapes");
+        let ink = fonts.run_ink(0, &runs[0]).expect("·B is inked");
+        let [(shape, x, _, origin)] = ink[..] else {
+            panic!("·B is one piece: {ink:?}");
+        };
+        assert_eq!((x, origin), (50, 50));
+        assert_eq!(
+            fonts.intern.borrow_mut().cells(shape).as_deref(),
+            cells(&[(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)]).as_ref()
+        );
+    }
+
+    /// The overlap fonts' text, ·A then ·B.
+    const OVERLAP_TEXT: [u32; 2] = [0xE001, 0xE002];
+
+    /// The case picture identity is for: before, ·A's second column is drawn again by ·B's first; after, ·A keeps it and ·B drops its overlapping half. The pieces differ, but both fonts paint the same nine cells, so the delta is the identity and the picture check approves: the column ·B gives up is one ·A still paints, and the delta is read over the window's union, not over the pieces that changed.
+    #[test]
+    fn picture_identity_sees_through_an_overlap_removal() {
+        let fonts = open(
+            &ink_font("overlap-before.otf"),
+            &ink_font("overlap-after.otf"),
+        );
+        let default = configs(&["default"]);
+        assert!(
+            !fonts
+                .ink_identical(&OVERLAP_TEXT, &default, false)
+                .expect("shapes")
+        );
+        assert!(
+            fonts
+                .config_diff(&OVERLAP_TEXT, "default", false)
+                .expect("shapes")
+                .is_identity()
+        );
+        assert!(
+            fonts
+                .picture_identical(&OVERLAP_TEXT, &default, false)
+                .expect("shapes")
+        );
+        let picture: BTreeSet<(i64, i64)> = (0..3)
+            .flat_map(|column| (0..3).map(move |row| (column, row)))
+            .collect();
+        for side in 0..2 {
+            assert_eq!(
+                run_cells(&fonts, side, &OVERLAP_TEXT, "default").as_ref(),
+                Some(&picture)
+            );
+        }
+    }
+
+    /// A placement or an outline off the grid has no picture, so the picture check does not approve it: an advance a half pixel off and an edge a half pixel off each leave the window to a human, and the delta is the outline delta, which is never the identity for pieces that differ.
+    #[test]
+    fn picture_identity_fails_closed_off_the_grid() {
+        let default = configs(&["default"]);
+        for after in ["overlap-slid.otf", "overlap-torn.otf"] {
+            let fonts = open(&ink_font("overlap-before.otf"), &ink_font(after));
+            assert_eq!(
+                run_cells(&fonts, 1, &OVERLAP_TEXT, "default"),
+                None,
+                "{after}"
+            );
+            assert!(
+                !fonts
+                    .picture_identical(&OVERLAP_TEXT, &default, false)
+                    .expect("shapes"),
+                "{after}"
+            );
+            let delta = fonts
+                .config_diff(&OVERLAP_TEXT, "default", false)
+                .expect("shapes");
+            assert!(!delta.is_identity(), "{after}");
+            assert!(
+                matches!(
+                    (&delta.lost, &delta.gained),
+                    (DeltaPart::Outlines(_), DeltaPart::Outlines(_))
+                ),
+                "{after}: {delta:?}"
+            );
+        }
+    }
+
+    /// The tuck fonts' ·At·J'ai.
+    const TUCK_ALONE: [u32; 2] = [0xE002, 0xE003];
+    /// ·Fee·At·J'ai.
+    const TUCKED_WINDOW: [u32; 3] = [0xE001, 0xE002, 0xE003];
+    /// ·Fee, the plain ·At, ·J'ai.
+    const PLAIN_WINDOW: [u32; 3] = [0xE001, 0xE004, 0xE003];
+    /// The delta of ·Fee a column shorter: its lost column, and the tail after it pulled back one column.
+    const FEE_SHORTENED: &str = "(((0, 0), (0, 1), (0, 2)), (), -1)";
+
+    /// ·At·J'ai alone: the pieces differ and the picture does not, so the delta is the identity and the picture check approves the window.
+    #[test]
+    fn a_tuck_alone_is_the_identity_delta() {
+        let fonts = open(&ink_font("tuck-before.otf"), &ink_font("tuck-after.otf"));
+        let default = configs(&["default"]);
+        assert!(
+            !fonts
+                .ink_identical(&TUCK_ALONE, &default, false)
+                .expect("shapes")
+        );
+        assert!(
+            fonts
+                .config_diff(&TUCK_ALONE, "default", false)
+                .expect("shapes")
+                .is_identity()
+        );
+        assert!(
+            fonts
+                .picture_identical(&TUCK_ALONE, &default, false)
+                .expect("shapes")
+        );
+    }
+
+    /// ·Fee is a column shorter, and the ·At·J'ai tuck is in the tail after it. The after tail is the before tail one column left with no pixel different, so it is pulled back, and what remains is the shortened ·Fee: the same delta and digest as the window with the plain ·At, so both windows share one cluster.
+    #[test]
+    fn a_tuck_beside_a_real_change_keeps_the_real_changes_digest() {
+        let fonts = open(&ink_font("tuck-before.otf"), &ink_font("tuck-after.otf"));
+        let tucked = fonts
+            .config_diff(&TUCKED_WINDOW, "default", false)
+            .expect("shapes");
+        let plain = fonts
+            .config_diff(&PLAIN_WINDOW, "default", false)
+            .expect("shapes");
+        assert_eq!(tucked.repr().as_deref(), Ok(FEE_SHORTENED));
+        assert_eq!(tucked, plain);
+        assert_eq!(tucked.digest(), plain.digest());
+        assert!(
+            !fonts
+                .picture_identical(&TUCKED_WINDOW, &configs(&["default"]), false)
+                .expect("shapes")
+        );
+    }
+
+    /// The same change to ·At beside a ·J'ai that no longer reaches the column leaves a real hole, and the delta is that hole, a column lost with no shift, not the shortened ·Fee: the delta is read from the window's painted union, so a change that is usually invisible shows where it leaves a hole.
+    #[test]
+    fn a_change_the_neighbor_no_longer_covers_stays_in_the_delta() {
+        let fonts = open(&ink_font("tuck-before.otf"), &ink_font("tuck-hole.otf"));
+        let delta = fonts
+            .config_diff(&TUCKED_WINDOW, "default", false)
+            .expect("shapes");
+        assert_ne!(delta.repr().as_deref(), Ok(FEE_SHORTENED));
+        assert_eq!(
+            delta.repr().as_deref(),
+            Ok("(((0, 0), (0, 1), (0, 2)), (), 0)")
+        );
+        assert!(
+            !fonts
+                .picture_identical(&TUCK_ALONE, &configs(&["default"]), false)
+                .expect("shapes")
+        );
+    }
+
+    /// ◊ZWNJ ·May·Oy·Pea puts down the same ink in the `before` font and the mini font with `kern` off, and the `before` font kerns it: the same glyphs take other positions with `kern` on.
+    #[test]
+    fn u_0126_is_ink_identical_only_because_kerning_is_off() {
+        let fonts = open(&before_font(), &mini_font());
+        let text = [0x200C, 0xE665, 0xE679, 0xE650];
+        assert!(
+            fonts
+                .ink_identical(&text, &configs(&["default"]), false)
+                .expect("shapes")
+        );
+        let kerned = fonts.runs(&text, "default", true).expect("shapes");
+        let neutral = fonts.runs(&text, "default", false).expect("shapes");
+        assert_eq!(kerned[0].names, neutral[0].names);
+        assert_ne!(kerned[0].positions, neutral[0].positions);
+    }
+
+    /// The workload's first window, ␣·Pea·Pea, puts down the same ink in both fonts.
+    #[test]
+    fn u_0000_is_ink_identical() {
+        let fonts = open(&before_font(), &mini_font());
+        assert!(
+            fonts
+                .ink_identical(&[0x20, 0xE650, 0xE650], &configs(&["default"]), false)
+                .expect("shapes")
+        );
+    }
+
+    /// The letters of [`mini_windows`]: ·Pea, ·Tea, ·Day and ·Roe.
+    const WINDOW_LETTERS: [u32; 4] = [0xE650, 0xE652, 0xE653, 0xE668];
+    /// The boundaries of [`mini_windows`]: the space, ZWNJ and the namer dot.
+    const WINDOW_BOUNDARIES: [u32; 3] = [0x20, 0x200C, 0xB7];
+    /// `engine.pipeline.conform.ACCEPTANCE_CONFIGS` other than `default`, in its order.
+    const OTHER_CONFIGS: [&str; 8] = [
+        "ss03",
+        "ss04",
+        "ss05",
+        "ss03+ss05",
+        "ss07",
+        "ss10",
+        "ss06",
+        "ss06+ss07",
+    ];
+
+    /// Every window of two to four slots over the letters and boundaries that holds a letter, the shorter first and each length in `itertools.product` order (the last slot turning fastest), each with `default` and one other acceptance configuration, taken in turn.
+    fn mini_windows() -> Vec<(Vec<u32>, Vec<String>)> {
+        let alphabet: Vec<u32> = WINDOW_LETTERS
+            .iter()
+            .chain(&WINDOW_BOUNDARIES)
+            .copied()
+            .collect();
+        let mut windows = Vec::new();
+        for length in 2..=4u32 {
+            for number in 0..alphabet.len().pow(length) {
+                let mut rest = number;
+                let mut window = vec![0; length as usize];
+                for slot in window.iter_mut().rev() {
+                    *slot = alphabet[rest % alphabet.len()];
+                    rest /= alphabet.len();
+                }
+                if window.iter().any(|value| WINDOW_LETTERS.contains(value)) {
+                    windows.push(window);
+                }
+            }
+        }
+        windows
+            .into_iter()
+            .enumerate()
+            .map(|(at, window)| {
+                let other = OTHER_CONFIGS[at % OTHER_CONFIGS.len()];
+                (window, configs(&["default", other]))
+            })
+            .collect()
+    }
+
+    /// Two openings of the same fonts reach the same ink verdict on a sample of about a hundred windows, so what the fonts cache cannot change an answer.
+    #[test]
+    fn verdicts_agree_across_two_openings_of_the_fonts() {
+        let windows = mini_windows();
+        let first = open(&before_font(), &mini_font());
+        let again = open(&before_font(), &mini_font());
+        let verdicts = |fonts: &Fonts| -> Vec<bool> {
+            windows
+                .iter()
+                .step_by((windows.len() / 100).max(1))
+                .map(|(text, configs)| fonts.ink_identical(text, configs, false).expect("shapes"))
+                .collect()
+        };
+        assert_eq!(verdicts(&first), verdicts(&again));
+    }
+
+    /// From the `before` font to the mini font, ·Pea·May drops ·May's one-pixel baseline entry extension. Followers after the pair add no cell to the delta: ·Low and ·Low·Fee paint the same picture moved left by the dropped column, so the delta is the same with either follower and both share one cluster, and only the shift tells a window with followers (-1) from the bare pair (0).
+    #[test]
+    fn the_delta_is_localized_to_the_changed_region() {
+        let fonts = open(&before_font(), &mini_font());
+        let diff = |text: &[u32]| fonts.config_diff(text, "default", false).expect("shapes");
+        let pair = diff(&[0xE650, 0xE665]);
+        let one = diff(&[0xE650, 0xE665, 0xE667]);
+        let two = diff(&[0xE650, 0xE665, 0xE667, 0xE658]);
+        assert_eq!(two, one);
+        assert_eq!((&two.lost, &two.gained), (&pair.lost, &pair.gained));
+        assert!(!two.lost.is_empty() && !two.gained.is_empty());
+        assert_eq!((pair.shift, two.shift), (0, -1));
+    }
+
+    /// ·Pea·Tea·Eight·Roe differs by a single pixel that no neighbor paints, so the picture check does not approve it.
+    #[test]
+    fn a_real_one_pixel_change_is_not_picture_identical() {
+        let fonts = open(&before_font(), &mini_font());
+        assert!(
+            !fonts
+                .picture_identical(
+                    &[0xE650, 0xE652, 0xE673, 0xE668],
+                    &configs(&["default"]),
+                    false
+                )
+                .expect("shapes")
+        );
+    }
+
+    /// Over every fifth window, with real compiled outlines, the delta is the identity exactly when the reference picture reading holds, and always when the pieces are the same, so the build's picture flag, read from the deltas it digests, agrees with the picture reading.
+    #[test]
+    fn the_identity_delta_is_the_picture_reading_over_a_sample() {
+        let fonts = open(&before_font(), &mini_font());
+        for (text, configs) in mini_windows().iter().step_by(5) {
+            for config in configs {
+                let identity = fonts
+                    .config_diff(text, config, false)
+                    .expect("shapes")
+                    .is_identity();
+                let shown = spelled(text);
+                assert_eq!(
+                    identity,
+                    picture_equal(&fonts, text, config),
+                    "{shown} {config}"
+                );
+                if fonts
+                    .ink_identical(text, std::slice::from_ref(config), false)
+                    .expect("shapes")
+                {
+                    assert!(identity, "{shown} {config}");
+                }
+            }
+        }
+    }
+
+    /// A digest is `d-` and twelve lowercase hexadecimal digits, for a real delta and for one with nothing lost or gained alike, the check a unit's shape is held to.
+    #[test]
+    fn a_digest_is_d_and_twelve_hex_digits() {
+        let fonts = open(&before_font(), &mini_font());
+        let slid = Delta {
+            shift: -50,
+            ..Delta::identity()
+        };
+        for delta in [
+            fonts
+                .config_diff(&[0xE650, 0xE665], "default", false)
+                .expect("shapes"),
+            Delta::identity(),
+            slid,
+        ] {
+            let digest = delta.digest().expect("a delta digests");
+            assert_eq!(digest.len(), 14, "{digest}");
+            let hex = digest.strip_prefix("d-").expect("a digest starts d-");
+            assert!(
+                hex.chars()
+                    .all(|digit| matches!(digit, '0'..='9' | 'a'..='f')),
+                "{digest}"
+            );
+        }
+    }
+
+    /// The identity delta is `((), (), 0)`, whether its empty parts are cells or outlines, and its digest is pinned, because a change to the recipe moves every cluster id. A shift alone is another delta with another digest.
+    #[test]
+    fn the_identity_delta_digests_to_a_pinned_constant() {
+        let outlines = Delta {
+            lost: DeltaPart::Outlines(Vec::new()),
+            gained: DeltaPart::Outlines(Vec::new()),
+            shift: 0,
+        };
+        for identity in [Delta::identity(), outlines] {
+            assert!(identity.is_identity());
+            assert_eq!(identity.repr().as_deref(), Ok("((), (), 0)"));
+            assert_eq!(identity.digest().as_deref(), Ok("d-f923c43ec75a"));
+        }
+        let shifted = Delta {
+            shift: 1,
+            ..Delta::identity()
+        };
+        assert_ne!(shifted.digest(), Delta::identity().digest());
+    }
+
+    /// With `kern` on, a run the `before` font kerns, ·Day·Pea under ss03, takes the same glyphs at other positions than with `kern` off, and `kern` stays off when it is off even where the configuration names it.
+    #[test]
+    fn kerning_on_moves_what_the_font_kerns_and_off_keeps_it_off() {
+        let fonts = open(&before_font(), &before_font());
+        let text = [0xE653, 0xE650];
+        let kerned = fonts.runs(&text, "ss03", true).expect("shapes");
+        let neutral = fonts.runs(&text, "ss03", false).expect("shapes");
+        assert_eq!(kerned[0].names, neutral[0].names);
+        assert_ne!(kerned[0].positions, neutral[0].positions);
+        let named = |kerning: bool| fonts.runs(&text, "ss03+kern", kerning).expect("shapes");
+        assert_eq!(*named(false), *neutral);
+        assert_eq!(*named(true), *kerned);
+    }
+
+    /// A glyph's anchor facts leave out the lookup each anchor sits in: a lookup added in front of ·A's two cursive lookups renumbers them and moves no anchor of ·A's, so only ·B, whose anchors the added lookup holds, changes.
+    #[test]
+    fn an_anchors_lookup_is_not_among_its_facts() {
+        let fonts = open(
+            &ink_font("lookups.otf"),
+            &ink_font("lookups-renumbered.otf"),
+        );
+        let changes = fonts.glyph_changes().expect("the facts read");
+        let found: Vec<(&str, &[&str])> = changes
+            .iter()
+            .map(|change| (change.name.as_str(), change.differs.as_slice()))
+            .collect();
+        assert_eq!(found, [("qsB", &["anchors"][..])]);
+        let pairs: Vec<AnchorPair> = vec![(Some((50, 100)), None), (None, Some((200, 250)))];
+        let facts = [
+            fonts.facts(0).expect("the facts read"),
+            fonts.facts(1).expect("the facts read"),
+        ];
+        assert_eq!(facts[0]["qsA"].anchors, pairs);
+        assert_eq!(facts[1]["qsA"].anchors, pairs);
+        assert_eq!(facts[0]["qsA"].digest(), facts[1]["qsA"].digest());
+    }
+
+    /// With ·A's exit at y5 and ·B's entry at y5 both raised 50 units, the two glyphs are glyph changes in their anchors, yet they draw alike: neither is among the glyphs that draw unlike, which are the glyphs whose outline or origin differs. The join still pulls ·B onto ·A's exit, a pixel left of ·A's advance, and places it as before, so ·A·B puts down the same ink in both fonts.
+    #[test]
+    fn a_glyph_whose_anchors_alone_move_draws_alike() {
+        let fonts = open(&ink_font("anchors.otf"), &ink_font("anchors-raised.otf"));
+        let changes = fonts.glyph_changes().expect("the facts read");
+        let found: Vec<(&str, &[&str])> = changes
+            .iter()
+            .map(|change| (change.name.as_str(), change.differs.as_slice()))
+            .collect();
+        assert_eq!(
+            found,
+            [("qsA", &["anchors"][..]), ("qsB", &["anchors"][..])]
+        );
+        assert!(changes.iter().all(|change| change.old != change.new));
+        assert_eq!(
+            fonts.unlike().expect("the shapes read"),
+            Vec::<String>::new()
+        );
+        let text = [0xE001, 0xE002];
+        let runs = fonts.runs(&text, "default", false).expect("shapes");
+        assert_eq!(runs[0].positions, runs[1].positions);
+        assert_eq!(runs[0].positions[0].2, 50);
+        assert!(
+            fonts
+                .ink_identical(&text, &configs(&["default"]), false)
+                .expect("shapes")
+        );
     }
 }

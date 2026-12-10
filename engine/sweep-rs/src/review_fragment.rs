@@ -1,8 +1,8 @@
-//! A review unit written as its shard fragment ([`fragment`]), and the vocabulary the fragment is written in: each Quikscript code point's family ([`LETTERS`], `enrich.LETTERS`), a text's letter-name notation ([`notation`], [`notation_tokens`]) and numeric character references ([`text_entities`]), a unit's id ([`unit_id_for`], `unit_ids.unit_id_for`), and its configuration badge ([`config_badge`], `build.config_badge`). This restates `engine/review/diff_units.py`'s `fragment` and the helpers it calls (`_focus`, `_pair_of`, `_glyph_span`, `_rect`, `_junctions`, `_adjustment`, `_group`, `_label`, `_summary`, `_explain`, `_provenance`, `unit_identity`, `cluster_id`, `structural_cluster`), and is their specification in the crate; `diff_units.py`'s module docstring says what a fragment shows and why.
+//! A review unit written as its shard fragment ([`fragment`]), and the vocabulary the fragment is written in: each Quikscript code point's family ([`LETTERS`], `enrich.LETTERS`), a text's letter-name notation ([`notation`], [`notation_tokens`]) and numeric character references ([`text_entities`]), a unit's id ([`unit_id_for`], `unit_ids.unit_id_for`), and its configuration badge ([`config_badge`]). This module is the fragment's specification, and `build.check_unit` checks a fragment's shape.
 //!
-//! **The fragment.** A JSON object with exactly the keys `diff_units.fragment` writes, in its order. A unit with a text is shaped in both fonts under each of its configurations, kern-neutral, or with kerning on for a kern unit ([`crate::review_ink::Fonts::runs`]); its `before` and `after` records, its pair band and highlight, its changed positions and boundary marks are read from the runs under its first configuration, its render groups gather the configurations whose runs are the same in both fonts, and its machine checks and cluster come from the ink readings of [`crate::review_ink::Fonts`]. A unit with no text is written by its row key, and takes a cluster of what it is ([`structural_cluster`]) unless it takes no verdict.
+//! **The fragment.** A JSON object with exactly the keys [`fragment`] writes, in its order. A unit with a text is shaped in both fonts under each of its configurations, kern-neutral, or with kerning on for a kern unit ([`crate::review_ink::Fonts::runs`]); its `before` and `after` records, its pair band and highlight, its changed positions and boundary marks are read from the runs under its first configuration, its render groups gather the configurations whose runs are the same in both fonts, and its machine checks and cluster come from the ink readings of [`crate::review_ink::Fonts`]. A unit with no text is written by its row key, and takes a cluster of what it is ([`structural_cluster`]) unless it takes no verdict.
 //!
-//! **Identity.** A unit's content key is the SHA-256 of the compact JSON (`json.dumps` with `separators=(",", ":")`) of `table-diff/1`, its members' kinds, what each member is ([`crate::review_units::Subject::key`]), its configurations, its code points and its two runs' glyph names; its id is `u-` and the key's first 64 bits in base58. A cluster is `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct delta digests, or of what a textless unit is.
+//! **Identity.** A unit's content key is the SHA-256 of the compact JSON (`json.dumps` with `separators=(",", ":")`) of `table-diff/1`, its members' kinds, what each member is ([`crate::review_units::Subject::key`]), its configurations, its code points and its two runs' glyph names; its id is `u-` and the key's first 64 bits in base58. A cluster, which units that show the same pixels share as one Queue card, is `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct delta digests, or of what a textless unit is.
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -78,7 +78,7 @@ pub fn code_of(family: &str) -> Option<u32> {
         .map(|(code, _)| *code)
 }
 
-/// A family's letter name as the corpus writes it (`enrich.letter_display`): `·` and the name without its `qs`, but `·-ing` and `·J’ai`.
+/// A family's letter name as the corpus writes it: `·` and the name without its `qs`, but `·-ing` and `·J’ai`.
 pub fn letter_display(family: &str) -> String {
     match family {
         "qsIng" => "·-ing".to_owned(),
@@ -96,7 +96,7 @@ fn boundary_notation(point: u32) -> Option<&'static str> {
     }
 }
 
-/// A code point's display token (`enrich.notation_tokens`): its letter's name, a boundary token's sign, or `U+` and its hexadecimal.
+/// A code point's display token: its letter's name, a boundary token's sign, or `U+` and its hexadecimal.
 fn token(point: u32) -> String {
     match family_of(point) {
         Some(family) => letter_display(family),
@@ -104,7 +104,7 @@ fn token(point: u32) -> String {
     }
 }
 
-/// A text's caption (`enrich.notation`): letters run together, and a boundary token or other code point stands apart with a space before it and before the letter after it.
+/// A text's caption: letters run together, and a boundary token or other code point stands apart with a space before it and before the letter after it.
 pub fn notation(text: &[u32]) -> String {
     let mut out = String::new();
     let mut previous_was_letter = false;
@@ -119,12 +119,12 @@ pub fn notation(text: &[u32]) -> String {
     out
 }
 
-/// A text's display tokens, one a code point (`enrich.notation_tokens`).
+/// A text's display tokens, one a code point.
 pub fn notation_tokens(text: &[u32]) -> Vec<String> {
     text.iter().map(|&point| token(point)).collect()
 }
 
-/// A text's numeric character references (`enrich.text_entities`).
+/// A text's numeric character references, `&#x` and each code point's uppercase hexadecimal of at least four digits, then `;`.
 pub fn text_entities(text: &[u32]) -> String {
     let mut out = String::new();
     for point in text {
@@ -163,10 +163,10 @@ pub fn unit_id_for(content_key: &str) -> Result<String, String> {
 
 // ---------------------------------------------------------------- the configuration badge
 
-/// The most constraints a badge's gate holds (`build.GATE_CONSTRAINT_CAP`).
+/// The most constraints a badge's gate holds.
 const GATE_CONSTRAINT_CAP: usize = 3;
 
-/// A configuration's features (`build._config_features`).
+/// A configuration's features: none for `default`, else its `+`-joined tags.
 fn config_features(config: &str) -> BTreeSet<&str> {
     if config == "default" {
         BTreeSet::new()
@@ -194,7 +194,7 @@ fn combinations(count: usize, size: usize) -> Vec<Vec<usize>> {
     }
 }
 
-/// The badge's clauses for a constraint set (`build._gate_clauses`): on before off, each group in tag order.
+/// The badge's clauses for a constraint set: on before off, each group in tag order.
 fn gate_clauses(constraints: &[(&str, bool)]) -> Vec<(String, &'static str, String)> {
     let mut sorted: Vec<(&str, bool)> = constraints.to_vec();
     sorted.sort_unstable();
@@ -217,7 +217,7 @@ fn gate_clauses(constraints: &[(&str, bool)]) -> Vec<(String, &'static str, Stri
         .collect()
 }
 
-/// A unit's configuration badge as (gate, note) (`build.config_badge`): none when the unit covers every configuration of the universe; else the smallest conjunction of at most three feature constraints, most-on first and then in tag order, that selects exactly its configurations, as clauses and their texts joined; else no gate and `only under:` its configurations.
+/// A unit's configuration badge as (gate, note): none when the unit covers every configuration of the universe; else the smallest conjunction of at most three feature constraints, most-on first and then in tag order, that selects exactly its configurations, as clauses and their texts joined; else no gate and `only under:` its configurations.
 pub fn config_badge(unit_configs: &[String], universe: &[String]) -> (Json, Json) {
     let covered: BTreeSet<&str> = unit_configs.iter().map(String::as_str).collect();
     if universe
@@ -281,10 +281,10 @@ pub fn config_badge(unit_configs: &[String], universe: &[String]) -> (Json, Json
 
 // ---------------------------------------------------------------- what a unit is called
 
-/// The glyphs a run's boundary tokens draw (`diff_units.BOUNDARY_GLYPHS`).
+/// The glyphs a run's boundary tokens draw.
 const BOUNDARY_GLYPHS: [&str; 3] = ["space", "uni200C", "periodcentered"];
 
-/// The letter families a glyph or label names, a ligature's in order, none for a boundary glyph or the run edge (`diff_units.label_families`).
+/// The letter families a glyph or label names, a ligature's in order, none for a boundary glyph or the run edge.
 pub fn label_families(name: &str) -> Vec<&str> {
     let base = base_label(name);
     if BOUNDARY_GLYPHS.contains(&base) || base.starts_with('#') {
@@ -295,7 +295,7 @@ pub fn label_families(name: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A join value as a sentence writes it (`diff_units.join_value_text`).
+/// A join value as a sentence writes it.
 fn join_value_text(value: Option<&(String, i64)>) -> String {
     match value {
         None => "no such pair".to_owned(),
@@ -311,7 +311,7 @@ fn join_value_text(value: Option<&(String, i64)>) -> String {
     }
 }
 
-/// A join value as the row key writes it (`diff_units.join_value_label`).
+/// A join value as the row key writes it.
 fn join_value_label(value: Option<&(String, i64)>) -> String {
     value.map_or_else(
         || "none".to_owned(),
@@ -319,7 +319,7 @@ fn join_value_label(value: Option<&(String, i64)>) -> String {
     )
 }
 
-/// A kern value as a sentence writes it (`diff_units.kern_value_text`).
+/// A kern value as a sentence writes it.
 fn kern_value_text(value: Option<i64>) -> String {
     match value {
         None => "no such pair".to_owned(),
@@ -328,12 +328,12 @@ fn kern_value_text(value: Option<i64>) -> String {
     }
 }
 
-/// A kern value as the row key writes it (`diff_units.kern_value_label`).
+/// A kern value as the row key writes it.
 fn kern_value_label(value: Option<i64>) -> String {
     value.map_or_else(|| "none".to_owned(), |value| format!("{value:+}"))
 }
 
-/// One member's part of the row key (`diff_units._part_label`).
+/// One member's part of the row key.
 fn part_label(unit: &Unit) -> String {
     match &unit.subject {
         Subject::Cell(cell) => format!("settlement {}: {} -> {}", cell.rune, cell.old, cell.new),
@@ -356,13 +356,13 @@ fn part_label(unit: &Unit) -> String {
     }
 }
 
-/// The unit's row key (`diff_units._label`): each member's part, joined by `; `.
+/// The unit's row key: each member's part, joined by `; `.
 pub fn label(unit: &Unit) -> String {
     let parts: Vec<String> = unit.parts().into_iter().map(part_label).collect();
     parts.join("; ")
 }
 
-/// A glyph or label as a sentence names it (`diff_units._display`).
+/// A glyph or label as a sentence names it.
 fn display(name: &str) -> String {
     let families = label_families(name);
     if families.is_empty() {
@@ -389,7 +389,7 @@ fn display(name: &str) -> String {
     parts.join("+")
 }
 
-/// What a glyph kind says in a sentence (`diff_units.GLYPH_KIND_TEXT`).
+/// What a glyph kind says in a sentence.
 fn glyph_kind_text(kind: &str) -> &str {
     match kind {
         "outline" => "outline",
@@ -399,7 +399,7 @@ fn glyph_kind_text(kind: &str) -> &str {
     }
 }
 
-/// The first member's sentence (`diff_units._part_summary`).
+/// The first member's sentence.
 fn part_summary(unit: &Unit) -> String {
     match &unit.subject {
         Subject::Cell(cell) => {
@@ -465,7 +465,7 @@ fn part_summary(unit: &Unit) -> String {
     }
 }
 
-/// What a merged unit's summary calls each kind of member it counts, in its order (`diff_units.PART_NOUNS`).
+/// What a merged unit's summary calls each kind of member it counts, in its order.
 const PART_NOUNS: [(Kind, &str); 4] = [
     (Kind::Join, "join row"),
     (Kind::Settlement, "cell change"),
@@ -473,7 +473,7 @@ const PART_NOUNS: [(Kind, &str); 4] = [
     (Kind::Kern, "kern pair"),
 ];
 
-/// The unit's one line (`diff_units._summary`).
+/// The unit's one line: its first member's sentence, and for a merged unit how many members of each kind its one picture is for.
 pub fn summary(unit: &Unit) -> String {
     let mut line = part_summary(unit);
     let parts = unit.parts();
@@ -492,12 +492,12 @@ pub fn summary(unit: &Unit) -> String {
 
 // ---------------------------------------------------------------- the explain panel
 
-/// How many changed rows of one configuration list the explain panel writes (`diff_units.EXPLAIN_ROWS`), how many labels of a slot (`EXPLAIN_SLOT_LABELS`), and how many left glyphs (`EXPLAIN_LEFTS`).
+/// How many changed rows of one configuration list the explain panel writes, how many labels of a slot (`EXPLAIN_SLOT_LABELS`), and how many left glyphs (`EXPLAIN_LEFTS`).
 const EXPLAIN_ROWS: usize = 12;
 const EXPLAIN_SLOT_LABELS: usize = 6;
 const EXPLAIN_LEFTS: usize = 12;
 
-/// One context slot as the explain panel writes it (`diff_units._slot`).
+/// One context slot as the explain panel writes it.
 fn slot(values: Option<&Vec<String>>) -> String {
     let Some(values) = values else {
         return "-".to_owned();
@@ -513,7 +513,7 @@ fn slot(values: Option<&Vec<String>>) -> String {
     }
 }
 
-/// A settlement key as the explain panel writes it (`diff_units._row_label`).
+/// A settlement key as the explain panel writes it.
 fn row_label(key: &SettlementKey) -> String {
     let mut parts = vec![key.input.clone()];
     for (at, value) in key.slots.iter().enumerate() {
@@ -524,7 +524,7 @@ fn row_label(key: &SettlementKey) -> String {
     parts.join(" / ")
 }
 
-/// Whether a settlement row is one a cell change can come from (`diff_units._shows_cell_change`).
+/// Whether a settlement row is one a cell change can come from.
 fn shows_cell_change(member: &SettlementEntry, cell: &CellChange, lefts: &HashSet<&str>) -> bool {
     let settles = [&member.old, &member.new]
         .into_iter()
@@ -540,7 +540,7 @@ fn padded(bucket: &str) -> String {
     format!("{bucket:<10}")
 }
 
-/// The explain panel's lines for one changed row (`diff_units._entry_lines`).
+/// The explain panel's lines for one changed row.
 fn entry_lines(entry: &Entry, cell: Option<&CellChange>, lefts: &HashSet<&str>) -> Vec<String> {
     match entry {
         Entry::Join(join) => vec![format!(
@@ -585,7 +585,7 @@ fn entry_lines(entry: &Entry, cell: Option<&CellChange>, lefts: &HashSet<&str>) 
     }
 }
 
-/// The explain panel's text (`diff_units._explain`).
+/// The explain panel's text.
 pub fn explain(unit: &Unit) -> String {
     let mut lines = vec![
         format!(
@@ -712,7 +712,7 @@ fn python_space(ch: char) -> bool {
     )
 }
 
-/// The records the unit's rows credit (`diff_units._provenance`), sorted.
+/// The records the unit's rows credit, sorted.
 pub fn provenance(unit: &Unit) -> Vec<String> {
     let mut pointers: BTreeSet<String> = BTreeSet::new();
     for part in unit.parts() {
@@ -754,10 +754,10 @@ pub fn provenance(unit: &Unit) -> Vec<String> {
 
 // ---------------------------------------------------------------- the group and the clusters
 
-/// The group of a glyph unit whose glyph is in no Quikscript family (`diff_units.NON_QUIKSCRIPT_GROUP`).
+/// The group of a glyph unit whose glyph is in no Quikscript family.
 const NON_QUIKSCRIPT_GROUP: &str = "non-quikscript";
 
-/// The unit's family pair (`diff_units._group`).
+/// The unit's family pair.
 pub fn group(unit: &Unit) -> Result<String, String> {
     let pair = |left: Vec<&str>, right: Vec<&str>| -> Vec<String> {
         left.last()
@@ -823,14 +823,14 @@ pub fn group(unit: &Unit) -> Result<String, String> {
     Ok(base_label(&named).to_owned())
 }
 
-/// A Queue card's id over delta digests (`diff_units.cluster_id`).
+/// A Queue card's id over delta digests: `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct digests.
 pub fn cluster_id(digests: &[String]) -> Result<String, String> {
     let distinct: BTreeSet<&String> = digests.iter().collect();
     let value = Py::Tuple(distinct.into_iter().map(Py::str).collect());
     Ok(format!("c-{}", &sha1_hex(value.repr()?.as_bytes())[..8]))
 }
 
-/// The cluster of a unit with no text (`diff_units.structural_cluster`).
+/// The cluster of a unit with no text, made from its kind and what it changes.
 pub fn structural_cluster(unit: &Unit) -> Result<String, String> {
     let kind = Py::str(unit.kind.name());
     let shape = match &unit.subject {
@@ -851,10 +851,10 @@ pub fn structural_cluster(unit: &Unit) -> Result<String, String> {
     Ok(format!("c-{}", &sha1_hex(shape.repr()?.as_bytes())[..8]))
 }
 
-/// The identity format of a table-diff unit (`diff_units.IDENTITY_FORMAT`).
+/// The identity format of a table-diff unit.
 const IDENTITY_FORMAT: &str = "table-diff/1";
 
-/// The SHA-256 a unit's id is made from (`diff_units.unit_identity`).
+/// The SHA-256 a unit's id is made from, as the module doc's **Identity** paragraph says.
 pub fn unit_identity(
     unit: &Unit,
     codepoints: Option<&str>,
@@ -879,7 +879,7 @@ pub fn unit_identity(
 
 // ---------------------------------------------------------------- the spans
 
-/// The last glyph whose cluster is at or before `position` (`shaping.last_glyph_covering`).
+/// The last glyph whose cluster is at or before `position`.
 fn last_glyph_covering(clusters: &[u32], position: usize) -> Result<usize, String> {
     let mut covering = None;
     for (at, &cluster) in clusters.iter().enumerate() {
@@ -893,7 +893,7 @@ fn last_glyph_covering(clusters: &[u32], position: usize) -> Result<usize, Strin
         .ok_or_else(|| format!("no glyph covers input position {position} (clusters={clusters:?})"))
 }
 
-/// The first glyph of the cluster that covers `position` (`shaping.first_glyph_covering`).
+/// The first glyph of the cluster that covers `position`.
 fn first_glyph_covering(clusters: &[u32], position: usize) -> Result<usize, String> {
     let last = last_glyph_covering(clusters, position)?;
     let value = clusters[last];
@@ -904,7 +904,7 @@ fn first_glyph_covering(clusters: &[u32], position: usize) -> Result<usize, Stri
     Ok(first)
 }
 
-/// The code point positions, first and last, of the cluster `glyph` belongs to (`diff_units._glyph_span`).
+/// The code point positions, first and last, of the cluster `glyph` belongs to.
 fn glyph_span(run: &Run, glyph: usize, length: usize) -> (usize, usize) {
     let cluster = run.clusters[glyph];
     let following = run.clusters[glyph + 1..]
@@ -914,7 +914,7 @@ fn glyph_span(run: &Run, glyph: usize, length: usize) -> (usize, usize) {
     (cluster as usize, following.saturating_sub(1))
 }
 
-/// The pen position before each glyph of a run and after its last (`diff_units._pens`).
+/// The pen position before each glyph of a run and after its last.
 fn pens(run: &Run) -> Vec<i64> {
     let mut pens = vec![0i64];
     for &(_, _, advance) in &run.positions {
@@ -924,7 +924,7 @@ fn pens(run: &Run) -> Vec<i64> {
     pens
 }
 
-/// The band one run gives the code points `start..=end` (`diff_units._rect`).
+/// The band one run gives the code points `start..=end`: the pen positions before the first glyph that covers `start` and after the last that covers `end`, and the run's whole advance.
 fn rect(run: &Run, start: usize, end: usize) -> Result<Json, String> {
     let pens = pens(run);
     let first = first_glyph_covering(&run.clusters, start)?;
@@ -939,7 +939,7 @@ fn rect(run: &Run, start: usize, end: usize) -> Result<Json, String> {
     ]))
 }
 
-/// The code point span of the change a unit shows in its text (`diff_units._focus`).
+/// The code point span of the change a unit shows in its text.
 fn focus(
     fonts: &Fonts,
     unit: &Unit,
@@ -996,7 +996,7 @@ fn focus(
     }
 }
 
-/// The after run's glyph indices the pair band covers (`diff_units._pair_of`).
+/// The after run's glyph indices the pair band covers.
 fn pair_of(
     after: &Run,
     focus: (usize, usize),
@@ -1019,7 +1019,7 @@ fn pair_of(
     Ok(None)
 }
 
-/// The signed total of a glyph name's `.en-` or `.ex-` adjustments (`diff_units._adjustment`): each `.<side>-ext-N` adds N and each `.<side>-con-N` takes it away. Python's `\d` matches every decimal digit Unicode knows, and this matches the ASCII ones: a glyph name comes from the CFF charset, read a byte to a character, which holds no other decimal digit.
+/// The signed total of a glyph name's `.en-` or `.ex-` adjustments: each `.<side>-ext-N` adds N and each `.<side>-con-N` takes it away. N is read in ASCII digits: a glyph name comes from the CFF charset, read a byte to a character, which holds no other decimal digit.
 fn adjustment(name: &str, side: &str) -> Result<i64, String> {
     let bytes = name.as_bytes();
     let mut total: i64 = 0;
@@ -1067,7 +1067,7 @@ fn adjustment(name: &str, side: &str) -> Result<i64, String> {
     Ok(total)
 }
 
-/// A boundary token's kind, for a boundary mark (`diff_units.BOUNDARY_KINDS`).
+/// A boundary token's kind, for a boundary mark.
 fn boundary_kind(point: u32) -> Option<&'static str> {
     match point {
         0x0020 => Some("space"),
@@ -1105,7 +1105,7 @@ fn names_of<'f>(fonts: &'f Fonts, run: &Run) -> Vec<&'f str> {
     run.names.iter().map(|&name| fonts.name(name)).collect()
 }
 
-/// One unit as its shard fragment (`diff_units.fragment`), as the module docstring says.
+/// One unit as its shard fragment, as the module doc says.
 pub fn fragment(
     unit: &Unit,
     fonts: &Fonts,
@@ -1311,8 +1311,37 @@ pub fn fragment(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::review_units::{JoinChange, SETTLED_CONFIGS, merge};
 
-    /// Captions, tokens and references as `enrich` writes them: letters run together, a boundary token stands apart, and another code point is named by its hexadecimal.
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    /// A unit found by a test, under `configs`, over `text`, with `kinds`.
+    fn unit(
+        kind: Kind,
+        subject: Subject,
+        configs: &[&str],
+        text: Option<Text>,
+        kinds: &[&str],
+    ) -> Unit {
+        Unit {
+            kind,
+            subject,
+            configs: strings(configs),
+            text,
+            kinds: strings(kinds),
+            found_by: "a test".to_owned(),
+            rows: Vec::new(),
+            unattributed: false,
+            lefts: Vec::new(),
+            left: None,
+            members: Vec::new(),
+            records: Vec::new(),
+        }
+    }
+
+    /// Captions, tokens and references as `enrich` writes them: letters run together, a boundary token stands apart, and another code point is named by its hexadecimal; each code point is one token, ·-ing and ·J’ai named as the corpus spells them, and a reference is `&#x` and at least four uppercase hexadecimal digits.
     #[test]
     fn a_text_is_written_as_enrich_writes_it() {
         let text = [0x200C, 0xE652, 0xE679, 0x20, 0xB7, 0xE664, 0xE65D, 0x41];
@@ -1320,9 +1349,76 @@ mod tests {
             notation(&text),
             "\u{25CA}ZWNJ ·Tea·Oy \u{2423} · ·-ing·J\u{2019}ai U+0041"
         );
+        assert_eq!(notation(&text[..3]), "\u{25CA}ZWNJ ·Tea·Oy");
+        assert_eq!(notation(&[0xE650, 0xE665]), "·Pea·May");
+        assert_eq!(notation(&[0xB7, 0xE679]), "· ·Oy");
+        assert_eq!(notation(&[0xE650, 0x20, 0xE650]), "·Pea \u{2423} ·Pea");
         assert_eq!(notation_tokens(&text[..3]), ["\u{25CA}ZWNJ", "·Tea", "·Oy"]);
+        assert_eq!(notation_tokens(&[0xB7, 0xE679]), ["·", "·Oy"]);
+        assert_eq!(
+            notation_tokens(&[0xE650, 0x20, 0xE650]),
+            ["·Pea", "\u{2423}", "·Pea"]
+        );
+        assert_eq!(
+            notation_tokens(&[0xE664, 0xE65D]),
+            ["·-ing", "·J\u{2019}ai"]
+        );
         assert_eq!(text_entities(&[0xE652, 0x20]), "&#xE652;&#x0020;");
+        assert_eq!(text_entities(&text[..2]), "&#x200C;&#xE652;");
         assert_eq!(codepoints(&[0xE652, 0x20, 0x1F600]), "E652:0020:1F600");
+    }
+
+    /// The cells of one Markdown table row of `doc/glyph-names.md` as its letter table writes them, a letter name, its code point and its family, or none: the hand-written match of the pattern `\|\s*(·\S+)\s*\|\s*U\+([0-9A-F]{4})\s*\|\s*(qs\w+)\s*\|` over three cells that pipes bound.
+    fn letter_row(cells: [&str; 3]) -> Option<(&str, u32, &str)> {
+        let [display, point, family] = cells.map(str::trim);
+        let named = display
+            .strip_prefix('·')
+            .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace));
+        let digits = point.strip_prefix("U+").filter(|digits| {
+            digits.len() == 4
+                && digits
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'A'..=b'F').contains(&byte))
+        })?;
+        let word = family.strip_prefix("qs").is_some_and(|name| {
+            !name.is_empty() && name.chars().all(|ch| ch.is_alphanumeric() || ch == '_')
+        });
+        (named && word).then(|| {
+            (
+                display,
+                u32::from_str_radix(digits, 16).expect("four hexadecimal digits"),
+                family,
+            )
+        })
+    }
+
+    /// Every row `| ·Name | U+XXXX | qsName |` of `doc/glyph-names.md` names a code point whose family is that name and whose notation token is that letter name, and the rows are as many as the letters.
+    #[test]
+    fn the_letter_table_matches_the_glyph_names_doc() {
+        let doc = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../doc/glyph-names.md"
+        ))
+        .expect("the glyph names doc reads");
+        let mut rows = Vec::new();
+        for line in doc.lines() {
+            let cells: Vec<&str> = line.split('|').collect();
+            let mut at = 1;
+            while at + 3 < cells.len() {
+                match letter_row([cells[at], cells[at + 1], cells[at + 2]]) {
+                    Some(row) => {
+                        rows.push(row);
+                        at += 4;
+                    }
+                    None => at += 1,
+                }
+            }
+        }
+        assert_eq!(rows.len(), LETTERS.len());
+        for (display, point, family) in rows {
+            assert_eq!(family_of(point), Some(family), "U+{point:04X}");
+            assert_eq!(notation_tokens(&[point]), [display], "U+{point:04X}");
+        }
     }
 
     /// A unit id is the content key's first 64 bits in base58, padded to eleven symbols, as `unit_ids.base58_64` spells them.
@@ -1336,27 +1432,223 @@ mod tests {
         );
     }
 
-    /// The badge's gate is the smallest conjunction that selects exactly the unit's configurations, most-on first, and its note the clauses joined.
+    /// A unit's configuration badge over the settled configurations.
+    fn badge(configs: &[&str]) -> (Json, Json) {
+        config_badge(&strings(configs), &strings(&SETTLED_CONFIGS))
+    }
+
+    /// The badge's gate is the smallest conjunction that selects exactly the unit's configurations, most-on first, and its note the clauses joined; a unit under every settled configuration has neither, and a set no conjunction selects, such as ss04 or ss07, or the overlay, which is no settled configuration, has no gate and a note that lists its configurations.
     #[test]
     fn a_badge_names_the_smallest_gate() {
-        let universe: Vec<String> = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"]
-            .iter()
-            .map(|config| (*config).to_owned())
-            .collect();
-        let configs = |list: &[&str]| {
-            list.iter()
-                .map(|config| (*config).to_owned())
-                .collect::<Vec<String>>()
+        assert_eq!(badge(&SETTLED_CONFIGS), (Json::Null, Json::Null));
+        assert_eq!(
+            badge(&["ss03", "ss03+ss05"]).1,
+            Json::str("only when ss03 is on")
+        );
+        assert_eq!(
+            badge(&["default", "ss04", "ss05", "ss07"]).1,
+            Json::str("only when ss03 is off")
+        );
+        assert_eq!(badge(&["ss07"]).1, Json::str("only when ss07 is on"));
+        assert_eq!(
+            badge(&["ss05"]).1,
+            Json::str("only when ss05 is on and ss03 is off")
+        );
+        assert_eq!(
+            badge(&["ss04", "ss07"]),
+            (Json::Null, Json::str("only under: ss04, ss07"))
+        );
+        assert_eq!(
+            badge(&["ss10"]),
+            (Json::Null, Json::str("only under: ss10"))
+        );
+    }
+
+    /// A set narrower than every configuration with one feature on is still a conjunction's: a unit can differ under ss03 alone because ss05 on as well makes another unit, and its badge names the features rather than listing the configurations.
+    #[test]
+    fn a_badge_pins_a_narrower_set_than_one_feature_can_describe() {
+        assert_eq!(
+            badge(&["ss03"]).1,
+            Json::str("only when ss03 is on and ss05 is off")
+        );
+        assert_eq!(
+            badge(&["ss05"]).1,
+            Json::str("only when ss05 is on and ss03 is off")
+        );
+        assert_eq!(
+            badge(&["ss03+ss05"]).1,
+            Json::str("only when ss03 is on and ss05 is on")
+        );
+        assert_eq!(
+            badge(&["default", "ss04", "ss07"]).1,
+            Json::str("only when ss03 is off and ss05 is off")
+        );
+    }
+
+    /// The literal list is left to a disjunction such as ss04 or ss07, since every conjunction that admits both admits `default` too, and to a set that needs more than `GATE_CONSTRAINT_CAP` constraints, such as `default` alone, which only every feature off selects; `default` with ss03, which every feature but ss03 off selects, needs exactly `GATE_CONSTRAINT_CAP` and gets its gate.
+    #[test]
+    fn a_badge_leaves_the_literal_list_to_sets_no_conjunction_pins() {
+        assert_eq!(
+            badge(&["ss04", "ss07"]),
+            (Json::Null, Json::str("only under: ss04, ss07"))
+        );
+        assert_eq!(
+            badge(&["default"]),
+            (Json::Null, Json::str("only under: default"))
+        );
+        assert_eq!(
+            badge(&["default", "ss03"]).1,
+            Json::str("only when ss04 is off and ss05 is off and ss07 is off")
+        );
+    }
+
+    /// The gate's clauses carry the badge's only copy of its wording, the app showing each as one chip, the on-constraints first; the note is their texts joined.
+    #[test]
+    fn a_badges_clauses_carry_their_own_prose_and_the_note_is_their_join() {
+        let (gate, note) = badge(&["ss03"]);
+        let clause = |feature: &str, state: &str, text: &str| {
+            Json::Map(vec![
+                ("feature".into(), Json::str(feature)),
+                ("state".into(), Json::str(state)),
+                ("text".into(), Json::str(text)),
+            ])
         };
-        assert_eq!(config_badge(&universe, &universe), (Json::Null, Json::Null));
-        let (_, note) = config_badge(&configs(&["ss03", "ss03+ss05"]), &universe);
-        assert_eq!(note, Json::str("only when ss03 is on"));
-        let (_, note) = config_badge(&configs(&["default", "ss04", "ss05", "ss07"]), &universe);
-        assert_eq!(note, Json::str("only when ss03 is off"));
-        let (_, note) = config_badge(&configs(&["ss05"]), &universe);
-        assert_eq!(note, Json::str("only when ss05 is on and ss03 is off"));
-        let (gate, note) = config_badge(&configs(&["ss10"]), &universe);
-        assert_eq!((gate, note), (Json::Null, Json::str("only under: ss10")));
+        assert_eq!(
+            gate,
+            Json::List(vec![
+                clause("ss03", "on", "only when ss03 is on"),
+                clause("ss05", "off", "and ss05 is off"),
+            ])
+        );
+        let texts: Vec<&str> = gate
+            .as_list()
+            .expect("a gate")
+            .iter()
+            .filter_map(|clause| clause.get("text").and_then(Json::as_str))
+            .collect();
+        assert_eq!(note, Json::str(texts.join(" ")));
+    }
+
+    /// A glyph or label names the letter families of its rune part, a ligature's in order, and a boundary glyph or the run's edge names none.
+    #[test]
+    fn a_label_names_its_families() {
+        assert_eq!(
+            label_families("qsDay_qsUtter.full.ex-y5"),
+            ["qsDay", "qsUtter"]
+        );
+        assert!(label_families("uni200C").is_empty());
+        assert!(label_families(EDGE).is_empty());
+    }
+
+    /// A unit's identity moves with what the unit shows, its configurations, what it is and its after run's glyph names, and not with how its text was found or the left glyphs a cell change was seen after; a merged unit's identity is not its first member's.
+    #[test]
+    fn an_identity_moves_with_what_a_unit_shows() {
+        let cell = |new: &str| {
+            Subject::Cell(CellChange {
+                rune: "qsTea".to_owned(),
+                old: "qsTea.x".to_owned(),
+                new: new.to_owned(),
+            })
+        };
+        let pair = |left: &str| (left.to_owned(), left.to_owned());
+        let shown = Unit {
+            lefts: vec![pair("a")],
+            ..unit(
+                Kind::Settlement,
+                cell("qsTea.y"),
+                &["default"],
+                Some(vec![0xE652]),
+                &["changed"],
+            )
+        };
+        let identity =
+            |unit: &Unit, after: &str| unit_identity(unit, Some("E652"), &["qsTea.x"], &[after]);
+        let first = identity(&shown, "qsTea.y");
+        for moved in [
+            Unit {
+                configs: strings(&["default", "ss03"]),
+                ..shown.clone()
+            },
+            Unit {
+                subject: cell("qsTea.z"),
+                ..shown.clone()
+            },
+        ] {
+            assert_ne!(identity(&moved, "qsTea.y"), first);
+        }
+        assert_ne!(identity(&shown, "qsTea.z"), first);
+        for evidence in [
+            Unit {
+                found_by: "another search".to_owned(),
+                ..shown.clone()
+            },
+            Unit {
+                lefts: vec![pair("a"), pair("b")],
+                left: Some("b".to_owned()),
+                ..shown.clone()
+            },
+        ] {
+            assert_eq!(identity(&evidence, "qsTea.y"), first);
+        }
+        let joined = unit(
+            Kind::Join,
+            Subject::Join(JoinChange {
+                left: "qsIt.x".to_owned(),
+                right: "qsTea.x".to_owned(),
+                old: None,
+                new: Some(("x-height".to_owned(), 0)),
+            }),
+            &["default"],
+            Some(vec![0xE652]),
+            &["added"],
+        );
+        let merged = merge(vec![shown, joined]);
+        assert_eq!(merged.len(), 1);
+        assert_ne!(identity(&merged[0], "qsTea.y"), first);
+    }
+
+    /// A Queue card's id is `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct delta digests, whatever their order or repeats, a lone digest's tuple written with its trailing comma; a textless unit's card is made of its kind and its old and new values, so an added join row at the x-height with no extension has one card whatever its cells and configurations. The values are Python's `hashlib.sha1` of those `repr`s.
+    #[test]
+    fn a_cluster_is_the_digest_of_its_deltas_or_of_what_a_textless_unit_is() {
+        let two = "c-8d604f86".to_owned();
+        assert_eq!(
+            cluster_id(&strings(&[
+                "d-0123456789ab",
+                "d-ba9876543210",
+                "d-0123456789ab"
+            ])),
+            Ok(two.clone())
+        );
+        assert_eq!(
+            cluster_id(&strings(&["d-ba9876543210", "d-0123456789ab"])),
+            Ok(two)
+        );
+        assert_eq!(
+            cluster_id(&strings(&["d-0123456789ab"])),
+            Ok("c-0e1679f6".to_owned())
+        );
+        let added = |left: &str, right: &str, config: &str| {
+            unit(
+                Kind::Join,
+                Subject::Join(JoinChange {
+                    left: left.to_owned(),
+                    right: right.to_owned(),
+                    old: None,
+                    new: Some(("x-height".to_owned(), 0)),
+                }),
+                &[config],
+                None,
+                &["added"],
+            )
+        };
+        assert_eq!(
+            structural_cluster(&added("a", "b", "ss07")),
+            Ok("c-299ebb72".to_owned())
+        );
+        assert_eq!(
+            structural_cluster(&added("qsTea.full", "qsMay.loop.en-y9", "ss04")),
+            Ok("c-299ebb72".to_owned())
+        );
     }
 
     /// An adjustment counts each `.en-` or `.ex-` extension and contraction on its side, and nothing else.

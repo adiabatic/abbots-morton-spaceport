@@ -1,15 +1,15 @@
-//! The review corpus's candidate scan, which `review-scan` runs ([`answer`]) and `engine/review/review_scan.py`'s `scan` hands a request and reads the answer of. For each configuration of a table diff it shapes every candidate text in both fonts and reduces the two runs to the cell changes they show, the changed letters' quiet records, and the prefixes and pairs the changed join rows are looked for in, then searches each changed join row's text; for the accept's sweep (`engine/review/accept_sweep.py`) it also shapes each letter's witnesses. The corpus build folds the answer into units (`diff_units.UnitFinder`), and the accept's sweep merges it into what the corpus does not show. This doc is the scan's specification.
+//! The review corpus's candidate scan. For each configuration of a table diff it shapes every candidate text in both fonts and reduces the two runs to the cell changes they show, the changed letters' quiet records, and the prefixes and pairs the changed join rows are looked for in, then searches each changed join row's text; for the accept's sweep (`engine/review/accept_sweep.py`) it also shapes each letter's witnesses. The corpus build runs the scan in its own process ([`crate::review_units::Finder::scan`] writes a request, reads it with [`parse_request`] and runs it with [`run`]) and folds the answer into units. The accept's sweep runs it through `review-scan` ([`answer`]): `engine/review/review_scan.py`'s `scan` hands the subcommand a request whose configurations hold no extra texts and no join rows, and reads the answer, which the sweep merges into what the corpus does not show. This doc is the scan's specification.
 //!
 //! **Request.** One JSON object ([`parse_request`]) with exactly these keys:
 //!
 //! - `format`: [`REQUEST_FORMAT`].
-//! - `glyphs`: `[before, after]`, each font's glyph order, so a glyph id names the glyph at its index, as `Shaper.glyph_name` reads it (HarfBuzz's own names are cut at 63 bytes).
-//! - `unlike`: the glyph names both orders hold whose outline or origin differs in the two fonts (`diff_units.Fonts.drawn_alike` false), and nothing else. Every other name draws alike. It is not the glyphs `diff_units.glyph_changes` lists, which also counts a moved advance, sidebearing or cursive anchor: a glyph whose anchors alone move draws alike, and a text that holds it is quiet wherever its two runs' placements are equal.
+//! - `glyphs`: `[before, after]`, each font's glyph order, so a glyph id names the glyph at its index in the order rather than by HarfBuzz's own name, which is cut at 63 bytes.
+//! - `unlike`: the glyph names both orders hold whose outline or origin differs in the two fonts ([`crate::review_ink::Fonts::unlike`], `accept_sweep.unlike`), and nothing else. Every other name draws alike. It is not the glyphs [`crate::review_ink::Fonts::glyph_changes`] lists, which also counts a moved advance, sidebearing or cursive anchor: a glyph whose anchors alone move draws alike, and a text that holds it is quiet wherever its two runs' placements are equal.
 //! - `alphabet`: the alphabet's code points (`labels.spec_alphabet`), in the order the bounded pair search tries them.
-//! - `context`: how many symbols of context the input sweep puts around a changed letter (`diff_units.SWEEP_CONTEXT` in the corpus build).
-//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on (`ink.features_for`); `letters`, the letters whose rows changed in the order `diff_units.changed_letters` lists them, each `{"rune", "word", "certificates", "witnesses"}`: the rune, its spelling (`diff_units.spelling`) or null, the certificate texts of its rules in either table (`diff_units.rune_certificates`), and the witnesses the accept's sweep shapes for it, which the corpus build's request leaves empty; `extra_texts`, the texts the accept's sweep found under it (`engine/review/sweep_record.py`); and `joins`, its changed join rows in diff order, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font (`diff_units.inventory_texts`) or null.
+//! - `context`: how many symbols of context the input sweep puts around a changed letter (`sweep_record.SWEEP_CONTEXT`).
+//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on ([`crate::review_ink::features_for`], `accept_sweep.features_for`); `letters`, the letters whose rows changed in the order the settlement entries first name them ([`crate::review_units::Finder::add_config`], `accept_sweep.changed_letters`), each `{"rune", "word", "certificates", "witnesses"}`: the rune, its spelling ([`crate::review_units::SpecView::spelling`], `accept_sweep.spelling`) or null, the certificate texts of its rules in either table (`accept_sweep.rune_certificates`), and the witnesses the accept's sweep shapes for it, which the corpus build's request leaves empty; `extra_texts`, the texts the accept's sweep found under it (`engine/review/sweep_record.py`), which the accept's sweep's own request leaves empty; and `joins`, its changed join rows in diff order, which the accept's sweep's request leaves empty, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font or null.
 //!
-//! A text is a JSON string, read as its code points. JSON can carry no lone surrogate, so a text holding one cannot be written as a request, and `review_scan.write_request` refuses it, naming the configuration and the text.
+//! A text is a JSON string, read as its code points. JSON can carry no lone surrogate, so a text holding one cannot be written as a request, and each writer of a request (`review_scan.write_request`, [`crate::review_units::Finder::add_config`]) refuses it, naming the configuration and the text.
 //!
 //! A writer owes two things the parser checks: a row's `inventory` is null unless the new table holds the row, since the inventory's texts are runs of the new font; and a configuration's extra texts and each letter's witnesses are distinct and none is empty, since an empty text shapes to no glyphs.
 //!
@@ -17,11 +17,11 @@
 //!
 //! **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and for each letter with a spelling every text that holds the spelling with at most `context` alphabet symbols around it ([`sweep_texts`]), each once, in (length, code points) order, which is the order of Python's `(len(text), text)` key over `str`. "First" below means least in that order.
 //!
-//! **Shaping.** A text is shaped in each font as `engine/validation/shaping.py`'s `Shaper.shape` shapes it, through [`hb::Shaper`] at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), with the configuration's features on and `kern` off (`ink.kern_neutral`). A run is its glyph names, its clusters and each glyph's (x offset, y offset, x advance). A glyph id outside its font's order, a nonzero y advance and a cluster below the one before it are errors, as each raises in `Shaper.shape`. A text's two runs draw alike when their glyph names are equal, their placements are equal, and every glyph draws alike; its ink differs with every glyph name alike when the names are equal and the runs do not draw alike.
+//! **Shaping.** A text is shaped in each font through [`hb::Shaper`] at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), with the configuration's features on and `kern` off. A run is its glyph names, its clusters and each glyph's (x offset, y offset, x advance). A glyph id outside its font's order, a nonzero y advance and a cluster below the one before it are errors ([`glyph_fault`]). A text's two runs draw alike when their glyph names are equal, their placements are equal, and every glyph draws alike; its ink differs with every glyph name alike when the names are equal and the runs do not draw alike.
 //!
 //! **The main scan.** Each candidate's two runs give:
 //!
-//! - Its substitutions (`diff_units.substitutions`), where the two runs' glyph names differ: each code point position that starts a cluster in both runs, the first glyph of each cluster and the code points each covers ([`cluster_starts`]), where the two glyphs differ or cover different spans. The cell change is the rune (the base label of the after glyph, or of the before glyph where the before cluster covers more), the old glyph and the new. Each change keeps its shortest candidates and every (before, after) left glyph pair it is seen after, `#EDGE` at a run's start, and its old and new glyphs' base labels are substituted.
+//! - Its substitutions ([`substitutions`]), where the two runs' glyph names differ: each code point position that starts a cluster in both runs, the first glyph of each cluster and the code points each covers ([`cluster_starts`]), where the two glyphs differ or cover different spans. The cell change is the rune (the base label of the after glyph, or of the before glyph where the before cluster covers more), the old glyph and the new. Each change keeps its shortest candidates and every (before, after) left glyph pair it is seen after, `#EDGE` at a run's start, and its old and new glyphs' base labels are substituted.
 //! - Where the two runs draw alike, a letter's `quiet_certificate` is the first such candidate among its certificates, and its `quiet` the first such candidate that holds its spelling; where its ink differs with every glyph name alike, a letter's `unattributed` is the first such candidate that holds its spelling.
 //! - Each glyph of either run that is the left cell of a join row the run's table holds (the old table's for the before run, the new table's for the after run) gives a prefix, the candidate up to the end of that glyph's cluster; a cell keeps its least prefix by (length, code points), a side apiece.
 //! - Each join row's pair, as two adjacent glyph names, is seen in the first candidate whose runs hold it: the before run for a row only the old table holds, the after run for one only the new table holds, and both runs for one both tables hold.
@@ -34,7 +34,7 @@
 //!
 //! **Counts.** A configuration's `texts` counts what it shaped: its candidates, its witnesses, and each distinct text the join search shaped, which counts once however many of its rows try it.
 //!
-//! **Answer.** One JSON line ([`write_answer`]): `{"format": ANSWER_FORMAT, "configs": [...]}`, one object a configuration in request order, each with `config`, `texts`, `substitutions`, `quiet`, `joins`, `witness_cells` and `witness_quiet`. `substitutions` lists the cell changes in the order the scan first meets them (by first candidate, then by position within it), each `{"rune", "old", "new", "length", "texts", "lefts"}`: the change, the length of its shortest candidates, those candidates in candidate order, and its left glyph pairs sorted. `quiet` lists, in request order, the letters no substitution of the configuration names, each `{"rune", "unattributed", "quiet_certificate", "quiet", "certificate"}`, the last its least certificate, each text or null (`diff_units._QuietRecord`). `joins` lists, in request order, each row's `{"text", "source"}`, the text null where none was found, the source one of `candidate`, `inventory`, `extended` and `search`. `witness_cells` lists the cell changes the witnesses show, in the order the witnesses first show them, each `{"rune", "old", "new", "text"}`, the text its first witness; `witness_quiet` lists, in request order, each letter with a quiet witness, `{"rune", "text"}`.
+//! **Answer.** One JSON line ([`write_answer`]): `{"format": ANSWER_FORMAT, "configs": [...]}`, one object a configuration in request order, each with `config`, `texts`, `substitutions`, `quiet`, `joins`, `witness_cells` and `witness_quiet`. `substitutions` lists the cell changes in the order the scan first meets them (by first candidate, then by position within it), each `{"rune", "old", "new", "length", "texts", "lefts"}`: the change, the length of its shortest candidates, those candidates in candidate order, and its left glyph pairs sorted. `quiet` lists, in request order, the letters no substitution of the configuration names, each `{"rune", "unattributed", "quiet_certificate", "quiet", "certificate"}`, the last its least certificate, each text or null ([`QuietAnswer`]). `joins` lists, in request order, each row's `{"text", "source"}`, the text null where none was found, the source one of `candidate`, `inventory`, `extended` and `search`. `witness_cells` lists the cell changes the witnesses show, in the order the witnesses first show them, each `{"rune", "old", "new", "text"}`, the text its first witness; `witness_quiet` lists, in request order, each letter with a quiet witness, `{"rune", "text"}`.
 //!
 //! **Fan-out.** The main scan's items are each configuration's candidates in runs of [`CHUNK_TEXTS`], in configuration and candidate order. The witnesses' items, after them, are each configuration's witnesses in runs of the same length, in the same order. The join search's, after those, are each configuration's rows grouped by their two cells' spellings ([`row_groups`]), in configuration order and the order of each group's first row; a group searches its rows in order and shapes a text its rows try once, since rows of one spelling try the same bounded texts. Up to `workers` threads claim each list's items in order ([`claim`]), each with a shaper per font of its own, opened at its first item. A failure stops further claims and the earliest-listed failure is reported, before which every item has run, so the answer, and the failure where there is one, are the same at any width.
 //!
@@ -59,7 +59,7 @@ pub const ANSWER_FORMAT: &str = "ams-review-scan-answer/2";
 /// How many candidates, or witnesses, of one configuration make one item of the main scan or of the witnesses' scan. A configuration's candidates (which `ConfigAnswer::texts` counts with its witnesses and the join search's texts) are many times this, so every worker stays busy to the end of the list while an item's reductions stay small beside its shaping.
 pub const CHUNK_TEXTS: usize = 2048;
 
-/// The left glyph a substitution at a run's start is seen after (`diff_units.EDGE`).
+/// The left glyph a substitution at a run's start is seen after.
 pub const EDGE: &str = "#EDGE";
 
 /// The authority for the request's fields, which no dataclass declares.
@@ -436,7 +436,7 @@ pub fn parse_request(input: &str) -> Result<Request, IngestError> {
     })
 }
 
-/// Glyph names, their base labels (`diff_units.base_label`: the name up to its first dot) and the request's cell names, interned once before the scan and read by every worker.
+/// Glyph names, their base labels (the name up to its first dot) and the request's cell names, interned once before the scan and read by every worker.
 #[derive(Debug, Default)]
 struct Names {
     ids: HashMap<String, u32>,
@@ -819,7 +819,7 @@ impl Shape for FontPair {
     }
 }
 
-/// What `Shaper.shape` raises on in a shaped glyph, here and in the corpus build's runs (`review_ink.rs`): a nonzero y advance, a cluster below `last`, the one before it, and a glyph id outside an order of `glyphs` names.
+/// What a shaped glyph is refused for, here and in the corpus build's runs (`review_ink.rs`): a nonzero y advance, a cluster below `last`, the one before it, and a glyph id outside an order of `glyphs` names.
 pub(crate) fn glyph_fault(glyph: &Glyph, last: Option<u32>, glyphs: usize) -> Option<String> {
     if glyph.y_advance != 0 {
         Some(format!("glyph id {} has a nonzero y advance", glyph.id))
@@ -844,7 +844,7 @@ struct Run {
 }
 
 impl Run {
-    /// The code point position just past the cluster of the glyph at `index`: the next greater cluster, or the text's length (`diff_units._glyph_span`'s last position, plus one).
+    /// The code point position just past the cluster of the glyph at `index`: the next greater cluster, or the text's length.
     fn cluster_end(&self, index: usize, length: usize) -> usize {
         let cluster = self.clusters[index];
         self.clusters[index + 1..]
@@ -872,7 +872,7 @@ impl<S: Shape> Worker<S> {
         }
     }
 
-    /// Shapes `text` in both fonts under the configuration's features, refusing what `Shaper.shape` refuses.
+    /// Shapes `text` in both fonts under the configuration's features, refusing a glyph [`glyph_fault`] faults.
     fn shape(&mut self, scan: &Scan, config: &ConfigScan, text: &[u32]) -> Result<(), String> {
         for side in 0..2 {
             self.shaper
@@ -909,7 +909,7 @@ impl<S: Shape> Worker<S> {
     }
 }
 
-/// Each code point position that starts a cluster of `clusters`, with the cluster's first glyph and how many code points it covers, in position order (`diff_units._cluster_starts`, whose clusters never decrease).
+/// Each code point position that starts a cluster of `clusters`, with the cluster's first glyph and how many code points it covers, in position order; the clusters never decrease.
 fn cluster_starts(clusters: &[u32], length: usize, out: &mut Vec<(u32, usize, usize)>) {
     out.clear();
     let mut index = 0;
@@ -1045,7 +1045,7 @@ impl Finds {
     }
 }
 
-/// Calls `found` with each substitution of a text's two runs, whose glyph names differ, in position order (`diff_units.substitutions`): each code point position that starts a cluster in both runs where the two clusters' first glyphs differ or cover different spans, as its cell change and the (before, after) left glyph pair it is seen after. `starts` is scratch.
+/// Calls `found` with each substitution of a text's two runs, whose glyph names differ, in position order: each code point position that starts a cluster in both runs where the two clusters' first glyphs differ or cover different spans, as its cell change and the (before, after) left glyph pair it is seen after. `starts` is scratch.
 fn substitutions(
     scan: &Scan,
     runs: &[Run; 2],
@@ -1519,7 +1519,7 @@ pub struct CellAnswer {
     pub lefts: Vec<(String, String)>,
 }
 
-/// One letter's quiet record of an answer (`diff_units._QuietRecord`).
+/// One letter's quiet record of an answer: its unattributed text, quiet certificate, quiet text and least certificate, each a text or none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuietAnswer {
     pub rune: String,
@@ -2517,6 +2517,70 @@ mod tests {
         assert_eq!(sweep_size(47, usize::MAX), None);
     }
 
+    /// A text's substitutions are its positions where both runs start a cluster and the two glyphs differ, each as its cell change and the left glyph it is seen after in each run: ·Tea losing its entry extension after ·Day is one, and two runs that are one have none. Where the after font forms the ·Day+Utter ligature at the text's start, the rune is the ligature's, whose cluster covers more, and the left glyph is the run's edge on both sides.
+    #[test]
+    fn substitutions_name_every_position_whose_glyph_differs() {
+        let order = order_of(&[
+            "qsDay.full",
+            "qsTea.half.en-y5.en-ext-1",
+            "qsTea.half.en-y5",
+            "qsMay.loop",
+            "qsDay_qsUtter.full",
+            "qsUtter.mono",
+            "qsTea.half",
+        ]);
+        let scan = Scan::new(&Request {
+            glyphs: [order.clone(), order],
+            unlike: Vec::new(),
+            alphabet: Vec::new(),
+            context: 0,
+            configs: Vec::new(),
+        })
+        .expect("a prepared request");
+        let run = |names: &[&str], clusters: &[u32]| Run {
+            names: names.iter().map(|name| scan.names.ids[*name]).collect(),
+            clusters: clusters.to_vec(),
+            positions: vec![(0, 0, 100); names.len()],
+        };
+        let found = |runs: [Run; 2]| {
+            let mut starts = Default::default();
+            let mut cells = Vec::new();
+            substitutions(&scan, &runs, 3, &mut starts, |cell, (before, after)| {
+                cells.push(
+                    [cell.rune, before, after, cell.old, cell.new]
+                        .map(|id| scan.names.name(id).to_owned()),
+                );
+            });
+            cells
+        };
+        let extended = ["qsDay.full", "qsTea.half.en-y5.en-ext-1", "qsMay.loop"];
+        let plain = ["qsDay.full", "qsTea.half.en-y5", "qsMay.loop"];
+        assert_eq!(
+            found([run(&extended, &[0, 1, 2]), run(&plain, &[0, 1, 2])]),
+            [[
+                "qsTea",
+                "qsDay.full",
+                "qsDay.full",
+                "qsTea.half.en-y5.en-ext-1",
+                "qsTea.half.en-y5"
+            ]]
+        );
+        assert!(found([run(&extended, &[0, 1, 2]), run(&extended, &[0, 1, 2])]).is_empty());
+        assert_eq!(
+            found([
+                run(&["qsDay.full", "qsUtter.mono", "qsTea.half"], &[0, 1, 2]),
+                run(&["qsDay_qsUtter.full", "qsTea.half"], &[0, 2]),
+            ]),
+            [[
+                "qsDay_qsUtter",
+                EDGE,
+                EDGE,
+                "qsDay.full",
+                "qsDay_qsUtter.full"
+            ]]
+        );
+    }
+
     /// Each cluster's first glyph and the code points it covers, the last cluster's reaching the text's end.
     #[test]
     fn a_cluster_starts_at_its_first_glyph_and_covers_up_to_the_next() {
@@ -2879,7 +2943,7 @@ mod tests {
         }
     }
 
-    /// A shaped run is refused, naming the configuration, the text and the font, for a nonzero y advance, a cluster below the one before it, and a glyph id outside the font's glyph order, which `Shaper.shape` and `Shaper.glyph_name` each raise on; a run with none of them is read into glyph names.
+    /// A shaped run is refused, naming the configuration, the text and the font, for a nonzero y advance, a cluster below the one before it, and a glyph id outside the font's glyph order; a run with none of them is read into glyph names.
     #[test]
     fn a_run_shaper_shape_refuses_is_refused() {
         let scan = Scan::new(&request(

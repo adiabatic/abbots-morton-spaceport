@@ -1,11 +1,11 @@
 //! Tests of `ams-sweep review-corpus` through its command line: arguments and a request in; exit status, the answer on stdout, stderr and the output directory out. The unit tests in `src/review_corpus.rs`, `src/review_fragment.rs`, `src/review_units.rs` and `src/review_ink.rs` call the build's parts as functions; these check what only a process shows: a usage mistake exits 2, an input the subcommand refuses exits 1 with one line on stderr, and a clean build writes its corpus, its one answer line and nothing on stderr.
 //!
-//! The golden inputs (`tests/fixtures/review-corpus/`, which `tests/fixtures/make_review_corpus.py` writes and says the cases of) are a snapshot that holds no configuration and a build with no tables, whose fonts and kern tables differ, so the corpus holds glyph units and kern units and no table's; `engine/test_review_corpus.py` holds the Python build of the same inputs to the golden corpus under `tests/fixtures/review-corpus/golden/`. A corpus that changes on purpose is written again from the crate's own: `AMS_WRITE_CORPUS_GOLDEN=1 cargo test --manifest-path engine/sweep-rs/Cargo.toml --test review_corpus the_crate_writes_the_golden_corpus` writes the golden manifest and shards instead of comparing them, so the change shows in their diff.
+//! The golden inputs (`tests/fixtures/review-corpus/`, which `tests/fixtures/make_review_corpus.py` writes and says the cases of) are a snapshot that holds no configuration and a build with no tables, whose fonts and kern tables differ, so the corpus holds glyph units and kern units and no table's, and the golden corpus under `tests/fixtures/review-corpus/golden/` is the corpus the build writes of them. It was first written from the crate's corpus while the Python build the crate replaced still ran, and the two wrote it byte for byte alike. Only the binary writes it now, so a corpus that changes on purpose is written again from the crate's own, and the rewrite is checked against the change meant: its diff moves only what that change moves, and `engine/test_review_corpus.py`'s `test_the_build_writes_the_crates_golden_corpus` holds the corpus the Python caller builds of the same inputs to it and runs the Python contract checker (`build.check_output_dir`) over it. To write it again: `AMS_WRITE_CORPUS_GOLDEN=1 cargo test --manifest-path engine/sweep-rs/Cargo.toml --test review_corpus the_crate_writes_the_golden_corpus` writes the golden manifest and shards instead of comparing them, so the change shows in their diff.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The binary Cargo built for this crate.
 const SWEEP: &str = env!("CARGO_BIN_EXE_ams-sweep");
@@ -88,6 +88,7 @@ fn request(root: &Path, snapshot: bool) -> serde_json::Value {
         "batch_size": 300,
         "alphabet": ALPHABET.as_slice(),
         "repo_head": "unknown",
+        "commit": null,
         "inputs_fingerprint": {"font_inputs": "font-inputs", "review_code": "review-code", "static": "static"},
         "resolved": {
             "snapshot": snapshot.then(|| word(&root.join("snapshot"))),
@@ -143,6 +144,7 @@ fn a_usage_mistake_exits_2() {
         &["-", "--threads=0"],
         &["-", "--threads=2", "--threads=3"],
         &["-", "--spec=spec.json"],
+        &["-", "--lifeline="],
     ] {
         let output = run(arguments, None);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
@@ -164,6 +166,13 @@ fn a_request_it_does_not_read_is_refused_on_one_line() {
     gone["snapshot"] = serde_json::json!(word(&root.join("no-snapshot")));
     gone["resolved"]["snapshot"] = gone["snapshot"].clone();
     assert!(refused(&run(&["-"], Some(&gone.to_string()))).contains("snapshot.json"));
+    std::fs::write(root.join("new/kern.tsv"), "not a kern table\n").expect("a kern table writes");
+    let kern = refused(&run(&["-"], Some(&request(&root, true).to_string())));
+    assert!(
+        kern.contains("kern.tsv")
+            && kern.contains("rebuild it with `uv run python -m engine.pipeline.run_build`"),
+        "{kern}"
+    );
 }
 
 /// The corpus the crate builds of the golden inputs is the golden corpus, or, with [`WRITE_GOLDEN`] set, is written as it; its fonts are the inputs, its static files the app's but the dot file, beside the placeholder page; and the answer is one line.
@@ -227,7 +236,80 @@ fn the_crate_writes_the_golden_corpus() {
     );
 }
 
-/// A build over a corpus already there deletes the shards no class lists, names them in its answer, and leaves a file that is not a shard; with no snapshot, the corpus holds no unit and both fonts are the new one.
+/// A build appends what each font and static copy did to the counts file `AMS_OUTPUT_COUNTS` names, as `output_sink` counts a copy: every copy into an empty directory changes its target, and a second build over it keeps every one, the placeholder page among them, each left with its modification time; a counts file that is not there is not made. The commit the request names is the baseline's.
+#[test]
+fn a_build_counts_its_copies_and_records_the_commit() {
+    let root = inputs("counts");
+    let counts = root.join("counts.tsv");
+    std::fs::write(&counts, "").expect("the counts file is makeable");
+    let mut request = request(&root, true);
+    request["commit"] = serde_json::json!("a46962322a6d2a671b17ccb26832af47389fd4c0");
+    let build = |counts: &Path| {
+        let mut child = Command::new(SWEEP)
+            .args(["review-corpus", "-"])
+            .env("AMS_OUTPUT_COUNTS", counts)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the binary starts");
+        child
+            .stdin
+            .take()
+            .expect("piped")
+            .write_all(request.to_string().as_bytes())
+            .expect("the request writes");
+        let output = child.wait_with_output().expect("the binary runs");
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    };
+    let size = |path: &str| {
+        std::fs::metadata(root.join(path))
+            .expect("a copied file")
+            .len()
+    };
+    build(&counts);
+    let copies = [
+        size("snapshot/Senior-Regular.otf"),
+        size("new/Senior-Regular.otf"),
+        size("static/app.js"),
+        size("static/sub/style.css"),
+        size("out/index.html"),
+    ];
+    let first: Vec<String> = copies
+        .iter()
+        .map(|bytes| format!("changed\t{bytes}"))
+        .collect();
+    let font_time = || {
+        std::fs::metadata(root.join("out/fonts/after.otf"))
+            .and_then(|meta| meta.modified())
+            .expect("the copy's time reads")
+    };
+    let copied_at = font_time();
+    build(&counts);
+    assert_eq!(font_time(), copied_at);
+    let second: Vec<String> = copies
+        .iter()
+        .map(|bytes| format!("kept\t{bytes}"))
+        .collect();
+    let read = text(&std::fs::read(&counts).expect("the counts file reads"));
+    assert_eq!(
+        read.lines().collect::<Vec<_>>(),
+        [first, second].concat(),
+        "{read}"
+    );
+    build(&root.join("gone.tsv"));
+    assert!(!root.join("gone.tsv").exists());
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.join("out/manifest.json")).expect("the manifest reads"),
+    )
+    .expect("the manifest is JSON");
+    assert_eq!(
+        manifest["baseline"]["commit"],
+        "a46962322a6d2a671b17ccb26832af47389fd4c0"
+    );
+}
+
+/// A build over a corpus already there deletes the shards no class lists, names them in its answer, leaves a file that is not a shard, and puts the font over a copy of other bytes; with no snapshot, the corpus holds no unit and both fonts are the new one.
 #[test]
 fn a_build_prunes_the_shards_of_classes_that_are_gone() {
     let root = inputs("pruned");
@@ -235,6 +317,8 @@ fn a_build_prunes_the_shards_of_classes_that_are_gone() {
     for name in ["joins.json", ".old.json", "notes.txt"] {
         std::fs::write(root.join("out/units").join(name), "[]\n").expect("a stale file writes");
     }
+    std::fs::create_dir_all(root.join("out/fonts")).expect("the fonts directory is makeable");
+    std::fs::write(root.join("out/fonts/before.otf"), "not a font\n").expect("a stale copy writes");
     let output = run(&["-"], Some(&request(&root, false).to_string()));
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let answer: serde_json::Value =
@@ -250,4 +334,48 @@ fn a_build_prunes_the_shards_of_classes_that_are_gone() {
         std::fs::read(root.join("out/fonts/before.otf")).expect("a copy reads"),
         std::fs::read(root.join("new/Senior-Regular.otf")).expect("the font reads")
     );
+}
+
+/// With `--lifeline`, the process exits with 3 as soon as the pipe it names closes, here a FIFO the test holds the one write end of, even while it still waits for its request on standard input, which the test holds open throughout; it answers nothing and writes no manifest.
+#[test]
+fn a_closed_lifeline_stops_the_build() {
+    let root = inputs("lifeline");
+    let fifo = root.join("lifeline");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let mut child = Command::new(SWEEP)
+        .args(["review-corpus", "-", &format!("--lifeline={}", word(&fifo))])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary starts");
+    let request = child.stdin.take().expect("piped");
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("the lifeline opens once the binary opens it");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        child.try_wait().expect("the child").is_none(),
+        "the build waits for its request"
+    );
+    drop(writer);
+    let started = Instant::now();
+    while child.try_wait().expect("the child").is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the binary outlived its lifeline"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().expect("the binary ends");
+    drop(request);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).contains("the lifeline closed"));
+    assert!(!root.join("out/manifest.json").exists());
 }
