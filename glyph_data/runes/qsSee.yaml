@@ -179,7 +179,17 @@ policy:
       left:
         family: qsYe
         bitmap: climbing-loop
-  contract: []
+  contract:
+  - stance: normal
+    entry: baseline
+    by: 1
+    when:
+      left: {family: qsNo}
+  - stance: curled-over
+    entry: baseline
+    by: 1
+    when:
+      left: {family: qsNo}
   resolve: []
   groups: {}
 kern:
