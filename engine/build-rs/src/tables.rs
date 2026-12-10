@@ -9,6 +9,8 @@
 //! - `cited_provenance`, a list of strings;
 //! - each of `table.BESIDE_KEYS` the line holds, a list of labels, kept sorted with no repeat, as `table._windows_of` keeps a `frozenset`; a key the line lacks is absent, as `None` is there.
 //!
+//! When the emission reads the tables too ([`crate::emit`]), the reader also keeps what the settlement lookup is emitted from ([`Shipping`]): every rule whole, its labels interned in one [`Labels`] pool shared by every configuration, `fold_order` (a list of configuration names) and `buckets` (a list of counts), each empty where the line lacks it, as `table._windows_of` reads them with a default, and `deep_classes`, each `[token, [member, …]]`. A label must be printable ASCII with no space, quotation mark or backslash, since it is written into the feature text as a glyph name and into the emitter's messages as Python's `repr`, and a slot that is a list is never empty, since `artifacts::write_windows` writes an empty slot as null; the reader refuses either.
+//!
 //! The values of every other key are skipped unread.
 //!
 //! **The join table** (`joins-<config>.tsv`) is read by the kernel's reader (`ams_kernel::artifacts::read_join_tsv`), which the kern stage's own collection reads it with, and must name the configuration.
@@ -16,7 +18,7 @@
 use std::path::Path;
 
 use ams_kernel::fold::JoinTable;
-use ams_kernel::hash::HashSet;
+use ams_kernel::hash::{HashMap, HashSet};
 use ams_kernel::kern_input::{BESIDE_KEYS, KernCell};
 use serde_json::{Map, Value};
 use sha2::Digest as _;
@@ -74,6 +76,88 @@ pub struct Table {
     pub cited: HashSet<String>,
     /// How many rules the head holds.
     pub rules: usize,
+}
+
+/// Glyph labels interned to small integers, so the rules of every configuration hold each label's text once.
+#[derive(Debug, Default)]
+pub struct Labels {
+    ids: HashMap<String, u32>,
+    names: Vec<String>,
+    /// Whether each label has been read as a glyph label and admitted ([`admissible_label`]); a provenance string shares the pool and is not checked.
+    admitted: Vec<bool>,
+}
+
+impl Labels {
+    /// The label's integer, minted on first sight.
+    pub fn intern(&mut self, text: &str) -> u32 {
+        if let Some(&id) = self.ids.get(text) {
+            return id;
+        }
+        let id = u32::try_from(self.names.len()).expect("far fewer than four billion labels");
+        self.names.push(text.to_owned());
+        self.admitted.push(false);
+        self.ids.insert(text.to_owned(), id);
+        id
+    }
+
+    /// The glyph label's integer, the label checked ([`admissible_label`]) the first time it is read as a glyph label, whatever the pool held it as before; `None` for a label the check refuses.
+    pub fn intern_glyph(&mut self, text: &str) -> Option<u32> {
+        if let Some(&id) = self.ids.get(text)
+            && self.admitted[id as usize]
+        {
+            return Some(id);
+        }
+        if !admissible_label(text) {
+            return None;
+        }
+        let id = self.intern(text);
+        self.admitted[id as usize] = true;
+        Some(id)
+    }
+
+    /// The label's integer, if it has been interned.
+    pub fn get(&self, text: &str) -> Option<u32> {
+        self.ids.get(text).copied()
+    }
+
+    /// The text of label `id`.
+    pub fn name(&self, id: u32) -> &str {
+        &self.names[id as usize]
+    }
+
+    /// How many labels the pool holds.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+}
+
+/// Whether `label` is a label the reader admits: printable ASCII with no space, quotation mark or backslash.
+pub fn admissible_label(label: &str) -> bool {
+    !label.is_empty()
+        && label
+            .bytes()
+            .all(|byte| (b'!'..=b'~').contains(&byte) && !matches!(byte, b'\'' | b'"' | b'\\'))
+}
+
+/// One rule of a head, as `table.Rule` holds it, its labels interned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub input: u32,
+    /// The backtrack and the four lookahead slots, in that order, each its members in the head's order or `None`.
+    pub slots: [Option<Box<[u32]>>; 5],
+    pub outcome: u32,
+    pub provenance: Box<[u32]>,
+    pub joint: bool,
+}
+
+/// What the emission reads of a head beside what the glyph chain keeps, as the module docstring says.
+#[derive(Debug, Default)]
+pub struct Shipping {
+    pub rules: Vec<Rule>,
+    pub fold_order: Vec<String>,
+    pub buckets: Vec<u64>,
+    pub deep_classes: Vec<(String, Vec<String>)>,
 }
 
 fn shape(value: &Value) -> &'static str {
@@ -231,8 +315,12 @@ fn head_line(paths: &TablePaths, inputs: &str) -> Result<String, String> {
     Ok(line)
 }
 
-/// Reads one configuration's tables, as the module docstring says: what its head line holds, and its join table. `inputs` is the stamp the build's heads must carry.
-pub fn read_table(paths: &TablePaths, inputs: &str) -> Result<(Table, JoinTable), String> {
+/// Reads one configuration's tables, as the module docstring says: what its head line holds, and its join table. `inputs` is the stamp the build's heads must carry. With `labels`, it also keeps what the emission reads ([`Shipping`]), its labels interned there.
+pub fn read_table(
+    paths: &TablePaths,
+    inputs: &str,
+    labels: Option<&mut Labels>,
+) -> Result<(Table, JoinTable, Option<Shipping>), String> {
     let line = head_line(paths, inputs)?;
     let head_file = paths.head_file.as_str();
     let Some(body) = line.strip_suffix('\n').filter(|body| !body.contains('\n')) else {
@@ -243,10 +331,17 @@ pub fn read_table(paths: &TablePaths, inputs: &str) -> Result<(Table, JoinTable)
     };
     let at = |error: String| format!("{head_file}: the head line {error}");
     let mut reader = serde_json::Deserializer::from_str(payload);
-    let read = serde::Deserializer::deserialize_map(&mut reader, head_line::LineVisitor)
-        .and_then(|read| reader.end().map(|()| read))
-        .map_err(|error| at(format!("does not read: {error}")))?;
+    let mut read = serde::Deserializer::deserialize_map(
+        &mut reader,
+        head_line::LineVisitor {
+            labels,
+            line: head_line::Line::default(),
+        },
+    )
+    .and_then(|read| reader.end().map(|()| read))
+    .map_err(|error| at(format!("does not read: {error}")))?;
     drop(line);
+    let shipping = read.shipping.take();
     if let Some(missing) = HEAD_LINE_KEYS
         .iter()
         .find(|key| !read.keys.iter().any(|seen| seen == *key))
@@ -297,7 +392,7 @@ pub fn read_table(paths: &TablePaths, inputs: &str) -> Result<(Table, JoinTable)
         cited: cited_all,
         rules: rules.count,
     };
-    Ok((table, joins))
+    Ok((table, joins, shipping))
 }
 
 /// The position of `key` in [`BESIDE_KEYS`].
@@ -305,16 +400,19 @@ fn beside_position(key: &str) -> Option<usize> {
     BESIDE_KEYS.iter().position(|known| *known == key)
 }
 
-/// The head line read as it streams, keeping only what the glyph chain reads: a configuration's line is megabytes of JSON, mostly rules whose slots list every member, and a tree of it would hold several times that.
+/// The head line read as it streams, keeping only what its reader reads: a configuration's line is megabytes of JSON, mostly rules whose slots list every member, and a tree of it would hold several times that.
 mod head_line {
     use std::fmt;
 
+    use ams_kernel::hash::HashSet;
     use ams_kernel::kern_input::KernCell;
-    use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+    use serde::de::{
+        self, Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
+    };
 
-    use super::beside_position;
+    use super::{Labels, Rule, Shipping, beside_position};
 
-    /// The keys the line held, in order, and the values the glyph chain reads.
+    /// The keys the line held, in order, and the values its reader reads.
     #[derive(Default)]
     pub struct Line {
         pub keys: Vec<String>,
@@ -324,12 +422,17 @@ mod head_line {
         pub rules: Option<Rules>,
         pub cited: Option<Vec<String>>,
         pub beside: [Option<Vec<String>>; 6],
+        /// What the emission reads, when the reader was handed a label pool.
+        pub shipping: Option<Shipping>,
     }
 
-    /// Reads the line's object, refusing a key it holds twice and skipping the values of the keys the glyph chain does not read.
-    pub struct LineVisitor;
+    /// Reads the line's object, refusing a key it holds twice and skipping the values of the keys its reader does not read. With `labels`, it keeps the rules whole and the keys only the emission reads.
+    pub struct LineVisitor<'l> {
+        pub labels: Option<&'l mut Labels>,
+        pub line: Line,
+    }
 
-    impl<'de> Visitor<'de> for LineVisitor {
+    impl<'de> Visitor<'de> for LineVisitor<'_> {
         type Value = Line;
 
         fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -337,21 +440,48 @@ mod head_line {
         }
 
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Line, A::Error> {
-            let mut line = Line::default();
+            let LineVisitor {
+                mut labels,
+                mut line,
+            } = self;
+            if labels.is_some() {
+                line.shipping = Some(Shipping::default());
+            }
             while let Some(key) = map.next_key::<String>()? {
                 if line.keys.contains(&key) {
                     return Err(de::Error::custom(format!("holds {key:?} twice")));
                 }
-                match key.as_str() {
-                    "config" => line.config = Some(map.next_value()?),
-                    "inputs" => line.inputs = Some(map.next_value()?),
-                    "cells" => {
+                match (key.as_str(), line.shipping.as_mut()) {
+                    ("config", _) => line.config = Some(map.next_value()?),
+                    ("inputs", _) => line.inputs = Some(map.next_value()?),
+                    ("cells", _) => {
                         let cells: Vec<Cell> = map.next_value()?;
                         line.cells = Some(cells.into_iter().map(|cell| cell.0).collect());
                     }
-                    "rules" => line.rules = Some(map.next_value()?),
-                    "cited_provenance" => line.cited = Some(map.next_value()?),
-                    other => match beside_position(other) {
+                    ("rules", Some(shipping)) => {
+                        let pool = labels.as_deref_mut().expect("a pool keeps the rules");
+                        let kept = map.next_value_seed(KeptRules { labels: &mut *pool })?;
+                        let cited: HashSet<u32> = kept
+                            .iter()
+                            .flat_map(|rule| rule.provenance.iter().copied())
+                            .collect();
+                        line.rules = Some(Rules {
+                            count: kept.len(),
+                            provenance: cited
+                                .into_iter()
+                                .map(|id| pool.name(id).to_owned())
+                                .collect(),
+                        });
+                        shipping.rules = kept;
+                    }
+                    ("rules", None) => line.rules = Some(map.next_value()?),
+                    ("cited_provenance", _) => line.cited = Some(map.next_value()?),
+                    ("fold_order", Some(shipping)) => shipping.fold_order = map.next_value()?,
+                    ("buckets", Some(shipping)) => shipping.buckets = map.next_value()?,
+                    ("deep_classes", Some(shipping)) => {
+                        shipping.deep_classes = map.next_value()?;
+                    }
+                    (other, _) => match beside_position(other) {
                         Some(position) => line.beside[position] = Some(map.next_value()?),
                         None => {
                             map.next_value::<IgnoredAny>()?;
@@ -402,7 +532,7 @@ mod head_line {
 
                 fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Rules, A::Error> {
                     let mut rules = Rules::default();
-                    while let Some(rule) = seq.next_element::<Rule>()? {
+                    while let Some(rule) = seq.next_element::<RuleProvenance>()? {
                         rules.count += 1;
                         rules.provenance.extend(rule.0);
                     }
@@ -414,19 +544,22 @@ mod head_line {
     }
 
     /// One rule's provenance.
-    struct Rule(Vec<String>);
+    struct RuleProvenance(Vec<String>);
 
-    impl<'de> Deserialize<'de> for Rule {
+    impl<'de> Deserialize<'de> for RuleProvenance {
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             struct RuleVisitor;
             impl<'de> Visitor<'de> for RuleVisitor {
-                type Value = Rule;
+                type Value = RuleProvenance;
 
                 fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                     formatter.write_str("a rule's nine fields")
                 }
 
-                fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Rule, A::Error> {
+                fn visit_seq<A: SeqAccess<'de>>(
+                    self,
+                    mut seq: A,
+                ) -> Result<RuleProvenance, A::Error> {
                     let short = |read: usize| de::Error::invalid_length(read, &RuleVisitor);
                     seq.next_element::<AnyString>()?.ok_or_else(|| short(0))?;
                     for read in 1..6 {
@@ -439,7 +572,7 @@ mod head_line {
                     if seq.next_element::<IgnoredAny>()?.is_some() {
                         return Err(de::Error::invalid_length(10, &RuleVisitor));
                     }
-                    Ok(Rule(provenance))
+                    Ok(RuleProvenance(provenance))
                 }
             }
             deserializer.deserialize_seq(RuleVisitor)
@@ -464,6 +597,213 @@ mod head_line {
                 }
             }
             deserializer.deserialize_str(StringVisitor)
+        }
+    }
+
+    /// Every rule whole, in the line's order, each read as [`RuleProvenance`] checks it.
+    struct KeptRules<'l> {
+        labels: &'l mut Labels,
+    }
+
+    impl<'de> DeserializeSeed<'de> for KeptRules<'_> {
+        type Value = Vec<Rule>;
+
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Vec<Rule>, D::Error> {
+            deserializer.deserialize_seq(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for KeptRules<'_> {
+        type Value = Vec<Rule>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a list of rules")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<Rule>, A::Error> {
+            let labels = self.labels;
+            let mut rules = Vec::new();
+            while let Some(rule) = seq.next_element_seed(KeptRule {
+                labels: &mut *labels,
+            })? {
+                rules.push(rule);
+            }
+            Ok(rules)
+        }
+    }
+
+    /// One rule whole.
+    struct KeptRule<'l> {
+        labels: &'l mut Labels,
+    }
+
+    impl<'de> DeserializeSeed<'de> for KeptRule<'_> {
+        type Value = Rule;
+
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Rule, D::Error> {
+            deserializer.deserialize_seq(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for KeptRule<'_> {
+        type Value = Rule;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a rule's nine fields")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Rule, A::Error> {
+            let labels = self.labels;
+            let short = |read: usize| de::Error::invalid_length(read, &"a rule's nine fields");
+            let input = seq
+                .next_element_seed(Label {
+                    labels: &mut *labels,
+                    glyph: true,
+                })?
+                .ok_or_else(|| short(0))?;
+            let mut slots: [Option<Box<[u32]>>; 5] = Default::default();
+            for (read, slot) in (1..6).zip(slots.iter_mut()) {
+                *slot = seq
+                    .next_element_seed(Slot {
+                        labels: &mut *labels,
+                    })?
+                    .ok_or_else(|| short(read))?;
+            }
+            let outcome = seq
+                .next_element_seed(Label {
+                    labels: &mut *labels,
+                    glyph: true,
+                })?
+                .ok_or_else(|| short(6))?;
+            let provenance = seq
+                .next_element_seed(LabelList {
+                    labels: &mut *labels,
+                    glyph: false,
+                })?
+                .ok_or_else(|| short(7))?;
+            let joint = seq.next_element::<bool>()?.ok_or_else(|| short(8))?;
+            if seq.next_element::<IgnoredAny>()?.is_some() {
+                return Err(de::Error::invalid_length(10, &"a rule's nine fields"));
+            }
+            Ok(Rule {
+                input,
+                slots,
+                outcome,
+                provenance: provenance.into_boxed_slice(),
+                joint,
+            })
+        }
+    }
+
+    /// A label, interned; a glyph label must be one [`super::admissible_label`] admits ([`Labels::intern_glyph`]), a provenance string any string.
+    struct Label<'l> {
+        labels: &'l mut Labels,
+        glyph: bool,
+    }
+
+    impl<'de> DeserializeSeed<'de> for Label<'_> {
+        type Value = u32;
+
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<u32, D::Error> {
+            deserializer.deserialize_str(self)
+        }
+    }
+
+    impl Visitor<'_> for Label<'_> {
+        type Value = u32;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a string")
+        }
+
+        fn visit_str<E: de::Error>(self, text: &str) -> Result<u32, E> {
+            if !self.glyph {
+                return Ok(self.labels.intern(text));
+            }
+            self.labels.intern_glyph(text).ok_or_else(|| {
+                E::custom(format!(
+                    "names the label {text:?}, which is not printable ASCII free of spaces, quotation marks and backslashes, as every glyph name is"
+                ))
+            })
+        }
+    }
+
+    /// A list of labels.
+    struct LabelList<'l> {
+        labels: &'l mut Labels,
+        glyph: bool,
+    }
+
+    impl<'de> DeserializeSeed<'de> for LabelList<'_> {
+        type Value = Vec<u32>;
+
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Vec<u32>, D::Error> {
+            deserializer.deserialize_seq(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for LabelList<'_> {
+        type Value = Vec<u32>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a list of strings")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u32>, A::Error> {
+            let labels = self.labels;
+            let mut ids = Vec::new();
+            while let Some(id) = seq.next_element_seed(Label {
+                labels: &mut *labels,
+                glyph: self.glyph,
+            })? {
+                ids.push(id);
+            }
+            Ok(ids)
+        }
+    }
+
+    /// A slot: null, or a list of at least one glyph label.
+    struct Slot<'l> {
+        labels: &'l mut Labels,
+    }
+
+    impl<'de> DeserializeSeed<'de> for Slot<'_> {
+        type Value = Option<Box<[u32]>>;
+
+        fn deserialize<D: Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Option<Box<[u32]>>, D::Error> {
+            deserializer.deserialize_option(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for Slot<'_> {
+        type Value = Option<Box<[u32]>>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("null or a list of labels")
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D: Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            let members = LabelList {
+                labels: self.labels,
+                glyph: true,
+            }
+            .deserialize(deserializer)?;
+            if members.is_empty() {
+                return Err(de::Error::custom(
+                    "holds a rule whose slot is an empty list, which the kernel writes as null",
+                ));
+            }
+            Ok(Some(members.into_boxed_slice()))
         }
     }
 }
@@ -522,7 +862,9 @@ mod tests {
     /// The cells come once each in the head's order, the beside lists sorted with no repeat and absent where the head lacks them, the cited provenance with every rule's, and the join rows.
     #[test]
     fn a_head_reads_as_the_glyph_chain_keeps_it() {
-        let (table, joins) = read_table(&written("whole", LINE, "stamp"), "stamp").expect("reads");
+        let (table, joins, shipping) =
+            read_table(&written("whole", LINE, "stamp"), "stamp", None).expect("reads");
+        assert!(shipping.is_none());
         assert_eq!(table.cells.len(), 2);
         assert_eq!(table.cells[1].adjustments, ["locked"]);
         assert_eq!(table.beside[0], Some(vec!["a".to_owned(), "b".to_owned()]));
@@ -539,7 +881,7 @@ mod tests {
     #[test]
     fn a_table_the_build_never_left_is_refused() {
         let refusal = |name: &str, line: &str, stamp: &str| {
-            read_table(&written(name, line, stamp), "stamp").expect_err("refused")
+            read_table(&written(name, line, stamp), "stamp", None).expect_err("refused")
         };
         assert!(
             refusal("stamp", LINE, "other")
@@ -581,8 +923,80 @@ mod tests {
         );
         let paths = written("digest", LINE, "stamp");
         std::fs::write(&paths.head_file, gzip::pack(b"other\n")).expect("writable");
-        assert!(read_table(&paths, "stamp").expect_err("refused").ends_with(
-            "is not the head file its head records: the build that wrote it never committed"
-        ));
+        assert!(
+            read_table(&paths, "stamp", None)
+                .expect_err("refused")
+                .ends_with(
+                    "is not the head file its head records: the build that wrote it never committed"
+                )
+        );
+    }
+
+    /// With a label pool, each rule is kept whole with its labels interned once across tables, the fold order, the buckets and the deep classes beside them, each empty where the head lacks it; the glyph chain's own reading is the same.
+    #[test]
+    fn a_head_read_for_the_emission_keeps_every_rule_whole() {
+        let line = LINE.replace(
+            "\"deep_classes\":[]",
+            "\"deep_classes\":[[\"#C1\",[\"a\",\"b\"]]],\"fold_order\":[\"default\",\"ss03\"],\"buckets\":[2]",
+        );
+        let mut labels = Labels::default();
+        let (table, _joins, shipping) =
+            read_table(&written("kept", &line, "stamp"), "stamp", Some(&mut labels))
+                .expect("reads");
+        let shipping = shipping.expect("kept");
+        assert_eq!(table.rules, 1);
+        let mut cited: Vec<&String> = table.cited.iter().collect();
+        cited.sort();
+        assert_eq!(cited, ["c", "p", "q"]);
+        let rule = &shipping.rules[0];
+        assert_eq!(labels.name(rule.input), "qsIt");
+        assert_eq!(rule.slots[0], None);
+        let look1: Vec<&str> = rule.slots[1]
+            .as_deref()
+            .expect("a slot")
+            .iter()
+            .map(|id| labels.name(*id))
+            .collect();
+        assert_eq!(look1, ["a", "b"]);
+        assert_eq!((labels.name(rule.outcome), rule.joint), ("out", false));
+        assert_eq!(rule.provenance.len(), 2);
+        assert_eq!(shipping.fold_order, ["default", "ss03"]);
+        assert_eq!(shipping.buckets, [2]);
+        assert_eq!(
+            shipping.deep_classes,
+            [("#C1".to_owned(), vec!["a".to_owned(), "b".to_owned()])]
+        );
+        let (_, _, bare) =
+            read_table(&written("bare", LINE, "stamp"), "stamp", Some(&mut labels)).expect("reads");
+        let bare = bare.expect("kept");
+        assert!(bare.fold_order.is_empty() && bare.buckets.is_empty());
+        assert_eq!(bare.rules[0].input, rule.input);
+    }
+
+    /// A slot that is an empty list and a glyph label the feature text could not carry are refused by name.
+    #[test]
+    fn a_rule_the_kernel_never_writes_is_refused_for_the_emission() {
+        let mut labels = Labels::default();
+        let mut refusal = |name: &str, line: &str| {
+            read_table(&written(name, line, "stamp"), "stamp", Some(&mut labels))
+                .expect_err("refused")
+        };
+        assert!(
+            refusal("empty", &LINE.replace("[\"a\",\"b\"],null", "[],null"))
+                .contains("holds a rule whose slot is an empty list")
+        );
+        assert!(
+            refusal("spaced", &LINE.replace("\"out\"", "\"o t\""))
+                .contains("names the label \"o t\", which is not printable ASCII")
+        );
+        // A glyph label that a rule's provenance spelled first is checked all the same.
+        let first_as_provenance = LINE.replace(
+            "[\"qsIt\",null,[\"a\",\"b\"],null,null,null,\"out\",[\"p\",\"q\"],false]",
+            "[\"qsIt\",null,[\"a\"],null,null,null,\"out\",[\"\u{b7}x\"],false],[\"qsIt\",null,[\"\u{b7}x\"],null,null,null,\"out\",[],false]",
+        );
+        assert!(
+            refusal("provenance-first", &first_as_provenance)
+                .contains("names the label \"\u{b7}x\", which is not printable ASCII")
+        );
     }
 }

@@ -1,0 +1,18 @@
+rename	qsTea	qsTea.ss05
+rename	qsTea.noentry	qsTea.ss05.noentry
+foreign	qsIt.ss04
+foreign	qsIt.ss04.noentry
+foreign	qsTea
+foreign	qsTea.noentry
+foreign	qsTea.ss02
+foreign	qsTea.ss02.noentry
+foreign	qsTea.ss02_ss03
+foreign	qsTea.ss02_ss03.noentry
+foreign	qsTea.ss02_ss03_ss05
+foreign	qsTea.ss02_ss03_ss05.noentry
+foreign	qsTea.ss02_ss05
+foreign	qsTea.ss02_ss05.noentry
+foreign	qsTea.ss03
+foreign	qsTea.ss03.noentry
+foreign	qsTea.ss03_ss05
+foreign	qsTea.ss03_ss05.noentry

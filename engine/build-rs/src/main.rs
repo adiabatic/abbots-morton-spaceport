@@ -1,4 +1,4 @@
-//! `ams-build` is the command-line binary of the build crate. The crate sits beside the kernel crate (`engine/kernel-rs`), which it links by path for settlement, the late-formation guard and the kern stage's resolution, and the sweep crate (`engine/sweep-rs`). It answers the two author-facing settlement questions, `explain` and `probe`, and runs the first half of the build's glyph chain, `glyph-chain`, which every build runs (`run_build._run_glyph_chain`, through `engine/pipeline/glyph_chain_exec.py`). Its manifest, lock and sources are build-side code, in the `pipeline_code` component and the tables' stamp (`fingerprint.build_crate_paths`), but not in the table build's code (`run_build.table_build_code_paths`), which no glyph-chain edit can change. `engine/pipeline/build_exec.py` builds and runs it, `python -m engine.pipeline.explain` and `engine/tools/probe.py` run its two subcommands over the rune files' dump (`build_exec.run_command_line`), `make build-build` compiles the release binary, and `make build-check` is its gate.
+//! `ams-build` is the command-line binary of the build crate. The crate sits beside the kernel crate (`engine/kernel-rs`), which it links by path for settlement, the late-formation guard and the kern stage's resolution, and the sweep crate (`engine/sweep-rs`). It answers the two author-facing settlement questions, `explain` and `probe`, and runs the first half of the build's glyph chain, `glyph-chain`, which every build runs (`run_build._run_glyph_chain`, through `engine/pipeline/glyph_chain_exec.py`), with the emission after it when a request asks for it, which no build's request does (`engine/tools/emit_exec.py` runs it). Its manifest, lock and sources are build-side code, in the `pipeline_code` component and the tables' stamp (`fingerprint.build_crate_paths`), but not in the table build's code (`run_build.table_build_code_paths`), which no glyph-chain edit can change. `engine/pipeline/build_exec.py` builds and runs it, `python -m engine.pipeline.explain` and `engine/tools/probe.py` run its two subcommands over the rune files' dump (`build_exec.run_command_line`), `make build-build` compiles the release binary, and `make build-check` is its gate.
 //!
 //! The CLI follows the kernel's: positional arguments, flags scanned by hand, and stdout carrying the answer and nothing else. Each subcommand reads an `ams-spec/1` dump (`kernel_io.write_spec`, [`ams_kernel::parse::parse_spec`]), and `explain` and `probe` settle in process ([`settle`]). The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off: the simulated prospect and the shifted follower prefer slots, which `AMS_SIMULATED_PROSPECT=0` and `AMS_FOLLOWER_PREFER_SLOTS=0` turn off for the Python side, the two command lines above included. A mode flag given twice is given once.
 //!
@@ -6,7 +6,7 @@
 //!
 //! - `ams-build explain <spec> <sequence>… [--features <list> | --features=<list>]… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each sequence under the configuration the features name, and writes each one's report ([`explain`]) and a newline, with a blank line between two reports. A sequence's positions are separated by colons, each a family's name, a boundary token's name or a code point: hexadecimal after an optional `U+` or `0x` ([`text::parse_sequence`]). A list is feature names separated by commas, an empty name skipped, and `--features` may be given more than once, its lists joined; a `--features` with a space takes the next argument as its list.
 //! - `ams-build probe <spec> <window>… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each window in every configuration [`probe::CONFIGS`] names, the settlement configurations and the isolated overlay, and writes one block per window ([`probe`]). A window is colon-separated code points, read after uppercasing ([`text::parse_window`]).
-//! - `ams-build glyph-chain <spec> <request> [--timings]` mints the build's glyphs over the tables the request names, runs the kern stage, the defect gates and the glyph-facts sidecar, writes the files the request names, and answers on stdout ([`glyph_chain`], whose docs give the request, the files, the answer and its errors). It settles nothing, so it takes no mode flag.
+//! - `ams-build glyph-chain <spec> <request> [--timings]` mints the build's glyphs over the tables the request names, runs the kern stage, the defect gates and the glyph-facts sidecar, and, when the request asks for it, the emission of the rune feature text and its read-back plan ([`emit`]), writes the files the request names, and answers on stdout ([`glyph_chain`], whose docs give the request, the files, the answer and its errors). It settles no text, and the late-formation guard the emission asks fixes its own modes, so it takes no mode flag.
 //!
 //! No subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
 //!
@@ -26,6 +26,9 @@
 #![forbid(unsafe_code)]
 
 mod defects;
+mod emit;
+mod emit_gpos;
+mod emit_gsub;
 mod explain;
 #[cfg(test)]
 mod fixture;
@@ -35,6 +38,7 @@ mod glyph_facts;
 mod gzip;
 mod kern_stage;
 mod literals;
+mod markers;
 mod mint;
 mod probe;
 mod pyjson;

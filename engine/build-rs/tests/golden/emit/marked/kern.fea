@@ -1,0 +1,35 @@
+lookup qs_kern_value_m100 {
+    pos [period quotedblleft] <0 0 -100 0>;
+} qs_kern_value_m100;
+lookup qs_kern_value_m50 {
+    pos [period qsDay_qsUtter.full qsIt.sole qsIt.sole.en-y0 qsIt.sole.locked qsIt.ss10 qsUtter.sole qsUtter.sole.en-y0 qsUtter.sole.locked qsUtter.ss10] <0 0 -50 0>;
+} qs_kern_value_m50;
+lookup qs_kern_value_p50 {
+    pos [qsIt.sole qsIt.sole.en-y0 qsIt.sole.locked qsIt.ss10] <0 0 50 0>;
+} qs_kern_value_p50;
+@qs_kern_lead_0 = [period];
+@qs_kern_follow_0_0 = [qsTea.full qsTea.full.ex-y0 qsTea.full.ex-y0.locked qsTea.full.locked qsTea.ss10];
+@qs_kern_follow_0_1 = [qsIt.sole qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsIt.sole.locked qsIt.ss10];
+@qs_kern_lead_1 = [qsDay_qsUtter.full qsUtter.sole qsUtter.sole.en-y0 qsUtter.sole.locked qsUtter.ss10];
+@qs_kern_follow_1_0 = [qsIt.sole qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsIt.sole.locked qsIt.ss10];
+@qs_kern_lead_2 = [qsIt.sole qsIt.sole.en-y0 qsIt.sole.locked qsIt.ss10];
+@qs_kern_follow_2_0 = [qsTea.full qsTea.full.ex-y0 qsTea.full.ex-y0.locked qsTea.full.locked qsTea.ss10];
+@qs_kern_follow_2_1 = [period];
+@qs_kern_lead_3 = [quotedblleft];
+@qs_kern_follow_3_0 = [qsTea.full qsTea.full.ex-y0 qsTea.full.ex-y0.locked qsTea.full.locked qsTea.ss10];
+feature kern {
+    lookup qs_kern {
+        pos @qs_kern_lead_0' lookup qs_kern_value_m100 @qs_kern_follow_0_0;
+        pos @qs_kern_lead_0' lookup qs_kern_value_m100 uni200C @qs_kern_follow_0_0;
+        pos @qs_kern_lead_0' lookup qs_kern_value_m50 @qs_kern_follow_0_1;
+        pos @qs_kern_lead_0' lookup qs_kern_value_m50 uni200C @qs_kern_follow_0_1;
+        pos @qs_kern_lead_1' lookup qs_kern_value_m50 @qs_kern_follow_1_0;
+        pos @qs_kern_lead_1' lookup qs_kern_value_m50 uni200C @qs_kern_follow_1_0;
+        pos @qs_kern_lead_2' lookup qs_kern_value_m50 @qs_kern_follow_2_0;
+        pos @qs_kern_lead_2' lookup qs_kern_value_m50 uni200C @qs_kern_follow_2_0;
+        pos @qs_kern_lead_2' lookup qs_kern_value_p50 @qs_kern_follow_2_1;
+        pos @qs_kern_lead_2' lookup qs_kern_value_p50 uni200C @qs_kern_follow_2_1;
+        pos @qs_kern_lead_3' lookup qs_kern_value_m100 @qs_kern_follow_3_0;
+        pos @qs_kern_lead_3' lookup qs_kern_value_m100 uni200C @qs_kern_follow_3_0;
+    } qs_kern;
+} kern;

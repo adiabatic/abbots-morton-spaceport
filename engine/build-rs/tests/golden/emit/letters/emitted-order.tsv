@@ -1,0 +1,67 @@
+# settlement table, config emitted
+input	backtrack	lookahead1	lookahead2	lookahead3	lookahead4	outcome	joint	provenance
+qsIt	qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1	uni200C space periodcentered	-	-	-	qsIt.sole.en-y0	-	default#0; ss03#0; ss03+ss05#0; ss05#0; ss07#0
+qsIt	qsPea.half.en-y6.ex-y5 qsPea.half.ex-y5 qsPea.half.ex-y5.locked	uni200C space periodcentered	-	-	-	qsIt.sole.en-y5	-	default#2; ss03#2; ss03+ss05#2; ss05#2; ss07#2
+qsIt	qsTea.half.ex-y5 qsTea.half.ex-y5.locked	uni200C space periodcentered	-	-	-	qsIt.sole.en-y5.en-ext-1	-	default#5; ss03#5; ss03+ss05#5; ss05#5; ss07#5
+qsIt	qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1	-	-	-	-	qsIt.sole.en-y0	-	default#1; ss03#1; ss03+ss05#1; ss05#1; ss07#1
+qsIt	qsPea.half.en-y6.ex-y5 qsPea.half.ex-y5 qsPea.half.ex-y5.locked	qsIt	-	-	-	qsIt.sole.en-y5.ex-y0.ex-ext-1	-	default#3; ss03#3; ss03+ss05#3; ss05#3; ss07#3
+qsIt	qsPea.half.en-y6.ex-y5 qsPea.half.ex-y5 qsPea.half.ex-y5.locked	-	-	-	-	qsIt.sole.en-y5	-	default#4; ss03#4; ss03+ss05#4; ss05#4; ss07#4
+qsIt	qsTea.half.ex-y5 qsTea.half.ex-y5.locked	qsIt	-	-	-	qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1	-	default#6; ss03#6; ss03+ss05#6; ss05#6; ss07#6
+qsIt	qsTea.half.ex-y5 qsTea.half.ex-y5.locked	-	-	-	-	qsIt.sole.en-y5.en-ext-1	-	default#7; ss03#7; ss03+ss05#7; ss05#7; ss07#7
+qsIt	-	uni200C space periodcentered	-	-	-	qsIt.sole	-	default#8; ss03#8; ss03+ss05#8; ss05#8; ss07#8
+qsIt	-	-	-	-	-	qsIt.sole	-	default#9; ss03#9; ss03+ss05#9; ss05#9; ss07#9
+qsIt.noentry	-	uni200C space periodcentered	-	-	-	qsIt.sole.locked	-	default#10; ss03#10; ss03+ss05#10; ss05#10; ss07#10
+qsIt.noentry	-	-	-	-	-	qsIt.sole.locked	-	default#11; ss03#11; ss03+ss05#11; ss05#11; ss07#11
+qsIt.ss04	qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1	uni200C space periodcentered	-	-	-	qsIt.sole.en-y0	-	ss04#0
+qsIt.ss04	qsPea.half.en-y6.ex-y5 qsPea.half.ex-y5 qsPea.half.ex-y5.locked	uni200C space periodcentered	-	-	-	qsIt.sole.en-y5	-	ss04#2
+qsIt.ss04	qsPea.half.en-y6.ex-y5 qsPea.half.ex-y5 qsPea.half.ex-y5.locked	qsIt.ss04	-	-	-	qsIt.sole.en-y5.ex-y0.ex-ext-1	-	ss04#3
+qsIt.ss04	qsTea.half.ex-y5 qsTea.half.ex-y5.locked	uni200C space periodcentered	-	-	-	qsIt.sole.en-y5.en-ext-1	-	ss04#5
+qsIt.ss04	qsTea.half.ex-y5 qsTea.half.ex-y5.locked	qsIt.ss04	-	-	-	qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1	-	ss04#6
+qsIt.ss04	qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1	-	-	-	-	qsIt.sole.en-y0	-	ss04#1
+qsIt.ss04	qsPea.half.en-y6.ex-y5 qsPea.half.ex-y5 qsPea.half.ex-y5.locked	-	-	-	-	qsIt.sole.en-y5	-	ss04#4
+qsIt.ss04	qsTea.half.ex-y5 qsTea.half.ex-y5.locked	-	-	-	-	qsIt.sole.en-y5.en-ext-1	-	ss04#7
+qsIt.ss04	-	uni200C space periodcentered	-	-	-	qsIt.sole	-	ss04#8
+qsIt.ss04	-	-	-	-	-	qsIt.sole	-	ss04#9
+qsIt.ss04.noentry	-	uni200C space periodcentered	-	-	-	qsIt.sole.locked	-	ss04#10
+qsIt.ss04.noentry	-	-	-	-	-	qsIt.sole.locked	-	ss04#11
+qsPea	qsPea.half.en-y6.ex-y6 qsPea.half.ex-y6 qsPea.half.ex-y6.locked	uni200C space periodcentered	-	-	-	qsPea.full.en-y6	-	default#12; ss03#12; ss03+ss05#12; ss04#12; ss05#12; ss07#12
+qsPea	qsPea.half.en-y6.ex-y6 qsPea.half.ex-y6 qsPea.half.ex-y6.locked	qsIt.ss04	-	-	-	qsPea.half.en-y6.ex-y5	-	ss04#13
+qsPea	qsPea.half.en-y6.ex-y6 qsPea.half.ex-y6 qsPea.half.ex-y6.locked	qsIt	-	-	-	qsPea.half.en-y6.ex-y5	-	default#13; ss03#13; ss03+ss05#13; ss05#13; ss07#13
+qsPea	qsPea.half.en-y6.ex-y6 qsPea.half.ex-y6 qsPea.half.ex-y6.locked	qsPea	-	-	-	qsPea.half.en-y6.ex-y6	-	default#14; ss03#14; ss03+ss05#14; ss04#14; ss05#14; ss07#14
+qsPea	qsPea.half.en-y6.ex-y6 qsPea.half.ex-y6 qsPea.half.ex-y6.locked	-	-	-	-	qsPea.full.en-y6	-	default#15; ss03#15; ss03+ss05#15; ss04#15; ss05#15; ss07#15
+qsPea	-	uni200C space periodcentered	-	-	-	qsPea.full	-	default#16; ss03#16; ss03+ss05#16; ss04#16; ss05#16; ss07#16
+qsPea	-	qsIt.ss04	-	-	-	qsPea.half.ex-y5	-	ss04#17
+qsPea	-	qsIt	-	-	-	qsPea.half.ex-y5	-	default#17; ss03#17; ss03+ss05#17; ss05#17; ss07#17
+qsPea	-	qsPea	-	-	-	qsPea.half.ex-y6	-	default#18; ss03#18; ss03+ss05#18; ss04#18; ss05#18; ss07#18
+qsPea	-	-	-	-	-	qsPea.full	-	default#19; ss03#19; ss03+ss05#19; ss04#19; ss05#19; ss07#19
+qsPea.noentry	-	uni200C space periodcentered	-	-	-	qsPea.full.locked	-	default#20; ss03#20; ss03+ss05#20; ss04#20; ss05#20; ss07#20
+qsPea.noentry	-	qsIt.ss04	-	-	-	qsPea.half.ex-y5.locked	-	ss04#21
+qsPea.noentry	-	qsIt	-	-	-	qsPea.half.ex-y5.locked	-	default#21; ss03#21; ss03+ss05#21; ss05#21; ss07#21
+qsPea.noentry	-	qsPea	-	-	-	qsPea.half.ex-y6.locked	-	default#22; ss03#22; ss03+ss05#22; ss04#22; ss05#22; ss07#22
+qsPea.noentry	-	-	-	-	-	qsPea.full.locked	-	default#23; ss03#23; ss03+ss05#23; ss04#23; ss05#23; ss07#23
+qsTea	-	uni200C space periodcentered	-	-	-	qsTea.full	-	default#24; ss04#24; ss07#24
+qsTea	-	qsIt.ss04	-	-	-	qsTea.half.ex-y5	-	ss04#25
+qsTea	-	qsIt	-	-	-	qsTea.half.ex-y5	-	default#25; ss07#25
+qsTea	-	-	-	-	-	qsTea.full	-	default#26; ss04#26; ss07#26
+qsTea.noentry	-	uni200C space periodcentered	-	-	-	qsTea.full.locked	-	default#27; ss04#27; ss07#27
+qsTea.noentry	-	qsIt.ss04	-	-	-	qsTea.half.ex-y5.locked	-	ss04#28
+qsTea.noentry	-	qsIt	-	-	-	qsTea.half.ex-y5.locked	-	default#28; ss07#28
+qsTea.noentry	-	-	-	-	-	qsTea.full.locked	-	default#29; ss04#29; ss07#29
+qsTea.ss03	-	uni200C space periodcentered	-	-	-	qsTea.full	-	ss03#24
+qsTea.ss03	-	qsIt	-	-	-	qsTea.half.ex-y5	-	ss03#25
+qsTea.ss03	-	-	-	-	-	qsTea.full	-	ss03#26
+qsTea.ss03.noentry	-	uni200C space periodcentered	-	-	-	qsTea.full.locked	-	ss03#27
+qsTea.ss03.noentry	-	qsIt	-	-	-	qsTea.half.ex-y5.locked	-	ss03#28
+qsTea.ss03.noentry	-	-	-	-	-	qsTea.full.locked	-	ss03#29
+qsTea.ss03_ss05	-	uni200C space periodcentered	-	-	-	qsTea.full	-	ss03+ss05#24
+qsTea.ss03_ss05	-	qsIt	-	-	-	qsTea.half.ex-y5	-	ss03+ss05#25
+qsTea.ss03_ss05	-	-	-	-	-	qsTea.full	-	ss03+ss05#26
+qsTea.ss03_ss05.noentry	-	uni200C space periodcentered	-	-	-	qsTea.full.locked	-	ss03+ss05#27
+qsTea.ss03_ss05.noentry	-	qsIt	-	-	-	qsTea.half.ex-y5.locked	-	ss03+ss05#28
+qsTea.ss03_ss05.noentry	-	-	-	-	-	qsTea.full.locked	-	ss03+ss05#29
+qsTea.ss05	-	uni200C space periodcentered	-	-	-	qsTea.full	-	ss05#24
+qsTea.ss05	-	qsIt	-	-	-	qsTea.half.ex-y5	-	ss05#25
+qsTea.ss05	-	-	-	-	-	qsTea.full	-	ss05#26
+qsTea.ss05.noentry	-	uni200C space periodcentered	-	-	-	qsTea.full.locked	-	ss05#27
+qsTea.ss05.noentry	-	qsIt	-	-	-	qsTea.half.ex-y5.locked	-	ss05#28
+qsTea.ss05.noentry	-	-	-	-	-	qsTea.full.locked	-	ss05#29

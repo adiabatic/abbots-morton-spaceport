@@ -10,6 +10,7 @@ use ams_kernel::hash::{HashMap, HashSet};
 use ams_kernel::kern_input::GlyphRecord;
 
 use crate::geometry::realize;
+use crate::markers::{locked, marker_features, marker_states};
 use crate::surface::{isolated_cell, resolve_cell, variation_plan};
 use crate::view::{Cell, View, cell as make_cell, checked_cell};
 
@@ -143,64 +144,6 @@ pub fn mint_cells<'c>(
     Ok(records)
 }
 
-/// Each rune's marker features, `model.ResolvedSpec.marker_features`: the sets its unlocks name, and each set one of its own policy records is gated on that no rune's unlock names, sorted.
-pub fn marker_features(view: View<'_>) -> HashMap<String, Vec<String>> {
-    let mut unlocks: Vec<(&str, Vec<&str>)> = Vec::new();
-    let mut every: HashSet<&str> = HashSet::default();
-    for (name, rune) in view.runes() {
-        let mut features = Vec::new();
-        for (_, stance) in rune.stances.iter() {
-            for unlock in &stance.surface.unlocks {
-                let feature = view.text(unlock.feature);
-                every.insert(feature);
-                features.push(feature);
-            }
-        }
-        unlocks.push((name, features));
-    }
-    let mut markers = HashMap::default();
-    for ((name, rune), (_, own)) in view.runes().zip(&unlocks) {
-        let mut features: Vec<String> = own.iter().map(|feature| (*feature).to_owned()).collect();
-        let policy = &rune.policy;
-        for record in policy
-            .refuse
-            .iter()
-            .chain(&policy.prefer)
-            .chain(&policy.extend)
-            .chain(&policy.contract)
-            .chain(&policy.resolve)
-        {
-            if let Some(feature) = record.when.feature.map(|feature| view.text(feature))
-                && !every.contains(feature)
-            {
-                features.push(feature.to_owned());
-            }
-        }
-        features.sort();
-        features.dedup();
-        if !features.is_empty() {
-            markers.insert(name.to_owned(), features);
-        }
-    }
-    markers
-}
-
-/// The marker copy names of a rune with `features`, one for each non-empty subset in mask order (bit `k` of the mask for the `k`th feature), each `<rune>.<the subset's features sorted, joined by _>`, as `qsTea.ss03_ss05`: `emit_gsub.marker_states` keyed by `model.marker_glyph_name`.
-pub fn marker_names(rune: &str, features: &[String]) -> Vec<String> {
-    let mut names = Vec::new();
-    for mask in 1usize..(1 << features.len()) {
-        let mut active: Vec<&str> = features
-            .iter()
-            .enumerate()
-            .filter(|(position, _)| mask & (1 << position) != 0)
-            .map(|(_, feature)| feature.as_str())
-            .collect();
-        active.sort_unstable();
-        names.push(format!("{rune}.{}", active.join("_")));
-    }
-    names
-}
-
 /// What [`mint_raw`] mints: the bare cmap glyphs, the copies, and each letter's ss10 copy as `(rune, copy)`.
 pub type Raw = (Records, Records, Vec<(String, String)>);
 
@@ -223,12 +166,12 @@ pub fn mint_raw(view: View<'_>) -> Result<Raw, String> {
             ss10.push((name.to_owned(), copy));
         }
         let mut live = vec![name.to_owned()];
-        for marker in marker_names(name, markers.get(name).map_or(&[][..], Vec::as_slice)) {
+        for (marker, _) in marker_states(name, markers.get(name).map_or(&[][..], Vec::as_slice)) {
             copies.push((raw_cell(&marker, Vec::new()), renamed(&record, &marker)));
             live.push(marker);
         }
         for raw in live {
-            let locked = format!("{raw}.noentry");
+            let locked = locked(&raw);
             copies.push((
                 raw_cell(name, vec!["locked".to_owned(), raw]),
                 renamed(&record, &locked),
@@ -438,16 +381,6 @@ pub fn mint<'c>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn marker_copies_name_every_subset_in_mask_order() {
-        let features = vec!["ss03".to_owned(), "ss05".to_owned()];
-        assert_eq!(
-            marker_names("qsTea", &features),
-            ["qsTea.ss03", "qsTea.ss05", "qsTea.ss03_ss05"]
-        );
-        assert!(marker_names("qsTea", &[]).is_empty());
-    }
 
     fn plain(name: &str, rows: &[&str]) -> GlyphRecord {
         GlyphRecord {

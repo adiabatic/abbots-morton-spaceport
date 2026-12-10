@@ -21,6 +21,7 @@ use ams_kernel::kern_input::{
 };
 use ams_kernel::kern_pairs::{self, BreakList, Outcome, Resolution};
 use ams_kernel::kern_records::Records as KernRecords;
+use ams_kernel::kern_sides::{Facing, Side};
 use std::collections::BTreeMap;
 
 use crate::geometry::realize;
@@ -55,6 +56,20 @@ pub struct Resolved {
     pub member_values: Vec<((usize, usize), i64)>,
     /// The resolution as `resolve-kern` answers it (`kern_pairs::answer`).
     pub answer: String,
+    /// What the kern lookup's plan reads of the resolution.
+    pub sides: KernSides,
+}
+
+/// The resolution as the kern lookup's plan reads it (`kern.KernResolution.glyph_sides` and `pairs`): each side's name and face by its index, each glyph's leading and following side, in glyph name order, and each facing pair's sides and value. A glyph's sides are those of the settled cell its glyph draws, of the kern glyph it is, or, for an ss10 copy and then a cosmetic copy, of the cell it copies wherever that cell has a side (a realized overlay source among them); a later entry under one glyph name replaces an earlier one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KernSides {
+    pub names: Vec<String>,
+    /// Whether each side leads.
+    pub leading_face: Vec<bool>,
+    pub leading: Vec<(String, usize)>,
+    pub following: Vec<(String, usize)>,
+    /// Each facing pair: its leading side, its following side and its value in pixels.
+    pub pairs: Vec<(usize, usize, i64)>,
 }
 
 /// What the stage comes to.
@@ -171,7 +186,7 @@ pub fn run(
         })
         .collect();
     let tsv = kern_tsv(&resolution, configs, &records);
-    let classes = classes_text(
+    let sides = kern_sides(
         minted,
         &resolution,
         &cells,
@@ -179,6 +194,7 @@ pub fn run(
         &sources,
         &position,
     );
+    let classes = classes_text(&sides);
     Ok(Stage::Resolved(Box::new(Resolved {
         realized,
         ss10_sources: sources,
@@ -188,6 +204,7 @@ pub fn run(
         classes,
         member_values,
         answer,
+        sides,
     })))
 }
 
@@ -232,15 +249,15 @@ fn kern_tsv(resolution: &Resolution, configs: &[String], records: &KernRecords<'
     out
 }
 
-/// `kern-classes.json`'s text, as the module docstring says. `realized` counts the realized cells, which name no glyph of their own.
-fn classes_text(
+/// The resolution's sides as [`KernSides`] gives them. `realized` counts the realized cells, which name no glyph of their own.
+fn kern_sides(
     minted: &Minted,
     resolution: &Resolution,
     cells: &[Cell],
     realized: usize,
     sources: &[(String, Cell)],
     position: &HashMap<Cell, usize>,
-) -> String {
+) -> KernSides {
     let settled = minted.cells.len();
     let glyph_name = |cell: usize| -> Option<&str> {
         if cell < settled {
@@ -256,41 +273,66 @@ fn classes_text(
         .chain(&minted.cosmetic_sources)
         .map(|(copy, source)| (copy.as_str(), position[source]))
         .collect();
-    let face = |list: &[(usize, usize)]| -> Json {
+    let face = |list: &[(usize, usize)]| -> Vec<(String, usize)> {
         let of: HashMap<usize, usize> = list.iter().copied().collect();
-        let mut named: BTreeMap<&str, String> = BTreeMap::new();
+        let mut named: BTreeMap<&str, usize> = BTreeMap::new();
         for (cell, side) in list {
             if let Some(name) = glyph_name(*cell) {
-                named.insert(name, resolution.sides.sides[*side].name());
+                named.insert(name, *side);
             }
         }
         for (copy, source) in &copies {
             if let Some(side) = of.get(source) {
-                named.insert(copy, resolution.sides.sides[*side].name());
+                named.insert(copy, *side);
             }
         }
+        named
+            .into_iter()
+            .map(|(name, side)| (name.to_owned(), side))
+            .collect()
+    };
+    KernSides {
+        names: resolution.sides.sides.iter().map(Side::name).collect(),
+        leading_face: resolution
+            .sides
+            .sides
+            .iter()
+            .map(|side| side.facing == Facing::Leading)
+            .collect(),
+        leading: face(&resolution.sides.leading),
+        following: face(&resolution.sides.following),
+        pairs: resolution
+            .pairs
+            .iter()
+            .map(|pair| (pair.leading, pair.following, pair.by))
+            .collect(),
+    }
+}
+
+/// `kern-classes.json`'s text, as the module docstring says.
+fn classes_text(sides: &KernSides) -> String {
+    let face = |list: &[(String, usize)]| -> Json {
         Json::Object(
-            named
-                .into_iter()
-                .map(|(name, side)| (name.to_owned(), Json::Str(side)))
+            list.iter()
+                .map(|(name, side)| (name.clone(), Json::str(&sides.names[*side])))
                 .collect(),
         )
     };
-    let values: Vec<Json> = resolution
+    let values: Vec<Json> = sides
         .pairs
         .iter()
-        .map(|pair| {
+        .map(|(leading, following, by)| {
             Json::List(vec![
-                Json::Str(resolution.sides.sides[pair.leading].name()),
-                Json::Str(resolution.sides.sides[pair.following].name()),
-                Json::Int(pair.by),
+                Json::str(&sides.names[*leading]),
+                Json::str(&sides.names[*following]),
+                Json::Int(*by),
             ])
         })
         .collect();
     let document = Json::Object(vec![
         ("format".to_owned(), Json::str(CLASSES_FORMAT)),
-        ("leading".to_owned(), face(&resolution.sides.leading)),
-        ("following".to_owned(), face(&resolution.sides.following)),
+        ("leading".to_owned(), face(&sides.leading)),
+        ("following".to_owned(), face(&sides.following)),
         ("values".to_owned(), Json::List(values)),
     ]);
     let mut text = indented(&document, 1);

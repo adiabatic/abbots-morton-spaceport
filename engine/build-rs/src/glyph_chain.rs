@@ -1,8 +1,8 @@
-//! `ams-build glyph-chain`: the first half of the build's glyph chain (`run_build._run_glyph_chain` up to its emission), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]). Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, which runs it on a build and a `--kern-only` pass before the emission, and on a `--gates-only` pass for the defect gates (`run_build_gates.run_gates_only`).
+//! `ams-build glyph-chain`: the first half of the build's glyph chain (`run_build._run_glyph_chain` up to its emission), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]), and, when the request asks for it, the emission after them ([`crate::emit`]), which no build asks for: the build emits in Python (`emit_gsub`, `emit_gpos`), and `engine/tools/emit_parity.py` holds the two equal. Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, which runs it on a build and a `--kern-only` pass before the emission, and on a `--gates-only` pass for the defect gates (`run_build_gates.run_gates_only`).
 //!
 //! # The request
 //!
-//! One JSON object, [`REQUEST_FORMAT`], holding exactly these fields:
+//! One JSON object, [`REQUEST_FORMAT`], holding exactly these fields, and `emit` beside them or not:
 //!
 //! - `inputs`: the stamp every configuration's windows head must carry (`run_build.tables_inputs`).
 //! - `tables`: one `{"config", "head", "head_file", "joins"}` for each settlement configuration, in the build's order, naming its windows head, head file and join table ([`crate::tables`]); a configuration is listed once.
@@ -14,6 +14,8 @@
 //! - `outputs`: `{"kern_tsv", "kern_classes", "glyph_facts", "summary"}`, each the path to write that file at, or null to write none; no two name one path.
 //! - `answered`: the files whose text the answer carries instead, a list of `kern_tsv`, `kern_classes` and `glyph_facts` in that order, each at most once and none an output names a path for. A build asks for all three in the answer and writes each through `output_sink.write_output`, which counts what it writes for the artifact cycle: `kern.tsv` as soon as the answer is decoded, `kern-classes.json` once read-back has passed, and the sidecar after it, once the sidecar's own check against the compiled font's glyph order has passed too.
 //!
+//! - `emit`: the emission's own request, or null; the emission's module docs specify it ([`crate::emit`]). A request without the field, as `engine/pipeline/glyph_chain_exec.py` writes it, emits nothing.
+//!
 //! `kern`, `cosmetic` and `variation_sequences` are fields of the spec `spec_load` loads that its dump (`kernel_io.spec_json`) leaves out (`model.KERNEL_FIELD`); `namer_dots` and `allow` are read from their YAML files, outside the spec. `engine/pipeline/glyph_chain_exec.py` writes all five from the spec and the two files. Every object holds exactly its fields, and no object holds a key twice; a boolean is no integer, a bitmap is a list of strings and a `y_offset` an integer.
 //!
 //! # What it writes
@@ -22,7 +24,8 @@
 //!
 //! - `kern_tsv`, `kern.tsv`, and `kern_classes`, `kern-classes.json` ([`crate::kern_stage`]);
 //! - `glyph_facts`, `Senior.glyph-facts.json` ([`crate::glyph_facts`]), whose check against the compiled font's glyph order is the compile's;
-//! - `summary`, the fields of `pipeline_summary.json` the chain's first half decides, in that file's key order, indented by two spaces with a trailing newline as `run_build` writes the file: `configs`, `rules_per_config` (each configuration's rule count), `settled_cell_glyphs`, `total_glyphs` (every minted glyph, distinct by cell: the settled cells, the raw glyphs and copies, the cosmetic copies, the variation glyphs and the namer dot's), `kern_facing_pairs`, the defect fields (`defect_errors`, `defect_flags`, `unused_records`, `waiting_on_absent_family`, `notes`) and `variation_sequences`. The file's other fields (`gsub_rule_count`, `kern_rules`, `font`, `bold_font`) come from emission and the compile.
+//! - `summary`, the fields of `pipeline_summary.json` the chain's first half decides, in that file's key order, indented by two spaces with a trailing newline as `run_build` writes the file: `configs`, `rules_per_config` (each configuration's rule count), `settled_cell_glyphs`, `total_glyphs` (every minted glyph, distinct by cell: the settled cells, the raw glyphs and copies, the cosmetic copies, the variation glyphs and the namer dot's), `kern_facing_pairs`, the defect fields (`defect_errors`, `defect_flags`, `unused_records`, `waiting_on_absent_family`, `notes`) and `variation_sequences`. The file's other fields (`gsub_rule_count`, `kern_rules`, `font`, `bold_font`) come from emission and the compile;
+//! - with an emission the request asks for that does not refuse, each emitted text the emission's `outputs` names a path for, in [`crate::emit::EMITTED`]'s order.
 //!
 //! # The answer
 //!
@@ -31,13 +34,14 @@
 //! - `glyphs`: every minted glyph as `{"cells", "bare", "copies", "cosmetic", "variation", "dots", "realized"}`, each a list of `{"cell": [rune, stance, entry, exit, [adjustments]], "record": {…}}` in minting order. A record holds `ams_kernel::kern_input::GlyphRecord`'s fields in order, as the kern request carries a cell's glyph (`kernel_io._cell_glyph`): `name`, `bitmap` (rows top first), `y_offset`, `entry`, `exit` and `entry_curs_only` (each `[x, y]` or null), `advance_width` and `exit_ink_y` (an integer or null), `convention_exempt` (sides) and `safety_checks` (`[side, height]` pairs), and `provenance`. The font's glyphs are the groups in the order listed less `realized`, a later group's glyph replacing an earlier one's under the same cell: `realized` holds the overlay source cells the kern stage realized, which only the kern stage and the defect gates read.
 //! - `ss10_copies` (`{rune: copy}`, in the spec's rune order) and `ss10_sources` (`{copy: cell}`, each copy's source cell, the letter's isolated cell, in that order); `cosmetic_substitutions` (`{feature: {glyph: copy}}`, in the copies' name order) and `cosmetic_sources` (`{copy: cell}`, each cosmetic copy's settled cell, in the settled cells' order); `variation_sequences` (`[[selector, [[code point, glyph], …]], …]`, selectors ascending). A copy kerns as its source cell (`kern.KernResolution.glyph_sides`).
 //! - `summary` (the object the `summary` output holds), `defects` (`{"errors", "flags", "blessed"}`, each finding `[code, signature, message]` in report order, and `{"unused_records", "waiting_on_absent_family"}` in report order), `texts` (`{file: text}` for each file `answered` names, in its order), and `resolution`, the kern stage's resolution exactly as `resolve-kern` answers it (`kern_pairs::answer`) over the cells `glyphs` lists in order `cells`, `realized`, then the kern glyphs.
+//! - and, when the request asks for the emission, `emission` after `resolution`, as the emission's module docs specify it ([`crate::emit`]);
 //! - or `kern_issues`, the kern stage's authoring errors `[[code, message], …]` (`kern.KernError`), or `kern_internal`, the message of an invariant it rests on that fails (`kern.KernInternalError`); with either, nothing is written and the exit status is 0.
 //!
-//! With `--timings`, one `[t] <stage> <secs>s` line for each stage that ran goes to stderr after the answer, in the format `engine/tools/console.py` defines: `glyph_chain_read` (the spec, the request and the tables), `glyph_minting`, `kern`, `defect_gates`, `glyph_facts` and `glyph_chain_total`; a refused kern stage ends them after `glyph_minting`.
+//! With `--timings`, one `[t] <stage> <secs>s` line for each stage that ran goes to stderr after the answer, in the format `engine/tools/console.py` defines: `glyph_chain_read` (the spec, the request and the tables), `glyph_minting`, `kern`, `defect_gates`, `glyph_facts`, `emission` when the request asks for it, and `glyph_chain_total`; a refused kern stage ends them after `glyph_minting`.
 //!
 //! # Errors
 //!
-//! A request, a spec or a table that is not what these docs describe, a file that cannot be read or written, a kern request the kernel's collection refuses, and a stage's own error (a cell that cannot be resolved or drawn, a label past 63 bytes, a raw glyph naming no rune, a coverage-only entry at a height the registry does not declare) exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout.
+//! A request, a spec or a table that is not what these docs describe, a file that cannot be read or written, a kern request the kernel's collection refuses, and a stage's own error (a cell that cannot be resolved or drawn, a label past 63 bytes, a raw glyph naming no rune, a coverage-only entry at a height the registry does not declare, a late-formation verdict the guard cannot give) exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout.
 
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -49,11 +53,12 @@ use ams_kernel::kern_input::{GlyphRecord, KernPayload};
 use serde_json::{Map, Value};
 
 use crate::defects::{self, Inputs, Report};
+use crate::emit::{self, Emission, EmitRequest};
 use crate::glyph_facts;
 use crate::kern_stage::{self, Stage};
 use crate::mint::{self, CosmeticRecord, Drawing, Extras, Minted, VariationSelector};
 use crate::pyjson::{Json, indented, push_compact, push_string};
-use crate::tables::{self, Table, TablePaths};
+use crate::tables::{self, Labels, Shipping, Table, TablePaths};
 use crate::view::{Cell, View};
 
 /// The value of every request's `format` key.
@@ -103,9 +108,11 @@ pub struct Request {
     pub outputs: Outputs,
     /// The files of [`ANSWERABLE`] whose text the answer carries, in that order.
     pub answered: Vec<String>,
+    /// The emission the request asks for, if any ([`crate::emit`]).
+    pub emit: Option<EmitRequest>,
 }
 
-fn shape(value: &Value) -> &'static str {
+pub(crate) fn shape(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
@@ -116,7 +123,7 @@ fn shape(value: &Value) -> &'static str {
     }
 }
 
-fn object<'v>(
+pub(crate) fn object<'v>(
     value: &'v Value,
     what: &str,
     fields: &[&str],
@@ -136,13 +143,13 @@ fn object<'v>(
     Ok(map)
 }
 
-fn text<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
+pub(crate) fn text<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
     value
         .as_str()
         .ok_or_else(|| format!("{what} is {}, not a string", shape(value)))
 }
 
-fn name(value: &Value, what: &str) -> Result<String, String> {
+pub(crate) fn name(value: &Value, what: &str) -> Result<String, String> {
     let found = text(value, what)?;
     if found.is_empty() {
         return Err(format!("{what} is empty"));
@@ -159,14 +166,14 @@ fn integer(value: &Value, what: &str) -> Result<i64, String> {
     }
 }
 
-fn list<'v>(value: &'v Value, what: &str) -> Result<&'v [Value], String> {
+pub(crate) fn list<'v>(value: &'v Value, what: &str) -> Result<&'v [Value], String> {
     match value {
         Value::Array(items) => Ok(items),
         other => Err(format!("{what} is {}, not a list", shape(other))),
     }
 }
 
-fn strings(value: &Value, what: &str) -> Result<Vec<String>, String> {
+pub(crate) fn strings(value: &Value, what: &str) -> Result<Vec<String>, String> {
     list(value, what)?
         .iter()
         .enumerate()
@@ -174,7 +181,7 @@ fn strings(value: &Value, what: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn mapping<'v>(value: &'v Value, what: &str) -> Result<&'v Map<String, Value>, String> {
+pub(crate) fn mapping<'v>(value: &'v Value, what: &str) -> Result<&'v Map<String, Value>, String> {
     match value {
         Value::Object(map) => Ok(map),
         other => Err(format!("{what} is {}, not an object", shape(other))),
@@ -214,7 +221,12 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
                 .map_or("absent".to_owned(), ToString::to_string)
         ));
     }
-    let top = object(&value, "the request", REQUEST_FIELDS)?;
+    let with_emit: Vec<&str> = REQUEST_FIELDS.iter().copied().chain(["emit"]).collect();
+    let fields = match &value {
+        Value::Object(top) if top.contains_key("emit") => with_emit.as_slice(),
+        _ => REQUEST_FIELDS,
+    };
+    let top = object(&value, "the request", fields)?;
     let inputs = name(&top["inputs"], "inputs")?;
     let mut tables = Vec::new();
     for (at, item) in list(&top["tables"], "tables")?.iter().enumerate() {
@@ -365,6 +377,14 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
             ));
         }
     }
+    let taken: Vec<(&str, Option<&str>)> = named
+        .iter()
+        .map(|(field, path)| (*field, path.as_deref()))
+        .collect();
+    let emit = match top.get("emit") {
+        Some(value) => emit::parse_request(value, &taken)?,
+        None => None,
+    };
     Ok(Request {
         inputs,
         tables,
@@ -377,6 +397,7 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         allow: signatures.into_iter().collect(),
         outputs,
         answered,
+        emit,
     })
 }
 
@@ -646,8 +667,14 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
     }
     let mut tables: Vec<Table> = Vec::with_capacity(request_value.tables.len());
     let mut joins: Vec<JoinTable> = Vec::with_capacity(request_value.tables.len());
+    let mut labels = request_value.emit.as_ref().map(|_| Labels::default());
+    let mut shipping: Vec<(String, Shipping)> = Vec::new();
     for paths in &request_value.tables {
-        let (table, join) = tables::read_table(paths, &request_value.inputs)?;
+        let (table, join, kept) =
+            tables::read_table(paths, &request_value.inputs, labels.as_mut())?;
+        if let Some(kept) = kept {
+            shipping.push((table.config.clone(), kept));
+        }
         tables.push(table);
         joins.push(join);
     }
@@ -723,6 +750,28 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
     let facts = glyph_facts::document(view, &minted)?;
     timings.record("glyph_facts", facting);
 
+    let emission = match (&request_value.emit, labels.as_mut()) {
+        (Some(request), Some(labels)) => {
+            let emitting = Instant::now();
+            let emitted = emit::run(
+                view,
+                &index,
+                labels,
+                request,
+                &emit::Inputs {
+                    tables: &shipping,
+                    minted: &minted,
+                    sides: &resolved.sides,
+                },
+            )?;
+            timings.record("emission", emitting);
+            Some(emitted)
+        }
+        _ => None,
+    };
+    drop(shipping);
+    drop(labels);
+
     let summary = summary_json(&tables, &minted, resolved.facing_pairs, &report);
     let mut files = Vec::new();
     let outputs = &request_value.outputs;
@@ -736,6 +785,10 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
             files.push((path.clone(), contents));
         }
     }
+    let mut emission = emission;
+    if let Some(Emission::Emitted(emitted)) = emission.as_mut() {
+        files.append(&mut emitted.files);
+    }
     let texts: Vec<(String, String)> = request_value
         .answered
         .iter()
@@ -748,7 +801,14 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
             (file.clone(), text)
         })
         .collect();
-    let answer = answer_line(&minted, &resolved, &summary, &report, &texts);
+    let answer = answer_line(
+        &minted,
+        &resolved,
+        &summary,
+        &report,
+        &texts,
+        emission.as_ref(),
+    );
     timings
         .lines
         .push(("glyph_chain_total", started.elapsed().as_secs_f64()));
@@ -770,6 +830,7 @@ fn answer_line(
     summary: &Json,
     report: &Report,
     texts: &[(String, String)],
+    emission: Option<&Emission>,
 ) -> String {
     let glyphs = Json::Object(vec![
         ("cells".to_owned(), records_json(&minted.cells)),
@@ -865,6 +926,10 @@ fn answer_line(
     }
     answer.push_str(",\"resolution\":");
     answer.push_str(&resolved.answer);
+    if let Some(emission) = emission {
+        answer.push_str(",\"emission\":");
+        emit::push_answer(&mut answer, emission);
+    }
     answer.push_str("}\n");
     answer
 }

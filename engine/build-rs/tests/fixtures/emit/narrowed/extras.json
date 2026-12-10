@@ -1,0 +1,82 @@
+{
+ "kern": {
+  "narrowed": true,
+  "runes": {
+   "qsExam": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsIt": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsLow": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsSee": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsSee_qsUtter": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsUtter": {
+    "records": [],
+    "inherits": {}
+   }
+  },
+  "kern_glyphs": {},
+  "kern_groups": {}
+ },
+ "cosmetic": {},
+ "variation_sequences": [
+  {
+   "selector": 65024,
+   "fonts": [
+    "mono",
+    "junior",
+    "senior"
+   ],
+   "runes": {
+    "qsUtter": "alternate",
+    "qsNo": "flipped"
+   }
+  },
+  {
+   "selector": 65025,
+   "fonts": [
+    "senior"
+   ],
+   "runes": {
+    "qsPea": "half",
+    "qsTea": "half",
+    "qsDay": "half",
+    "qsHe": "half",
+    "qsWay": "half",
+    "qsWhy": "half",
+    "qsZoo": "half"
+   }
+  }
+ ],
+ "namer_dots": [
+  {
+   "name": "periodcentered",
+   "bitmap": [
+    "#",
+    "#"
+   ],
+   "y_offset": 3
+  },
+  {
+   "name": "periodcentered.lowered",
+   "bitmap": [
+    "#",
+    "#"
+   ],
+   "y_offset": 2
+  }
+ ],
+ "allow": []
+}

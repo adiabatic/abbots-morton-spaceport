@@ -309,15 +309,24 @@ def _summary(value: object) -> dict[str, Any]:
 
 def decode(stdout: bytes, answered: Sequence[str] = ()) -> GlyphChain:
     """Decode one answer to a request whose `answered` names the files of `ANSWERABLE` it asked for, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, and texts for other files than `answered` names."""
+    return decode_answer(parse_answer(stdout), answered)
+
+
+def parse_answer(stdout: bytes) -> Any:
+    """The answer's one line of JSON, parsed, or `GlyphChainAnswerError` for text that is not one line of JSON."""
     text = stdout.decode()
     if text.count("\n") != 1 or not text.endswith("\n"):
         raise _refuse("an answer", text[:200])
     try:
-        answer = json.loads(text)
+        return json.loads(text)
     except json.JSONDecodeError as error:
         raise GlyphChainAnswerError(f"glyph-chain answered text that is not JSON: {error}") from None
+
+
+def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
+    """`decode` over an answer already parsed (`parse_answer`)."""
     if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT:
-        raise _refuse("a document of another format", text[:200])
+        raise _refuse("a document of another format", f"{answer!r:.200}")
     if tuple(answer) == ("format", "kern_issues"):
         issues = answer["kern_issues"]
         if not isinstance(issues, list) or not issues:

@@ -196,6 +196,63 @@ pub fn repr_tuple(items: &[String]) -> String {
     }
 }
 
+/// The highest code point [`repr_text`] quotes: the end of Latin-1, through which Python's `repr` escapes a character exactly when it is a control character (U+0000 to U+001F and U+007F to U+009F), the no-break space or the soft hyphen.
+pub const QUOTED_THROUGH: char = '\u{ff}';
+
+/// What [`repr_text`] writes in place of a text that holds a character past [`QUOTED_THROUGH`], whose `repr` would need Python's Unicode database.
+pub const UNQUOTED: &str =
+    "<a text holding a character past U+00FF, which this message does not quote>";
+
+/// `repr(text)` as Python writes it for text through U+00FF ([`QUOTED_THROUGH`]): between single quotes, or between double quotes when the text holds a single quotation mark and no double one, with a backslash and the enclosing quotation mark escaped; a tab, a newline and a carriage return as `\t`, `\n` and `\r`; any other control character, the no-break space and the soft hyphen as `\xNN`; every other character as itself. A text holding a character past U+00FF is not quoted: [`UNQUOTED`] stands in its place. Every label the emitter quotes is printable ASCII ([`crate::tables::admissible_label`]); a provenance string, which the emitter quotes inside a line of the feature text, is a rune file's path and a key path, ASCII in every rune file.
+pub fn repr_text(text: &str) -> String {
+    if text.chars().any(|character| character > QUOTED_THROUGH) {
+        return UNQUOTED.to_owned();
+    }
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push(quote);
+    for character in text.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ if character == quote => {
+                out.push('\\');
+                out.push(quote);
+            }
+            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{a0}' | '\u{ad}' => {
+                let _ = write!(out, "\\x{:02x}", u32::from(character));
+            }
+            _ => out.push(character),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// `repr` of a list of texts, `['a', 'b']`, each as [`repr_text`] writes it.
+pub fn repr_list<S: AsRef<str>>(items: &[S]) -> String {
+    let items: Vec<String> = items.iter().map(|item| repr_text(item.as_ref())).collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// `repr` of a tuple of texts, `()`, `('a',)` or `('a', 'b')`, each as [`repr_text`] writes it.
+pub fn repr_texts<S: AsRef<str>>(items: &[S]) -> String {
+    match items {
+        [] => "()".to_owned(),
+        [one] => format!("({},)", repr_text(one.as_ref())),
+        _ => {
+            let items: Vec<String> = items.iter().map(|item| repr_text(item.as_ref())).collect();
+            format!("({})", items.join(", "))
+        }
+    }
+}
+
 /// `repr` of a list of integer pairs, `[(3, 5), (4, 5)]`.
 pub fn repr_pairs(pairs: &[(i64, i64)]) -> String {
     let items: Vec<String> = pairs.iter().map(|(a, b)| format!("({a}, {b})")).collect();
@@ -258,6 +315,34 @@ mod tests {
         );
         assert_eq!(repr_pairs(&[]), "[]");
         assert_eq!(repr_pairs(&[(3, 5), (-1, 0)]), "[(3, 5), (-1, 0)]");
+    }
+
+    #[test]
+    fn texts_repr_as_python_writes_them() {
+        assert_eq!(repr_text("qsTea"), "'qsTea'");
+        assert_eq!(
+            repr_text("    ignore sub qsTea' qsIt;"),
+            "\"    ignore sub qsTea' qsIt;\""
+        );
+        assert_eq!(repr_text("both ' and \""), "'both \\' and \"'");
+        assert_eq!(repr_text("a\\b\tc\u{1}"), "'a\\\\b\\tc\\x01'");
+        // The edges of the range: DEL and the C1 controls, the no-break space and the soft hyphen are escaped, the rest of Latin-1 written as itself, and a text past U+00FF not quoted.
+        assert_eq!(repr_text("~\u{7f}\u{80}\u{9f}"), "'~\\x7f\\x80\\x9f'");
+        assert_eq!(
+            repr_text("\u{a0}\u{a1}\u{ac}\u{ad}\u{ae}"),
+            "'\\xa0\u{a1}\u{ac}\\xad\u{ae}'"
+        );
+        assert_eq!(
+            repr_text("ignore sub \u{b7}Tea \"q\" x'"),
+            "'ignore sub \u{b7}Tea \"q\" x\\''"
+        );
+        assert_eq!(repr_text("\u{ff}"), "'\u{ff}'");
+        assert_eq!(repr_text("\u{100}"), UNQUOTED);
+        assert_eq!(repr_list(&["a", "\u{2014}"]), format!("['a', {UNQUOTED}]"));
+        assert_eq!(repr_list::<&str>(&[]), "[]");
+        assert_eq!(repr_list(&["ss03", "ss05"]), "['ss03', 'ss05']");
+        assert_eq!(repr_texts(&["qsTea"]), "('qsTea',)");
+        assert_eq!(repr_texts(&["qsTea", "qsOy"]), "('qsTea', 'qsOy')");
     }
 
     #[test]
