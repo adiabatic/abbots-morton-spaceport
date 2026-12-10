@@ -1722,6 +1722,7 @@ class TestTheKernelInvocation:
         monkeypatch.setattr(run_build, "tables_inputs", lambda: STAMP)
         monkeypatch.setattr(run_build, "load_default_spec", lambda: SPEC)
         monkeypatch.setattr(run_build, "run_ligature_outgoing", lambda spec: {})
+        monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: None)
         monkeypatch.setattr(run_build, "run", run)
         with pytest.raises(Reached):
             run_build_gates.main(argv)
@@ -1745,6 +1746,7 @@ class TestTheKernelInvocation:
         monkeypatch.setattr(run_build, "tables_inputs", lambda: STAMP)
         monkeypatch.setattr(run_build, "load_default_spec", lambda: SPEC)
         monkeypatch.setattr(run_build, "run_ligature_outgoing", lambda spec: {})
+        monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: None)
         monkeypatch.setattr(run_build, "run", run)
         with pytest.raises(Reached):
             run_build_gates.main(argv)
@@ -2885,7 +2887,7 @@ class TestTheReplayStage:
                 "default: 1 first-match-wins replay disagreement(s): (qsPea, …)"
             )
 
-        def minting_fails(spec, tables):
+        def minting_fails(spec, tables_dir, configs, inputs, **rest):
             raise RuntimeError("the chain's own error")
 
         monkeypatch.setattr(kernel_exec, "replay_strings", replay_strings)
@@ -2901,6 +2903,6 @@ class TestTheReplayStage:
         monkeypatch.setattr(
             run_build, "run_emitted_order", lambda *args, **rest: {"pass": True, "error": None}
         )
-        monkeypatch.setattr(run_build, "mint_cell_glyphs", minting_fails)
+        monkeypatch.setattr(run_build, "crate_glyph_chain", minting_fails)
         with pytest.raises(SystemExit, match="tables incomplete"):
             run_build.run(out_dir=tmp_path, spec=SPEC, inputs="stamp")

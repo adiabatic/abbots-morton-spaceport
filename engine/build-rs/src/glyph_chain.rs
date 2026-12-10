@@ -1,4 +1,4 @@
-//! `ams-build glyph-chain`: the first half of the build's glyph chain (`run_build._run_glyph_chain` up to its emission), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]). Each module's docs specify its stage. The build does not run it: `run_build` runs the Python stages it ports, and `engine/tools/glyph_chain_exec.py` writes its request and decodes its answer.
+//! `ams-build glyph-chain`: the first half of the build's glyph chain (`run_build._run_glyph_chain` up to its emission), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]). Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, which runs it on a build and a `--kern-only` pass before the emission, and on a `--gates-only` pass for the defect gates (`run_build_gates.run_gates_only`).
 //!
 //! # The request
 //!
@@ -12,9 +12,9 @@
 //! - `namer_dots`: the namer dot's two drawings, the `.prop` records of `periodcentered` and `periodcentered.lowered` in `glyph_data/punctuation.yaml`, in that order, each `{"name", "bitmap", "y_offset"}`.
 //! - `allow`: the signatures `engine/contact-allow.yaml` blesses (`defects.read_allow`), strictly ascending.
 //! - `outputs`: `{"kern_tsv", "kern_classes", "glyph_facts", "summary"}`, each the path to write that file at, or null to write none; no two name one path.
-//! - `answered`: the files whose text the answer carries instead, a list of `kern_classes` and `glyph_facts` in that order, each at most once and none an output names a path for. A build asks for these two in the answer, since it publishes them only once read-back and the coverage check have passed.
+//! - `answered`: the files whose text the answer carries instead, a list of `kern_tsv`, `kern_classes` and `glyph_facts` in that order, each at most once and none an output names a path for. A build asks for all three in the answer and writes each through `output_sink.write_output`, which counts what it writes for the artifact cycle: `kern.tsv` as soon as the answer is decoded, `kern-classes.json` once read-back has passed, and the sidecar after it, once the sidecar's own check against the compiled font's glyph order has passed too.
 //!
-//! `kern`, `cosmetic` and `variation_sequences` are fields of the spec `spec_load` loads that its dump (`kernel_io.spec_json`) leaves out (`model.KERNEL_FIELD`); `namer_dots` and `allow` are read from their YAML files, outside the spec. `engine/tools/glyph_chain_exec.py` writes all five from the spec and the two files. Every object holds exactly its fields, and no object holds a key twice; a boolean is no integer, a bitmap is a list of strings and a `y_offset` an integer.
+//! `kern`, `cosmetic` and `variation_sequences` are fields of the spec `spec_load` loads that its dump (`kernel_io.spec_json`) leaves out (`model.KERNEL_FIELD`); `namer_dots` and `allow` are read from their YAML files, outside the spec. `engine/pipeline/glyph_chain_exec.py` writes all five from the spec and the two files. Every object holds exactly its fields, and no object holds a key twice; a boolean is no integer, a bitmap is a list of strings and a `y_offset` an integer.
 //!
 //! # What it writes
 //!
@@ -81,7 +81,7 @@ const SELECTOR_FIELDS: &[&str] = &["selector", "fonts", "runes"];
 const DRAWING_FIELDS: &[&str] = &["name", "bitmap", "y_offset"];
 const OUTPUT_FIELDS: &[&str] = &["kern_tsv", "kern_classes", "glyph_facts", "summary"];
 /// The files whose text the answer can carry, in the order `answered` lists them.
-pub const ANSWERABLE: [&str; 2] = ["kern_classes", "glyph_facts"];
+pub const ANSWERABLE: [&str; 3] = ["kern_tsv", "kern_classes", "glyph_facts"];
 
 /// Where each file is written, or `None` for a file not written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -740,10 +740,10 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
         .answered
         .iter()
         .map(|file| {
-            let text = if file == "kern_classes" {
-                resolved.classes.clone()
-            } else {
-                facts.clone()
+            let text = match file.as_str() {
+                "kern_tsv" => resolved.tsv.clone(),
+                "kern_classes" => resolved.classes.clone(),
+                _ => facts.clone(),
             };
             (file.clone(), text)
         })

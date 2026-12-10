@@ -5,14 +5,15 @@ import multiprocessing.process
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from engine.pipeline import (
     conform,
-    defects,
     fingerprint,
     fixtures,
+    glyph_chain_exec,
     glyph_facts,
     run_build,
     run_build_gates,
@@ -26,6 +27,9 @@ from engine.tools import cycle_timings as ct
 LONG_AGO_NS = 1_000_000_000
 
 STAGE_A = {"data": "d", "pipeline_code": "p"}
+# The defect fields of a chain that found nothing, as the build crate's glyph chain answers them in its summary.
+CLEAN_DEFECTS = {key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS}
+CONTACT_ERROR = {**CLEAN_DEFECTS, "defect_errors": ["E-CONTACT qsAh~qsBay: ink collision"]}
 
 
 @pytest.fixture
@@ -174,6 +178,7 @@ def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in
     monkeypatch.setattr(run_build.fingerprint, "stage_a", lambda root: dict(STAGE_A))
     monkeypatch.setattr(run_build, "load_default_spec", lambda: object())
     monkeypatch.setattr(run_build, "run_ligature_outgoing", lambda spec: {})
+    monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: None)
     monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {})
     monkeypatch.setattr(
         run_build,
@@ -196,12 +201,13 @@ def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in
 
 
 def test_main_runs_the_outgoing_check_then_the_build_then_the_pin_gate(monkeypatch, tmp_path, capsys):
-    """A bare run checks the ligatures' outgoing strokes before the build and replays the Manual pins after it, and each phase it opens on the console closes with a timing line. The fingerprint is taken before the build, so the green records the key the run started under."""
+    """A bare run builds the build crate's binary before anything it fans out to starts, checks the ligatures' outgoing strokes before the build and replays the Manual pins after it, and each phase it opens on the console closes with a timing line. The fingerprint is taken before the build, so the green records the key the run started under."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
     events = []
+    monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: events.append("built"))
     monkeypatch.setattr(run_build, "run_ligature_outgoing", lambda spec: events.append("outgoing") or {})
     monkeypatch.setattr(
         run_build,
@@ -218,7 +224,7 @@ def test_main_runs_the_outgoing_check_then_the_build_then_the_pin_gate(monkeypat
         or {"pass": True, "disagreements": [], "pins_in_scope": 4, "replayed": 4},
     )
     run_build_gates.main([])
-    assert events == ["outgoing", "run", "pins"]
+    assert events == ["built", "outgoing", "run", "pins"]
     opened, closed = _phases(capsys.readouterr().out)
     assert opened == ["run_total", "run_manual_pin_gate"]
     assert set(opened) <= set(closed)
@@ -823,22 +829,22 @@ class TestGatesOnly:
             json.dumps({"gsub_rule_count": 7, "font": "Senior-Regular.otf", **fields}, indent=2) + "\n"
         )
 
-    def _build(self, monkeypatch, tmp_path, ran, *, report=None):
-        """Stubs the build this pass reuses: the font and its glyph-facts sidecar beside the stamped tables, the join tables the defect gate reads beside the enumeration, the minting, and the defect gate (returning `report`)."""
+    def _build(self, monkeypatch, tmp_path, ran, *, fields=None):
+        """Stubs the build this pass reuses: the font and its glyph-facts sidecar beside the stamped tables, the join tables the defect gate reads beside the enumeration, and the build crate's glyph chain, whose summary carries the defect fields `fields` (none found when None), as the crate formats them. The chain is handed the tables under the pass's directory and their stamp."""
         (tmp_path / "Senior-Regular.otf").write_bytes(b"font")
         (tmp_path / glyph_facts.FILE_NAME).write_text("{}")
         monkeypatch.setattr(run_build, "OUT_DIR", tmp_path)
         monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: object())
         monkeypatch.setattr(run_build, "run_ligature_outgoing", lambda spec: {})
         monkeypatch.setattr(run_build.table_module, "read_join_tsv", lambda path: f"joins {path.name}")
-        monkeypatch.setattr(run_build, "mint_cell_glyphs", lambda spec, tables: {})
-        monkeypatch.setattr(run_build, "resolve_kern", lambda spec, tables, cell_glyphs: None)
-        monkeypatch.setattr(
-            run_build,
-            "_run_defect_gates",
-            lambda spec, tables, cell_glyphs, kerned=None: ran.append("defects")
-            or (defects.DefectReport() if report is None else report),
-        )
+        monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: ran.append("built"))
+
+        def chain(spec, tables_dir, configs, inputs, **_rest):
+            assert (tables_dir, inputs) == (tmp_path, "fp")
+            ran.append("defects")
+            return SimpleNamespace(chain=SimpleNamespace(summary={**CLEAN_DEFECTS, **(fields or {})}))
+
+        monkeypatch.setattr(run_build, "crate_glyph_chain", chain)
 
     def _green(self, monkeypatch, tmp_path, *, files=None, prior=None, prior_key="fp-prior"):
         """Stubs run_build's green record under tmp_path, the key this pass computes over its inputs, and the per-file map it compares with the one the last green build stored. Every path past `gates_only_base` computes that key, and outside a cycle so does a refusal before it, so a test that omits this hashes inputs under engine/out and fails on the lane guard instead of its own assertion."""
@@ -931,7 +937,7 @@ class TestGatesOnly:
                 run_build_gates.run_gates_only(out_dir=tmp_path)
 
     def test_it_runs_the_defect_gate_then_the_pins(self, monkeypatch, tmp_path, capsys):
-        """The defect gate runs first because its errors stop the pass before any pin is replayed. The Stage A values are captured before anything else and checked again after the pin gate, where the record they go into is written."""
+        """The defect gate runs first because its errors stop the pass before any pin is replayed, and the build crate it runs in is built before it (`build_exec.ensure_built`). The Stage A values are captured before anything else and checked again after the pin gate, where the record they go into is written."""
         ran = self._reuse(monkeypatch, {})
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
@@ -943,7 +949,7 @@ class TestGatesOnly:
         )
         self._gates(monkeypatch, ran)
         run_build_gates.main(["--gates-only"])
-        assert ran == ["stage_a", "defects", "pins", "stage_a"]
+        assert ran == ["stage_a", "built", "defects", "pins", "stage_a"]
         assert fingerprint.read_stage_a(tmp_path) == STAGE_A
         opened, closed = _phases(capsys.readouterr().out)
         assert opened == ["defect_gates", "run_manual_pin_gate"]
@@ -983,14 +989,21 @@ class TestGatesOnly:
     def test_an_exception_past_the_passs_handlers_is_filed_and_clears_a_matching_green_unless_a_cycle_owns_it(
         self, monkeypatch, tmp_path, capsys, cycle
     ):
-        """A contact allow-list entry with no signature makes the defect gate raise KeyError, which no handler in the pass catches. `main` records it as a FAILED red naming the exception (`run_build_gates._recording_failure`) before it propagates with its traceback: by hand in the journal, clearing the green over the same content, and under a cycle on the `[check]` line the cycle files."""
+        """A contact allow-list entry with no signature makes the defect gate raise KeyError as it reads the list (`defects.read_allow`, before the build crate runs), which no handler in the pass catches. `main` records it as a FAILED red naming the exception (`run_build_gates._recording_failure`) before it propagates with its traceback: by hand in the journal, clearing the green over the same content, and under a cycle on the `[check]` line the cycle files."""
         allow = tmp_path / "contact-allow.yaml"
         allow.write_text("- why: no signature\n")
         monkeypatch.setattr(run_build, "CONTACT_ALLOW_YAML", allow)
-        run_defect_gates = run_build._run_defect_gates
+        crate_glyph_chain = run_build.crate_glyph_chain
         ran = self._reuse(monkeypatch, {})
         self._build(monkeypatch, tmp_path, ran)
-        monkeypatch.setattr(run_build, "_run_defect_gates", run_defect_gates)
+        monkeypatch.setattr(run_build, "crate_glyph_chain", crate_glyph_chain)
+        monkeypatch.setattr(
+            run_build.glyph_chain_exec,
+            "run",
+            lambda spec, request, timings=False: pytest.fail(
+                "the build crate ran over an allow-list that does not read"
+            ),
+        )
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
         green = store.read_bytes()
@@ -1013,14 +1026,15 @@ class TestGatesOnly:
 
     def test_it_rewrites_only_the_defect_fields_of_the_builds_summary(self, monkeypatch, tmp_path):
         """The defect gate writes its result into the summary the build left, so the evaluator reads this pass's defect result, not the one from before the bless. The rest of the summary belongs to the build and is left as it was, since this pass compiles no font and counts no GSUB rule. A second pass whose defect fields come out the same leaves the file in place, keeping its inode and its modification time, here set long ago so that any write would move it."""
-        report = defects.DefectReport(
-            flags=[defects.Defect("W-CONTACT", "qsAh~qsBay", "grazes")],
-            unused_records=["qsZoo", "qsAh"],
-            waiting_on_absent_family=["qsNo"],
-            notes=["blessed one signature"],
-        )
+        fields = {
+            **CLEAN_DEFECTS,
+            "defect_flags": ["W-CONTACT qsAh~qsBay: grazes"],
+            "unused_records": ["qsAh", "qsZoo"],
+            "waiting_on_absent_family": ["qsNo"],
+            "notes": ["blessed one signature"],
+        }
         ran = self._reuse(monkeypatch, {})
-        self._build(monkeypatch, tmp_path, ran, report=report)
+        self._build(monkeypatch, tmp_path, ran, fields=fields)
         self._summary(
             tmp_path,
             settled_cell_glyphs=12,
@@ -1048,9 +1062,8 @@ class TestGatesOnly:
 
     def test_a_defect_error_exits_red_before_the_pin_gate_and_clears_the_green(self, monkeypatch, tmp_path):
         """A bless that does not cover a contact fails here under the defect gate with the failure the cycle files for a full build that stopped there (`artifact_cycle._defect_gate_failure`), which names the first error, and stops the pass before any pin is replayed. The pass clears the green its key matches, because the failure contradicts it."""
-        report = defects.DefectReport(errors=[defects.Defect("E-CONTACT", "qsAh~qsBay", "ink collision")])
         ran = self._reuse(monkeypatch, {})
-        self._build(monkeypatch, tmp_path, ran, report=report)
+        self._build(monkeypatch, tmp_path, ran, fields=CONTACT_ERROR)
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
         monkeypatch.setattr(
@@ -1230,9 +1243,8 @@ class TestGatesOnly:
         (out / fingerprint.STAGE_A_FILENAME).write_text(
             json.dumps({"format": fingerprint.FORMAT, **{name: "before" for name in STAGE_A}})
         )
-        report = defects.DefectReport(errors=[defects.Defect("E-CONTACT", "qsAh~qsBay", "ink collision")])
         ran = self._reuse(monkeypatch, {})
-        self._build(monkeypatch, out, ran, report=report if stop == "defect" else None)
+        self._build(monkeypatch, out, ran, fields=CONTACT_ERROR if stop == "defect" else None)
         self._summary(out)
         store = self._green(
             monkeypatch,
@@ -1325,6 +1337,7 @@ class TestKernOnly:
         monkeypatch.setattr(run_build, "load_default_spec", lambda: object())
         monkeypatch.setattr(run_build, "head_commit", lambda: None)
         monkeypatch.setattr(run_build, "_collect_glyph_chain", lambda: None)
+        monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: None)
         store = tmp_path / "build-green.json"
         monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
         monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-now")
@@ -1335,10 +1348,11 @@ class TestKernOnly:
         return out, files, store
 
     def _chain(self, monkeypatch, ran, *, error=None):
-        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the build's font as the one whose layout base the compile may reuse."""
+        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp, the build's directory as the one the build crate reads the tables from, and the build's font as the one whose layout base the compile may reuse."""
 
-        def chain(spec, tables, out_dir, commit, reuse_layout=None):
+        def chain(spec, tables, out_dir, commit, inputs, *, tables_dir=None, reuse_layout=None):
             ran.append(out_dir)
+            assert (inputs, tables_dir) == ("fp", run_build.OUT_DIR)
             assert reuse_layout == run_build.OUT_DIR / "Senior-Regular.otf"
             (out_dir / "Senior-Regular.otf").write_bytes(b"new font")
             (out_dir / "kern-classes.json").write_text("new classes\n")
@@ -1400,16 +1414,23 @@ class TestKernOnly:
         record = ac.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-prior"
 
-    def test_a_kernel_failure_in_the_chain_propagates_and_changes_nothing_under_the_build(
-        self, monkeypatch, tmp_path
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            run_build.glyph_chain_exec.GlyphChainAnswerError("the build binary exited -9 on glyph-chain: "),
+            run_build.kernel_exec.KernelRunError("the kernel exited 1 on guard-sweep: unreadable"),
+        ],
+        ids=["build-crate", "kernel"],
+    )
+    def test_a_binary_failure_in_the_chain_propagates_and_changes_nothing_under_the_build(
+        self, monkeypatch, tmp_path, failure
     ):
-        """A kernel that cannot answer, as a missing or broken binary cannot (`kernel_exec.KernelRunError`, from the kern stage's `resolve-kern` or the emission's `guard-sweep`), is no error of the sources: the pass does not report it red itself but lets it propagate with its traceback, as a full build does every kernel failure, for `run_build_gates.main` to record (`_recording_failure`). The chain ran beside the build, so nothing under it changes."""
+        """A binary that cannot answer, as a missing or broken one cannot (the build crate's glyph chain, `glyph_chain_exec.GlyphChainAnswerError`, or the emission's `guard-sweep`, `kernel_exec.KernelRunError`), is no error of the sources: the pass does not report it red itself but lets it propagate with its traceback, as a full build does every binary failure, for `run_build_gates.main` to record (`_recording_failure`). The chain ran beside the build, so nothing under it changes."""
         out, _files, store = self._world(monkeypatch, tmp_path)
         ran: list = []
-        failure = run_build.kernel_exec.KernelRunError("the kernel exited 1 on resolve-kern: unreadable")
         self._chain(monkeypatch, ran, error=failure)
         before = self._snapshot(out)
-        with pytest.raises(run_build.kernel_exec.KernelRunError, match="resolve-kern"):
+        with pytest.raises(type(failure), match="exited"):
             run_build.kern_only_run(started=time.perf_counter())
         assert ran == [run_build.kern_only_staging()]
         assert self._snapshot(out) == before
@@ -1424,7 +1445,9 @@ class TestKernOnly:
         record_bytes = (out / fingerprint.STAGE_A_FILENAME).read_bytes()
         ran: list = []
         self._chain(monkeypatch, ran)
+        monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: ran.append("built"))
         run_build.kern_only_run(started=time.perf_counter())
+        assert ran == ["built", run_build.kern_only_staging()]
         assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
         assert (out / "kern-classes.json").read_text() == "new classes\n"
         published = json.loads(files["pipeline"].read_text())

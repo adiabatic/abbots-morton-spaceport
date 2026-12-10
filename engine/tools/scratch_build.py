@@ -7,7 +7,7 @@ Usage:
 
 The out dir may not resolve under engine/out/build (`scratch_out_dir`), whether or not the run is narrowed. A narrowed build there would rewrite the settlement and join files of the configurations it names and leave the others as the last whole build wrote them, because the crate deletes nothing. The directory's readers (`engine/review/tablediff.py` reads it as one build) cannot tell that mixed set from a whole one. A whole-set build there would rewrite every table and `Senior-Regular.otf` from the candidate's runes but leave the stamped window enumerations, because it passes no inputs stamp. The artifact cycle's run_build skip key hashes the repo's inputs and only checks that those files exist, so the next pass would build the review corpus over the candidate's font.
 
-Prints a JSON line with the configurations built (`configs`) and the defect gate's errors (`defect_errors`). It follows `engine.pipeline.run_build.run()`, read-back included, with the spec as a parameter. `build_font` is the build and read-back without the defect gates.
+Prints a JSON line with the configurations built (`configs`) and the defect gate's errors (`defect_errors`). It runs the glyph chain's first half in Python (`run_build.mint_cell_glyphs`, `kern.run_stage`, `run_build._run_defect_gates`), where `engine.pipeline.run_build.run()` runs it in the build crate, which engine/test_glyph_chain_exec.py holds those stages to, and follows `run()` from there, read-back included, with the spec as a parameter. `build_font` is the build and read-back without the defect gates.
 """
 
 from __future__ import annotations

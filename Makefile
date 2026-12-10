@@ -148,7 +148,7 @@ sweep-check:
 
 # Builds the build crate's binary (engine/build-rs) in release mode, with cargo's output on the terminal. It goes through `build_exec.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
 build-build:
-	uv run python -m engine.tools.build_exec
+	uv run python -m engine.pipeline.build_exec
 
 # The build crate's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite. Run it around any change under engine/build-rs, and around a change to the kernel crate, which it links; no cycle gate runs the crate's own tests.
 build-check:

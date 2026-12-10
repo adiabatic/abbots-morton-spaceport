@@ -9,7 +9,7 @@ import dataclasses
 
 import pytest
 
-from engine.pipeline import fixtures, kernel_exec, kernel_io, model, table
+from engine.pipeline import build_exec, fixtures, kernel_exec, kernel_io, model, table
 from engine.pipeline.kernel_exec import build_tables
 from engine.pipeline.table import (
     BOUNDARY_LOOKAHEAD_CLASS,
@@ -17,7 +17,6 @@ from engine.pipeline.table import (
     NA_LABEL,
     JoinRow,
 )
-from engine.tools import build_exec
 
 SPEC = fixtures.mini_spec()
 

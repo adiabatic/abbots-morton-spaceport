@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import conform, fixtures, kernel_exec, kernel_io, labels, spec_load
+from engine.pipeline import build_exec, conform, fixtures, kernel_exec, kernel_io, labels, spec_load
 from engine.pipeline import explain as explain_module
-from engine.tools import build_exec, probe
+from engine.tools import probe
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MODE_VARIABLES = ("AMS_SIMULATED_PROSPECT", "AMS_FOLLOWER_PREFER_SLOTS")

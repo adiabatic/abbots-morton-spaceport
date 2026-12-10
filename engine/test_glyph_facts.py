@@ -1,4 +1,4 @@
-"""Tests for the glyph-facts sidecar (`engine/pipeline/glyph_facts.py`): what it records for the cells, the raw glyphs and the variation glyphs of the live spec, its coverage check, where it is written, and that the pin checker (`engine/sweep-rs/src/pin_check.rs`, through `pins_exec.check_texts`) reads what it writes under the format both give it."""
+"""Tests for the glyph-facts sidecar's publish (`engine/pipeline/glyph_facts.py`): its coverage check, where it is written and when it is left in place, and that the pin checker (`engine/sweep-rs/src/pin_check.rs`, through `pins_exec.check_texts`) reads what the build crate writes (`engine/build-rs/src/glyph_facts.rs`, whose unit tests hold what each entry records) under the format both give it."""
 
 from __future__ import annotations
 
@@ -6,106 +6,65 @@ import json
 from pathlib import Path
 
 import pytest
+from fontTools.ttLib import TTFont
 
-from engine.pipeline import geometry, glyph_facts, run_build, surface
-from engine.pipeline.model import CellId, GlyphRecord
-from engine.pipeline.settle import cell_label
-from engine.pipeline.spec_load import load_default_spec
+from engine.pipeline import glyph_facts
 from engine.tools import pins_exec, sweep_binary
 
-MINI_FONT = Path(__file__).resolve().parent / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
+ENGINE = Path(__file__).resolve().parent
+MINI_FONT = ENGINE / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
+# The sidecars the build crate writes over its two glyph-chain fixtures, which `cargo test` holds its output to (engine/build-rs/tests/glyph_chain.rs).
+CRATE_SIDECARS = ENGINE / "build-rs" / "tests" / "golden" / "glyph-chain"
 
 
-@pytest.fixture(scope="module")
-def spec():
-    return load_default_spec()
+def _facts(glyphs: dict) -> dict:
+    return {"format": glyph_facts.GLYPH_FACTS_FORMAT, "glyphs": glyphs}
 
 
-def _cells(spec, rune: str) -> dict[CellId, GlyphRecord]:
-    features = surface._all_features(spec)
-    return {
-        cell: GlyphRecord(name=cell_label(spec, cell), bitmap=())
-        for cell in surface.enumerate_cells(spec, rune, features)
-    }
+def _crate_sidecar(fixture: str) -> dict:
+    return json.loads((CRATE_SIDECARS / fixture / "glyph-facts.json").read_text())
 
 
-def _document(spec, runes=("qsUtter", "qsNo", "qsMay")) -> dict:
-    cells: dict[CellId, GlyphRecord] = {}
-    for rune in runes:
-        cells.update(_cells(spec, rune))
-    bare = {
-        CellId(rune, run_build.RAW_STANCE, None, None, ()): GlyphRecord(name=rune, bitmap=())
-        for rune in runes
-    }
-    locked = {
-        CellId(rune, run_build.RAW_STANCE, None, None, ("locked", rune)): GlyphRecord(
-            name=f"{rune}.noentry", bitmap=()
-        )
-        for rune in runes
-    }
-    return glyph_facts.document(spec, cells, {**bare, **locked}, {}, ("periodcentered",))
+def _rune_glyphs(rune: str) -> list[str]:
+    return [name for name in TTFont(str(MINI_FONT)).getGlyphOrder() if name.split(".", 1)[0] == rune]
 
 
-def test_the_sidecar_sits_beside_the_senior_where_the_pin_gate_reads_it(tmp_path):
-    """The build writes the sidecar under `FILE_NAME` in the directory it writes the Senior to, and the pin gate reads it there beside the font it checks (`manual_pins.run_gate`); the font suite reads it beside the build (`suite_fonts.glyph_facts_path`, which engine/test_build_fonts.py holds to `FILE_NAME`)."""
-    assert glyph_facts.write(tmp_path, {"format": glyph_facts.GLYPH_FACTS_FORMAT, "glyphs": {}}) == (
-        tmp_path / glyph_facts.FILE_NAME
-    )
-    assert glyph_facts.FILE_NAME == "Senior.glyph-facts.json"
-
-
-def test_a_stance_traits_reach_every_cell_and_the_bound_bitmap_the_entered_alternate(spec):
-    glyphs = _document(spec)["glyphs"]
-    for cell in _cells(spec, "qsNo"):
-        traits = set(spec.runes["qsNo"].stances[cell.stance].traits)
-        assert set(glyphs[cell_label(spec, cell)].get("traits", ())) == traits
-    alternate = [name for name in glyphs if name.startswith("qsUtter.alternate.")]
-    assert alternate
-    for name in alternate:
-        assert "alt" in glyphs[name]["traits"]
-        entered = ".en-y" in name
-        assert (glyphs[name].get("bitmap") == "reaches-way-back") == entered, name
-
-
-def test_the_bare_glyph_and_the_isolated_cell_are_isolated_and_nothing_else_is(spec):
-    glyphs = _document(spec)["glyphs"]
-    for rune in ("qsUtter", "qsNo", "qsMay"):
-        isolated = {rune, cell_label(spec, geometry.isolated_cell(spec, rune))}
-        marked = {
-            name for name, entry in glyphs.items() if entry.get("isolated") and name.split(".")[0] == rune
-        }
-        assert marked == isolated
-        assert glyphs[f"{rune}.noentry"].get("traits", []) == glyphs[rune].get("traits", [])
-    assert glyphs["periodcentered"] == {}
-
-
-def test_coverage_names_a_rune_glyph_without_facts_and_facts_for_no_glyph(spec):
-    facts = _document(spec)
+def test_coverage_names_a_rune_glyph_without_facts_and_facts_for_no_glyph():
+    facts = _facts({name: {} for name in ("qsMay", "qsMay.loop", "periodcentered")})
     order = [*facts["glyphs"], "A", "qsAngleParenLeft"]
-    glyph_facts.check_coverage(order, facts, spec.runes)
+    glyph_facts.check_coverage(order, facts, ("qsMay",))
     with pytest.raises(glyph_facts.GlyphFactsError, match="no facts for 1 rune glyph"):
-        glyph_facts.check_coverage([*order, "qsMay.loop.en-y9"], facts, spec.runes)
+        glyph_facts.check_coverage([*order, "qsMay.loop.en-y9"], facts, ("qsMay",))
     with pytest.raises(glyph_facts.GlyphFactsError, match="facts for 1 glyph"):
-        glyph_facts.check_coverage([name for name in order if name != "qsMay"], facts, spec.runes)
+        glyph_facts.check_coverage([name for name in order if name != "qsMay"], facts, ("qsMay",))
 
 
-def test_the_checker_reads_what_the_build_writes(spec, tmp_path: Path):
-    """The pin checker's reader (`read_glyph_facts` in `engine/sweep-rs/src/pin_check.rs`), which refuses a document of another format and an entry with a key or a value of a type it does not know, reads the document the build writes for the live spec, and each entry means to it what the build means by it. The mini font's ·Pea and ·Tea, which it shapes alone as `qsPea.full` and `qsTea.full`, carry two of the live document's entries: the bare ·May's, isolated, and an entered alternate ·Utter cell's, with a trait and a bound bitmap. The binary reads a copy of the font the test makes, so the font is among the inputs the test reads."""
-    facts = _document(spec)
-    path = glyph_facts.write(tmp_path, facts)
+def test_the_sidecar_is_published_beside_the_senior_where_the_pin_gate_reads_it(tmp_path):
+    """The build publishes the crate's text under `FILE_NAME` in the directory it writes the Senior to, and the pin gate reads it there beside the font it checks (`manual_pins.run_gate`); the font suite reads it beside the build (`suite_fonts.glyph_facts_path`, which engine/test_build_fonts.py holds to `FILE_NAME`). A text that comes out the same leaves the file in place, and a text that does not cover the font is refused before anything is written."""
+    text = json.dumps(_facts({name: {} for name in _rune_glyphs("qsBay")}), indent=1, sort_keys=True) + "\n"
+    path = glyph_facts.publish(tmp_path, MINI_FONT, text, ("qsBay",))
+    assert path == tmp_path / glyph_facts.FILE_NAME == tmp_path / "Senior.glyph-facts.json"
+    assert path.read_text() == text
     inode = path.stat().st_ino
-    glyph_facts.write(tmp_path, facts)
+    glyph_facts.publish(tmp_path, MINI_FONT, text, ("qsBay",))
     assert path.stat().st_ino == inode
-    alternate = next(
-        entry
-        for name, entry in facts["glyphs"].items()
-        if name.startswith("qsUtter.alternate.") and ".en-y" in name
-    )
-    carried = {"qsPea.full": facts["glyphs"]["qsMay"], "qsTea.full": alternate}
-    assert carried["qsPea.full"].get("isolated") and alternate.get("traits") and alternate.get("bitmap")
-    (tmp_path / "mini").mkdir()
-    path = glyph_facts.write(tmp_path / "mini", {**facts, "glyphs": {**facts["glyphs"], **carried}})
-    font = tmp_path / "mini" / MINI_FONT.name
+    refused = tmp_path / "refused"
+    refused.mkdir()
+    with pytest.raises(glyph_facts.GlyphFactsError, match="no facts for"):
+        glyph_facts.publish(refused, MINI_FONT, text, ("qsBay", "qsTea"))
+    assert not (refused / glyph_facts.FILE_NAME).exists()
+
+
+def test_the_checker_reads_what_the_build_crate_writes(tmp_path: Path):
+    """The pin checker's reader (`read_glyph_facts` in `engine/sweep-rs/src/pin_check.rs`), which refuses a document of another format and an entry with a key or a value of a type it does not know, reads the sidecars the build crate writes, and each entry means to it what the crate means by it. The mini font's ·Pea and ·Tea, which it shapes alone as `qsPea.full` and `qsTea.full`, carry two of the crate's entries: the letters fixture's bare ·Tea, isolated with a trait, and the marked fixture's entered ·Day cell, with a bound bitmap. The binary reads a copy of the font the test makes, so the font is among the inputs the test reads."""
+    letters, marked = _crate_sidecar("letters"), _crate_sidecar("marked")
+    carried = {"qsPea.full": letters["glyphs"]["qsTea"], "qsTea.full": marked["glyphs"]["qsDay.sole.en-y0"]}
+    assert carried["qsPea.full"].get("isolated") and carried["qsPea.full"].get("traits")
+    assert carried["qsTea.full"].get("bitmap")
+    facts = {**letters, "glyphs": {**letters["glyphs"], **carried}}
+    path = tmp_path / glyph_facts.FILE_NAME
+    path.write_text(json.dumps(facts, indent=1, sort_keys=True) + "\n")
+    font = tmp_path / MINI_FONT.name
     font.write_bytes(MINI_FONT.read_bytes())
     answer = pins_exec.check_texts(
         font, [pins_exec.TextRequest("\ue650"), pins_exec.TextRequest("\ue652")], glyph_facts=path

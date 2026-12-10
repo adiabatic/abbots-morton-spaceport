@@ -10,11 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import kernel_exec, spec_exec, spec_load
+from engine.pipeline import build_exec, kernel_exec, spec_exec, spec_load
 from engine.tools import artifact_cycle as ac
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
-from engine.tools import build_exec
 from engine.tools import engine_gate as rg
 from engine.tools import sweep_binary
 

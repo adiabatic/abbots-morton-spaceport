@@ -12,8 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from engine.pipeline import spec_load
-from engine.tools import build_exec
+from engine.pipeline import build_exec, spec_load
 
 USAGE = "usage: uv run python engine/tools/probe.py <window>..."
 HELP = """\

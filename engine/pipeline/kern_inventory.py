@@ -533,7 +533,7 @@ def build_inventory(
 def mint_cells(
     spec: ResolvedSpec, tables: Mapping[str, DecisionTable | tuple[DecisionTable, ...]]
 ) -> dict[CellId, GlyphRecord]:
-    """Return the glyph record of every cell the tables reach that the spec has, named by its label, as `run_build.mint_cell_glyphs` mints them for the build; the command line needs them without the build's driver, which this module may not import (engine/test_build_code_closure.py), and engine/test_kern_inventory.py checks that the two agree."""
+    """Return the glyph record of every cell the tables reach that the spec has, named by its label, as `run_build.mint_cell_glyphs` mints them, which engine/test_glyph_chain_exec.py holds to the build crate's minting; the command line needs them without the build's driver, which this module may not import (engine/test_build_code_closure.py), and engine/test_kern_inventory.py checks that the two agree."""
     from engine.pipeline import surface
 
     cells: set[CellId] = set()

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_family, run_build
+from engine.pipeline import build_family, fixtures
 from engine.pipeline.build_family import FamilyBuildError
 from engine.pipeline.model import Bitmap, CellId
 from engine.pipeline.settle import cell_label
@@ -64,7 +64,7 @@ class TestTheFamilyGlyphs:
         assert senior_only and not set(senior_only) & set(family.sequences["junior"])
 
     def test_junior_draws_a_sequence_as_senior_does_and_mono_from_the_stances_base_bitmap(self, spec, family):
-        minted = run_build.mint_variation_glyphs(spec, {}, font="junior")
+        minted = fixtures.mint_variation_glyphs(spec, {}, font="junior")
         assert minted.sequences == family.sequences["junior"]
         for cell, record in minted.glyphs.items():
             junior = family.records[f"{record.name}.prop"]

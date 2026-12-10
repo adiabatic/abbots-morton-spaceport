@@ -499,7 +499,7 @@ HEAD_NAME_READERS = {
         "request_document",
     ): "the head file it names to the sweep crate's table diff, which checks it against its head's stamps as `_head_file_bytes` does",
     (
-        "engine/tools/glyph_chain_exec.py",
+        "engine/pipeline/glyph_chain_exec.py",
         "request_document",
     ): "the head file it names to the build crate's glyph chain, which checks it against its head's stamps as `_head_file_bytes` does",
     (

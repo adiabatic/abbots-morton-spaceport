@@ -17,8 +17,8 @@ import pytest
 
 from engine.pipeline import (
     conform,
-    defects,
     fixtures,
+    glyph_chain_exec,
     kernel_exec,
     output_sink,
     row_delta,
@@ -44,29 +44,45 @@ RED_WITNESSES = {**GREEN_WITNESSES, "pass": False, "failures": ["default rule 0:
 RED_EMITTED = {**GREEN_EMITTED, "pass": False, "error": "default: row (qsPea, …) answered by rule 3"}
 
 
-def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True):
-    """Stubs the glyph chain: every stage returns an empty value, the compile writes a placeholder file and calls `on_compile`, and the read-back passes or fails according to `readback_pass`."""
-    monkeypatch.setattr(run_build, "mint_cell_glyphs", lambda spec, tables: {})
-    monkeypatch.setattr(run_build, "mint_raw_glyphs", lambda spec: ({}, {}, {}))
-    monkeypatch.setattr(run_build, "mint_cosmetic_glyphs", lambda spec, cell_glyphs: ({}, {}))
-    monkeypatch.setattr(run_build, "namer_dot_glyphs", lambda: {})
-    monkeypatch.setattr(
-        run_build, "mint_variation_glyphs", lambda spec, cell_glyphs: run_build.VariationGlyphs({}, {}, ())
+def _crate_answer(configs, **summary) -> SimpleNamespace:
+    """What the build crate's glyph chain answers over `configs` when it mints nothing (`glyph_chain_exec.Ran`): no glyph in any group, empty texts, and a summary whose fields `summary` replaces."""
+    decided = {
+        "configs": list(configs),
+        "rules_per_config": {config: 0 for config in configs},
+        "settled_cell_glyphs": 0,
+        "total_glyphs": 0,
+        "kern_facing_pairs": 0,
+        **{key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS},
+        "variation_sequences": [],
+        **summary,
+    }
+    chain = SimpleNamespace(
+        glyphs={group: {} for group in glyph_chain_exec.GLYPH_GROUPS},
+        ss10_copies={},
+        cosmetic_substitutions={},
+        variation_sequences={},
+        texts={file: "" for file in glyph_chain_exec.ANSWERABLE},
+        summary=decided,
     )
+    return SimpleNamespace(chain=chain, stderr="", peaks=run_build.ReapedPeaks(None, None))
+
+
+def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True, **summary):
+    """Stubs the glyph chain: the build crate mints nothing and answers a summary whose fields `summary` replaces, having waited for each configuration's pack, every other stage returns an empty value, the compile writes a placeholder file and calls `on_compile`, and the read-back passes or fails according to `readback_pass`."""
+
+    def crate(spec, tables_dir, configs, inputs, *, answered=(), ready=None, timings=False):
+        for config in configs:
+            if ready is not None:
+                ready(config)
+        return _crate_answer(configs, **summary)
+
+    monkeypatch.setattr(run_build, "crate_glyph_chain", crate)
+    monkeypatch.setattr(glyph_chain_exec, "kern_resolution", lambda spec, chain: SimpleNamespace(pairs=()))
     monkeypatch.setattr(
         run_build.compile_font, "load_font_sources", lambda: run_build.compile_font.FontSources({}, {}, {})
     )
     monkeypatch.setattr(
-        run_build, "_run_defect_gates", lambda spec, tables, glyphs, kerned=None: defects.DefectReport()
-    )
-    monkeypatch.setattr(
-        run_build.kern,
-        "run_stage",
-        lambda spec, tables, glyphs, out_dir, ss10_copies=None: SimpleNamespace(pairs=()),
-    )
-    monkeypatch.setattr(run_build.kern, "write_classes", lambda resolution, glyphs, out_dir: None)
-    monkeypatch.setattr(
-        run_build.glyph_facts, "publish", lambda out_dir, font_path, *_args: out_dir / "facts"
+        run_build.glyph_facts, "publish", lambda out_dir, font_path, text, runes: out_dir / "facts"
     )
     monkeypatch.setattr(
         run_build.kern_inventory,
@@ -327,6 +343,42 @@ class TestTheReadbackRecord:
         assert ct.parse_inner_timings(run_build._build_phase_lines[-1])[0]["commit"] == "95521363"
 
 
+class TestWhatARedChainLeaves:
+    """The chain loads the font data before the build crate runs and writes `kern.tsv` before it plans the kern lookup, so a font-data error stops it with nothing written and the crate not run, as a kern error stops it, and a kern-plan error leaves `kern.tsv` written."""
+
+    def _chain(self, tmp_path):
+        return run_build._run_glyph_chain(SPEC, TABLES, tmp_path, None, STAMP)
+
+    def test_a_font_data_error_writes_nothing(self, monkeypatch, tmp_path):
+        events: list = []
+        _stub_chain(monkeypatch, events)
+        monkeypatch.setattr(
+            run_build,
+            "crate_glyph_chain",
+            lambda *args, **rest: pytest.fail("the build crate ran past a font-data error"),
+        )
+
+        def refuse():
+            raise run_build.compile_font.FontSourceError("a glyph file that does not read")
+
+        monkeypatch.setattr(run_build.compile_font, "load_font_sources", refuse)
+        with pytest.raises(run_build.compile_font.FontSourceError):
+            self._chain(tmp_path)
+        assert list(tmp_path.iterdir()) == []
+
+    def test_a_kern_plan_error_leaves_kern_tsv_written(self, monkeypatch, tmp_path):
+        events: list = []
+        _stub_chain(monkeypatch, events)
+
+        def refuse(resolution, glyphs):
+            raise run_build.emit_gpos.KernPlanError("qsTea.half has an entry anchor")
+
+        monkeypatch.setattr(run_build.emit_gpos, "kern_plan", refuse)
+        with pytest.raises(run_build.emit_gpos.KernPlanError):
+            self._chain(tmp_path)
+        assert [path.name for path in tmp_path.iterdir()] == ["kern.tsv"]
+
+
 class TestTheGlyphChainCollect:
     def test_one_collect_follows_the_glyph_chain_and_records_the_level_it_leaves(
         self, monkeypatch, tmp_path, capsys
@@ -490,6 +542,7 @@ def _stub_main(monkeypatch, tmp_path, events, **gates):
     monkeypatch.setattr(run_build, "tables_inputs", lambda: STAMP)
     monkeypatch.setattr(run_build, "load_default_spec", lambda: SPEC)
     monkeypatch.setattr(run_build, "run_ligature_outgoing", lambda spec: {})
+    monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: None)
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-tail")
     monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {})
     monkeypatch.setattr(run_build, "run", functools.partial(real_run, tmp_path))
@@ -590,8 +643,7 @@ class TestMain:
     def test_a_red_replay_beats_a_defect_error(self, monkeypatch, tmp_path):
         events: list = []
         _stub_main(monkeypatch, tmp_path, events, replay=RED_REPLAY, on_replay=lambda: time.sleep(0.2))
-        broken = defects.DefectReport(errors=[defects.Defect("D1", "qsPea", "a contact")])
-        monkeypatch.setattr(run_build, "_run_defect_gates", lambda spec, tables, glyphs: broken)
+        _stub_chain(monkeypatch, events, defect_errors=["D1 qsPea: a contact"])
         with pytest.raises(SystemExit, match="tables incomplete"):
             run_build_gates.main([])
 
@@ -1075,6 +1127,38 @@ class TestThePacking:
         assert not walker.is_alive()
         assert failures == []
         assert sorted(walked) == sorted(CONFIGS)
+
+    def test_the_glyph_chain_waits_for_every_pack_before_the_crate_reads_a_head(self, monkeypatch, tmp_path):
+        """The packs are released one at a time in reverse order, and the build crate's glyph chain (`run_build.crate_glyph_chain`, handed `Packing.wait` as `run` hands it) must find every configuration's pack released and its windows head and head file committed when it starts, since it reads the tables through them."""
+        release = {config: threading.Event() for config in CONFIGS}
+        _gated_pack(monkeypatch, release)
+        packing = run_build.Packing(len(CONFIGS))
+        run_build.build_tables(SPEC, tmp_path, inputs=STAMP, packing=packing)
+        started: list = []
+
+        def chain(spec, request, timings=False):
+            for config in CONFIGS:
+                assert release[config].is_set(), f"the crate started before {config}'s pack was released"
+                assert table_module.windows_head_path(tmp_path, config).is_file()
+                assert table_module.windows_head_file(tmp_path, config).is_file()
+            started.append([entry["config"] for entry in request["tables"]])
+            return "ran"
+
+        monkeypatch.setattr(glyph_chain_exec, "run", chain)
+        answers: list = []
+        runner = threading.Thread(
+            target=lambda: answers.append(
+                run_build.crate_glyph_chain(SPEC, tmp_path, list(CONFIGS), STAMP, ready=packing.wait)
+            )
+        )
+        runner.start()
+        for config in reversed(CONFIGS):
+            release[config].set()
+            time.sleep(0.05)
+        runner.join(timeout=300)
+        packing.close()
+        assert not runner.is_alive()
+        assert answers == ["ran"] and started == [list(CONFIGS)]
 
     def test_every_walk_runs_in_one_wave_at_the_cores_not_the_builds_width(self, monkeypatch, tmp_path):
         """With the memory-derived width set to one and every pack already on disk, as many walkers as `_core_bound_threads` allows call `kernel_exec.replay_emitted` at the same time: the walk pool is sized from the configuration count and the cores, not from the table build's width. Each stub walker waits until that many walkers are inside, so a pool sized at the build's width fails on the wait's timeout instead of hanging."""

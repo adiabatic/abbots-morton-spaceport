@@ -329,7 +329,7 @@ class ScriptRegistry:
     families: Mapping[str, FamilyInfo] = field(default_factory=dict)
     variation_sequences: Mapping[int, VariationSelector] = field(
         default_factory=dict, metadata={KERNEL_FIELD: False}
-    )  # selector code point -> its sequences; only the font compile reads them (`run_build.mint_variation_glyphs`), so the spec dump leaves them out
+    )  # selector code point -> its sequences; only the glyph chain's minting reads them (the build crate's, `engine/build-rs/src/mint.rs`, which takes them in its request), so the spec dump leaves them out
     kern_glyphs: tuple[str, ...] = field(
         default=(), metadata={KERNEL_FIELD: False}
     )  # the glyphs outside the alphabet that kern against the letters and each other, by compiled glyph name, in the registry's order; only the kern stage (engine/pipeline/kern.py, and the crate's kern resolution through the kern request) and what reads its result use them, so the spec dump leaves them out

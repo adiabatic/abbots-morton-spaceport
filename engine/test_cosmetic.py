@@ -171,7 +171,7 @@ def built(tmp_path_factory):
     tables: dict[str, tuple] = {"default": kernel_exec.build_tables(spec, frozenset())}
     cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
-    cosmetic, substitutions = run_build.mint_cosmetic_glyphs(spec, cell_glyphs)
+    cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cell_glyphs)
     dots = run_build.namer_dot_glyphs()
     curs_glyphs = {**cell_glyphs, **bare, **copies, **cosmetic}
     plan = emit_gsub.emit_gsub(

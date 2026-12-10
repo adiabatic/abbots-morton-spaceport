@@ -10,8 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from engine.pipeline import spec_load
-from engine.tools import build_exec
+from engine.pipeline import build_exec, spec_load
 
 USAGE = "usage: uv run python -m engine.pipeline.explain <sequence>... [--features <list>]..."
 HELP = """\

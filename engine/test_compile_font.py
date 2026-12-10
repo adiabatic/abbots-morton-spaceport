@@ -13,6 +13,7 @@ from engine.pipeline import (
     conform,
     emit_gpos,
     emit_gsub,
+    fixtures,
     geometry,
     kernel_exec,
     pack_gsub,
@@ -218,7 +219,7 @@ def full(tmp_path_factory):
     """The checked-in runes' raw glyphs, the glyphs their variation sequences select, and the namer dot pair, compiled twice over a rune FEA that substitutes nothing: once with the non-Quikscript part and Bold beside it, and once without, as the tests' mini fonts are. Junior Regular, which `build_family` builds from the same glyph files, is built beside them."""
     spec = load_default_spec()
     bare, _copies, _ss10 = run_build.mint_raw_glyphs(spec)
-    variation = run_build.mint_variation_glyphs(spec, {})
+    variation = fixtures.mint_variation_glyphs(spec, {})
     glyphs = {**bare, **variation.glyphs, **run_build.namer_dot_glyphs()}
     sources = compile_font.load_font_sources()
     directory = tmp_path_factory.mktemp("full-font")
@@ -528,7 +529,7 @@ class TestTheLayoutBase:
 
 
 class TestTheVariationGlyphs:
-    """`run_build.mint_variation_glyphs` over the checked-in registry and runes."""
+    """`fixtures.mint_variation_glyphs` over the checked-in registry and runes."""
 
     def test_each_sequence_selects_its_stance_unjoined_and_anchorless(self, full):
         drawn = {(row["rune"], row["stance"]): row["drawn"] for row in full.variation.report}
@@ -546,13 +547,13 @@ class TestTheVariationGlyphs:
     def test_a_sequence_whose_cell_settlement_reaches_names_the_settled_glyph(self, full):
         cell = CellId("qsNo", "flipped", None, None, ())
         settled = GlyphRecord(name="qsNo.flipped", bitmap=())
-        variation = run_build.mint_variation_glyphs(full.spec, {cell: settled})
+        variation = fixtures.mint_variation_glyphs(full.spec, {cell: settled})
         assert cell not in variation.glyphs
         assert variation.sequences[0xFE00][0xE666] == "qsNo.flipped"
         assert {row["drawn"] for row in variation.report if row["rune"] == "qsNo"} == {"settled cell"}
 
     def test_only_the_named_font_carries_a_selector(self, full):
-        junior = run_build.mint_variation_glyphs(full.spec, {}, font="junior")
+        junior = fixtures.mint_variation_glyphs(full.spec, {}, font="junior")
         assert set(junior.sequences) == {0xFE00}
 
 

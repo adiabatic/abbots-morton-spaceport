@@ -1,4 +1,4 @@
-//! The glyph-facts sidecar, `Senior.glyph-facts.json` (`glyph_facts.document` and `glyph_facts.write`): for every glyph the chain mints, the facts its name does not carry, which the `data-expect` checker (`read_glyph_facts` in `engine/sweep-rs/src/pin_check.rs`) reads beside the font to check a pin's modifiers.
+//! The glyph-facts sidecar, `Senior.glyph-facts.json` (`glyph_facts.FILE_NAME`): for every glyph the chain mints, the facts its name does not carry, which the `data-expect` checker (`read_glyph_facts` in `engine/sweep-rs/src/pin_check.rs`) reads beside the font to check a pin's modifiers.
 //!
 //! An entry holds `traits`, its stance's traits sorted with no repeat, which a trait modifier such as `.half` or `.alt` asks for; `bitmap`, the sibling drawing its plan binds, which a modifier naming that drawing asks for (`.reaches-way-back`); and `isolated`, true for the glyph of a rune's isolated cell ([`crate::surface::isolated_cell`]) and for the bare cmap glyph, the two glyphs a token's `.∅` accepts as the isolated form. A key is left out where its value is empty or false. The entries are, a later one under one name replacing an earlier one:
 //!
@@ -130,4 +130,77 @@ pub fn document(view: View<'_>, minted: &Minted) -> Result<String, String> {
     let mut text = indented(&document, 1);
     text.push('\n');
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mint::{Drawing, Extras, mint};
+    use crate::view::cell as make_cell;
+
+    use serde_json::{Value, json};
+
+    /// Every glyph carries its stance's traits, sorted, and the drawing its plan binds: a cell, the bare cmap glyph and the copies of it its rune's isolated cell's; the bare cmap glyph and its rune's isolated cell are isolated and no other glyph is; the namer dot carries no fact; and a raw glyph that names no rune is refused. The fixture's ·May loop carries two traits here, and ·No's unlock, which no drawing anchors, is left out so its raw glyphs can be drawn.
+    #[test]
+    fn each_glyph_carries_its_traits_its_bound_drawing_and_whether_it_is_isolated() {
+        let mut dump: Value = serde_json::from_str(&crate::fixture::spec_dump()).expect("JSON");
+        dump["runes"]["qsMay"]["stances"]["loop"]["traits"] = json!(["half", "alt"]);
+        dump["runes"]["qsNo"]["stances"]["bare"]["surface"]["unlocks"] = json!([]);
+        let index = ams_kernel::index::fixtures::index_of(&dump.to_string());
+        let view = View::new(&index);
+        let extras = Extras {
+            namer_dots: vec![Drawing {
+                name: "periodcentered".to_owned(),
+                bitmap: vec!["#".to_owned()],
+                y_offset: 3,
+            }],
+            ..Extras::default()
+        };
+        let isolated = isolated_cell(view, "qsMay").expect("drawn");
+        let cells = [
+            isolated.clone(),
+            make_cell("qsMay", "loop", Some("x-height"), None),
+            make_cell("qsMay", "flat", Some("baseline"), None),
+            make_cell("qsNo", "bare", None, None),
+        ];
+        let mut minted = mint(view, &extras, cells.iter()).expect("minted");
+        let facts: Value =
+            serde_json::from_str(&document(view, &minted).expect("a document")).expect("JSON");
+        let glyphs = facts["glyphs"].as_object().expect("an object");
+        let isolated_name = minted
+            .cells
+            .iter()
+            .find(|(cell, _)| cell == &isolated)
+            .map(|(_, record)| record.name.clone())
+            .expect("minted");
+        let marked: BTreeSet<&str> = glyphs
+            .iter()
+            .filter(|(_, entry)| entry.get("isolated").is_some())
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(
+            marked,
+            BTreeSet::from(["qsMay", isolated_name.as_str(), "qsNo", "qsNo.bare"])
+        );
+        let traits = json!(["alt", "half"]);
+        assert_eq!(glyphs["qsMay"], json!({"isolated": true, "traits": traits}));
+        assert_eq!(
+            glyphs["qsMay.loop.en-y5"],
+            json!({"bitmap": "open", "traits": traits})
+        );
+        assert_eq!(glyphs["qsMay.flat.en-y0"], json!({}));
+        for copy in ["qsMay.ss10", "qsMay.noentry"] {
+            assert_eq!(glyphs[copy], json!({"traits": traits}), "{copy}");
+        }
+        assert_eq!(glyphs["qsNo"], json!({"isolated": true}));
+        assert_eq!(glyphs["periodcentered"], json!({}));
+        let mut stray = minted.bare[0].clone();
+        stray.0.rune = "qsZoo".to_owned();
+        stray.1.name = "qsZoo".to_owned();
+        minted.bare.push(stray);
+        assert_eq!(
+            document(view, &minted).expect_err("refused"),
+            "raw glyph 'qsZoo' names no rune"
+        );
+    }
 }

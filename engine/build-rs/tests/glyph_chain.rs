@@ -1,17 +1,17 @@
 //! `ams-build glyph-chain` through its command line, over two fixture builds: the files it writes and the answer it gives, the texts it answers in place of files, the files it leaves in place, its timings, the kern stage's refusals, and the inputs it refuses.
 //!
-//! Each fixture under `tests/fixtures/glyph-chain/<fixture>/` holds a spec's dump (`spec.json`, `kernel_io.write_spec`), the kernel's `default` tables for it (`head-default.txt`, the head file's line unpacked, and `joins-default.tsv`, both from `run_build.build_tables(…, configs=("default",))`), and the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them, the allow-list blessing some of the findings). The tests write the head file and its windows head around the head line themselves.
+//! Each fixture under `tests/fixtures/glyph-chain/<fixture>/` holds a spec's dump (`spec.json`, `kernel_io.write_spec`), the kernel's `default` tables for it (`head-default.txt`, the head file's line unpacked, and `joins-default.tsv`, both from `run_build.build_tables(…, configs=("default",))`), and the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them, the allow-list blessing some of the findings). The tests write the head file and its windows head around the head line themselves. `engine/test_glyph_chain_exec.py` runs the build's side of the boundary over the same fixtures.
 //!
 //! - `letters`: three of `engine/pipeline/fixtures.py`'s mini letters (·Pea, ·Tea and ·It) with kern records, a cosmetic set redrawing ·It, a variation selector naming a settled cell and two unjoined cells, the `period` kern glyph and a kern group. Its tables are the kernel's for the same spec with ·Tea's `policy.order` `(full, half)`, and its dump orders ·Tea `(half, full)`, so ·Tea's isolated cell, `half` unjoined, is no settled cell and the kern stage realizes it for ·Tea's ss10 copy.
 //! - `marked`: `engine/test_kern_glyphs.py`'s alphabet (`load` with its glyph file), whose registry lists five punctuation marks as kern glyphs and has the ZWNJ and the namer dot: letter records, a mark's own record, a group's, and a ligature stance's inherited one, over the join rows', the ZWNJ's, the run edge's, the namer dot's and the overlay's breaks.
 //!
-//! The expected files under `tests/golden/glyph-chain/<fixture>/` are the crate's own output, and were checked when written against the Python stages' over the same inputs (`engine/tools/glyph_chain_parity.py`'s `python_chain`, which the parity harness holds the crate to). After a change that moves them, rewrite them from the crate's output with
+//! The expected files under `tests/golden/glyph-chain/<fixture>/` are the crate's own output. After a change that means to move them, rewrite them from the crate's output with
 //!
 //! ```text
 //! AMS_BLESS_GOLDEN=1 cargo test --manifest-path engine/build-rs/Cargo.toml --test glyph_chain
 //! ```
 //!
-//! and check them against the harness before keeping them.
+//! and read the difference before keeping them.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -269,15 +269,38 @@ fn the_marked_fixture_kerns_marks_groups_and_inherited_records() {
     assert_eq!(configs, ["default", "ss10"]);
 }
 
-/// Asked for in the answer, `kern-classes.json` and the sidecar come back as texts, the bytes the files would hold, and no file is written for them.
+/// Asked for in the answer, `kern.tsv`, `kern-classes.json` and the sidecar come back as texts, the bytes the files would hold, and no file is written for them; asked for in part, the answer carries those and the request's paths get the rest.
 #[test]
-fn the_classes_and_the_facts_can_be_answered_in_place_of_files() {
+fn the_kern_files_and_the_facts_can_be_answered_in_place_of_files() {
     let directory = tables_of("letters", "answered");
-    let mut request = request(&directory, &extras("letters"));
-    request["outputs"]["kern_classes"] = Value::Null;
-    request["outputs"]["glyph_facts"] = Value::Null;
-    request["answered"] = json!(["kern_classes", "glyph_facts"]);
-    let output = run_over("letters", &directory, &request, &[]);
+    let mut whole = request(&directory, &extras("letters"));
+    for file in ["kern_tsv", "kern_classes", "glyph_facts"] {
+        whole["outputs"][file] = Value::Null;
+    }
+    whole["answered"] = json!(["kern_tsv", "kern_classes", "glyph_facts"]);
+    let output = run_over("letters", &directory, &whole, &[]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let answer: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let texts = answer["texts"].as_object().expect("an object");
+    assert_eq!(
+        texts.keys().collect::<Vec<_>>(),
+        ["kern_tsv", "kern_classes", "glyph_facts"]
+    );
+    for (field, file) in [
+        ("kern_tsv", "kern.tsv"),
+        ("kern_classes", "kern-classes.json"),
+        ("glyph_facts", "glyph-facts.json"),
+    ] {
+        expect_golden("letters", file, texts[field].as_str().expect("text"));
+        assert!(!directory.join(file).exists(), "{file}");
+    }
+
+    let directory = tables_of("letters", "answered-in-part");
+    let mut in_part = request(&directory, &extras("letters"));
+    in_part["outputs"]["kern_classes"] = Value::Null;
+    in_part["outputs"]["glyph_facts"] = Value::Null;
+    in_part["answered"] = json!(["kern_classes", "glyph_facts"]);
+    let output = run_over("letters", &directory, &in_part, &[]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     let answer: Value = serde_json::from_slice(&output.stdout).expect("JSON");
     let texts = answer["texts"].as_object().expect("an object");
@@ -285,18 +308,7 @@ fn the_classes_and_the_facts_can_be_answered_in_place_of_files() {
         texts.keys().collect::<Vec<_>>(),
         ["kern_classes", "glyph_facts"]
     );
-    expect_golden(
-        "letters",
-        "kern-classes.json",
-        texts["kern_classes"].as_str().expect("text"),
-    );
-    expect_golden(
-        "letters",
-        "glyph-facts.json",
-        texts["glyph_facts"].as_str().expect("text"),
-    );
     assert!(!directory.join("kern-classes.json").exists());
-    assert!(!directory.join("glyph-facts.json").exists());
     expect_golden("letters", "kern.tsv", &read(&directory.join("kern.tsv")));
 }
 

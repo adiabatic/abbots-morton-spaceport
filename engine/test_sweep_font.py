@@ -225,7 +225,7 @@ def mini(tmp_path_factory):
     cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
     spec = _redrawn(spec, cell_glyphs)
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
-    cosmetic, substitutions = run_build.mint_cosmetic_glyphs(spec, cell_glyphs)
+    cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cell_glyphs)
     assert cosmetic and set(substitutions) == {"ss06"}
     dots = run_build.namer_dot_glyphs()
     resolution = kern.resolve(spec, tables, cell_glyphs, ss10_copies)

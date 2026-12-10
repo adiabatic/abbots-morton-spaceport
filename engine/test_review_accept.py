@@ -6,9 +6,11 @@ The build is a real table build of the pipeline's mini fixture spec with the fro
 import functools
 import gzip
 import json
+import os
 import platform
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -449,3 +451,51 @@ def test_the_remake_environment_shares_this_checkouts_caches_and_python_without_
     assert environment["CARGO_TARGET_DIR"] == str(
         tmp_path / "engine" / "kernel-rs" / "target" / "snapshot-remake"
     )
+
+
+# A stand-in for `cargo build --release --manifest-path <manifest>` under `CARGO_TARGET_DIR`: it writes the manifest's binary where cargo writes it, `<CARGO_TARGET_DIR>/release/<binary>`, as a program that answers a run with no arguments with exit 2, as each crate's binary answers its first run.
+FAKE_CARGO = """\
+import os, stat, sys, tomllib
+from pathlib import Path
+manifest = Path(sys.argv[sys.argv.index("--manifest-path") + 1])
+name = tomllib.loads(manifest.read_text())["bin"][0]["name"]
+binary = Path(os.environ["CARGO_TARGET_DIR"]) / "release" / name
+binary.parent.mkdir(parents=True, exist_ok=True)
+binary.write_text("#!/bin/sh\\nexit 2\\n")
+binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+"""
+
+
+def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_cargo_builds_it(
+    monkeypatch, tmp_path
+):
+    """The remake's children build with `CARGO_TARGET_DIR` set, so cargo writes every crate's release binary under it, while each module that builds and runs a crate looks for the binary under the crate's own `target`. A tree exported with no target directory gets every crate's `target` linked to that directory before its build runs (`accept.build_in_tree`), so the kernel's, the spec loader's and the build crate's modules, the three the remake's build runs, each find the binary they built. Here a stand-in `cargo` writes each binary where cargo would, each module is pointed at the tree, and the tree's build itself is not run."""
+    from engine.pipeline import build_exec, kernel_exec, spec_exec
+    from engine.tools import sweep_binary
+
+    tree = tmp_path / "tree"
+    for module in (kernel_exec, spec_exec, build_exec, sweep_binary):
+        manifest = tree / module.MANIFEST.relative_to(module.REPO_ROOT)
+        manifest.parent.mkdir(parents=True)
+        shutil.copyfile(module.MANIFEST, manifest)
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "cargo").write_text(f"#!{sys.executable}\n{FAKE_CARGO}")
+    (tools / "cargo").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    cargo_target = tmp_path / "cargo-target"
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(cargo_target))
+    with monkeypatch.context() as unbuilt:
+        unbuilt.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0))
+        accept.build_in_tree(
+            tree, tmp_path / "out", tmp_path / "home", {"CARGO_TARGET_DIR": str(cargo_target)}
+        )
+    for module in (kernel_exec, spec_exec, build_exec):
+        for name in ("MANIFEST", "BINARY", "LOCK_PATH"):
+            monkeypatch.setattr(module, name, tree / getattr(module, name).relative_to(module.REPO_ROOT))
+        monkeypatch.setattr(module, "REPO_ROOT", tree)
+        module.cargo_build()
+        assert module.BINARY.resolve() == (cargo_target / "release" / module.BINARY.name).resolve()
+    assert (tree / sweep_binary.MANIFEST.relative_to(sweep_binary.REPO_ROOT)).parent.joinpath(
+        "target"
+    ).resolve() == cargo_target.resolve()

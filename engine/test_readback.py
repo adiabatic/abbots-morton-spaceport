@@ -2149,7 +2149,7 @@ def full(tmp_path_factory):
     }
     cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
-    variation = run_build.mint_variation_glyphs(spec, cell_glyphs)
+    variation = fixtures.mint_variation_glyphs(spec, cell_glyphs)
     dots = run_build.namer_dot_glyphs()
     sources = compile_font.load_font_sources()
     eligible = {

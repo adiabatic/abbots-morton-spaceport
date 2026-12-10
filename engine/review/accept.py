@@ -20,7 +20,7 @@ Once the refusals before it are clear, the accept, dry run and `--apply` alike, 
 
 `--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), so the snapshot is of this tree's build, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them.
 
-The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR`, and the tree's `engine/kernel-rs/target` linked to it, at `REMAKE_CARGO_TARGET` inside this checkout's crate target, so the crate's dependencies compile once across remakes and the tree's crate never replaces this checkout's own binary, at `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
+The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET` inside this checkout's kernel crate target, with the `target` of every crate in the tree linked to it (`link_crate_targets`), so each crate's binary is where the tree's own modules look for it whatever revision the tree is, the crates' dependencies compile once across remakes, and the tree's crates never replace this checkout's own binaries, each at its crate's `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
 
 `uv run python -m engine.review.accept build --out DIR` is the remake's build, which it runs inside the exported tree: the tables of the tree's sources stamped as a full run stamps them, and the glyph chain over them, which writes Senior-Regular.otf and kern.tsv.
 """
@@ -443,13 +443,18 @@ def remake_environment(repo_root: Path = ROOT) -> dict[str, str]:
     return environment
 
 
-def build_in_tree(tree: Path, out: Path, scratch_home: Path, environment: Mapping[str, str]) -> None:
-    """Run the exported tree's own build and snapshot: its `engine.review.accept build` into `out`, then its `engine.review.snapshot take` of `out` into `scratch_home`, each with `uv run` in the tree, its output on this terminal."""
-    target = tree / "engine" / "kernel-rs" / "target"
-    cargo_target = Path(environment["CARGO_TARGET_DIR"])
+def link_crate_targets(tree: Path, cargo_target: Path) -> None:
+    """Link the `target` directory of every Rust crate the tree holds (each directory under the tree's engine/ with a `Cargo.toml`) to `cargo_target`, the `CARGO_TARGET_DIR` the remake's children build with. Under that variable cargo writes every crate's release binary into the `release` directory under `cargo_target`, and the tree's own modules that build and run a crate look for its binary in the `release` directory under the crate's own `target` (`kernel_exec.BINARY`, `spec_exec.BINARY`, `build_exec.BINARY`, `sweep_binary.BINARY`, as the tree's revision has them), so the link makes the two one path for every crate, whatever revision the tree is. A crate whose `target` is already there is left as it is."""
     cargo_target.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        target.symlink_to(cargo_target, target_is_directory=True)
+    for manifest in sorted((tree / "engine").glob("*/Cargo.toml")):
+        target = manifest.parent / "target"
+        if not target.exists() and not target.is_symlink():
+            target.symlink_to(cargo_target, target_is_directory=True)
+
+
+def build_in_tree(tree: Path, out: Path, scratch_home: Path, environment: Mapping[str, str]) -> None:
+    """Run the exported tree's own build and snapshot: its `engine.review.accept build` into `out`, then its `engine.review.snapshot take` of `out` into `scratch_home`, each with `uv run` in the tree, its output on this terminal, every crate's `target` first linked to the children's `CARGO_TARGET_DIR` (`link_crate_targets`)."""
+    link_crate_targets(tree, Path(environment["CARGO_TARGET_DIR"]))
     for argv in (
         ["uv", "run", "python", "-m", "engine.review.accept", "build", "--out", str(out)],
         [
@@ -558,15 +563,16 @@ def remake(
 
 
 def build_sources(out: Path) -> None:
-    """Build what a snapshot is taken from into `out` from this tree's sources: run_build's table build (`run_build.build_tables`), stamped with `run_build.tables_inputs` as a full run stamps them, and its glyph chain over the tables (`run_build._run_glyph_chain`), which writes Senior-Regular.otf and kern.tsv beside them."""
+    """Build what a snapshot is taken from into `out` from this tree's sources: run_build's table build (`run_build.build_tables`), stamped with `run_build.tables_inputs` as a full run stamps them, and its glyph chain over the tables (`run_build._run_glyph_chain`), which writes Senior-Regular.otf and kern.tsv beside them, the build crate's binary built first (`build_exec.ensure_built`), before the table build."""
     from engine.pipeline import run_build
     from engine.pipeline.spec_load import load_default_spec
 
     out.mkdir(parents=True, exist_ok=True)
     inputs = run_build.tables_inputs()
     spec = load_default_spec()
+    run_build.build_exec.ensure_built()
     tables, _digests = run_build.build_tables(spec, out, inputs=inputs)
-    run_build._run_glyph_chain(spec, tables, out, None)
+    run_build._run_glyph_chain(spec, tables, out, None, inputs)
 
 
 def main(argv: list[str] | None = None) -> int:
