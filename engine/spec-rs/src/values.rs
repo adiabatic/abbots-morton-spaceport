@@ -1,0 +1,217 @@
+//! The loader's YAML reader for a text it does not load: `ams-spec read-yaml` reads each text as the loader reads a file ([`crate::lines::read`] after `\r\n` and a lone `\r` become `\n`), with the reader's refusals, and writes the value as JSON, so a Python caller that hashes or checks a rune file, the registry or the kern glyph file can read it as the loader does, in one process for many texts.
+//!
+//! The answer is one `ams-spec-yaml/1` document: `{"format": "ams-spec-yaml/1", "texts": [...]}`, one entry a text in the order given, either `{"documents": [...]}`, the text's documents as JSON values (none for a text that holds no document, one otherwise, since the reader refuses a second), or `{"error": <message>, "line": <line or null>}` for a text the reader refuses or whose value JSON cannot carry as it is.
+//!
+//! A mapping key is written as Python's `json.dumps` writes it: a string as itself, an integer in decimal, a boolean as `true` or `false`, and null as `null`. A key of any other type (a float, or a collection, which the reader reports as a key error) is refused, and so is a mapping two of whose keys would be written alike (`1` and `'1'`), since a JSON object holds one value a name. A float is written as Python's `repr` writes it, and an infinity or a NaN as Python's `json` module writes one (`Infinity`, `-Infinity`, `NaN`).
+
+use std::collections::HashSet;
+use std::fmt::Write as _;
+
+use crate::json::{Writer, write_str};
+use crate::lines::{self, line_for};
+use crate::pyio::universal_newlines;
+use crate::pyvalue::{Value, float_repr, str_repr};
+
+pub const FORMAT: &str = "ams-spec-yaml/1";
+
+/// A text the reader refuses, or whose value JSON cannot carry: the message and the line it names.
+type Refusal = (String, Option<usize>);
+
+/// The `ams-spec-yaml/1` document for `texts`, with a trailing newline.
+pub fn read_texts(texts: &[String]) -> String {
+    let mut w = Writer::new();
+    w.begin_object();
+    w.key("format");
+    w.str(FORMAT);
+    w.key("texts");
+    w.begin_array();
+    for text in texts {
+        w.begin_object();
+        match documents(text) {
+            Ok(json) => {
+                w.key("documents");
+                w.raw(&json);
+            }
+            Err((message, line)) => {
+                w.key("error");
+                w.str(&message);
+                w.key("line");
+                w.opt_int(line);
+            }
+        }
+        w.end_object();
+    }
+    w.end_array();
+    w.end_object();
+    w.out.push('\n');
+    w.out
+}
+
+/// One text's documents as a JSON array, or why it has none JSON can carry.
+fn documents(text: &str) -> Result<String, Refusal> {
+    let text = universal_newlines(text);
+    let read = lines::read(&text).map_err(|error| (error.message, error.line))?;
+    if let Some((path, message)) = read.key_errors.first() {
+        return Err((format!("{path}: {message}"), line_for(&read.lines, path)));
+    }
+    if !read.document {
+        return Ok("[]".to_string());
+    }
+    let mut out = String::from("[");
+    value_json(&mut out, &read.data)?;
+    out.push(']');
+    Ok(out)
+}
+
+fn value_json(out: &mut String, value: &Value) -> Result<(), Refusal> {
+    match value {
+        Value::None => out.push_str("null"),
+        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+        Value::Int(int) => {
+            let _ = write!(out, "{int}");
+        }
+        Value::Float(float) => out.push_str(&float_json(*float)),
+        Value::Str(text) => write_str(out, text),
+        Value::List(items) => {
+            out.push('[');
+            for (position, item) in items.iter().enumerate() {
+                if position > 0 {
+                    out.push(',');
+                }
+                value_json(out, item)?;
+            }
+            out.push(']');
+        }
+        Value::Dict(dict) => {
+            let mut seen = HashSet::new();
+            out.push('{');
+            for (position, (key, item)) in dict.iter().enumerate() {
+                let name = key_name(key)?;
+                if !seen.insert(name.clone()) {
+                    return Err((
+                        format!(
+                            "the mapping key {} is written as {} in JSON, as another key of its mapping is",
+                            key.repr(),
+                            str_repr(&name)
+                        ),
+                        None,
+                    ));
+                }
+                if position > 0 {
+                    out.push(',');
+                }
+                write_str(out, &name);
+                out.push(':');
+                value_json(out, item)?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+/// A mapping key as Python's `json.dumps` writes it, or a refusal for a key of a type it is not written for here.
+fn key_name(key: &Value) -> Result<String, Refusal> {
+    match key {
+        Value::Str(text) => Ok(text.clone()),
+        Value::Int(int) => Ok(int.to_string()),
+        Value::Bool(flag) => Ok(if *flag { "true" } else { "false" }.to_string()),
+        Value::None => Ok("null".to_string()),
+        other => Err((
+            format!(
+                "the mapping key {} is a {}, which JSON does not write as a key",
+                other.repr(),
+                other.type_name()
+            ),
+            None,
+        )),
+    }
+}
+
+fn float_json(float: f64) -> String {
+    if float.is_nan() {
+        "NaN".to_string()
+    } else if float.is_infinite() {
+        if float > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+    } else {
+        float_repr(float)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(text: &str) -> Result<String, Refusal> {
+        documents(text)
+    }
+
+    #[test]
+    fn a_text_reads_to_its_documents() {
+        assert_eq!(answer("").unwrap(), "[]");
+        assert_eq!(answer("# a comment\n").unwrap(), "[]");
+        assert_eq!(answer("---\n").unwrap(), "[null]");
+        assert_eq!(
+            answer("a: [1, -2, 0x10, true, null, ~, 'x']\n").unwrap(),
+            r#"[{"a":[1,-2,16,true,null,null,"x"]}]"#
+        );
+        assert_eq!(
+            answer("a: 1.5\nb: 1e20\nc: .inf\nd: -.inf\ne: .nan\nf: 2.0\n").unwrap(),
+            r#"[{"a":1.5,"b":1e+20,"c":Infinity,"d":-Infinity,"e":NaN,"f":2.0}]"#
+        );
+        assert_eq!(answer("a:\r\n  b: c\r\n").unwrap(), r#"[{"a":{"b":"c"}}]"#);
+        assert_eq!(answer("why: ·Pea\n").unwrap(), r#"[{"why":"\u00b7Pea"}]"#);
+    }
+
+    #[test]
+    fn the_yaml_1_1_forms_are_strings() {
+        assert_eq!(
+            answer("[yes, on, 1_000, 1:30, 2001-12-14, <<]\n").unwrap(),
+            r#"[["yes","on","1_000","1:30","2001-12-14","<<"]]"#
+        );
+    }
+
+    #[test]
+    fn keys_are_written_as_python_writes_them() {
+        assert_eq!(
+            answer("{a: 1, 2: 2, true: 3, null: 4}\n").unwrap(),
+            r#"[{"a":1,"2":2,"true":3,"null":4}]"#
+        );
+        let (message, _) = answer("{1.5: a}\n").unwrap_err();
+        assert!(message.contains("is a float"), "{message}");
+        let (message, _) = answer("{1: a, '1': b}\n").unwrap_err();
+        assert!(
+            message.contains("as another key of its mapping is"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_reader_refuses_what_the_loader_refuses() {
+        for (text, line) in [
+            ("a: 1\na: 2\n", Some(2)),
+            ("a: 010\n", Some(1)),
+            ("a: !!str 1\n", Some(1)),
+            ("%YAML 1.2\n---\na: 1\n", Some(1)),
+            ("a: 1\n---\nb: 2\n", Some(2)),
+            ("a: [1\n", Some(2)),
+        ] {
+            let (message, at) = answer(text).unwrap_err();
+            assert!(!message.is_empty());
+            assert_eq!(at, line, "{text:?}: {message}");
+        }
+        let (message, line) = answer("a:\n  ? [1, 2]\n  : b\n").unwrap_err();
+        assert!(message.contains("keys must be strings"), "{message}");
+        assert_eq!(line, Some(2));
+    }
+
+    #[test]
+    fn the_document_lists_every_text_in_order() {
+        let texts = vec!["a: 1\n".to_string(), "a: 1\na: 1\n".to_string()];
+        let written = read_texts(&texts);
+        assert!(written.starts_with(
+            r#"{"format":"ams-spec-yaml/1","texts":[{"documents":[{"a":1}]},{"error":"#
+        ));
+        assert!(written.ends_with("}]}\n"));
+    }
+}

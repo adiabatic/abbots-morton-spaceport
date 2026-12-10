@@ -29,9 +29,9 @@ def _built():
 @pytest.fixture
 def mini_runs(monkeypatch):
     """Both command lines over the mini fixture (`fixtures.mini_spec`) in the default modes, with every binary run's arguments recorded in the returned list."""
-    spec = fixtures.mini_spec()
-    monkeypatch.setattr(explain_module, "_load_spec", lambda: spec)
-    monkeypatch.setattr(probe, "load_default_spec", lambda: spec)
+    dump = kernel_io.spec_bytes(fixtures.mini_spec())
+    monkeypatch.setattr(explain_module, "_spec_dump", lambda: dump)
+    monkeypatch.setattr(probe, "_spec_dump", lambda: dump)
     monkeypatch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", True)
     monkeypatch.setattr(kernel_exec, "FOLLOWER_PREFER_SLOTS_DEFAULT", True)
     calls: list[list[str]] = []
@@ -105,8 +105,8 @@ def test_a_help_flag_prints_the_usage_without_loading_or_running_anything(monkey
     def refuse(*_args, **_rest):
         raise AssertionError("a help flag loads and runs nothing")
 
-    monkeypatch.setattr(explain_module, "_load_spec", refuse)
-    monkeypatch.setattr(probe, "load_default_spec", refuse)
+    monkeypatch.setattr(explain_module, "_spec_dump", refuse)
+    monkeypatch.setattr(probe, "_spec_dump", refuse)
     monkeypatch.setattr(build_exec, "invoke", refuse)
     monkeypatch.setattr(build_exec, "ensure_built", refuse)
     assert _ends(explain_module.main, ["E650", help_flag, "--bogus"], capsys) == (

@@ -156,11 +156,11 @@ build-check:
 	cargo clippy --all-targets --manifest-path engine/build-rs/Cargo.toml -- -D warnings
 	cargo test --manifest-path engine/build-rs/Cargo.toml
 
-# Builds the spec loader's binary (engine/spec-rs) in release mode, with cargo's output on the terminal. It goes through `spec_exec.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
+# Builds the spec loader's binary (engine/spec-rs) in release mode, with cargo's output on the terminal. It goes through `spec_exec.cargo_build` (engine/pipeline/spec_exec.py), which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's. Every build and tool that loads the rune files builds it on the way, so this target is for building it ahead.
 spec-build:
-	uv run python -m engine.tools.spec_exec
+	uv run python -m engine.pipeline.spec_exec
 
-# The spec loader's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite. Run it around any change under engine/spec-rs; the engine suite's engine/test_spec_parity.py compares the binary with Python's loader.
+# The spec loader's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite, which pins the loader's rules case by case (engine/spec-rs/tests/cases/). Run it around any change under engine/spec-rs; the engine suite's engine/test_spec_load.py checks what crosses from the binary to Python.
 spec-check:
 	cargo fmt --check --manifest-path engine/spec-rs/Cargo.toml
 	cargo clippy --all-targets --manifest-path engine/spec-rs/Cargo.toml -- -D warnings

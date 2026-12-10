@@ -50,12 +50,22 @@ class Crate:
         )
 
 
-# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel; the sweep binary, which links the kernel, whose build script compiles the HarfBuzz `uv.lock` pins, and whose pin checker embeds the glyph-name map (`engine/sweep-rs/src/expect.rs`); the build binary, which links the kernel; and the spec loader, which links nothing and reads the rune store its argv names, where `spec_exec.load_arguments` names the checkout's own (the files under glyph_data/, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them.
+# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel; the sweep binary, which links the kernel, whose build script compiles the HarfBuzz `uv.lock` pins, and whose pin checker embeds the glyph-name map (`engine/sweep-rs/src/expect.rs`); the build binary, which links the kernel; and the spec loader, which links nothing and reads the rune store its argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them; the texts its `read-yaml` reads come on its standard input, read by its parent.
 CRATES = (
     Crate(KERNEL_BINARY, KERNEL_PREFIX),
     Crate("ams-sweep", "engine/sweep-rs/", (KERNEL_PREFIX, "uv.lock", "postscript_glyph_names.yaml")),
     Crate("ams-build", "engine/build-rs/", (KERNEL_PREFIX,)),
-    Crate("ams-spec", "engine/spec-rs/", ("glyph_data/", "engine/schema/", "engine/ligature-omissions.yaml")),
+    Crate(
+        "ams-spec",
+        "engine/spec-rs/",
+        (
+            "glyph_data/runes/",
+            "glyph_data/script.yaml",
+            "glyph_data/punctuation.yaml",
+            "engine/schema/",
+            "engine/ligature-omissions.yaml",
+        ),
+    ),
 )
 
 

@@ -25,7 +25,7 @@ UNJOINED_SUFFIX = "-unjoined"
 RIGHT_WINDOW_SLOTS = 4  # right1..rightN, the raw window settlement sees. table.py checks its Window and Rule slot counts against this at import, so raising the chain cap without widening the table fails at import instead of emitting records that read past the window.
 RIGHT_CHAIN_CAP = (
     RIGHT_WINDOW_SLOTS - 1
-)  # the most then: hops past the immediate right neighbor that spec_load's lint allows, counting hops inside except: entries; derived from the window size
+)  # the most then: hops past the immediate right neighbor that the spec loader's lint allows (engine/spec-rs/src/lint.rs), counting hops inside except: entries; derived from the window size
 
 KERNEL_FIELD = (
     "kernel"  # dataclass field metadata key; a field that sets it to False stays out of kernel_io's spec dump

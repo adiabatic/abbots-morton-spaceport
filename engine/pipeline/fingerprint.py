@@ -14,7 +14,7 @@ The full font compile reads the non-Quikscript part of the font beside the runes
 
 A rune's `kern` block reaches no table, no settlement and nothing the review corpus shows, so it is in no key built from `rune_file_digest`: not the `data` component, the tables' stamp, or the string replay's and deep replay's narrowing (`rune_digests`). It reaches the run_build skip key alone, through one line per rune (`kern_lines`, `rune_kern_digest`: the records less their `why`), so a kern edit rebuilds the font and nothing else (`artifact_cycle.kern_only_rebuild`). The engine suite's input closure hashes rune files whole, kern block included (`rune_document_digest`), because a test can read any part of a file.
 
-The other data inputs have prose-insensitive digests too, chosen by `_data_digest`. A schema under engine/schema/ is hashed by `schema_file_digest`: its parsed JSON with key order kept and every `title` and `description` annotation removed from the positions where a schema sits. `spec_load._SchemaValidator._ANNOTATIONS` declares these as annotations, and its standard validator's `VALIDATORS` dispatch does not evaluate them. A property named `description` stays, because the projection removes keywords from schemas and never names from `properties`; engine/schema/script.schema.json declares one. The `$schema` and `$id` metadata stay too, because they identify the dialect and reference scope. The registry, glyph_data/script.yaml, and glyph_data/punctuation.yaml are hashed by `yaml_data_digest`, their parsed documents with key order kept, which drops comments and formatting and nothing else. Key order stays because no reader of these files has been shown not to depend on it, so a pure reorder still moves the digest. A file that fails to parse is hashed raw. `data_path_lines` hashes every data input this way wherever one reaches a key: the `data` component and the run_build skip key, `tables_value` and `run_build.locality_lines`. Rewording a schema hover or a comment in one of these files therefore moves none of them.
+The other data inputs have prose-insensitive digests too, chosen by `_data_digest`. A schema under engine/schema/ is hashed by `schema_file_digest`: its parsed JSON with key order kept and every `title` and `description` annotation removed from the positions where a schema sits. The spec loader's schema check (`engine/spec-rs/src/schema.rs`) lists both among the keywords it reads past without evaluating them (`IGNORED`). A property named `description` stays, because the projection removes keywords from schemas and never names from `properties`; engine/schema/script.schema.json declares one. The `$schema` and `$id` metadata stay too, because they identify the dialect and reference scope. The registry, glyph_data/script.yaml, is hashed by `loader_data_digest`, its parsed document with key order kept, which drops comments and formatting and nothing else; glyph_data/punctuation.yaml is hashed the same way less its kern lists (`glyph_file_digest`). Key order stays because no reader of these files has been shown not to depend on it, so a pure reorder still moves the digest. The files the spec loader reads, the rune files, the registry and glyph_data/punctuation.yaml, are parsed by the loader's own YAML reader (`spec_load.read_yaml`), which reads every one of them a key hashes in one process (`_read_loader_files`), so a digest is of what the loader reads; the other YAML inputs, the font data and the contact allow-list, are parsed by PyYAML, which their readers use (`yaml_data_digest`). A file that fails to parse is hashed raw. `data_path_lines` hashes every data input this way wherever one reaches a key: the `data` component and the run_build skip key, `tables_value` and `run_build.locality_lines`. Rewording a schema hover or a comment in one of these files therefore moves none of them.
 
 `code_file_digest` projects code files the same way. A `.py` file is hashed as its syntax tree with every docstring's text set to None, and a `.rs` file with its whole-line `//` comments removed, so rewording either moves no key built by `path_lines` or `hash_paths`. Everything the interpreter or compiler sees stays in: every identifier, every non-docstring string constant (matchers compare against error text), every annotation, default, and decorator, and every Rust code line including its trailing comment. The presence of each docstring stays too. A file that fails to parse or decode is hashed as raw bytes, as `_projected_digest` does, so the failure stays visible. Every other file type that reaches `path_lines`, such as the app's static files and the crate's manifest and lock, is hashed raw by `file_sha256`.
 
@@ -110,6 +110,8 @@ GATE_SIDE_CODE_MODULES = frozenset(
 )
 # The sweep crate, as a repo-relative directory: the pin gate checks the pins in its binary (`ams-sweep check-pins`, `engine/sweep-rs/src/check_pins.rs`).
 GATE_SIDE_CRATE = "engine/sweep-rs"
+# The spec loader's crate, as a repo-relative directory: every build loads the rune files through its binary (`spec_load`), so it is build-side code, in the tables' stamp (`table_code_paths`) and out of the table build's roster (`run_build.table_build_code_paths`), since it reaches the table build only through the dump, whose digest the table-reuse key holds.
+SPEC_CRATE = "engine/spec-rs"
 # The pin checker's files in that crate, relative to it: the manifest, the lock and the build script, which compiles the HarfBuzz the checker shapes with; `main.rs`, which dispatches the subcommands; and the modules the checker's two subcommands (`check_pins.rs`, `check_texts.rs`) reach through their `crate::` references, transitively. engine/test_build_code_closure.py derives that closure from the sources and holds this list to it. The crate's other modules (the sweeps', the review scan's and the table diff's) are compiled into the same binary but run in no subcommand of the checker, so an edit to one leaves the run_build key as it was.
 PIN_CHECKER_FILES = (
     "Cargo.toml",
@@ -155,14 +157,21 @@ def gate_side_code(label: str) -> bool:
     }
 
 
+def spec_crate_paths(repo_root: Path) -> list[Path]:
+    """Return the spec loader's crate (`SPEC_CRATE`): its manifest, lock and every source under src/, what `cargo build` makes the `ams-spec` binary from. It links no other crate of the tree, and its tests under tests/ build into no binary a build runs."""
+    spec = Path(repo_root) / SPEC_CRATE
+    return [spec / "Cargo.toml", spec / "Cargo.lock"] + sorted((spec / "src").rglob("*.rs"))
+
+
 def pipeline_code_paths(repo_root: Path) -> list[Path]:
-    """Return the code the `pipeline_code` component hashes: engine/pipeline, the kernel crate's manifest, lock, and sources, and the pin gate's checker, which is the module that runs and decodes it (engine/tools/pins_exec.py) and its files in the sweep crate it runs in (`pin_checker_paths`). engine/pipeline holds the generic font assembly the compile passes the font to (`font_assembly`, `glyph_records`, `departure_mono_import`), so an edit to the font assembly, the glyph records' compile or the Departure Mono import changes Senior-Regular.otf and moves this component, and `table_code_paths` keeps them as well. The checker is gate-side (`gate_side_paths`), so `table_code_paths` leaves it out. Whole trees are hashed instead of a list of imported modules, because such a list goes stale when an import or a Rust module is added, and over-invalidating is the safe error."""
+    """Return the code the `pipeline_code` component hashes: engine/pipeline, the kernel crate's manifest, lock, and sources, the spec loader's crate every build loads the rune files through (`spec_crate_paths`, which `spec_load` runs through `spec_exec`), and the pin gate's checker, which is the module that runs and decodes it (engine/tools/pins_exec.py) and its files in the sweep crate it runs in (`pin_checker_paths`). engine/pipeline holds the generic font assembly the compile passes the font to (`font_assembly`, `glyph_records`, `departure_mono_import`), so an edit to the font assembly, the glyph records' compile or the Departure Mono import changes Senior-Regular.otf and moves this component, and `table_code_paths` keeps them as well, as it keeps the spec crate. The checker is gate-side (`gate_side_paths`), so `table_code_paths` leaves it out. Whole trees are hashed instead of a list of imported modules, because such a list goes stale when an import or a Rust module is added, and over-invalidating is the safe error."""
     root = Path(repo_root)
     kernel = root / "engine" / "kernel-rs"
     return (
         sorted((root / "engine" / "pipeline").glob("*.py"))
         + [kernel / "Cargo.toml", kernel / "Cargo.lock"]
         + sorted((kernel / "src").rglob("*.rs"))
+        + spec_crate_paths(root)
         + [root / "engine" / "tools" / "pins_exec.py"]
         + pin_checker_paths(root)
     )
@@ -524,6 +533,31 @@ def _load_yaml_stream(text: str) -> object:
     return list(yaml.load_all(text, Loader=_SAFE_LOADER))
 
 
+def _loader_documents(text: str) -> list[object]:
+    """The documents of a file the spec loader reads, as its YAML reader reads them (`spec_load.read_yaml`): none, or one. Raises `spec_load.YamlRefused`, a ValueError, for a text the reader refuses."""
+    (read,) = spec_load.read_yaml([text])
+    if isinstance(read, spec_load.YamlRefused):
+        raise read
+    return read
+
+
+def _loader_document(text: str) -> object:
+    """The one document of a file the spec loader reads, or None for a file that holds none (`_loader_documents`)."""
+    documents = _loader_documents(text)
+    return documents[0] if documents else None
+
+
+def _read_loader_files(paths: Iterable[Path]) -> None:
+    """Read every file of `paths` that exists and decodes with the spec loader's YAML reader in one process (`spec_load.read_yaml`, which keeps each text's reading for the process), so the digests taken after it read none of them again. A file that does not read here is left to the digest, which hashes it raw."""
+    texts = []
+    for path in paths:
+        try:
+            texts.append(path.read_bytes().decode())
+        except OSError, UnicodeDecodeError:
+            continue
+    spec_load.read_yaml(texts)
+
+
 @functools.lru_cache(maxsize=1024)
 def _parsed(raw: bytes, load: Callable[[str], object]) -> object:
     """Parse one file's bytes with `load`, once per process for each content. One key reads every rune file twice, for its data line and its kern line, and one pass computes several keys, each reading the files again, so the parse, which is most of a key's cost, is kept by content. Every caller's projection builds new containers and leaves what it is given as it was, which engine/test_fingerprint.py holds them to, so the parsed document is shared."""
@@ -531,9 +565,9 @@ def _parsed(raw: bytes, load: Callable[[str], object]) -> object:
 
 
 def _projected_digest(
-    path: Path, project: Callable[[object], object], load: Callable[[str], object] = _load_yaml
+    path: Path, project: Callable[[object], object], load: Callable[[str], object] = _loader_document
 ) -> str:
-    """Return the SHA-256 of a file's parsed content after `project`, so comments, formatting, and whatever `project` drops don't affect it. `load` parses the text, one YAML document by default (`_parsed`, which keeps the parse by content, so every call still reads the file). A file that fails to parse or serialize digests to its raw bytes, so a malformed file still changes the digest and two broken drafts don't share a value."""
+    """Return the SHA-256 of a file's parsed content after `project`, so comments, formatting, and whatever `project` drops don't affect it. `load` parses the text, one document as the spec loader's YAML reader reads it by default (`_parsed`, which keeps the parse by content, so every call still reads the file). A file that fails to parse or serialize digests to its raw bytes, so a malformed file still changes the digest and two broken drafts don't share a value."""
     raw = path.read_bytes()
     try:
         payload = json.dumps(project(_parsed(raw, load)), ensure_ascii=False).encode()
@@ -573,6 +607,7 @@ def rune_kern_digest(path: Path) -> str:
 def kern_lines(repo_root: Path) -> list[str]:
     """Return one `<rune label>#kern\t<rune_kern_digest>` line per rune file and one for the kern glyphs' file (`GLYPH_KERN_PATH`, `glyph_kern_digest`), sorted. They are the run_build skip key's kern lines (`artifact_cycle.run_build_skip_lines`), the one place a kern record reaches a key: a kern edit moves only its file's line, which the cycle reads as a kern-only rebuild (`artifact_cycle.kern_only_rebuild`)."""
     root = Path(repo_root)
+    _read_loader_files([*rune_paths(root), root / GLYPH_KERN_PATH])
     lines = [
         f"{_label(root, path)}{KERN_LINE_SUFFIX}\t{rune_kern_digest(path)}"
         for path in rune_paths(root)
@@ -596,7 +631,7 @@ def _projected_allow_list(document: object) -> object:
 
 def contact_allow_digest(path: Path) -> str:
     """Return the contact allow-list's prose-insensitive digest. Only the artifact cycle's run_build skip key uses it, under `CONTACT_ALLOW_LABEL`. Adding or changing a signature moves it; rewording a `why` does not."""
-    return _projected_digest(path, _projected_allow_list)
+    return _projected_digest(path, _projected_allow_list, _load_yaml)
 
 
 SCHEMA_ANNOTATIONS = ("title", "description")
@@ -624,7 +659,7 @@ def _projected_schema(schema: object) -> object:
 
 
 def schema_file_digest(path: Path) -> str:
-    """Return a schema's digest without its `title` and `description` annotations (`_projected_schema`). `spec_load._SchemaValidator._ANNOTATIONS` declares both as annotations, and its standard validator's `VALIDATORS` dispatch does not evaluate them. engine/test_fingerprint.py pins this authority without importing the loader into this module's code closure."""
+    """Return a schema's digest without its `title` and `description` annotations (`_projected_schema`). The spec loader's schema check reads past both without evaluating them (`IGNORED` in `engine/spec-rs/src/schema.rs`, whose tests show a schema and its projection checking alike), and engine/test_fingerprint.py holds `SCHEMA_ANNOTATIONS` to that list."""
     return _projected_digest(path, _projected_schema, json.loads)
 
 
@@ -685,26 +720,33 @@ def _groups_without_why(groups: object) -> object:
 
 
 def glyph_file_digest(path: Path) -> str:
-    """Return a glyph file's `yaml_data_digest` without any record's `kern` list or its kern groups: what the tables and the kern inventory read of the file the kern glyphs are drawn in, so a kern edit there moves no data line."""
-    return _projected_digest(path, lambda documents: _glyph_file_parts(documents)[0], _load_yaml_stream)
+    """Return a glyph file's `loader_data_digest` without any record's `kern` list or its kern groups: what the tables and the kern inventory read of the file the kern glyphs are drawn in, so a kern edit there moves no data line."""
+    return _projected_digest(path, lambda documents: _glyph_file_parts(documents)[0], _loader_documents)
 
 
 def glyph_kern_digest(path: Path) -> str:
     """Return the digest of a glyph file's `kern` lists and kern groups alone, the lists by record name, each record less its `why`: the part `glyph_file_digest` leaves out, which `kern_lines` puts in the run_build skip key."""
-    return _projected_digest(path, lambda documents: _glyph_file_parts(documents)[1], _load_yaml_stream)
+    return _projected_digest(path, lambda documents: _glyph_file_parts(documents)[1], _loader_documents)
+
+
+def loader_data_digest(path: Path) -> str:
+    """Return the digest of the documents of a file the spec loader reads, as its YAML reader reads them (`_loader_documents`), key order kept, so only comments and formatting leave it: the registry's data line."""
+    return _projected_digest(path, lambda documents: documents, _loader_documents)
 
 
 def yaml_data_digest(path: Path) -> str:
-    """Return the digest of a YAML file's parsed documents in order, key order kept, so only comments and formatting leave it. Each file is parsed as a stream, so a file of several documents hashes each in order."""
+    """Return the digest of a YAML file's parsed documents in order as PyYAML reads them, key order kept, so only comments and formatting leave it: the font data's lines, which the compile reads through PyYAML (`compile_font.load_font_sources`). Each file is parsed as a stream, so a file of several documents hashes each in order."""
     return _projected_digest(path, lambda documents: documents, _load_yaml_stream)
 
 
 def _data_digest(root: Path, path: Path, runes: set[Path]) -> str:
-    """Return one data input's digest for `data_path_lines`: the prose-insensitive, kern-blind digest for rune files (`rune_file_digest`), the kern-blind `glyph_file_digest` for the glyph file the kern glyphs are drawn in (`GLYPH_KERN_PATH`), `schema_file_digest` for a schema, and `yaml_data_digest` for the other YAML inputs."""
+    """Return one data input's digest for `data_path_lines`: the prose-insensitive, kern-blind digest for rune files (`rune_file_digest`), the kern-blind `glyph_file_digest` for the glyph file the kern glyphs are drawn in (`GLYPH_KERN_PATH`), `loader_data_digest` for the registry, `schema_file_digest` for a schema, and `yaml_data_digest` for the other YAML inputs."""
     if path in runes:
         return rune_file_digest(path)
     if path == root / GLYPH_KERN_PATH:
         return glyph_file_digest(path)
+    if path == registry_path(root):
+        return loader_data_digest(path)
     if path.suffix == ".json":
         return schema_file_digest(path)
     if path.suffix == ".yaml":
@@ -716,6 +758,10 @@ def data_path_lines(repo_root: Path, paths: Iterable[Path]) -> list[str]:
     """Return the sorted `label\\tdigest` lines for `paths`, one per existing file, each hashed as `_data_digest` says. `data_lines` passes every data input."""
     root = Path(repo_root)
     runes = set(rune_paths(root))
+    paths = list(paths)
+    _read_loader_files(
+        path for path in paths if path in runes or path in (root / GLYPH_KERN_PATH, registry_path(root))
+    )
     return sorted(
         f"{_label(root, path)}\t{_data_digest(root, path, runes)}" for path in paths if path.is_file()
     )
@@ -734,11 +780,13 @@ def data_value(repo_root: Path) -> str:
 
 def rune_digests(repo_root: Path) -> dict[str, str]:
     """Return every rune file's `rune_file_digest`, keyed by family name (the file stem, which spec_load checks against the `rune:` field). The string replay narrows its walk on these (`run_build.replay_families`)."""
-    return {path.stem: rune_file_digest(path) for path in rune_paths(Path(repo_root)) if path.is_file()}
+    paths = rune_paths(Path(repo_root))
+    _read_loader_files(paths)
+    return {path.stem: rune_file_digest(path) for path in paths if path.is_file()}
 
 
 def table_code_paths(repo_root: Path) -> list[Path]:
-    """Return `pipeline_code_paths` without the gate-side code (`gate_side_paths`): the code half of `tables_value`. Everything that can change a table or the font stays, including the kernel crate, the spec loader, the emitters, the compiler, and the gates that run inside the build. A file leaves only when it is gate-side, and engine/test_build_code_closure.py checks that the build never reaches one."""
+    """Return `pipeline_code_paths` without the gate-side code (`gate_side_paths`): the code half of `tables_value`. Everything that can change a table or the font stays, including the kernel crate, the spec loader and its crate, the emitters, the compiler, and the gates that run inside the build. A file leaves only when it is gate-side, and engine/test_build_code_closure.py checks that the build never reaches one."""
     root = Path(repo_root)
     gate_side = gate_side_paths(root)
     return [path for path in pipeline_code_paths(root) if path not in gate_side]

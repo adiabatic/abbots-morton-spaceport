@@ -13,7 +13,7 @@ import yaml
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
-from engine.pipeline import build_family, fingerprint
+from engine.pipeline import build_family, fingerprint, spec_exec
 from engine.test_build_fonts import _fake_build
 from engine.tools import build_fonts, release_fonts
 from engine.tools.release_fonts import Completed, FontFile
@@ -617,6 +617,21 @@ class TestTheFontsCurrency:
         (build_root / "site" / "AbbotsMortonSpaceportSansSenior-Bold.otf").unlink()
         assert release_fonts.fonts_staleness(build_root) == (
             "site/AbbotsMortonSpaceportSansSenior-Bold.otf is not what `make all` publishes for this tree"
+        )
+
+    def test_a_spec_binary_that_fails_is_the_reason_and_named_as_the_binarys(self, build_root, monkeypatch):
+        """A spec loader's binary that does not build, under the Senior's currency check or under the Mono and Junior build, is the reason, named as the binary's failure and not as a spec the loader refuses."""
+
+        def fails(*_arguments, **_rest):
+            raise spec_exec.SpecBuildError("no cargo on PATH")
+
+        monkeypatch.setattr(build_family, "build_mono_and_junior", fails)
+        assert (
+            release_fonts.fonts_staleness(build_root) == "the spec loader's binary failed: no cargo on PATH"
+        )
+        monkeypatch.setattr(build_fonts, "senior_staleness", fails)
+        assert (
+            release_fonts.fonts_staleness(build_root) == "the spec loader's binary failed: no cargo on PATH"
         )
 
     def test_a_stale_senior_build_is_the_reason(self, build_root):

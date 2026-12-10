@@ -547,11 +547,9 @@ class TestThePythonSide:
 def alphabet() -> tuple[ResolvedSpec, dict]:
     """The real alphabet and its rune files, as `run_build.run_ligature_outgoing` reads them."""
     spec = spec_load.load_default_spec()
-    raws = {
-        path.stem: yaml.safe_load(path.read_text())
-        for path in sorted(spec_load.DEFAULT_RUNES_DIR.glob("*.yaml"))
-    }
-    return spec, raws
+    paths = sorted(spec_load.DEFAULT_RUNES_DIR.glob("*.yaml"))
+    values = spec_load.yaml_values([path.read_text() for path in paths])
+    return spec, {path.stem: value for path, value in zip(paths, values)}
 
 
 def _with_stance(spec: ResolvedSpec, rune: str, name: str, **surface) -> ResolvedSpec:

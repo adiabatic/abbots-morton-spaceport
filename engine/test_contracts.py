@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from engine.conftest import collect_ignore, governs, is_live_artifact_path
-from engine.tools import build_exec, contracts_closure, spec_exec, sweep_binary
+from engine.pipeline import spec_exec
+from engine.tools import build_exec, contracts_closure, sweep_binary
 
 pytest_plugins = ("pytester",)
 

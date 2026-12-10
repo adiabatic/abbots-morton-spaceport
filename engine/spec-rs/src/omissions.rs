@@ -1,4 +1,4 @@
-//! `_check_ligature_omissions`: every right-facing selector that names a letter and leaves out a ligature beginning with it (`_ligature_omissions`) is held to the ledger, `engine/ligature-omissions.yaml` for the checkout's own store; an omission the ledger does not list is refused at the selector with the line that would list it, and a ledger entry that matches no omission is refused at the entry.
+//! The ligature omissions: every right-facing selector that names a letter and leaves out a ligature beginning with it is held to the ledger, `engine/ligature-omissions.yaml` for the checkout's own store; an omission the ledger does not list is refused at the selector with the line that would list it, and a ledger entry that matches no omission is refused at the entry.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -51,7 +51,7 @@ impl Omission {
     }
 }
 
-/// `json.dumps(value)` with the default separators, for a value `json` can write; `sort_keys` and `default=str` as `_omission_key` passes them.
+/// `json.dumps(value)` with the default separators, for a value `json` can write; `sort_keys` and `default=str` as `omission_key` passes them.
 fn dumps(value: &Value, sort_keys: bool, out: &mut String) {
     match value {
         Value::None => out.push_str("null"),
@@ -112,7 +112,7 @@ fn dumps(value: &Value, sort_keys: bool, out: &mut String) {
     }
 }
 
-/// `_omission_key(*parts)`: `json.dumps(parts, sort_keys=True, default=str)`.
+/// An omission's key: `json.dumps(parts, sort_keys=True, default=str)`.
 fn omission_key(parts: &[Value]) -> String {
     let mut out = String::new();
     dumps(&Value::List(parts.to_vec()), true, &mut out);
@@ -126,7 +126,7 @@ fn plain_word() -> &'static Regex {
     })
 }
 
-/// `_flow(value)`: a ledger value as one line of flow YAML, a string plain wherever YAML reads it back as the same string.
+/// A ledger value as one line of flow YAML, a string plain wherever YAML reads it back as the same string.
 fn flow(value: &Value) -> String {
     match value {
         Value::Dict(dict) => {
@@ -153,7 +153,7 @@ fn flow(value: &Value) -> String {
     }
 }
 
-/// `_entry_heights(raw)`: every height some stance of a rune can be joined into from its left.
+/// Every height some stance of a rune can be joined into from its left.
 fn entry_heights(raw: &Value) -> BTreeSet<String> {
     let mut heights = BTreeSet::new();
     for (_, stance) in items(get(raw, "stances")) {
@@ -208,7 +208,7 @@ struct Selector {
     heights: Option<BTreeSet<String>>,
 }
 
-/// `_right_facing_selectors(raw)`.
+/// Every right-facing selector a rune authors.
 fn right_facing_selectors(raw: &Value) -> Vec<Selector> {
     let mut found = Vec::new();
     let stances = get(raw, "stances");
@@ -437,7 +437,7 @@ impl Finder<'_> {
     }
 }
 
-/// `_ligature_omissions(rune_raws, classes, runes)`.
+/// Every right-facing selector that names a letter and leaves out a ligature beginning with it.
 fn ligature_omissions(
     contexts: &OrderedMap<&FileContext>,
     classes: &OrderedMap<BTreeSet<String>>,
@@ -512,7 +512,7 @@ fn word_list(names: &[String], conjunction: &str) -> String {
     }
 }
 
-/// `_omission_message(omissions, ledger)`.
+/// The issue's message for omissions the ledger does not list, with the line that would list each.
 fn omission_message(omissions: &[&Omission], ledger: &str) -> String {
     let first = omissions[0];
     let lead = &first.lead;
@@ -549,7 +549,7 @@ fn omission_message(omissions: &[&Omission], ledger: &str) -> String {
     )
 }
 
-/// `_ledger_entries(ledger)`: the ledger's entries by key, each with its index.
+/// The ledger's entries by key, each with its index.
 fn ledger_entries(ledger: &FileContext) -> OrderedMap<(usize, Value)> {
     let mut listed = OrderedMap::new();
     let entries = match &ledger.data {
@@ -589,7 +589,7 @@ fn ledger_entries(ledger: &FileContext) -> OrderedMap<(usize, Value)> {
     listed
 }
 
-/// `_check_ligature_omissions(contexts, classes, runes, ledger_path, issues)`. A ledger the YAML reader refuses is the reader's one issue, and no omission is checked against it.
+/// Holds the omissions to the ledger at `ledger_path`. A ledger the YAML reader refuses is the reader's one issue, and no omission is checked against it.
 pub fn check_ligature_omissions(
     contexts: &OrderedMap<&FileContext>,
     classes: &OrderedMap<BTreeSet<String>>,

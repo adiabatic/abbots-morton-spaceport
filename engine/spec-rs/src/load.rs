@@ -1,6 +1,6 @@
-//! `load_spec`: the rune files and the script registry into a [`ResolvedSpec`], stage by stage as `engine/pipeline/spec_load.py` runs them, with its issues and its warnings.
+//! `load_spec`: the rune files and the script registry into a [`ResolvedSpec`], stage by stage, with its issues and its warnings.
 //!
-//! Each stage collects its issues, and a stage that found any stops the load with all of them, as `SpecError.from_issues` does; a file the YAML reader refuses is one of those issues. An unreadable file stops the load at once with the operating system's error. Warnings (`SpecWarning`) are collected in the order Python's `warnings.warn` would show them.
+//! Each stage collects its issues, and a stage that found any stops the load with all of them, which `spec_load` raises as one `SpecError`; a file the YAML reader refuses is one of those issues. An unreadable file stops the load at once with the operating system's error. Warnings, which `spec_load` raises as `SpecWarning`s, are collected in the order the stages give them.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -19,7 +19,7 @@ pub const RUNES_ENV: &str = "AMS_RUNES";
 pub const RECORD_KINDS: [&str; 4] = ["refuse", "prefer", "extend", "contract"];
 pub const COSMETIC_OVERLAY: &str = "cosmetic";
 
-/// One issue, as `SpecIssue` prints it: `file:line at path: message`. `reader` marks an issue of the YAML reader's ([`crate::yaml::YamlError`]), which Python's loader raises as its YAML library's error or does not raise at all.
+/// One issue, as `spec_load.SpecIssue` prints it: `file:line at path: message`. `reader` marks an issue of the YAML reader's ([`crate::yaml::YamlError`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpecIssue {
     pub file: String,
@@ -42,7 +42,7 @@ impl std::fmt::Display for SpecIssue {
     }
 }
 
-/// Why a load stopped: a `SpecError` with its issues, or another Python exception (a YAML error among them) with its class name and text.
+/// Why a load stopped: a `SpecError` with its issues, or another failure (a file that does not open or decode, a schema that is not JSON) with the name of the Python exception `spec_load` raises it as and its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpecLoadError {
     Spec(Vec<SpecIssue>),
@@ -50,7 +50,7 @@ pub enum SpecLoadError {
 }
 
 impl SpecLoadError {
-    /// The Python class name.
+    /// The name of the Python exception `spec_load` raises.
     pub fn kind(&self) -> &'static str {
         match self {
             SpecLoadError::Spec(_) => "SpecError",
@@ -91,7 +91,7 @@ impl From<PyErr> for SpecLoadError {
 pub type Issues = Rc<RefCell<Vec<SpecIssue>>>;
 pub type Warnings = Rc<RefCell<Vec<String>>>;
 
-/// One YAML file and its line index, as `_FileContext` holds it. A file the YAML reader refuses holds no document and is `unreadable`, so the stage that reads it reports the reader's issue alone.
+/// One YAML file and its line index. A file the YAML reader refuses holds no document and is `unreadable`, so the stage that reads it reports the reader's issue alone.
 pub struct FileContext {
     pub file: String,
     issues: Issues,
@@ -102,7 +102,7 @@ pub struct FileContext {
 }
 
 impl FileContext {
-    /// `_FileContext(path, issues)`: reads and loads the file, reporting each collection key as an issue (and loading no data then), and a file the YAML reader refuses as one issue at the line the reader names.
+    /// Reads and loads the file, reporting each collection key as an issue (and loading no data then), and a file the YAML reader refuses as one issue at the line the reader names.
     pub fn open(
         path: &str,
         root: Option<&str>,
@@ -208,7 +208,7 @@ pub fn relative_label(path: &str, root: Option<&str>) -> String {
     }
 }
 
-/// What `load_spec` reads: each path as Python's `str(path)` prints it.
+/// What `load_spec` reads: each path as the issues quote it.
 #[derive(Clone, Debug)]
 pub struct Inputs {
     pub runes_dir: String,
@@ -485,7 +485,7 @@ fn run(inputs: &Inputs, warnings: &Warnings) -> Result<ResolvedSpec, SpecLoadErr
     })
 }
 
-/// `_check_variation_sequences`.
+/// Checks the registry's variation sequences: each selector a variation selector with one record, each letter registered with a code point and each stance one its rune declares.
 fn check_variation_sequences(
     registry_context: &FileContext,
     raw: &Value,
@@ -566,7 +566,7 @@ fn check_variation_sequences(
     Ok(())
 }
 
-/// `_build_registry`.
+/// The registry's model, with the evaluated predicate classes.
 fn build_registry(raw: &Value, classes: &OrderedMap<BTreeSet<String>>) -> ScriptRegistry {
     let int = |value: Option<&Value>| match value {
         Some(Value::Int(int)) => Some(*int),
@@ -660,7 +660,7 @@ fn int_of(value: Option<&Value>) -> Int {
     opt_int(value).unwrap_or(0)
 }
 
-/// `_condition(raw)`.
+/// A condition's model.
 pub fn condition(raw: &Value) -> Condition {
     Condition {
         family: as_tuple(get(raw, "family")),
@@ -676,7 +676,7 @@ pub fn condition(raw: &Value) -> Condition {
     }
 }
 
-/// `_when(raw)`.
+/// A `when:` block's model; none reads as an empty one.
 pub fn when(raw: Option<&Value>) -> When {
     let Some(raw) = raw.filter(|raw| raw.truthy()) else {
         return When::default();
@@ -703,7 +703,7 @@ fn stub(raw: Option<&Value>) -> Option<Stub> {
     })
 }
 
-/// `_bitmap(raw)`.
+/// A drawing's model.
 pub fn bitmap(raw: &Value) -> Bitmap {
     Bitmap {
         rows: as_tuple(get(raw, "bitmap")),
@@ -831,7 +831,7 @@ fn str_map(value: Option<&Value>) -> Option<OrderedMap<String>> {
     )
 }
 
-/// `_policy_record(kind, raw, provenance)`.
+/// One policy record's model, of `kind`.
 pub fn policy_record(kind: &str, raw: &Value, provenance: Provenance) -> PolicyRecord {
     let ok = get(raw, "ok").filter(|ok| ok.truthy()).map(|ok| {
         let items = list(Some(ok));
@@ -907,12 +907,12 @@ fn kern_follower(raw: &Value) -> KernFollower {
     }
 }
 
-/// `_kern_follower(raw)`, for the glyph file's records too.
+/// A kern record's follower, a rune's or the glyph file's.
 pub fn follower(raw: &Value) -> KernFollower {
     kern_follower(raw)
 }
 
-/// `_stance_rows(raw)`: each stance's entry and exit heights, unlock rows included.
+/// Each stance's entry and exit heights, unlock rows included.
 pub fn stance_rows(raw: &Value) -> OrderedMap<(BTreeSet<String>, BTreeSet<String>)> {
     let mut rows = OrderedMap::new();
     for (stance_name, stance_raw) in items(get(raw, "stances")) {
@@ -944,7 +944,7 @@ pub fn stance_rows(raw: &Value) -> OrderedMap<(BTreeSet<String>, BTreeSet<String
     rows
 }
 
-/// `_pad_left_targets(raw)`: each `pad_left` record's stance, its one exit, and the name and drawing of its padded copy.
+/// Each `pad_left` record's stance, its one exit, and the name and drawing of its padded copy.
 fn pad_left_targets(raw: &Value) -> Vec<(String, String, String, Bitmap)> {
     let stances = get(raw, "stances");
     let rows = stance_rows(raw);
@@ -982,7 +982,7 @@ fn pad_left_targets(raw: &Value) -> Vec<(String, String, String, Bitmap)> {
     targets
 }
 
-/// `_build_rune(context, classes, by_trailing)`.
+/// One rune's model from its file, with its groups resolved and its left-facing families expanded.
 fn build_rune(
     context: &FileContext,
     classes: &OrderedMap<BTreeSet<String>>,
@@ -1190,7 +1190,7 @@ fn check_resolve_targets(runes: &OrderedMap<Rune>, contexts: &OrderedMap<&FileCo
     }
 }
 
-/// `_flag_duplicate_groups`: a warning for each membership two rune-local groups share.
+/// A warning for each membership two rune-local groups share.
 fn flag_duplicate_groups(runes: &OrderedMap<Rune>, warnings: &Warnings) {
     let mut seen: Vec<(&BTreeSet<String>, Vec<String>)> = Vec::new();
     for (name, rune) in runes.iter() {

@@ -1,4 +1,4 @@
-//! The resolution stages of `load_spec` between linting and the kern glyphs: left-condition `bitmap:` resolution (`_resolve_left_bitmaps`), predicate-class evaluation, rune-local group resolution, ligature outgoing inheritance and left-facing ligature expansion.
+//! The resolution stages of `load_spec` between linting and the kern glyphs: left-condition `bitmap:` resolution ([`resolve_left_bitmaps`]), predicate-class evaluation, rune-local group resolution, ligature outgoing inheritance and left-facing ligature expansion.
 
 use std::collections::BTreeSet;
 
@@ -9,7 +9,7 @@ use crate::ordered::OrderedMap;
 use crate::pyvalue::{Value, str_list_repr, str_repr};
 use crate::raw::{as_tuple, get, has, items, list, text};
 
-/// `_left_facing_conditions(raw)`: the key path of every top-level left-facing condition a rune authors, in the Python loader's order: each policy record's `when.left`, then per stance each unlock's `when.left` and each entry row's `from:` entries.
+/// The key path of every top-level left-facing condition a rune authors, in this order: each policy record's `when.left`, then per stance each unlock's `when.left` and each entry row's `from:` entries.
 fn left_facing_paths(raw: &Value) -> Vec<(String, Vec<PathStep>)> {
     let mut found = Vec::new();
     let policy = get(raw, "policy");
@@ -111,7 +111,7 @@ fn follow_mut<'a>(value: &'a mut Value, steps: &[PathStep]) -> Option<&'a mut Va
     Some(current)
 }
 
-/// `_resolve_left_bitmaps(contexts, rune_raws)`: rewrites each left condition's `bitmap:` to the `stance:` whose sole drawing it names, in place, reporting a bitmap the settled left cannot carry.
+/// Rewrites each left condition's `bitmap:` to the `stance:` whose sole drawing it names, in place, reporting a bitmap the settled left cannot carry.
 pub fn resolve_left_bitmaps(contexts: &mut [FileContext], names: &[String]) {
     let mut rewrites: Vec<(usize, Vec<PathStep>)> = Vec::new();
     {
@@ -264,7 +264,7 @@ fn stance_satisfies(expression: &Value, stance_raw: &Value, is_ligature: bool) -
     false
 }
 
-/// `_evaluate_predicate_classes(registry_raw, rune_raws)`: each class's member runes, those with a stance that satisfies its expression.
+/// Each predicate class's member runes, those with a stance that satisfies its expression.
 pub fn evaluate_predicate_classes(
     registry_raw: &Value,
     raws: &[(&str, &Value)],
@@ -285,7 +285,7 @@ pub fn evaluate_predicate_classes(
     members
 }
 
-/// `_ligatures_by_trailing(rune_raws)`: the modeled ligatures by trailing component, in rune-name order.
+/// The modeled ligatures by trailing component, in rune-name order.
 pub fn ligatures_by_trailing(raws: &[(&str, &Value)]) -> OrderedMap<Vec<String>> {
     let mut sorted: Vec<&(&str, &Value)> = raws.iter().collect();
     sorted.sort_by_key(|(name, _)| *name);
@@ -302,7 +302,7 @@ pub fn ligatures_by_trailing(raws: &[(&str, &Value)]) -> OrderedMap<Vec<String>>
     by_trailing
 }
 
-/// `_expanded_family(family, by_trailing)`: the family list with each modeled ligature that ends in one of its families appended, once.
+/// The family list with each modeled ligature that ends in one of its families appended, once.
 pub fn expanded_family(family: &[String], by_trailing: &OrderedMap<Vec<String>>) -> Vec<String> {
     let mut expanded = family.to_vec();
     for name in family {
@@ -315,7 +315,7 @@ pub fn expanded_family(family: &[String], by_trailing: &OrderedMap<Vec<String>>)
     expanded
 }
 
-/// `_resolve_groups(context, policy_raw, classes, by_trailing)`: each rune-local group's member families.
+/// Each rune-local group's member families.
 pub fn resolve_groups(
     context: &FileContext,
     policy_raw: Option<&Value>,
@@ -749,7 +749,7 @@ fn parse_replacement(replacement: &str) -> Option<(&'static str, usize)> {
     Some((kind, index))
 }
 
-/// `_inherit_ligature_outgoing(runes, contexts)`.
+/// Ligature outgoing inheritance: each ligature stance takes its trailing component's outgoing records, less the exceptions its `outgoing:` declaration names, and records the trailing stance its kern records come from.
 pub fn inherit_ligature_outgoing(
     runes: &OrderedMap<Rune>,
     contexts: &OrderedMap<&FileContext>,
@@ -795,7 +795,7 @@ fn expanded_when(when: &When, by_trailing: &OrderedMap<Vec<String>>) -> When {
     }
 }
 
-/// `_expand_ligature_lefts(runes, by_trailing)`: every family a `from:` scope or a `when.left` names also matches each modeled ligature that ends in it.
+/// Every family a `from:` scope or a `when.left` names also matches each modeled ligature that ends in it.
 pub fn expand_ligature_lefts(
     mut runes: OrderedMap<Rune>,
     by_trailing: &OrderedMap<Vec<String>>,

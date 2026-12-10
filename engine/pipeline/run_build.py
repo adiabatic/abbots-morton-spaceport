@@ -1284,15 +1284,14 @@ class TableGates:
 
 
 def run_ligature_outgoing(spec: ResolvedSpec) -> None:
-    """Verify authored outgoing mappings over the loaded spec in the crate's `ligature-outgoing` (`ligature_outgoing_check.validate_ligature_outgoing`), and log the number of mappings and settled windows on the `[t] ligature_outgoing` line, so the build log shows how large a domain the check covered, followed by the crate process's resident peak (`rss_token`) where it was read."""
+    """Verify authored outgoing mappings over the loaded spec in the crate's `ligature-outgoing` (`ligature_outgoing_check.validate_ligature_outgoing`), and log the number of mappings and settled windows on the `[t] ligature_outgoing` line, so the build log shows how large a domain the check covered, followed by the crate process's resident peak (`rss_token`) where it was read. Each ligature stance's `outgoing:` declaration is read as its rune file writes it, through the loader's own YAML reader (`spec_load.read_yaml`), since the spec carries the inheritance's result and not the declaration."""
     from engine.pipeline.ligature_outgoing_check import validate_ligature_outgoing
-    from engine.pipeline.spec_load import DEFAULT_RUNES_DIR
 
     console.phase("ligature_outgoing")
     start = time.perf_counter()
-    rune_raws = {
-        path.stem: yaml.safe_load(path.read_text()) for path in sorted(DEFAULT_RUNES_DIR.glob("*.yaml"))
-    }
+    paths = sorted(spec_load.DEFAULT_RUNES_DIR.glob("*.yaml"))
+    values = spec_load.yaml_values([path.read_text() for path in paths])
+    rune_raws = {path.stem: value for path, value in zip(paths, values)}
     summary = validate_ligature_outgoing(spec, rune_raws)
     console.timing("ligature_outgoing", time.perf_counter() - start, summary.tokens())
 

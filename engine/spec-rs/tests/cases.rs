@@ -1,22 +1,22 @@
-//! The loader's rules pinned case by case: each directory under `tests/cases/` holds a small rune store (`runes/`, `script.yaml`, and a `punctuation.yaml` and a `ligature-omissions.yaml` where the case reads them), `case.json` (the test that wrote the store, and whether the store is held to its ledger) and `expected.json` (the warnings, then either the error with each issue's file, path, line and message, or all three of the dump, kern payload and extras the load writes; a case without one of them fails). The stores are the ones the Python loader's own tests write, stores written for each raise site those tests never reach (the `crafted_site_NNNN_…` cases, numbered by the site's line in `engine/pipeline/spec_load.py` at 6d86f180), and stores whose names hold characters a message quotes with an escape (the `crafted_quoting_…` cases); every expected text is what the Python loader gives for that store, with `{case}` standing for the case's directory. File labels are relative to the case's directory.
+//! The loader's rules pinned case by case: each directory under `tests/cases/` holds a small rune store (`runes/`, `script.yaml`, and a `punctuation.yaml` and a `ligature-omissions.yaml` where the case reads them), `case.json` (the test that wrote the store, and whether the store is held to its ledger) and `expected.json` (the warnings, then either the error with each issue's file, path, line and message, or all three of the dump, kern payload and extras the load writes; a case without one of them fails). A case is named for the test that wrote its store (`case.json` names it), for a raise site of the loader (the `crafted_site_NNNN_…` cases, numbered by the site's line in `engine/pipeline/spec_load.py` at 6d86f180), or for characters a message quotes with an escape (the `crafted_quoting_…` cases); every expected text is the loader's answer for that store, with `{case}` standing for the case's directory. File labels are relative to the case's directory.
+//!
+//! A change that is meant to change an answer rewrites the expected texts from the crate's own answers: run `AMS_SPEC_BLESS=1 cargo test --manifest-path engine/spec-rs/Cargo.toml --test cases`, which writes every case's `expected.json` in the form it is checked in (`json.dumps(…, indent=1, ensure_ascii=False)`, then a newline) and passes, then read the diff of `tests/cases/` and keep only what the change means to move.
 
 use std::path::PathBuf;
 
+use std::fmt::Write as _;
+
 use ams_spec::dump;
 use ams_spec::load::{Inputs, SpecLoadError, load_spec};
-use serde_json::Value as J;
+use serde_json::{Map, Value as J};
 
-fn check(name: &str) {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let dir = manifest.join("tests/cases").join(name);
+/// The environment variable that makes every case write its answer as its `expected.json` instead of checking it.
+const BLESS_ENV: &str = "AMS_SPEC_BLESS";
+
+/// The crate's answer for one store, in the shape `expected.json` holds it.
+fn answer(dir: &std::path::Path, case: &J) -> J {
     let dir_text = dir.display().to_string();
-    let read = |file: &str| {
-        std::fs::read_to_string(dir.join(file))
-            .unwrap_or_else(|error| panic!("{name}/{file}: {error}"))
-    };
-    let case: J = serde_json::from_str(&read("case.json")).unwrap();
-    let expected: J =
-        serde_json::from_str(&read("expected.json").replace("{case}", &dir_text)).unwrap();
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let path = |file: &str| format!("{dir_text}/{file}");
     let loaded = load_spec(&Inputs {
         runes_dir: path("runes"),
@@ -29,69 +29,169 @@ fn check(name: &str) {
             .then(|| path("ligature-omissions.yaml")),
         root: Some(dir_text.clone()),
     });
-    let warnings: Vec<String> = expected["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|warning| warning.as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(loaded.warnings, warnings, "{name}: warnings");
-    match (&expected["error"], loaded.result) {
-        (J::Null, Ok(spec)) => {
-            for (key, text) in [
-                (
-                    "spec",
-                    dump::spec_bytes(&spec).map(|text| text.trim_end().to_string()),
+    let mut document = Map::new();
+    document.insert(
+        "warnings".to_string(),
+        J::Array(loaded.warnings.into_iter().map(J::String).collect()),
+    );
+    let documents = loaded.result.and_then(|spec| {
+        let spec_text = dump::spec_bytes(&spec).map_err(SpecLoadError::Py)?;
+        let kern_text = dump::kern_payload_json(&spec).map_err(SpecLoadError::Py)?;
+        Ok([spec_text, kern_text, dump::extras_json(&spec)])
+    });
+    match documents {
+        Ok(texts) => {
+            for (key, text) in ["spec", "kern", "extras"].into_iter().zip(texts) {
+                document.insert(key.to_string(), J::String(text.trim_end().to_string()));
+            }
+        }
+        Err(error) => {
+            let issues = match &error {
+                SpecLoadError::Spec(issues) => J::Array(
+                    issues
+                        .iter()
+                        .map(|issue| {
+                            let mut entry = Map::new();
+                            entry.insert("file".to_string(), J::String(issue.file.clone()));
+                            entry.insert("path".to_string(), J::String(issue.path.clone()));
+                            entry.insert("line".to_string(), issue.line.map_or(J::Null, J::from));
+                            entry.insert("message".to_string(), J::String(issue.message.clone()));
+                            J::Object(entry)
+                        })
+                        .collect(),
                 ),
-                (
-                    "kern",
-                    dump::kern_payload_json(&spec).map(|text| text.trim_end().to_string()),
-                ),
-                (
-                    "extras",
-                    Ok(dump::extras_json(&spec).trim_end().to_string()),
-                ),
-            ] {
+                SpecLoadError::Py(_) => J::Null,
+            };
+            let mut refusal = Map::new();
+            refusal.insert("kind".to_string(), J::String(error.kind().to_string()));
+            refusal.insert("message".to_string(), J::String(error.to_string()));
+            refusal.insert("issues".to_string(), issues);
+            document.insert("error".to_string(), J::Object(refusal));
+        }
+    }
+    J::Object(document)
+}
+
+/// Every string of `value` with `from` replaced by `to`, as `{case}` stands for the case's directory.
+fn replaced(value: &J, from: &str, to: &str) -> J {
+    match value {
+        J::String(text) => J::String(text.replace(from, to)),
+        J::Array(items) => J::Array(items.iter().map(|item| replaced(item, from, to)).collect()),
+        J::Object(map) => J::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), replaced(item, from, to)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// `text` as a JSON string the way Python's `json.dumps(…, ensure_ascii=False)` writes one: the quote, the backslash and the control characters below U+0020 escaped, every other character as it is.
+fn write_str(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\u{0}'..='\u{1f}' => {
+                let _ = write!(out, "\\u{:04x}", ch as u32);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+}
+
+/// `value` as Python's `json.dumps(value, indent=1, ensure_ascii=False)` writes it.
+fn pretty(out: &mut String, value: &J, depth: usize) {
+    let indent = |out: &mut String, depth: usize| out.push_str(&" ".repeat(depth));
+    match value {
+        J::Null => out.push_str("null"),
+        J::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+        J::Number(number) => out.push_str(&number.to_string()),
+        J::String(text) => write_str(out, text),
+        J::Array(items) if items.is_empty() => out.push_str("[]"),
+        J::Object(map) if map.is_empty() => out.push_str("{}"),
+        J::Array(items) => {
+            out.push_str("[\n");
+            for (position, item) in items.iter().enumerate() {
+                indent(out, depth + 1);
+                pretty(out, item, depth + 1);
+                out.push_str(if position + 1 < items.len() {
+                    ",\n"
+                } else {
+                    "\n"
+                });
+            }
+            indent(out, depth);
+            out.push(']');
+        }
+        J::Object(map) => {
+            out.push_str("{\n");
+            for (position, (key, item)) in map.iter().enumerate() {
+                indent(out, depth + 1);
+                write_str(out, key);
+                out.push_str(": ");
+                pretty(out, item, depth + 1);
+                out.push_str(if position + 1 < map.len() {
+                    ",\n"
+                } else {
+                    "\n"
+                });
+            }
+            indent(out, depth);
+            out.push('}');
+        }
+    }
+}
+
+fn check(name: &str) {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dir = manifest.join("tests/cases").join(name);
+    let dir_text = dir.display().to_string();
+    let read = |file: &str| {
+        std::fs::read_to_string(dir.join(file))
+            .unwrap_or_else(|error| panic!("{name}/{file}: {error}"))
+    };
+    let case: J = serde_json::from_str(&read("case.json")).unwrap();
+    let found = answer(&dir, &case);
+    if std::env::var_os(BLESS_ENV).is_some() {
+        let mut text = String::new();
+        pretty(&mut text, &replaced(&found, &dir_text, "{case}"), 0);
+        text.push('\n');
+        std::fs::write(dir.join("expected.json"), text)
+            .unwrap_or_else(|error| panic!("{name}/expected.json: {error}"));
+        return;
+    }
+    let expected: J =
+        serde_json::from_str(&read("expected.json").replace("{case}", &dir_text)).unwrap();
+    assert_eq!(found["warnings"], expected["warnings"], "{name}: warnings");
+    match (&expected["error"], &found["error"]) {
+        (J::Null, J::Null) => {
+            for key in ["spec", "kern", "extras"] {
                 let wanted = expected[key]
                     .as_str()
                     .unwrap_or_else(|| panic!("{name}: expected.json holds no {key}"));
-                assert_eq!(text.as_deref(), Ok(wanted), "{name}: {key}");
+                assert_eq!(found[key].as_str(), Some(wanted), "{name}: {key}");
             }
         }
-        (J::Null, Err(error)) => panic!("{name}: the store does not load:\n{error}"),
-        (wanted, Ok(_)) => panic!("{name}: the store loads, where Python refuses it with {wanted}"),
-        (wanted, Err(error)) => match (&wanted["issues"], error) {
-            (J::Array(issues), SpecLoadError::Spec(found)) => {
-                let wanted: Vec<(String, String, Option<usize>, String)> = issues
-                    .iter()
-                    .map(|issue| {
-                        (
-                            issue["file"].as_str().unwrap().to_string(),
-                            issue["path"].as_str().unwrap().to_string(),
-                            issue["line"].as_u64().map(|line| line as usize),
-                            issue["message"].as_str().unwrap().to_string(),
-                        )
-                    })
-                    .collect();
-                let found: Vec<(String, String, Option<usize>, String)> = found
-                    .into_iter()
-                    .map(|issue| (issue.file, issue.path, issue.line, issue.message))
-                    .collect();
-                assert_eq!(found, wanted, "{name}: issues");
+        (J::Null, error) => panic!("{name}: the store does not load:\n{}", error["message"]),
+        (wanted, J::Null) => {
+            panic!("{name}: the store loads, where it should be refused with {wanted}")
+        }
+        (wanted, error) => {
+            assert_eq!(error["kind"], wanted["kind"], "{name}: kind");
+            if wanted["issues"].is_array() {
+                assert_eq!(error["issues"], wanted["issues"], "{name}: issues");
+            } else {
+                assert_eq!(error["message"], wanted["message"], "{name}: message");
             }
-            (_, error) => {
-                assert_eq!(
-                    error.kind(),
-                    wanted["kind"].as_str().unwrap(),
-                    "{name}: kind"
-                );
-                assert_eq!(
-                    error.to_string(),
-                    wanted["message"].as_str().unwrap(),
-                    "{name}: message"
-                );
-            }
-        },
+        }
     }
 }
 

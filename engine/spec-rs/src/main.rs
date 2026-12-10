@@ -1,4 +1,4 @@
-//! `ams-spec` is the command-line binary of the spec loader ([`ams_spec`]). It loads a rune store as `engine/pipeline/spec_load.py`'s `load_spec` does and writes what `engine/pipeline/kernel_io.py` writes for the result. Every subcommand takes the same inputs, each named on the command line:
+//! `ams-spec` is the command-line binary of the spec loader ([`ams_spec`]), which `engine/pipeline/spec_load.py` runs for every load. Its loading subcommands load a rune store and write the result in the forms `engine/pipeline/kernel_io.py` reads, and take the store's inputs, each named on the command line:
 //!
 //! ```text
 //! ams-spec <subcommand> <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b,…]
@@ -9,19 +9,21 @@
 //! - `extras` writes the other fields the dump leaves out (`ams_spec::dump::extras_json`): each rune's `cosmetic` records, the registry's `variation_sequences` and its `kern_glyphs`.
 //! - `load` writes one `ams-spec-load/1` document holding everything a caller needs from one load ([`ams_spec::dump::load_document`]): the warnings in order, then either the dump, the kern payload and the extras, or the error with its class and, for a `SpecError`, each issue's file, path, line and message, and `reader`, true for an issue of the YAML reader's.
 //!
-//! `--glyphs=` is the glyph file the registry's kern glyphs are drawn in (`glyphs_path`), which a registry that lists no kern glyph never opens. `--omissions=` is the ligature-omission ledger the store is held to (`omissions_path`), and `--no-omissions` runs no ledger check, as `load_spec` does for a store other than the checkout's own when it is given none. `--root=` is the directory file labels are relative to (`spec_load.REPO_ROOT`); a file outside it is labeled by its path. `--runes=` narrows the loaded spec to the named runes as the alphabet switch does (`spec_load.narrowed` over `switch_runes`): blanks around a name are dropped, and an empty list names no runes. The paths are written as Python's `str(path)` prints them, since the issues quote them. The binary reads no environment variable: the alphabet switch, `AMS_RUNES`, narrows a load only through `--runes=`.
+//! `--glyphs=` is the glyph file the registry's kern glyphs are drawn in (`glyphs_path`), which a registry that lists no kern glyph never opens. `--omissions=` is the ligature-omission ledger the store is held to (`omissions_path`), and `--no-omissions` runs no ledger check, as `spec_load.load_arguments` asks for a store other than the checkout's own when it is given none. `--root=` is the directory file labels are relative to (`spec_load.REPO_ROOT`); a file outside it is labeled by its path. `--runes=` narrows the loaded spec to the named runes as the alphabet switch asks (`spec_load.switch_runes`): blanks around a name are dropped, and an empty list names no runes. The issues quote the paths as the command line gives them. The binary reads no environment variable: the alphabet switch, `AMS_RUNES`, narrows a load only through `--runes=`.
 //!
-//! stdout carries the answer and nothing else. For `dump`, `kern` and `extras`, each `SpecWarning` the load raises goes to stderr as a `warning: <message>` line, in the order the Python loader raises them, and a store that does not load exits 1 with the loader's message on stderr: a `SpecError`'s issues one per line, or a file or Python error's text. `load` writes its document whether or not the store loads, writes nothing to stderr, and exits 1 for a store that does not load. A usage mistake exits 2.
+//! `read-yaml` takes no argument and reads a JSON array of texts on stdin, each read by the loader's YAML reader as a file is, and writes one `ams-spec-yaml/1` document with each text's documents as JSON values or the reader's refusal ([`ams_spec::values`]).
+//!
+//! stdout carries the answer and nothing else. For `dump`, `kern` and `extras`, each warning the load gives goes to stderr as a `warning: <message>` line, in the order the load gives them, and a store that does not load exits 1 with the loader's message on stderr: a `SpecError`'s issues one per line, or a file error's text. `load` writes its document whether or not the store loads, writes nothing to stderr, and exits 1 for a store that does not load. `read-yaml` exits 0 whatever the texts hold. A usage mistake exits 2.
 
 #![forbid(unsafe_code)]
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use ams_spec::dump;
 use ams_spec::load::{Inputs, load_spec, narrowed, switch_runes};
+use ams_spec::{dump, values};
 
-const USAGE: &str = "usage: ams-spec dump|kern|extras|load <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b]";
+const USAGE: &str = "usage: ams-spec dump|kern|extras|load <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b]\n       ams-spec read-yaml < <JSON array of texts>";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = match std::env::args_os()
@@ -37,8 +39,31 @@ fn main() -> ExitCode {
     };
     match command.as_str() {
         "dump" | "kern" | "extras" | "load" => run(command, rest),
+        "read-yaml" => read_yaml(rest),
         other => usage(&format!("unknown subcommand {other:?}")),
     }
+}
+
+/// `read-yaml`: the texts on stdin, a JSON array of strings, each read by the loader's YAML reader ([`values::read_texts`]).
+fn read_yaml(arguments: &[String]) -> ExitCode {
+    if !arguments.is_empty() {
+        return usage("read-yaml takes no arguments");
+    }
+    let mut input = String::new();
+    if std::io::stdin().read_to_string(&mut input).is_err() {
+        return usage("read-yaml reads UTF-8 text on its standard input");
+    }
+    let Ok(texts) = serde_json::from_str::<Vec<String>>(&input) else {
+        return usage("read-yaml reads a JSON array of strings on its standard input");
+    };
+    if std::io::stdout()
+        .lock()
+        .write_all(values::read_texts(&texts).as_bytes())
+        .is_err()
+    {
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
 }
 
 fn usage(problem: &str) -> ExitCode {

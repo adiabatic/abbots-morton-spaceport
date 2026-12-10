@@ -44,8 +44,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from engine.pipeline import conform, defects, emit_gpos, kern, kern_inventory, output_sink, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, GlyphRecord, Provenance, ResolvedSpec
@@ -77,7 +75,7 @@ def file_signature(path: Path) -> Signature:
 
 
 def kern_block_text(text: str) -> str:
-    """Return a rune file's `kern:` block as written: the text from the line that opens with `kern:` to the end of the file, `kern` being the file's last key (`spec_load._KERN_LAST_RULE`), or the empty string when the file has none."""
+    """Return a rune file's `kern:` block as written: the text from the line that opens with `kern:` to the end of the file, `kern` being the file's last key (`KERN_LAST_RULE` in `engine/spec-rs/src/lint.rs`), or the empty string when the file has none."""
     return kern_writer.split_file(text)[1]
 
 
@@ -107,10 +105,10 @@ def _record_lines(block: str, count: int) -> list[str | None]:
 
 
 def _written_records(block: str, count: int) -> list[dict | None]:
-    """Return the block's records as written, read with the spec loader's YAML, or Nones when they do not read as `count` records."""
+    """Return the block's records as written, read with the spec loader's YAML reader (`spec_load.yaml_value`), or Nones when they do not read as `count` records."""
     try:
-        data = yaml.load(block, Loader=kern_writer.SAFE_LOADER) if block else None
-    except yaml.YAMLError:
+        data = spec_load.yaml_value(block) if block else None
+    except spec_load.YamlRefused:
         data = None
     records = data.get("kern") if isinstance(data, dict) else None
     if not isinstance(records, list) or len(records) != count:
@@ -145,14 +143,17 @@ def _block_payload(owner: str, file: str, text: str, refusal: str | None, record
 def rune_blocks(
     spec: ResolvedSpec | None, runes_dir: Path, repo_root: Path, glyphs_path: Path | None = None
 ) -> dict[str, dict]:
-    """Return each rune file's `kern:` block by the rune's name, and each kern glyph's `kern:` list in the glyph file at `glyphs_path` by the glyph's name, as the module docstring lays it out. The records come from the loaded spec, so a spec that did not load gives none, and no kern glyph."""
+    """Return each rune file's `kern:` block by the rune's name, and each kern glyph's `kern:` list in the glyph file at `glyphs_path` by the glyph's name, as the module docstring lays it out. The records come from the loaded spec, so a spec that did not load gives none, and no kern glyph. The rune files' blocks are read with the loader's YAML reader in one process (`spec_load.read_yaml`) before any is checked, so the checks read none again."""
     blocks: dict[str, dict] = {}
+    texts: dict[Path, tuple[str, str]] = {}
     for path in sorted(Path(runes_dir).glob("*.yaml")):
         try:
             whole = kern_writer.read_text(path)
-            text = kern_block_text(whole)
+            texts[path] = (whole, kern_block_text(whole))
         except OSError:
             continue
+    spec_load.read_yaml([text for _whole, text in texts.values() if text])
+    for path, (whole, text) in texts.items():
         rune = spec.runes.get(path.stem) if spec is not None else None
         try:
             file = str(path.relative_to(repo_root))
@@ -422,7 +423,7 @@ class _Context:
 
 
 def _glyph_where(glyph) -> str:
-    """Return the key path of a kern glyph's entry in its glyph file, `glyphs.<key>`, as the spec loader recorded it on the glyph's drawing (`spec_load._load_kern_glyphs`)."""
+    """Return the key path of a kern glyph's entry in its glyph file, `glyphs.<key>`, as the spec loader records it on the glyph's drawing (`load_kern_glyphs` in `engine/spec-rs/src/kern.rs`)."""
     return glyph.record.provenance.partition(":")[2] or f"glyphs.{glyph.name}"
 
 

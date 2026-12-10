@@ -1,4 +1,4 @@
-//! The kern records' reference checks (`_check_kern`, `_check_kern_follower`) and the registry's kern glyphs and kern groups, read from the glyph file they are drawn in (`_load_kern_glyphs`, `_glyph_kern_records`, `_load_kern_groups`).
+//! The kern records' reference checks ([`check_kern`], [`check_follower`]) and the registry's kern glyphs and kern groups, read from the glyph file they are drawn in ([`load_kern_glyphs`]).
 
 use std::collections::BTreeSet;
 
@@ -21,7 +21,7 @@ fn joined_or_none(names: &BTreeSet<String>) -> String {
     }
 }
 
-/// `_check_kern(runes, contexts, classes, kern_glyphs)`.
+/// Checks every rune's kern records against what the store holds, each follower through [`check_follower`].
 pub fn check_kern(
     runes: &OrderedMap<Rune>,
     contexts: &OrderedMap<&FileContext>,
@@ -88,7 +88,7 @@ pub fn check_kern(
     }
 }
 
-/// `_check_kern_follower(...)`.
+/// Checks what one kern record's follower names against what the store holds.
 #[allow(clippy::too_many_arguments)]
 pub fn check_follower(
     follower: &KernFollower,
@@ -261,7 +261,7 @@ fn kern_glyph_key(glyphs: &crate::pyvalue::Dict, name: &str) -> Option<String> {
         .find(|key| glyphs.contains(key))
 }
 
-/// `_load_kern_glyphs(names, glyphs_path, registry_context, issues, rune_checker, runes, classes)`.
+/// The registry's kern glyphs, each read from its record in the glyph file with its kern list, and the file's kern groups.
 #[allow(clippy::too_many_arguments)]
 pub fn load_kern_glyphs(
     names: &[String],
@@ -472,7 +472,7 @@ pub fn load_kern_glyphs(
     Ok((kern_glyphs, groups))
 }
 
-/// `_glyph_kern_records(raw_records, where, owner_name, checker, context, runes, classes, kern_glyphs)`.
+/// One kern glyph's or kern group's kern list, each record checked against the rune schema's kern record and the store.
 #[allow(clippy::too_many_arguments)]
 fn glyph_kern_records(
     raw_records: &Value,
@@ -535,7 +535,7 @@ fn glyph_kern_records(
     records
 }
 
-/// `_load_kern_groups(raw, kern_glyphs, listed, glyph_keys, rune_checker, context, runes, classes)`.
+/// The glyph file's kern groups, each with its members and its kern list.
 #[allow(clippy::too_many_arguments)]
 fn load_kern_groups(
     raw: Option<&Value>,

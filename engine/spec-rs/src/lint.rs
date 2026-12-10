@@ -1,4 +1,4 @@
-//! `spec_load._Linter`: the design rules a rune file is held to beyond its schema.
+//! The lints: the design rules a rune file is held to beyond its schema.
 //!
 //! The shallow lints run on any document whose keys are strings, beside the schema errors: stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, and `kern:` as the file's last key. They read shapes the schema has not vouched for, so each skips a value of a shape it does not expect, where the schema's own issue says what is wrong with it. The deep lints run on a schema-clean document: registry and reference checks, families in code-point order, one extend or contract record per shape, a `why:` beside every `word:` condition, pairings and cell bindings against the declared rows, cosmetic records, and height classes.
 
@@ -35,7 +35,7 @@ fn chain_rule() -> String {
     )
 }
 
-/// `_cosmetic_steer_message(feature)`.
+/// The message that steers a cosmetic set out of a condition or an unlock toward a `cosmetic:` record.
 pub fn cosmetic_steer_message(feature: &str) -> String {
     format!(
         "feature {} is a cosmetic set (`overlay: cosmetic`), which redraws unjoined shapes after joining has settled and never steers a join, so no `when:` condition or unlock may name it",
@@ -60,7 +60,7 @@ pub fn height_class(rows: usize, y_offset: &Value) -> Option<&'static str> {
         .map(|(name, _, _)| *name)
 }
 
-/// `_walk_conditions(raw, path)`: each condition and its `except:` and `then:` conditions, with their key paths.
+/// Each condition and its `except:` and `then:` conditions, with their key paths.
 pub fn walk_conditions<'a>(raw: &'a Value, path: &str, out: &mut Vec<(String, &'a Value)>) {
     if !matches!(raw, Value::Dict(_)) {
         return;
@@ -74,7 +74,7 @@ pub fn walk_conditions<'a>(raw: &'a Value, path: &str, out: &mut Vec<(String, &'
     }
 }
 
-/// `_right_chain_reach(raw)`: how many slots past its own a right condition's `then:` chains read, hops inside `except:` entries counted from their parent's slot.
+/// How many slots past its own a right condition's `then:` chains read, hops inside `except:` entries counted from their parent's slot.
 fn right_chain_reach(raw: &Value) -> usize {
     let mut reach = 0;
     if let Some(then) = get(raw, "then").filter(|then| matches!(then, Value::Dict(_))) {
@@ -88,7 +88,7 @@ fn right_chain_reach(raw: &Value) -> usize {
     reach
 }
 
-/// `_family_slots(node)`: the key path and families of each `family:` outside an `except:`.
+/// The key path and families of each `family:` outside an `except:`.
 fn family_slots(
     node: &Value,
     path: &mut Vec<String>,
@@ -124,7 +124,7 @@ fn family_slots(
     }
 }
 
-/// `_without_families(node)`: the record with every `family:` outside an `except:` blanked.
+/// The record with every `family:` outside an `except:` blanked.
 fn without_families(node: &Value) -> Value {
     match node {
         Value::Dict(dict) => Value::Dict(
@@ -936,7 +936,7 @@ impl<'a> Linter<'a> {
         }
     }
 
-    /// `_family_order_key(name)`: the registry code points of a family's letters.
+    /// The registry code points of a family's letters.
     pub fn family_order_key(&self, name: &Value) -> Vec<i128> {
         let info = name
             .as_str()

@@ -11,7 +11,7 @@ import pytest
 import yaml
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from engine.pipeline import kern
+from engine.pipeline import kern, spec_load
 from engine.pipeline.model import Provenance
 from engine.review import kern_writer
 from engine.test_kern import load
@@ -51,6 +51,7 @@ EVERY_FORM = [
     {"right": {"family": "qsDay"}, "by": -3, "why": "12"},
     {"right": {"family": "qsDay"}, "by": -4, "why": "- a dash first"},
     {"right": {"family": "qsDay"}, "by": -5, "why": "“curly” and plain"},
+    {"right": {"family": "qsDay"}, "by": -6, "why": "017"},
 ]
 
 
@@ -132,11 +133,13 @@ class TestRoundTrips:
         records = kern_writer.parse_block(block, "f")
         assert [kern_writer.plain(record) for record in records] == EVERY_FORM
         assert kern_writer.render_block(records) == block
+        assert spec_load.yaml_value(block)["kern"] == EVERY_FORM
         assert yaml.safe_load(block)["kern"] == EVERY_FORM
 
-    def test_a_string_yaml_1_1_reads_otherwise_is_quoted_and_a_plain_one_is_not(self):
+    def test_a_string_that_is_not_plain_text_to_every_reader_is_quoted_and_a_plain_one_is_not(self):
         lines = every_form_block().splitlines()
         assert lines[9].endswith('why: "yes"}') and lines[10].endswith('why: "12"}')
+        assert lines[11].endswith('why: "- a dash first"}') and lines[13].endswith('why: "017"}')
         assert lines[4] == "- {bitmap: shortened-top, right: {family: qsTea, bitmap: padded-left-1}, by: 1}"
 
     def test_a_hand_written_record_keeps_its_key_order_and_quoting(self):
@@ -163,6 +166,162 @@ class TestRoundTrips:
         assert built == loaded
 
 
+# Whys the writer must write so that both readers read them back as written: question marks and colons anywhere, every indicator first, the YAML 1.1 words and numbers, leading zeros, blanks at either end, line separators and unprintable characters, and plain prose.
+AWKWARD_WHYS = [
+    "Too tight?",
+    "Too tight? Yes",
+    ":leading colon",
+    "a: b",
+    "a:b",
+    "ends with a colon:",
+    "a #b",
+    "#x",
+    "a, b",
+    "[x]",
+    "{x}",
+    "a]b",
+    "- x",
+    "-x",
+    "? x",
+    "!x",
+    "&a",
+    "*a",
+    "%x",
+    "@x",
+    "`x",
+    "|",
+    ">",
+    "'",
+    '"',
+    "a'b",
+    'a"b',
+    "a\\b",
+    "x ",
+    " x",
+    "a\tb",
+    "a\x85b",
+    "a\u2028b",
+    "a\u2029b",
+    "a\xa0b",
+    "a\x07b",
+    "a\x7fb",
+    "\ufeffx",
+    "emoji \U0001f600",
+    "·Pea ~b~ ·Tea",
+    "a\ue650b",
+    "~",
+    "~x",
+    "=",
+    "<<",
+    *("yes", "Yes", "YES", "no", "NO", "on", "On", "off", "OFF", "y", "n", "true", "False", "null", "Null"),
+    *("1:30", "190:20:30", "-1:30", "12", "017", "08", "0x1F", "0o17", "0b101", "1_000", "1.5", ".5", "1e5"),
+    *(
+        ".inf",
+        "-.inf",
+        ".nan",
+        "+1",
+        "-0",
+        "2024-01-01",
+        "2001-12-14t21:59:43.10-05:00",
+        "None",
+        "none",
+        "nan",
+    ),
+    *(
+        "plain prose",
+        "it's fine",
+        "a  b",
+        "x-height (half)",
+        "off-by-one",
+        "yes!",
+        "No.",
+        "ON?",
+        "a = b",
+        "50% wider",
+    ),
+]
+
+
+def _in_a_glyph_file(block: str) -> str:
+    """`block` as a kern glyph's list in a glyph file, indented under its entry as `kern_writer.Located.with_block` puts it."""
+    return "glyphs:\n  period:\n    bitmap: ['#']\n" + "".join(f"    {line}\n" for line in block.splitlines())
+
+
+def test_what_the_writer_writes_reads_back_alike_in_both_readers():
+    """Every why the writer writes, in a new record and in an edited one, reads back as written through the spec loader's YAML reader and through PyYAML, which still reads glyph_data/punctuation.yaml for the font compile, in a block and in a kern glyph's indented list: the writer quotes whatever is not plain text to both (`kern_writer._scalar`), and a block that would not read back is refused with the message the routes answer 422 with."""
+    scope = kern_writer.letters_scope("qsNo", "qsTea")
+    existing = kern_writer.parse_block("kern:\n- {right: {family: qsTea}, by: -1}\n", "f")[0]
+    records = [
+        (why, record)
+        for why in AWKWARD_WHYS
+        for record in (scope.record(-1, why), kern_writer.with_value(existing, -2, why))
+    ]
+    written = [kern_writer._dump([record]) for _why, record in records]
+    spec_load.read_yaml(written + [_in_a_glyph_file(text) for text in written])
+    for why, record in records:
+        try:
+            block = kern_writer.render_block([record])
+        except kern_writer.BlockRefused as refused:
+            assert str(refused).startswith("the written kern block"), (why, str(refused))
+            continue
+        expected = [kern_writer.plain(record)]
+        assert expected[0]["why"] == why
+        assert spec_load.yaml_value(block)["kern"] == expected, why
+        assert yaml.safe_load(block)["kern"] == expected, why
+        glyph_file = _in_a_glyph_file(block)
+        assert yaml.safe_load(glyph_file)["glyphs"]["period"]["kern"] == expected, why
+        assert spec_load.yaml_value(glyph_file)["glyphs"]["period"]["kern"] == expected, why
+        assert kern_writer.render_block(kern_writer.parse_block(block, "f")) == block, why
+
+
+@pytest.mark.parametrize("why", ["yes", "No", "on", "OFF", "1:30", "Too tight?", ":x", "a\u2028b"])
+def test_a_why_that_is_not_plain_text_to_every_reader_is_double_quoted(why):
+    """The YAML 1.1 words, a sexagesimal, a question mark, a leading colon and a line separator come out double-quoted, the separator as its escape."""
+    line = kern_writer.render_block(
+        [kern_writer.letters_scope("qsNo", "qsTea").record(-1, why)]
+    ).splitlines()[1]
+    assert line.startswith('- {right: {family: qsTea}, by: -1, why: "') and line.endswith('"}')
+    assert "\u2028" not in line
+
+
+def _live_blocks():
+    """Every `kern:` block of the checkout's rune files and every kern glyph's list in glyph_data/punctuation.yaml, with its label and line ending."""
+    for path in sorted((REPO / "glyph_data" / "runes").glob("*.yaml")):
+        whole = kern_writer.read_text(path)
+        block = kern_writer.split_file(whole)[1]
+        if block:
+            yield path.name, block, kern_writer.line_ending(whole)
+    glyphs = REPO / "glyph_data" / "punctuation.yaml"
+    whole = kern_writer.read_text(glyphs)
+    for name in yaml.safe_load(whole)["glyphs"]:
+        try:
+            block = kern_writer.locate_glyph(whole, name.removesuffix(".prop"), glyphs.name).block
+        except kern_writer.BlockRefused:
+            continue
+        if block:
+            yield f"{glyphs.name}:{name}", block, kern_writer.line_ending(whole)
+
+
+def test_the_live_store_is_written_back_as_it_stands():
+    """Every block of the checkout's store the editor can write back (a hand-written block it refuses it never writes) writes back byte for byte, and every record in it, rebuilt from its values as the writer builds a new one (`node`, through `kern_writer._scalar`), is written on the line it holds today, so the writer's quoting moves no record it does not change."""
+    labels = []
+    live = list(_live_blocks())
+    spec_load.read_yaml([block for _label, block, _newline in live])
+    for label, block, newline in live:
+        try:
+            records = kern_writer.parse_block(block, label, newline)
+        except kern_writer.BlockRefused:
+            continue
+        assert kern_writer.render_block(records, newline) == block, label
+        for record in records:
+            assert kern_writer.record_line(node(kern_writer.plain(record))) == kern_writer.record_line(
+                record
+            ), label
+        labels.append(label)
+    assert any(label.startswith("punctuation.yaml:") for label in labels)
+    assert any(label.endswith(".yaml") and ":" not in label for label in labels)
+
+
 class TestRefusals:
     @pytest.mark.parametrize(
         ("block", "says"),
@@ -173,7 +332,7 @@ class TestRefusals:
             ("kern:\n- right: {family: qsTea}\n  by: -1\n  why: |\n    two\n    lines\n", "multi-line"),
             ("kern:\n- right: {family: qsTea}\n  by: -1\n", "one flow-style record per line"),
             ("kern:\n- {right: {family: qsTea},  by: -1}\n", "one flow-style record per line"),
-            ("kern:\n- {right: {family: qsTea}, by: -1, why: yes}\n", "reads differently"),
+            ("kern:\n- {right: {family: qsTea}, by: -017}\n", "reads differently"),
             ("kern:\n- {right: {family: qsTea}, by: -1}\npolicy: {}\n", "last key"),
             ("kern: {right: {family: qsTea}}\n", "not a list"),
             ("kern:\n- {right: {family: qsTea}, by: -1\n", "does not parse"),

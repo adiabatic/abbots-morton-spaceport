@@ -1,4 +1,4 @@
-//! A file's document and the line index the loader's issues cite, as `spec_load._FileContext` reads a file: every key path mapped to the line it starts on, the written path of each key whose value prints differently (`0x10:` is checked as `16`), and a "keys must be strings" error for each collection used as a key, in which case the document is not built.
+//! A file's document and the line index the loader's issues cite: every key path mapped to the line it starts on, the written path of each key whose value prints differently (`0x10:` is checked as `16`), and a "keys must be strings" error for each collection used as a key, in which case the document is not built.
 //!
 //! The walk that builds the index visits every node of the document's expansion through its aliases before the document is built, so it is the walk that refuses a key its mapping already holds and a document that expands past [`crate::yaml::MAX_NODES`] nodes.
 
@@ -12,9 +12,10 @@ use crate::yaml::{Node, NodeData, YamlError, compose, construct, duplicate, spen
 /// The message prefix of a non-string key.
 pub const KEY_TYPE_ERROR: &str = "keys must be strings";
 
-/// A read file: its document (None when a key was a collection) and its line index.
+/// A read file: whether it holds a document, its document (None when it holds none, or when a key was a collection) and its line index.
 #[derive(Clone, Debug, Default)]
 pub struct Read {
+    pub document: bool,
     pub data: Value,
     pub lines: OrderedMap<usize>,
     pub key_paths: OrderedMap<String>,
@@ -48,6 +49,7 @@ pub fn read(text: &str) -> Result<Read, YamlError> {
     let Some(root) = compose(text)? else {
         return Ok(read);
     };
+    read.document = true;
     let source = Source {
         text,
         offsets: OnceCell::new(),
@@ -129,7 +131,7 @@ fn walk(
     Ok(())
 }
 
-/// `_line_for(lines, path)`: the line of the longest prefix of `path` the index holds, trimming one `.key` or `[N]` at a time, and the document's line when none is held.
+/// The line of the longest prefix of `path` the index holds, trimming one `.key` or `[N]` at a time, and the document's line when none is held.
 pub fn line_for(lines: &OrderedMap<usize>, path: &str) -> Option<usize> {
     let mut candidate = path.to_string();
     while !candidate.is_empty() {

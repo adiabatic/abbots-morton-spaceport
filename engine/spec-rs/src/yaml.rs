@@ -1,8 +1,8 @@
-//! The YAML reader: `saphyr-parser`'s event stream composed into a node tree with each node's line, and each scalar typed by the YAML 1.2 core schema as `saphyr` types it (`Scalar::parse_from_cow_and_metadata`). A plain scalar is null (`~`, `null`, empty), a boolean (`true`, `false` in three casings), an integer (decimal, `0x` hexadecimal, `0o` octal) or a float (`.inf`, `.nan`, decimal with an optional exponent), and a string otherwise; a quoted scalar is a string. The YAML 1.1 forms Python's PyYAML also types (`yes`/`no`/`on`/`off`, `1_000`, `1:30`, timestamps, `<<` merge keys) are strings here.
+//! The YAML reader: `saphyr-parser`'s event stream composed into a node tree with each node's line, and each scalar typed by the YAML 1.2 core schema as `saphyr` types it (`Scalar::parse_from_cow_and_metadata`). A plain scalar is null (`~`, `null`, empty), a boolean (`true`, `false` in three casings), an integer (decimal, `0x` hexadecimal, `0o` octal) or a float (`.inf`, `.nan`, decimal with an optional exponent), and a string otherwise; a quoted scalar is a string. The YAML 1.1 forms a YAML 1.1 reader types (`yes`/`no`/`on`/`off`, `1_000`, `1:30`, timestamps, `<<` merge keys) are strings here.
 //!
 //! [`compose`] refuses what YAML 1.1 and 1.2 read differently or the store never writes: a plain integer with a leading zero (`017`, octal 15 in YAML 1.1 and 17 in 1.2), an integer outside the 64-bit range, a tag on any node (`!!str`, `!local`) and a `%` directive. It refuses, too, a second document, a document nested past [`MAX_DEPTH`] levels and an alias to a collection that holds it, and [`crate::lines::read`] refuses a key a mapping already holds and a document whose aliases expand past [`MAX_NODES`] nodes. Each is a [`YamlError`] at a line, as is any syntax error the parser reports, so no input ends the process.
 //!
-//! An alias is the node its anchor names, as PyYAML composes it, so the line index walks an aliased node at the anchor's lines.
+//! An alias is the node its anchor names, so the line index walks an aliased node at the anchor's lines.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

@@ -1,20 +1,16 @@
-"""Build and run `ams-spec` (`engine/spec-rs`), the Rust spec loader, whose `main.rs` lists the subcommands. The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `run` holds it shared for the spawn only.
+"""Build and run `ams-spec` (`engine/spec-rs`), the spec loader every build and tool loads the rune store through (`spec_load.load_spec`), whose `main.rs` lists the subcommands. The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `run` holds it shared for the spawn only. `ensure_built` builds once a process, so a process that loads the spec many times, a test worker or the review server, pays for one warm `cargo build`; several processes that start at once each build in turn under the lock, and none spawns the binary while another replaces it.
 
-`load_arguments` turns `spec_load.load_spec`'s inputs into the binary's command line, which names every input the loader reads, with `load_spec`'s defaults filled in here: the kern glyphs drawn in `spec_load.DEFAULT_KERN_GLYPHS_PATH`, the checkout's own rune store held to `spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH` and any other store to no ledger, and file labels relative to `spec_load.REPO_ROOT`. `run` returns the exit status, stdout and stderr; `load` runs the `load` subcommand and returns its document parsed.
-
-The module lives under `engine/tools`, outside the tables' stamp (`fingerprint.pipeline_code_paths` covers `engine/pipeline`), since no build step runs the binary. Its callers are the parity harness, `engine/tools/spec_parity.py` and `engine/test_spec_parity.py`.
+The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build loads its spec through it. `spec_load` turns the loader's inputs into the binary's command line and reads its answers.
 """
 
 from __future__ import annotations
 
 import fcntl
-import json
 import subprocess
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
-
-from engine.pipeline import spec_load
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "spec-rs" / "Cargo.toml"
@@ -25,14 +21,15 @@ TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
 
 _BUILT = False
+_BUILT_LOCK = threading.Lock()
 
 
 class SpecBuildError(RuntimeError):
-    """The spec binary did not build."""
+    """`cargo` is absent or the spec binary did not build."""
 
 
 class SpecRunError(RuntimeError):
-    """The spec binary is missing or gave no answer."""
+    """The spec binary is missing, gave no answer, or answered with something other than its documents."""
 
 
 class Answer(NamedTuple):
@@ -106,43 +103,18 @@ def cargo_build(*, capture: bool = True) -> None:
 
 
 def ensure_built() -> None:
-    """Run `cargo_build` once per process and do nothing on later calls."""
+    """Run `cargo_build` once per process and do nothing on later calls. A thread that calls it while another builds waits for that build, so the review server's threads build once between them."""
     global _BUILT
     if _BUILT:
         return
-    cargo_build()
-    _BUILT = True
-
-
-def load_arguments(
-    runes_dir: Path,
-    registry_path: Path,
-    schema_dir: Path,
-    glyphs_path: Path | None = None,
-    omissions_path: Path | None = None,
-    runes: str | None = None,
-) -> list[str]:
-    """Return the arguments after the subcommand that load what `spec_load.load_spec(runes_dir, registry_path, schema_dir, glyphs_path, omissions_path)` loads, with its defaults, narrowed as `spec_load.narrowed(spec, ...)` narrows it to the names `runes` lists in the alphabet switch's form when it is given."""
-    runes_dir = Path(runes_dir)
-    if glyphs_path is None:
-        glyphs_path = spec_load.DEFAULT_KERN_GLYPHS_PATH
-    if omissions_path is None and runes_dir.resolve() == spec_load.DEFAULT_RUNES_DIR.resolve():
-        omissions_path = spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH
-    arguments = [
-        str(runes_dir),
-        str(Path(registry_path)),
-        str(Path(schema_dir)),
-        f"--glyphs={Path(glyphs_path)}",
-        f"--root={spec_load.REPO_ROOT}",
-    ]
-    arguments.append("--no-omissions" if omissions_path is None else f"--omissions={Path(omissions_path)}")
-    if runes is not None:
-        arguments.append(f"--runes={runes}")
-    return arguments
+    with _BUILT_LOCK:
+        if not _BUILT:
+            cargo_build()
+            _BUILT = True
 
 
 def run(arguments: Sequence[str], *, stdin: bytes | None = None) -> Answer:
-    """Run the binary with `arguments`, holding the relink lock shared for the spawn only, and wait for it."""
+    """Run the binary with `arguments`, holding the relink lock shared for the spawn only, and wait for it. With `stdin`, the child's standard input carries those bytes and is then closed."""
     try:
         with _RelinkLock(fcntl.LOCK_SH):
             process = subprocess.Popen(
@@ -160,22 +132,6 @@ def run(arguments: Sequence[str], *, stdin: bytes | None = None) -> Answer:
         process.communicate()
         raise SpecRunError(f"the spec binary gave no answer within {TIMEOUT} seconds") from None
     return Answer(process.returncode, stdout.decode("utf-8"), stderr.decode("utf-8"))
-
-
-class Loaded(NamedTuple):
-    """One run of `ams-spec load`: its exit status, its `ams-spec-load/1` document parsed, and the document's text, which holds the dump, the kern payload and the extras byte for byte."""
-
-    returncode: int
-    document: dict
-    text: str
-
-
-def load(arguments: Sequence[str]) -> Loaded:
-    """Run `ams-spec load` with the arguments `load_arguments` returns."""
-    answer = run(["load", *arguments])
-    if answer.returncode not in (0, 1) or not answer.stdout:
-        raise SpecRunError(f"ams-spec load exited {answer.returncode}: {answer.stderr.strip()}")
-    return Loaded(answer.returncode, json.loads(answer.stdout), answer.stdout)
 
 
 def main() -> int:

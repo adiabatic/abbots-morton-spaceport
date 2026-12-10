@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Sequence
 
-from engine.pipeline import build_family, fingerprint, glyph_facts, spec_load
+from engine.pipeline import build_family, fingerprint, glyph_facts, spec_exec, spec_load
 from engine.pipeline.compile_font import FontSourceError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -161,6 +161,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         written = build(SITE_DIR)
     except (StaleSeniorError, build_family.FamilyBuildError, spec_load.SpecError, FontSourceError) as error:
         print(f"build_fonts: {error}", file=sys.stderr)
+        return 1
+    except (spec_exec.SpecBuildError, spec_exec.SpecRunError) as error:
+        print(f"build_fonts: the spec loader's binary failed: {error}", file=sys.stderr)
         return 1
     for path in written:
         print(f"wrote {path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path}")

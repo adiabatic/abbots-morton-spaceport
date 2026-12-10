@@ -1,4 +1,4 @@
-//! The loader's rules, one store per rule, as `engine/test_spec_load.py` holds Python's loader to them: each test writes a small rune store beside the checkout's schemas, loads it, and checks the issue's path, line and message, or what the loaded spec holds.
+//! The loader's rules, one store per rule: each test writes a small rune store beside the checkout's schemas, loads it, and checks the issue's path, line and message, or what the loaded spec holds.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -4,7 +4,7 @@ The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the autho
 
 Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), and, for a `crate` gate, the crate's `Cargo.toml`, `Cargo.lock` and `src/`. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
 
-The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` when it moved since the last run (`SYNC_RECORD` holds what each clone came from) and stamped with the time of the clone, so cargo and the bytecode caches rebuild whatever a clone changed; the crate's `target/release/` once, so the first build there starts warm; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
+The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` when it moved since the last run (`SYNC_RECORD` holds what each clone came from) and stamped with the time of the clone, so cargo and the bytecode caches rebuild whatever a clone changed; the kernel crate's and the spec loader's crate's `target/release/` (`CRATE_RELEASES`) once each, so the first build and the first spec load there start warm; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
 
 The store's slots (the seed and each snapshot) are whole or absent. A slot is built under its `PARTIAL_SUFFIX` name, its `out` filled first and its marker written last, then renamed into place; a slot is deleted by renaming it to its `RETIRED_SUFFIX` name first (`retire_slot`). So a run that a signal or the meter gate stops partway leaves no marker beside a partial `out`, only a name the next run's `prune_store` removes.
 
@@ -79,7 +79,8 @@ TREE_PATH = "var/perf/kit"
 STORE_PATH = "var/perf/kit-controls"
 SEED = "seed"
 SYNC_RECORD = "fault-kit-sync.json"
-CRATE_RELEASE = f"{KERNEL_PREFIX}target/release"
+# The release directories of the crates every build runs, each copied into the tree once: the kernel's and the spec loader's.
+CRATE_RELEASES = (f"{KERNEL_PREFIX}target/release", "engine/spec-rs/target/release")
 SWITCH_FILE = "engine/pipeline/spec_load.py"
 TREE_IDENTITY = (
     "-c",
@@ -706,10 +707,11 @@ def prepare_tree(source: Path, root: Path, store: Path) -> str:
         os.utime(target)
         synced[path] = [moved, _stat_key(target)]
     record.write_text(json.dumps(synced) + "\n")
-    release = root / CRATE_RELEASE
-    if not release.exists() and (source / CRATE_RELEASE).is_dir():
-        release.parent.mkdir(parents=True, exist_ok=True)
-        clone_tree(source / CRATE_RELEASE, release)
+    for relative in CRATE_RELEASES:
+        release = root / relative
+        if not release.exists() and (source / relative).is_dir():
+            release.parent.mkdir(parents=True, exist_ok=True)
+            clone_tree(source / relative, release)
     git(root, "add", "-A")
     work = git(root, "write-tree").stdout.strip()
     head = git(source, "rev-parse", "HEAD").stdout.strip()

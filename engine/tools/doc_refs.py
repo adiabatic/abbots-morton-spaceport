@@ -11,6 +11,8 @@ The kinds of reference, and what each accepts:
 - **symbol**: a backticked `module.symbol`, `Class.attribute`, `crate::module::item`, `path.py::name` or `engine.tools.doc_refs` names a definition, and backticked names followed by `in` and a backticked file (`` `KEY_MAP` in `static/keyboard.js` ``) are defined in that file, or for a file that is not Python occur in it. A dotted name whose head is no module, Python class or crate module of the tree (a YAML key path, a glyph name, a file name) is not a code reference, nor is a `Class.attribute` whose class Rust or Lean also declares.
 - **name**: a backticked `SCREAMING_CASE` or `_private` name occurs outside backticks in some file other than Markdown, unless `EXTERNAL_NAMES` lists it.
 - **make**: a backticked `make <target>` names a Makefile target.
+
+`HELD_REFERENCES` lists the few backticked references a file keeps although they name nothing, by file and reference, each with the reason the file is not edited to drop it.
 """
 
 from __future__ import annotations
@@ -78,6 +80,18 @@ EXTERNAL_NAMES: dict[str, str] = {
     "XPC_SERVICE_NAME": "launchd's environment variable",
     "UNIT_COSTS": "the central mapping memory_budget.py argues against having",
     "_exit_noentry_fallback": "the old font's scorer, which the prose cites as history",
+}
+
+# Backticked references that stay in a file although they name nothing, by the file and the reference as written, each with the reason the file is not edited to drop it.
+HELD_REFERENCES: dict[tuple[str, str], str] = {
+    (
+        "engine/kernel-rs/src/kern_sides.rs",
+        "spec_load._load_kern_glyphs",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the loader's function is `load_kern_glyphs` in engine/spec-rs/src/kern.rs",
+    (
+        "engine/kernel-rs/src/ligature_outgoing.rs",
+        "spec_load.outgoing_policy_record",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the loader's function is `outgoing_policy_record` in engine/spec-rs/src/resolve.rs",
 }
 
 KINDS = ("path", "section", "symbol", "name", "make")
@@ -858,6 +872,8 @@ class _Checker:
                     )
                 continue
             name = span[:-2] if span.endswith("()") else span
+            if (path, name) in HELD_REFERENCES:
+                continue
             if _SCREAMING_RE.fullmatch(name) or _PRIVATE_RE.fullmatch(name):
                 self.report.counts["name"] += 1
                 if name not in EXTERNAL_NAMES and name not in self.tree.code_words():

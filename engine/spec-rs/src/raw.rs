@@ -1,4 +1,4 @@
-//! Accessors over a loaded YAML document with the Python loader's idioms: `raw.get(key)` on a value that may not be a mapping, `raw.get(key) or {}` and `raw.get(key, ()) or ()`, `_as_tuple`, and the names a mapping or a list of strings holds. The stages that run after schema validation read documents whose shapes the schema guarantees, so these return empty for a missing key where Python's `or {}` does.
+//! Accessors over a loaded YAML document: a key's value on a value that may not be a mapping, a missing or empty value read as an empty mapping or list, a name or a list of names as a list ([`as_tuple`]), and the names a mapping or a list of strings holds. The stages that run after schema validation read documents whose shapes the schema guarantees, so these return empty for a missing key.
 
 use crate::pyvalue::{Dict, Value};
 
@@ -44,7 +44,7 @@ pub fn has(value: &Value, key: &str) -> bool {
     value.as_dict().is_some_and(|dict| dict.contains(key))
 }
 
-/// `_as_tuple(value)`: nothing for None, the one string for a string, and a list's strings.
+/// A name or a list of names as a list: nothing for None, the one string for a string, and a list's strings.
 pub fn as_tuple(value: Option<&Value>) -> Vec<String> {
     match value {
         None | Some(Value::None) => Vec::new(),

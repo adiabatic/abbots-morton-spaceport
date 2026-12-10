@@ -15,10 +15,26 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fingerprint, row_delta
+from engine.pipeline import fingerprint, row_delta, spec_exec, spec_load
 from engine.tools import artifact_cycle
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# The spec loader's schema check, whose keyword lists are the authority on which schema keywords it evaluates (`KEYWORDS`) and which it reads past (`IGNORED`).
+SCHEMA_RS = REPO_ROOT / "engine" / "spec-rs" / "src" / "schema.rs"
+
+
+def _schema_rs_list(name: str) -> set[str]:
+    """The strings of the `&[&str]` constant `name` in the spec loader's schema check (`SCHEMA_RS`)."""
+    match = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", SCHEMA_RS.read_text(), re.S)
+    assert match is not None, name
+    return set(re.findall(r'"([^"]*)"', match.group(1)))
+
+
+def _fresh_read(text: str) -> list:
+    """`text`'s documents as the spec loader's YAML reader reads them in a process of its own, past `spec_load.read_yaml`'s keeping."""
+    spec_exec.ensure_built()
+    answer = spec_exec.run(["read-yaml"], stdin=json.dumps([text]).encode())
+    return json.loads(answer.stdout)["texts"][0]["documents"]
 
 
 def _fake_repo(tmp_path):
@@ -420,7 +436,7 @@ def test_a_kern_edit_moves_only_the_rune_s_kern_line_and_the_suite_closure(tmp_p
 
 
 def test_a_file_is_parsed_once_for_each_content_and_no_projection_changes_the_parse(tmp_path, monkeypatch):
-    """`_parsed` keeps each file's parse by content, so a key's two lines for one rune file, and every later key of the process, share it. Each projection therefore has to leave the document as it found it: after every digest has been taken, the kept parse still equals a fresh one, and the digests come out as they first did. An edit is another content, so it is parsed and its digests move."""
+    """`_parsed` keeps each file's parse by content, so a key's two lines for one rune file, and every later key of the process, share it; a file the spec loader reads is parsed by its reader (`spec_load.read_yaml`), and the contact allow-list by PyYAML. Each projection therefore has to leave the document as it found it: after every digest has been taken, the kept parse still equals a fresh one, and the digests come out as they first did. An edit is another content, so it is parsed and its digests move."""
     root = _fake_repo(tmp_path)
     rune = root / "glyph_data" / "runes" / "qsPea.yaml"
     rune.write_text(
@@ -441,7 +457,15 @@ def test_a_file_is_parsed_once_for_each_content_and_no_projection_changes_the_pa
         loads.append(text)
         return real_load(text, Loader=Loader)
 
+    reads: list[list[str]] = []
+    real_read = spec_load.read_yaml
+
+    def counting_read(texts):
+        reads.append(list(texts))
+        return real_read(texts)
+
     monkeypatch.setattr(fingerprint.yaml, "load", counting_load)
+    monkeypatch.setattr(spec_load, "read_yaml", counting_read)
     fingerprint._parsed.cache_clear()
 
     def digests():
@@ -451,22 +475,26 @@ def test_a_file_is_parsed_once_for_each_content_and_no_projection_changes_the_pa
             fingerprint.rune_document_digest(rune),
             fingerprint.glyph_file_digest(glyphs),
             fingerprint.glyph_kern_digest(glyphs),
-            fingerprint.yaml_data_digest(glyphs),
+            fingerprint.loader_data_digest(glyphs),
             fingerprint.contact_allow_digest(allow),
         )
 
     first = digests()
-    assert loads == [rune.read_text(), allow.read_text()]
-    kept = fingerprint._parsed(rune.read_bytes(), fingerprint._load_yaml)
-    assert kept == real_load(rune.read_text(), Loader=fingerprint._SAFE_LOADER)
-    assert fingerprint._parsed(glyphs.read_bytes(), fingerprint._load_yaml_stream) == list(
-        fingerprint.yaml.load_all(glyphs.read_text(), Loader=fingerprint._SAFE_LOADER)
+    assert reads == [[rune.read_text()], [glyphs.read_text()]]
+    assert loads == [allow.read_text()]
+    kept = fingerprint._parsed(rune.read_bytes(), fingerprint._loader_document)
+    assert [kept] == _fresh_read(rune.read_text())
+    assert fingerprint._parsed(glyphs.read_bytes(), fingerprint._loader_documents) == _fresh_read(
+        glyphs.read_text()
+    )
+    assert fingerprint._parsed(allow.read_bytes(), fingerprint._load_yaml) == real_load(
+        allow.read_text(), Loader=fingerprint._SAFE_LOADER
     )
     assert digests() == first
-    assert len(loads) == 2
+    assert (len(reads), len(loads)) == (2, 1)
     rune.write_text(rune.read_text().replace("by: -2", "by: -1"))
     edited = digests()
-    assert len(loads) == 3
+    assert (len(reads), len(loads)) == (3, 1)
     assert edited[0] == first[0] and edited[1] != first[1] and edited[3:] == first[3:]
     fingerprint._parsed.cache_clear()
 
@@ -544,6 +572,23 @@ def test_a_manual_pin_gate_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_p
     assert after[0] != before[0]
     assert after[1] == before[1]
     assert after[2] != before[2]
+
+
+def test_the_spec_crate_is_in_the_tables_stamp_and_out_of_the_table_builds_roster():
+    """The spec loader's crate is build-side code: its manifest, lock and sources are in `pipeline_code_paths` and `table_code_paths`, its tests are in neither, and the table build's roster (`run_build.table_build_code_paths`) leaves it out, since it reaches the table build only through the dump, whose digest the table-reuse key holds."""
+    from engine.pipeline import run_build
+
+    spec = REPO_ROOT / fingerprint.SPEC_CRATE
+    for path in (
+        spec / "Cargo.toml",
+        spec / "Cargo.lock",
+        spec / "src" / "load.rs",
+        spec / "src" / "values.rs",
+    ):
+        assert path in fingerprint.pipeline_code_paths(REPO_ROOT)
+        assert path in fingerprint.table_code_paths(REPO_ROOT)
+    assert not any(spec / "tests" in path.parents for path in fingerprint.pipeline_code_paths(REPO_ROOT))
+    assert not any(spec in path.parents for path in run_build.table_build_code_paths(REPO_ROOT))
 
 
 def test_rune_digests_key_by_family_name(tmp_path):
@@ -698,20 +743,13 @@ def _write_data(root, files):
 
 
 def test_a_schema_annotation_or_a_data_file_comment_moves_no_data_key(tmp_path):
-    """Rewording a schema's `title` or `description` wherever a schema sits (the root, under `properties`, inside `anyOf`, under `$defs`), or the comments and formatting of a YAML data input, leaves `data_value`, `tables_value` and the run_build skip key unchanged. Dropping the annotations is sound only while the shared adapter declares them as annotations and the standard validator's keyword dispatch does not evaluate them."""
-    from engine.pipeline import spec_load
-
+    """Rewording a schema's `title` or `description` wherever a schema sits (the root, under `properties`, inside `anyOf`, under `$defs`), or the comments and formatting of a YAML data input, leaves `data_value`, `tables_value` and the run_build skip key unchanged. Dropping the annotations is sound only while the spec loader's schema check reads them past without evaluating them: it lists them in `IGNORED` and not in `KEYWORDS` (`SCHEMA_RS`), and its unit test `annotations_change_no_check` checks this test's schema and its projection alike."""
     annotations = set(fingerprint.SCHEMA_ANNOTATIONS)
-    assert annotations <= spec_load._SchemaValidator._ANNOTATIONS
-    assert annotations.isdisjoint(spec_load._SchemaValidator._KEYWORDS)
-    assert annotations.isdisjoint(spec_load._SchemaValidator.VALIDATOR.VALIDATORS)
-    schema = json.loads(SCHEMA)
-    projected = fingerprint._projected_schema(schema)
-    assert isinstance(projected, dict)
-    validator = spec_load._SchemaValidator(schema, "rune.schema.json")
-    without_annotations = spec_load._SchemaValidator(projected, "rune.schema.json")
-    for value in ({"rune": "qsPea", "stances": [{}]}, {"rune": 1, "stances": []}):
-        assert validator.check(value) == without_annotations.check(value)
+    assert annotations <= _schema_rs_list("IGNORED")
+    assert annotations.isdisjoint(_schema_rs_list("KEYWORDS"))
+    assert "fn annotations_change_no_check()" in SCHEMA_RS.read_text()
+    projected = fingerprint._projected_schema(json.loads(SCHEMA))
+    assert isinstance(projected, dict) and "title" not in projected and "description" not in projected
     root = _fake_repo(tmp_path)
     _write_data(root, DATA_FILES)
     before = (
@@ -807,14 +845,9 @@ def test_a_schema_member_named_like_an_annotation_stays_in_the_digest(tmp_path, 
 def test_an_evaluated_schema_keyword_moves_every_behavioral_data_key(
     tmp_path, schema, value, keyword, changed
 ):
-    """A keyword in the shared adapter's vocabulary and the standard validator's dispatch changes validation and moves the data, tables, and run_build skip keys. This pins the distinction between hover annotations and constraints against the validator that loads rune and draft records."""
-    from engine.pipeline import spec_load
-
-    assert keyword in spec_load._SchemaValidator._KEYWORDS
-    assert keyword in spec_load._SchemaValidator.VALIDATOR.VALIDATORS
+    """A keyword the spec loader's schema check evaluates (`KEYWORDS` in `SCHEMA_RS`, whose unit test `an_evaluated_keyword_changes_the_check` shows each of these edits turning the value from passing to failing) moves the data, tables, and run_build skip keys. This pins the distinction between hover annotations and constraints against the check that loads the rune files."""
+    assert keyword in _schema_rs_list("KEYWORDS")
     edited = {**schema, keyword: changed}
-    assert spec_load._SchemaValidator(schema, "rune.schema.json").check(value) == []
-    assert spec_load._SchemaValidator(edited, "rune.schema.json").check(value)
     root = _fake_repo(tmp_path)
     path = root / "engine" / "schema" / "rune.schema.json"
     path.write_text(json.dumps(schema))

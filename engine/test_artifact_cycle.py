@@ -2687,7 +2687,7 @@ def test_make_tests_engine_files_are_the_pin_checker_the_root_conftest_imports()
 
 
 def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
-    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior with the spec's data. An edit to a module outside that closure moves no line, and one inside it moves a family line."""
+    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the spec loader's crate it loads the rune files through and the spec's data. An edit to a module outside that closure moves no line, and one inside it, or in the crate, moves a family line."""
     from engine.pipeline import glyph_facts
     from engine.tools import build_fonts
 
@@ -2697,6 +2697,8 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         "engine/pipeline/surface.py": "SURFACE = 1\n",
         "engine/pipeline/settle.py": "SETTLE = 1\n",
         "engine/tools/build_fonts.py": "BUILD_FONTS = 1\n",
+        "engine/spec-rs/src/load.rs": "fn load() {}\n",
+        "engine/spec-rs/tests/load.rs": "fn a_test() {}\n",
         "glyph_data/script.yaml": "heights: {baseline: 0}\n",
         "glyph_data/runes/qsMay.yaml": "rune: qsMay\n",
         "engine/out/build/Senior-Regular.otf": "not a font\n",
@@ -2717,11 +2719,18 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
     assert {key for key in base if key.startswith("family_code ")} == {
         "family_code engine/pipeline/build_family.py",
         "family_code engine/pipeline/surface.py",
+        "family_code engine/spec-rs/src/load.rs",
         "family_code engine/tools/build_fonts.py",
     }
     assert "family_data glyph_data/runes/qsMay.yaml" in base
     (root / "engine/pipeline/settle.py").write_text("SETTLE = 2\n")
+    (root / "engine/spec-rs/tests/load.rs").write_text("fn another_test() {}\n")
     assert lines() == base
+    (root / "engine/spec-rs/src/load.rs").write_text("fn load() { () }\n")
+    assert {key for key, value in lines().items() if value != base[key]} == {
+        "family_code engine/spec-rs/src/load.rs"
+    }
+    (root / "engine/spec-rs/src/load.rs").write_text("fn load() {}\n")
     (root / "engine/pipeline/surface.py").write_text("SURFACE = 2\n")
     moved = lines()
     assert {key for key in base if moved[key] != base[key]} == {"family_code engine/pipeline/surface.py"}

@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import kernel_exec
+from engine.pipeline import kernel_exec, spec_exec, spec_load
 from engine.tools import artifact_cycle as ac
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import build_exec
 from engine.tools import engine_gate as rg
-from engine.tools import spec_exec, sweep_binary
+from engine.tools import sweep_binary
 
 pytest_plugins = ("pytester",)
 
@@ -83,7 +83,8 @@ class TestHermeticChildren:
             (
                 [
                     str(spec_exec.BINARY),
-                    *spec_exec.load_arguments(
+                    "load",
+                    *spec_load.load_arguments(
                         Path("/scratch/runes"), Path("/scratch/script.yaml"), Path("/scratch/schema")
                     ),
                 ],
@@ -121,7 +122,7 @@ class TestHermeticChildren:
         assert cc.crate_child(argv) is None
 
     def test_a_crates_inputs_are_its_files_and_what_its_build_reads(self):
-        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, and `uv.lock`, whose HarfBuzz pin its build script compiles; the build crate's are its own and the kernel's; the spec crate's are its own and the checkout's rune store, schemas and ledger, which `spec_exec.load_arguments` names without its caller reading them."""
+        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, and `uv.lock`, whose HarfBuzz pin its build script compiles; the build crate's are its own and the kernel's; the spec crate's are its own and the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names without its caller reading them, and no other file under glyph_data/."""
         files = {
             "engine/kernel-rs/src/engine.rs": "e",
             "engine/kernel-rs/Cargo.lock": "l",
@@ -129,6 +130,9 @@ class TestHermeticChildren:
             "engine/build-rs/src/explain.rs": "b",
             "engine/spec-rs/src/load.rs": "p",
             "glyph_data/runes/qsPea.yaml": "r",
+            "glyph_data/script.yaml": "g",
+            "glyph_data/punctuation.yaml": "k",
+            "glyph_data/latin_letters.yaml": "t",
             "engine/schema/rune.schema.json": "j",
             "engine/ligature-omissions.yaml": "o",
             "uv.lock": "u",
@@ -142,6 +146,8 @@ class TestHermeticChildren:
             "engine/spec-rs/": {
                 "engine/spec-rs/src/load.rs",
                 "glyph_data/runes/qsPea.yaml",
+                "glyph_data/script.yaml",
+                "glyph_data/punctuation.yaml",
                 "engine/schema/rune.schema.json",
                 "engine/ligature-omissions.yaml",
             },

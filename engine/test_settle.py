@@ -701,7 +701,7 @@ def test_the_guard_reads_letters_only_and_indexes_the_verdict_map_it_was_given(r
         guard_blocks(real_guard, "qsDay_qsUtter", RightToken("letter", "qsNotARune"), EDGE)
 
 
-# Ligature-transparent left scopes (`spec_load._expand_ligature_lefts`): a family named in an entry `from:` scope also admits every registered ligature whose sequence ends in that family. So the windows the review rejected settle the half ·Pea after ·See+Utter as they do after a bare ·Utter, and the follower's join takes effect. The ·No row checks an approved divergence: full ·Pea joins flipped ·No at the baseline after every qsUtter-trailing left.
+# Ligature-transparent left scopes (`expand_ligature_lefts` in `engine/spec-rs/src/resolve.rs`): a family named in an entry `from:` scope also admits every registered ligature whose sequence ends in that family. So the windows the review rejected settle the half ·Pea after ·See+Utter as they do after a bare ·Utter, and the follower's join takes effect. The ·No row checks an approved divergence: full ·Pea joins flipped ·No at the baseline after every qsUtter-trailing left.
 
 
 LIGATURE_TRANSPARENT_PEA_ROWS = (

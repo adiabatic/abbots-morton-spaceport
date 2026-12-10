@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from engine.pipeline import build_family, fingerprint, glyph_facts, run_build
+from engine.pipeline import build_family, fingerprint, glyph_facts, run_build, spec_exec
 from engine.tools import build_fonts, cycle_paths, suite_fonts
 from engine.tools.artifact_cycle import run_build_skip_files, run_build_skip_fingerprint
 from engine.tools.build_fonts import StaleSeniorError
@@ -125,6 +125,19 @@ class TestTheSenior:
         _fake_build(root)
         (root / build_fonts.BUILD_OUT / glyph_facts.FILE_NAME).unlink()
         assert build_fonts.senior_staleness(root) == f"engine/out/build/{glyph_facts.FILE_NAME} is missing"
+
+    def test_a_spec_binary_that_fails_ends_the_command_with_its_message(self, monkeypatch, capsys):
+        """A spec loader's binary that does not run ends the command with exit 1 and the binary's failure, not a traceback and not a spec error."""
+
+        def fails(*_arguments, **_rest):
+            raise spec_exec.SpecRunError("the spec binary gave no answer")
+
+        monkeypatch.setattr(build_fonts, "build", fails)
+        assert build_fonts.main([]) == 1
+        assert (
+            capsys.readouterr().err
+            == "build_fonts: the spec loader's binary failed: the spec binary gave no answer\n"
+        )
 
     def test_a_moved_gate_side_input_leaves_it_current(self, tmp_path):
         root = tmp_path / "root"

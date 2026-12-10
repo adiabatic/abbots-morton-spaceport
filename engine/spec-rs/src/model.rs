@@ -1,4 +1,4 @@
-//! The resolved spec, field for field as `engine/pipeline/model.py` declares the dataclasses `load_spec` builds: a mapping is an [`OrderedMap`] in the order Python's dict keeps, a membership set a [`BTreeSet`] (the dump writes it sorted), and an integer a Python [`Int`], so a value past `i64` dumps as Python prints it.
+//! The resolved spec, field for field as `engine/pipeline/model.py` declares the dataclasses `spec_load` rebuilds from the loader's answer: a mapping is an [`OrderedMap`] in the order Python's dict keeps, a membership set a [`BTreeSet`] (the dump writes it sorted), and an integer a Python [`Int`], so a value past `i64` dumps as Python prints it.
 //!
 //! The fields `model.py` marks `KERNEL_FIELD: False` are here too: `Rune::cosmetic`, `Rune::kern`, `ScriptRegistry::variation_sequences` and `kern_glyphs`, and `ResolvedSpec::kern_glyphs`, `kern_groups` and `narrowed`. The dump leaves them out; `dump::kern_payload_json` and `dump::extras_json` write them.
 

@@ -1,8 +1,8 @@
-//! The schema check `spec_load._SchemaValidator` runs: Draft 2020-12 validation over the closed keyword vocabulary of the JSON Schema files under `engine/schema/`, with strict integers (a `bool` or a `float` is never an `integer`) and every error adapted to the YAML key path and message the loader reports.
+//! The schema check: Draft 2020-12 validation over the closed keyword vocabulary of the JSON Schema files under `engine/schema/`, with strict integers (a `bool` or a `float` is never an `integer`) and every error adapted to the YAML key path and message the loader reports.
 //!
-//! Errors come in jsonschema's order: each schema's keywords in the order the file writes them, a mapping's properties in the schema's order and its extra keys in the document's. Python's jsonschema walks the extra keys an `additionalProperties` subschema checks as a `set`, whose order follows the string hash and so changes from one Python process to the next; this crate walks them in the document's order, which gives the same errors and, for a mapping with one failing extra key, the same order.
+//! Errors come in this order: each schema's keywords in the order the file writes them, a mapping's properties in the schema's order and its extra keys in the document's.
 //!
-//! The contract check that runs before any document is the Python loader's: the closed vocabulary, the five types, `$id` and `$schema` at the root only, Draft 2020-12 as the dialect, and root-local `$ref`s that name a schema. Python's loader also validates each schema file against the Draft 2020-12 meta-schema; [`meta_problem`] checks the shapes of the keywords in the vocabulary instead, with jsonschema's messages for the common mistakes.
+//! The contract check that runs before any document: the closed vocabulary (`KEYWORDS`, beside the keywords it reads past, `IGNORED`), the five types, `$id` and `$schema` at the root only, Draft 2020-12 as the dialect, and root-local `$ref`s that name a schema. [`meta_problem`] checks the shapes of the keywords in the vocabulary where the Draft 2020-12 meta-schema would refuse them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -111,7 +111,7 @@ impl<'s> Sink<'s> {
 }
 
 impl Schema {
-    /// `_load_schema(schema_dir, name)`: reads, parses and contract-checks one schema file, raising what the Python loader raises (an `OSError` for a missing file, a `ValueError` for a contract violation).
+    /// Reads, parses and contract-checks one schema file, refusing with an `OSError` for a missing file and a `ValueError` for a contract violation.
     pub fn load(path: &std::path::Path, label: &str, name: &str) -> Result<Schema, PyErr> {
         let text = crate::pyio::read_text(path, label)?;
         let root: J = serde_json::from_str(&text)
@@ -119,7 +119,7 @@ impl Schema {
         Schema::new(root, name)
     }
 
-    /// `_SchemaValidator(schema, name)`.
+    /// Contract-checks a parsed schema, named `name` in its errors.
     pub fn new(root: J, name: &str) -> Result<Schema, PyErr> {
         let mut entry = root.clone();
         if let J::Object(map) = &mut entry {
@@ -378,7 +378,7 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-/// Checks the shapes of the vocabulary's keywords where the Draft 2020-12 meta-schema would refuse them, with jsonschema's message for each.
+/// Checks the shapes of the vocabulary's keywords where the Draft 2020-12 meta-schema would refuse them.
 pub fn meta_problem(schema: &J) -> Option<String> {
     let map = match schema {
         J::Bool(_) => return None,
@@ -490,7 +490,7 @@ fn is_type(instance: &Value, name: &str) -> bool {
     }
 }
 
-/// `jsonschema._utils.equal(instance, schema_value)`: strings only equal strings, a `bool` only a `bool`, sequences and mappings item by item, and numbers by value.
+/// JSON Schema's equality between an instance and a schema value: strings only equal strings, a `bool` only a `bool`, sequences and mappings item by item, and numbers by value.
 fn json_equal(instance: &Value, value: &J) -> bool {
     match (instance, value) {
         (Value::Str(a), J::String(b)) => a == b,
@@ -545,7 +545,7 @@ fn schema_path(parts: &[Part]) -> String {
 }
 
 impl<'s> Checker<'s> {
-    /// `_SchemaValidator.check(value)`: the (key path, message) pairs for every key that is not a string, or, when every key is, for every schema error, without repeats.
+    /// The (key path, message) pairs for every key that is not a string, or, when every key is, for every schema error, without repeats.
     pub fn check(&self, value: &Value) -> Vec<(String, String)> {
         let mut errors = Vec::new();
         check_keys(value, "", &mut errors);
@@ -778,7 +778,7 @@ impl<'s> Checker<'s> {
         }
     }
 
-    /// `_SchemaValidator._diagnostics`: the key paths and messages one error adapts to.
+    /// The key paths and messages one error adapts to.
     fn diagnostics(&self, failure: Failure<'_>, document: &Value) -> Vec<(String, String)> {
         let mut parts = failure.path.clone();
         let mut document_value = document;
@@ -1180,6 +1180,7 @@ mod tests {
             "#named-anchor",
             "#%2F%24defs%2Fvalue",
             "other.schema.json#/$defs/value",
+            "https://example.invalid/schema.json#/$defs/value",
             "file:///schema.json#/$defs/value",
         ] {
             let json = format!(
@@ -1200,22 +1201,27 @@ mod tests {
     fn member_names_are_not_keywords_and_pointers_unescape() {
         let names = schema(
             r##"{"type": "object", "additionalProperties": false,
-                "properties": {"type": {"$ref": "#/$defs/type"}, "title": {"$ref": "#/$defs/title"}, "$id": {"$ref": "#/$defs/$id"}, "default": {"$ref": "#/$defs/default"}},
-                "$defs": {"type": {"type": "integer"}, "title": {"type": "integer"}, "$id": {"type": "integer"}, "default": {"type": "integer"}}}"##,
+                "properties": {"type": {"$ref": "#/$defs/type"}, "title": {"$ref": "#/$defs/title"}, "description": {"$ref": "#/$defs/description"}, "$id": {"$ref": "#/$defs/$id"}, "default": {"$ref": "#/$defs/default"}, "otherwise": {"$ref": "#/$defs/otherwise"}},
+                "$defs": {"type": {"type": "integer"}, "title": {"type": "integer"}, "description": {"type": "integer"}, "$id": {"type": "integer"}, "default": {"type": "integer"}, "otherwise": {"type": "integer"}}}"##,
         );
         let all = dict(&[
             ("type", Value::int(1)),
             ("title", Value::int(1)),
+            ("description", Value::int(1)),
             ("$id", Value::int(1)),
             ("default", Value::int(1)),
+            ("otherwise", Value::int(1)),
         ]);
         assert!(names.checker().check(&all).is_empty());
-        assert!(
-            !names
-                .checker()
-                .check(&dict(&[("title", Value::str("wrong"))]))
-                .is_empty()
-        );
+        for name in ["title", "description"] {
+            assert!(
+                !names
+                    .checker()
+                    .check(&dict(&[(name, Value::str("wrong"))]))
+                    .is_empty(),
+                "{name}"
+            );
+        }
         let pointers = schema(
             r##"{"type": "object", "properties": {
                 "source": {"type": "string", "pattern": "^valid$"},
@@ -1375,6 +1381,170 @@ mod tests {
                 "does not satisfy any permitted alternative".to_string()
             )]
         );
+    }
+
+    /// A schema with an annotation at every position a schema sits (the root, under `properties`, inside `anyOf`, under `$defs`), as `engine/test_fingerprint.py`'s `SCHEMA` has them, and the same schema without them, as `fingerprint._projected_schema` leaves it.
+    const ANNOTATED: &str = r##"{"title": "Rune file", "description": "One rune per file.", "type": "object",
+        "properties": {"rune": {"type": "string", "description": "The family name."}, "stances": {"type": "array", "items": {"$ref": "#/$defs/stance"}, "minItems": 1}},
+        "anyOf": [{"required": ["rune"], "description": "A named rune."}],
+        "$defs": {"stance": {"type": "object", "title": "Stance", "description": "One stance.", "minProperties": 0}}}"##;
+    const PROJECTED: &str = r##"{"type": "object",
+        "properties": {"rune": {"type": "string"}, "stances": {"type": "array", "items": {"$ref": "#/$defs/stance"}, "minItems": 1}},
+        "anyOf": [{"required": ["rune"]}],
+        "$defs": {"stance": {"type": "object", "minProperties": 0}}}"##;
+
+    #[test]
+    fn annotations_change_no_check() {
+        for annotation in ["title", "description"] {
+            assert!(IGNORED.contains(&annotation) && !KEYWORDS.contains(&annotation));
+        }
+        let (annotated, projected) = (schema(ANNOTATED), schema(PROJECTED));
+        let values = [
+            dict(&[
+                ("rune", Value::str("qsPea")),
+                ("stances", Value::List(vec![dict(&[])])),
+            ]),
+            dict(&[("rune", Value::int(1)), ("stances", Value::List(vec![]))]),
+            dict(&[("stances", Value::List(vec![Value::int(1)]))]),
+        ];
+        for value in &values {
+            assert_eq!(
+                annotated.checker().check(value),
+                projected.checker().check(value),
+                "{value:?}"
+            );
+        }
+        assert!(!annotated.checker().check(&values[1]).is_empty());
+    }
+
+    #[test]
+    fn an_evaluated_keyword_changes_the_check() {
+        let cases: [(&str, Value, &str); 4] = [
+            (
+                r#"{"type": "array", "minItems": 1}"#,
+                Value::List(vec![Value::str("qsPea")]),
+                r#"{"type": "array", "minItems": 2}"#,
+            ),
+            (
+                r#"{"type": "string", "pattern": "^qs"}"#,
+                Value::str("qsPea"),
+                r#"{"type": "string", "pattern": "^other$"}"#,
+            ),
+            (
+                r#"{"type": "integer", "minimum": 0}"#,
+                Value::int(0),
+                r#"{"type": "integer", "minimum": 1}"#,
+            ),
+            (
+                r#"{"type": "object", "required": ["rune"]}"#,
+                dict(&[("rune", Value::str("qsPea"))]),
+                r#"{"type": "object", "required": ["stances"]}"#,
+            ),
+        ];
+        for (json, value, edited) in cases {
+            assert!(schema(json).checker().check(&value).is_empty(), "{json}");
+            assert!(
+                !schema(edited).checker().check(&value).is_empty(),
+                "{edited}"
+            );
+        }
+    }
+
+    fn checkout_schema(name: &str) -> Schema {
+        let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../schema");
+        Schema::load(&directory.join(name), name, name).unwrap()
+    }
+
+    fn yaml(text: &str) -> Value {
+        crate::lines::read(text).unwrap().data
+    }
+
+    const MINIMAL_RUNE: &str = "rune: qsIt
+codepoint: 0xE670
+ductus:
+  sole: |
+    A vertical stroke.
+stances:
+  sole:
+    motion: sole
+    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]
+    surface:
+      entries:
+        baseline: {x: 0}
+      exits:
+        baseline: {x: 1, unjoined: safe}
+";
+
+    #[test]
+    fn the_rune_schema_refuses_broken_documents() {
+        let rune = checkout_schema("rune.schema.json");
+        assert_eq!(rune.checker().check(&yaml(MINIMAL_RUNE)), vec![]);
+        for text in [
+            MINIMAL_RUNE.replace("rune: qsIt\n", ""),
+            MINIMAL_RUNE.replace(
+                "codepoint: 0xE670",
+                "codepoint: 0xE670\nsequence: [qsIt, qsDay]",
+            ),
+            MINIMAL_RUNE.replace("sole", "before-day"),
+            MINIMAL_RUNE.replace("{x: 0}", "{x: 0, anchor: 3}"),
+            format!(
+                "{MINIMAL_RUNE}policy:\n  refuse:\n  - {{exit: baseline, when: {{left2: {{family: qsDay}}}}}}\n"
+            ),
+            format!(
+                "{MINIMAL_RUNE}policy:\n  refuse:\n  - {{exit: baseline, when: {{right: {{family: qsDay, then: {{family: qsMay}}}}}}}}\n"
+            ),
+            format!(
+                "{MINIMAL_RUNE}policy:\n  prefer:\n  - {{stance: sole, mode: absolute, when: {{word: final}}}}\n"
+            ),
+        ] {
+            assert!(!rune.checker().check(&yaml(&text)).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_kern_schema_takes_the_documented_forms_and_nothing_a_kern_record_cannot_say() {
+        let rune = checkout_schema("rune.schema.json");
+        let kern = rune.for_definition("kernRecord").unwrap();
+        for record in [
+            "{right: {family: qsBay}, by: -2}",
+            "{stance: flipped, right: {family: qsPea}, by: -2}",
+            "{stance: flipped, right: {family: qsTea, stance: half}, by: -1}",
+            "{entry: none, right: {family: [qsTea, qsOut_qsTea]}, by: 0}",
+            "{entry: baseline, bitmap: shortened-top, right: {class: talls}, by: 1, why: A note.}",
+            "{right: {family: qsTea, exit: none, bitmap: padded-left-1}, by: -1}",
+            "{right: {class: can-enter-at-baseline, except: [{family: qsNo}, {stance: half}]}, by: -1}",
+        ] {
+            assert_eq!(kern.check(&yaml(record)), vec![], "{record}");
+        }
+        for (record, message) in [
+            (
+                "{right: {family: qsBay}, by: -2, when: {right: {family: qsBay}}}",
+                "unknown key 'when'",
+            ),
+            (
+                "{right: {family: qsBay, then: {family: qsTea}}, by: -2}",
+                "unknown key 'then'",
+            ),
+            ("{right: {is: boundary}, by: -2}", "unknown key 'is'"),
+            (
+                "{right: {family: qsBay}, by: -2, exit: baseline}",
+                "unknown key 'exit'",
+            ),
+            (
+                "{right: {family: qsBay, except: [{except: [{family: qsTea}]}]}, by: -2}",
+                "unknown key 'except'",
+            ),
+            ("{right: {family: qsBay}}", "missing required key 'by'"),
+            ("{by: -2}", "missing required key 'right'"),
+            ("{right: {family: qsBay}, by: 1.5}", "expected integer"),
+            ("{right: {}, by: -2}", "at least 1 keys"),
+        ] {
+            let errors = kern.check(&yaml(record));
+            assert!(
+                errors.iter().any(|(_, text)| text.contains(message)),
+                "{record}: {errors:?}"
+            );
+        }
     }
 
     #[test]

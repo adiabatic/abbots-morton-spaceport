@@ -1,12 +1,12 @@
 """The kern editor's block writer and journal, which the review server's write routes run (`engine/review/kern_routes.py`). Nothing here loads the spec or resolves a value: the routes decide what a block holds, and this module turns records into text, text into records, and keeps the record of every write.
 
-**The block.** A rune file's `kern:` block runs from the line that opens with `kern:` to the end of the file, `kern` being the file's last key (`spec_load`'s lint); `split_file` cuts a file there, and `splice` puts a new block after the bytes before it, which it never reads past, so every byte before the `kern:` line is the file's own by construction. A file with no block gets one appended, and a block whose last record goes takes its `kern:` key with it, so the file is byte for byte what it was before its first record. The writer refuses (`BlockRefused`) a file that does not end on a newline before its block.
+**The block.** A rune file's `kern:` block runs from the line that opens with `kern:` to the end of the file, `kern` being the file's last key (the spec loader's lint, `KERN_LAST_RULE` in `engine/spec-rs/src/lint.rs`); `split_file` cuts a file there, and `splice` puts a new block after the bytes before it, which it never reads past, so every byte before the `kern:` line is the file's own by construction. A file with no block gets one appended, and a block whose last record goes takes its `kern:` key with it, so the file is byte for byte what it was before its first record. The writer refuses (`BlockRefused`) a file that does not end on a newline before its block.
 
 **A kern glyph's block.** A punctuation mark the registry lists as a kern glyph keeps the pairs it leads in a `kern:` list on its own entry of `glyph_data/punctuation.yaml`, a hand-kept file of many entries. `locate_glyph` finds the entry by its key under `glyphs:` (`<name>.prop`, or `<name>` where the file holds no such record) and cuts the file around the list, which must be the entry's last key, as a rune's is its file's: `Located` holds the text before it, the block as a rune file would write it (the entry's four-space indent taken off), and the text after it, and `Located.with_block` puts a new block back with that indent, so every byte outside the list is the file's own. An entry with no list gets one after its last line, and a list whose last record goes takes its `kern:` key with it. Everything below reads and writes a block in the unindented form, a rune's and a kern glyph's alike, and the journal holds it so.
 
-**The form.** `render_block` writes the editor's form, the one `tools/reflow_yaml.py` keeps for a rune's `kern:` key: a block list with one flow-style record per line, through ruamel with the reflow tool's settings, so a reflow pass leaves the writer's output as it is. A new string (a `why`) that YAML 1.1, which the spec loader reads, would read as something else than the string written plain (`yes`, `null`, `12`, `a: b`) is written double-quoted (`_scalar`), and every rendered block is read back with the loader's YAML to check that it says what the records say.
+**The form.** `render_block` writes the editor's form, the one `tools/reflow_yaml.py` keeps for a rune's `kern:` key: a block list with one flow-style record per line, through ruamel with the reflow tool's settings, so a reflow pass leaves the writer's output as it is. A new string (a `why`, or a name a scope writes) is written plain only when it is a letter followed by letters, digits, spaces and a few punctuation marks that are plain text in a flow mapping to every YAML reader, and is no word YAML 1.1 reads as a boolean or null; any other is written double-quoted, with ruamel's escapes (`_scalar`). The spec loader's YAML 1.2 reader and PyYAML, which still reads glyph_data/punctuation.yaml for the font compile (`font_assembly.load_glyph_data`) and the namer dot (`run_build.namer_dot_glyphs`), then read everything the writer writes as the same string. Every rendered block is read back with the loader's reader (`spec_load.yaml_value`) to check that it says what the records say.
 
-**Reading a block back.** `parse_block` reads a block into its records, each a ruamel mapping that keeps its own key order and quoting, so a record the writer does not change is written back byte for byte: a hand-written record with a `class`, a family list, an `except`, a `bitmap` or an `entry` and its `why` among them. It refuses a block it cannot write back exactly, with a message that says what to fix by hand: a comment or a blank line inside the block, a multi-line string, anything after the list, a value the loader's YAML 1.1 reads differently from ruamel's YAML 1.2, and a record not written as one flow mapping on a line of its own in the form `render_block` gives.
+**Reading a block back.** `parse_block` reads a block into its records, each a ruamel mapping that keeps its own key order and quoting, so a record the writer does not change is written back byte for byte: a hand-written record with a `class`, a family list, an `except`, a `bitmap` or an `entry` and its `why` among them. It refuses a block it cannot write back exactly, with a message that says what to fix by hand: a comment or a blank line inside the block, a multi-line string, anything after the list, a value the loader's YAML reader reads differently from ruamel or refuses (a number written with a leading zero, a tag), and a record not written as one flow mapping on a line of its own in the form `render_block` gives.
 
 **Canonical order.** `canonical` sorts a block's records by follower, then from broader to narrower: a record naming no family (a `class` alone, or nothing) first, then by the code points of the first follower it names, so a ligature comes after its lead (`kern.rune_order_key`); within one follower, by how many keys narrow it (own-side `stance`, `entry` and `bitmap`, follower `stance`, `exit` and `bitmap`, and an `except`), a family list before a single family, and then by the record's own line.
 
@@ -40,13 +40,12 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
-import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
-from engine.pipeline import kern
+from engine.pipeline import kern, spec_load
 from engine.pipeline.model import KernFollower, KernRecord, Provenance
 from engine.review import store_lock
 
@@ -66,8 +65,11 @@ OWN_KEYS = ("stance", "entry", "bitmap")
 NARROWING_FOLLOWER_KEYS = ("stance", "exit", "bitmap")
 LETTERS = "letters"
 FACING = "facing"
-SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _SIDE_NAME = re.compile(r"^([A-Za-z0-9_]+(?:\.[A-Za-z0-9]+)*)(?:\[([^\[\]]*)\])?$")
+# A new string the writer may write plain (`_scalar`): a letter, then letters, digits, `_`, spaces and punctuation that no YAML reader treats as an indicator inside a flow mapping. A digit, sign or dot first could make a number, a timestamp or a sexagesimal; `:`, `#`, `?`, `,`, brackets, braces and `|` are indicators somewhere in some reader; and the characters a reader treats as a line break or does not print are outside the set.
+_PLAIN_SCALAR = re.compile(r"[^\W\d_][\w .'()/!;~\u00b7\"=+%&<>-]*")
+# The words a YAML 1.1 reader reads as a boolean or a null when written plain, compared lowercased.
+_PLAIN_WORDS = frozenset({"y", "n", "yes", "no", "on", "off", "true", "false", "null"})
 GLYPH_ENTRY_INDENT = "  "  # the indent of an entry's key under a glyph file's `glyphs:`
 GLYPH_KEY_INDENT = "    "  # the indent of an entry's own keys, its `kern:` list among them
 
@@ -256,13 +258,13 @@ def _dump(records: Sequence[CommentedMap] | None) -> str:
 
 
 def render_block(records: Sequence[CommentedMap], newline: str = "\n") -> str:
-    """Return the block that holds `records` in their order, in the editor's form with each line ending in `newline`, or the empty string for none. The block is read back with the spec loader's YAML, and one that does not say what the records say raises `BlockRefused`."""
+    """Return the block that holds `records` in their order, in the editor's form with each line ending in `newline`, or the empty string for none. The block is read back with the spec loader's YAML reader (`spec_load.yaml_value`), and one that does not say what the records say raises `BlockRefused`."""
     if not records:
         return ""
     text = _dump(records)
     try:
-        back = yaml.load(text, Loader=SAFE_LOADER)
-    except yaml.YAMLError as error:
+        back = spec_load.yaml_value(text)
+    except spec_load.YamlRefused as error:
         raise BlockRefused(f"the written kern block does not read back ({error})") from None
     if not isinstance(back, dict) or back.get("kern") != [plain(record) for record in records]:
         raise BlockRefused("the written kern block reads back as other records than the ones written")
@@ -306,12 +308,12 @@ def parse_block(block: str, file: str, newline: str = "\n") -> list[CommentedMap
             f"the kern block of {file} holds a multi-line string; make each record's why: one line by hand"
         )
     try:
-        loaded = yaml.load(block, Loader=SAFE_LOADER)
-    except yaml.YAMLError:
+        loaded = spec_load.yaml_value(block)
+    except spec_load.YamlRefused:
         loaded = None
     if not isinstance(loaded, dict) or (loaded.get("kern") or []) != plain(records):
         raise BlockRefused(
-            f"the kern block of {file} holds a value the spec loader reads differently from the editor's YAML (a yes, no, on or off, or a number written oddly); quote it by hand"
+            f"the kern block of {file} holds what the spec loader reads differently from the editor's YAML or refuses (a number written with a leading zero, a tag, a key given twice); fix it by hand"
         )
     if _dump(records if raw is not None else None) != block:
         raise BlockRefused(
@@ -356,12 +358,9 @@ def canonical(
 
 
 def _scalar(value: str) -> str:
-    """Return `value` as the writer puts it in a record: plain, or double-quoted when YAML 1.1 would read it plain as something else."""
-    try:
-        read = yaml.load(value, Loader=SAFE_LOADER)
-    except yaml.YAMLError:
-        read = None
-    return value if read == value and isinstance(read, str) else DoubleQuotedScalarString(value)
+    """Return `value` as the writer puts it in a record: plain when it matches `_PLAIN_SCALAR`, ends on no space and is none of `_PLAIN_WORDS`, and double-quoted otherwise, so the spec loader's YAML reader and PyYAML read it as `value` wherever it stands."""
+    plain = _PLAIN_SCALAR.fullmatch(value) and not value.endswith(" ") and value.lower() not in _PLAIN_WORDS
+    return value if plain else DoubleQuotedScalarString(value)
 
 
 @dataclass(frozen=True)
@@ -493,14 +492,15 @@ def record_line(record: CommentedMap) -> str:
 
 
 def with_value(record: CommentedMap, by: int, why: str | None) -> CommentedMap:
-    """Return a copy of `record` with `by` and, when `why` is not None, its `why` set (an empty string removes it), every other key as written."""
+    """Return a copy of `record` with `by` and, when `why` is not None, its `why` set (an empty string removes it), every other key as written, a `why` equal to the one it holds included."""
     node = copy.deepcopy(record)
     node["by"] = by
     if why is not None:
-        if why:
+        if not why:
+            if "why" in node:
+                del node["why"]
+        elif node.get("why") != why:
             node["why"] = _scalar(why)
-        elif "why" in node:
-            del node["why"]
     return node
 
 

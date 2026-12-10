@@ -447,7 +447,7 @@ def test_the_tree_is_the_work_tree_and_a_refresh_clones_only_what_moved(tmp_path
     head = _commit(
         source,
         {
-            ".gitignore": "var/\nengine/out/\nsite/*.otf\nengine/kernel-rs/target/\n",
+            ".gitignore": "var/\nengine/out/\nsite/*.otf\nengine/kernel-rs/target/\nengine/spec-rs/target/\n",
             "kept.txt": "kept\n",
             "edited.txt": "before\n",
             "deleted.txt": "gone\n",
@@ -461,9 +461,9 @@ def test_the_tree_is_the_work_tree_and_a_refresh_clones_only_what_moved(tmp_path
     out.mkdir(parents=True)
     (out / "settlement-default.tsv").write_bytes(b"rows")
     (out / "cycle-timings.ndjson").write_text("{}\n")
-    release = source / fault_kit.CRATE_RELEASE
-    release.mkdir(parents=True)
-    (release / "ams-kernel").write_bytes(b"binary")
+    for relative, binary in zip(fault_kit.CRATE_RELEASES, ("ams-kernel", "ams-spec")):
+        (source / relative).mkdir(parents=True)
+        (source / relative / binary).write_bytes(binary.encode())
     root, store = source / "var" / "perf" / "kit", source / "var" / "perf" / "kit-controls"
 
     commit = fault_kit.prepare_tree(source, root, store)
@@ -471,7 +471,8 @@ def test_the_tree_is_the_work_tree_and_a_refresh_clones_only_what_moved(tmp_path
     assert (_git(root, "rev-parse", "HEAD"), _git(root, "rev-parse", "HEAD^")) == (commit, head)
     assert _git(root, "ls-files").split() == [".gitignore", "edited.txt", "kept.txt", "new.txt"]
     assert (root / "edited.txt").read_text() == "after\n"
-    assert (root / fault_kit.CRATE_RELEASE / "ams-kernel").read_bytes() == b"binary"
+    for relative, binary in zip(fault_kit.CRATE_RELEASES, ("ams-kernel", "ams-spec")):
+        assert (root / relative / binary).read_bytes() == binary.encode()
     assert list((store / "seed" / "out").iterdir()) == []
 
     kept = (root / "kept.txt").stat().st_mtime_ns

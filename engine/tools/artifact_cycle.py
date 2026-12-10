@@ -241,7 +241,7 @@ MAKE_TEST_ENGINE_FILES = (
 )
 # The directories under engine/ every file of which the font suite runs, each ending in `/`: the sweep crate's sources, which its pin checker is built from.
 MAKE_TEST_ENGINE_TREES = ("engine/sweep-rs/src/",)
-# The modules whose import closure under engine/ decides the bytes of the Mono and Junior the session publishes (`build_fonts.build` over `build_family.build_mono_and_junior`); `make_test_font_lines` hashes that closure.
+# The modules whose import closure under engine/ decides the bytes of the Mono and Junior the session publishes (`build_fonts.build` over `build_family.build_mono_and_junior`); `make_test_font_lines` hashes that closure, beside the spec loader's crate the closure loads the rune files through (`fingerprint.spec_crate_paths`).
 MAKE_TEST_FAMILY_CODE_ROOTS = ("engine/pipeline/build_family.py", "engine/tools/build_fonts.py")
 MAKE_TEST_RECIPES = ("test",)
 MAKE_TEST_RECIPE_PINS = ("FORCE=",)
@@ -317,7 +317,7 @@ def make_test_font_lines(root: Path = ROOT) -> list[str]:
 
     - the Senior the session copies: engine/out/build/Senior-Regular.otf and Senior-Bold.otf by `fingerprint.font_content_digest`, which leaves out the version tables no shaper reads, and the glyph-facts sidecar beside them, which the checker reads in place, raw;
     - whether that Senior is current (`build_fonts.senior_staleness`), since the session refuses a stale one, so a key taken over a stale Senior never matches a green one;
-    - what Mono and Junior are built from: the import closure under engine/ of `MAKE_TEST_FAMILY_CODE_ROOTS` by `fingerprint.path_lines`, and the spec's data (the rune files, the registry and the schemas) by `fingerprint.data_path_lines`, both prose-insensitive. Their other inputs, the other glyph_data/*.yaml files, postscript_glyph_names.yaml, reference/DepartureMono-Regular.otf and tools/, are in the closure as files.
+    - what Mono and Junior are built from: the import closure under engine/ of `MAKE_TEST_FAMILY_CODE_ROOTS` and the spec loader's crate it loads the rune files through (`fingerprint.spec_crate_paths`) by `fingerprint.path_lines`, and the spec's data (the rune files, the registry and the schemas) by `fingerprint.data_path_lines`, both prose-insensitive. Their other inputs, the other glyph_data/*.yaml files, postscript_glyph_names.yaml, reference/DepartureMono-Regular.otf and tools/, are in the closure as files.
 
     A rune or pipeline edit therefore moves the key only through the fonts the suite checks: an edit that leaves the Senior, its sidecar and Mono's and Junior's inputs as they were, as a gate-side or review-side edit does, leaves the key alone.
     """
@@ -349,7 +349,8 @@ def make_test_font_lines(root: Path = ROOT) -> list[str]:
         f"senior_glyph_facts\t{_sha256_path(build_out / glyph_facts.FILE_NAME)}",
         f"senior_current\t{build_fonts.senior_staleness(root) or 'current'}",
     ]
-    lines += [f"family_code {line}" for line in fingerprint.path_lines(root, [root / rel for rel in code])]
+    code_paths = [root / rel for rel in code] + fingerprint.spec_crate_paths(root)
+    lines += [f"family_code {line}" for line in fingerprint.path_lines(root, code_paths)]
     lines += [f"family_data {line}" for line in fingerprint.data_path_lines(root, data)]
     return lines
 

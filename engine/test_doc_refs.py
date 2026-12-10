@@ -302,6 +302,23 @@ def test_a_symbol_that_is_not_defined_is_reported(tmp_path, symbol, message):
     assert len(problems) == 1 and problems[0].startswith(f"doc/note.md:1: {message}")
 
 
+def test_a_held_reference_is_left_alone_in_its_own_file_only(tmp_path, monkeypatch):
+    """A reference `HELD_REFERENCES` holds is not reported in the file it names, and is in any other."""
+    monkeypatch.setattr(doc_refs, "HELD_REFERENCES", {("doc/held.md", "kern.gone"): "a test's reason"})
+    problems = _problems(
+        tmp_path, {"doc/held.md": "See `kern.gone`.\n", "doc/other.md": "See `kern.gone`.\n"}
+    )
+    assert len(problems) == 1 and problems[0].startswith("doc/other.md:1: ")
+
+
+def test_every_held_reference_is_still_in_its_file():
+    """Each reference `HELD_REFERENCES` holds is still written in its file, so an entry goes once its file is edited to drop the reference."""
+    root = Path(__file__).resolve().parents[1]
+    for (path, reference), reason in doc_refs.HELD_REFERENCES.items():
+        assert reason
+        assert f"`{reference}`" in (root / path).read_text(), (path, reference)
+
+
 def test_a_docstring_reference_is_checked_like_a_doc(tmp_path):
     problems = _one(tmp_path, '"""Reads `kern.gone`."""\n', name="engine/pipeline/reader.py")
     assert len(problems) == 1 and problems[0].startswith("engine/pipeline/reader.py:1: `kern.gone`")
