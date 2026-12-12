@@ -74,4 +74,6 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {stance: half, right: {family: qsMay, stance: grounded-loop}, by: -1}
 - {stance: full, right: {family: qsOut_qsTea}, by: -1}
+- {stance: half, right: {family: qsOoze}, by: -1}

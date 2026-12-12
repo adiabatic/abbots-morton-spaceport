@@ -140,11 +140,25 @@ kern:
 - {stance: normal, entry: none, right: {family: qsPea, stance: half, exit: x-height}, by: -1}
 - {stance: normal, entry: none, right: {family: qsPea, stance: half, exit: y6}, by: -1}
 - {right: {family: qsBay}, by: -3}
+- {stance: normal, entry: baseline, right: {family: qsThaw}, by: -3}
+- {stance: normal, entry: none, right: {family: qsThaw}, by: -3}
+- {stance: normal, entry: baseline, right: {family: qsThey}, by: -1}
+- {stance: normal, entry: none, right: {family: qsThey}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsThey_qsZoo}, by: -1}
+- {stance: normal, entry: none, right: {family: qsThey_qsZoo}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsThey_qsUtter}, by: -1}
+- {stance: normal, entry: none, right: {family: qsThey_qsUtter}, by: -1}
 - {right: {family: qsVie}, by: -1}
 - {stance: normal, entry: baseline, right: {family: qsSee, stance: curled-over}, by: -1}
 - {stance: normal, entry: baseline, right: {family: qsSee, stance: normal}, by: -1}
 - {stance: normal, entry: none, right: {family: qsSee, stance: curled-over}, by: -1}
 - {stance: normal, entry: none, right: {family: qsSee, stance: normal}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsJai}, by: -1}
+- {stance: normal, entry: none, right: {family: qsJai}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsJai_qsUtter}, by: -1}
+- {stance: normal, entry: none, right: {family: qsJai_qsUtter}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsYe}, by: -1}
+- {stance: normal, entry: none, right: {family: qsYe}, by: -1}
 - {right: {family: qsWay}, by: -2}
 - {stance: normal, entry: baseline, right: {family: qsWay, stance: half}, by: -3}
 - {stance: normal, entry: none, right: {family: qsWay, stance: half}, by: -3}

@@ -217,6 +217,7 @@ kern:
 - {right: {family: qsMay}, by: -1}
 - {right: {family: qsNo}, by: -2}
 - {right: {family: qsNo, stance: flipped}, by: -1}
+- {right: {family: qsRoe, stance: sole, exit: x-height}, by: -1}
 - {right: {family: qsLoch}, by: -1}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsIt}, by: -1}
