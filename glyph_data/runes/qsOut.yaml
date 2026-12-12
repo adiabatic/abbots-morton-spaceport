@@ -133,6 +133,12 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {stance: normal, entry: baseline, right: {family: qsPea, stance: full}, by: -1}
+- {stance: normal, entry: none, right: {family: qsPea, stance: full}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsPea, stance: half, exit: x-height}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsPea, stance: half, exit: y6}, by: -1}
+- {stance: normal, entry: none, right: {family: qsPea, stance: half, exit: x-height}, by: -1}
+- {stance: normal, entry: none, right: {family: qsPea, stance: half, exit: y6}, by: -1}
 - {right: {family: qsBay}, by: -3}
 - {right: {family: qsVie}, by: -1}
 - {stance: normal, entry: baseline, right: {family: qsSee, stance: curled-over}, by: -1}
