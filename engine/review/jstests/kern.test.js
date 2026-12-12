@@ -214,13 +214,14 @@ test('an inventory with punctuation marks has four grids: letters, a letter befo
   assert.equal(hasMarks(model), false);
   assert.equal(hasMarks(marked), true);
   const letters = [...inventory.runes.keys()];
+  const leads = marked.leadLetters;
   const marks = [markAt('period'), markAt('periodcentered.lowered')];
-  assert.deepEqual(sectionAxes(marked, SECTION_LETTERS), { rows: letters, cols: letters });
-  assert.deepEqual(sectionAxes(marked, SECTION_AFTER), { rows: letters, cols: marks });
+  assert.deepEqual(sectionAxes(marked, SECTION_LETTERS), { rows: leads, cols: letters });
+  assert.deepEqual(sectionAxes(marked, SECTION_AFTER), { rows: leads, cols: marks });
   assert.deepEqual(sectionAxes(marked, SECTION_BEFORE), { rows: marks, cols: letters });
   assert.deepEqual(sectionAxes(marked, SECTION_MARKS), { rows: marks, cols: marks });
-  assert.deepEqual(sectionAxes(model, SECTION_AFTER), { rows: letters, cols: letters }, 'with no mark every section is the letters');
-  assert.deepEqual(sectionAxes(model, SECTION_MARKS), { rows: letters, cols: letters });
+  assert.deepEqual(sectionAxes(model, SECTION_AFTER), { rows: leads, cols: letters }, 'with no mark every section is the letters');
+  assert.deepEqual(sectionAxes(model, SECTION_MARKS), { rows: leads, cols: letters });
   assert.equal(sectionOf(marked, { row: 0, col: 1 }), SECTION_LETTERS);
   assert.equal(sectionOf(marked, { row: 0, col: marks[0] }), SECTION_AFTER);
   assert.equal(sectionOf(marked, { row: marks[1], col: 0 }), SECTION_BEFORE);
@@ -230,6 +231,14 @@ test('an inventory with punctuation marks has four grids: letters, a letter befo
   assert.equal(nextSection(marked, SECTION_BEFORE), SECTION_MARKS);
   assert.equal(nextSection(marked, SECTION_MARKS), SECTION_LETTERS);
   assert.equal(nextSection(model, SECTION_LETTERS), SECTION_LETTERS);
+});
+
+test('a ligature’s row follows its last letter, and its column does not move; a ligature with ·Out keeps its row', () => {
+  const names = ['qsDay', 'qsDay_qsUtter', 'qsWhy', 'qsWhy_qsUtter', 'qsUtter', 'qsOut', 'qsOut_qsTea', 'qsTea', 'qsTea_qsOy', 'qsOy'];
+  const ligatured = indexInventory({ ...inventory, runes: names.map((name) => ({ name, label: name, letters: [] })), rune_pairs: [], pairs: [], sides: [] });
+  const { rows, cols } = sectionAxes(ligatured, SECTION_LETTERS);
+  assert.deepEqual(rows.map((index) => names[index]), ['qsDay', 'qsWhy', 'qsUtter', 'qsDay_qsUtter', 'qsWhy_qsUtter', 'qsOut', 'qsOut_qsTea', 'qsTea', 'qsOy', 'qsTea_qsOy']);
+  assert.deepEqual(cols, [...names.keys()]);
 });
 
 test('a section opens at the cursor’s own letter, and the two mark sections exchange the pair', () => {

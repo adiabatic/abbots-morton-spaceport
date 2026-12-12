@@ -31,7 +31,18 @@ export function runePairKey(lead, follow) {
   return `${lead}:${follow}`;
 }
 
-// The inventory with the lookups the view makes: each rune's index by name, the indexes of the letters and of the kern glyphs (the punctuation marks, the runes the inventory flags `glyph`), each rune pair's entry by its two rune indexes, and each facing pair's key, its two sides' names, by which the server's values name it.
+// Every rune index in the order of the grid's rows: the inventory's order, except that a ligature follows its last letter, whose right side it ends with, instead of its first, unless it holds ·Out.
+function leadOrder(runes, runeIndex) {
+  const placed = [...runes.keys()].map((index) => {
+    const parts = runes[index].name.split('_');
+    const last = parts.length > 1 && !parts.includes('qsOut') ? runeIndex.get(parts.at(-1)) : undefined;
+    return { index, at: last ?? index, after: last === undefined ? 0 : 1 };
+  });
+  placed.sort((one, other) => one.at - other.at || one.after - other.after || one.index - other.index);
+  return placed.map((one) => one.index);
+}
+
+// The inventory with the lookups the view makes: each rune's index by name, the indexes of the letters and of the kern glyphs (the punctuation marks, the runes the inventory flags `glyph`), the order of the grid's rows (`leadOrder`) over every rune and over the letters alone, each rune pair's entry by its two rune indexes, and each facing pair's key, its two sides' names, by which the server's values name it.
 export function indexInventory(doc) {
   const runeIndex = new Map();
   const letters = [];
@@ -40,6 +51,8 @@ export function indexInventory(doc) {
     runeIndex.set(rune.name, index);
     (rune.glyph ? marks : letters).push(index);
   }
+  const rowOrder = leadOrder(doc.runes, runeIndex);
+  const leadLetters = rowOrder.filter((index) => !doc.runes[index].glyph);
   const runePairs = new Map();
   for (const entry of doc.rune_pairs) runePairs.set(runePairKey(entry.lead, entry.follow), entry);
   const pairKeys = [];
@@ -49,7 +62,7 @@ export function indexInventory(doc) {
     pairKeys.push(key);
     pairByKey.set(key, index);
   }
-  return { doc, runeIndex, runePairs, pairKeys, pairByKey, size: doc.runes.length, letters, marks };
+  return { doc, runeIndex, runePairs, pairKeys, pairByKey, size: doc.runes.length, letters, marks, rowOrder, leadLetters };
 }
 
 // The grid's sections. The grid shows one at a time: every letter before every letter, every letter before every punctuation mark, every mark before every letter, or every mark before every mark.
@@ -74,14 +87,15 @@ export function hasMarks(model) {
   return (model?.marks?.length ?? 0) > 0;
 }
 
-// A section's rows and columns, as rune indexes in the inventory's order.
+// A section's rows and columns, as rune indexes: the columns in the inventory's order, the letter rows in `leadOrder`'s.
 export function sectionAxes(model, section) {
   const letters = model.letters ?? [...model.doc.runes.keys()];
   const marks = model.marks ?? [];
-  if (section === SECTION_AFTER && marks.length > 0) return { rows: letters, cols: marks };
+  const leads = model.leadLetters ?? letters;
+  if (section === SECTION_AFTER && marks.length > 0) return { rows: leads, cols: marks };
   if (section === SECTION_BEFORE && marks.length > 0) return { rows: marks, cols: letters };
   if (section === SECTION_MARKS && marks.length > 0) return { rows: marks, cols: marks };
-  return { rows: letters, cols: letters };
+  return { rows: leads, cols: letters };
 }
 
 // The section that holds the grid cursor: two marks are `marks`, a mark as the second rune alone is `after`, a mark as the first alone is `before`, and two letters are `letters`.
@@ -870,10 +884,11 @@ export function classMembers(model, pairId) {
 export function nextSplit(model, split, cursor, facing, step, skip = null) {
   const size = model.size;
   const total = size * size;
-  const start = cursor.row * size + cursor.col;
+  const rows = model.rowOrder;
+  const start = rows.indexOf(cursor.row) * size + cursor.col;
   for (let offset = 0; offset <= total; offset += 1) {
     const cell = (((start + step * offset) % total) + total) % total;
-    const row = Math.floor(cell / size);
+    const row = rows[Math.floor(cell / size)];
     const col = cell % size;
     const entry = runePairAt(model, row, col);
     if (!entry) continue;
