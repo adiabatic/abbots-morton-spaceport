@@ -144,3 +144,5 @@ policy:
   contract: []
   resolve: []
   groups: {}
+kern:
+- {right: {family: qsThaw}, by: -2}
