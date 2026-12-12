@@ -199,7 +199,6 @@ policy:
         - qsRoe
         - qsExam
         - qsIt
-        - qsI
         - qsOut_qsTea
   - exit: x-height
     by: 3

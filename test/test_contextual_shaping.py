@@ -496,9 +496,9 @@ _GAY_NEIGHBORS = (
 )
 
 
-@pytest.mark.parametrize("target", ["qsIt", "qsI", "qsExam"], ids=lambda name: name[2:])
-def test_gay_joins_it_i_and_exam_at_the_baseline_one_pixel_longer(target: str):
-    """After each of these letters ·Gay joins ·It, ·I or ·Exam at the baseline with its exit a pixel longer, and wherever ·Gay joins one of them before another letter it joins the same way."""
+@pytest.mark.parametrize("target", ["qsIt", "qsExam"], ids=lambda name: name[2:])
+def test_gay_joins_it_and_exam_at_the_baseline_one_pixel_longer(target: str):
+    """After each of these letters ·Gay joins ·It or ·Exam at the baseline with its exit a pixel longer, and wherever ·Gay joins one of them before another letter it joins the same way."""
     cases = [
         (k, required, _qs_text(*parts))
         for neighbor in _GAY_NEIGHBORS

@@ -917,11 +917,6 @@ def test_i_before_tea_unchanged_by_forward_extension():
             id="it",
         ),
         pytest.param(
-            "qsI",
-            "·Gay.ex-ext-1 ~b~ ·I",
-            id="i",
-        ),
-        pytest.param(
             "qsExam",
             "·Gay.ex-ext-1 ~b~ ·Exam",
             id="exam",
