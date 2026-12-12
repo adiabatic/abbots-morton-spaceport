@@ -220,6 +220,7 @@ kern:
 - {right: {family: qsKey}, by: -1}
 - {right: {family: qsSee, stance: curled-over}, by: -1}
 - {right: {family: qsSee, stance: normal}, by: -1}
+- {right: {family: qsShe}, by: -1}
 - {right: {family: qsWay}, by: -2}
 - {right: {family: qsWay, stance: half}, by: -3}
 - {right: {family: qsWhy}, by: -2}
