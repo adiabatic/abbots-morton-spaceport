@@ -136,25 +136,7 @@ summary:focus-visible {
     }
 
     #corpus-total {
-      font: inherit;
-      color: inherit;
-      background: none;
-      border: 1px solid var(--hairline);
-      border-radius: 999px;
-      padding: 0 0.7em;
       margin-inline-end: 2ch;
-      cursor: pointer;
-
-      &::after {
-        content: " ▾";
-        opacity: 0.65;
-      }
-
-      &:hover,
-      &:focus-visible {
-        border-color: var(--accent);
-        color: var(--accent);
-      }
     }
 
     #unexported-nudge {
@@ -189,7 +171,33 @@ summary:focus-visible {
   }
 }
 
-#corpus-detail {
+/* A pill that opens a popover of counts: the corpus total in the header strip, and the kerning view's counts. */
+.detail-chip {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 0 0.7em;
+  cursor: pointer;
+
+  &::after {
+    content: " ▾";
+    opacity: 0.65;
+  }
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.detail-popover {
   position: fixed;
   inset: auto;
   top: 2.9rem;
@@ -212,6 +220,10 @@ summary:focus-visible {
     font-family: var(--code-font);
     font-size: 11px;
     color: var(--muted);
+  }
+
+  > p {
+    margin: 0.45rem 0 0;
   }
 
   table {
@@ -253,11 +265,17 @@ summary:focus-visible {
       }
     }
 
-    tbody tr:last-child > * {
-      padding-top: 0.35rem;
-      border-top: 1px solid var(--hairline);
-    }
   }
+}
+
+#corpus-detail tbody tr:last-child > * {
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--hairline);
+}
+
+#kern-counts > table {
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--hairline);
 }
 
 @supports (anchor-name: --corpus-chip) {
@@ -267,6 +285,17 @@ summary:focus-visible {
 
   #corpus-detail {
     position-anchor: --corpus-chip;
+  }
+
+  #kern-counts-chip {
+    anchor-name: --kern-counts-chip;
+  }
+
+  #kern-counts {
+    position-anchor: --kern-counts-chip;
+  }
+
+  .detail-popover {
     position-area: bottom span-right;
     inset: auto;
     margin-block-start: 0.35rem;
@@ -1785,16 +1814,12 @@ body.kern-view {
     flex-wrap: wrap;
     gap: 0.5rem 1rem;
     align-items: baseline;
+    /* As much room below the bar as `.layout`'s padding leaves above it. */
+    margin-bottom: 1rem;
 
     h2 {
       margin: 0;
       font-weight: 600;
-    }
-
-    .kern-summary {
-      margin: 0;
-      color: var(--muted);
-      margin-right: auto;
     }
 
     /* The buttons that choose which grid the pane shows: letters, a letter before a mark, a mark before a letter. */
@@ -1809,6 +1834,10 @@ body.kern-view {
         box-shadow: inset 0 -2px 0 var(--accent);
         font-weight: 600;
       }
+    }
+
+    .kern-jump {
+      margin-left: auto;
     }
 
     .kern-jump input {

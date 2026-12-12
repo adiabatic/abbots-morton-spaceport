@@ -1,5 +1,7 @@
 // The kerning view's model (`#view=kern`) as pure functions over the build's inventory (`kern-inventory.json`, engine/pipeline/kern_inventory.py) and the server's values (`GET /kern`, engine/review/kern_routes.py). Nothing here shapes text or touches the DOM: a value is a whole-pixel shift of every glyph after its junction, applied to the inventory's pen positions.
 
+import { formatCount } from './render.js';
+
 export const INVENTORY_FORMAT = 'ams-kern-inventory/1';
 export const VALUES_FORMAT = 'ams-kern-values/1';
 export const WORD = 'word';
@@ -387,6 +389,19 @@ export function listLine(list) {
   if (unknown) parts.push(`${unknown} not in the kern inventory`);
   if (apart) parts.push(`${apart} whose letters never meet at a break`);
   return `The link lists ${list.length} pair${list.length === 1 ? '' : 's'} of letters${parts.length ? `, ${parts.join(' and ')}` : ''}.`;
+}
+
+// The rows of the kerning view's counts popover, each `{label, value}`, with `sub` on a part of the row above it and `title` where the label needs saying at more length. The rows for what the built font lacks, what is being written and the shape-pair groups kerned differently are listed only when their counts are not zero.
+export function countRows({ runePairs, facingPairs, kerned, unbuilt, unsent, split }) {
+  const row = (label, count, extra = {}) => ({ label, value: formatCount(count), ...extra });
+  return [
+    row('pairs of letters', runePairs),
+    row('facing pairs', facingPairs),
+    row('kerned', kerned, { sub: true }),
+    ...(unbuilt ? [row('not in the built font yet', unbuilt, { sub: true })] : []),
+    ...(unsent ? [row('changes being written', unsent)] : []),
+    ...(split ? [row('shape-pair groups kerned differently', split, { title: 'Groups of matching shape pairs that do not all take the same value; w and r find them' })] : []),
+  ];
 }
 
 // Each glyph's pen position in a text once every break before it is moved by its facing pair's value. A join's gap is -1 and never moves.

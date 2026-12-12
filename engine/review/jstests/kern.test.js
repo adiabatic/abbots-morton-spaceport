@@ -18,6 +18,7 @@ import {
   carriedFacing,
   classMembers,
   clearanceOf,
+  countRows,
   comparablesOf,
   edgeLikeness,
   closestInk,
@@ -848,4 +849,26 @@ test('a tile names a relative’s relation in a word or two', () => {
   assert.equal(relationWord({ relation: 'mirror', exact: true }), 'mirror');
   assert.equal(relationWord({ relation: 'flip', exact: false }), '≈ upside down');
   assert.equal(relationWord({ relation: 'turn', distance: 2 }), 'near half turn, 2 px');
+});
+
+test('the counts list the built font’s lag, the unwritten changes and the split groups only when there are any', () => {
+  const settled = { runePairs: 7, facingPairs: 1234, kerned: 5, unbuilt: 0, unsent: 0, split: 0 };
+  assert.deepEqual(
+    countRows(settled).map((row) => [row.label, row.value, Boolean(row.sub)]),
+    [
+      ['pairs of letters', '7', false],
+      ['facing pairs', '1,234', false],
+      ['kerned', '5', true],
+    ],
+  );
+  assert.deepEqual(
+    countRows({ ...settled, unbuilt: 2, unsent: 1, split: 3 })
+      .slice(3)
+      .map((row) => [row.label, row.value]),
+    [
+      ['not in the built font yet', '2'],
+      ['changes being written', '1'],
+      ['shape-pair groups kerned differently', '3'],
+    ],
+  );
 });

@@ -31,6 +31,7 @@ import {
   clearanceOf,
   comparablesOf,
   configNames,
+  countRows,
   decidersOf,
   deciderText,
   deltaSet,
@@ -324,7 +325,23 @@ export function createKernView({ root, toast, writeSelection }) {
 
   function build() {
     const title = el('h2', null, 'Kerning');
-    const summary = el('p', 'kern-summary');
+    const counts = el('button', 'detail-chip');
+    counts.type = 'button';
+    counts.id = 'kern-counts-chip';
+    counts.title = 'How many pairs of letters and facing pairs there are, and how many are kerned';
+    counts.setAttribute('popovertarget', 'kern-counts');
+    counts.hidden = true;
+    const countsDetail = el('div', 'detail-popover');
+    countsDetail.id = 'kern-counts';
+    countsDetail.popover = 'auto';
+    const countsBody = el('tbody');
+    const countsTable = el('table');
+    countsTable.append(countsBody);
+    countsDetail.append(
+      countsTable,
+      el('p', null, 'A pair of letters is a first and a second letter in that order, ligatures and punctuation marks included: one cell of the grid.'),
+      el('p', null, 'A facing pair is one shape of the first letter’s right side before one shape of the second letter’s left side, where the two meet without joining. Each has its own kern value.'),
+    );
     const jump = el('label', 'kern-jump');
     const input = el('input');
     input.type = 'search';
@@ -351,7 +368,7 @@ export function createKernView({ root, toast, writeSelection }) {
       view.dom.grid.focus();
     });
     const bar = el('div', 'kern-bar');
-    bar.append(title, sections, summary, jump);
+    bar.append(title, counts, countsDetail, sections, jump);
     const status = el('div', 'kern-status');
     status.setAttribute('role', 'status');
     const listLineNode = el('p', 'kern-list-line');
@@ -406,7 +423,7 @@ export function createKernView({ root, toast, writeSelection }) {
       view.dom.detail.querySelector('[data-facing][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
     });
     root.replaceChildren(bar, status, listLineNode, panes, live, swatches);
-    view.dom = { summary, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, expand, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox() };
+    view.dom = { counts, countsBody, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, expand, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox() };
 
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
@@ -467,7 +484,7 @@ export function createKernView({ root, toast, writeSelection }) {
     view.dom.status.replaceChildren(...nodes);
     view.dom.status.hidden = nodes.length === 0;
     if (!view.model) {
-      view.dom.summary.textContent = '';
+      view.dom.counts.hidden = true;
       return;
     }
     const doc = view.model.doc;
@@ -480,12 +497,19 @@ export function createKernView({ root, toast, writeSelection }) {
     const withPairs = doc.rune_pairs.filter((entry) => entry.pairs.length > 0).length;
     const unsent = view.edits.size - waitingCount();
     const split = stand().classes;
-    view.dom.summary.textContent =
-      `${formatCount(doc.pairs.length)} facing pairs over ${formatCount(withPairs)} pairs of letters; ${formatCount(kerned)} kerned` +
-      (unbuilt ? `, ${formatCount(unbuilt)} not in the built font yet` : '') +
-      (unsent ? `; ${formatCount(unsent)} change${unsent === 1 ? '' : 's'} being written` : '') +
-      (split ? `; ${formatCount(split)} group${split === 1 ? '' : 's'} of matching shape pairs ${split === 1 ? 'is' : 'are'} kerned differently (w and r find them)` : '') +
-      '.';
+    view.dom.counts.textContent = `${formatCount(doc.pairs.length)} facing pairs`;
+    view.dom.counts.hidden = false;
+    const rows = countRows({ runePairs: withPairs, facingPairs: doc.pairs.length, kerned, unbuilt, unsent, split });
+    view.dom.countsBody.replaceChildren(
+      ...rows.map((row) => {
+        const line = el('tr', row.sub ? 'sub' : null);
+        const term = el('th', null, row.label);
+        term.scope = 'row';
+        if (row.title) line.title = row.title;
+        line.append(term, el('td', null, row.value));
+        return line;
+      }),
+    );
   }
 
   // The grid pane: the whole grid, or in list mode the listed pairs alone, with the line above it.
