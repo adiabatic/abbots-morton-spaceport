@@ -603,20 +603,20 @@ const RELATIVE_PAIRS = [
   ['qsD', 'qsS'],
 ];
 
-function relativesModel() {
-  const names = Object.keys(RELATIVE_GLYPHS);
+function relativesModel(glyphs = RELATIVE_GLYPHS, pairs = RELATIVE_PAIRS) {
+  const names = Object.keys(glyphs);
   const count = names.length;
   const doc = {
     format: INVENTORY_FORMAT,
     ink_x: 1,
     configs: ['default'],
     runes: names.map((name) => ({ name, label: `·${name.slice(2)}`, letters: [] })),
-    glyphs: names.map((name, index) => ({ name: `${name}.sole`, rune: index, y: 0, ...RELATIVE_GLYPHS[name] })),
+    glyphs: names.map((name, index) => ({ name: `${name}.sole`, rune: index, y: 0, ...glyphs[name] })),
     sides: [
       ...names.map((name, index) => ({ facing: 'leading', name, rune: index, cells: [index] })),
       ...names.map((name, index) => ({ facing: 'following', name, rune: index, cells: [index] })),
     ],
-    pairs: RELATIVE_PAIRS.map(([lead, follow]) => ({
+    pairs: pairs.map(([lead, follow]) => ({
       lead: names.indexOf(lead),
       follow: count + names.indexOf(follow),
       member: [names.indexOf(lead), names.indexOf(follow)],
@@ -628,7 +628,7 @@ function relativesModel() {
     })),
     joined: [],
     texts: [],
-    rune_pairs: RELATIVE_PAIRS.map(([lead, follow], id) => ({ lead: names.indexOf(lead), follow: names.indexOf(follow), pairs: [id], rep: id, joined: [], manual: [] })),
+    rune_pairs: pairs.map(([lead, follow], id) => ({ lead: names.indexOf(lead), follow: names.indexOf(follow), pairs: [id], rep: id, joined: [], manual: [] })),
   };
   return indexInventory(doc);
 }
@@ -673,6 +673,39 @@ test('ink set well back from the junction makes a relative that is not pixel for
   assert.equal(relationText({ relation: 'mirror', exact: true }), 'its mirror image, pixel for pixel');
   assert.equal(relationText({ relation: 'same', exact: false }), 'the same two edges, as far as 3 px past the closest ink');
   assert.equal(relationText({ relation: 'flip', distance: 2 }), 'nearly the same junction upside down: 2 px of difference in all');
+});
+
+// Shapes that meet only at a corner: ·O has a rounded shoulder, ·T is ·O under a Tall stem set back, ·V has a steeper shoulder, ·P sits above all three, ·Q is ·P with one more pixel below, and ·M is ·O’s mirror image.
+const BOWL = ['###  ', '#  # ', '#   #', '#   #', '#   #', '#   #'];
+const CAP = [' ## ', '#  #', '#  #'];
+const CORNER_GLYPHS = {
+  qsO: { rows: BOWL, adv: 7 },
+  qsT: { rows: ['#    ', '#    ', '#    ', ...BOWL], adv: 7 },
+  qsV: { rows: ['###  ', '# #  ', '#  # ', '#  # ', '#  # ', '#  # '], adv: 7 },
+  qsP: { rows: CAP, adv: 6, y: 6 },
+  qsQ: { rows: [...CAP, '   #'], adv: 6, y: 5 },
+  qsM: { rows: BOWL.map((row) => [...row].reverse().join('')), adv: 7 },
+};
+const CORNER_PAIRS = [
+  ['qsO', 'qsP'],
+  ['qsO', 'qsQ'],
+  ['qsT', 'qsP'],
+  ['qsV', 'qsP'],
+  ['qsP', 'qsM'],
+];
+
+test('two shapes that meet only at a corner are relatives by their edges going away from it, not by the one pixel where they meet', () => {
+  const model = relativesModel(CORNER_GLYPHS, CORNER_PAIRS);
+  const [OP, OQ, TP, VP, PM] = CORNER_PAIRS.keys();
+  assert.deepEqual(junctionOf(model, VP), junctionOf(model, OP));
+  assert.deepEqual(relativesOf(model, OP), [
+    { id: OQ, relation: 'same', exact: false, corner: true },
+    { id: TP, relation: 'same', exact: false, corner: true },
+    { id: PM, relation: 'mirror', exact: true, corner: true },
+  ]);
+  assert.deepEqual(relativesOf(model, VP), []);
+  assert.deepEqual(nearRelativesOf(model, OP), []);
+  assert.equal(relationText(relativesOf(model, OP)[1]), 'the same two edges, as far as 5 rows from the corner');
 });
 
 test('a near relative’s junction differs by a few pixels in all, and a pair further off is none', () => {
