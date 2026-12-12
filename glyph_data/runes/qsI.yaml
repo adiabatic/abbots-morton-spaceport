@@ -138,7 +138,17 @@ policy:
     when:
       right: {family: qsTea}
       feature: ss03
-  contract: []
+  contract:
+  - stance: loop
+    exit: x-height
+    by: 1
+    when:
+      right: {family: qsNo}
+  - stance: smaller-loop
+    exit: x-height
+    by: 1
+    when:
+      right: {family: qsNo}
   resolve: []
   groups: {}
 kern:

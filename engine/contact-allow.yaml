@@ -3147,3 +3147,21 @@
 - signature: contact:qsOwe.sole.ex-y5:qsDay_qsUtter.full.en-y5:y1
 - signature: contact:qsOwe.sole.ex-y5:qsDay_qsUtter.full.en-y5:y2
 - signature: contact:qsOwe.sole.ex-y5:qsDay_qsUtter.full.en-y5:y3
+
+# ·I into ·No, at the x-height, in two defect formats: an E-UNREALIZED junction gap and an E-ANCHOR on ·I's contracted exit. The one-pixel exit contraction removes ·I's last pixel and moves the anchor onto its cell, so ·No's first pixel takes that cell and the two diagonals meet in a single-pixel point. ·I then has no ink at the x-height in the column left of that cell, so `junction_gap` finds a gap and the anchor check finds the rightmost x-height ink at the end of the loop's top. There is one junction signature per pair of ·I and ·No variants and one anchor signature per ·I variant.
+- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height
+- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height
+- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height
+- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height
+- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height
+- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height
+- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height
+- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height
+- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5:x-height
+- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height
+- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height
+- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height
+- signature: anchor:qsI.loop.en-y0.ex-y5.ex-con-1:exit
+- signature: anchor:qsI.loop.ex-y5.ex-con-1:exit
+- signature: anchor:qsI.loop.ex-y5.locked.ex-con-1:exit
+- signature: anchor:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:exit
