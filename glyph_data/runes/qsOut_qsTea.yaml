@@ -64,6 +64,15 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {stance: sole, entry: baseline, right: {family: qsPea, stance: full}, by: -1}
+- {stance: sole, entry: none, right: {family: qsPea, stance: full}, by: -1}
+- {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsPea, stance: full}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsPea, stance: half, exit: x-height}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsPea, stance: half, exit: y6}, by: -1}
+- {stance: sole, entry: none, right: {family: qsPea, stance: half, exit: x-height}, by: -1}
+- {stance: sole, entry: none, right: {family: qsPea, stance: half, exit: y6}, by: -1}
+- {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsPea, stance: half, exit: x-height}, by: -1}
+- {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsPea, stance: half, exit: y6}, by: -1}
 - {stance: sole, entry: baseline, right: {family: qsVie}, by: -1}
 - {stance: sole, entry: none, right: {family: qsVie}, by: -1}
 - {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsVie}, by: -1}
