@@ -104,7 +104,6 @@ policy:
         - qsThey
         - qsFee
         - qsMay
-        - qsNo
         - qsRoe
         - qsLlan
         - qsIt
@@ -121,7 +120,6 @@ policy:
         - qsThey
         - qsFee
         - qsMay
-        - qsNo
         - qsRoe
         - qsLlan
         - qsIt
