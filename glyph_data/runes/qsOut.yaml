@@ -178,8 +178,12 @@ kern:
 - {stance: normal, entry: baseline, right: {family: qsNo, stance: flipped}, by: -1}
 - {stance: normal, entry: none, right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsEat}, by: -1}
+- {stance: normal, entry: none, right: {family: qsEat}, by: -1}
 - {right: {family: qsAt}, by: -2}
 - {right: {family: qsAh}, by: -2}
+- {stance: normal, entry: baseline, right: {family: qsUtter, stance: mono}, by: -1}
+- {stance: normal, entry: none, right: {family: qsUtter, stance: mono}, by: -1}
 - {right: {family: qsOut}, by: -1}
 - {stance: normal, entry: baseline, right: {family: qsOut, stance: swept-up}, by: 0}
 - {stance: normal, entry: none, right: {family: qsOut, stance: swept-up}, by: 0}
