@@ -675,6 +675,33 @@ test('ink set well back from the junction makes a relative that is not pixel for
   assert.equal(relationText({ relation: 'flip', distance: 2 }), 'nearly the same junction upside down: 2 px of difference in all');
 });
 
+// A bowl before a stem under a loop: ·U’s bowl sticks out furthest a row or two below the x-height, and ·K is ·U under a Tall stem 3 px behind the bowl’s front; ·Y’s loop leans 1 px out from its stem toward that stem, and ·F’s top row 2 px out.
+const BOWL_BELOW_X = ['    ### ', '   ##  #', '  # #  #', ' #   ## ', '#       ', '#       '];
+const SET_BACK_GLYPHS = {
+  qsU: { rows: BOWL_BELOW_X, adv: 9 },
+  qsK: { rows: ['    #   ', '    #   ', '    #   ', ...BOWL_BELOW_X], adv: 9 },
+  qsY: { rows: ['  # ', ' # #', '### ', ...Array(6).fill(' #  ')], adv: 5 },
+  qsF: { rows: ['###', ...Array(8).fill('  #')], adv: 4 },
+};
+const SET_BACK_PAIRS = [
+  ['qsU', 'qsY'],
+  ['qsK', 'qsY'],
+  ['qsU', 'qsF'],
+  ['qsK', 'qsF'],
+];
+
+test('ink set back behind the rest of its side counts only where it comes within a pixel of the closest gap', () => {
+  const model = relativesModel(SET_BACK_GLYPHS, SET_BACK_PAIRS);
+  const [UY, KY, UF, KF] = SET_BACK_PAIRS.keys();
+  // ·K’s stem is 4 px from ·Y’s loop, 2 px looser than the bowl is from ·Y’s stem, so ·K before ·Y is ·U before ·Y.
+  assert.equal(Math.min(...junctionOf(model, KY).values()), 2);
+  assert.deepEqual(relativesOf(model, UY), [{ id: KY, relation: 'same', exact: false }]);
+  // ·K’s stem is 4 px from ·F’s top row, 1 px looser than the bowl is from ·F’s stem, so ·K before ·F is not ·U before ·F.
+  assert.equal(Math.min(...junctionOf(model, KF).values()), 3);
+  assert.deepEqual(relativesOf(model, UF), []);
+  assert.deepEqual(relativesOf(model, KF), []);
+});
+
 // Shapes that meet only at a corner: ·O has a rounded shoulder, ·T is ·O under a Tall stem set back, ·V has a steeper shoulder, ·P sits above all three, ·Q is ·P with one more pixel below, and ·M is ·O’s mirror image.
 const BOWL = ['###  ', '#  # ', '#   #', '#   #', '#   #', '#   #'];
 const CAP = [' ## ', '#  #', '#  #'];
