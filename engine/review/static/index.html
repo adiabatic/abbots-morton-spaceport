@@ -15,12 +15,13 @@
           type="button"
           id="corpus-total"
           class="detail-chip"
+          hidden
           popovertarget="corpus-detail"
           title="How the corpus divides: machine-approved, needing no verdict, and the human units the Overall count is against"
         >
           Loading…
         </button>
-        <span id="overall-progress"></span>
+        <span id="overall-progress" hidden></span>
         <span id="class-progress" hidden></span>
         <span id="batch-progress"></span>
         <span id="unexported-nudge" hidden></span>
@@ -77,11 +78,10 @@
             <p class="type-preview-hint" id="type-preview-hint" hidden></p>
           </div>
         </div>
-        <button type="button" id="open-import">Import…</button>
+        <button type="button" id="open-import">Import/Export…</button>
         <button type="button" id="open-queue" title="A live work order over the units that still need a verdict: clusters sharing one before→after ink delta, largest first. Every button stacks a decision as a worklist here in the app, and the view re-sorts itself as verdicts land.">Queue</button>
         <button type="button" id="open-kern" title="The kerning view: every pair of letters that meet at a break, drawn from the last build's pixels with the kern values the rune files set, which it edits.">Kerning</button>
-        <button type="button" id="jump-unverdicted" title="Jump to the first unverdicted unit, across every class and batch">First unverdicted</button>
-        <button type="button" id="download-verdicts">Download verdicts.json</button>
+        <button type="button" id="jump-unverdicted" title="Jump to the first unverdicted unit, across every class and batch" hidden>First unverdicted</button>
         <button type="button" id="open-help" aria-keyshortcuts="?">Keys <kbd>?</kbd></button>
       </div>
     </header>
@@ -100,7 +100,7 @@
             <code id="build-command"></code> and serve with <code id="serve-command"></code> (port 7294,
             alongside <code>make serve</code> on 7293). Verdicts autosave to
             <code>verdicts-autosave.json</code> at the repo root after every change and are restored on
-            reload; download an export when you want a durable master.
+            reload; download one from “Import/Export…” when you want a durable master.
           </p>
           <p>What the sections, entries and counts on the left mean: <button type="button" class="open-legend">the legend</button>, also in the keys help (<kbd>?</kbd>).</p>
           <p id="manifest-meta"></p>
@@ -198,8 +198,8 @@
         <p><strong>Counts:</strong> to review, done, skipped, machine-approved, no verdict needed. “To review” counts units with no verdict yet and skipped ones. Hover an entry for its whole summary and its id, the name notes and commits use.</p>
       </section>
       <h3>How the app works</h3>
-      <p>Verdicting a unit that has no verdict yet advances to the next unverdicted unit; re-verdicting a unit that already has a verdict updates it in place and keeps the cursor put, so you can revise without losing your spot. The “First unverdicted” button up top jumps to the first unverdicted unit anywhere on the corpus — scanning every batch in order across every class, switching batch (and clearing the class filter if needed) to land on it.</p>
-      <p>The small text box left of “First unverdicted” previews arbitrary Quikscript in the after font. Type letter names joined with middots (<code>·day·utter</code>; plain dots work too), separate words with spaces, and insert <code>◊ZWNJ</code> directly between letters for a zero-width non-joiner (<code>·They·It◊ZWNJ·Day</code>). The token <code>zwnj</code> also works between middots. Use <code>uniXXXX</code> (or a bare PUA hex like <code>e653</code>) for a raw codepoint — pasted Quikscript characters render as-is. It renders with kerning on, unlike the After column, and with the kern values the rune files on disk give now, so a kern edit shows there a few seconds after it is written, before a cycle pass builds it (a line under the box says when it cannot, and the box then kerns as the After font does), and with default features unless you turn stylistic sets on: the <strong>ss</strong> button beside the box opens a list of every set the After font carries, and while any is on the button names them. Clear the box to dismiss the preview.</p>
+      <p>Verdicting a unit that has no verdict yet advances to the next unverdicted unit; re-verdicting a unit that already has a verdict updates it in place and keeps the cursor put, so you can revise without losing your spot. The “First unverdicted” button up top, shown with the batch grid, jumps to the first unverdicted unit anywhere on the corpus — scanning every batch in order across every class, switching batch (and clearing the class filter if needed) to land on it.</p>
+      <p>The small text box left of “Import/Export…” previews arbitrary Quikscript in the after font. Type letter names joined with middots (<code>·day·utter</code>; plain dots work too), separate words with spaces, and insert <code>◊ZWNJ</code> directly between letters for a zero-width non-joiner (<code>·They·It◊ZWNJ·Day</code>). The token <code>zwnj</code> also works between middots. Use <code>uniXXXX</code> (or a bare PUA hex like <code>e653</code>) for a raw codepoint — pasted Quikscript characters render as-is. It renders with kerning on, unlike the After column, and with the kern values the rune files on disk give now, so a kern edit shows there a few seconds after it is written, before a cycle pass builds it (a line under the box says when it cannot, and the box then kerns as the After font does), and with default features unless you turn stylistic sets on: the <strong>ss</strong> button beside the box opens a list of every set the After font carries, and while any is on the button names them. Clear the box to dismiss the preview.</p>
       <p>Most units show their change under every settled configuration and carry no config marker; a unit whose config set is informative shows a badge of one chip per stylistic set that pins it, in that set’s color and glossed with what the set does — “only when ss03 is on”, “only when ss03 is on” + “and ss05 is off”, … A set that has to be <em>off</em> is drawn muted, so the lit chips are the ones a change depends on. Hover any chip for the full config list. The same chips head each cluster in the queue view. A config set no conjunction of sets pins falls back to one gray chip listing it. A verdict always covers all of the unit’s configs. If a unit ever has configs that render differently, each distinct rendering is stacked below the first with its own label.</p>
       <p>Units whose ink is identical in both fonts under every config, or whose two renderings fill exactly the same pixel cells and differ only in which glyph owns each pixel, were machine-approved at build time, and units of a class that takes no verdict (Kerning, whose values the kerning view judges, and Provenance only, which draws nothing new) never need individual verdicts; both kinds are hidden by default. The “Show units that need no review” toggle reveals them, badged and with verdict controls disabled — batches, progress counts, and the verdict keys cover the human units only.</p>
       <p>Both columns render with kerning disabled (<code>font-kerning: none</code>), and every build-time comparison shapes with <code>kern</code> off, but for a Kerning unit, which shows a moved kern value and is shaped and drawn with kerning on.</p>
@@ -210,12 +210,13 @@
     </dialog>
 
     <dialog id="import">
-      <h2>Import verdicts</h2>
+      <h2>Import/Export verdicts</h2>
+      <p><button type="button" id="download-verdicts">Download verdicts.json</button></p>
       <p>Merge a previously exported <code>verdicts.json</code> by unit id; the newer record per unit wins.</p>
       <label class="file-label">File <input type="file" id="import-file" accept="application/json,.json" /></label>
       <div class="dialog-actions">
         <button type="button" id="do-import">Import</button>
-        <form method="dialog"><button>Cancel</button></form>
+        <form method="dialog"><button>Close</button></form>
       </div>
     </dialog>
 

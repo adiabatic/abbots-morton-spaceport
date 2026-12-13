@@ -130,7 +130,7 @@ summary:focus-visible {
     font-size: 14px;
     color: light-dark(#444, #ccc);
 
-    > span + span:not([hidden])::before {
+    > span:not([hidden], :empty) ~ span:not([hidden], :empty)::before {
       content: "·";
       margin-inline: 2ch;
     }

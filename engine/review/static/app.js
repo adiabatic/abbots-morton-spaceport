@@ -1283,6 +1283,10 @@ async function applyHashState(resume = false) {
     history.replaceState(null, '', `#${writeHash(state)}`);
   }
   const kernOn = state.view === 'kern';
+  const queueView = state.view === 'queue';
+  document.getElementById('corpus-total').hidden = !queueView;
+  document.getElementById('overall-progress').hidden = !queueView;
+  document.getElementById('jump-unverdicted').hidden = kernOn || queueView;
   document.body.classList.toggle('kern-view', kernOn);
   document.getElementById('kern').hidden = !kernOn;
   if (kernOn) {
@@ -1299,7 +1303,6 @@ async function applyHashState(resume = false) {
     await kernViewOf().show({ pair: state.pair, facing: state.facing, pairs: state.pairs });
     return;
   }
-  const queueView = state.view === 'queue';
   document.body.classList.toggle('queue-view', queueView);
   document.getElementById('queue').hidden = !queueView;
   renderClassHeader();
@@ -1435,7 +1438,7 @@ function applyVerdict(unitId, verdict, { toggle = true, note = null } = {}) {
   updateProgress();
   scheduleAutosave();
   if (!autosaveHealthy() && store.unexported.size > 0 && store.unexported.size % 50 === 0) {
-    toast(`${formatCount(store.unexported.size)} verdicts not yet exported — consider downloading verdicts.json`);
+    toast(`${formatCount(store.unexported.size)} verdicts not yet exported — consider downloading verdicts.json from Import/Export…`);
   }
   return wasUnverdicted;
 }
@@ -2537,6 +2540,7 @@ function downloadVerdicts() {
   markExported(store);
   updateProgress();
   toast(`Exported ${formatCount(payload.verdicts.length)} verdicts`);
+  document.getElementById('import').close();
 }
 
 function runImport(text) {
