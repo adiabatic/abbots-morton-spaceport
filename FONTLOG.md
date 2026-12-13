@@ -4,6 +4,17 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### 17.009
+
+Quikscript Senior kerns many more letter pairs, sets a few a pixel farther apart, and shortens four joins. Mono and Junior are unchanged.
+
+- A pixel shorter: `·Gay ~b~ ·I`, `·Et ~b~ ·See`, and `·No.alt ~b~ ·See`.
+- Two pixels shorter: `·I ~x~ ·No`.
+- One to three pixels closer: many more letter pairs, most of them after ·No, ·Out{,+Tea}, ·Roe, ·See, ·-ing, ·Key, or ·Utter, or before ·See, ·No, ·Why{,+Utter}, ·Thaw, or ·They{+Zoo,+Utter}.
+- A pixel closer: ·Why+Utter after / and ∕, and so is a ·Why that joins the next letter at the x-height (`/ | ·Why ~x~ ·Roe`); the Quikscript left angle parenthesis (U+E66E) after ·Out{,+Tea}.
+- A pixel farther apart: `·Ah | ·At`, `·At | ·Ah`, `·Awe | ·{Et,Ox}`, `·Et | ·Et`, `·Ox | ·Ox`, `·Oy | ·Ox`, `·Roe | ·Jay`, `·They | ·{At,Eat,He.!half,I}`, `·{Ah,Utter} | ·Utter.!alt`, and `·{Day,Jai,Jay,See,They,Way,Why}+Utter | ·Utter.!alt`.
+- Also a pixel farther apart: `·{Ah,They} | ·Out` when that ·Out joins the next letter at the x-height (`·Ah | ·Out ~x~ ·Roe`); `·Out | ·Out` when the second ·Out doesn’t; `·Oy | ·{Eight,Oy}` when no letter joins ·Oy; and `·Oy | ·Awe` when the letter before ·Oy joins it at the x-height (`·Ah ~x~ ·Oy | ·Awe`).
+
 ### 17.008
 
 Quikscript Senior kerns a few more letter pairs, changes the length of four joins, and lays out text faster in apps that use HarfBuzz. Mono and Junior are unchanged.
