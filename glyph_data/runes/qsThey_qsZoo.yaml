@@ -42,6 +42,7 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {right: {family: qsPea, stance: full}, by: -3}
 - {right: {family: qsYe}, by: -1}
 - {right: {family: qsNo, stance: loop}, by: -2}
 - {right: {family: qsLlan}, by: -2}

@@ -158,6 +158,7 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsPea}, by: -2}
+- {stance: half, right: {family: qsPea, stance: full}, by: -3}
 - {stance: full, right: {family: qsTea_qsOy}, by: -1}
 - {right: {family: qsKey}, by: -1}
 - {stance: full, right: {family: qsSee, stance: straighter}, by: -1}
