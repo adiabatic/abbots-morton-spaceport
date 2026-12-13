@@ -610,7 +610,7 @@ function relativesModel(glyphs = RELATIVE_GLYPHS, pairs = RELATIVE_PAIRS) {
     format: INVENTORY_FORMAT,
     ink_x: 1,
     configs: ['default'],
-    runes: names.map((name) => ({ name, label: `·${name.slice(2)}`, letters: [] })),
+    runes: names.map((name) => ({ name, label: `·${name.slice(2)}`, letters: [], glyph: Boolean(glyphs[name].glyph) })),
     glyphs: names.map((name, index) => ({ name: `${name}.sole`, rune: index, y: 0, ...glyphs[name] })),
     sides: [
       ...names.map((name, index) => ({ facing: 'leading', name, rune: index, cells: [index] })),
@@ -667,6 +667,26 @@ test('a facing pair’s relatives are the pairs with its junction as it is, mirr
   assert.deepEqual([...classMembers(relModel, AS)], [AS, SB, BS, SA, DS]);
   assert.deepEqual([...classMembers(relModel, SS)], [SS]);
   assert.equal(relativesIndex(relModel), relativesIndex(relModel));
+});
+
+test('a pair of two letters and a pair with a punctuation mark are no relatives, near or otherwise', () => {
+  const glyphs = { ...RELATIVE_GLYPHS, period: { ...RELATIVE_GLYPHS.qsS, glyph: true } };
+  const pairs = [
+    ['qsA', 'qsS'],
+    ['qsS', 'qsB'],
+    ['qsA', 'period'],
+    ['period', 'qsB'],
+    ['qsC', 'period'],
+  ];
+  const model = relativesModel(glyphs, pairs);
+  const [AS, SB, AP, PB, CP] = pairs.keys();
+  assert.deepEqual(relativesOf(model, AS), [{ id: SB, relation: 'mirror', exact: true }]);
+  assert.deepEqual(relativesOf(model, AP), [{ id: PB, relation: 'mirror', exact: true }]);
+  assert.deepEqual(nearRelativesOf(model, AS), []);
+  assert.deepEqual(
+    nearRelativesOf(model, CP).map((relative) => relative.id),
+    [AP, PB],
+  );
 });
 
 test('ink set well back from the junction makes a relative that is not pixel for pixel one, and the view says which', () => {

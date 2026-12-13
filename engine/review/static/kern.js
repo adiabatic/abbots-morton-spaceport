@@ -664,7 +664,7 @@ export function journalLines(values, seenSeq) {
   return lines;
 }
 
-// Relatives. A facing pair's junction is every horizontal gap between ink of its two sides on one row or on rows one apart, at a value of 0: the leading glyph's blank from its rightmost ink to its advance plus the following glyph's blank from its pen position to its leftmost ink, so the two letters' side bearings cancel out of it. Two facing pairs are relatives when their junctions are alike once one is left as it is (`same`), has its two sides exchanged (`mirror`, the junction seen in a mirror), is turned upside down (`flip`), or both (`turn`, a half turn). Alike means equal on every gap less than `CLOSE_REACH` pixels looser than the closest one, so ink set well back from the junction, a ligature's second letter's stem among it, counts for nothing. Ink `SET_BACK` or more pixels behind its own side's ink at the closest gap, ·Tea's stem behind ·Out's bowl in ·Out+Tea, comes that near only where the other side leans over it, and counts only on a gap less than `SET_BACK_REACH` pixels looser than the closest. A junction whose closest gap is between neighboring rows, with every other gap at least `CORNER_CLEAR` pixels looser, is a lone corner, one pixel of each side, which says nothing of either shape. Such a pair is compared by its two edges instead, each over `CORNER_ROWS` rows from the corner going away from the other side, under the same four relations; it is a relative of lone corners only, and has no near relatives and is no pair's near relative. Relatives whose values differ are kerned inconsistently unless the author marks one as apart on purpose (`GET /kern`'s `apart`).
+// Relatives. A facing pair's junction is every horizontal gap between ink of its two sides on one row or on rows one apart, at a value of 0: the leading glyph's blank from its rightmost ink to its advance plus the following glyph's blank from its pen position to its leftmost ink, so the two letters' side bearings cancel out of it. Two facing pairs are relatives when both or neither have a punctuation mark for a side and their junctions are alike once one is left as it is (`same`), has its two sides exchanged (`mirror`, the junction seen in a mirror), is turned upside down (`flip`), or both (`turn`, a half turn). Alike means equal on every gap less than `CLOSE_REACH` pixels looser than the closest one, so ink set well back from the junction, a ligature's second letter's stem among it, counts for nothing. Ink `SET_BACK` or more pixels behind its own side's ink at the closest gap, ·Tea's stem behind ·Out's bowl in ·Out+Tea, comes that near only where the other side leans over it, and counts only on a gap less than `SET_BACK_REACH` pixels looser than the closest. A junction whose closest gap is between neighboring rows, with every other gap at least `CORNER_CLEAR` pixels looser, is a lone corner, one pixel of each side, which says nothing of either shape. Such a pair is compared by its two edges instead, each over `CORNER_ROWS` rows from the corner going away from the other side, under the same four relations; it is a relative of lone corners only, and has no near relatives and is no pair's near relative. Relatives whose values differ are kerned inconsistently unless the author marks one as apart on purpose (`GET /kern`'s `apart`).
 export const RELATIONS = ['same', 'mirror', 'flip', 'turn'];
 export const CLOSE_REACH = 3;
 export const SET_BACK = 3;
@@ -810,6 +810,11 @@ function cornerTexts(model, pairId, corner, gap) {
   });
 }
 
+function hasMarkSide(model, pairId) {
+  const pair = model.doc.pairs[pairId];
+  return [pair.lead, pair.follow].some((side) => model.doc.runes[model.doc.sides[side].rune].glyph);
+}
+
 // Every facing pair's junction, its closest gap, whether it is a lone corner, and the classes of relatives: `classOf[pair]` indexes `classes`, each a list of facing pairs in the inventory's order, and is -1 for a pair whose two sides have no ink on one row or on neighboring rows. Computed once for an inventory.
 export function relativesIndex(model) {
   const held = relativesCache.get(model);
@@ -838,7 +843,7 @@ export function relativesIndex(model) {
     const compared = corner ? null : comparedGaps(model, id, gaps, least);
     const four = corner ? cornerTexts(model, id, corner, least) : RELATIONS.map((_name, relation) => junctionText(compared, relation));
     texts.push(four);
-    const first = four.reduce((one, other) => (other < one ? other : one));
+    const first = `${hasMarkSide(model, id)} ${four.reduce((one, other) => (other < one ? other : one))}`;
     let at = byText.get(first);
     if (at === undefined) {
       at = classes.length;
@@ -879,9 +884,10 @@ export function nearRelativesOf(model, pairId) {
     for (const [key, gap] of own) gaps.set(relatedKey(key, relation), gap);
     return gaps;
   });
+  const marked = hasMarkSide(model, pairId);
   const found = [];
   for (const [id, other] of index.junctions.entries()) {
-    if (id === pairId || other.size === 0 || index.corners[id] || index.classOf[id] === index.classOf[pairId]) continue;
+    if (id === pairId || other.size === 0 || index.corners[id] || index.classOf[id] === index.classOf[pairId] || hasMarkSide(model, id) !== marked) continue;
     const cap = Math.min(index.closest[id], index.closest[pairId]) + CLOSE_REACH;
     let best = null;
     for (const [relation, gaps] of turned.entries()) {
