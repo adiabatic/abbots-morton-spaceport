@@ -65,4 +65,5 @@ kern:
 - {right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsEight}, by: -1}
+- {right: {family: qsAwe}, by: -1}
 - {right: {family: qsOx}, by: -1}

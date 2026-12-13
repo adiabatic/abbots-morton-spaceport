@@ -224,6 +224,7 @@ kern:
 - {right: {family: qsIt}, by: -1}
 - {right: {family: qsEt}, by: -1}
 - {right: {family: qsEight}, by: -2}
+- {right: {family: qsAt}, by: -1}
 - {right: {family: qsI}, by: -1}
 - {right: {family: qsAh}, by: -1}
 - {right: {family: qsAwe}, by: -2}
