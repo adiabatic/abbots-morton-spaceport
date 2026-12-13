@@ -287,11 +287,14 @@ def test_each_way_the_binary_ends_is_read_as_its_failure(monkeypatch):
         review_corpus._ask(document, 1)
 
 
-# A caller of the build as the cycle's corpus-build step runs one, a process of its own over the golden inputs under the directory its argument names.
+# A caller of the build as the cycle's corpus-build step runs one, a process of its own over the golden inputs under the directory its argument names. It starts from the dispositions a run started from a terminal inherits, because a suite run inside a detached pass inherits SIGHUP ignored from its `nohup`, and a caller that ignored the test's SIGHUP would never die.
 _CALLER = """
+import signal
 import sys
 from pathlib import Path
 from engine.review import build
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
 root = Path(sys.argv[1])
 build.build_table_diff(root / "out", root / "snapshot", root / "new", repo_root=root, static_dir=root / "static")
 """
@@ -341,7 +344,10 @@ def test_a_caller_that_dies_stops_the_binary_before_the_manifest(tmp_path, stop)
         time.sleep(0.3)
         assert _running(binary) and not (root / "out" / "manifest.json").exists()
         os.kill(caller.pid, stop)
-        caller.wait()
+        try:
+            caller.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pytest.fail("the caller outlived its stop signal")
         deadline = time.monotonic() + 10
         while _running(binary):
             assert time.monotonic() < deadline, "the binary outlived its caller"
