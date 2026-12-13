@@ -404,7 +404,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       }
       const row = event.target.closest?.('[data-goto]');
       if (row) {
-        goTo(selectionOfPair(view.model, Number(row.dataset.goto)));
+        goTo(selectionOfPair(view.model, Number(row.dataset.goto)), { push: true });
         view.dom.detail.focus();
       }
     });
@@ -1010,10 +1010,11 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     writeSelection({ ...selection, pairs: view.list ? pairListText(view.listed) : null }, { push });
   }
 
-  // Move the cursor to a pair of letters, leaving list mode first when the pair is not a listed one.
-  function setCursor(cursor) {
+  // Move the cursor to a pair of letters, leaving list mode first when the pair is not a listed one. With `push` the move is a new history entry; leaving list mode makes one either way.
+  function setCursor(cursor, { push = false } = {}) {
     if (!view.model) return;
-    if (view.list && listedAt(view.list, cursor) < 0) leaveList();
+    const leaving = Boolean(view.list) && listedAt(view.list, cursor) < 0;
+    if (leaving) leaveList();
     const previous = selectedPair();
     view.cursor = cursor;
     view.facing = carriedFacing(view.model, currentEntry(), previous);
@@ -1023,10 +1024,10 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     placeCursor();
     renderDetail();
     announce();
-    writeState();
+    writeState({ push: push && !leaving });
   }
 
-  function setFacing(index) {
+  function setFacing(index, { push = false } = {}) {
     const entry = currentEntry();
     if (!hasFacingPairs(entry)) return;
     const before = view.model.doc.pairs[entry.pairs[view.facing] ?? entry.pairs[0]].follow;
@@ -1045,7 +1046,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       if (view.scopeMode === SCOPE_FACING) renderScope(entry);
       renderRelatives();
     }
-    writeState();
+    writeState({ push });
   }
 
   // Leave list mode for the whole grid, keeping the focused pair, as a new history entry, so the browser's Back returns to the list.
@@ -1476,9 +1477,11 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     return hasFacingPairs(entry) ? (entry.pairs[view.facing] ?? entry.pairs[0]) : null;
   }
 
-  function goTo({ cursor, facing }) {
-    if (cursor.row !== view.cursor.row || cursor.col !== view.cursor.col) setCursor(cursor);
-    setFacing(facing);
+  // Select a facing pair. With `push` the move is one new history entry, so the browser's Back returns to the pair before.
+  function goTo({ cursor, facing }, { push = false } = {}) {
+    const moves = cursor.row !== view.cursor.row || cursor.col !== view.cursor.col;
+    if (moves) setCursor(cursor, { push });
+    setFacing(facing, { push: push && !moves });
   }
 
   // Move to the next (`step` 1) or the previous (`step` -1) facing pair kerned differently from a relative, past the selected pair's own class.
@@ -1600,7 +1603,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     return clearance === null ? 'no ink on the same or neighboring rows' : `closest ink ${clearance} px, rows one apart counted`;
   }
 
-  // A tile of the relatives section: a facing pair drawn small as its two shapes alone at its value, its name (`label`), a line under it, and the buttons that tighten and loosen it in place. A relative's line is how its junction relates to the selected pair's; with `ownClearance` given the tile is a comparable, its line is its clearance, in color when it is not the selected pair's, and it has the button that sets it to that clearance. The rest is in the tile's tooltip, and a click on the tile goes to the pair.
+  // A tile of the relatives section: a facing pair drawn small as its two shapes alone at its value, its name (`label`), a line under it, and the buttons that tighten and loosen it in place. A relative's line is how its junction relates to the selected pair's; with `ownClearance` given the tile is a comparable, its line is its clearance, in color when it is not the selected pair's, and it has the button that sets it to that clearance. The rest is in the tile's tooltip, and a click on the tile goes to the pair as a new history entry.
   function relativeTile(relative, own, label, ownClearance = undefined) {
     const { model, values } = view;
     const pair = model.doc.pairs[relative.id];

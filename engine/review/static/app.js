@@ -1395,7 +1395,7 @@ function kernViewOf() {
   return kernView;
 }
 
-// Put the kerning view's selection and its list of pairs in the URL hash without a hashchange, so a reload or a shared link reopens it. With `push` it is a new history entry, so the browser's Back returns to the one before, as from leaving list mode for the whole grid.
+// Put the kerning view's selection and its list of pairs in the URL hash without a hashchange, so a reload or a shared link reopens it. With `push` it is a new history entry, so the browser's Back returns to the one before, as from leaving list mode for the whole grid or from going to a relative.
 function writeKernSelection({ pair, facing, pairs }, { push = false } = {}) {
   state = { ...state, pair, facing, pairs };
   if (push) history.pushState(null, '', `#${writeHash(state)}`);
