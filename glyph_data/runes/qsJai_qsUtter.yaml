@@ -74,3 +74,6 @@ policy:
         - {family: qsThey_qsUtter}
   resolve: []
   groups: {}
+kern:
+- {right: {family: qsThey_qsZoo}, by: -1}
+- {right: {family: qsThey_qsUtter}, by: -1}
