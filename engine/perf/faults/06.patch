@@ -1,23 +1,31 @@
---- a/engine/pipeline/emit_gsub.py
-+++ b/engine/pipeline/emit_gsub.py
-@@ -544,6 +544,20 @@
-     for input_glyph, input_rules in by_input.items():
-         # The first matching rule wins. The order keeps two blocks, as `rulefold.rs` does: the committed rules, which carry a backtrack, then the rules that drop the left slot at a boundary. Within each block, a rule whose lookahead names a marker copy goes ahead of bare-label rules that would otherwise match its windows through a dropped slot; a marker label and the bare label it replaces never occur in the same stream, because the marker substitution is unconditional. A rule whose lookahead names uni200C, a boundary row, goes up with them, so no marker-naming rule of its table moves ahead of it. No part of this order guards a ZWNJ: HarfBuzz skips a ZWNJ that a class does not name, but the ZWNJ lock leaves no rune raw after one and no class names a lock output, so no rule matches across a ZWNJ wherever it ships (`_assert_no_match_across_zwnj`). The fold appends each configuration's rows in table order, and within one table a later rule that overlaps an earlier one never sorts ahead of it under this key: a backtrack-free rule never precedes a backtrack rule it overlaps, and between rules of one status the later one constrains only lookahead slots the earlier one constrains, with the same classes (`the_emitter_s_sort_never_moves_an_overlapping_rule_ahead` in `engine/kernel-rs/src/fold.rs` pins this). So the stable sort never moves it ahead and keeps each table's own order between overlapping rules; the table build's exchange (`engine/kernel-rs/src/crossconfig.rs`) relies on that.
-         ordered = sorted(input_rules, key=lambda rule: _settle_sort_key(rule, marker_names))
-+        if input_glyph == "qsAh":
-+            for at in range(len(ordered) - 1):
-+                first, second = ordered[at], ordered[at + 1]
-+                if (
-+                    not first.backtrack
-+                    and not second.backtrack
-+                    and tuple(first.look1 or ()) == tuple(second.look1 or ()) == ("qsFee",)
-+                    and tuple(first.look2 or ()) == tuple(second.look2 or ()) == ("qsUtter",)
-+                    and getattr(first, "look3", None)
-+                    and not getattr(second, "look3", None)
-+                    and first.outcome != second.outcome
-+                ):
-+                    ordered[at], ordered[at + 1] = second, first
-+                    break
-         by_family.setdefault(input_glyph.split(".")[0], []).extend(ordered)
-     return [rule for family_rules in by_family.values() for rule in family_rules]
- 
+--- a/engine/build-rs/src/emit_gsub.rs
++++ b/engine/build-rs/src/emit_gsub.rs
+@@ -411,6 +411,28 @@
+     let mut family_at: HashMap<&str, usize> = HashMap::default();
+     for (input, mut members) in inputs {
+         members.sort_by_key(|at| sort_key(&rows[*at].slots, early));
++        if labels.name(input) == "qsAh" {
++            let slot = |at: usize, depth: usize| {
++                rows[at].slots[depth]
++                    .as_deref()
++                    .map(|ids| ids.iter().map(|id| labels.name(*id)).collect::<Vec<&str>>())
++            };
++            let found = (0..members.len().saturating_sub(1)).find(|&k| {
++                let (first, second) = (members[k], members[k + 1]);
++                rows[first].slots[0].is_none()
++                    && rows[second].slots[0].is_none()
++                    && slot(first, 1) == Some(vec!["qsFee"])
++                    && slot(second, 1) == Some(vec!["qsFee"])
++                    && slot(first, 2) == Some(vec!["qsUtter"])
++                    && slot(second, 2) == Some(vec!["qsUtter"])
++                    && rows[first].slots[3].is_some()
++                    && rows[second].slots[3].is_none()
++                    && rows[first].outcome != rows[second].outcome
++            });
++            if let Some(k) = found {
++                members.swap(k, k + 1);
++            }
++        }
+         let family = family_of(labels.name(input));
+         let slot = *family_at.entry(family).or_insert_with(|| {
+             families.push((family, Vec::new()));

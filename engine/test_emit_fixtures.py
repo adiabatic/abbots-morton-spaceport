@@ -1,4 +1,4 @@
-"""Tests that the expected texts of the build crate's emission tests (`engine/build-rs/tests/golden/emit/`) are what the Python emitters write over the same inputs, as `engine/build-rs/tests/fixtures/make_emit_fixtures.py` writes them: each command-line fixture's six texts and contexts over its checked-in dump, extras and tables, and the unit tests' hand-made feature text. The cutover that retires the Python emitters deletes this test; the crate's tests then hold the goldens, and `engine/build-rs/tests/emit.rs` says how a rewrite of them is checked."""
+"""Tests that the expected texts of the build crate's emission tests (`engine/build-rs/tests/golden/emit/`) are what the Python emitters write over the same inputs, as `engine/build-rs/tests/fixtures/make_emit_fixtures.py` writes them: each command-line fixture's texts and contexts over its checked-in dump, extras and tables, all but `behavior_classes.json`, which only the crate writes, and the unit tests' hand-made feature text. So a golden that moves with the crate alone, `narrowed`'s marker tag and guard class among them, fails here until the Python emitters write it too. The Python emitters stay for the scratch build, the review app's kern splice and Junior's namer dot; this test goes with them, and the crate's tests then hold the goldens alone, as `engine/build-rs/tests/emit.rs` says."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ writer = _writer()
 def test_each_fixture_s_goldens_are_the_python_emitters_texts(fixture, tmp_path):
     written = writer.goldens(fixture, tmp_path)
     directory = writer.GOLDEN / fixture.name
-    assert sorted(written) == sorted(path.name for path in directory.iterdir())
+    assert sorted([*written, writer.BEHAVIOR_CLASSES]) == sorted(path.name for path in directory.iterdir())
     for name, text in written.items():
         assert (directory / name).read_text() == text, name
 

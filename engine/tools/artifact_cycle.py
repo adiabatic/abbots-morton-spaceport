@@ -160,14 +160,35 @@ CONFORM_MAX_LENGTH_DEFAULT = 4
 DEEP_SWEEP_MAX_LENGTH_DEFAULT = 5
 # One letter past the build's own replay (`run_build.REPLAY_MAX_LENGTH`), the depth at which a text first puts a letter in the third lookahead slot behind a letter on the left. The deep replay checks that one extra letter, and `make replay-deep ARGS='--max-length 6'` goes deeper on demand.
 DEEP_REPLAY_MAX_LENGTH_DEFAULT = 5
+# The build crate's sources the glyph chain runs, as repo-relative paths: `engine/build-rs/src/glyph_chain.rs` and every module it reaches through a `crate::` path outside its tests, transitively. They make the glyph records, the rune feature text the compile reads, the plan read-back checks the font against and the shipped order the walks check; the crate's other subcommands' modules (`explain`, `probe`) are not among them. engine/test_build_code_closure.py holds the roster to that closure in both directions.
+GLYPH_CHAIN_CRATE_FILES = tuple(
+    f"engine/build-rs/src/{module}.rs"
+    for module in (
+        "defects",
+        "emit",
+        "emit_gpos",
+        "emit_gsub",
+        "geometry",
+        "glyph_chain",
+        "glyph_facts",
+        "gzip",
+        "kern_stage",
+        "markers",
+        "mint",
+        "pyjson",
+        "surface",
+        "tables",
+        "view",
+    )
+)
+# The code that turns a build's plan into the font's bytes (`deep_sweep_skip_lines`): the repack, the compile, the font assembly it passes the font to, and the build crate's glyph chain, whose emission writes the rune feature text the compile reads.
 COMPILE_CODE_FILES = (
-    "engine/pipeline/emit_gsub.py",
-    "engine/pipeline/emit_gpos.py",
     "engine/pipeline/pack_gsub.py",
     "engine/pipeline/compile_font.py",
     "engine/pipeline/font_assembly.py",
     "engine/pipeline/glyph_records.py",
     "engine/pipeline/departure_mono_import.py",
+    *GLYPH_CHAIN_CRATE_FILES,
 )
 
 
@@ -632,13 +653,13 @@ def conform_skip_files(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_D
 def conform_skip_fingerprint(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> str:
     """Return the content key over what the per-edit sweep tests for, matching the deep sweep's key: the deep sweep's lines (`deep_sweep_skip_lines`: the behavior-class set the build enumerated from the emitted lookup, the font-compilation code in `COMPILE_CODE_FILES`, and the uharfbuzz version) plus the maximum length, so a green at a shorter maximum length cannot satisfy a longer one. A build that left no behavior-class sidecar contributes `CONFORM_NO_SIDECAR_LINE` instead of the classes, a key no sweep records a green under, since every sweep runs over a build that wrote one.
 
-    The key leaves out the rune digests, the tables' stamp and Senior-Regular.otf's bytes, because a rune edit changes all three on every pass. After the crate's string replay (`run_build.run_replay_strings`, on every build), what the conformance sweep still checks is how HarfBuzz applies the shapes the emitted lookup gives it, which depends on a rule shape, the code that turns a plan into bytes, and the shaper. An edit that creates no new shape gives the conformance sweep nothing it has not already shaped, so its green stays valid. The class enumeration fails closed (`emit_gsub.behavior_classes`), so a new shape always changes the key. The accepted cost is that a disagreement only HarfBuzz can see waits for the next code change or deep sweep instead of the next rune edit. The set of texts the conformance sweep shapes is unchanged.
+    The key leaves out the rune digests, the tables' stamp and Senior-Regular.otf's bytes, because a rune edit changes all three on every pass. After the crate's string replay (`run_build.run_replay_strings`, on every build), what the conformance sweep still checks is how HarfBuzz applies the shapes the emitted lookup gives it, which depends on a rule shape, the code that turns a plan into bytes, and the shaper. An edit that creates no new shape gives the conformance sweep nothing it has not already shaped, so its green stays valid. The class enumeration fails closed (`behavior_classes` in `engine/build-rs/src/emit_gsub.rs`: a plan field it does not name does not compile, and a shape it gives no token is refused), so a new shape always changes the key. The accepted cost is that a disagreement only HarfBuzz can see waits for the next code change or deep sweep instead of the next rune edit. The set of texts the conformance sweep shapes is unchanged.
     """
     return _digest_lines(conform_skip_lines(root, max_length))
 
 
 def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
-    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, written by `emit_gsub.behavior_classes`), the font-compilation code that turns a plan into bytes (the pipeline modules in `COMPILE_CODE_FILES`, the FEA emitters, the repack, the compile and the font assembly it passes the font to, since an edit to the glyph compiler or the FEA emitter changes Senior-Regular.otf's bytes and must make this sweep and the per-edit sweep due together), and the shaper version. The code is hashed through `fingerprint.path_lines`, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
+    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build crate's emission writes: `behavior_classes` in `engine/build-rs/src/emit_gsub.rs`), the font-compilation code that turns a plan into bytes (`COMPILE_CODE_FILES`: the build crate's glyph chain, whose emission writes the feature text, the repack, the compile and the font assembly it passes the font to, since an edit to the glyph compiler or the FEA emission changes Senior-Regular.otf's bytes and must make this sweep and the per-edit sweep due together), and the shaper version. The code is hashed through `fingerprint.path_lines`, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
 
     The key leaves out the rune digests and Senior-Regular.otf's bytes, because a rune edit changes both on every pass, and the deep sweep tests HarfBuzz behavior at a depth the per-edit sweep cannot reach. It tests the set of shapes the emitted lookup gives the shaper, so an edit that creates no new shape leaves nothing new for a deeper run to find, and its green stays valid. There is no maximum-length line: a deep sweep runs at any maximum length from the per-edit sweep's 4 up (5 by default), so the depth a green covered is stored in the record's payload and compared with >=. Hashing it into the key would make a length-6 green fail a length-5 question.
 

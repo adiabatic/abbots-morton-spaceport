@@ -1066,12 +1066,11 @@ class TestTheKernPlan:
         assert f"pos {rule.lead_class}' lookup qs_kern_value_m50 {rule.follow_class};" in text
         assert f"pos {rule.lead_class}' lookup qs_kern_value_m50 uni200C {rule.follow_class};" in text
         assert "uni200C uni200C" not in text
-        assert plan.behavior_classes() == emit_gpos.KERN_BEHAVIOR_CLASSES
 
     def test_a_plan_with_no_kerned_pair_emits_no_kern_feature(self, tmp_path):
         _spec, resolution, cells = self._resolution(tmp_path, {})
         plan = emit_gpos.kern_plan(resolution, cells)
-        assert plan.rules == () and plan.behavior_classes() == ()
+        assert plan.rules == ()
         assert emit_gpos.emit_kern(plan) == ""
         assert emit_gpos.emit_gpos(cells, kern=plan) == emit_gpos.emit_gpos(cells)
 

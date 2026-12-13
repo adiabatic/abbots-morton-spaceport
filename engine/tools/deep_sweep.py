@@ -680,7 +680,7 @@ def refresh_deep_replay(max_length: int, runes: dict[str, str], structure: str, 
 
 
 def targeted_rule(rule: Rule) -> bool:
-    """Return whether a table rule is in the `settle:bk1-la4` behavior class (`emit_gsub.behavior_classes`): it reads one glyph before its input and four after it, so it can match only a run of at least six glyphs."""
+    """Return whether a table rule is in the `settle:bk1-la4` behavior class (`behavior_classes` in `engine/build-rs/src/emit_gsub.rs`): it reads one glyph before its input and four after it, so it can match only a run of at least six glyphs."""
     return rule.backtrack is not None and rule.look4 is not None
 
 

@@ -1,21 +1,18 @@
-"""Run the build crate's emission, the `emit` part of an `ams-build glyph-chain` request (`engine/build-rs/src/emit.rs`, whose module docs specify the request's field, the texts, the plan and the answer), and decode what it answers. Nothing in a build runs it: the emission runs in Python (`emit_gsub`, `emit_gpos`, `run_build._run_glyph_chain`), and `engine/tools/emit_parity.py` holds the two equal.
+"""Run the build crate's emission, the `emit` part of an `ams-build glyph-chain` request (`engine/build-rs/src/emit.rs`, whose module docs specify the request's field, the texts, the plan and the answer), and decode what it answers. Every build and `--kern-only` pass runs it (`run_build._run_glyph_chain`, through `run_build.crate_glyph_chain`).
 
-`emit_field` writes the request's `emit`, which `glyph_chain_exec.request_document`'s request takes beside its own fields. `run` runs the binary as `glyph_chain_exec.run` does, parses its answer once (`glyph_chain_exec.parse_answer`), and returns the chain's part, decoded by `glyph_chain_exec.decode_answer`, beside the emission's (`Emission`). `decode_plan` reads the plan text into the objects read-back takes (`readback.verify_font`): the `emit_gsub.GsubPlan` without its feature text and class definitions, the cursive registrations (`emit_gpos.cursive_registrations`) and the `emit_gpos.KernPlan`. `raise_refusal` raises a refusal as the Python stage raises it (`emit_gsub.EmitError`, `emit_gpos.KernPlanError`).
+`emit_field` writes the request's `emit`, which `glyph_chain_exec.request_document`'s request takes beside its own fields. `run` runs the binary through `glyph_chain_exec.run`, which parses its answer once, and returns the chain's part, decoded by `glyph_chain_exec.decode_answer`, beside the emission's (`Emission`). A text `run` is asked to pipe reaches this process through a pipe of its own, which the binary inherits and writes the text into at the output path the request names for it, `/dev/fd/<number>`: it arrives as bytes, neither through the disk nor as a string inside the answer's JSON. `decode_plan` reads the plan text into the objects read-back takes (`readback.verify_font`): the `emit_gsub.GsubPlan` without its feature text and class definitions, the cursive registrations (`emit_gpos.cursive_registrations`) and the `emit_gpos.KernPlan`. `raise_refusal` raises a refusal as the Python emitters raise it (`emit_gsub.EmitError`, `emit_gpos.KernPlanError`).
 """
 
 from __future__ import annotations
 
 import json
-import subprocess
-import tempfile
-import threading
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec, emit_gpos, emit_gsub, glyph_chain_exec, kernel_exec
-from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
+from engine.pipeline import build_exec, emit_gpos, emit_gsub, glyph_chain_exec
+from engine.tools.peak_rss import ReapedPeaks
 
 # The texts the emission writes or answers, in the order its `outputs` and `answered` list them.
 EMITTED = ("substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan")
@@ -41,18 +38,19 @@ REFUSALS = {"EmitError": emit_gsub.EmitError, "KernPlanError": emit_gpos.KernPla
 
 @dataclass(frozen=True)
 class Emission:
-    """The answer's `emission`: a refusal as `(exception name, message)`, or the two counts, the answered texts and the contexts asked for."""
+    """The answer's `emission`: a refusal as `(exception name, message)`, or the two counts, the answered texts, the contexts asked for, and the texts that came through pipes, as the bytes the binary wrote."""
 
     refused: tuple[str, str] | None = None
     gsub_rule_count: int = 0
     kern_rules: int = 0
     texts: dict[str, str] = field(default_factory=dict)
     contexts: dict[str, str] = field(default_factory=dict)
+    piped: dict[str, bytes] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class Ran:
-    """One run: the chain's decoded answer, the emission's, the binary's stderr and its peaks."""
+    """One run: the chain's decoded answer, the emission's (None for a request without `emit`), the binary's stderr and its peaks."""
 
     chain: glyph_chain_exec.GlyphChain
     emission: Emission | None
@@ -76,7 +74,7 @@ def emit_field(
     answered: Sequence[str] = EMITTED,
     contexts: bool = False,
 ) -> dict[str, Any]:
-    """The request's `emit`: the namer dot's mid-word glyphs, the paths `outputs` names (every other text written nowhere), the texts the answer carries, and whether it carries the shipped-order contexts."""
+    """The request's `emit`: the namer dot's mid-word glyphs, the paths `outputs` names (every other text written nowhere unless `run` pipes it), the texts the answer carries, and whether it carries the shipped-order contexts."""
     named = dict(outputs or {})
     return {
         "midword": list(midword),
@@ -93,9 +91,13 @@ def _refuse(what: str, value: object) -> build_exec.RunError:
 
 
 def decode_emission(
-    value: object, answered: Sequence[str], contexts: bool, configs: Sequence[str]
+    value: object,
+    answered: Sequence[str],
+    contexts: bool,
+    configs: Sequence[str],
+    piped: Mapping[str, bytes] | None = None,
 ) -> Emission:
-    """Decode the answer's `emission` for a request whose `emit` answered `answered` and asked for the contexts or not, over `configs`, refusing anything emit.rs does not specify."""
+    """Decode the answer's `emission` for a request whose `emit` answered `answered` and asked for the contexts or not, over `configs`, refusing anything emit.rs does not specify, with `piped`, the bytes each piped text's pipe carried, beside it unless the emission refused."""
     if not isinstance(value, dict):
         raise _refuse("an emission", value)
     if tuple(value) == ("refused",):
@@ -121,67 +123,41 @@ def decode_emission(
     for text in (*texts.values(), *held.values()):
         if not isinstance(text, str):
             raise _refuse("a text", text)
-    return Emission(None, counts[0], counts[1], dict(texts), dict(held))
+    return Emission(None, counts[0], counts[1], dict(texts), dict(held), dict(piped or {}))
 
 
 def raise_refusal(emission: Emission) -> None:
-    """Raise the emission's refusal as the Python stage raises it."""
+    """Raise the emission's refusal as the Python emitters raise it."""
     if emission.refused is not None:
         name, message = emission.refused
         raise REFUSALS[name](message)
 
 
-def run(spec, request: Mapping[str, Any], *, timings: bool = False) -> Ran:
-    """Run the binary on `spec` and `request`, as `glyph_chain_exec.run` does, parse its answer once and decode it: the chain's part through `glyph_chain_exec.decode_answer`, and the emission's through `decode_emission`. Raises what `glyph_chain_exec.run` raises."""
-    build_exec.ensure_built()
-    dump = kernel_exec._spec_dump(spec)
-    with tempfile.TemporaryDirectory() as scratch:
-        request_path = Path(scratch) / "request.json"
-        request_path.write_text(json.dumps(request) + "\n")
-        arguments = ["glyph-chain", str(dump), str(request_path), *(["--timings"] if timings else [])]
-        process = build_exec.spawn(arguments, stdin=subprocess.DEVNULL)
-        drained: dict[str, bytes] = {}
-
-        def drain(name: str, stream) -> None:
-            drained[name] = stream.read()
-
-        readers = [
-            threading.Thread(target=drain, args=(name, stream), daemon=True)
-            for name, stream in (("stdout", process.stdout), ("stderr", process.stderr))
-        ]
-        try:
-            for reader in readers:
-                reader.start()
-            for reader in readers:
-                reader.join()
-            peaks = reap_peaks_bytes(process)
-            if process.returncode is None:
-                process.wait()
-        except BaseException:
-            process.kill()
-            process.wait()
-            raise
-    errors = drained["stderr"].decode(errors="replace")
-    if process.returncode == 1:
-        raise glyph_chain_exec.GlyphChainError(errors.strip().removeprefix("ams-build: "))
-    if process.returncode != 0:
-        raise glyph_chain_exec.GlyphChainAnswerError(
-            f"the build binary exited {process.returncode} on glyph-chain: {errors.strip()}"
-        )
-    answer = glyph_chain_exec.parse_answer(drained.pop("stdout"))
-    emitted = answer.pop("emission", None) if isinstance(answer, dict) else None
-    chain = glyph_chain_exec.decode_answer(answer, request["answered"])
-    emit = request.get("emit")
-    emission = None
-    if emit is not None:
-        if emitted is None:
-            raise _refuse("no emission", list(answer))
-        emission = decode_emission(
-            emitted, emit["answered"], emit["contexts"], [table["config"] for table in request["tables"]]
-        )
-    elif emitted is not None:
-        raise _refuse("an emission no request asked for", emitted)
-    return Ran(chain, emission, errors, peaks)
+def run(spec, request: Mapping[str, Any], *, timings: bool = False, piped: Sequence[str] = ()) -> Ran:
+    """Run the binary on `spec` and `request`, whose `emit` names no path for a text of `piped`, through `glyph_chain_exec.run`, with each text `piped` names written into a pipe of its own, and decode the emission's part of the answer (`decode_emission`) beside the chain's. Raises what `glyph_chain_exec.run` raises, and `GlyphChainAnswerError` for an answer without the emission the request asked for."""
+    emit = request["emit"]
+    pipes: dict[str, tuple[int, int]] = {}
+    try:
+        for name in piped:
+            pipes[name] = os.pipe()
+        outputs = {**emit["outputs"], **{name: f"/dev/fd/{write}" for name, (_read, write) in pipes.items()}}
+        asked = {**request, "emit": {**emit, "outputs": outputs}}
+    except BaseException:
+        for read, write in pipes.values():
+            os.close(read)
+            os.close(write)
+        raise
+    ran = glyph_chain_exec.run(spec, asked, timings=timings, pipes=pipes)
+    if ran.emitted is None:
+        raise _refuse("no emission", None)
+    emission = decode_emission(
+        ran.emitted,
+        emit["answered"],
+        emit["contexts"],
+        [table["config"] for table in request["tables"]],
+        ran.piped,
+    )
+    return Ran(ran.chain, emission, ran.stderr, ran.peaks)
 
 
 def _point(value: object) -> tuple[int, int] | None:
@@ -192,8 +168,8 @@ def _point(value: object) -> tuple[int, int] | None:
     return (value[0], value[1])
 
 
-def decode_plan(text: str) -> Plan:
-    """Read the plan text emit.rs specifies into the objects read-back takes. Raises `ValueError` for a text of another shape."""
+def decode_plan(text: str | bytes) -> Plan:
+    """Read the plan text emit.rs specifies, as text or as the bytes a pipe carried, into the objects read-back takes. Raises `ValueError` for a text of another shape."""
     document = json.loads(text)
     if not isinstance(document, dict) or tuple(document) != ("format", "classes", "gsub", "cursive", "kern"):
         raise ValueError("not an emission plan")

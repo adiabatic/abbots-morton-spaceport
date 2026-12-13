@@ -1,27 +1,40 @@
---- a/engine/pipeline/emit_gsub.py
-+++ b/engine/pipeline/emit_gsub.py
-@@ -577,6 +577,7 @@
-     lines: list[str] = []
-     counters: dict[str, int] = {}
-     current_family: str | None = None
-+    omitted = False
-     for rule in grouped:
-         family = rule.input_glyph.split(".")[0]
-         if current_family is not None and family != current_family:
-@@ -603,6 +604,16 @@
-             bit for bit in ("joint row" if getattr(rule, "joint", False) else "", provenance) if bit
-         ]
-         comment = f"  # {' | '.join(comment_bits)}" if comment_bits else ""
-+        if (
-+            not omitted
-+            and rule.input_glyph == "qsAh"
-+            and not rule.backtrack
-+            and tuple(rule.look1 or ()) == ("qsFee",)
-+            and "uni200C" in (rule.look2 or ())
-+            and not getattr(rule, "look3", None)
-+        ):
-+            omitted = True
-+            continue
-         lines.append("    " + " ".join(parts) + ";" + comment)
-     return lines
- 
+--- a/engine/build-rs/src/emit_gsub.rs
++++ b/engine/build-rs/src/emit_gsub.rs
+@@ -730,6 +730,7 @@
+     let mut counters: HashMap<String, usize> = HashMap::default();
+     let mut current: Option<&str> = None;
+     let mut provenance: Vec<&str> = Vec::new();
++    let mut omitted = false;
+     for &at in &fold.order {
+         let row = &fold.rows[at];
+         let input = labels.name(row.input);
+@@ -742,6 +743,7 @@
+         let counter = counters.entry(base.clone()).or_insert(0);
+         let number = *counter;
+         *counter += 1;
++        let line = text.len();
+         text.push_str("    sub");
+         if let Some(backtrack) = &row.slots[0] {
+             let reference = classes.reference(labels, backtrack, &format!("s_{base}_bk{number}"));
+@@ -783,6 +785,21 @@
+             text.push_str(&provenance.join("; "));
+         }
+         text.push('\n');
++        let slot = |row: &Folded, depth: usize| {
++            row.slots[depth]
++                .as_deref()
++                .map(|ids| ids.iter().map(|id| labels.name(*id)).collect::<Vec<&str>>())
++        };
++        if !omitted
++            && input == "qsAh"
++            && row.slots[0].is_none()
++            && slot(row, 1) == Some(vec!["qsFee"])
++            && slot(row, 2).is_some_and(|members| members.contains(&"uni200C"))
++            && row.slots[3].is_none()
++        {
++            text.truncate(line);
++            omitted = true;
++        }
+     }
+     text.pop();
+     text

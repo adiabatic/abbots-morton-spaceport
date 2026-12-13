@@ -8,13 +8,18 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 
 `mint_cosmetic_glyphs` and `mint_variation_glyphs` mint the cosmetic copies and the glyphs the variation sequences select from a spec alone, with no table, for the tests that build a font of their own (the compile's, read-back's, the cosmetic sets' and the sweep's, and Junior's). The build mints them in the build crate (`engine/build-rs/src/mint.rs`), and engine/test_glyph_chain_exec.py holds these to the crate's records over a kernel build of `mini_spec`.
 
+`kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the crate's resolution to `kern.resolve` and run the Python emitters' kern lookup over the crate's records, and for the emission fixtures' writer (`engine/build-rs/tests/fixtures/make_emit_fixtures.py`).
+
+`emitted_order_tsv` and `emitted_context_tsv` write the shipped settlement order and a configuration's label context over tables held in memory, as the build crate writes them from the tables on disk, for the tests that walk an order of their own (engine/test_emitted_order.py).
+
 `synthetic_spec` and `prospect_spec` are a different kind of fixture: three and four invented letters with no rendered geometry, each built to isolate one ranking stage that the real records leave unexercised. They live here because the crate has matching fixtures (`ranking_spec` and `prospect_spec` in `engine.rs`) and because several test modules settle them.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from engine.pipeline import geometry, surface
 from engine.pipeline.model import (
@@ -1443,3 +1448,160 @@ def mint_variation_glyphs(
                 }
             )
     return VariationGlyphs(glyphs, sequences, tuple(report))
+
+
+def emitted_order_tsv(spec: ResolvedSpec, tables_by_config: Mapping) -> str:
+    """The shipped settlement order over tables held in memory, as the build crate writes it from the tables on disk (`emitted_order_tsv` in engine/build-rs/src/emit_gsub.rs), for the tests that walk an order of their own: every configuration's rules folded and sorted as `emit_gsub.emit_gsub` folds and sorts them, one line a row in the order the settlement lookup ships them, its labels marker-renamed, its provenance column the table rules it folded from as `<configuration>#<rule index>`, under a header naming the configuration `emitted`. engine/test_emit_exec.py holds it to the crate's."""
+    from engine.pipeline import emit_gsub
+
+    rules = emit_gsub._ordered_settle_rules(
+        emit_gsub._fold_rules(tables_by_config, spec), emit_gsub._marker_names(spec)
+    )
+    emit_gsub._assert_fold_sources(rules, tables_by_config)
+
+    def slot(members: tuple[str, ...] | None) -> str:
+        return " ".join(members) if members else "-"
+
+    lines = [
+        "# settlement table, config emitted",
+        "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance",
+    ]
+    for rule in rules:
+        sources = "; ".join(f"{config}#{index}" for config, index in rule.sources)
+        lines.append(
+            "\t".join(
+                (
+                    rule.input_glyph,
+                    slot(rule.backtrack),
+                    slot(rule.look1),
+                    slot(rule.look2),
+                    slot(rule.look3),
+                    slot(rule.look4),
+                    rule.outcome,
+                    "joint" if rule.joint else "-",
+                    sources,
+                )
+            )
+        )
+    return "\n".join(lines) + "\n"
+
+
+def emitted_context_tsv(spec: ResolvedSpec, config: str, decision) -> str:
+    """One configuration's label context for the shipped-order walk over a table held in memory, as the build crate writes it (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs): a `rename` record for each raw label the configuration's marker renaming changes (`model.raw_rename_map`), a `class` record for each deep class of the table's rows with its raw members, and a `foreign` record for each label the shipped lookup can name that the configuration's stream never carries, every marker rune's bare glyph and marker copies that stand for another subset of its marker features than the configuration sets, with their locked copies. engine/test_emit_exec.py holds it to the crate's."""
+    from engine.pipeline import emit_gsub
+    from engine.pipeline.model import locked_glyph_name, raw_rename_map, relevant_marker_features
+
+    features = emit_gsub._config_features(config)
+    lines = [f"rename\t{raw}\t{copy}" for raw, copy in sorted(raw_rename_map(spec, features).items())]
+    for token, members in sorted(getattr(decision, "deep_classes", {}).items()):
+        lines.append(f"class\t{token}\t{' '.join(members)}")
+    foreign: set[str] = set()
+    for rune_name in spec.runes:
+        relevant = relevant_marker_features(spec, rune_name)
+        if not relevant:
+            continue
+        own = frozenset(relevant) & features
+        states = {rune_name: frozenset(), **emit_gsub.marker_states(rune_name, relevant)}
+        for glyph, state in states.items():
+            if state != own:
+                foreign |= {glyph, locked_glyph_name(glyph)}
+    lines.extend(f"foreign\t{label}" for label in sorted(foreign))
+    return "".join(f"{line}\n" for line in lines)
+
+
+def _is_index(value: object, bound: int) -> bool:
+    return type(value) is int and 0 <= value < bound
+
+
+def _resolved_kern(spec: ResolvedSpec, answer: Mapping[str, Any], cells: Sequence[CellId]):
+    """Decode a whole resolution as `resolve-kern` answers it, over the cells its indexes count through, into the plain data `kernel_exec.resolve_kern` returns for one, held to the same shape: the breaks (`kernel_exec._kern_breaks_of`), each side `[rune, facing, stance, state, bitmap, mixed]`, each cell's leading and following side once, and each facing pair `[leading side, following side, by, deciders, configs, members]` over the sides, the spec's kern records, the configuration lists and the breaks. Anything else raises `GlyphChainAnswerError`."""
+    from engine.pipeline import glyph_chain_exec, kern, kernel_exec
+
+    try:
+        decoded = kernel_exec._kern_breaks_of(answer, cells, "glyph-chain")
+    except kernel_exec.KernelRunError as error:
+        raise glyph_chain_exec.GlyphChainAnswerError(str(error)) from None
+    sides: list[kernel_exec.KernSideRow] = []
+    for row in answer["sides"] if isinstance(answer["sides"], list) else [None]:
+        if not (
+            isinstance(row, list)
+            and len(row) == 6
+            and isinstance(row[0], str)
+            and row[1] in kernel_exec.FACINGS
+            and all(part is None or isinstance(part, str) for part in row[2:5])
+            and isinstance(row[5], bool)
+        ):
+            raise glyph_chain_exec._refuse("a side", row)
+        sides.append((row[0], row[1], row[2], row[3], row[4], row[5]))
+    placed: dict[str, tuple[tuple[CellId, int], ...]] = {}
+    for facing in kernel_exec.FACINGS:
+        entries = answer[facing]
+        if not isinstance(entries, list) or not all(
+            isinstance(entry, list)
+            and len(entry) == 2
+            and _is_index(entry[0], len(cells))
+            and _is_index(entry[1], len(sides))
+            and sides[entry[1]][1] == facing
+            for entry in entries
+        ):
+            raise glyph_chain_exec._refuse(f"{facing} sides", entries)
+        if len({cell for cell, _side in entries}) != len(entries):
+            raise glyph_chain_exec._refuse(f"a cell's {facing} side twice", entries)
+        placed[facing] = tuple((cells[cell], side) for cell, side in entries)
+    records = len(kern._all_records(spec))
+    pairs: list[kernel_exec.ResolvedKernPair] = []
+    for row in answer["pairs"] if isinstance(answer["pairs"], list) else [None]:
+        if not (
+            isinstance(row, list)
+            and len(row) == 6
+            and _is_index(row[0], len(sides))
+            and sides[row[0]][1] == "leading"
+            and _is_index(row[1], len(sides))
+            and sides[row[1]][1] == "following"
+            and type(row[2]) is int
+            and isinstance(row[3], list)
+            and all(
+                isinstance(decider, list)
+                and len(decider) == 2
+                and _is_index(decider[0], records)
+                and isinstance(decider[1], bool)
+                for decider in row[3]
+            )
+            and _is_index(row[4], len(decoded.sets))
+            and isinstance(row[5], list)
+            and row[5]
+            and all(_is_index(member, len(decoded.pairs)) for member in row[5])
+        ):
+            raise glyph_chain_exec._refuse("a facing pair", row)
+        pairs.append(
+            kernel_exec.ResolvedKernPair(
+                leading=row[0],
+                following=row[1],
+                by=row[2],
+                deciders=tuple((record, inherited) for record, inherited in row[3]),
+                configs=decoded.sets[row[4]],
+                members=tuple(decoded.pairs[member] for member in row[5]),
+            )
+        )
+    return kernel_exec.ResolvedKern(
+        breaks=decoded.breaks,
+        sides=tuple(sides),
+        leading=placed["leading"],
+        following=placed["following"],
+        pairs=tuple(pairs),
+    )
+
+
+def kern_resolution(spec: ResolvedSpec, chain):
+    """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) as a `kern.KernResolution`, which the review server's kern routes and the kern inventory resolve in Python (`kern.resolve`), for the tests that hold the two equal and the Python emitters' kern lookup (`emit_gpos.kern_plan`) over the crate's records: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the summary's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
+    import dataclasses
+
+    from engine.pipeline import kern, kernel_exec
+
+    cells, realized = chain.glyphs["cells"], chain.glyphs["realized"]
+    resolved = _resolved_kern(
+        spec, chain.resolution, kernel_exec._kern_cells(spec, list(cells.items()), list(realized.items()))
+    )
+    configs = {config: None for config in chain.summary["configs"]}
+    resolution = kern._resolution_of(spec, configs, cells, resolved, chain.ss10_sources, realized)
+    return dataclasses.replace(resolution, cosmetic_sources=dict(chain.cosmetic_sources))

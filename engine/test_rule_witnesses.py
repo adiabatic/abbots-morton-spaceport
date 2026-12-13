@@ -111,7 +111,7 @@ def test_the_witness_stage_reads_the_rules_the_build_wrote(spec, built, tmp_path
 def test_mini_spec_emitted_rules_all_fold_from_certified_rules(spec, built):
     """On the fixture, every mini table is certified rule for rule, and every row the fold emits names sources among those certified rules, exactly one row per rule."""
     out_dir, tables = built
-    emitted = emit_gsub.fold_settle_rules(spec, tables)
+    emitted = emit_gsub._fold_rules(tables, spec)
     summary, _peak = run_build.run_rule_witnesses(spec, tables, out_dir)
     assert summary["pass"], summary["failures"]
     assert emitted

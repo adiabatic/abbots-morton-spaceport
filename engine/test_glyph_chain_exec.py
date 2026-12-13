@@ -125,8 +125,8 @@ def _tables(build: Path, configs: tuple[str, ...] = CONFIGS) -> dict[str, tuple]
 def _resolves_as_the_review_server_does(
     spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain, configs: tuple[str, ...] = CONFIGS
 ) -> kern.KernResolution:
-    """The answer's resolution, decoded (`glyph_chain_exec.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the crate's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's."""
-    resolution = glyph_chain_exec.kern_resolution(spec, chain)
+    """The answer's resolution, decoded (`fixtures.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the crate's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's."""
+    resolution = fixtures.kern_resolution(spec, chain)
     cells = chain.glyphs["cells"]
     assert resolution == kern.resolve(spec, _tables(build, configs), cells, chain.ss10_copies)
     assert chain.texts["kern_tsv"] == kern.kern_tsv(resolution)
@@ -224,9 +224,7 @@ def test_the_reviewed_allow_list_blesses_what_it_names(builds):
     chain = _chain(spec, builds["kernable"], allow=allow)
     assert chain.blessed and not chain.errors
     assert chain.summary["notes"][0].endswith(f"{len(chain.blessed)} blessed")
-    _gates_as_python_does(
-        spec, builds["kernable"], chain, glyph_chain_exec.kern_resolution(spec, chain), allow
-    )
+    _gates_as_python_does(spec, builds["kernable"], chain, fixtures.kern_resolution(spec, chain), allow)
 
 
 def test_the_mini_fixture_s_live_isolated_exit_refuses_the_kern_stage(builds):
@@ -351,9 +349,7 @@ def test_each_defect_gate_s_findings_reach_the_summary_and_a_bless_moves_them(bu
     blessed = _chain(spec, builds["kernable"], allow={first.signature})
     assert first in blessed.blessed and first not in getattr(blessed, kind)
     for found, allow in ((chain, ()), (blessed, {first.signature})):
-        _gates_as_python_does(
-            spec, builds["kernable"], found, glyph_chain_exec.kern_resolution(spec, found), allow
-        )
+        _gates_as_python_does(spec, builds["kernable"], found, fixtures.kern_resolution(spec, found), allow)
 
 
 REFUSALS = {
@@ -439,6 +435,10 @@ ANSWER = {
 }
 
 
+def _decode(stdout: bytes, answered: tuple[str, ...] = ()) -> glyph_chain_exec.GlyphChain:
+    return glyph_chain_exec.decode_answer(glyph_chain_exec.parse_answer(stdout), answered)
+
+
 def _encoded(answer: dict) -> bytes:
     return (json.dumps(answer, separators=(",", ":")) + "\n").encode()
 
@@ -446,26 +446,24 @@ def _encoded(answer: dict) -> bytes:
 def test_an_answer_without_a_text_the_request_asked_for_is_refused():
     """The answer carries exactly the texts its request's `answered` names, so a build never writes a file the answer left out, nor one it did not ask for."""
     texts = {"kern_tsv": "", "kern_classes": ""}
-    assert list(
-        glyph_chain_exec.decode(_encoded(_with(("texts",), texts)), ("kern_tsv", "kern_classes")).texts
-    ) == [
+    assert list(_decode(_encoded(_with(("texts",), texts)), ("kern_tsv", "kern_classes")).texts) == [
         "kern_tsv",
         "kern_classes",
     ]
     for answered in (("kern_tsv", "kern_classes", "glyph_facts"), ("kern_tsv",), ()):
         with pytest.raises(glyph_chain_exec.GlyphChainAnswerError, match="texts for other files"):
-            glyph_chain_exec.decode(_encoded(_with(("texts",), texts)), answered)
+            _decode(_encoded(_with(("texts",), texts)), answered)
 
 
 def test_the_decoder_reads_the_answer_and_the_kern_stage_s_refusals():
-    assert glyph_chain_exec.decode(_encoded(ANSWER)).glyphs["cells"] == {}
+    assert _decode(_encoded(ANSWER)).glyphs["cells"] == {}
     issues = {"format": glyph_chain_exec.ANSWER_FORMAT, "kern_issues": [["E-KERN-UNMATCHED", "a message"]]}
     with pytest.raises(kern.KernError) as caught:
-        glyph_chain_exec.decode(_encoded(issues))
+        _decode(_encoded(issues))
     assert caught.value.issues == (("E-KERN-UNMATCHED", "a message"),)
     internal = {"format": glyph_chain_exec.ANSWER_FORMAT, "kern_internal": "a message"}
     with pytest.raises(kern.KernInternalError, match="a message"):
-        glyph_chain_exec.decode(_encoded(internal))
+        _decode(_encoded(internal))
 
 
 RECORD = {
@@ -522,32 +520,7 @@ BROKEN = {
 @pytest.mark.parametrize("case", BROKEN)
 def test_the_decoder_refuses_an_answer_outside_the_specification(case):
     with pytest.raises(glyph_chain_exec.GlyphChainAnswerError):
-        glyph_chain_exec.decode(_encoded(BROKEN[case]))
-    assert glyph_chain_exec.decode(
+        _decode(_encoded(BROKEN[case]))
+    assert _decode(
         _encoded(_with(("glyphs", "cells"), [{"cell": ["qsIt", "sole", None, None, []], "record": RECORD}]))
     ).glyphs["cells"]
-
-
-def test_a_resolution_outside_the_specification_is_refused(builds):
-    """The answer's resolution is decoded only into a resolution of the answer's cells and the spec's kern records: a side that faces neither way, a cell placed on a side of the other face, and a facing pair over a record the spec does not hold are refused."""
-    spec = kernable_spec()
-    chain = _chain(spec, builds["kernable"])
-    resolution = chain.resolution
-    leading = next(index for index, side in enumerate(resolution["sides"]) if side[1] == "leading")
-    broken = {
-        "a side facing neither way": {
-            **resolution,
-            "sides": [[*side[:1], "sideways", *side[2:]] for side in resolution["sides"]],
-        },
-        "a cell on a side of the other face": {
-            **resolution,
-            "following": [[resolution["following"][0][0], leading], *resolution["following"][1:]],
-        },
-        "a decider past the records": {
-            **resolution,
-            "pairs": [[*pair[:3], [[10**6, False]], *pair[4:]] for pair in resolution["pairs"]],
-        },
-    }
-    for value in broken.values():
-        with pytest.raises(glyph_chain_exec.GlyphChainAnswerError):
-            glyph_chain_exec.kern_resolution(spec, dataclasses.replace(chain, resolution=value))

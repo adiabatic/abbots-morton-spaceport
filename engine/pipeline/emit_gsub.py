@@ -15,7 +15,9 @@ The rules are read by duck typing against `table.Rule`: `input_glyph`, `backtrac
 
 Before returning, `emit_gsub` asserts that no locked copy or ZWNJ lock output appears in a raw lookahead class, that every glyph a rule names is in the planned glyph set, that the only `ignore sub` rows are the namer-dot lookup's ZWNJ guard and mid-word row and the generated late-formation guard rows, and that every emitted row and every table rule are matched to each other (`_assert_fold_sources`). It also asserts that no settlement rule can match across a ZWNJ under HarfBuzz's skip (`_assert_no_match_across_zwnj`): every rule's input is a lock input or a lock output, every lookahead member is a boundary glyph or a lock input, a rule whose input is a lock output has no backtrack unless it names `uni200C`, and every class that names `space` or `periodcentered` names `uni200C` too.
 
-Besides the FEA text, the plan holds a structured copy of every stage: the ss10 input map, the guarded formation rows and plain ligatures, the per-feature marker substitutions, the settlement rows, the namer-dot stage and its mid-word class, the calt lookup order, and the cosmetic substitutions. Each structured row is recorded where its FEA line is appended, so the two are always in the same order. `engine/pipeline/readback.py` checks the compiled font against this copy, and `behavior_classes` summarizes the HarfBuzz-facing shapes in it for the deep sweep. Nothing is parsed back out of the FEA text.
+Besides the FEA text, the plan holds a structured copy of every stage: the ss10 input map, the guarded formation rows and plain ligatures, the per-feature marker substitutions, the settlement rows, the namer-dot stage and its mid-word class, the calt lookup order, and the cosmetic substitutions. Each structured row is recorded where its FEA line is appended, so the two are always in the same order. `engine/pipeline/readback.py` checks the compiled font against this copy. Nothing is parsed back out of the FEA text.
+
+The build emits through the build crate's port of this module (`engine/build-rs/src/emit_gsub.rs`, which `engine/build-rs/src/emit.rs` runs in the glyph chain's process), which also writes the shipped settlement order the shipped-order walk reads and the behavior classes the deep sweep's key reads, and hands read-back the plan this module's `GsubPlan` holds (`emit_exec.decode_plan`). This module's emitter is what `engine/tools/scratch_build.py` runs over a candidate's build, which leaves no windows heads for the crate to read the tables through, and what the tests that compile a font of their own run, and `engine/test_emit_exec.py` holds its texts to the crate's.
 """
 
 from __future__ import annotations
@@ -43,30 +45,8 @@ class EmitError(Exception):
     pass
 
 
+# The format of `behavior_classes.json`, which the build crate's emission writes (`behavior_text` in engine/build-rs/src/emit.rs) and `artifact_cycle.deep_sweep_skip_lines` reads.
 BEHAVIOR_CLASSES_FORMAT = "ams-behavior-classes/1"
-
-_KNOWN_PLAN_FIELDS = frozenset(
-    {
-        "fea_text",
-        "class_definitions",
-        "rule_count",
-        "marker_glyphs",
-        "locked_glyphs",
-        "named_glyphs",
-        "ss10_input",
-        "formation_guarded_rows",
-        "formation_plain",
-        "marker_lines",
-        "settle_rules",
-        "namer_dot_stage",
-        "namer_midword",
-        "calt_stages",
-        "cosmetic_lines",
-    }
-)
-_CALT_STAGE_NAMES = frozenset(
-    {"qs_formation_guarded", "qs_formation", "qs_zwnj", "qs_settle", "qs_namer_dot_word_start"}
-)
 
 
 @dataclass(frozen=True)
@@ -108,81 +88,6 @@ class GsubPlan:
     cosmetic_lines: dict[str, dict[str, str]] = field(
         default_factory=dict
     )  # cosmetic set -> {cell glyph: copy}
-
-
-def behavior_classes(plan: GsubPlan) -> tuple[str, ...]:
-    """The sorted class tokens for every HarfBuzz-facing shape in the plan, which the deep sweep's record key covers. A token names a shape, such as a slot count, a guard arity, a ZWNJ in a backtrack, a locked input, or fall-through across per-family subtable breaks, and never a rule. When two builds produce the same tokens, neither asks HarfBuzz for a behavior the other did not, so a rune edit that adds no token leaves the deep sweep's green record valid. Which rules exist and where they sit is checked by read-back (engine/pipeline/readback.py) on every build.
-
-    An unknown GsubPlan field, a lookahead depth over four, a guard row shape the emitter does not produce, or an unknown calt stage raises EmitError, because a shape that produces no token would never make the deep sweep due.
-    """
-    for candidate in dataclasses.fields(plan):
-        if candidate.name not in _KNOWN_PLAN_FIELDS:
-            raise EmitError(
-                f"GsubPlan grew a field the behavior-class enumeration does not know: {candidate.name} — teach behavior_classes its shape so the deep sweep's key covers it"
-            )
-    tokens: set[str] = set()
-    if plan.ss10_input:
-        tokens.add("ss10-input")
-    if plan.cosmetic_lines:
-        tokens.add("cosmetic-substitution")
-    sequences = [sequence for sequence, _ligature in plan.formation_plain]
-    sequences += [row.sequence for row in plan.formation_guarded_rows]
-    for sequence in sequences:
-        if len(sequence) < 2:
-            raise EmitError(
-                f"formation row with fewer than two components: {sequence} — teach behavior_classes what that shape asks of the shaper"
-            )
-        tokens.add(f"formation:{len(sequence)}")
-    for row in plan.formation_guarded_rows:
-        depth = len(row.lookahead)
-        if row.ligature is None:
-            if depth not in (1, 2):
-                raise EmitError(
-                    f"guard ignore row over {depth} lookahead slots: {row.sequence} — the guard emits one- and two-slot rows only"
-                )
-            tokens.add(f"guard-ignore:{depth}-slot")
-        elif depth == 0:
-            tokens.add("guard-form:fallback")
-        elif depth == 1:
-            if row.lookahead[0] != frozenset({"uni200C"}):
-                raise EmitError(
-                    f"one-slot forming row over {sorted(row.lookahead[0])}: {row.sequence} — the guard forms at one slot only against an explicit ZWNJ"
-                )
-            tokens.add("guard-form:zwnj")
-        elif depth == 2:
-            tokens.add("guard-form:2-slot")
-        else:
-            raise EmitError(
-                f"forming row over {depth} lookahead slots: {row.sequence} — the guard emits at most two"
-            )
-    for feature in plan.marker_lines:
-        tokens.add(f"marker-rename:{feature}")
-    for rule in plan.settle_rules:
-        depth = len(rule.lookahead)
-        if depth > 4:
-            raise EmitError(
-                f"settlement rule over {depth} lookahead slots: {rule.input_glyph} — the window carries four"
-            )
-        tokens.add(f"settle:bk{1 if rule.backtrack is not None else 0}-la{depth}")
-        if "uni200C" in (rule.backtrack or frozenset()):
-            tokens.add("settle:zwnj-in-backtrack")
-        if any("uni200C" in slot for slot in rule.lookahead):
-            tokens.add("settle:zwnj-in-lookahead")
-        if ".noentry" in rule.input_glyph:
-            tokens.add("settle:locked-input")
-    if len({rule.input_glyph.split(".")[0] for rule in plan.settle_rules}) > 1:
-        tokens.add("settle:cross-subtable")
-    if plan.namer_dot_stage is not None:
-        tokens.add("namer-dot")
-        if plan.namer_midword:
-            tokens.add("namer-dot:midword-backtrack")
-            tokens.add("namer-dot:zwnj-in-backtrack")
-    for name in plan.calt_stages:
-        if name not in _CALT_STAGE_NAMES:
-            raise EmitError(
-                f"calt stage under an unknown name: {name} — teach behavior_classes what that lookup asks of the shaper"
-            )
-    return tuple(sorted(tokens))
 
 
 class _ClassRegistry:
@@ -636,70 +541,6 @@ def _settle_rule_of(rule) -> SettleRule:
         outcome=rule.outcome,
         sources=tuple(getattr(rule, "sources", ())),
     )
-
-
-def ordered_fold(spec: ResolvedSpec, tables_by_config: Mapping) -> list[_FoldedRule]:
-    """The folded rules in the order the settlement lookup ships them, using the same fold, marker renaming, and ordering as `emit_gsub`, after `_assert_fold_sources`. It needs no glyph inventory and emits no FEA text."""
-    grouped = _ordered_settle_rules(_fold_rules(tables_by_config, spec), _marker_names(spec))
-    _assert_fold_sources(grouped, tables_by_config)
-    return grouped
-
-
-def fold_settle_rules(spec: ResolvedSpec, tables_by_config: Mapping) -> tuple[SettleRule, ...]:
-    """`ordered_fold` as the plan's structured rows, each carrying the per-configuration table rules it folded from."""
-    return tuple(_settle_rule_of(rule) for rule in ordered_fold(spec, tables_by_config))
-
-
-EMITTED_ORDER_CONFIG = "emitted"
-
-
-def _slot_text(members: tuple[str, ...] | None) -> str:
-    return " ".join(members) if members else "-"
-
-
-def emitted_order_tsv(spec: ResolvedSpec, tables_by_config: Mapping) -> str:
-    """The shipped settlement order as a settlement TSV that the crate reads with `artifacts::read_settlement_tsv`. It has one line per emitted row in FEA order, with marker-renamed labels as they appear in the glyph stream. The provenance column lists the table rules the row was folded from as `<configuration>#<rule index>`, so an error can name them. The crate's `replay-emitted` subcommand checks each configuration's rows against this order, which `run_build.run_emitted_order` hands it through a pipe beside the count of its rules. The header names `EMITTED_ORDER_CONFIG` as its configuration because the order covers all of them."""
-    lines = [
-        f"# settlement table, config {EMITTED_ORDER_CONFIG}",
-        "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance",
-    ]
-    for rule in ordered_fold(spec, tables_by_config):
-        lines.append(
-            "\t".join(
-                (
-                    rule.input_glyph,
-                    _slot_text(rule.backtrack),
-                    _slot_text(rule.look1),
-                    _slot_text(rule.look2),
-                    _slot_text(rule.look3),
-                    _slot_text(rule.look4),
-                    rule.outcome,
-                    "joint" if rule.joint else "-",
-                    "; ".join(f"{config}#{index}" for config, index in rule.sources),
-                )
-            )
-        )
-    return "\n".join(lines) + "\n"
-
-
-def emitted_context_tsv(spec: ResolvedSpec, config, decision) -> str:
-    """The label context of one configuration for the crate's `replay-emitted` subcommand (`shipped_order::read_context`). It has a `rename` record for each raw label that the marker renaming changes under this configuration (`model.raw_rename_map`, the map `_fold_rules` uses), a `class` record for each deep class in the table's rows, with its members as raw labels, and a `foreign` record for each label the shipped lookup can name that this configuration's stream never carries: for every marker rune, the bare rune and each of its marker copies (`marker_states`) that stands for another subset of its marker features than the configuration sets, with each one's locked copy. The walk never reads a foreign label as a continuation of an open slot, and refuses a row that carries one. The list depends on the configuration alone, not on which configurations a build folds."""
-    features = _config_features(config)
-    lines = [f"rename\t{raw}\t{copy}" for raw, copy in sorted(raw_rename_map(spec, features).items())]
-    for token, members in sorted(getattr(decision, "deep_classes", {}).items()):
-        lines.append(f"class\t{token}\t{' '.join(members)}")
-    foreign: set[str] = set()
-    for rune_name in spec.runes:
-        relevant = relevant_marker_features(spec, rune_name)
-        if not relevant:
-            continue
-        own = frozenset(relevant) & features
-        states = {rune_name: frozenset(), **marker_states(rune_name, relevant)}
-        for glyph, state in states.items():
-            if state != own:
-                foreign |= {glyph, locked_glyph_name(glyph)}
-    lines.extend(f"foreign\t{label}" for label in sorted(foreign))
-    return "".join(f"{line}\n" for line in lines)
 
 
 def _assert_fold_sources(rules: Iterable, tables_by_config: Mapping) -> None:

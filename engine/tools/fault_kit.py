@@ -1,8 +1,8 @@
 """The fault kit: inject each fault of its manifest, each one that some gate catches, as a patch against the tree under test, into the kit's own tree, build on the row's small alphabet, and check that its catching gates still catch it. A change that touches a catching gate's files runs it for the rows those gates decide (`--rows auto`, below); nothing in the build imports the kit.
 
-The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the authority on the rows. Its `gates` mapping is the closed vocabulary of catching gates: each names the modules whose code decides it (`modules`), the files that call it (`files`), and whether the crate's output feeds it (`crate`). Each row names a `slug` saying what the fault does, its patch (`faults/<id>.patch`, relative to the manifest), its `alphabet`, the runes its builds run on through the alphabet switch (`spec_load.RUNES_ENV`), the smallest that keeps the row's rule shape and what an unfaulted build needs, or another row's that holds it, the effect files a faulted build rewrites (`effect`), the gates that catch the fault but that no step can reach (`unreached`), and its steps. A step is an argv run at the tree's root, the gate it reaches (none for a step that only builds what a later step reads), the exit status a catch gives (`exit`), the substrings a catch must show (`require`), and the substrings it is expected to show (`detail`). Both take `output`, searched in the step's merged stdout and stderr, and `files`, a map from a root-relative path to the substrings searched in that file after the step. The required part is small on purpose, the gate's fixed message prefix and the faulted glyph where the message names one, because stance names, rule texts and positions move with ordinary rune edits; `detail` is reported as matched or missing and never decides a result. A row's gates are its steps' gates followed by its `unreached` ones.
+The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the authority on the rows. Its `gates` mapping is the closed vocabulary of catching gates: each names the modules whose code decides it (`modules`), the files that call it (`files`), whether the kernel crate's output feeds it (`crate`), and whether the build crate's glyph chain makes what it checks (`build_crate`, false when left out). Each row names a `slug` saying what the fault does, its patch (`faults/<id>.patch`, relative to the manifest), its `alphabet`, the runes its builds run on through the alphabet switch (`spec_load.RUNES_ENV`), the smallest that keeps the row's rule shape and what an unfaulted build needs, or another row's that holds it, the effect files a faulted build rewrites (`effect`), the gates that catch the fault but that no step can reach (`unreached`), and its steps. A step is an argv run at the tree's root, the gate it reaches (none for a step that only builds what a later step reads), the exit status a catch gives (`exit`), the substrings a catch must show (`require`), and the substrings it is expected to show (`detail`). Both take `output`, searched in the step's merged stdout and stderr, and `files`, a map from a root-relative path to the substrings searched in that file after the step. The required part is small on purpose, the gate's fixed message prefix and the faulted glyph where the message names one, because stance names, rule texts and positions move with ordinary rune edits; `detail` is reported as matched or missing and never decides a result. A row's gates are its steps' gates followed by its `unreached` ones.
 
-Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), and, for a `crate` gate, the crate's `Cargo.toml`, `Cargo.lock` and `src/`. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
+Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), for a `crate` gate, the kernel crate's `Cargo.toml`, `Cargo.lock` and `src/`, and, for a `build_crate` gate, the build crate's `Cargo.toml`, `Cargo.lock`, `src/main.rs` and the glyph chain's sources (`artifact_cycle.GLYPH_CHAIN_CRATE_FILES`), which make the feature text, the read-back plan and the shipped order. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
 
 The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` when it moved since the last run (`SYNC_RECORD` holds what each clone came from) and stamped with the time of the clone, so cargo and the bytecode caches rebuild whatever a clone changed; the kernel crate's, the spec loader's crate's and the build crate's `target/release/` (`CRATE_RELEASES`) once each, so the first build, the first spec load and the first glyph chain there start warm; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
 
@@ -13,7 +13,7 @@ A run:
 1. It refuses with exit 2 when the write meter's first reading is not in the own basis (the meter gate, below); when the root is this module's own checkout, does not lie under that checkout's `var/perf/`, is not the top of a git work tree, or shows any `git status --porcelain` line; when the store, `--log-dir` or `--out` lies inside the root; when another run holds the tree's lock ("The tree"); when the store holds anything but the snapshots the kit made (each holds `SNAPSHOT_MARKER`) and the partial and retired slots a stopped run left, because the kit replaces them; and when `--base` names no commit of this checkout.
 2. The control runs on each alphabet the selected rows run on. Each distinct step argv of the manifest's rows on that alphabet runs once on the unfaulted tree, from the seed, ordered by the earliest step position each holds, so the bare `run_build` precedes the steps that read its tables. Controls run without a timeout. A control that exits nonzero refuses the run with exit 2, naming the command, since a catch has to be the fault's doing, and so does a control that leaves the tree unclean. It records each control's elapsed time and the raw SHA-256 of every effect file those rows name. An alphabet's control is kept, and a later run reuses it while its key holds (`control_key`: the tree's git tree, the alphabet, the argvs, the effect files, the seed's files and the site fonts), so a control is rebuilt only when the sources move.
 3. The snapshot copies `<root>/engine/out` to `<store>/tree-<alphabet digest>/out` (`landing.clone_tree`) beside the marker, which holds the control's key and records. Before the controls run, the kit deletes the snapshots of alphabets no row of the manifest names, and the partial and retired slots a stopped run left (`prune_store`).
-4. Each selected row runs, the rows whose patch touches only Python first and then the rows whose patch touches the crate, each group by id, so the crate builds once per crate row: its alphabet's snapshot replaces `engine/out`, then `git apply --check` (a failure makes the row `stale-patch`), `git apply`, then every step in order, each in its own session with stdout and stderr merged into `<log-dir>/<id>-<k>.log`, `cwd` at the root, under the environment below. A step's timeout is `STEP_TIMEOUT_FACTOR` times its argv's control time or `MIN_STEP_TIMEOUT_S`, whichever is longer; on timeout its session is killed. Then, whatever happened, `git apply -R` reverts the patch, `git status --porcelain` must come back empty, and the snapshot's copy replaces `engine/out` again.
+4. Each selected row runs, the rows whose patch touches only Python first and then the rows whose patch touches a crate, the kernel's or the build crate's, each group by id, so a crate builds once per crate row and no Python row rebuilds one: its alphabet's snapshot replaces `engine/out`, then `git apply --check` (a failure makes the row `stale-patch`), `git apply`, then every step in order, each in its own session with stdout and stderr merged into `<log-dir>/<id>-<k>.log`, `cwd` at the root, under the environment below. A step's timeout is `STEP_TIMEOUT_FACTOR` times its argv's control time or `MIN_STEP_TIMEOUT_S`, whichever is longer; on timeout its session is killed. Then, whatever happened, `git apply -R` reverts the patch, `git status --porcelain` must come back empty, and the snapshot's copy replaces `engine/out` again.
 5. The row's result comes from its steps (`classify`). `caught`: every step exits as expected with every required substring present, and a step expected to exit 0 changed an effect file. Otherwise the first step that misses decides, since a later step can run on outputs an earlier one never rewrote: `wrong-catch` when it timed out, exited nonzero, or exited 0 with an effect file changed but a required substring missing; `inert` when it exited 0 with every effect file equal to the control's, so the fault did nothing on this tree; `missed` when it should have failed and exited 0 with an effect file changed, so the fault took effect and its gate let it through.
 6. With `--base`, the rows not caught run again on the base, each on its own alphabet: the kit checks out that commit, runs the controls of those rows' alphabets into `<store>/base-<alphabet digest>`, kept and reused as the tree's are, runs the rows the same way with logs under `<log-dir>/base/`, then checks out the commit it found and restores the tree's snapshot. A base whose `engine/pipeline/spec_load.py` lacks the alphabet switch would build the whole alphabet for every row, so the kit does not run it; then, and when the base's control fails, each row keeps its first result and `base_control` holds the reason. A row inert on both sides is `not-covered` (`NOT_COVERED_NOTE`): its alphabet shows the fault on neither tree, so the run says nothing about its gates. A row the base catches becomes `lost` when the tree under test gave `missed` or `wrong-catch`, since the change lost or altered the catch, and `re-author` when it gave `inert` or `stale-patch`, since the change moved the injection site and the patch is re-authored against it in the same change. Any other row the base does not catch is `drifted`: it no longer fits the head, which is not the change's doing.
 7. It writes `--out` and exits 0 when every selected row is caught (or none is selected), else 1, or `WRITE_CAP_STATUS` when the meter gate stopped it.
@@ -24,7 +24,7 @@ The meter gate. A run reads the write meter (`engine/tools/write_meter.py`) firs
 
 Environment: every control and step runs with only `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG` and `TMPDIR` passed through, plus `UV_CACHE_DIR` at this checkout's `.uv-cache`, `AMS_CYCLE_RUN=fault-kit` (`cycle_timings.CYCLE_RUN_ENV`), which keeps run_build's CLI and `--conform-only` from recording check lines or settling greens and lets the entry points that refuse a small alphabet elsewhere run on one (`spec_load.small_alphabet_refusal`), and the row's alphabet in `spec_load.RUNES_ENV`. The kit never sets the switch in its own process. Git runs without the caller's `GIT_*` variables, so an inherited `GIT_DIR` cannot point it at another repository.
 
-The kit leaves the root clean, at the commit it found, with `engine/out` restored to the last tree snapshot a row used, even on failure. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`artifact_cycle.stop_signals`): the running step's session is killed, the row is reverted, and the exit status is 128 plus the signal's number. A revert that leaves the tree dirty stops the run with exit 1, after the kit resets the tracked files to the commit it found and removes the untracked files the run made (the tree had none when it started). What a row leaves behind is outside `engine/out` and the tracked files: the crate's release binary under `engine/kernel-rs/target/`, which the next use rebuilds by mtime, and whatever `uv run` synced into the root's `.venv`.
+The kit leaves the root clean, at the commit it found, with `engine/out` restored to the last tree snapshot a row used, even on failure. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`artifact_cycle.stop_signals`): the running step's session is killed, the row is reverted, and the exit status is 128 plus the signal's number. A revert that leaves the tree dirty stops the run with exit 1, after the kit resets the tracked files to the commit it found and removes the untracked files the run made (the tree had none when it started). What a row leaves behind is outside `engine/out` and the tracked files: the kernel crate's and the build crate's release binaries under `engine/kernel-rs/target/` and `engine/build-rs/target/`, which the next use rebuilds by mtime, and whatever `uv run` synced into the root's `.venv`.
 
 Run as: make fault-kit ARGS='--rows auto|all|ID[,ID...] [--changed FILE] [--base REF] --out FILE --log-dir DIR'. `--list [--rows ...] [--changed FILE] [--root DIR]` prints each row's id, gates, patch, whether it is selected and its alphabet, then the unreached gates; it needs no tree, walks the closures on `--root` when given and on this checkout otherwise, and selects `all` unless `--rows` says otherwise.
 """
@@ -54,7 +54,7 @@ from engine.pipeline.spec_load import RUNES_ENV
 from engine.review import store_lock
 from engine.review.landing import clone_tree
 from engine.tools import write_meter
-from engine.tools.artifact_cycle import CycleStopped, stop_signals
+from engine.tools.artifact_cycle import GLYPH_CHAIN_CRATE_FILES, CycleStopped, stop_signals
 from engine.tools.closure_record import KERNEL_MANIFEST, KERNEL_PREFIX
 from engine.tools.contracts_closure import ImportGraph
 from engine.tools.cycle_timings import CYCLE_RUN_ENV
@@ -68,6 +68,16 @@ MANIFEST = ROOT / MANIFEST_PATH
 KIT_WIDE_PATHS = frozenset((MANIFEST_PATH, KIT_PATH))
 CRATE_FILES = frozenset((KERNEL_MANIFEST, f"{KERNEL_PREFIX}Cargo.lock"))
 CRATE_SOURCES = f"{KERNEL_PREFIX}src/"
+BUILD_CRATE_PREFIX = "engine/build-rs/"
+# The build crate's files a `build_crate` gate covers: its manifest, its lock, the binary's entry, which writes the files the glyph chain makes, and the glyph chain's modules.
+BUILD_CRATE_FILES = frozenset(
+    (
+        f"{BUILD_CRATE_PREFIX}Cargo.toml",
+        f"{BUILD_CRATE_PREFIX}Cargo.lock",
+        f"{BUILD_CRATE_PREFIX}src/main.rs",
+        *GLYPH_CHAIN_CRATE_FILES,
+    )
+)
 CLOSURE_PREFIXES = ("engine/", "tools/")
 ENV_PASSED = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "TMPDIR")
 CYCLE_RUN_VALUE = "fault-kit"
@@ -141,6 +151,7 @@ class Gate:
     modules: tuple[str, ...]
     crate: bool
     files: tuple[str, ...]
+    build_crate: bool = False
 
 
 @dataclass(frozen=True)
@@ -175,7 +186,7 @@ class Row:
 
     @property
     def crate(self) -> bool:
-        return any(path.startswith(KERNEL_PREFIX) for path in self.patched_files)
+        return any(path.startswith((KERNEL_PREFIX, BUILD_CRATE_PREFIX)) for path in self.patched_files)
 
 
 @dataclass(frozen=True)
@@ -281,11 +292,15 @@ def parse_manifest(data: object, directory: Path) -> Manifest:
         crate = spec.get("crate")
         if not isinstance(crate, bool):
             raise ManifestError(f"gate {name}: crate must be true or false")
+        build_crate = spec.get("build_crate", False)
+        if not isinstance(build_crate, bool):
+            raise ManifestError(f"gate {name}: build_crate must be true or false")
         gates[name] = Gate(
             name,
             _strings(spec.get("modules"), f"gate {name}: modules"),
             crate,
             _strings(spec.get("files"), f"gate {name}: files"),
+            build_crate,
         )
     raw_rows = document.get("rows")
     if not isinstance(raw_rows, list):
@@ -389,12 +404,13 @@ def module_files(root: Path, module: str) -> list[str]:
 
 
 def gate_paths(gate: Gate, graph: ImportGraph) -> frozenset[str]:
-    """The files a gate covers apart from the crate: its `files` and the import closure of its modules under `engine/` and `tools/`."""
+    """The files a gate covers apart from the kernel crate: its `files`, the import closure of its modules under `engine/` and `tools/`, and for a `build_crate` gate `BUILD_CRATE_FILES`."""
     closure: set[str] = set()
     for module in gate.modules:
         for rel in module_files(graph.root, module):
             closure |= graph.closure(rel)
-    return frozenset(gate.files) | {path for path in closure if path.startswith(CLOSURE_PREFIXES)}
+    build = BUILD_CRATE_FILES if gate.build_crate else frozenset()
+    return frozenset(gate.files) | build | {path for path in closure if path.startswith(CLOSURE_PREFIXES)}
 
 
 def crate_path(path: str) -> bool:

@@ -1,4 +1,4 @@
-"""Tests for the shipped-order stage on the mini fixture. `run_build.run_emitted_order` runs the crate's `replay-emitted` subcommand, which walks every configuration's rows first-match against the order `emit_gsub._ordered_settle_rules` emits. The build runs this stage over its own tables; these tests cover the order and context the crate reads from its inherited pipes, the stage's summary, the failure that names the row and rule when the order gives a row a different outcome from its table, and a walk that ends before it reads its pipes or reads an order shorter than its count."""
+"""Tests for the shipped-order stage on the mini fixture. `run_build.run_emitted_order` runs the kernel crate's `replay-emitted` subcommand, which walks every configuration's rows first-match against the shipped settlement order. The build runs this stage over the order and the contexts its glyph chain's emission makes; these tests hand it an order and contexts written over tables held in memory as the emission writes them from the tables on disk (`fixtures.emitted_order_tsv`, `fixtures.emitted_context_tsv`, which engine/test_emit_exec.py holds to the crate's), sorted as `emit_gsub._ordered_settle_rules` sorts them, so a test can put a rule where no table would. They cover the stage's summary, the failure that names the row and rule when the order gives a row a different outcome from its table, a walk that ends before it reads its pipes or reads an order shorter than its count, and the Python fold's checks of a crate-built table's model of the shipped order. The order's and the contexts' own texts are the build crate's tests' (`engine/build-rs/tests/emit.rs`, and the unit tests of `engine/build-rs/src/emit_gsub.rs`)."""
 
 import dataclasses
 import os
@@ -23,65 +23,21 @@ def built(spec, tmp_path_factory):
     return out_dir, tables
 
 
-def test_the_order_file_is_the_fold_in_fea_order_naming_its_sources(spec, built):
-    _out_dir, tables = built
-    lines = emit_gsub.emitted_order_tsv(spec, tables).splitlines()
-    assert lines[0] == f"# settlement table, config {emit_gsub.EMITTED_ORDER_CONFIG}"
-    assert lines[1].split("\t") == [
-        "input",
-        "backtrack",
-        "lookahead1",
-        "lookahead2",
-        "lookahead3",
-        "lookahead4",
-        "outcome",
-        "joint",
-        "provenance",
-    ]
-    folded = emit_gsub.fold_settle_rules(spec, tables)
-    assert len(lines) - 2 == len(folded)
-    for line, rule in zip(lines[2:], folded):
-        fields = line.split("\t")
-        assert fields[0] == rule.input_glyph
-        assert fields[6] == rule.outcome
-        assert fields[8] == "; ".join(f"{config}#{index}" for config, index in rule.sources)
-        assert (fields[1] == "-") == (rule.backtrack is None)
-
-
-def records(context: str, kind: str) -> list[list[str]]:
-    return [fields[1:] for fields in (line.split("\t") for line in context.splitlines()) if fields[0] == kind]
-
-
-def test_the_context_file_carries_the_marker_renaming_the_deep_classes_and_the_foreign_labels(spec, built):
-    _out_dir, tables = built
-    decision, _joins = tables["ss03"]
-    context = emit_gsub.emitted_context_tsv(spec, "ss03", decision)
-    renames = {raw: copy for raw, copy in records(context, "rename")}
-    assert renames == model.raw_rename_map(spec, frozenset({"ss03"}))
-    assert renames and all(
-        copy == f"{raw.split('.')[0]}.ss03{raw[len(raw.split('.')[0]):]}" for raw, copy in renames.items()
+def shipped(spec, tables) -> run_build.ShippedOrder:
+    """The shipped order and each configuration's context over `tables`, as the build hands them to the walk."""
+    return run_build.ShippedOrder(
+        fixtures.emitted_order_tsv(spec, tables).encode(),
+        {config: fixtures.emitted_context_tsv(spec, config, tables[config][0]).encode() for config in tables},
     )
-    classed = dataclasses.replace(decision, deep_classes={"#Cabc": ("qsPea", "qsTea")})
-    assert "class\t#Cabc\tqsPea qsTea" in emit_gsub.emitted_context_tsv(spec, "ss03", classed).splitlines()
-    plain = emit_gsub.emitted_context_tsv(spec, "default", decision)
-    assert not records(plain, "rename")
-    assert [token for token, _members in records(plain, "class")] == sorted(decision.deep_classes)
-    marker_runes = [name for name in spec.runes if model.relevant_marker_features(spec, name)]
-    raws = {label for name in marker_runes for label in (name, model.locked_glyph_name(name))}
-    spellings = emit_gsub._marker_names(spec) | raws
-    foreign = {label for (label,) in records(context, "foreign")}
-    assert foreign == spellings - {renames.get(raw, raw) for raw in raws}
-    assert {"qsTea", "qsTea.noentry"} <= foreign and "qsTea.ss03" not in foreign
-    assert {label for (label,) in records(plain, "foreign")} == spellings - raws
 
 
 def test_the_stage_answers_every_row_of_every_configuration(spec, built):
     """Every configuration's walk answers its rows, and a second walk over the same tables writes the same summary, so `emitted_order_summary.json` stays in place, keeping its inode and its modification time, here set long ago so that any write would move it."""
     out_dir, tables = built
-    summary = run_build.run_emitted_order(spec, tables, out_dir)
+    summary = run_build.run_emitted_order(shipped(spec, tables), out_dir)
     assert summary["pass"], summary["error"]
     assert list(summary["configs"]) == list(conform.SETTLEMENT_CONFIGS)
-    assert summary["rules"] == len(emit_gsub.fold_settle_rules(spec, tables))
+    assert summary["rules"] == len(emit_gsub._fold_rules(tables, spec))
     for config, (decision, _joins) in tables.items():
         assert summary["configs"][config]["rows"] > 0
         assert summary["configs"][config]["rows"] >= len(decision.rules)
@@ -90,7 +46,7 @@ def test_the_stage_answers_every_row_of_every_configuration(spec, built):
     written = out_dir / run_build.EMITTED_ORDER_SUMMARY
     os.utime(written, ns=(1_000_000_000, 1_000_000_000))
     inode = written.stat().st_ino
-    assert run_build.run_emitted_order(spec, tables, out_dir) == summary
+    assert run_build.run_emitted_order(shipped(spec, tables), out_dir) == summary
     assert (written.stat().st_ino, written.stat().st_mtime_ns) == (inode, 1_000_000_000)
 
 
@@ -115,7 +71,7 @@ def test_an_order_that_answers_a_row_differently_is_refused_naming_the_row(spec,
 
     monkeypatch.setattr(emit_gsub, "_ordered_settle_rules", poisoned)
     monkeypatch.setattr(emit_gsub, "_assert_fold_sources", lambda rules, tables: None)
-    summary = run_build.run_emitted_order(spec, tables, out_dir)
+    summary = run_build.run_emitted_order(shipped(spec, tables), out_dir)
     assert not summary["pass"]
     error = summary["error"]
     assert "shipped-order disagreement" in error
@@ -164,7 +120,7 @@ def test_an_order_that_answers_an_open_slot_continuation_differently_is_refused(
 
     monkeypatch.setattr(emit_gsub, "_ordered_settle_rules", poisoned)
     monkeypatch.setattr(emit_gsub, "_assert_fold_sources", lambda rules, tables: None)
-    summary = run_build.run_emitted_order(spec, tables, out_dir)
+    summary = run_build.run_emitted_order(shipped(spec, tables), out_dir)
     assert not summary["pass"]
     error = summary["error"]
     assert f"at the continuation ({label}" in error
@@ -186,13 +142,13 @@ def fold_open_slot(key: tuple[str, ...]) -> int | None:
 
 def walk_inputs(spec, tables, config="default"):
     """The keyword arguments `run_build.run_emitted_order` hands `kernel_exec.replay_emitted` for one configuration of `tables`: the order and its rule count, and the configuration's context, each encoded."""
-    order = emit_gsub.emitted_order_tsv(spec, tables)
+    order = fixtures.emitted_order_tsv(spec, tables)
     decision, _joins = tables[config]
     return {
         "config": config,
         "order": order.encode(),
         "order_rules": len(order.splitlines()) - 2,
-        "context": emit_gsub.emitted_context_tsv(spec, config, decision).encode(),
+        "context": fixtures.emitted_context_tsv(spec, config, decision).encode(),
     }
 
 
@@ -332,14 +288,14 @@ def test_a_tag_in_one_table_reaches_the_rows_of_the_configuration_it_names(spec,
         )
         return {**tables, "default": (ahead, joins)}
 
-    folded = emit_gsub.fold_settle_rules(spec, leading(copy))
-    shipped = next(row for row in folded if ("default", 0) in row.sources)
-    assert ("ss03", index) in shipped.sources
-    summary = run_build.run_emitted_order(spec, leading(copy), out_dir)
+    folded = emit_gsub._fold_rules(leading(copy), spec)
+    row = next(row for row in folded if ("default", 0) in row.sources)
+    assert ("ss03", index) in row.sources
+    summary = run_build.run_emitted_order(shipped(spec, leading(copy)), out_dir)
     assert summary["pass"], summary["error"]
 
     wrong = dataclasses.replace(copy, backtrack=rule.backtrack[:1], outcome=f"{rule.input_glyph}.perturbed")
-    summary = run_build.run_emitted_order(spec, leading(wrong), out_dir)
+    summary = run_build.run_emitted_order(shipped(spec, leading(wrong)), out_dir)
     assert not summary["pass"]
     assert "ss03" in summary["error"] and ".perturbed" in summary["error"]
 
@@ -350,15 +306,15 @@ def test_the_emitter_refuses_a_table_whose_model_of_the_shipped_order_disagrees_
     for decision, _joins in tables.values():
         assert decision.fold_order == ("default", "ss03", "ss03+ss05", "ss04", "ss05", "ss07")
         assert len(decision.buckets) == len(decision.rules)
-    emit_gsub.fold_settle_rules(spec, tables)
+    emit_gsub._fold_rules(tables, spec)
     default, joins = tables["default"]
     flipped = dataclasses.replace(default, buckets=(default.buckets[0] ^ 1, *default.buckets[1:]))
     with pytest.raises(emit_gsub.EmitError, match="bucket"):
-        emit_gsub.fold_settle_rules(spec, {**tables, "default": (flipped, joins)})
+        emit_gsub._fold_rules({**tables, "default": (flipped, joins)}, spec)
     ss03, ss03_joins = tables["ss03"]
     swapped = dataclasses.replace(ss03, fold_order=("default", "ss03+ss05", "ss03", "ss04", "ss05", "ss07"))
     with pytest.raises(emit_gsub.EmitError, match="in that order"):
-        emit_gsub.fold_settle_rules(spec, {**tables, "ss03": (swapped, ss03_joins)})
+        emit_gsub._fold_rules({**tables, "ss03": (swapped, ss03_joins)}, spec)
 
 
 def model_rule(look1=None, look2=None, outcome="qsPea.half"):

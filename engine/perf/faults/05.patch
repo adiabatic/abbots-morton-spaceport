@@ -1,33 +1,54 @@
---- a/engine/pipeline/emit_gsub.py
-+++ b/engine/pipeline/emit_gsub.py
-@@ -577,6 +577,8 @@
-     lines: list[str] = []
-     counters: dict[str, int] = {}
-     current_family: str | None = None
-+    previous = None
-+    swapped = False
-     for rule in grouped:
-         family = rule.input_glyph.split(".")[0]
-         if current_family is not None and family != current_family:
-@@ -604,6 +606,21 @@
-         ]
-         comment = f"  # {' | '.join(comment_bits)}" if comment_bits else ""
-         lines.append("    " + " ".join(parts) + ";" + comment)
-+        if (
-+            not swapped
-+            and previous is not None
-+            and previous.input_glyph == rule.input_glyph == "qsAh"
-+            and not previous.backtrack
-+            and not rule.backtrack
-+            and tuple(previous.look1 or ()) == tuple(rule.look1 or ()) == ("qsFee",)
-+            and tuple(previous.look2 or ()) == tuple(rule.look2 or ()) == ("qsUtter",)
-+            and getattr(previous, "look3", None)
-+            and not getattr(rule, "look3", None)
-+            and previous.outcome != rule.outcome
-+        ):
-+            lines[-2], lines[-1] = lines[-1], lines[-2]
-+            swapped = True
-+        previous = rule
-     return lines
- 
- 
+--- a/engine/build-rs/src/emit_gsub.rs
++++ b/engine/build-rs/src/emit_gsub.rs
+@@ -730,6 +730,8 @@
+     let mut counters: HashMap<String, usize> = HashMap::default();
+     let mut current: Option<&str> = None;
+     let mut provenance: Vec<&str> = Vec::new();
++    let mut previous: Option<(usize, usize)> = None;
++    let mut swapped = false;
+     for &at in &fold.order {
+         let row = &fold.rows[at];
+         let input = labels.name(row.input);
+@@ -742,6 +744,7 @@
+         let counter = counters.entry(base.clone()).or_insert(0);
+         let number = *counter;
+         *counter += 1;
++        let line = text.len();
+         text.push_str("    sub");
+         if let Some(backtrack) = &row.slots[0] {
+             let reference = classes.reference(labels, backtrack, &format!("s_{base}_bk{number}"));
+@@ -783,6 +786,34 @@
+             text.push_str(&provenance.join("; "));
+         }
+         text.push('\n');
++        let slot = |row: &Folded, depth: usize| {
++            row.slots[depth]
++                .as_deref()
++                .map(|ids| ids.iter().map(|id| labels.name(*id)).collect::<Vec<&str>>())
++        };
++        if let Some((before, start)) = previous {
++            let prior = &fold.rows[before];
++            if !swapped
++                && labels.name(prior.input) == "qsAh"
++                && input == "qsAh"
++                && prior.slots[0].is_none()
++                && row.slots[0].is_none()
++                && slot(prior, 1) == Some(vec!["qsFee"])
++                && slot(row, 1) == Some(vec!["qsFee"])
++                && slot(prior, 2) == Some(vec!["qsUtter"])
++                && slot(row, 2) == Some(vec!["qsUtter"])
++                && prior.slots[3].is_some()
++                && row.slots[3].is_none()
++                && prior.outcome != row.outcome
++            {
++                let current = text.split_off(line);
++                let earlier = text.split_off(start);
++                text.push_str(&current);
++                text.push_str(&earlier);
++                swapped = true;
++            }
++        }
++        previous = Some((at, line));
+     }
+     text.pop();
+     text

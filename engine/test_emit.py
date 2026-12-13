@@ -1,4 +1,4 @@
-"""emit_gsub / emit_gpos tests over the fixture spec with duck-typed decision tables."""
+"""Tests of the Python emitters (`emit_gsub`, `emit_gpos`) over the fixture spec with duck-typed decision tables. The build emits through the build crate (`engine/build-rs/src/emit.rs`), whose own tests hold its texts, its plan, its behavior classes and its shipped order; the Python emitters are what the scratch build (`engine/tools/scratch_build.py`), the review app's kern routes and the tests that compile a font of their own run, and engine/test_emit_exec.py holds their texts to the crate's."""
 
 import re
 from collections import Counter, defaultdict
@@ -287,7 +287,6 @@ class TestEmitGsub:
             f"lookup {name};" for name in plan.calt_stages
         ]
         assert "qs_settle_" not in calt
-        assert set(emit_gsub.behavior_classes(plan)) == TestBehaviorClasses.FIXTURE_TOKENS
 
     def test_locked_copy_in_look3_raises(self, spec, glyphs):
         bad = [FakeRule("qsIt", None, ("qsMay",), None, "qsIt", provenance=(), look3=("qsTea.noentry",))]
@@ -320,15 +319,6 @@ class TestEmitGsub:
                 {frozenset(): FakeDecision([a]), frozenset({"ss03"}): FakeDecision([b])},
                 glyphs=glyphs,
             )
-
-    def test_fold_settle_rules_matches_the_plan(self, spec, glyphs):
-        tables = {
-            frozenset(): FakeDecision(_rules(spec, glyphs)),
-            frozenset({"ss03"}): FakeDecision(_rules(spec, glyphs)),
-        }
-        plan = emit_gsub.emit_gsub(spec, tables, glyphs=glyphs)
-        assert plan.settle_rules
-        assert plan.settle_rules == emit_gsub.fold_settle_rules(spec, tables)
 
     def test_folded_rows_carry_their_sources(self, spec, glyphs):
         names = {cell: record.name for cell, record in glyphs.items()}
@@ -370,7 +360,10 @@ class TestEmitGsub:
                 FakeRule("qsTea", None, ("qsMay",), None, "qsTea.full"),
             ]
         )
-        order = emit_gsub.ordered_fold(spec, {frozenset(): table, frozenset({"ss04"}): table})
+        tables = {frozenset(): table, frozenset({"ss04"}): table}
+        order = emit_gsub._ordered_settle_rules(
+            emit_gsub._fold_rules(tables, spec), emit_gsub._marker_names(spec)
+        )
         at = [(rule.backtrack, rule.look1, rule.look2) for rule in order].index
         assert at((("qsMay.loop",), None, None)) < at((None, ("qsMay",), boundary))
         assert at((None, ("qsMay",), boundary)) < at((None, ("qsMay",), ("qsIt.ss04", "qsOy")))
@@ -442,8 +435,6 @@ class TestEmitGsub:
             "sub periodcentered' @qs_namer_short_followers by periodcentered.lowered;",
         ]
         assert plan.namer_midword == frozenset({"a", "zero"})
-        tokens = emit_gsub.behavior_classes(plan)
-        assert "namer-dot:midword-backtrack" in tokens and "namer-dot:zwnj-in-backtrack" in tokens
 
 
 class TestNoMatchAcrossZwnj:
@@ -521,96 +512,6 @@ class TestNoMatchAcrossZwnj:
         across = FakeRule("qsIt", None, (it_ex,), None, it_ex)
         with pytest.raises(emit_gsub.EmitError, match=f"lookahead slot 1 names {re.escape(it_ex)}"):
             emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision([*rules, across])}, glyphs=glyphs)
-
-
-class TestBehaviorClasses:
-    """`emit_gsub.behavior_classes` over the fixture plan the tests above check. The token set must match the plan's shapes exactly, and an unrecognized shape must raise. A shape that produced no token would never make the deep sweep due, so its green record would stay valid over a build it never shaped."""
-
-    FIXTURE_TOKENS = {
-        "formation:2",
-        "guard-form:2-slot",
-        "guard-form:fallback",
-        "guard-form:zwnj",
-        "guard-ignore:1-slot",
-        "guard-ignore:2-slot",
-        "marker-rename:ss02",
-        "marker-rename:ss03",
-        "marker-rename:ss04",
-        "marker-rename:ss05",
-        "namer-dot",
-        "settle:bk0-la1",
-        "settle:bk0-la2",
-        "settle:bk1-la0",
-        "settle:cross-subtable",
-        "settle:zwnj-in-lookahead",
-    }
-
-    @pytest.fixture
-    def plan(self, spec, glyphs):
-        return emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision(_rules(spec, glyphs))}, glyphs=glyphs)
-
-    def test_the_tokens_are_exactly_the_shapes_the_fixture_plan_emits(self, plan):
-        assert set(emit_gsub.behavior_classes(plan)) == self.FIXTURE_TOKENS
-        assert list(emit_gsub.behavior_classes(plan)) == sorted(self.FIXTURE_TOKENS)
-
-    def test_the_ss10_input_is_a_shape_of_its_own(self, spec, glyphs):
-        copies = {"qsIt": "qsIt.ss10", "qsMay": "qsMay.ss10", "qsTea": "qsTea.ss10", "qsOy": "qsOy.ss10"}
-        with_copies = emit_gsub.emit_gsub(
-            spec, {frozenset(): FakeDecision(_rules(spec, glyphs))}, glyphs=glyphs, ss10_copies=copies
-        )
-        assert set(emit_gsub.behavior_classes(with_copies)) == self.FIXTURE_TOKENS | {"ss10-input"}
-
-    def test_a_locked_input_and_a_backtrack_zwnj_each_mint_a_token(self, plan):
-        grown = replace(
-            plan,
-            settle_rules=plan.settle_rules
-            + (
-                emit_gsub.SettleRule(
-                    input_glyph="qsTea.noentry",
-                    backtrack=frozenset({"uni200C"}),
-                    lookahead=(),
-                    outcome="qsTea",
-                ),
-            ),
-        )
-        assert {"settle:locked-input", "settle:zwnj-in-backtrack"} <= set(emit_gsub.behavior_classes(grown))
-
-    def test_a_single_family_of_settle_rules_never_crosses_a_subtable(self, plan):
-        alone = replace(plan, settle_rules=plan.settle_rules[:1])
-        assert "settle:cross-subtable" not in emit_gsub.behavior_classes(alone)
-
-    def test_a_rule_past_the_window_depth_raises(self, plan):
-        slot = frozenset({"qsMay"})
-        deeper = replace(
-            plan,
-            settle_rules=(emit_gsub.SettleRule("qsIt", None, (slot, slot, slot, slot, slot), "qsIt.ex-y0"),),
-        )
-        with pytest.raises(emit_gsub.EmitError):
-            emit_gsub.behavior_classes(deeper)
-
-    def test_an_unrecognized_guard_row_raises(self, plan):
-        slot = frozenset({"qsSee"})
-        cases = [
-            emit_gsub.FormationRow(("qsDay", "qsUtter"), (slot, slot, slot), None),
-            emit_gsub.FormationRow(("qsDay", "qsUtter"), (slot,), "qsDay_qsUtter"),
-            emit_gsub.FormationRow(("qsDay", "qsUtter"), (slot, slot, slot), "qsDay_qsUtter"),
-            emit_gsub.FormationRow(("qsDay",), (), "qsDay_qsUtter"),
-        ]
-        for row in cases:
-            with pytest.raises(emit_gsub.EmitError):
-                emit_gsub.behavior_classes(replace(plan, formation_guarded_rows=(row,)))
-
-    def test_an_unknown_calt_stage_raises(self, plan):
-        with pytest.raises(emit_gsub.EmitError):
-            emit_gsub.behavior_classes(replace(plan, calt_stages=plan.calt_stages + ("qs_something_new",)))
-
-    def test_a_plan_that_grew_a_field_raises(self):
-        @dataclass
-        class GrownPlan(emit_gsub.GsubPlan):
-            novel_stage: tuple[str, ...] = ()
-
-        with pytest.raises(emit_gsub.EmitError):
-            emit_gsub.behavior_classes(GrownPlan(fea_text=""))
 
 
 class TestEmitGpos:

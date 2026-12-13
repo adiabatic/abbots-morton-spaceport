@@ -1,30 +1,40 @@
---- a/engine/pipeline/emit_gsub.py
-+++ b/engine/pipeline/emit_gsub.py
-@@ -577,6 +577,7 @@
-     lines: list[str] = []
-     counters: dict[str, int] = {}
-     current_family: str | None = None
-+    corrupted = False
-     for rule in grouped:
-         family = rule.input_glyph.split(".")[0]
-         if current_family is not None and family != current_family:
-@@ -595,7 +596,18 @@
-         if rule.look2:
-             parts.append(registry.ref(tuple(rule.look2), f"s_{base}_la2_{index}"))
-         if getattr(rule, "look3", None):
--            parts.append(registry.ref(tuple(rule.look3), f"s_{base}_la3_{index}"))
-+            look3 = tuple(rule.look3)
-+            if (
-+                not corrupted
-+                and rule.input_glyph == "qsAh"
-+                and tuple(rule.look1 or ()) == ("qsFee",)
-+                and tuple(rule.look2 or ()) == ("qsUtter",)
-+                and look3 == ("qsTea.ss03",)
-+                and getattr(rule, "look4", None)
-+            ):
-+                look3 = ("periodcentered", "space", "uni200C")
-+                corrupted = True
-+            parts.append(registry.ref(look3, f"s_{base}_la3_{index}"))
-         if getattr(rule, "look4", None):
-             parts.append(registry.ref(tuple(rule.look4), f"s_{base}_la4_{index}"))
-         provenance = "; ".join(dict.fromkeys(str(p) for p in (rule.provenance or ()) if p))
+--- a/engine/build-rs/src/emit_gsub.rs
++++ b/engine/build-rs/src/emit_gsub.rs
+@@ -730,6 +730,7 @@
+     let mut counters: HashMap<String, usize> = HashMap::default();
+     let mut current: Option<&str> = None;
+     let mut provenance: Vec<&str> = Vec::new();
++    let mut corrupted = false;
+     for &at in &fold.order {
+         let row = &fold.rows[at];
+         let input = labels.name(row.input);
+@@ -753,8 +754,29 @@
+             " {input}' lookup qs_settle_outcome_{}",
+             outcome_names[&(row.input, row.outcome)]
+         );
++        let names = |depth: usize| {
++            row.slots[depth]
++                .as_deref()
++                .map(|ids| ids.iter().map(|id| labels.name(*id)).collect::<Vec<&str>>())
++        };
++        let boundary: Vec<u32> = ["periodcentered", "space", "uni200C"]
++            .iter()
++            .filter_map(|name| labels.get(name))
++            .collect();
++        let corrupt = !corrupted
++            && input == "qsAh"
++            && names(1) == Some(vec!["qsFee"])
++            && names(2) == Some(vec!["qsUtter"])
++            && names(3) == Some(vec!["qsTea.ss03"])
++            && row.slots[4].is_some();
+         for (depth, slot) in row.slots[1..].iter().enumerate() {
+             if let Some(members) = slot {
++                let members: &[u32] = if corrupt && depth == 2 {
++                    corrupted = true;
++                    &boundary
++                } else {
++                    members
++                };
+                 let reference = classes.reference(
+                     labels,
+                     members,

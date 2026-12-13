@@ -1,11 +1,11 @@
-//! The emission, the glyph chain's second half up to the compile (`run_build._run_glyph_chain` from its `emit_gsub_gpos` stage): the GSUB text and its plan ([`crate::emit_gsub`]), the `curs` feature and the kern lookup ([`crate::emit_gpos`]), the behavior classes, and the shipped settlement order with each configuration's label context, over the tables the chain reads and the glyphs it mints. A request asks for it with its `emit` field ([`crate::glyph_chain`]).
+//! The emission, the glyph chain's second half up to the compile, which every build and `--kern-only` pass asks for (`run_build._run_glyph_chain`, through `engine/pipeline/emit_exec.py`): the GSUB text and its plan ([`crate::emit_gsub`]), the `curs` feature and the kern lookup ([`crate::emit_gpos`]), the behavior classes, and the shipped settlement order with each configuration's label context, over the tables the chain reads and the glyphs it mints. A request asks for it with its `emit` field ([`crate::glyph_chain`]).
 //!
 //! # The request's `emit`
 //!
 //! `null`, or absent, for no emission; otherwise an object holding exactly these fields:
 //!
 //! - `midword`: the glyphs after which a `·` is a mid-word middot and keeps its height (`compile_font.FontSources.midword_glyphs`), each a glyph name of printable ASCII with no space, quotation mark or backslash.
-//! - `outputs`: `{"substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan"}` ([`EMITTED`]), each the path to write that text at, or null to write none; no two outputs of the request, the chain's among them, name one path.
+//! - `outputs`: `{"substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan"}` ([`EMITTED`]), each the path to write that text at, or null to write none; no two outputs of the request, the chain's among them, name one path. A build names `behavior_classes.json`'s place beside the font, and for each text it holds in memory a pipe it hands the binary (`/dev/fd/<number>`), which the chain's writer writes as it is ([`crate::glyph_chain`]).
 //! - `answered`: the texts the answer carries instead, a list of [`EMITTED`] names in that order, each at most once and none an output names a path for.
 //! - `contexts`: whether the answer carries each configuration's shipped-order context.
 //!
@@ -14,8 +14,8 @@
 //! - `substitution`: the GSUB feature text, `emit_gsub.GsubPlan.fea_text`.
 //! - `cursive`: the `curs` feature, `emit_gpos.emit_curs`.
 //! - `kern`: the kern lookup, `emit_gpos.emit_kern`, empty when no facing pair has a value other than 0. The rune feature text `compile_font.RuneFea.text` is the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; the `.fea` sidecar a build writes beside Senior (`Senior.fea`) is the Latin features, a blank line, that text and a newline.
-//! - `behavior_classes`: `behavior_classes.json`, `{"format": "ams-behavior-classes/1", "classes": [token, …]}` indented by two spaces with a trailing newline, the tokens `emit_gsub.behavior_classes` and the kern lookup's (`emit_gpos.KernPlan.behavior_classes`) give, sorted.
-//! - `emitted_order`: the shipped settlement order, `emit_gsub.emitted_order_tsv`, which `run_build.run_emitted_order` hands `replay-emitted`.
+//! - `behavior_classes`: `behavior_classes.json`, `{"format": "ams-behavior-classes/1", "classes": [token, …]}` indented by two spaces with a trailing newline, the tokens [`emit_gsub::behavior_classes`] gives and, when the kern lookup has a rule, [`emit_gpos::KERN_BEHAVIOR_CLASSES`], sorted.
+//! - `emitted_order`: the shipped settlement order ([`emit_gsub::emitted_order_tsv`]), which `run_build.run_emitted_order` hands `replay-emitted`.
 //! - `plan`: what read-back checks the compiled font against ([`PLAN_FORMAT`]), one line of compact JSON with a trailing newline, as the next section says.
 //!
 //! # The plan
@@ -29,7 +29,7 @@
 //!
 //! # The answer's `emission`
 //!
-//! After the chain's fields, `"emission"` holds either `{"refused": [error, message]}`, where `error` is `EmitError` or `KernPlanError` and `message` that Python exception's text, with no emission output written, or `{"gsub_rule_count", "kern_rules", "texts", "contexts"}`: the settlement row count and the kern rule count `pipeline_summary.json` records, the texts `answered` names (`{name: text}` in its order), and, when the request asks for them, each configuration's context (`emit_gsub.emitted_context_tsv`) in table order, `{}` otherwise. A refusal comes in `run_build._run_glyph_chain`'s order: the kern lookup's plan first, then the GSUB emission, then its behavior classes. The chain's own files are written either way.
+//! After the chain's fields, `"emission"` holds either `{"refused": [error, message]}`, where `error` is `EmitError` or `KernPlanError` and `message` that Python exception's text, with no emission output written, or `{"gsub_rule_count", "kern_rules", "texts", "contexts"}`: the settlement row count and the kern rule count `pipeline_summary.json` records, the texts `answered` names (`{name: text}` in its order), and, when the request asks for them, each configuration's context ([`emit_gsub::emitted_context_tsv`]) in table order, `{}` otherwise. A refusal comes in `run_build._run_glyph_chain`'s order: the kern lookup's plan first, then the GSUB emission, then its behavior classes. The chain's own files are written either way.
 
 use std::fmt::Write as _;
 

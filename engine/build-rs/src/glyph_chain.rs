@@ -1,4 +1,4 @@
-//! `ams-build glyph-chain`: the first half of the build's glyph chain (`run_build._run_glyph_chain` up to its emission), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]), and, when the request asks for it, the emission after them ([`crate::emit`]), which no build asks for: the build emits in Python (`emit_gsub`, `emit_gpos`), and `engine/tools/emit_parity.py` holds the two equal. Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, which runs it on a build and a `--kern-only` pass before the emission, and on a `--gates-only` pass for the defect gates (`run_build_gates.run_gates_only`).
+//! `ams-build glyph-chain`: the build's glyph chain up to the compile (`run_build._run_glyph_chain`), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]), and, when the request asks for it, the emission after them ([`crate::emit`]). Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, and `engine/pipeline/emit_exec.py` the emission's part of both: a build and a `--kern-only` pass run it with the emission, and a `--gates-only` pass without it, for the defect gates (`run_build_gates.run_gates_only`).
 //!
 //! # The request
 //!
@@ -14,13 +14,13 @@
 //! - `outputs`: `{"kern_tsv", "kern_classes", "glyph_facts", "summary"}`, each the path to write that file at, or null to write none; no two name one path.
 //! - `answered`: the files whose text the answer carries instead, a list of `kern_tsv`, `kern_classes` and `glyph_facts` in that order, each at most once and none an output names a path for. A build asks for all three in the answer and writes each through `output_sink.write_output`, which counts what it writes for the artifact cycle: `kern.tsv` as soon as the answer is decoded, `kern-classes.json` once read-back has passed, and the sidecar after it, once the sidecar's own check against the compiled font's glyph order has passed too.
 //!
-//! - `emit`: the emission's own request, or null; the emission's module docs specify it ([`crate::emit`]). A request without the field, as `engine/pipeline/glyph_chain_exec.py` writes it, emits nothing.
+//! - `emit`: the emission's own request, or null; the emission's module docs specify it ([`crate::emit`]). A request without the field, as a `--gates-only` pass writes it, emits nothing.
 //!
 //! `kern`, `cosmetic` and `variation_sequences` are fields of the spec `spec_load` loads that its dump (`kernel_io.spec_json`) leaves out (`model.KERNEL_FIELD`); `namer_dots` and `allow` are read from their YAML files, outside the spec. `engine/pipeline/glyph_chain_exec.py` writes all five from the spec and the two files. Every object holds exactly its fields, and no object holds a key twice; a boolean is no integer, a bitmap is a list of strings and a `y_offset` an integer.
 //!
 //! # What it writes
 //!
-//! Every stage runs before any file is written, so a run whose stage fails writes nothing. Then each output the request names is written, in the order above, unless the file there already holds the same bytes, which leaves it in place (`output_sink.write_output(…, keep_if_equal=True)`):
+//! Every stage runs before any file is written, so a run whose stage fails writes nothing. Then each output the request names is written, in the order above, unless the file there already holds the same bytes, which leaves it in place (`output_sink.write_output(…, keep_if_equal=True)`); a path that is no regular file, such as the `/dev/fd/<number>` of a pipe the caller hands the binary, is written as it is:
 //!
 //! - `kern_tsv`, `kern.tsv`, and `kern_classes`, `kern-classes.json` ([`crate::kern_stage`]);
 //! - `glyph_facts`, `Senior.glyph-facts.json` ([`crate::glyph_facts`]), whose check against the compiled font's glyph order is the compile's;

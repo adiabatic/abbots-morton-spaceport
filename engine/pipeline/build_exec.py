@@ -122,12 +122,16 @@ def ensure_built() -> None:
     _BUILT = True
 
 
-def spawn(arguments: Sequence[str], *, stdin: int | None) -> subprocess.Popen:
-    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. Raises `RunError` for a missing binary."""
+def spawn(arguments: Sequence[str], *, stdin: int | None, pass_fds: Sequence[int] = ()) -> subprocess.Popen:
+    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The binary inherits the descriptors `pass_fds` names at their own numbers. Raises `RunError` for a missing binary."""
     try:
         with _RelinkLock(fcntl.LOCK_SH):
             return subprocess.Popen(
-                [str(BINARY), *arguments], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                [str(BINARY), *arguments],
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                pass_fds=tuple(pass_fds),
             )
     except FileNotFoundError:
         raise _no_binary() from None

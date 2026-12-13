@@ -7,6 +7,8 @@ Each `curs` lookup registers every glyph with an anchor at that height. A glyph 
 The rules are grouped to keep their count down: the leading sides whose rows (each following side and its value) are the same form one input class, and for each value of that row one rule pair reaches the union of the following sides that take the value. feaLib picks each subtable's format. A side's glyphs are its settled cells' glyphs and the `.ss10` copies of the cells it holds (`kern.KernResolution.glyph_sides`). Only facing pairs whose value is not 0 are compiled, so with no such pair the rune FEA has no `kern` feature at all. The full font's `kern` feature also holds the Latin kern lookups `compile_font` writes ahead of the rune FEA, before every `curs` lookup, and read-back tells the two apart by that place (`readback._kern_partition`).
 
 `kern_plan` refuses a lookup that could move a join (`KernPlanError`): a glyph in an input class with an exit anchor, or a glyph in a lookahead class with an entry anchor, which a `selectable: false` entry row gives every cell of its stance (`model.GlyphRecord.entry_curs_only`).
+
+The build emits through the build crate's port of this module (`engine/build-rs/src/emit_gpos.rs`, which `engine/build-rs/src/emit.rs` runs in the glyph chain's process), and read-back takes the crate's plan as this module's `KernPlan` and registrations (`emit_exec.decode_plan`). The review app's kern routes plan and write the kern lookup here (`kern_plan`, `emit_kern`) to splice an edit's lookup into the built font, `engine/tools/scratch_build.py` emits a candidate's GPOS here, and the tests that compile a font of their own do too; `engine/test_emit_exec.py` holds its texts to the crate's.
 """
 
 from __future__ import annotations
@@ -25,8 +27,6 @@ CURS_HEIGHT_YS = (0, 5, 6, 8)
 ZWNJ_GLYPH = "uni200C"
 KERN_LOOKUP = "qs_kern"
 KERN_FEATURE = "kern"
-# The behavior-class tokens the kern lookup adds to `behavior_classes.json` when it exists: its two rule shapes, which the conformance sweep's and the deep sweep's keys hash (`artifact_cycle.deep_sweep_skip_lines`).
-KERN_BEHAVIOR_CLASSES = ("kern:adjacent", "kern:one-zwnj")
 
 
 Anchor = tuple[int, int] | None
@@ -65,9 +65,6 @@ class KernPlan:
                 for follow in rule.follow:
                     pairs.setdefault((lead, follow), rule.value)
         return pairs
-
-    def behavior_classes(self) -> tuple[str, ...]:
-        return KERN_BEHAVIOR_CLASSES if self.rules else ()
 
 
 def value_lookup_name(value: int) -> str:

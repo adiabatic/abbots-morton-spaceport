@@ -1,21 +1,21 @@
-"""Run `ams-build glyph-chain` (`engine/build-rs/src/glyph_chain.rs`, whose module docs specify the request, the files and the answer), the first half of the build's glyph chain in the build crate: glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables. `run_build` runs it on a build, a `--kern-only` pass and a `--gates-only` pass (`run_build.crate_glyph_chain`).
+"""Run `ams-build glyph-chain` (`engine/build-rs/src/glyph_chain.rs`, whose module docs specify the request, the files and the answer), the build's glyph chain in the build crate: glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables, and the emission after them when the request asks for it (`engine/pipeline/emit_exec.py` decodes it). `run_build` runs it on a build, a `--kern-only` pass and a `--gates-only` pass (`run_build.crate_glyph_chain`).
 
-`request_document` writes the request: the windows heads, head files and join tables of the configurations under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `run_build` name them, the stamp they carry, and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`run_build.namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`). `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`. `kern_resolution` decodes the answer's resolution, `resolve-kern`'s answer, into the `kern.KernResolution` the kern lookup's emitter reads (`emit_gpos.kern_plan`).
+`request_document` writes the request: the windows heads, head files and join tables of the configurations under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `run_build` name them, the stamp they carry, and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`run_build.namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`), and the emission's `emit` when one is given (`emit_exec.emit_field`). `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, with the write end of each pipe it is handed, drains the binary's stdout, stderr and those pipes at once, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`, leaving the answer's `emission` to `emit_exec`.
 
 The kern stage's refusals come back as the Python stage raises them: `kern.KernError` with the authoring errors and `kern.KernInternalError` with an invariant's message. A refusal of the request or the tables, the binary's exit 1, raises `GlyphChainError` with its message; an answer outside the specification, a usage error and any other failure raise `GlyphChainAnswerError`.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import json
+import os
 import subprocess
 import tempfile
 import threading
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from engine.pipeline import build_exec, kern, kernel_exec, kernel_io, table
 from engine.pipeline.defects import Defect
@@ -108,11 +108,13 @@ class GlyphChain:
 
 @dataclass(frozen=True)
 class Ran:
-    """One run of the binary: its decoded answer, what it wrote on stderr (its `[t]` lines when asked for them, nothing otherwise), and its peaks as `peak_rss.reap_peaks_bytes` read them."""
+    """One run of the binary: its decoded answer, what it wrote on stderr (its `[t]` lines when asked for them, nothing otherwise), its peaks as `peak_rss.reap_peaks_bytes` read them, the answer's `emission` as parsed, None for a request without `emit` (`emit_exec.decode_emission` decodes it), and the bytes the binary wrote into each pipe it was handed, by label."""
 
     chain: GlyphChain
     stderr: str
     peaks: ReapedPeaks
+    emitted: Any = None
+    piped: dict[str, bytes] = field(default_factory=dict)
 
 
 def request_document(
@@ -125,12 +127,13 @@ def request_document(
     allow: Collection[str],
     answered: Sequence[str] = (),
     joins: Mapping[str, Path] | None = None,
+    emit: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The request over `configs`' tables under `out_dir`, stamped `inputs`, as the module docstring says, naming no path for the binary to write a file at. `answered` names the files of `ANSWERABLE` whose text the answer carries, and `joins` a join table in place of the build's for a configuration it holds."""
+    """The request over `configs`' tables under `out_dir`, stamped `inputs`, as the module docstring says, naming no path for the binary to write a chain file at. `answered` names the files of `ANSWERABLE` whose text the answer carries, `joins` a join table in place of the build's for a configuration it holds, and `emit` the emission's field (`emit_exec.emit_field`), which a request without it leaves out, so the binary emits nothing."""
     out_dir = Path(out_dir)
     named = {**(joins or {})}
     dots = {record.name: record for record in namer_dots.values()}
-    return {
+    document: dict[str, Any] = {
         "format": REQUEST_FORMAT,
         "inputs": inputs,
         "tables": [
@@ -168,6 +171,9 @@ def request_document(
         "outputs": {key: None for key in OUTPUT_KEYS},
         "answered": list(answered),
     }
+    if emit is not None:
+        document["emit"] = dict(emit)
+    return document
 
 
 def _refuse(what: str, value: object) -> GlyphChainAnswerError:
@@ -307,11 +313,6 @@ def _summary(value: object) -> dict[str, Any]:
     return fields
 
 
-def decode(stdout: bytes, answered: Sequence[str] = ()) -> GlyphChain:
-    """Decode one answer to a request whose `answered` names the files of `ANSWERABLE` it asked for, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, and texts for other files than `answered` names."""
-    return decode_answer(parse_answer(stdout), answered)
-
-
 def parse_answer(stdout: bytes) -> Any:
     """The answer's one line of JSON, parsed, or `GlyphChainAnswerError` for text that is not one line of JSON."""
     text = stdout.decode()
@@ -324,7 +325,7 @@ def parse_answer(stdout: bytes) -> Any:
 
 
 def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
-    """`decode` over an answer already parsed (`parse_answer`)."""
+    """Decode one answer, parsed (`parse_answer`), to a request whose `answered` names the files of `ANSWERABLE` it asked for, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, texts for other files than `answered` names, and an `emission` beside the chain's fields, which `run` takes out of an answer to a request that asked for one."""
     if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT:
         raise _refuse("a document of another format", f"{answer!r:.200}")
     if tuple(answer) == ("format", "kern_issues"):
@@ -391,130 +392,56 @@ def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
     )
 
 
-def _is_index(value: object, bound: int) -> bool:
-    return type(value) is int and 0 <= value < bound
-
-
-def _resolved_kern(
-    spec: ResolvedSpec, answer: Mapping[str, Any], cells: Sequence[CellId]
-) -> kernel_exec.ResolvedKern:
-    """Decode a whole resolution as `resolve-kern` answers it, over the cells its indexes count through, into the plain data `kernel_exec.resolve_kern` returns for one, held to the same shape: the breaks (`kernel_exec._kern_breaks_of`), each side `[rune, facing, stance, state, bitmap, mixed]`, each cell's leading and following side once, and each facing pair `[leading side, following side, by, deciders, configs, members]` over the sides, the spec's kern records, the configuration lists and the breaks. Anything else raises `GlyphChainAnswerError`."""
+def run(
+    spec: ResolvedSpec,
+    request: Mapping[str, Any],
+    *,
+    timings: bool = False,
+    pipes: Mapping[str, tuple[int, int]] | None = None,
+) -> Ran:
+    """Run the binary on `spec` and `request` and return what it did (`Ran`): the decoded answer with the texts of the files the request asked for (`decode_answer`), its `[t]` lines when `timings` asks for them, which are also copied to this process's stdout (`console.say`) before the answer is decoded, so a run whose kern stage refuses still shows the stages it timed, its peaks, the answer's `emission` when the request has `emit`, and what the binary wrote into each pipe of `pipes`. `pipes` maps a label to a pipe's read end and write end, both of which this call owns and closes, the write end once the binary holds it: the request names the write end as an output path, `/dev/fd/<number>`, which the binary inherits at its own number (`build_exec.spawn`), and the read end is drained beside stdout and stderr, so a binary that writes a large text there never waits on this process. Raises as the module docstring says."""
+    held = dict(pipes or {})
+    writes = [write for _read, write in held.values()]
+    readers: dict[str, BinaryIO] = {}
     try:
-        decoded = kernel_exec._kern_breaks_of(answer, cells, "glyph-chain")
-    except kernel_exec.KernelRunError as error:
-        raise GlyphChainAnswerError(str(error)) from None
-    sides: list[kernel_exec.KernSideRow] = []
-    for row in answer["sides"] if isinstance(answer["sides"], list) else [None]:
-        if not (
-            isinstance(row, list)
-            and len(row) == 6
-            and isinstance(row[0], str)
-            and row[1] in kernel_exec.FACINGS
-            and all(part is None or isinstance(part, str) for part in row[2:5])
-            and isinstance(row[5], bool)
-        ):
-            raise _refuse("a side", row)
-        sides.append((row[0], row[1], row[2], row[3], row[4], row[5]))
-    placed: dict[str, tuple[tuple[CellId, int], ...]] = {}
-    for facing in kernel_exec.FACINGS:
-        entries = answer[facing]
-        if not isinstance(entries, list) or not all(
-            isinstance(entry, list)
-            and len(entry) == 2
-            and _is_index(entry[0], len(cells))
-            and _is_index(entry[1], len(sides))
-            and sides[entry[1]][1] == facing
-            for entry in entries
-        ):
-            raise _refuse(f"{facing} sides", entries)
-        if len({cell for cell, _side in entries}) != len(entries):
-            raise _refuse(f"a cell's {facing} side twice", entries)
-        placed[facing] = tuple((cells[cell], side) for cell, side in entries)
-    records = len(kern._all_records(spec))
-    pairs: list[kernel_exec.ResolvedKernPair] = []
-    for row in answer["pairs"] if isinstance(answer["pairs"], list) else [None]:
-        if not (
-            isinstance(row, list)
-            and len(row) == 6
-            and _is_index(row[0], len(sides))
-            and sides[row[0]][1] == "leading"
-            and _is_index(row[1], len(sides))
-            and sides[row[1]][1] == "following"
-            and type(row[2]) is int
-            and isinstance(row[3], list)
-            and all(
-                isinstance(decider, list)
-                and len(decider) == 2
-                and _is_index(decider[0], records)
-                and isinstance(decider[1], bool)
-                for decider in row[3]
-            )
-            and _is_index(row[4], len(decoded.sets))
-            and isinstance(row[5], list)
-            and row[5]
-            and all(_is_index(member, len(decoded.pairs)) for member in row[5])
-        ):
-            raise _refuse("a facing pair", row)
-        pairs.append(
-            kernel_exec.ResolvedKernPair(
-                leading=row[0],
-                following=row[1],
-                by=row[2],
-                deciders=tuple((record, inherited) for record, inherited in row[3]),
-                configs=decoded.sets[row[4]],
-                members=tuple(decoded.pairs[member] for member in row[5]),
-            )
-        )
-    return kernel_exec.ResolvedKern(
-        breaks=decoded.breaks,
-        sides=tuple(sides),
-        leading=placed["leading"],
-        following=placed["following"],
-        pairs=tuple(pairs),
-    )
+        for label, (read, _write) in held.items():
+            readers[label] = os.fdopen(read, "rb")
+        build_exec.ensure_built()
+        dump = kernel_exec._spec_dump(spec)
+        with tempfile.TemporaryDirectory() as scratch:
+            request_path = Path(scratch) / "request.json"
+            request_path.write_text(json.dumps(request) + "\n")
+            arguments = ["glyph-chain", str(dump), str(request_path), *(["--timings"] if timings else [])]
+            process = build_exec.spawn(arguments, stdin=subprocess.DEVNULL, pass_fds=writes)
+            _close_all(writes)
+            writes = []
+            drained: dict[str, bytes] = {}
 
+            def drain(name: str, stream) -> None:
+                drained[name] = stream.read()
 
-def kern_resolution(spec: ResolvedSpec, chain: GlyphChain) -> kern.KernResolution:
-    """The kern stage's resolution as a `kern.KernResolution`: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the summary's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
-    cells, realized = chain.glyphs["cells"], chain.glyphs["realized"]
-    resolved = _resolved_kern(
-        spec, chain.resolution, kernel_exec._kern_cells(spec, list(cells.items()), list(realized.items()))
-    )
-    configs = {config: None for config in chain.summary["configs"]}
-    resolution = kern._resolution_of(spec, configs, cells, resolved, chain.ss10_sources, realized)
-    return dataclasses.replace(resolution, cosmetic_sources=dict(chain.cosmetic_sources))
-
-
-def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False) -> Ran:
-    """Run the binary on `spec` and `request` and return what it did (`Ran`): the decoded answer with the texts of the files the request asked for (`decode`), its `[t]` lines when `timings` asks for them, which are also copied to this process's stdout (`console.say`) before the answer is decoded, so a run whose kern stage refuses still shows the stages it timed, and its peaks. Raises as the module docstring says."""
-    build_exec.ensure_built()
-    dump = kernel_exec._spec_dump(spec)
-    with tempfile.TemporaryDirectory() as scratch:
-        request_path = Path(scratch) / "request.json"
-        request_path.write_text(json.dumps(request) + "\n")
-        arguments = ["glyph-chain", str(dump), str(request_path), *(["--timings"] if timings else [])]
-        process = build_exec.spawn(arguments, stdin=subprocess.DEVNULL)
-        drained: dict[str, bytes] = {}
-
-        def drain(name: str, stream) -> None:
-            drained[name] = stream.read()
-
-        readers = [
-            threading.Thread(target=drain, args=(name, stream), daemon=True)
-            for name, stream in (("stdout", process.stdout), ("stderr", process.stderr))
-        ]
-        try:
-            for reader in readers:
-                reader.start()
-            for reader in readers:
-                reader.join()
-            peaks = reap_peaks_bytes(process)
-            if process.returncode is None:
+            streams = {"stdout": process.stdout, "stderr": process.stderr, **readers}
+            threads = [
+                threading.Thread(target=drain, args=(name, stream), daemon=True)
+                for name, stream in streams.items()
+            ]
+            try:
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+                peaks = reap_peaks_bytes(process)
+                if process.returncode is None:
+                    process.wait()
+            except BaseException:
+                process.kill()
                 process.wait()
-        except BaseException:
-            process.kill()
-            process.wait()
-            raise
+                raise
+    finally:
+        _close_all(writes)
+        for reader in readers.values():
+            reader.close()
+        _close_all([read for label, (read, _write) in held.items() if label not in readers])
     errors = drained["stderr"].decode(errors="replace")
     if process.returncode == 1:
         raise GlyphChainError(errors.strip().removeprefix("ams-build: "))
@@ -529,4 +456,15 @@ def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False
     if timings:
         for line in errors.splitlines():
             console.say(line)
-    return Ran(decode(drained["stdout"], request["answered"]), errors, peaks)
+    answer = parse_answer(drained.pop("stdout"))
+    emitted = answer.pop("emission", None) if "emit" in request and isinstance(answer, dict) else None
+    chain = decode_answer(answer, request["answered"])
+    return Ran(chain, errors, peaks, emitted, {label: drained[label] for label in readers})
+
+
+def _close_all(descriptors: Sequence[int]) -> None:
+    for descriptor in descriptors:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass

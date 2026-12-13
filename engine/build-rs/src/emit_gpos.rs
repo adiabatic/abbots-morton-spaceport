@@ -23,7 +23,7 @@ const ZWNJ_GLYPH: &str = "uni200C";
 /// `emit_gpos.KERN_LOOKUP` and `emit_gpos.KERN_FEATURE`.
 const KERN_LOOKUP: &str = "qs_kern";
 const KERN_FEATURE: &str = "kern";
-/// `emit_gpos.KERN_BEHAVIOR_CLASSES`: the tokens the kern lookup adds to the behavior classes when it has a rule.
+/// The behavior-class tokens the kern lookup adds when it has a rule, its two rule shapes, which the conformance sweep's and the deep sweep's keys hash (`artifact_cycle.deep_sweep_skip_lines`).
 pub const KERN_BEHAVIOR_CLASSES: [&str; 2] = ["kern:adjacent", "kern:one-zwnj"];
 
 /// A group of leading sides with one row: the row, each following side's name with its value, sorted, and the leading sides.

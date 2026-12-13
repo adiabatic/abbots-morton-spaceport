@@ -405,6 +405,28 @@ def test_a_bare_run_that_raises_before_its_handlers_files_the_exception_and_clea
     assert ac.read_green_record(store) is None
 
 
+def test_a_crate_refusal_stops_a_full_run_with_its_message_and_clears_a_matching_green(monkeypatch, tmp_path):
+    """The build crate's refusal of a stage (`glyph_chain_exec.GlyphChainError`, a cell label past 63 bytes here) stops a bare run with the refusal's class and message, not a traceback, records it as a FAILED red and clears the green over the same content."""
+    store = tmp_path / "build-green.json"
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    ac.record_green(store, "fp-live")
+    _stub_full_run(monkeypatch, tmp_path)
+
+    def run(spec, inputs, **rest):
+        raise run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes")
+
+    monkeypatch.setattr(run_build, "run", run)
+    with pytest.raises(SystemExit) as error:
+        run_build_gates.main([])
+    reason = "GlyphChainError: cell label 'qsTea.x' exceeds 63 bytes"
+    assert str(error.value) == reason
+    assert [(check["outcome"], check["status"], check["failures"]) for check in _checks()] == [
+        ("red", "FAILED", [reason])
+    ]
+    assert ac.read_green_record(store) is None
+
+
 @pytest.mark.parametrize("stop", [None, SystemExit, ValueError])
 def test_a_full_run_writes_the_stage_a_record_only_once_its_gates_pass(monkeypatch, tmp_path, stop):
     """A full run deletes the Stage A record immediately before its first write under engine/out/build, and writes it back after the Manual-pin gate, once the build gate passes. A run that stops at a red gate (here the Manual-pin gate) or on an exception from that gate may already have rewritten the tables and Senior-Regular.otf, so it leaves no record: a record from before it would match the sources again once an edit is reverted, and a corpus built by hand or the next cycle's skip would take that run's font for the one the record describes."""
@@ -985,6 +1007,30 @@ class TestGatesOnly:
         assert reported is not None
         assert (reported.status, reported.failures) == (status, [reason])
 
+    def test_a_crate_refusal_is_filed_with_its_message_and_writes_nothing(self, monkeypatch, tmp_path):
+        """The build crate's refusal of a stage (`glyph_chain_exec.GlyphChainError`) stops the pass before its first write with the refusal's class and message, not a traceback, records it as a FAILED red and clears the green over the same content; the build's summary and Stage A record stay as they were."""
+        ran = self._reuse(monkeypatch, {})
+        self._build(monkeypatch, tmp_path, ran)
+
+        def refuse(spec, tables_dir, configs, inputs, **_rest):
+            raise run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes")
+
+        monkeypatch.setattr(run_build, "crate_glyph_chain", refuse)
+        self._summary(tmp_path)
+        summary = (tmp_path / "pipeline_summary.json").read_bytes()
+        store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
+        self._gates(monkeypatch, ran)
+        with pytest.raises(SystemExit) as error:
+            run_build_gates.main(["--gates-only"])
+        reason = "GlyphChainError: cell label 'qsTea.x' exceeds 63 bytes"
+        assert str(error.value) == reason
+        assert [(check["outcome"], check["status"], check["failures"]) for check in _checks()] == [
+            ("red", "FAILED", [reason])
+        ]
+        assert ac.read_green_record(store) is None
+        assert (tmp_path / "pipeline_summary.json").read_bytes() == summary
+        assert "pins" not in ran
+
     @pytest.mark.parametrize("cycle", [False, True])
     def test_an_exception_past_the_passs_handlers_is_filed_and_clears_a_matching_green_unless_a_cycle_owns_it(
         self, monkeypatch, tmp_path, capsys, cycle
@@ -1395,8 +1441,10 @@ class TestKernOnly:
             run_build.kern.KernError([("E-KERN-UNMATCHED", "qsNo.yaml:kern[0] matches no break")]),
             run_build.readback.ReadbackError("1 read-back divergence(s)"),
             run_build.emit_gpos.KernPlanError("qsTea.half has an entry anchor"),
+            run_build.emit_gsub.EmitError("feature fold conflict at ('qsTea',)"),
+            run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes"),
         ],
-        ids=["kern-error", "readback", "kern-plan"],
+        ids=["kern-error", "readback", "kern-plan", "emit", "crate-refusal"],
     )
     def test_a_failed_chain_changes_nothing_under_the_build_and_leaves_the_next_pass_a_kern_only_rebuild(
         self, monkeypatch, tmp_path, error
@@ -1414,18 +1462,13 @@ class TestKernOnly:
         record = ac.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-prior"
 
-    @pytest.mark.parametrize(
-        "failure",
-        [
-            run_build.glyph_chain_exec.GlyphChainAnswerError("the build binary exited -9 on glyph-chain: "),
-            run_build.kernel_exec.KernelRunError("the kernel exited 1 on guard-sweep: unreadable"),
-        ],
-        ids=["build-crate", "kernel"],
-    )
     def test_a_binary_failure_in_the_chain_propagates_and_changes_nothing_under_the_build(
-        self, monkeypatch, tmp_path, failure
+        self, monkeypatch, tmp_path
     ):
-        """A binary that cannot answer, as a missing or broken one cannot (the build crate's glyph chain, `glyph_chain_exec.GlyphChainAnswerError`, or the emission's `guard-sweep`, `kernel_exec.KernelRunError`), is no error of the sources: the pass does not report it red itself but lets it propagate with its traceback, as a full build does every binary failure, for `run_build_gates.main` to record (`_recording_failure`). The chain ran beside the build, so nothing under it changes."""
+        """A binary that cannot answer, as a missing or broken one cannot (`glyph_chain_exec.GlyphChainAnswerError`), is no error of the sources: the pass does not report it red itself but lets it propagate with its traceback, as a full build does, for `run_build_gates.main` to record (`_recording_failure`). The chain ran beside the build, so nothing under it changes."""
+        failure = run_build.glyph_chain_exec.GlyphChainAnswerError(
+            "the build binary exited -9 on glyph-chain: "
+        )
         out, _files, store = self._world(monkeypatch, tmp_path)
         ran: list = []
         self._chain(monkeypatch, ran, error=failure)

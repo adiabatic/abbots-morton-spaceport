@@ -3504,7 +3504,7 @@ def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path
     assert ac.conform_skip_fingerprint(root, 4) == conform
 
     for rel, text in (
-        ("engine/pipeline/emit_gsub.py", "emit = 2\n"),
+        ("engine/build-rs/src/emit_gsub.rs", "fn emit() {}\n"),
         ("engine/pipeline/pack_gsub.py", "pack = 2\n"),
         ("engine/pipeline/compile_font.py", "compile = 2\n"),
         ("engine/pipeline/font_assembly.py", "build = 2\n"),

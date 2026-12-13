@@ -1,10 +1,15 @@
---- a/engine/pipeline/emit_gpos.py
-+++ b/engine/pipeline/emit_gpos.py
-@@ -75,6 +75,7 @@
-         statements = [
-             f"        pos cursive {name} {_anchor(entry)} {_anchor(exit)};"
-             for name, (entry, exit) in sorted(per_height[y].items())
-+            if not (y == 5 and name == "qsAh.sole.ex-y5")
-         ]
-         if not statements:
-             # A height with no anchors in this glyph set emits no lookup. The runes declare rows at all four heights.
+--- a/engine/build-rs/src/emit_gpos.rs
++++ b/engine/build-rs/src/emit_gpos.rs
+@@ -114,7 +114,11 @@
+             continue;
+         };
+         let mut block = format!("    lookup qs_cursive_y{y} {{\n");
+-        for (position, (name, (entry, exit))) in glyphs.iter().enumerate() {
++        for (position, (name, (entry, exit))) in glyphs
++            .iter()
++            .filter(|(name, _)| !(y == 5 && name.as_str() == "qsAh.sole.ex-y5"))
++            .enumerate()
++        {
+             if position > 0 {
+                 block.push('\n');
+             }

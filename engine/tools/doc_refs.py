@@ -92,6 +92,14 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
         "engine/kernel-rs/src/ligature_outgoing.rs",
         "spec_load.outgoing_policy_record",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the loader's function is `outgoing_policy_record` in engine/spec-rs/src/resolve.rs",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "emit_gsub.emitted_context_tsv",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's emission writes the context (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs)",
+    (
+        "engine/kernel-rs/src/shipped_order.rs",
+        "emit_gsub.emitted_context_tsv",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's emission writes the context (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs)",
 }
 
 KINDS = ("path", "section", "symbol", "name", "make")
