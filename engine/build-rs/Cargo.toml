@@ -18,6 +18,8 @@ serde = "1"
 sha2 = { version = "0.11", default-features = false }
 # Inflate for a windows head file (`gzip.rs`, which frames the member and checks its CRC-32 itself): the pure-Rust deflate decoder the sweep crate also uses, which forbids unsafe code, with `adler2` its only dependency.
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+# Read-back's font reader (`otf.rs`, `cff.rs`): the table directory and the layout tables are read through read-fonts, and the outlines read-back draws through its charstring evaluator; at the version the sweep crate locks, so the lock gains only crates the sweep crate's lock holds at the same versions.
+read-fonts = "0.47"
 
 [dev-dependencies]
 # The kernel's hand-written spec dumps (`ams_kernel::index::fixtures`), which the tests settle over. The feature reaches only dev targets.

@@ -1,0 +1,661 @@
+[
+  {
+    "name": "full",
+    "font": "661a1e34e07632f3",
+    "bold": "daa4bcef0138be63",
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": {
+      "facts": "f483fb8d5a23f80e",
+      "runes": [
+        "qsPea",
+        "qsTea",
+        "qsTea_qsOy",
+        "qsDay",
+        "qsDay_qsUtter",
+        "qsSee",
+        "qsMay",
+        "qsLow",
+        "qsIt",
+        "qsOy",
+        "qsUtter"
+      ]
+    },
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "full-coverage-short",
+    "font": "661a1e34e07632f3",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": {
+      "facts": "7deb612c89460c61",
+      "runes": [
+        "qsPea",
+        "qsTea",
+        "qsTea_qsOy",
+        "qsDay",
+        "qsDay_qsUtter",
+        "qsSee",
+        "qsMay",
+        "qsLow",
+        "qsIt",
+        "qsOy",
+        "qsUtter"
+      ]
+    },
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "full-no-variation",
+    "font": "661a1e34e07632f3",
+    "bold": "daa4bcef0138be63",
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "full-bold-is-regular",
+    "font": "661a1e34e07632f3",
+    "bold": "8fe40dbaf27398b9",
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched",
+    "font": "9d91717567b284ec",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-calt-unregistered",
+    "font": "22711ec1f87960ff",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-lookup-flag",
+    "font": "346405c9f8755a2c",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-zwnj-advance",
+    "font": "e87b455161d5a299",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-inked-zwnj",
+    "font": "dea0de7b05abbf54",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-reordered-settle",
+    "font": "4a60d4da998bb0ec",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-permuted-calt",
+    "font": "9e95e0347a0506f4",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-ss10-dropped",
+    "font": "1482fb1fcb5d37b5",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-cursive-moved",
+    "font": "319bdd5a2ab9b182",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-cmap-copy",
+    "font": "4e57c4b01361a78e",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-glyph-swap",
+    "font": "ac16114eac4cfbaf",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-settle-on-a-ligature",
+    "font": "f25da26fe74aaa39",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": "pack_gsub reads its LigatureSubst subtable as a chained-context subtable",
+    "python_raises": true,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "full-retargeted",
+    "font": "8fe40dbaf27398b9",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-plan-retargeted",
+    "font": "9d91717567b284ec",
+    "bold": null,
+    "plan": "bbf75f137ec5164c",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "undispatched-plan-displaced",
+    "font": "9d91717567b284ec",
+    "bold": null,
+    "plan": "e9a85d2f199814ea",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "make_readback_fixtures.py"
+  },
+  {
+    "name": "captured-a_clean_build_verifies",
+    "font": "c193448dd084374d",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestReadback::test_a_clean_build_verifies"
+  },
+  {
+    "name": "captured-a_bucket_holding_its_rules_out_of_the_plans_order",
+    "font": "f4827f7fb5b59ee5",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_bucket_holding_its_rules_out_of_the_plans_order"
+  },
+  {
+    "name": "captured-a_follower_the_plan_names_with_no_bucket",
+    "font": "3aa3a3204d09d759",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_follower_the_plan_names_with_no_bucket"
+  },
+  {
+    "name": "captured-an_outer_rule_that_is_not_a_dispatch-two-lookahead-slots",
+    "font": "99e74b962363416c",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_an_outer_rule_that_is_not_a_dispatch[two lookahead slots]"
+  },
+  {
+    "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-overlapping-overlaps",
+    "font": "14dfafc0a748c12f",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_split_pieces_reassemble_only_into_the_rule_they_partition[overlapping-overlaps]"
+  },
+  {
+    "name": "captured-read_back_names_ten_glyphs_whose_dispatch_diverges_and_counts_the_rest",
+    "font": "dd212920dcbe693e",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_read_back_names_ten_glyphs_whose_dispatch_diverges_and_counts_the_rest"
+  },
+  {
+    "name": "captured-a_lookup_offset_headroom_under_the_floor",
+    "font": "24569a4454238461",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_lookup_offset_headroom_under_the_floor"
+  },
+  {
+    "name": "captured-a_packed_group_over_the_ceiling_in_a_nested_lookup",
+    "font": "cdb7e0d985564789",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_packed_group_over_the_ceiling_in_a_nested_lookup"
+  },
+  {
+    "name": "captured-a_single_substitution_of_the_zwnj",
+    "font": "fed9e86df404faa1",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_single_substitution_of_the_zwnj"
+  },
+  {
+    "name": "captured-a_format2_class_zero_lead_admitting_the_zwnj-the-outer-lookup",
+    "font": "f9eb8e0d7fe0f21f",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_format2_class_zero_lead_admitting_the_zwnj[the outer lookup]"
+  },
+  {
+    "name": "captured-a_copy_in_a_formation_sequence",
+    "font": "013e8e8bb78103ef",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_copy_in_a_formation_sequence"
+  },
+  {
+    "name": "captured-a_copy_with_a_cursive_anchor",
+    "font": "979fcea9b9acf818",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_copy_with_a_cursive_anchor"
+  },
+  {
+    "name": "captured-a_rule_without_exactly_one_input_slot-no-input-slot-in-format-3-format-3-rule-has-0-input-",
+    "font": "2abe6bc1e02a50b2",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": "a chained-context rule has no input glyph",
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestCorruptions::test_a_rule_without_exactly_one_input_slot[no input slot in format 3-format-3 rule has 0 input slots, expected one-a nested lookup]"
+  },
+  {
+    "name": "captured-a_corrupted_undispatched_lookup_is_reported-a-dropped-rule",
+    "font": "685a5dcebe30e69d",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_a_corrupted_undispatched_lookup_is_reported[a dropped rule]"
+  },
+  {
+    "name": "captured-a_corrupted_undispatched_lookup_is_reported-a-retargeted-outcome",
+    "font": "f8cb5ea909ad06ad",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_a_corrupted_undispatched_lookup_is_reported[a retargeted outcome]"
+  },
+  {
+    "name": "captured-a_lookup_that_holds_its_rules_itself_at_the_size_the_build_dispatches-the-minimum",
+    "font": "cc6598a03edb9e66",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_a_lookup_that_holds_its_rules_itself_at_the_size_the_build_dispatches[the minimum]"
+  },
+  {
+    "name": "captured-a_second_input_slot_in_an_undispatched_lookup",
+    "font": "57dd9e64b01c90e2",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_a_second_input_slot_in_an_undispatched_lookup"
+  },
+  {
+    "name": "captured-an_undispatched_lookup_with_rules_for_a_glyph_the_plan_does_not_settle",
+    "font": "284c595c1c811f17",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_an_undispatched_lookup_with_rules_for_a_glyph_the_plan_does_not_settle"
+  },
+  {
+    "name": "captured-an_undispatched_lookup_without_the_rules_of_a_glyph",
+    "font": "00971e781f67424e",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_an_undispatched_lookup_without_the_rules_of_a_glyph"
+  },
+  {
+    "name": "captured-pieces_of_a_rule_in_an_undispatched_lookup_reassemble",
+    "font": "a2dbb3862e98932d",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_pieces_of_a_rule_in_an_undispatched_lookup_reassemble"
+  },
+  {
+    "name": "captured-a_kerned_build_reads_back_clean_in_both_rule_shapes",
+    "font": "092af6b98f841686",
+    "bold": null,
+    "plan": "ab19cba60ed9cfd3",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheKernLookup::test_a_kerned_build_reads_back_clean_in_both_rule_shapes"
+  },
+  {
+    "name": "captured-a_wrong_value_is_reported_for_both_rule_shapes",
+    "font": "fe478b74dec3246f",
+    "bold": null,
+    "plan": "ab19cba60ed9cfd3",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheKernLookup::test_a_wrong_value_is_reported_for_both_rule_shapes"
+  },
+  {
+    "name": "captured-read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule",
+    "font": "c193448dd084374d",
+    "bold": null,
+    "plan": "ab19cba60ed9cfd3",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheKernLookup::test_read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule"
+  },
+  {
+    "name": "captured-read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule-1",
+    "font": "092af6b98f841686",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheKernLookup::test_read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule"
+  },
+  {
+    "name": "captured-a_foreign_kern_between_two_rune_glyphs",
+    "font": "c58469120774450b",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheFullFont::test_a_foreign_kern_between_two_rune_glyphs"
+  },
+  {
+    "name": "captured-a_foreign_lookup_that_substitutes_a_rune_glyph",
+    "font": "f44f30e851a4d278",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheFullFont::test_a_foreign_lookup_that_substitutes_a_rune_glyph"
+  },
+  {
+    "name": "captured-a_variation_sequence_the_cmap_does_not_carry",
+    "font": "c73e4e47ba225f37",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheFullFont::test_a_variation_sequence_the_cmap_does_not_carry"
+  },
+  {
+    "name": "captured-a_variation_glyph_settlement_names",
+    "font": "661a1e34e07632f3",
+    "bold": null,
+    "plan": "a996bd3d69b8eaa1",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheFullFont::test_a_variation_glyph_settlement_names"
+  },
+  {
+    "name": "captured-a_dropped_midword_row_is_a_divergence",
+    "font": "661a1e34e07632f3",
+    "bold": null,
+    "plan": "cc7f113f35ec9e28",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_readback.py::TestTheFullFont::test_a_dropped_midword_row_is_a_divergence"
+  },
+  {
+    "name": "captured-read_back_refuses_a_copy_that_moves_the_letters_after_it",
+    "font": "483a7111459636e8",
+    "bold": null,
+    "plan": "842019fa7d911567",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "python_raises": false,
+    "source": "engine/test_cosmetic.py::TestTheEmittedFont::test_read_back_refuses_a_copy_that_moves_the_letters_after_it"
+  }
+]

@@ -6,11 +6,12 @@
 //!
 //! - `ams-build explain <spec> <sequence>… [--features <list> | --features=<list>]… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each sequence under the configuration the features name, and writes each one's report ([`explain`]) and a newline, with a blank line between two reports. A sequence's positions are separated by colons, each a family's name, a boundary token's name or a code point: hexadecimal after an optional `U+` or `0x` ([`text::parse_sequence`]). A list is feature names separated by commas, an empty name skipped, and `--features` may be given more than once, its lists joined; a `--features` with a space takes the next argument as its list.
 //! - `ams-build probe <spec> <window>… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each window in every configuration [`probe::CONFIGS`] names, the settlement configurations and the isolated overlay, and writes one block per window ([`probe`]). A window is colon-separated code points, read after uppercasing ([`text::parse_window`]).
+//! - `ams-build readback <request>` re-parses a compiled font and holds it to the read-back plan its emission made, as `readback.verify_font` does, and holds the glyph-facts sidecar to its glyph order, and answers on stdout ([`readback`], whose docs give the request, the answer and its errors). It reads no spec; no build runs it.
 //! - `ams-build glyph-chain <spec> <request> [--timings]` mints the build's glyphs over the tables the request names, runs the kern stage, the defect gates and the glyph-facts sidecar, and, when the request asks for it, the emission of the rune feature text and its read-back plan ([`emit`]), writes the files the request names, and answers on stdout ([`glyph_chain`], whose docs give the request, the files, the answer and its errors). It settles no text, and the late-formation guard the emission asks fixes its own modes, so it takes no mode flag.
 //!
 //! No subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
 //!
-//! A usage mistake exits 2 with the usage on stderr and nothing on stdout: a missing spec, sequence, window or request, a `glyph-chain` argument past its request, an argument that is not valid Unicode, and, each named on the line before the usage, a flag the subcommand does not spell (`ams-build: unknown flag <flag>`), a `--features` with no list after it or a flag in its list's place (`ams-build: --features takes a list of feature names after it`), and a probe argument that is not a window (`ams-build: not a codepoint window: <window>`, the argument uppercased).
+//! A usage mistake exits 2 with the usage on stderr and nothing on stdout: a missing spec, sequence, window or request, a `glyph-chain` or `readback` argument past its request, an argument that is not valid Unicode, and, each named on the line before the usage, a flag the subcommand does not spell (`ams-build: unknown flag <flag>`), a `--features` with no list after it or a flag in its list's place (`ams-build: --features takes a list of feature names after it`), and a probe argument that is not a window (`ams-build: not a codepoint window: <window>`, the argument uppercased).
 //!
 //! Bad input exits 1 with `ams-build: ` and a message on stderr and nothing on stdout. For `explain` and `probe` the message is one line but for an E-INCOMPARABLE refusal, whose engine message ends in a paste-ready `resolve:` stub. The messages are:
 //!
@@ -25,6 +26,7 @@
 
 #![forbid(unsafe_code)]
 
+mod cff;
 mod defects;
 mod emit;
 mod emit_gpos;
@@ -40,8 +42,13 @@ mod kern_stage;
 mod literals;
 mod markers;
 mod mint;
+mod otf;
 mod probe;
 mod pyjson;
+mod readback;
+mod readback_bold;
+mod readback_gpos;
+mod readback_settle;
 mod settle;
 mod surface;
 mod tables;
@@ -55,7 +62,7 @@ use ams_kernel::index::SpecIndex;
 
 use crate::settle::{Modes, Request, Settler};
 
-const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]";
+const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>";
 
 /// How a run ends: an answer on stdout, a usage mistake with the line that names it if any, or an error with its message.
 enum Failure {
@@ -77,6 +84,11 @@ fn main() -> ExitCode {
     let outcome = match command.as_str() {
         "explain" => plan_explain(rest).and_then(|plan| run_explain(&plan)),
         "probe" => plan_probe(rest).and_then(|plan| run_probe(&plan)),
+        "readback" => match (rest.iter().find(|argument| argument.starts_with('-')), rest) {
+            (Some(flag), _) => Err(unknown_flag(flag)),
+            (None, [request]) => readback::run(request).map_err(Failure::Error),
+            (None, _) => Err(Failure::Usage(None)),
+        },
         "glyph-chain" => {
             return match plan_glyph_chain(rest).and_then(|plan| run_glyph_chain(&plan)) {
                 Ok(()) => ExitCode::SUCCESS,
