@@ -130,9 +130,11 @@ kern:
 - {right: {family: qsCheer}, by: -1}
 - {right: {family: qsYe}, by: -2}
 - {right: {family: qsHe}, by: -2}
+- {right: {family: qsHe, stance: full}, by: -1}
 - {right: {family: qsIng}, by: -2}
 - {right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsLow}, by: -2}
+- {right: {family: qsIt}, by: -1}
 - {right: {family: qsEat}, by: -1}
 - {right: {family: qsAt}, by: -2}
 - {right: {family: qsI}, by: -2}
