@@ -1,6 +1,10 @@
-//! Reads a gzip file (RFC 1952) whole into its unpacked bytes, for the table diff's inputs ([`crate::table_diff`]): the snapshot's tables and certificates and a build's windows head file, which Python's `gzip` module packed.
+//! Reads a gzip file (RFC 1952) into its unpacked bytes, whole ([`gunzip`]) for the table diff's inputs ([`crate::table_diff`]), the snapshot's tables and certificates and a build's windows head file, or as a stream ([`Reader`]) for a windows output's parts, which unpack to gigabytes ([`crate::windows`]); and writes one ([`pack_best`]) for the snapshot's tables ([`crate::snapshot`]).
 //!
-//! A file is one or more members back to back, as Python's `gzip` reads them. A member is a ten-byte header, the optional fields its flags name, a deflate stream and an eight-byte trailer. The header must carry the gzip magic, the deflate method and no reserved flag bit; an extra field, a name and a comment are skipped, and a header CRC is checked, as Python's reader checks it. The deflate stream is inflated by `miniz_oxide`, and the trailer's CRC-32 and length, modulo 2^32, must be the unpacked member's. Anything else refuses the file: an empty file, bytes after the last member, zero padding among them, a truncated member and a stream that does not inflate. Each member inflates into a buffer of its own, so a back-reference cannot reach into the member before it.
+//! A file is one or more members back to back, as Python's `gzip` reads them. A member is a ten-byte header, the optional fields its flags name, a deflate stream and an eight-byte trailer. The header must carry the gzip magic, the deflate method and no reserved flag bit; an extra field, a name and a comment are skipped, and a header CRC is checked, as Python's reader checks it. The deflate stream is inflated by `miniz_oxide`, and the trailer's CRC-32 and length, modulo 2^32, must be the unpacked member's. Anything else refuses the file: an empty file, bytes after the last member, zero padding among them, a truncated member and a stream that does not inflate. Each member inflates into a buffer of its own, so a back-reference cannot reach into the member before it. The stream reads the same files and refuses the same ones, a damaged member when the read reaches it.
+//!
+//! [`pack_best`] frames one member as Python's `gzip.GzipFile(filename="", mode="wb", compresslevel=9, mtime=0)` frames it: no name, a zero time, the extra flags byte of the best compression and the unknown system. Its deflate stream is `miniz_oxide`'s at level 9, whose bytes are not zlib's: Python's packs the same content into other bytes. The snapshot's record and digest rest on the unpacked content, never on the packed bytes, so the two read as the same snapshot.
+
+use std::io::Read;
 
 use miniz_oxide::inflate::TINFLStatus;
 use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
@@ -182,7 +186,12 @@ static CRC_TABLES: [[u32; 256]; 8] = crc_tables();
 
 /// The CRC-32 gzip's trailer records (ISO 3309, as zlib's `crc32` computes it).
 pub fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = !0u32;
+    crc32_update(0, bytes)
+}
+
+/// The CRC-32 of the bytes `crc` is the CRC-32 of followed by `bytes`, as zlib's `crc32(crc, bytes)` continues one.
+pub fn crc32_update(crc: u32, bytes: &[u8]) -> u32 {
+    let mut crc = !crc;
     let (chunks, remainder) = bytes.as_chunks::<8>();
     for chunk in chunks {
         let low = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) ^ crc;
@@ -200,6 +209,300 @@ pub fn crc32(bytes: &[u8]) -> u32 {
         crc = CRC_TABLES[0][((crc ^ u32::from(*byte)) & 0xFF) as usize] ^ (crc >> 8);
     }
     !crc
+}
+
+/// `bytes` gzipped as one member as the module docstring says: Python's framing at level 9, `miniz_oxide`'s deflate stream at level 9.
+pub fn pack_best(bytes: &[u8]) -> Vec<u8> {
+    let mut member = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff];
+    member.extend(miniz_oxide::deflate::compress_to_vec(bytes, 9));
+    member.extend_from_slice(&crc32(bytes).to_le_bytes());
+    // The trailer records the length modulo 2^32, so the cast truncates on purpose.
+    member.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    member
+}
+
+/// How many packed bytes [`Reader`] reads from its source at a time, and how many unpacked bytes [`Ahead`] hands over at a time.
+const READ_BYTES: usize = 1 << 20;
+
+/// How many unpacked pieces of [`READ_BYTES`] [`Ahead`] holds ready beyond the one its reader has.
+const AHEAD_PIECES: usize = 4;
+
+/// A [`Reader`] run on a thread of its own, which inflates and checks up to [`AHEAD_PIECES`] pieces of [`READ_BYTES`] ahead of the reader, so a reader that does work of its own on each piece waits for neither. It reads what [`Reader`] reads and fails where it fails, once the pieces before the failure are read.
+pub struct Ahead {
+    pieces: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    piece: Vec<u8>,
+    at: usize,
+    done: bool,
+}
+
+impl Ahead {
+    pub fn new<R: Read + Send + 'static>(source: R) -> Self {
+        let (send, pieces) = std::sync::mpsc::sync_channel(AHEAD_PIECES);
+        std::thread::spawn(move || {
+            let mut reader = Reader::new(source);
+            loop {
+                let mut piece = vec![0; READ_BYTES];
+                let mut filled = 0;
+                let mut failure = None;
+                while filled < READ_BYTES {
+                    match reader.read(&mut piece[filled..]) {
+                        Ok(0) => break,
+                        Ok(read) => filled += read,
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
+                        }
+                    }
+                }
+                piece.truncate(filled);
+                if filled > 0 && send.send(Ok(piece)).is_err() {
+                    return;
+                }
+                if let Some(error) = failure {
+                    let _ = send.send(Err(error));
+                    return;
+                }
+                if filled < READ_BYTES {
+                    let _ = send.send(Ok(Vec::new()));
+                    return;
+                }
+            }
+        });
+        Self {
+            pieces,
+            piece: Vec::new(),
+            at: 0,
+            done: false,
+        }
+    }
+}
+
+impl Read for Ahead {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.at == self.piece.len() {
+            if self.done {
+                return Ok(0);
+            }
+            match self.pieces.recv() {
+                Ok(Ok(piece)) => {
+                    if piece.is_empty() {
+                        self.done = true;
+                    }
+                    self.piece = piece;
+                    self.at = 0;
+                }
+                Ok(Err(error)) => {
+                    self.done = true;
+                    return Err(error);
+                }
+                Err(_) => {
+                    self.done = true;
+                    return Err(std::io::Error::other("the inflating thread ended early"));
+                }
+            }
+        }
+        let count = out.len().min(self.piece.len() - self.at);
+        out[..count].copy_from_slice(&self.piece[self.at..self.at + count]);
+        self.at += count;
+        Ok(count)
+    }
+}
+
+/// How many unpacked bytes a back-reference may reach (RFC 1951's window), which [`Reader`] keeps in front of what it inflates next.
+const HISTORY: usize = 1 << 15;
+
+/// How much room [`Reader`] keeps free past its history: once less is left, it moves the last [`HISTORY`] bytes to the front of its window.
+const MIN_ROOM: usize = 1 << 16;
+
+/// A gzip file read as a stream of its unpacked bytes, as the module docstring says, through a buffer of [`READ_BYTES`] packed bytes and a window of [`READ_BYTES`] unpacked ones. Each member inflates through `miniz_oxide`'s decompressor into the window as into a buffer that does not wrap, so a back-reference to a byte before the member's start is refused as [`gunzip`] refuses it; once the window is nearly full, its last [`HISTORY`] bytes, all a back-reference can reach, move to its front and inflating goes on after them. A file that is not whole gzip fails the read that reaches the damage with an `InvalidData` error naming it.
+pub struct Reader<R: Read> {
+    source: R,
+    input: Vec<u8>,
+    start: usize,
+    end: usize,
+    exhausted: bool,
+    state: Box<DecompressorOxide>,
+    window: Vec<u8>,
+    written: usize,
+    handed: usize,
+    crc: u32,
+    length: u32,
+    in_member: bool,
+    members: usize,
+    done: bool,
+}
+
+fn invalid(message: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, message.to_owned())
+}
+
+impl<R: Read> Reader<R> {
+    pub fn new(source: R) -> Self {
+        Self {
+            source,
+            input: vec![0; READ_BYTES],
+            start: 0,
+            end: 0,
+            exhausted: false,
+            state: Box::<DecompressorOxide>::default(),
+            window: vec![0; READ_BYTES + HISTORY],
+            written: 0,
+            handed: 0,
+            crc: 0,
+            length: 0,
+            in_member: false,
+            members: 0,
+            done: false,
+        }
+    }
+
+    fn available(&self) -> &[u8] {
+        &self.input[self.start..self.end]
+    }
+
+    /// Reads from the source until `wanted` bytes are buffered past the read position or the source ends, moving what is buffered to the buffer's front first.
+    fn fill(&mut self, wanted: usize) -> std::io::Result<()> {
+        if self.end - self.start >= wanted || self.exhausted {
+            return Ok(());
+        }
+        self.input.copy_within(self.start..self.end, 0);
+        self.end -= self.start;
+        self.start = 0;
+        if self.input.len() < wanted {
+            self.input.resize(wanted, 0);
+        }
+        while self.end < wanted && !self.exhausted {
+            let read = self.source.read(&mut self.input[self.end..])?;
+            if read == 0 {
+                self.exhausted = true;
+            }
+            self.end += read;
+        }
+        Ok(())
+    }
+
+    /// Reads past one member's header, as [`header_length`] reads one, filling the buffer as far as the header's fields reach.
+    fn header(&mut self) -> std::io::Result<()> {
+        let mut wanted = 10;
+        loop {
+            self.fill(wanted)?;
+            let buffered = self.available();
+            match header_length(buffered) {
+                Ok(length) => {
+                    self.start += length;
+                    return Ok(());
+                }
+                Err(error) if !error.contains(" ends inside ") || self.exhausted => {
+                    return Err(invalid(&error));
+                }
+                Err(_) => wanted = buffered.len() + 4096,
+            }
+        }
+    }
+
+    /// Reads one member's trailer and checks its CRC-32 and length against what the member unpacked to.
+    fn trailer(&mut self) -> std::io::Result<()> {
+        self.fill(8)?;
+        let Some(fields) = self.available().get(..8) else {
+            return Err(invalid("a gzip member ends before its trailer"));
+        };
+        let crc = u32::from_le_bytes([fields[0], fields[1], fields[2], fields[3]]);
+        let length = u32::from_le_bytes([fields[4], fields[5], fields[6], fields[7]]);
+        if crc != self.crc {
+            return Err(invalid("a gzip member's CRC-32 is not its trailer's"));
+        }
+        if length != self.length {
+            return Err(invalid("a gzip member's length is not its trailer's"));
+        }
+        self.start += 8;
+        Ok(())
+    }
+}
+
+impl<R: Read> Read for Reader<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if self.handed < self.written {
+                let count = out.len().min(self.written - self.handed);
+                out[..count].copy_from_slice(&self.window[self.handed..self.handed + count]);
+                self.handed += count;
+                return Ok(count);
+            }
+            if self.done {
+                return Ok(0);
+            }
+            if !self.in_member {
+                self.fill(1)?;
+                if self.available().is_empty() {
+                    if self.members == 0 {
+                        return Err(invalid("an empty file is not gzip"));
+                    }
+                    self.done = true;
+                    return Ok(0);
+                }
+                self.header()?;
+                self.state.init();
+                self.written = 0;
+                self.handed = 0;
+                self.crc = 0;
+                self.length = 0;
+                self.in_member = true;
+            }
+            if self.window.len() - self.written < MIN_ROOM {
+                let keep = HISTORY.min(self.written);
+                self.window
+                    .copy_within(self.written - keep..self.written, 0);
+                self.written = keep;
+                self.handed = keep;
+            }
+            if self.start == self.end {
+                self.fill(1)?;
+            }
+            let more = if self.exhausted {
+                0
+            } else {
+                inflate_flags::TINFL_FLAG_HAS_MORE_INPUT
+            };
+            let (status, consumed, made) = decompress(
+                &mut self.state,
+                &self.input[self.start..self.end],
+                &mut self.window,
+                self.written,
+                inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF | more,
+            );
+            self.start += consumed;
+            let fresh = &self.window[self.written..self.written + made];
+            self.crc = crc32_update(self.crc, fresh);
+            // The trailer records the length modulo 2^32, so the cast truncates on purpose.
+            self.length = self.length.wrapping_add(made as u32);
+            self.written += made;
+            match status {
+                TINFLStatus::Done => {
+                    self.trailer()?;
+                    self.in_member = false;
+                    self.members += 1;
+                }
+                TINFLStatus::HasMoreOutput => {}
+                TINFLStatus::NeedsMoreInput => {
+                    if self.exhausted {
+                        return Err(invalid("a gzip member's deflate stream is truncated"));
+                    }
+                    self.fill(self.end - self.start + 1)?;
+                }
+                TINFLStatus::FailedCannotMakeProgress => {
+                    return Err(invalid("a gzip member's deflate stream is truncated"));
+                }
+                other => {
+                    return Err(invalid(&format!(
+                        "a gzip member's deflate stream does not inflate ({other:?})"
+                    )));
+                }
+            }
+        }
+    }
 }
 
 /// `bytes` gzipped as one member with no name and no time, as Python's `gzip.GzipFile(filename="", mtime=0)` frames it, for the tests that write the table diff's inputs.
@@ -346,5 +649,109 @@ mod tests {
         let end = member.len() - 4;
         member[end..].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
         assert_eq!(gunzip(&member).expect("a whole member"), bytes);
+    }
+
+    fn streamed(packed: &[u8]) -> std::io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        Reader::new(packed).read_to_end(&mut out)?;
+        Ok(out)
+    }
+
+    fn ahead(packed: &[u8]) -> std::io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        Ahead::new(std::io::Cursor::new(packed.to_vec())).read_to_end(&mut out)?;
+        Ok(out)
+    }
+
+    /// The stream and the reader ahead of it read what [`gunzip`] reads, members, header fields and members longer than a buffer included, and refuse every file it refuses.
+    #[test]
+    fn the_stream_reads_and_refuses_what_gunzip_does() {
+        let long: Vec<u8> = (0..3_000_000u32)
+            .map(|n| b"qsTea\tqsPea.full\n"[(n % 16) as usize] ^ u8::from(n % 7919 == 0))
+            .collect();
+        let mut members = pack(&long);
+        members.extend(stored_member(
+            b"two ",
+            FLAG_NAME | FLAG_COMMENT,
+            b"name\0comment\0",
+        ));
+        members.extend(stored_member(
+            b"three",
+            FLAG_EXTRA | FLAG_HEADER_CRC,
+            &[3, 0, 1, 2, 3],
+        ));
+        members.extend(pack(b""));
+        let whole = gunzip(&members).expect("four members");
+        assert_eq!(streamed(&members).expect("four members"), whole);
+        assert_eq!(ahead(&members).expect("four members"), whole);
+        assert_eq!(streamed(&HELLO).expect("one member"), b"hello\n");
+        let mut bad_crc = HELLO;
+        bad_crc[18] ^= 1;
+        let mut trailing = HELLO.to_vec();
+        trailing.push(0);
+        let mut late = pack(&long);
+        let middle = late.len() / 2;
+        late[middle] ^= 0xFF;
+        for packed in [
+            &[][..],
+            &HELLO[..14],
+            &HELLO[..20],
+            &bad_crc,
+            &trailing,
+            &late,
+            b"plain text",
+        ] {
+            assert!(gunzip(packed).is_err());
+            assert!(streamed(packed).is_err(), "{packed:?}");
+            assert!(ahead(packed).is_err());
+        }
+    }
+
+    /// A back-reference to a byte before its member's start is refused by the whole-file reader, the stream and the reader ahead of it, as zlib refuses it ("invalid distance too far back"), whether it reaches before the file or into the member before; each trailer records what a reader that took the missing bytes as zeros, or from the member before, would make. Fixed-Huffman blocks written bit by bit.
+    #[test]
+    fn a_back_reference_before_the_member_is_refused() {
+        let before_the_file: &[u8] = &[
+            31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 2, 0, 18, 217, 65, 255, 3, 0, 0, 0,
+        ];
+        let into_the_member_before_as_zeros: &[u8] = &[
+            31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 115, 116, 114, 118, 1, 0, 165, 32, 23, 219, 4, 0, 0,
+            0, 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 98, 0, 18, 217, 65, 255, 3, 0, 0, 0,
+        ];
+        let into_the_member_before: &[u8] = &[
+            31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 115, 116, 114, 118, 1, 0, 165, 32, 23, 219, 4, 0, 0,
+            0, 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 98, 0, 72, 3, 131, 163, 3, 0, 0, 0,
+        ];
+        for packed in [
+            before_the_file,
+            into_the_member_before_as_zeros,
+            into_the_member_before,
+        ] {
+            assert!(gunzip(packed).is_err());
+            let error = streamed(packed).expect_err("a reference too far back");
+            assert!(error.to_string().contains("does not inflate"), "{error}");
+            assert!(ahead(packed).is_err());
+        }
+    }
+
+    /// A member longer than the stream's window keeps inflating once its history moves to the window's front, back-references reaching across the move.
+    #[test]
+    fn a_member_longer_than_the_window_streams_whole() {
+        let bytes: Vec<u8> = (0..5_000_000u32)
+            .map(|n| (n.wrapping_mul(2_654_435_761) >> 27) as u8 % 7 + b'a')
+            .collect();
+        let packed = pack(&bytes);
+        assert_eq!(streamed(&packed).expect("one member"), bytes);
+    }
+
+    /// A packed member is framed as Python's `GzipFile(filename="", compresslevel=9, mtime=0)` frames one and unpacks to its bytes.
+    #[test]
+    fn a_packed_member_is_framed_as_python_frames_it() {
+        let bytes = b"qsTea\tqsPea\n".repeat(1000);
+        let packed = pack_best(&bytes);
+        assert_eq!(packed[..10], [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff]);
+        assert!(packed.len() < bytes.len() / 10);
+        assert_eq!(gunzip(&packed).expect("one member"), bytes);
+        assert_eq!(gunzip(&pack_best(b"")).expect("an empty member"), b"");
+        assert_eq!(crc32_update(crc32(b"1234"), b"56789"), crc32(b"123456789"));
     }
 }

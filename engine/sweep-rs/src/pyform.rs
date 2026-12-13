@@ -1,6 +1,6 @@
-//! The two Python text forms the review corpus's files and unit identities are written in ([`crate::review_corpus`] writes the corpus), so a unit's identity, which its id is made from (`unit_ids.unit_id_for`), hashes the same text on every corpus its content appears on, and a manifest `build.refresh_assets` rewrites keeps the form it was written in.
+//! The two Python text forms the review corpus's files and unit identities are written in ([`crate::review_corpus`] writes the corpus), so a unit's identity, which its id is made from (`unit_ids.unit_id_for`), hashes the same text on every corpus its content appears on, and a manifest `build.refresh_assets` rewrites keeps the form it was written in; the snapshot's record and certificates ([`crate::snapshot`]) and the accept sweep's record ([`crate::accept_sweep`]) are written in them too.
 //!
-//! [`Json`] is a JSON document as `json.dumps` writes one with its default `ensure_ascii`: [`Json::compact`] with `separators=(",", ":")`, as a unit's identity is hashed ([`crate::review_fragment::unit_identity`]), and [`Json::indented`] with `indent=1`, as the corpus's shards and manifest are written, and as `build._write_json` writes the manifest when `refresh_assets` rewrites it, where an item separator is `,` and a key separator `: `, each nested item on a line of its own indented one space a level, and an empty list or mapping `[]` or `{}`. A mapping keeps its keys in the order they are given, as a Python `dict` keeps its insertion order. Strings are escaped as [`ams_kernel::emit::json_string`] escapes them, which is `json.dumps`'s escaping. No document here holds a float.
+//! [`Json`] is a JSON document as `json.dumps` writes one with its default `ensure_ascii`: [`Json::compact`] with `separators=(",", ":")`, as a unit's identity is hashed ([`crate::review_fragment::unit_identity`]), and [`Json::indented`] with `indent=1`, as the corpus's shards and manifest are written, and as `build._write_json` writes the manifest when `refresh_assets` rewrites it, where an item separator is `,` and a key separator `: `, each nested item on a line of its own indented one space a level, and an empty list or mapping `[]` or `{}`. A mapping keeps its keys in the order they are given, as a Python `dict` keeps its insertion order. Strings are escaped as [`ams_kernel::emit::json_string`] escapes them, which is `json.dumps`'s escaping. The one float a document here holds is a time rounded to a tenth ([`Json::Tenths`], the accept sweep's record's `cost`), which `json.dumps` writes as Python's `repr` writes `round(x, 1)`: its whole part, a point and its tenths digit.
 //!
 //! [`Py`] is a value of the few Python types the corpus hashes the `repr` of (`None`, `int`, `str` and `tuple`), and [`Py::repr`] writes that `repr`: a string as [`crate::pystr::repr`] quotes it, which is Python's quoting for every character up to U+00FF, so a string holding a character past it is refused rather than written in a form Python might not write, an integer in decimal, and a tuple in parentheses with `, ` between its items and a trailing comma after a lone item. [`Py`]'s order is Python's where Python orders the two values: integers by value, strings by code point, tuples item by item with a shorter prefix first. Python refuses to order `None` against anything but itself and a value of one type against another; this places `None` first and then integers, strings and tuples, an order no reading here depends on, since none of them compares such a pair.
 
@@ -16,6 +16,8 @@ pub enum Json {
     Null,
     Bool(bool),
     Int(i64),
+    /// A non-negative float rounded to one decimal place, held as its count of tenths.
+    Tenths(u64),
     Str(String),
     List(Vec<Json>),
     Map(Vec<(String, Json)>),
@@ -81,6 +83,9 @@ impl Json {
             Self::Bool(false) => out.push_str("false"),
             Self::Int(value) => {
                 let _ = write!(out, "{value}");
+            }
+            Self::Tenths(tenths) => {
+                let _ = write!(out, "{}.{}", tenths / 10, tenths % 10);
             }
             Self::Str(text) => out.push_str(&json_string(text)),
             Self::List(_) | Self::Map(_) => unreachable!("a container is not a scalar"),

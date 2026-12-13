@@ -1,0 +1,59 @@
+{
+ "format": "ams-review-accept-sweep/2",
+ "key": {
+  "snapshot": "de2b384405568aac8e14150cfd5476f6c89b0f5dcb814e4e8a623d4a226cf093",
+  "tables": "fp-fixture",
+  "font": "4cf01bcb07b2776892f42e1cb7942a8a738fc84f526a32fdc2027b73a651320b",
+  "ordinary_context": 0,
+  "method": "window-diff/2"
+ },
+ "ran_at": "2026-12-13T00:00:00Z",
+ "cost": {
+  "configs": 5,
+  "windows": 25,
+  "diff_seconds": 0,
+  "peak_diff_bytes": 0,
+  "letters": 5,
+  "witnesses": 20,
+  "texts": 30,
+  "threads_asked": 1,
+  "seconds": 0,
+  "peak_scan_bytes": 0
+ },
+ "configs": {
+  "default": [],
+  "ss03": [],
+  "ss04": [],
+  "ss05": [],
+  "ss03+ss05": [],
+  "ss07": []
+ },
+ "changes": [],
+ "unwitnessed": [
+  {
+   "config": "default",
+   "change": "settlement qsTea: qsTea.full -> qsTea.half",
+   "window": "qsTea qsDay_qsUtter.full qsMay qsTea qsMay *"
+  },
+  {
+   "config": "ss04",
+   "change": "settlement qsTea: qsTea.full -> qsTea.half",
+   "window": "qsTea qsDay_qsUtter.full qsMay qsTea qsMay *"
+  },
+  {
+   "config": "ss05",
+   "change": "settlement qsTea: qsTea.full -> qsTea.half",
+   "window": "qsTea qsDay_qsUtter.full qsMay qsTea qsMay *"
+  },
+  {
+   "config": "ss03+ss05",
+   "change": "settlement qsTea: qsTea.full -> qsTea.half",
+   "window": "qsTea qsDay_qsUtter.full qsMay qsTea qsMay *"
+  },
+  {
+   "config": "ss07",
+   "change": "settlement qsTea: qsTea.full -> qsTea.half",
+   "window": "qsTea qsDay_qsUtter.full qsMay qsTea qsMay *"
+  }
+ ]
+}

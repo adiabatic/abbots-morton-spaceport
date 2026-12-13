@@ -1,0 +1,24 @@
+{
+ "format": "ams-row-delta-head/1",
+ "output": "windows-ss07.tsv.gz",
+ "generation": 1,
+ "content": 1,
+ "stamps": {
+  "inputs": "fp-fixture",
+  "table_digest": "0d63e8e8885db9dcb08cb04f4175a6398e7d77380356735ccbaffe47266e3860",
+  "head_file": {
+   "name": "windows-ss07.head.json.gz",
+   "size": 802,
+   "sha256": "e279f5915f572061629f2e8258fdb6001a0fdf0908e87cd0b9c618d77680ca8e"
+  }
+ },
+ "base": {
+  "name": "windows-ss07.tsv.gz.1.base",
+  "size": 1366,
+  "sha256": "c4e1da5ab86771b4f24a5152fe1f766523335c566c7de8f4e50ebf40e0bb0615",
+  "rows": 10,
+  "rows_bytes": 501
+ },
+ "segments": [],
+ "merge": "key"
+}

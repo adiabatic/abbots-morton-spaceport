@@ -77,6 +77,7 @@ fn repr(value: Option<&Json>) -> String {
         Some(Json::Bool(true)) => "True".to_owned(),
         Some(Json::Bool(false)) => "False".to_owned(),
         Some(Json::Int(value)) => value.to_string(),
+        Some(Json::Tenths(tenths)) => format!("{}.{}", tenths / 10, tenths % 10),
         Some(Json::Str(text)) => crate::pystr::repr(text),
         Some(Json::List(items)) => format!(
             "[{}]",

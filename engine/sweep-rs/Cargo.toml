@@ -24,6 +24,8 @@ read-fonts = "0.47"
 skrifa = { version = "0.50", default-features = false, features = ["std"] }
 # SHA-1 for the review corpus's cluster ids and delta digests (`review_fragment.rs`, `review_ink.rs`), which hash a `repr` as `hashlib.sha1` does, from the RustCrypto family `sha2` is of, its `digest` already in the lock.
 sha1 = { version = "0.11", default-features = false }
+# This process's peak memory for the accept sweep's record (`peak.rs`): `proc_pid_rusage` on macOS and `getrusage` elsewhere, the C library's declarations and structs, already in the lock.
+libc = "0.2"
 
 [build-dependencies]
 cc = "1"

@@ -24,7 +24,7 @@
 //!
 //! A `changed` configuration carries the certificates of both tables' rules. The snapshot's are its certificates file read whole, one JSON object a line, `{"rule":…, "text":…, "under":…}` and no other field, as `snapshot._write_certificates` writes it: `rule` is the line's index, `text` null or a list of code points, `under` null or a configuration. There must be one for each of the snapshot's rules, and each is paired with its rule's input. A configuration the snapshot does not hold has none.
 //!
-//! The build's are read only where some settlement row changed, from its windows head, as `table.read_windows_head` reads it. The head is the segment format's (`row_delta.parse_head`): exactly the fields `row_delta.Head.document` writes, its format, the output its file is named for, its generation and content as integers, its merge by key, its base and segments each exactly `row_delta.Part.document`'s fields and named for the output and the generation, and its stamps. The head file must be the one the `head_file` stamp names, by name, size and SHA-256 (`table._head_file_bytes`), and unpack to one line ending in its newline: this format's marker (`table.WINDOWS_FORMAT`), a tab and a JSON object holding at least the keys `table._windows_of` reads without a default, and `certificates`, holding no key twice, with nothing after it. Its `config` must be the configuration and its `inputs` the head's `inputs` stamp. Its rules are each the nine fields `artifacts::write_windows` writes, with their types (an input and an outcome string, five slots each null or a list of strings, a provenance list of strings, a boolean flag), and their inputs must be the build's settlement rows' inputs, in order; its certificates must be one token list a rule. The values of the keys this diff does not read are not checked, and the line is read as it streams, keeping only what the diff reads. Each certificate is spelled as `snapshot.certificate_text` spells it, over the `ams-spec/1` dump `--spec=` names: a guard certificate ([`ams_kernel::certificate::GUARD_MARKER`] and a configuration) drops those two tokens; a token list left empty has no text; a boundary label (`table.BOUNDARY_LEFT_LABELS` of the registry's boundary tokens) is its token's code point, and any other token must name a rune, whose sequence's members, or the rune itself when it has none, each give their code point. A rune with no code point, a token naming nothing, and a code point outside Unicode's range do not spell out. Each certificate is paired with its rule's input and outcome.
+//! The build's are read only where some settlement row changed, from its windows head, as `table.read_windows_head` reads it. The head is the segment format's (`row_delta.parse_head`, read by [`crate::windows::read_head`]): exactly the fields `row_delta.Head.document` writes, its format, the output its file is named for, its generation and content as integers, its merge by key, its base and segments each exactly `row_delta.Part.document`'s fields and named for the output and the generation, and its stamps. The head file must be the one the `head_file` stamp names, by name, size and SHA-256 (`table._head_file_bytes`), and unpack to one line ending in its newline: this format's marker (`table.WINDOWS_FORMAT`), a tab and a JSON object holding at least the keys `table._windows_of` reads without a default, and `certificates`, holding no key twice, with nothing after it. Its `config` must be the configuration and its `inputs` the head's `inputs` stamp. Its rules are each the nine fields `artifacts::write_windows` writes, with their types (an input and an outcome string, five slots each null or a list of strings, a provenance list of strings, a boolean flag), and their inputs must be the build's settlement rows' inputs, in order; its certificates must be one token list a rule. The values of the keys this diff does not read are not checked, and the line is read as it streams, keeping only what the diff reads. Each certificate is spelled as `snapshot.certificate_text` spells it, over the `ams-spec/1` dump `--spec=` names: a guard certificate ([`ams_kernel::certificate::GUARD_MARKER`] and a configuration) drops those two tokens; a token list left empty has no text; a boundary label (`table.BOUNDARY_LEFT_LABELS` of the registry's boundary tokens) is its token's code point, and any other token must name a rune, whose sequence's members, or the rune itself when it has none, each give their code point. A rune with no code point, a token naming nothing, and a code point outside Unicode's range do not spell out. Each certificate is paired with its rule's input and outcome.
 //!
 //! The spec is read only when a certificate is spelled. Without `--spec=`, the answer stops at the first configuration whose build certificates would be spelled, with an `unspelled` line naming it, and the caller asks again from that configuration with the spec, so a caller that holds no spec loads one only when a settlement row changed.
 //!
@@ -62,7 +62,6 @@ use std::path::Path;
 use ams_kernel::certificate::GUARD_MARKER;
 use ams_kernel::hash::{HashMap, HashSet};
 use serde_json::{Map, Value};
-use sha2::Digest as _;
 
 use crate::gzip;
 
@@ -72,29 +71,8 @@ pub const REQUEST_FORMAT: &str = "ams-table-diff-request/1";
 /// The value of the answer's first line's `format` key.
 pub const ANSWER_FORMAT: &str = "ams-table-diff/1";
 
-/// `row_delta.HEAD_FORMAT`.
-const HEAD_FORMAT: &str = "ams-row-delta-head/1";
-
 /// `table.WINDOWS_MARKER`: the head line's opening, the format and a tab.
 const WINDOWS_MARKER: &str = "# ams-windows/3\t";
-
-/// `table.INPUTS_STAMP` and `table.HEAD_FILE_STAMP`.
-const INPUTS_STAMP: &str = "inputs";
-const HEAD_FILE_STAMP: &str = "head_file";
-
-/// The fields of a head (`row_delta.Head.document`) and of a part (`row_delta.Part.document`).
-const HEAD_FIELDS: &[&str] = &[
-    "format",
-    "output",
-    "generation",
-    "content",
-    "stamps",
-    "base",
-    "segments",
-    "merge",
-];
-const PART_FIELDS: &[&str] = &["name", "size", "sha256", "rows", "rows_bytes"];
-const HEAD_FILE_FIELDS: &[&str] = &["name", "size", "sha256"];
 
 /// The keys of the head line that `table._windows_of` reads without a default, and `certificates`, which this diff reads.
 const HEAD_LINE_KEYS: &[&str] = &[
@@ -209,6 +187,89 @@ pub(crate) fn answer_lines(
     Ok(())
 }
 
+/// The request over every settled configuration between the snapshot in `snapshot`, which holds the configurations `held`, and the build in `new` (`table_diff.request_document`): the snapshot's three files of each configuration it holds, and the build's two tables, windows head and head file. The corpus build and the accept's sweep both ask the diff this way.
+pub(crate) fn request_for(snapshot: &Path, held: &[String], new: &Path) -> String {
+    let path = |path: std::path::PathBuf| crate::pyform::Json::str(path.to_string_lossy());
+    let configs = crate::review_units::SETTLED_CONFIGS
+        .iter()
+        .map(|config| {
+            let old = if held.iter().any(|known| known == config) {
+                crate::pyform::Json::Map(vec![
+                    (
+                        "settlement".into(),
+                        path(snapshot.join(crate::snapshot::settlement_name(config))),
+                    ),
+                    (
+                        "joins".into(),
+                        path(snapshot.join(crate::snapshot::joins_name(config))),
+                    ),
+                    (
+                        "certificates".into(),
+                        path(snapshot.join(crate::snapshot::certificates_name(config))),
+                    ),
+                ])
+            } else {
+                crate::pyform::Json::Null
+            };
+            crate::pyform::Json::Map(vec![
+                ("config".into(), crate::pyform::Json::str(*config)),
+                ("old".into(), old),
+                (
+                    "new".into(),
+                    crate::pyform::Json::Map(vec![
+                        (
+                            "settlement".into(),
+                            path(new.join(format!("settlement-{config}.tsv"))),
+                        ),
+                        (
+                            "joins".into(),
+                            path(new.join(format!("joins-{config}.tsv"))),
+                        ),
+                        (
+                            "head".into(),
+                            path(new.join(crate::windows::head_name(config))),
+                        ),
+                        (
+                            "head_file".into(),
+                            path(new.join(crate::windows::head_file_name(config))),
+                        ),
+                    ]),
+                ),
+            ])
+        })
+        .collect();
+    crate::pyform::Json::Map(vec![
+        ("format".into(), crate::pyform::Json::str(REQUEST_FORMAT)),
+        ("configs".into(), crate::pyform::Json::List(configs)),
+    ])
+    .compact()
+}
+
+/// A refusal of the diff with what mends it where its own message says nothing (`table_diff._remedied`): a refused file of the build is mended by rebuilding it, and one of the snapshot by taking the snapshot again, the longer directory first. A message that names a file of neither, or already says what mends it, is the diff's alone.
+pub(crate) fn remedied(message: String, snapshot: Option<&str>, new: &str) -> String {
+    const REMEDIES: [&str; 2] = [
+        "run `uv run python -m engine.pipeline.run_build`",
+        "take the snapshot again",
+    ];
+    if REMEDIES.iter().any(|remedy| message.contains(remedy)) {
+        return message;
+    }
+    let mut sides = vec![(
+        format!("{new}/"),
+        "rebuild it with `uv run python -m engine.pipeline.run_build`",
+    )];
+    if let Some(snapshot) = snapshot {
+        sides.push((format!("{snapshot}/"), "take the snapshot again"));
+    }
+    sides.sort_by_key(|(directory, _)| std::cmp::Reverse(directory.len()));
+    for (directory, remedy) in sides {
+        if message.contains(&directory) {
+            return format!("{message}; {remedy}");
+        }
+    }
+    message
+}
+
 // ---------------------------------------------------------------- the request
 
 /// One parsed request.
@@ -243,7 +304,7 @@ struct NewFiles {
 }
 
 /// A JSON value's kind, for a refusal.
-fn shape(value: &Value) -> &'static str {
+pub(crate) fn shape(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
@@ -255,7 +316,7 @@ fn shape(value: &Value) -> &'static str {
 }
 
 /// `value` as an object holding exactly `fields`.
-fn record<'v>(
+pub(crate) fn record<'v>(
     value: &'v Value,
     what: &str,
     fields: &[&str],
@@ -274,20 +335,20 @@ fn record<'v>(
     Ok(map)
 }
 
-fn string_of<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
+pub(crate) fn string_of<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
     value
         .as_str()
         .ok_or_else(|| format!("{what} is {}, not a string", shape(value)))
 }
 
-fn list_of<'v>(value: &'v Value, what: &str) -> Result<&'v [Value], String> {
+pub(crate) fn list_of<'v>(value: &'v Value, what: &str) -> Result<&'v [Value], String> {
     value
         .as_array()
         .map(Vec::as_slice)
         .ok_or_else(|| format!("{what} is {}, not a list", shape(value)))
 }
 
-fn count_of(value: &Value, what: &str) -> Result<u64, String> {
+pub(crate) fn count_of(value: &Value, what: &str) -> Result<u64, String> {
     value
         .as_u64()
         .ok_or_else(|| format!("{what} is not a non-negative integer"))
@@ -378,7 +439,7 @@ pub(crate) fn utf8(path: &str, bytes: Vec<u8>) -> Result<String, String> {
 }
 
 /// A file's last path component.
-fn file_name(path: &str) -> &str {
+pub(crate) fn file_name(path: &str) -> &str {
     Path::new(path)
         .file_name()
         .and_then(|name| name.to_str())
@@ -647,21 +708,9 @@ fn code_points(value: &Value, what: &str) -> Result<Vec<u32>, String> {
 /// What the diff reads of a build's head line: each rule's input and certificate tokens.
 #[derive(Debug)]
 struct HeadRules {
+    stamp: String,
     inputs: Vec<String>,
     certificates: Vec<Vec<String>>,
-}
-
-/// One part of a head (`row_delta.Part.parse`), which must be named `name`.
-fn check_part(value: &Value, what: &str, name: &str) -> Result<(), String> {
-    let part = record(value, what, PART_FIELDS)?;
-    if string_of(&part["name"], &format!("{what}.name"))? != name {
-        return Err(format!("{what} is not named {name}"));
-    }
-    count_of(&part["size"], &format!("{what}.size"))?;
-    string_of(&part["sha256"], &format!("{what}.sha256"))?;
-    count_of(&part["rows"], &format!("{what}.rows"))?;
-    count_of(&part["rows_bytes"], &format!("{what}.rows_bytes"))?;
-    Ok(())
 }
 
 /// A windows head's `inputs` stamp, the head read and checked as [`read_head`] reads it, for the review corpus's tables' stamp (`snapshot.tables_stamp`).
@@ -669,56 +718,27 @@ pub(crate) fn head_inputs(head_path: &str) -> Result<String, String> {
     head_document(head_path).map(|(_, inputs)| inputs)
 }
 
-/// A windows head read and checked as the module docstring says: its stamps and its `inputs` stamp.
+/// A windows head read and checked as the module docstring says ([`crate::windows::read_head`]): its stamps and its `inputs` stamp.
 fn head_document(head_path: &str) -> Result<(Map<String, Value>, String), String> {
-    let text = utf8(head_path, unpacked(head_path)?)?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|error| format!("{head_path}: not JSON: {error}"))?;
-    let head =
-        record(&value, "the head", HEAD_FIELDS).map_err(|error| format!("{head_path}: {error}"))?;
-    let at = |error: String| format!("{head_path}: {error}");
-    if head["format"].as_str() != Some(HEAD_FORMAT) {
-        return Err(at(format!("not an {HEAD_FORMAT} head")));
-    }
-    let Some(output) = file_name(head_path).strip_suffix(".head") else {
-        return Err(at("a head's name ends in .head".to_owned()));
+    crate::windows::read_head(head_path).map(|head| (head.stamps, head.inputs))
+}
+
+/// What [`build_head_rules`] reads of a build's head line: its `inputs` stamp, and each rule's input and certificate tokens.
+pub(crate) type BuildHeadRules = (String, Vec<String>, Vec<Vec<String>>);
+
+/// A build's windows head and head file read as [`read_head`] reads them, for the snapshot ([`crate::snapshot`]): the `inputs` stamp its head line records, and each rule's input and certificate tokens, in rule order.
+pub(crate) fn build_head_rules(
+    config: &str,
+    head: &str,
+    head_file: &str,
+) -> Result<BuildHeadRules, String> {
+    let files = NewFiles {
+        settlement: String::new(),
+        joins: String::new(),
+        head: head.to_owned(),
+        head_file: head_file.to_owned(),
     };
-    if head["output"].as_str() != Some(output) {
-        return Err(at(format!(
-            "the head names the output {}, not {output}",
-            head["output"]
-        )));
-    }
-    let generation = count_of(&head["generation"], "generation").map_err(at)?;
-    count_of(&head["content"], "content").map_err(at)?;
-    if head["merge"].as_str() != Some("key") {
-        return Err(at(format!(
-            "the head merges its parts by {}",
-            head["merge"]
-        )));
-    }
-    check_part(
-        &head["base"],
-        "base",
-        &format!("{output}.{generation}.base"),
-    )
-    .map_err(at)?;
-    for (number, segment) in (1usize..).zip(list_of(&head["segments"], "segments").map_err(at)?) {
-        check_part(
-            segment,
-            &format!("segment {number}"),
-            &format!("{output}.{generation}.{number}.delta"),
-        )
-        .map_err(at)?;
-    }
-    let Value::Object(stamps) = &head["stamps"] else {
-        return Err(at("the head's stamps are not an object".to_owned()));
-    };
-    let inputs = match stamps.get(INPUTS_STAMP) {
-        Some(Value::String(inputs)) => inputs.clone(),
-        _ => return Err(at(format!("the head records no {INPUTS_STAMP} stamp"))),
-    };
-    Ok((stamps.clone(), inputs))
+    read_head(config, &files).map(|rules| (rules.stamp, rules.inputs, rules.certificates))
 }
 
 /// A build's windows head and head file, as the module docstring says.
@@ -727,32 +747,20 @@ fn read_head(config: &str, files: &NewFiles) -> Result<HeadRules, String> {
     let at = |error: String| format!("{head_path}: {error}");
     let (stamps, inputs) = head_document(head_path)?;
     let inputs = inputs.as_str();
-    let null = Value::Null;
-    let recorded = record(
-        stamps.get(HEAD_FILE_STAMP).unwrap_or(&null),
-        &format!("the {HEAD_FILE_STAMP} stamp"),
-        HEAD_FILE_FIELDS,
-    )
-    .map_err(at)?;
     let head_file = files.head_file.as_str();
-    if recorded["name"].as_str() != Some(file_name(head_file)) {
-        return Err(at(format!(
-            "the head names no head file {}",
-            file_name(head_file)
-        )));
-    }
-    let raw = std::fs::read(head_file).map_err(|error| format!("{head_file}: {error}"))?;
-    let digest: String = sha2::Sha256::digest(&raw)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    if recorded["size"].as_u64() != u64::try_from(raw.len()).ok()
-        || recorded["sha256"].as_str() != Some(digest.as_str())
-    {
-        return Err(format!(
-            "{head_file} is not the head file its head records: the build that wrote it never committed"
-        ));
-    }
+    let raw = crate::windows::checked_head_file(&stamps, Path::new(head_file)).map_err(
+        |fault| match fault {
+            crate::windows::HeadFileFault::Stamp(error) => at(error),
+            crate::windows::HeadFileFault::Unnamed => at(format!(
+                "the head names no head file {}",
+                file_name(head_file)
+            )),
+            crate::windows::HeadFileFault::Read(error) => error,
+            crate::windows::HeadFileFault::Uncommitted => format!(
+                "{head_file} is not the head file its head records: the build that wrote it never committed"
+            ),
+        },
+    )?;
     let line = utf8(
         head_file,
         gzip::gunzip(&raw).map_err(|error| format!("{head_file}: {error}"))?,
@@ -796,6 +804,7 @@ fn read_head(config: &str, files: &NewFiles) -> Result<HeadRules, String> {
         )));
     }
     Ok(HeadRules {
+        stamp: stamped,
         inputs: rules,
         certificates,
     })
@@ -931,13 +940,13 @@ mod head_line {
 // ---------------------------------------------------------------- spelling
 
 /// What spelling a certificate reads of the spec: each boundary label's code point, or why the registry's boundary tokens give none, and each rune's code point and sequence.
-struct Spelling {
+pub(crate) struct Spelling {
     boundary: Result<HashMap<String, i64>, String>,
     runes: HashMap<String, (Option<i64>, Vec<String>)>,
 }
 
 impl Spelling {
-    fn of(spec: &ams_kernel::model::Spec) -> Self {
+    pub(crate) fn of(spec: &ams_kernel::model::Spec) -> Self {
         let resolve = |symbol| spec.symbols.resolve(symbol).to_owned();
         let mut boundary: HashMap<String, i64> = HashMap::default();
         let mut unlabeled = None;
@@ -972,7 +981,7 @@ impl Spelling {
     }
 
     /// The code points a certificate's tokens spell, as `snapshot.certificate_text` spells them.
-    fn spell(&self, tokens: &[String]) -> Result<Vec<u32>, String> {
+    pub(crate) fn spell(&self, tokens: &[String]) -> Result<Vec<u32>, String> {
         let boundary = self.boundary.as_ref().map_err(Clone::clone)?;
         let point = |value: i64| {
             u32::try_from(value)
@@ -1004,6 +1013,40 @@ impl Spelling {
             }
         }
         Ok(values)
+    }
+
+    /// The text a window diff's witness spells (`window_diff.spell`): a boundary label its boundary token's code point, any other label its base rune's letters, a ligature's components, or none for a label that spells nothing.
+    pub(crate) fn witness(&self, labels: &[String]) -> Result<Option<Vec<u32>>, String> {
+        let boundary = self.boundary.as_ref().map_err(Clone::clone)?;
+        let mut values = Vec::new();
+        for label in labels {
+            if let Some(value) = boundary.get(label) {
+                values.push(*value);
+                continue;
+            }
+            let base = label.split('.').next().unwrap_or(label);
+            let Some((_, sequence)) = self.runes.get(base) else {
+                return Ok(None);
+            };
+            let own = [base.to_owned()];
+            let parts: &[String] = if sequence.is_empty() { &own } else { sequence };
+            for part in parts {
+                let Some((Some(codepoint), _)) = self.runes.get(part) else {
+                    return Ok(None);
+                };
+                values.push(*codepoint);
+            }
+        }
+        values
+            .into_iter()
+            .map(|value| {
+                u32::try_from(value)
+                    .ok()
+                    .filter(|value| char::from_u32(*value).is_some())
+                    .ok_or_else(|| format!("{value} is not a character's code point"))
+            })
+            .collect::<Result<Vec<u32>, String>>()
+            .map(Some)
     }
 
     /// A certificate's text: none for a token list left empty once a guard's marker and configuration are dropped.
@@ -1516,6 +1559,8 @@ fn push_join_entry(out: &mut Vec<u8>, entry: &JoinEntry<'_, '_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::windows::HEAD_FORMAT;
+    use sha2::Digest as _;
 
     const HEADER: &str = "# settlement table, config default\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n";
     const JOIN_HEADER: &str = "# join table, config default\nleft\tright\tjunction\textension\n";

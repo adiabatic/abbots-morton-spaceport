@@ -1,4 +1,4 @@
-//! The review corpus's candidate scan. For each configuration of a table diff it shapes every candidate text in both fonts and reduces the two runs to the cell changes they show, the changed letters' quiet records, and the prefixes and pairs the changed join rows are looked for in, then searches each changed join row's text; for the accept's sweep (`engine/review/accept_sweep.py`) it also shapes each letter's witnesses. The corpus build runs the scan in its own process ([`crate::review_units::Finder::scan`] writes a request, reads it with [`parse_request`] and runs it with [`run`]) and folds the answer into units. The accept's sweep runs it through `review-scan` ([`answer`]): `engine/review/review_scan.py`'s `scan` hands the subcommand a request whose configurations hold no extra texts and no join rows, and reads the answer, which the sweep merges into what the corpus does not show. This doc is the scan's specification.
+//! The review corpus's candidate scan. For each configuration of a table diff it shapes every candidate text in both fonts and reduces the two runs to the cell changes they show, the changed letters' quiet records, and the prefixes and pairs the changed join rows are looked for in, then searches each changed join row's text; for the accept's sweep (`engine/review/accept_sweep.py`) it also shapes each letter's witnesses. The corpus build runs the scan in its own process ([`crate::review_units::Finder::scan`] writes a request, reads it with [`parse_request`] and runs it with [`run`]) and folds the answer into units. The accept's sweep runs it through `review-scan` ([`answer`]): `engine/review/review_scan.py`'s `scan` hands the subcommand a request whose configurations hold no extra texts and no join rows, and reads the answer, which the sweep merges into what the corpus does not show; `ams-sweep accept-sweep` runs the same request in its own process ([`answers`], [`crate::accept_sweep`]). This doc is the scan's specification.
 //!
 //! **Request.** One JSON object ([`parse_request`]) with exactly these keys:
 //!
@@ -1895,6 +1895,16 @@ pub fn answer(
     after: &Path,
     workers: usize,
 ) -> Result<String, String> {
+    Ok(write_answer(&answers(request, before, after, workers)?))
+}
+
+/// What [`answer`] writes, each configuration's answer in request order, for a caller in this process (the accept's sweep, [`crate::accept_sweep`]).
+pub fn answers(
+    request: &Request,
+    before: &Path,
+    after: &Path,
+    workers: usize,
+) -> Result<Vec<ConfigAnswer>, String> {
     let fonts = [before, after];
     for (side, font) in fonts.iter().enumerate() {
         let shaper = hb::Shaper::open(font, ClusterLevel::MonotoneGraphemes)?;
@@ -1910,7 +1920,7 @@ pub fn answer(
     }
     let scan = Scan::new(request)?;
     let open = || FontPair::open(before, after);
-    Ok(write_answer(&run(&scan, workers, &open)?))
+    run(&scan, workers, &open)
 }
 
 #[cfg(test)]

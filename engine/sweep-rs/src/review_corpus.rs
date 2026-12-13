@@ -45,9 +45,6 @@ const SERVE_COMMAND: &str = "uv run python -m engine.review.serve";
 /// The floor of `generated_at` ([`generated_at`]). The stamp is the corpus's identity: the app and the server take a verdict store stamped for this corpus as already carried onto it, the land carries the store onto a corpus by unit id only when the stamp moves, and a pass tells the open tabs to move only when the served stamp moves. Bump it whenever a change to this crate re-keys units without changing any input: without the floor the stamp would not move, the land would not carry the store, and the store and an open tab's saves still on the old ids would be taken as carried onto the re-keyed corpus, leaving their verdicts on ids the corpus does not have.
 pub const UNIT_ASSEMBLY_EPOCH: &str = "2026-10-11T08:52:00Z";
 
-/// `snapshot.SNAPSHOT_FORMAT`.
-const SNAPSHOT_FORMAT: &str = "ams-review-snapshot/6";
-
 /// `sweep_record.RECORD_FORMAT` and `sweep_record.NO_FINDS`.
 const SWEEP_FORMAT: &str = "ams-review-accept-sweep/2";
 const NO_FINDS: &str = "9e14762eeb3bdcf52df5a9ba5f31013088f5638e4583bd193facecb0dada3e3d";
@@ -152,9 +149,6 @@ pub struct Plan<'a> {
     pub lifeline: Option<&'a str>,
 }
 
-/// How the process exits when its lifeline closes ([`watch`]).
-pub const LIFELINE_EXIT: i32 = 3;
-
 /// Reads `review-corpus`'s arguments, returning `None` on a usage error: one positional, at most one `--threads=` with a positive count written in ASCII digits, and at most one `--lifeline=` naming a path.
 pub fn plan(rest: &[String]) -> Option<Plan<'_>> {
     let mut positionals: Vec<&str> = Vec::new();
@@ -189,19 +183,12 @@ pub fn plan(rest: &[String]) -> Option<Plan<'_>> {
     })
 }
 
-/// Opens the lifeline at `path`, the read end of a pipe whose write end the caller holds open for as long as it waits on this process (a descriptor it passed down, named as `/dev/fd/<n>`), and watches it from a thread of its own: when every write end is closed, which the kernel does for a caller that ends by any signal, SIGKILL among them, the read sees the end of the file and the process exits at once with [`LIFELINE_EXIT`], wherever the build stands, so no corpus is finished for a caller that is gone. The manifest is the build's last file, so a build stopped this way leaves none. The caller writes nothing on the pipe; anything written to it is read and passed over. The line saying why goes to stderr only as far as it can, since stderr is most likely a pipe to the caller that is gone, and a failed write must not keep the thread from ending the process.
+/// Watches the lifeline at `path` ([`crate::lifeline::watch`]): when it closes, the process exits at once with [`crate::lifeline::EXIT`], wherever the build stands, so no corpus is finished for a caller that is gone. The manifest is the build's last file, so a build stopped this way leaves none.
 fn watch(path: &str) -> Result<(), String> {
-    let mut lifeline =
-        std::fs::File::open(path).map_err(|error| format!("--lifeline={path}: {error}"))?;
-    std::thread::spawn(move || {
-        let mut buffer = [0u8; 64];
-        while matches!(lifeline.read(&mut buffer), Ok(read) if read > 0) {}
-        let _ = std::io::stderr().write_all(
-            b"ams-sweep: review-corpus: the lifeline closed, so the caller is gone; stopping before the manifest is written\n",
-        );
-        std::process::exit(LIFELINE_EXIT);
-    });
-    Ok(())
+    crate::lifeline::watch(
+        path,
+        "ams-sweep: review-corpus: the lifeline closed, so the caller is gone; stopping before the manifest is written\n",
+    )
 }
 
 /// Builds the corpus the request asks for and writes the answer, watching the lifeline first when the plan names one ([`watch`]), so the build stops even while it waits for its request.
@@ -643,7 +630,7 @@ fn copy_font(
 // ---------------------------------------------------------------- the stamps
 
 /// The days since 1970-01-01 as a civil (year, month, day).
-fn civil(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -697,7 +684,7 @@ fn windows_head(new: &str, config: &str) -> PathBuf {
 }
 
 /// The build's tables' stamp (`snapshot.tables_stamp`): the `inputs` stamp every configuration's windows head records, or none when a head is missing or two differ. A head that is there and does not read as the table diff reads one ([`crate::table_diff::head_inputs`]) is refused, where `snapshot.tables_stamp` reads some such heads and takes others as no stamp.
-fn tables_stamp(new: &str) -> Result<Option<String>, String> {
+pub(crate) fn tables_stamp(new: &str) -> Result<Option<String>, String> {
     let mut stamps: BTreeSet<String> = BTreeSet::new();
     for config in SETTLED_CONFIGS {
         let head = windows_head(new, config);
@@ -721,39 +708,15 @@ struct Snapshot {
 }
 
 impl Snapshot {
+    /// The snapshot's record, read through the crate's one reader of it ([`crate::snapshot::read_record`]).
     fn read(directory: &str) -> Result<Self, String> {
-        let record_path = Path::new(directory).join("snapshot.json");
-        let shown = record_path.display();
-        let value: Value = serde_json::from_str(&read_text(&record_path)?)
-            .map_err(|error| format!("{shown}: not JSON: {error}"))?;
-        if value.get("format").and_then(Value::as_str) != Some(SNAPSHOT_FORMAT) {
-            return Err(format!("{shown} is not an {SNAPSHOT_FORMAT} record"));
-        }
-        let digest = value
-            .get("digest")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("{shown} records no digest"))?
-            .to_owned();
-        let taken_at = match value.get("taken_at") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(taken_at)) => Some(taken_at.clone()),
-            Some(_) => return Err(format!("{shown} records a taken_at that is not a time")),
-        };
-        let configs = match value.get("configs") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(configs)) => configs
-                .iter()
-                .map(|config| config.as_str().map(str::to_owned))
-                .collect::<Option<Vec<String>>>()
-                .ok_or_else(|| format!("{shown} lists a configuration that is not a name"))?,
-            Some(_) => return Err(format!("{shown} lists no configurations")),
-        };
+        let read = crate::snapshot::read_record(Path::new(directory))?;
         Ok(Self {
             directory: directory.to_owned(),
-            record_path,
-            digest,
-            taken_at,
-            configs,
+            record_path: Path::new(directory).join(crate::snapshot::RECORD_NAME),
+            digest: read.digest().to_owned(),
+            taken_at: read.taken_at().map(str::to_owned),
+            configs: read.configs(),
         })
     }
 
@@ -817,8 +780,10 @@ impl Snapshot {
 }
 
 /// The accept sweep's record that applies to a build's inputs (`sweep_record.applicable`).
-struct SweepRecord {
+pub(crate) struct SweepRecord {
     path: PathBuf,
+    /// The whole record as it reads.
+    pub(crate) record: Map<String, Value>,
     key: Value,
     configs: Map<String, Value>,
     texts: Vec<(String, Vec<Text>)>,
@@ -839,7 +804,7 @@ impl SweepRecord {
     }
 
     /// The record at `path` when its key is the key of these inputs, as `sweep_record.read` and `applicable` read it: none for no file, a file that does not read as an `ams-review-accept-sweep/2` document, or another key.
-    fn applicable(
+    pub(crate) fn applicable(
         path: Option<&str>,
         key: Option<[(&str, Value); 5]>,
     ) -> Result<Option<Self>, String> {
@@ -917,6 +882,7 @@ impl SweepRecord {
         }
         Ok(Some(Self {
             path,
+            record: record.clone(),
             key: Value::Object(found.clone()),
             configs: configs.clone(),
             texts,
@@ -950,7 +916,7 @@ impl SweepRecord {
 }
 
 /// `json.dumps(value, sort_keys=True, separators=(",", ":"))` of a record's key or texts, which hold no float.
-fn sorted_json(value: &Value, out: &mut String) -> Result<(), String> {
+pub(crate) fn sorted_json(value: &Value, out: &mut String) -> Result<(), String> {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
@@ -1004,93 +970,6 @@ struct Found {
     scan_ms: u128,
 }
 
-/// What mends a refused file, added where the table diff's message names none, as the accept's sweep adds it (`table_diff._remedied`).
-fn remedied(message: String, snapshot: Option<&str>, new: &str) -> String {
-    const REMEDIES: [&str; 2] = [
-        "run `uv run python -m engine.pipeline.run_build`",
-        "take the snapshot again",
-    ];
-    if REMEDIES.iter().any(|remedy| message.contains(remedy)) {
-        return message;
-    }
-    let mut sides = vec![(
-        format!("{new}/"),
-        "rebuild it with `uv run python -m engine.pipeline.run_build`",
-    )];
-    if let Some(snapshot) = snapshot {
-        sides.push((format!("{snapshot}/"), "take the snapshot again"));
-    }
-    sides.sort_by_key(|(directory, _)| std::cmp::Reverse(directory.len()));
-    for (directory, remedy) in sides {
-        if message.contains(&directory) {
-            return format!("{message}; {remedy}");
-        }
-    }
-    message
-}
-
-/// The table diff's request over every settled configuration, as the accept's sweep writes one (`table_diff.request_document`).
-fn table_diff_request(snapshot: &Snapshot, new: &str) -> String {
-    let path = |path: PathBuf| Json::str(path.to_string_lossy());
-    let configs = SETTLED_CONFIGS
-        .iter()
-        .map(|config| {
-            let old = if snapshot.configs.iter().any(|known| known == config) {
-                Json::Map(vec![
-                    (
-                        "settlement".into(),
-                        path(snapshot.file(&format!("settlement-{config}.tsv.gz"))),
-                    ),
-                    (
-                        "joins".into(),
-                        path(snapshot.file(&format!("joins-{config}.tsv.gz"))),
-                    ),
-                    (
-                        "certificates".into(),
-                        path(snapshot.file(&format!("certificates-{config}.ndjson.gz"))),
-                    ),
-                ])
-            } else {
-                Json::Null
-            };
-            let new = Path::new(new);
-            Json::Map(vec![
-                ("config".into(), Json::str(*config)),
-                ("old".into(), old),
-                (
-                    "new".into(),
-                    Json::Map(vec![
-                        (
-                            "settlement".into(),
-                            path(new.join(format!("settlement-{config}.tsv"))),
-                        ),
-                        (
-                            "joins".into(),
-                            path(new.join(format!("joins-{config}.tsv"))),
-                        ),
-                        (
-                            "head".into(),
-                            path(new.join(format!("windows-{config}.tsv.gz.head"))),
-                        ),
-                        (
-                            "head_file".into(),
-                            path(new.join(format!("windows-{config}.head.json.gz"))),
-                        ),
-                    ]),
-                ),
-            ])
-        })
-        .collect();
-    Json::Map(vec![
-        (
-            "format".into(),
-            Json::str(crate::table_diff::REQUEST_FORMAT),
-        ),
-        ("configs".into(), Json::List(configs)),
-    ])
-    .compact()
-}
-
 /// Whether the table diff left a configuration's rows changed or unspelled, which the build cannot read without the spec.
 fn needs_spec(line: &[u8]) -> Result<bool, String> {
     let record: Value = serde_json::from_slice(line)
@@ -1108,8 +987,14 @@ fn find_units(
     sweep: Option<&SweepRecord>,
     workers: usize,
 ) -> Result<Option<(Found, Fonts)>, String> {
-    let diff_request = table_diff_request(snapshot, &request.new);
-    let refused = |message: String| remedied(message, Some(&snapshot.directory), &request.new);
+    let diff_request = crate::table_diff::request_for(
+        Path::new(&snapshot.directory),
+        &snapshot.configs,
+        Path::new(&request.new),
+    );
+    let refused = |message: String| {
+        crate::table_diff::remedied(message, Some(&snapshot.directory), &request.new)
+    };
     let spec = match &request.spec {
         Some(path) => {
             let text = crate::read_input(path)?;
@@ -1312,8 +1197,9 @@ fn build(request: &Request, workers: usize) -> Result<Json, String> {
     );
     let before_digest = file_sha256(Path::new(&before_font))?;
     let after_digest = file_sha256(Path::new(&request.after_font))?;
-    let tables = tables_stamp(&request.new)
-        .map_err(|message| remedied(message, request.snapshot.as_deref(), &request.new))?;
+    let tables = tables_stamp(&request.new).map_err(|message| {
+        crate::table_diff::remedied(message, request.snapshot.as_deref(), &request.new)
+    })?;
     let key = match (&snapshot, &tables) {
         (Some(snapshot), Some(tables))
             if !snapshot.digest.is_empty() && !tables.is_empty() && !after_digest.is_empty() =>
@@ -1777,6 +1663,7 @@ fn prune_orphan_shards(out: &Path, present: &[usize]) -> Result<Vec<String>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table_diff::remedied;
 
     /// A modification time to the second as `datetime.fromtimestamp(os.stat(path).st_mtime)` reads it, half a microsecond and less below a second rounding up, as CPython 3.15 rounded these on the M5 Pro MacBook Pro.
     #[test]

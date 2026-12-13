@@ -1,0 +1,32 @@
+{
+ "format": "ams-row-delta-head/1",
+ "output": "windows-default.tsv.gz",
+ "generation": 1,
+ "content": 2,
+ "stamps": {
+  "inputs": "fp-fixture",
+  "table_digest": "e4ebd46022e20f19c102e7bafb0e0f7e830a9aae99fd2c012d07919d291f6972",
+  "head_file": {
+   "name": "windows-default.head.json.gz",
+   "size": 804,
+   "sha256": "7bb37b8f480b90eade5ed27fcc5cbdc96b6b3ff1899681d1bd8392dc80b21c62"
+  }
+ },
+ "base": {
+  "name": "windows-default.tsv.gz.1.base",
+  "size": 1368,
+  "sha256": "37e8435dfca35a2451b54e7515fca21079be4c88c55f26ea6b38a61c15b3af30",
+  "rows": 10,
+  "rows_bytes": 501
+ },
+ "segments": [
+  {
+   "name": "windows-default.tsv.gz.1.1.delta",
+   "size": 363,
+   "sha256": "be85aae1da0cf2066d2a0a15833b126e69e313e27a872e3ccccdab8f17d47728",
+   "rows": 4,
+   "rows_bytes": 219
+  }
+ ],
+ "merge": "key"
+}
