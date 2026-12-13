@@ -205,8 +205,8 @@ function saveExpandAll(on) {
   } catch {}
 }
 
-// Create the view in `root`, the app's `#kern` section. `toast` shows a short message; `writeSelection` puts the selection's `pair` and `facing`, and list mode's `pairs`, in the URL hash without moving the page, as a new history entry when its second argument has `push`.
-export function createKernView({ root, toast, writeSelection }) {
+// Create the view in `root`, the app's `#kern` section, with its controls in `bar`, an element of the header strip. `toast` shows a short message; `writeSelection` puts the selection's `pair` and `facing`, and list mode's `pairs`, in the URL hash without moving the page, as a new history entry when its second argument has `push`.
+export function createKernView({ root, bar, toast, writeSelection }) {
   const view = {
     model: null,
     values: null,
@@ -324,7 +324,6 @@ export function createKernView({ root, toast, writeSelection }) {
   }
 
   function build() {
-    const title = el('h2', null, 'Kerning');
     const counts = el('button', 'detail-chip');
     counts.type = 'button';
     counts.id = 'kern-counts-chip';
@@ -367,8 +366,7 @@ export function createKernView({ root, toast, writeSelection }) {
       setSection(section);
       view.dom.grid.focus();
     });
-    const bar = el('div', 'kern-bar');
-    bar.append(title, counts, countsDetail, sections, jump);
+    bar.replaceChildren(counts, countsDetail, sections, jump);
     const status = el('div', 'kern-status');
     status.setAttribute('role', 'status');
     const listLineNode = el('p', 'kern-list-line');
@@ -422,7 +420,7 @@ export function createKernView({ root, toast, writeSelection }) {
       renderDetail();
       view.dom.detail.querySelector('[data-facing][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
     });
-    root.replaceChildren(bar, status, listLineNode, panes, live, swatches);
+    root.replaceChildren(status, listLineNode, panes, live, swatches);
     view.dom = { counts, countsBody, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, expand, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox() };
 
     input.addEventListener('keydown', (event) => {

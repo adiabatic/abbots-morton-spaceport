@@ -1391,7 +1391,7 @@ async function applyHashState(resume = false) {
 }
 
 function kernViewOf() {
-  kernView ??= createKernView({ root: document.getElementById('kern'), toast, writeSelection: writeKernSelection });
+  kernView ??= createKernView({ root: document.getElementById('kern'), bar: document.getElementById('kern-bar'), toast, writeSelection: writeKernSelection });
   return kernView;
 }
 

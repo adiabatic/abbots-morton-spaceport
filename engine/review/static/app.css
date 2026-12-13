@@ -1785,11 +1785,37 @@ dialog {
   }
 }
 
-/* The kerning view replaces the batch grid inside <main> and takes the sidebar's width too: it shows no kind of change. The header strip, search, and dialogs stay in use. */
+/* The kerning view replaces the batch grid inside <main> and takes the sidebar's width too: it shows no kind of change. Its header strip is one row where the window is wide enough: the view's own controls, without the title and without what only verdicting uses. */
 body.kern-view {
+  .progress-strip {
+    padding-block: 0.35rem;
+
+    h1,
+    .search,
+    #readiness,
+    #open-import {
+      display: none;
+    }
+
+    .position:not(:has(> :not([hidden], :empty))) {
+      display: none;
+    }
+  }
+
+  .kern-bar {
+    display: flex;
+  }
+
+  #open-kern {
+    border-color: var(--accent);
+    box-shadow: inset 0 -2px 0 var(--accent);
+    font-weight: 600;
+  }
+
   .layout {
     grid-template-columns: minmax(0, 1fr);
     max-width: none;
+    padding-block: 0.5rem;
 
     > .class-nav {
       display: none;
@@ -1805,46 +1831,36 @@ body.kern-view {
   }
 }
 
+/* The kerning view's controls, which kern-view.js builds into the header strip. */
+.kern-bar {
+  display: none;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: baseline;
+
+  /* The buttons that choose which grid the pane shows: letters, a letter before a mark, a mark before a letter. */
+  .kern-sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    align-items: center;
+
+    button[aria-pressed="true"] {
+      border-color: var(--accent);
+      box-shadow: inset 0 -2px 0 var(--accent);
+      font-weight: 600;
+    }
+  }
+
+  .kern-jump input {
+    font: inherit;
+    width: 11rem;
+  }
+}
+
 #kern {
   --kern-label-width: 6.5rem;
   --kern-head-height: 5.5rem;
-
-  .kern-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    align-items: baseline;
-    /* As much room below the bar as `.layout`'s padding leaves above it. */
-    margin-bottom: 1rem;
-
-    h2 {
-      margin: 0;
-      font-weight: 600;
-    }
-
-    /* The buttons that choose which grid the pane shows: letters, a letter before a mark, a mark before a letter. */
-    .kern-sections {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.25rem;
-      align-items: center;
-
-      button[aria-pressed="true"] {
-        border-color: var(--accent);
-        box-shadow: inset 0 -2px 0 var(--accent);
-        font-weight: 600;
-      }
-    }
-
-    .kern-jump {
-      margin-left: auto;
-    }
-
-    .kern-jump input {
-      font: inherit;
-      width: 11rem;
-    }
-  }
 
   .kern-status {
     margin: 0.5rem 0;
@@ -1964,7 +1980,7 @@ body.kern-view {
 
   .kern-grid {
     overflow: auto;
-    max-height: calc(100vh - var(--strip-height, 6rem) - 6rem);
+    max-height: calc(100vh - var(--strip-height, 3rem) - 1rem);
     border: 1px solid var(--hairline);
     background: var(--card);
 
@@ -2063,8 +2079,8 @@ body.kern-view {
 
   .kern-detail {
     position: sticky;
-    top: calc(var(--strip-height, 6rem) + 0.5rem);
-    max-height: calc(100vh - var(--strip-height, 6rem) - 2rem);
+    top: calc(var(--strip-height, 3rem) + 0.5rem);
+    max-height: calc(100vh - var(--strip-height, 3rem) - 1rem);
     overflow: auto;
     padding: 0.5rem 1rem 1rem;
     border: 1px solid var(--hairline);
