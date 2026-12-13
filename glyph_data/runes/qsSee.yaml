@@ -200,6 +200,7 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsBay}, by: -1}
+- {right: {family: qsTea_qsOy}, by: -1}
 - {right: {family: qsDay}, by: -1}
 - {right: {family: qsGay}, by: -1}
 - {right: {family: qsSee, stance: curled-over}, by: -1}
