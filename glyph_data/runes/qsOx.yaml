@@ -58,7 +58,8 @@ kern:
 - {right: {family: qsSee, stance: straightest}, by: -1}
 - {right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsLlan}, by: -1}
-- {right: {family: qsEight}, by: -1}
+- {right: {family: qsEt}, by: -1}
+- {right: {family: qsEight}, by: -2}
 - {right: {family: qsAwe}, by: -1}
 - {right: {family: qsOx}, by: -1}
 - {right: {family: qsOy}, by: -1}

@@ -149,6 +149,7 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {right: {family: qsBay}, by: -1}
 - {right: {family: qsWay}, by: -1}
 - {right: {family: qsWay, stance: full}, by: 0}
 - {right: {family: qsWhy}, by: -1}

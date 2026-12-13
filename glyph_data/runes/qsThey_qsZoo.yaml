@@ -43,3 +43,6 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsYe}, by: -1}
+- {right: {family: qsNo, stance: loop}, by: -2}
+- {right: {family: qsLlan}, by: -2}
+- {right: {family: qsUtter, stance: alternate}, by: -1}

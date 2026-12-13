@@ -112,6 +112,8 @@ policy:
 kern:
 - {right: {family: qsBay}, by: -1}
 - {right: {family: qsThey}, by: -1}
+- {right: {family: qsThey_qsZoo}, by: -1}
+- {right: {family: qsThey_qsUtter}, by: -1}
 - {right: {family: qsSee, stance: curled-over}, by: -1}
 - {right: {family: qsSee, stance: normal}, by: -1}
 - {right: {family: qsWay}, by: -1}
@@ -119,6 +121,7 @@ kern:
 - {right: {family: qsWhy}, by: -1}
 - {right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -1}
+- {right: {family: qsAt}, by: -1}
 - {right: {family: qsAh}, by: -1}
 - {right: {family: qsOut}, by: -1}
 - {right: {family: qsOut, stance: swept-up}, by: 0}
