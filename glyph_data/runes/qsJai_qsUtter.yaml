@@ -77,5 +77,6 @@ policy:
 kern:
 - {right: {family: qsThey_qsZoo}, by: -1}
 - {right: {family: qsThey_qsUtter}, by: -1}
+- {right: {family: qsJai}, by: -1}
 - {right: {family: qsMay, stance: grounded-loop}, by: -1}
 - {right: {family: qsOoze}, by: -1}

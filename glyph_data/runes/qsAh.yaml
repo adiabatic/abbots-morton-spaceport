@@ -71,8 +71,12 @@ kern:
 - {right: {family: qsSee, stance: curled-over}, by: -1}
 - {right: {family: qsSee, stance: normal}, by: -1}
 - {right: {family: qsShe}, by: -1}
+- {right: {family: qsJai}, by: -1}
+- {right: {family: qsJai_qsUtter}, by: -1}
+- {right: {family: qsWhy, stance: full, exit: none}, by: -2}
 - {right: {family: qsIng}, by: -1}
 - {right: {family: qsMay, stance: grounded-loop}, by: -1}
+- {right: {family: qsMay, stance: loop}, by: -1}
 - {right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -2}
 - {right: {family: qsAt}, by: -3}
