@@ -93,6 +93,7 @@ kern:
 - {right: {family: qsWay}, by: -2}
 - {right: {family: qsWay, stance: half}, by: -3}
 - {right: {family: qsWhy}, by: -2}
+- {right: {family: qsWhy_qsUtter}, by: -1}
 - {right: {family: qsIng}, by: -1}
 - {right: {family: qsMay}, by: -1}
 - {right: {family: qsMay, stance: grounded-loop}, by: 0}
