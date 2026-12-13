@@ -185,7 +185,9 @@ kern:
 - {stance: normal, entry: baseline, right: {family: qsUtter, stance: mono}, by: -1}
 - {stance: normal, entry: none, right: {family: qsUtter, stance: mono}, by: -1}
 - {right: {family: qsOut}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsOut, stance: normal}, by: 0}
 - {stance: normal, entry: baseline, right: {family: qsOut, stance: swept-up}, by: 0}
+- {stance: normal, entry: none, right: {family: qsOut, stance: normal}, by: 0}
 - {stance: normal, entry: none, right: {family: qsOut, stance: swept-up}, by: 0}
 - {stance: normal, entry: baseline, right: {glyph: qsAngleParenLeft}, by: -1}
 - {stance: normal, entry: none, right: {glyph: qsAngleParenLeft}, by: -1}

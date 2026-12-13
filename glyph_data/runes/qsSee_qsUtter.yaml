@@ -47,5 +47,6 @@ kern:
 - {right: {family: qsJai}, by: -1}
 - {right: {family: qsWhy_qsUtter}, by: -2}
 - {right: {family: qsMay, stance: grounded-loop}, by: -1}
+- {right: {family: qsUtter, stance: mono}, by: -1}
 - {right: {family: qsOut_qsTea}, by: -1}
 - {right: {family: qsOoze}, by: -1}

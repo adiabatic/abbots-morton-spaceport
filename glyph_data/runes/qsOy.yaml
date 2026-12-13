@@ -117,8 +117,12 @@ kern:
 - {right: {family: qsEight}, by: -1}
 - {stance: sole, entry: none, right: {family: qsEight}, by: -2}
 - {right: {family: qsAwe}, by: -2}
+- {stance: sole, entry: x-height, right: {family: qsAwe}, by: -1}
 - {right: {family: qsOx}, by: -2}
+- {stance: sole, entry: none, right: {family: qsOx}, by: -1}
+- {stance: sole, entry: x-height, right: {family: qsOx}, by: -1}
 - {right: {family: qsOy}, by: -1}
+- {stance: sole, entry: none, right: {family: qsOy}, by: 0}
 - {stance: sole, entry: x-height, right: {family: qsOy}, by: 0}
 - {right: {family: qsFoot}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsFoot}, by: 0}
