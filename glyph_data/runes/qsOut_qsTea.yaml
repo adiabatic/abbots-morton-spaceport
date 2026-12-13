@@ -137,6 +137,9 @@ kern:
 - {stance: sole, entry: baseline, right: {family: qsAt}, by: -2}
 - {stance: sole, entry: none, right: {family: qsAt}, by: -2}
 - {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsAt}, by: -2}
+- {stance: sole, entry: baseline, right: {family: qsAh}, by: -2}
+- {stance: sole, entry: none, right: {family: qsAh}, by: -2}
+- {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsAh}, by: -2}
 - {stance: sole, entry: baseline, right: {family: qsUtter, stance: mono}, by: -1}
 - {stance: sole, entry: none, right: {family: qsUtter, stance: mono}, by: -1}
 - {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsUtter, stance: mono}, by: -1}
