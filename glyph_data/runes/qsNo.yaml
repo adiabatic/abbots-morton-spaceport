@@ -241,6 +241,7 @@ kern:
 - {stance: flipped, right: {family: qsUtter, stance: alternate}, by: -1}
 - {stance: loop, right: {family: qsUtter, stance: alternate}, by: -1}
 - {stance: loop, right: {family: qsUtter, stance: mono}, by: -1}
+- {stance: loop, right: {family: qsOut, stance: normal}, by: -1}
 - {stance: loop, right: {family: qsOut, stance: swept-up}, by: -1}
 - {stance: loop, right: {family: qsOut_qsTea}, by: -1}
 - {stance: flipped, right: {family: qsFoot}, by: -1}

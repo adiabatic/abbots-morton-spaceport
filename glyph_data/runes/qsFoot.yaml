@@ -85,6 +85,8 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsThey}, by: -1}
+- {right: {family: qsThey_qsZoo}, by: -1}
+- {right: {family: qsThey_qsUtter}, by: -1}
 - {right: {family: qsSee}, by: -1}
 - {right: {family: qsSee, stance: straighter}, by: 0}
 - {right: {family: qsSee, stance: straightest}, by: 0}
