@@ -59,16 +59,20 @@ def test_the_owed_gates_follow_the_changed_paths():
     assert owed_gates.owed(["engine/build-rs/src/main.rs"]) == [
         ("make build-check", ["engine/build-rs/src/main.rs"])
     ]
-    assert owed_gates.owed(["engine/review/review_scan.py", "engine/review/table_diff.py"]) == [
-        ("make review-accept", ["engine/review/review_scan.py", "engine/review/table_diff.py"])
+    assert owed_gates.owed(["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"]) == [
+        ("make review-accept", ["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"])
+    ]
+    assert owed_gates.owed(["engine/sweep-rs/src/window_diff.rs"]) == [
+        ("make sweep-check", ["engine/sweep-rs/src/window_diff.rs"]),
+        ("make review-accept", ["engine/sweep-rs/src/window_diff.rs"]),
     ]
     assert owed_gates.owed(["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"]) == [
         ("make spec-check", ["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"])
     ]
     assert owed_gates.owed(
-        ["engine/review/window_diff.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]
+        ["engine/review/accept.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]
     ) == [
-        ("make review-accept", ["engine/review/window_diff.py"]),
+        ("make review-accept", ["engine/review/accept.py"]),
         ("make all", ["engine/tools/build_fonts.py"]),
         (
             "uv run python -m engine.tools.nested_lookup_kit, then its script on Windows",

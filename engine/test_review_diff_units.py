@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import compile_font, emit_gpos, emit_gsub, fixtures, run_build
-from engine.review import build, snapshot, sweep_record, tablediff, unit_ids
+from engine.review import build, snapshot, sweep_record, unit_ids
 from engine.review.enrich import LETTERS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -74,6 +74,8 @@ def _units(shards):
     return [unit for shard in shards.values() for unit in shard]
 
 
+# The manifest's `baseline` of a corpus built with no snapshot.
+ABSENT_BASELINE = {"commit": None, "taken_at": None, "digest": None, "present": False}
 JUNCTION = "join qsDay_qsUtter.full.ex-y5 + qsTea.half.en-y5"
 
 
@@ -85,7 +87,7 @@ def _junction_unit(shards):
 def test_the_corpus_passes_the_contract_check_and_needs_no_unit_store(corpus):
     out, manifest, _shards = corpus
     assert build.check_output_dir(out) == []
-    assert manifest["configs"] == list(tablediff.SETTLED_CONFIGS)
+    assert manifest["configs"] == list(snapshot.SETTLED_CONFIGS)
     assert manifest["baseline"]["present"] is True and manifest["baseline"]["digest"]
     assert [meta["id"] for meta in manifest["classes"]] == ["joins", "provenance-only"]
 
@@ -231,7 +233,12 @@ def test_an_empty_diff_builds_a_corpus_with_no_units(builds, tmp_path):
     manifest = build.build_table_diff(out, taken.directory, accepted, spec=fixtures.mini_spec())
     assert manifest["totals"] == {"units": 0, "rows": 0, "batches": 0}
     assert manifest["classes"] == [] and manifest["human_unit_ids"] == [] and manifest["table_rows"] == {}
-    assert manifest["baseline"] == taken.baseline()
+    assert manifest["baseline"] == {
+        "commit": None,
+        "taken_at": taken.taken_at,
+        "digest": taken.digest,
+        "present": True,
+    }
     assert build.check_output_dir(out) == []
 
 
@@ -239,7 +246,7 @@ def test_no_snapshot_builds_a_corpus_with_no_units_over_the_after_font_alone(bui
     _accepted, edited, _taken = builds
     out = tmp_path / "out"
     manifest = build.build_table_diff(out, None, edited)
-    assert manifest["baseline"] == snapshot.ABSENT_BASELINE
+    assert manifest["baseline"] == ABSENT_BASELINE
     assert manifest["totals"]["units"] == 0
     assert manifest["fonts"]["before"]["sha256"] == manifest["fonts"]["after"]["sha256"]
     assert build.check_output_dir(out) == []
@@ -279,7 +286,7 @@ def test_the_manifest_predicates_hold_the_baseline_the_universe_and_the_classes(
     assert build.check_manifest(manifest) == []
     for broken, phrase in (
         ({"baseline": {"commit": None, "taken_at": None, "digest": None}}, "baseline must map"),
-        ({"baseline": dict(snapshot.ABSENT_BASELINE)}, "no snapshot holds no units"),
+        ({"baseline": dict(ABSENT_BASELINE)}, "no snapshot holds no units"),
         ({"configs": ["default"]}, "every settled configuration"),
         ({"classes": [{**manifest["classes"][0], "id": "changed"}]}, "is not a table-diff class"),
         ({"classes": [{**manifest["classes"][0], "no_verdict": True}]}, "no_verdict must be False"),
@@ -372,7 +379,7 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     """A kern edit leaves the tables and every glyph as they were and moves a row of `kern.tsv`: one unit in `kerning`, drawn with kerning on over the kerning inventory's witness of the pair, outside the triage index."""
     accepted, _edited, taken = builds
     new = _copy(accepted, tmp_path / "new")
-    every = ",".join(tablediff.SETTLED_CONFIGS)
+    every = ",".join(snapshot.SETTLED_CONFIGS)
     (new / "kern.tsv").write_text(
         _kern_table(
             [("qsTea", "qsTea", "qsMay", "qsMay[loop]", -1, "glyph_data/runes/qsTea.yaml:kern[0]", every, "")]

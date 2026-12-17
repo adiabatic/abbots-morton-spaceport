@@ -488,3 +488,33 @@ def test_a_build_into_the_served_corpus_refuses_while_the_review_server_listens(
     review_build.refuse_the_served_corpus(tmp_path / "elsewhere")
     monkeypatch.setattr(review_build, "review_server_listening", lambda port=PORT: False)
     review_build.refuse_the_served_corpus(review_build.DEFAULT_OUT)
+
+
+def test_a_build_against_the_current_snapshot_ends_on_one_line_when_current_names_nothing(
+    tmp_path, monkeypatch
+):
+    """A build that compares with the current snapshot reads `current` as the binary does (`snapshot.read_current`): one that names no snapshot directory ends the build with the refusal on one line before anything is built, and one that names a snapshot that is gone builds against none and says so."""
+    from engine.review import snapshot
+
+    def garbage(*_arguments):
+        raise snapshot.SnapshotError(
+            "var/keep/review-snapshot/current is not UTF-8; point it at a snapshot directory under var/keep/review-snapshot or delete it"
+        )
+
+    monkeypatch.setattr(review_build, "review_server_listening", lambda port=None: False)
+    monkeypatch.setattr(snapshot, "read_current", garbage)
+    monkeypatch.setattr(review_build, "build_table_diff", lambda *a, **k: pytest.fail("built"))
+    with pytest.raises(
+        SystemExit, match="^review.build: var/keep/review-snapshot/current is not UTF-8; point it at"
+    ):
+        review_build.main(["--out", str(tmp_path / "out")])
+    built: list = []
+    monkeypatch.setattr(snapshot, "read_current", lambda *_: snapshot.Current("fedcba987654", None))
+    monkeypatch.setattr(
+        review_build,
+        "build_table_diff",
+        lambda out, accepted, *a, **k: built.append(accepted)
+        or {"totals": {"units": 0, "rows": 0, "batches": 0}},
+    )
+    review_build.main(["--out", str(tmp_path / "out")])
+    assert built == [None]

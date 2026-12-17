@@ -29,6 +29,14 @@ OTHER_FONT_BYTES = b"OTTO-newer"
 GATE_NAMES = ("js", "engine_contracts", "conform", "make_test")
 
 
+@pytest.fixture(scope="module", autouse=True)
+def sweep_built():
+    """The sweep binary built and stamped with its sources, which the snapshot row, building nothing, requires (`sweep_binary.require_current`), for every test here that reads the row."""
+    from engine.tools import sweep_binary
+
+    sweep_binary.ensure_built()
+
+
 def recompute(_repo):
     return dict(FP)
 
@@ -54,6 +62,7 @@ def verdicts_doc(stamp, records):
 def write_snapshot(repo: Path, *, current: bool = True) -> str:
     """Write a snapshot `snapshot.load` reads, with no configuration, under the repo's snapshot home, point `current` at it when asked, and return its digest."""
     from engine.review import snapshot
+    from engine.test_review_snapshot import content, record_digest
 
     home = repo / status.SNAPSHOT_HOME
     staging = home / "staging"
@@ -68,12 +77,11 @@ def write_snapshot(repo: Path, *, current: bool = True) -> str:
         "configs": [],
         "source": "engine/out/build",
         "files": {
-            path.name: dict(zip(("sha256", "bytes"), snapshot._content(path)))
-            for path in sorted(staging.iterdir())
+            path.name: dict(zip(("sha256", "bytes"), content(path))) for path in sorted(staging.iterdir())
         },
         "windows": {},
     }
-    record["digest"] = snapshot._digest(record)
+    record["digest"] = record_digest(record)
     (staging / snapshot.RECORD_NAME).write_text(json.dumps(record), encoding="utf-8")
     final = home / record["digest"][: snapshot.DIGEST_NAME_LENGTH]
     staging.rename(final)
@@ -395,7 +403,9 @@ def test_the_gates_row_reads_each_gates_skip_field(tmp_path, gates, level, words
 # --- the snapshot row -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["no-current", "another", "no-pointer", "other-format"])
+@pytest.mark.parametrize(
+    "case", ["no-current", "dangling", "garbage", "another", "no-pointer", "other-format"]
+)
 def test_the_snapshot_row_fails_unless_the_current_snapshot_is_the_one_the_pointer_names(tmp_path, case):
     from engine.review import snapshot
 
@@ -403,6 +413,10 @@ def test_the_snapshot_row_fails_unless_the_current_snapshot_is_the_one_the_point
     home = tmp_path / status.SNAPSHOT_HOME
     if case == "no-current":
         (home / snapshot.CURRENT_NAME).unlink()
+    elif case == "dangling":
+        (home / snapshot.CURRENT_NAME).write_text("0123456789ab\n", encoding="utf-8")
+    elif case == "garbage":
+        (home / snapshot.CURRENT_NAME).write_text("not a name\n", encoding="utf-8")
     elif case == "another":
         write_pointer(tmp_path, "0" * 64)
     elif case == "no-pointer":
@@ -412,12 +426,58 @@ def test_the_snapshot_row_fails_unless_the_current_snapshot_is_the_one_the_point
     result, ready = _readiness(tmp_path, listening=lambda: True)
     row = result["checks"]["snapshot"]
     assert row["level"] == "fail" and result["ready"] is False and ready is False
-    expected = (
-        "make review-snapshot-remake"
-        if case in ("no-current", "another")
-        else "make review-accept ARGS='--apply --retake'"
-    )
+    expected = {
+        "no-current": "make review-snapshot-remake",
+        "dangling": "make review-snapshot-remake",
+        "another": "make review-snapshot-remake",
+        "garbage": f"point {home / snapshot.CURRENT_NAME} at a snapshot directory or delete it",
+    }.get(case, "make review-accept ARGS='--apply --retake'")
     assert row["remedy"] == expected
+    if case == "dangling":
+        assert "0123456789ab, is gone" in row["detail"]
+    if case == "garbage":
+        assert "names no snapshot directory" in row["detail"]
+
+
+def test_the_snapshot_row_builds_nothing_and_waits_briefly_on_a_build(tmp_path, monkeypatch):
+    """The review server answers /status with this row, so it never runs cargo and never waits on the sweep binary's relink lock for longer than `sweep_binary.BUSY_WAIT_SECONDS`: a binary its sources would rebuild fails the row with `make sweep-build`, a build that holds the lock with waiting for it, and an answer the binary gives in a form this process's Python does not read, once that Python has changed on disk, with a restart."""
+    import fcntl
+    import time
+
+    from engine.review import snapshot, snapshot_exec
+    from engine.tools import sweep_binary
+
+    setup(tmp_path)
+    monkeypatch.setattr(sweep_binary, "_BUILT", False)
+    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the row ran cargo"))
+    assert call(tmp_path)["checks"]["snapshot"]["level"] == "ok"
+    stale = tmp_path / "stale-stamp"
+    stale.write_text("0" * 64 + "\n", encoding="utf-8")
+    monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stale)
+    row = call(tmp_path)["checks"]["snapshot"]
+    assert row["level"] == "fail" and row["remedy"] == "make sweep-build"
+    assert "not the one its sources build" in row["detail"]
+    stale.write_text(sweep_binary.sources_digest() + "\n", encoding="utf-8")
+    assert call(tmp_path)["checks"]["snapshot"]["level"] == "ok"
+    lock = tmp_path / "relink.lock"
+    monkeypatch.setattr(sweep_binary, "LOCK_PATH", lock)
+    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", 0.3)
+    with lock.open("w") as building:
+        fcntl.flock(building, fcntl.LOCK_EX)
+        started = time.monotonic()
+        row = call(tmp_path)["checks"]["snapshot"]
+        assert time.monotonic() - started < 5
+    assert row["level"] == "fail" and row["remedy"] == "wait for the sweep binary's build to end"
+    assert "being built" in row["detail"]
+
+    def newer(_directory, **_):
+        raise snapshot_exec.SnapshotAnswerError("snapshot-load answered in a form this reader does not read")
+
+    monkeypatch.setattr(snapshot, "load", newer)
+    assert call(tmp_path)["checks"]["snapshot"]["remedy"] == "make sweep-build"
+    monkeypatch.setattr(snapshot_exec, "_LOADED", "the Python this process loaded")
+    row = call(tmp_path)["checks"]["snapshot"]
+    assert row["remedy"] == "restart the review server" and "newer than the Python" in row["detail"]
 
 
 # --- the verdict-store and blanks rows --------------------------------------------------

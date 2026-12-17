@@ -16,11 +16,11 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import fingerprint, fixtures, run_build
-from engine.review import accept, snapshot
+from engine.review import accept, snapshot, status
 from engine.review.store_lock import hold_flock, holder, lock_path_for
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths, store_guards
+from engine.tools import cycle_paths, harfbuzz_source, store_guards, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -173,6 +173,115 @@ def test_the_dry_run_prints_what_the_apply_writes_and_writes_nothing(repo, built
     )
     assert "dropping its 2 verdicts" in out and "ERROR" not in out
     _untouched(repo, before)
+
+
+def test_a_current_that_names_nothing_refuses_the_accept_and_one_that_dangles_is_taken_past(
+    repo, built, capsys
+):
+    """A `current` that names no snapshot directory's name is refused, by the dry run and the apply alike, with the binary's message naming the file and its mend, and nothing is written or deleted on its word. One that names a snapshot that is gone is taken past: the apply takes the snapshot, makes it current and deletes no other snapshot directory, since nothing says what the lost name kept, which the dry run says it will do."""
+    home = repo / "home"
+    home.mkdir()
+    (home / snapshot.CURRENT_NAME).write_text("not a name\n", encoding="utf-8")
+    store = (repo / AUTOSAVE_NAME).read_bytes()
+    assert _run(repo, built) == 1
+    out = capsys.readouterr().out
+    assert f"ERROR: --apply would refuse: {home / snapshot.CURRENT_NAME} names no snapshot directory" in out
+    assert _run(repo, built, apply=True) == 1
+    out = capsys.readouterr().out
+    assert "names no snapshot directory" in out and "Nothing was written" in out
+    assert (repo / AUTOSAVE_NAME).read_bytes() == store and not (repo / snapshot.POINTER_RELATIVE).exists()
+    assert (home / snapshot.CURRENT_NAME).read_text(encoding="utf-8") == "not a name\n"
+    (home / snapshot.CURRENT_NAME).write_text("fedcba987654\n", encoding="utf-8")
+    (home / "0123456789ab").mkdir()
+    assert _run(repo, built) == 0
+    out = capsys.readouterr().out
+    assert "delete no other snapshot, since the current one, fedcba987654, is gone" in out
+    assert _run(repo, built, apply=True) == 0
+    capsys.readouterr()
+    taken = snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE)
+    assert taken is not None and snapshot.current(home) == home / taken["digest"][:12]
+    assert (home / "0123456789ab").is_dir()
+
+
+def test_a_binary_that_fails_after_it_installs_the_snapshot_says_what_is_installed_and_what_to_run(
+    repo, built, tmp_path, capsys
+):
+    """The binary checks everything before it moves the snapshot in, so a failure before the move leaves the home as it was, and the accept says nothing was written. One after it, an answer lost once the snapshot is current, is no refusal that wrote nothing: the accept reads `current`, names the snapshot it holds and the recovery that writes the pointer and the store. Here the readiness check is the snapshot row itself (`status._snapshot_check`), which fails while `current` names another snapshot than the pointer, so the plain rerun refuses; the recovery the accept names, the remake and then the accept, is followed to the end."""
+    home = repo / "home"
+    pointer = repo / snapshot.POINTER_RELATIVE
+    _git(repo, "init", "-q")
+    accepted = snapshot.take(built, home, spec=SPEC)
+    snapshot.write_pointer(accepted, pointer)
+    _git(repo, "add", str(snapshot.POINTER_RELATIVE))
+    _git(repo, "commit", "-q", "-m", "accept")
+    edited = tmp_path / "edited-build"
+    shutil.copytree(built, edited)
+    (edited / "kern.tsv").write_text("# an edited kern table\n", encoding="utf-8")
+
+    def readiness():
+        row = status._snapshot_check(pointer, home)
+        return {"checks": {"snapshot": row}}, row["level"] != "fail"
+
+    store = (repo / AUTOSAVE_NAME).read_bytes()
+    pointed = pointer.read_bytes()
+
+    def fails_before(_tables, _home):
+        raise sweep_binary.SweepRunError("the binary was killed")
+
+    assert _run(repo, edited, apply=True, take=fails_before, readiness=readiness) == 1
+    out = capsys.readouterr().out
+    assert f"the sweep binary failed, and {home} is as it was" in out and "Nothing was written" in out
+
+    def fails_after(tables, home):
+        snapshot.take(tables, home, spec=SPEC)
+        raise sweep_binary.SweepRunError("the binary gave no answer")
+
+    assert _run(repo, edited, apply=True, take=fails_after, readiness=readiness) == 1
+    out = capsys.readouterr().out
+    new = snapshot.current(home)
+    assert new is not None and new != accepted.directory and accepted.directory.is_dir()
+    assert f"the sweep binary failed after it installed the snapshot {new.name}, which is current" in out
+    assert (
+        f"`make review-snapshot-remake` makes the accepted snapshot {accepted.directory.name} current again, "
+        f"keeping {new.name} beside it, and `make review-accept ARGS=--apply` then keeps {new.name}"
+    ) in out
+    assert "Nothing was written" not in out
+    assert (repo / AUTOSAVE_NAME).read_bytes() == store and pointer.read_bytes() == pointed
+    assert _run(repo, edited, apply=True, readiness=readiness) == 1
+    assert "(remedy: make review-snapshot-remake)" in capsys.readouterr().out
+    remade = accept.remake(
+        home=home,
+        work=repo / "work",
+        store=repo / AUTOSAVE_NAME,
+        repo_root=repo,
+        export=_no_build,
+        build=_no_build,
+    )
+    assert remade == 0 and snapshot.current(home) == accepted.directory and new.is_dir()
+    capsys.readouterr()
+    assert _run(repo, edited, apply=True, readiness=readiness) == 0
+    assert snapshot.current(home) == new and accepted.directory.is_dir()
+    written = snapshot.read_pointer(pointer)
+    assert written is not None and written["digest"][:12] == new.name
+    assert json.loads((repo / AUTOSAVE_NAME).read_text(encoding="utf-8"))["verdicts"] == []
+
+
+def test_a_retake_that_fails_after_it_installs_the_snapshot_runs_again_as_it_is(repo, built, capsys):
+    """A retake checks no readiness, so after a failure past its commit the same retake runs again: its take finds the snapshot it installed, keeps it and writes the pointer and the store."""
+
+    def fails_after(tables, home):
+        snapshot.take(tables, home, spec=SPEC)
+        raise sweep_binary.SweepRunError("the binary gave no answer")
+
+    retake = dict(apply=True, retake=True, stamped=lambda _tables: True)
+    assert _run(repo, built, take=fails_after, **retake) == 1
+    out = capsys.readouterr().out
+    current = snapshot.current(repo / "home")
+    assert current is not None
+    assert "`make review-accept ARGS='--apply --retake'` again keeps that snapshot and writes them" in out
+    assert _run(repo, built, **retake) == 0
+    assert snapshot.current(repo / "home") == current
+    assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) is not None
 
 
 def test_the_apply_takes_the_snapshot_writes_the_pointer_and_empties_the_store(
@@ -342,7 +451,7 @@ def test_a_pass_remakes_a_missing_accepted_snapshot_under_its_own_lock_and_a_dry
     """A pass on a machine that lacks the accepted snapshot runs the remake of the pointer's commit, telling it the pass lock is held; a dry run names what a pass would do and builds nothing; a machine that has the snapshot, and the engine suite's switch, run no remake."""
     remakes: list[dict] = []
     monkeypatch.setattr(accept, "remake", lambda **arguments: remakes.append(arguments) or 0)
-    monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda: ("d" * 64, "c" * 40))
+    monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda **_: ("d" * 64, "c" * 40))
     ac.install_accepted_snapshot()
     assert remakes == [] and capsys.readouterr().out == ""
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
@@ -355,10 +464,148 @@ def test_a_pass_remakes_a_missing_accepted_snapshot_under_its_own_lock_and_a_dry
     monkeypatch.setattr(accept, "remake", lambda **arguments: 1)
     ac.install_accepted_snapshot()
     assert "the pass goes on without it" in capsys.readouterr().out
-    monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda: None)
+    monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda **_: None)
     monkeypatch.setattr(accept, "remake", lambda **arguments: remakes.append(arguments) or 0)
     ac.install_accepted_snapshot()
     assert len(remakes) == 1 and capsys.readouterr().out == ""
+
+
+def _no_build(*_arguments) -> None:
+    pytest.fail("the remake exported or built")
+
+
+def test_a_remake_and_a_pass_install_past_a_current_that_dangles_and_delete_nothing(
+    pointed, built, tmp_path, capsys, monkeypatch
+):
+    """A `current` naming a snapshot that is gone leaves the machine without the accepted one, so the remake, run alone or as a pass's first act (`artifact_cycle.install_accepted_snapshot`), builds and installs it and deletes no other snapshot directory, since nothing says what the lost name kept."""
+    root, taken = pointed
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / snapshot.CURRENT_NAME).write_text("fedcba987654\n", encoding="utf-8")
+    (home / "0123456789ab").mkdir()
+    assert _remake(root, home, built) == 0
+    out = capsys.readouterr().out
+    assert "fedcba987654, is gone, so the install deletes no other snapshot" in out
+    assert snapshot.current(home) == home / taken.digest[:12] and (home / "0123456789ab").is_dir()
+    pass_home = tmp_path / "pass-home"
+    pass_home.mkdir()
+    (pass_home / snapshot.CURRENT_NAME).write_text("fedcba987654\n", encoding="utf-8")
+    (pass_home / "0123456789ab").mkdir()
+    monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(ac, "ROOT", root)
+    monkeypatch.setattr(snapshot, "DEFAULT_HOME", pass_home)
+    remake = accept.remake
+
+    def remake_here(**arguments):
+        def export(_revision: str, tree: Path) -> None:
+            tree.mkdir(parents=True)
+
+        def build(_tree: Path, _out: Path, scratch_home: Path) -> None:
+            snapshot.take(built, scratch_home, spec=SPEC)
+
+        return remake(
+            home=pass_home,
+            work=root / "work",
+            store=root / AUTOSAVE_NAME,
+            repo_root=root,
+            export=export,
+            build=build,
+            **arguments,
+        )
+
+    monkeypatch.setattr(accept, "remake", remake_here)
+    assert ac.install_accepted_snapshot() is None
+    assert snapshot.current(pass_home) == pass_home / taken.digest[:12]
+    assert (pass_home / "0123456789ab").is_dir()
+
+
+def test_a_remake_and_a_pass_refuse_a_current_that_names_nothing_before_any_build(
+    pointed, built, tmp_path, capsys, monkeypatch
+):
+    """A `current` that names no snapshot directory's name is refused before the export and the build, by the remake with one line and a non-zero exit, and by a pass, which stops before it plans with the refusal its driver prints, the dry run included, so no build runs that would end in a refused install."""
+    root, _taken = pointed
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / snapshot.CURRENT_NAME).write_bytes(b"0123456789ab\xff\n")
+    before = sorted(path.name for path in home.iterdir())
+    result = accept.remake(
+        home=home,
+        work=root / "work",
+        store=root / AUTOSAVE_NAME,
+        repo_root=root,
+        export=_no_build,
+        build=_no_build,
+    )
+    out = capsys.readouterr().out
+    assert result == 1 and out.count("\n") == 1
+    assert out.startswith(f"ERROR: {home / snapshot.CURRENT_NAME} is not UTF-8; point it at")
+    assert sorted(path.name for path in home.iterdir()) == before and not (root / "work").exists()
+    monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(ac, "ROOT", root)
+    monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
+    monkeypatch.setattr(accept, "remake", lambda **_: pytest.fail("the pass ran the remake"))
+    for dry_run in (False, True):
+        refusal = ac.install_accepted_snapshot(dry_run=dry_run)
+        assert refusal is not None and "is not UTF-8" in refusal
+    assert ac.heavy_stages(None) == []
+
+
+def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binary(
+    pointed, built, tmp_path, capsys, monkeypatch
+):
+    """A dry run builds nothing, the sweep binary included: whether this machine lacks the accepted snapshot is answered from the current snapshot's record, its digest being the pointer's, and so is whether a pass would start with the remake (`artifact_cycle.heavy_stages`)."""
+    root, taken = pointed
+    home = tmp_path / "home"
+    assert _remake(root, home, built) == 0
+    other = tmp_path / "other-build"
+    shutil.copytree(built, other)
+    (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
+    another = snapshot.take(other, tmp_path / "another", spec=SPEC)
+    capsys.readouterr()
+    monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(ac, "ROOT", root)
+    monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
+    monkeypatch.setattr(sweep_binary, "_BUILT", False)
+    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the dry run built the binary"))
+    monkeypatch.setattr(snapshot, "load", lambda *_, **__: pytest.fail("the dry run ran the binary"))
+    assert ac.install_accepted_snapshot(dry_run=True) is None
+    assert capsys.readouterr().out == "" and ac.heavy_stages(None) == []
+    shutil.copytree(another.directory, home / another.directory.name)
+    (home / snapshot.CURRENT_NAME).write_text(another.directory.name + "\n", encoding="utf-8")
+    assert ac.install_accepted_snapshot(dry_run=True) is None
+    assert (
+        f"lacks the accepted snapshot, {taken.digest[:12]}; a pass first remakes it"
+        in capsys.readouterr().out
+    )
+    assert ac.heavy_stages(None) == ["the accepted snapshot's remake"]
+
+
+def test_a_remake_whose_binary_fails_says_whether_the_snapshot_is_installed(
+    pointed, built, tmp_path, capsys, monkeypatch
+):
+    """A sweep binary that fails during the install leaves the home as it was or the snapshot installed and current; the remake reads which from `current` and the snapshot's record and says so: installed, it reports the snapshot current and exits 0, and otherwise it says the home is as it was, keeps its work directory and exits 1."""
+    root, taken = pointed
+    install = snapshot.install
+
+    def fails_before(_directory, _home):
+        raise sweep_binary.SweepRunError("the binary was killed")
+
+    monkeypatch.setattr(snapshot, "install", fails_before)
+    home = tmp_path / "home"
+    assert _remake(root, home, built) == 1
+    out = capsys.readouterr().out
+    assert f"the sweep binary failed, and {home} is as it was" in out and (root / "work").exists()
+    assert snapshot.current(home) is None
+
+    def fails_after(directory, home):
+        install(directory, home)
+        raise sweep_binary.SweepRunError("the binary gave no answer")
+
+    monkeypatch.setattr(snapshot, "install", fails_after)
+    assert _remake(root, home, built) == 0
+    out = capsys.readouterr().out
+    assert f"the sweep binary failed after it installed {taken.digest[:12]}" in out
+    assert snapshot.current(home) == home / taken.digest[:12] and not (root / "work").exists()
 
 
 def test_the_remake_builds_the_pointers_commit_and_installs_the_snapshot_once_its_digest_matches(
@@ -469,7 +716,7 @@ binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
 def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_cargo_builds_it(
     monkeypatch, tmp_path
 ):
-    """The remake's children build with `CARGO_TARGET_DIR` set, so cargo writes every crate's release binary under it, while each module that builds and runs a crate looks for the binary under the crate's own `target`. A tree exported with no target directory gets every crate's `target` linked to that directory before its build runs (`accept.build_in_tree`), so the kernel's, the spec loader's and the build crate's modules, the three the remake's build runs, each find the binary they built. Here a stand-in `cargo` writes each binary where cargo would, each module is pointed at the tree, and the tree's build itself is not run."""
+    """The remake's children build with `CARGO_TARGET_DIR` set, so cargo writes every crate's release binary under it, while each module that builds and runs a crate looks for the binary under the crate's own `target`. A tree exported with no target directory gets every crate's `target` linked to that directory before its build runs (`accept.build_in_tree`), so the kernel's, the spec loader's and the build crate's modules, which the remake's build runs, and the sweep crate's, which its snapshot take runs (`ams-sweep snapshot-take`), each find the binary they built. Here a stand-in `cargo` writes each binary where cargo would, each module is pointed at the tree, the sweep crate's HarfBuzz source is taken as fetched, and the tree's build itself is not run. The sweep binary's build stamps it with its sources, so a caller that must build nothing finds it current until a source moves (`sweep_binary.require_current`)."""
     from engine.pipeline import build_exec, kernel_exec, spec_exec
     from engine.tools import sweep_binary
 
@@ -490,12 +737,107 @@ def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_car
         accept.build_in_tree(
             tree, tmp_path / "out", tmp_path / "home", {"CARGO_TARGET_DIR": str(cargo_target)}
         )
-    for module in (kernel_exec, spec_exec, build_exec):
+    monkeypatch.setattr(sweep_binary.harfbuzz_source, "ensure_source", lambda _root: None)
+    for module in (kernel_exec, spec_exec, build_exec, sweep_binary):
         for name in ("MANIFEST", "BINARY", "LOCK_PATH"):
             monkeypatch.setattr(module, name, tree / getattr(module, name).relative_to(module.REPO_ROOT))
         monkeypatch.setattr(module, "REPO_ROOT", tree)
         module.cargo_build()
         assert module.BINARY.resolve() == (cargo_target / "release" / module.BINARY.name).resolve()
-    assert (tree / sweep_binary.MANIFEST.relative_to(sweep_binary.REPO_ROOT)).parent.joinpath(
-        "target"
-    ).resolve() == cargo_target.resolve()
+    assert sweep_binary.stamp_path().read_text(encoding="utf-8").strip() == sweep_binary.sources_digest()
+    sweep_binary.require_current()
+    source = tree / "engine" / "sweep-rs" / "src" / "main.rs"
+    source.parent.mkdir(parents=True)
+    source.write_text("fn main() {}\n", encoding="utf-8")
+    with pytest.raises(sweep_binary.SweepStaleError, match="run `make sweep-build`"):
+        sweep_binary.require_current()
+
+
+def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_the_network(
+    tmp_path, monkeypatch
+):
+    """The exported tree builds its own sweep binary, which compiles the HarfBuzz source `uv.lock` pins, under the tree's crate `target`, linked to the remake's shared cargo target. The tree build copies this checkout's stamped source there when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing; a tree pinning another leaves its own build to fetch it, and one with a stamped source keeps it."""
+
+    def no_fetch(*_arguments):
+        pytest.fail("the remake fetched the HarfBuzz sdist")
+
+    monkeypatch.setattr(harfbuzz_source, "_fetch", no_fetch)
+    here = tmp_path / "here"
+    here.mkdir()
+    shutil.copyfile(REPO_ROOT / "uv.lock", here / "uv.lock")
+    pin = harfbuzz_source.locked_pin(here / "uv.lock")
+    source = harfbuzz_source.source_dir(here, pin)
+    (source / "sub").mkdir(parents=True)
+    (source / harfbuzz_source.AMALGAMATION).write_text("// the amalgamation\n", encoding="utf-8")
+    (source / "sub" / "hb.hh").write_text("// a header\n", encoding="utf-8")
+    (source.parent / harfbuzz_source.STAMP_NAME).write_text(pin.sha256 + "\n", encoding="utf-8")
+    tree = tmp_path / "tree"
+    (tree / "engine" / "sweep-rs").mkdir(parents=True)
+    (tree / "engine" / "sweep-rs" / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+    shutil.copyfile(here / "uv.lock", tree / "uv.lock")
+    cargo_target = tmp_path / "cargo-target"
+    with monkeypatch.context() as unbuilt:
+        unbuilt.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0))
+        accept.build_in_tree(
+            tree,
+            tmp_path / "out",
+            tmp_path / "home",
+            {"CARGO_TARGET_DIR": str(cargo_target)},
+            repo_root=here,
+        )
+    seeded = harfbuzz_source.source_dir(tree, pin)
+    assert seeded.resolve().is_relative_to(cargo_target.resolve())
+    assert (seeded / "sub" / "hb.hh").read_text(encoding="utf-8") == "// a header\n"
+    assert harfbuzz_source.ensure_source(tree) == seeded
+    (seeded / "sub" / "hb.hh").write_text("// kept\n", encoding="utf-8")
+    assert harfbuzz_source.seed_source(tree, here) == seeded
+    assert (seeded / "sub" / "hb.hh").read_text(encoding="utf-8") == "// kept\n"
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "uv.lock").write_text(
+        (here / "uv.lock").read_text(encoding="utf-8").replace(pin.sha256, "0" * 64), encoding="utf-8"
+    )
+    assert harfbuzz_source.seed_source(other, here) is None
+    assert not (other / harfbuzz_source.STORE).exists()
+
+
+def test_a_seed_that_fails_part_way_ends_the_remake_on_one_line_and_leaves_no_stamped_tree(
+    tmp_path, monkeypatch
+):
+    """A copy of the HarfBuzz source that fails part way, as on a full disk, is the remake's refusal on one line, not a traceback, and leaves no stamped tree, so the next remake copies it again."""
+    here = tmp_path / "here"
+    here.mkdir()
+    shutil.copyfile(REPO_ROOT / "uv.lock", here / "uv.lock")
+    pin = harfbuzz_source.locked_pin(here / "uv.lock")
+    source = harfbuzz_source.source_dir(here, pin)
+    source.mkdir(parents=True)
+    (source / harfbuzz_source.AMALGAMATION).write_text("// the amalgamation\n", encoding="utf-8")
+    (source.parent / harfbuzz_source.STAMP_NAME).write_text(pin.sha256 + "\n", encoding="utf-8")
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    shutil.copyfile(here / "uv.lock", tree / "uv.lock")
+    copy = shutil.copytree
+
+    def full(source, destination, **arguments):
+        copy(source, destination, **arguments)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(harfbuzz_source.shutil, "copytree", full)
+    with monkeypatch.context() as unbuilt:
+        unbuilt.setattr(subprocess, "run", lambda argv, **_: pytest.fail("the tree built"))
+        with pytest.raises(accept.Refused) as refused:
+            accept.build_in_tree(
+                tree,
+                tmp_path / "out",
+                tmp_path / "home",
+                {"CARGO_TARGET_DIR": str(tmp_path / "cargo-target")},
+                repo_root=here,
+            )
+    assert "\n" not in str(refused.value) and "No space left on device" in str(refused.value)
+    seeded = harfbuzz_source.source_dir(tree, pin)
+    assert not (seeded.parent / harfbuzz_source.STAMP_NAME).exists()
+    assert not seeded.parent.exists() or not any(seeded.parent.iterdir())
+    leftovers = (
+        [path.name for path in seeded.parent.parent.iterdir()] if seeded.parent.parent.exists() else []
+    )
+    assert leftovers == [] or leftovers == [seeded.parent.name], leftovers

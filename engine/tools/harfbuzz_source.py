@@ -2,6 +2,8 @@
 
 `ensure_source` downloads the sdist from the URL the lock names, refuses it unless its SHA-256 is the lock's, and unpacks the tree to `engine/sweep-rs/target/harfbuzz/uharfbuzz-<version>/src`, beside a `sdist.sha256` stamp that holds the hash. The stamp is written last, so a tree with the lock's hash in its stamp is whole, and a call that finds one does nothing and reaches no network. The crate's build script (`engine/sweep-rs/build.rs`) reads the same version and hash from the lock, compiles the tree it finds there, and fails with this module's command when the tree is missing or stamped with another hash. `sweep_binary.cargo_build` calls `ensure_source` before every cargo build.
 
+`seed_source` copies a stamped tree from one checkout to another that pins the same sdist, so a tree the review snapshot's remake exports (`engine/review/accept.py`) builds its sweep binary without the network.
+
 The module imports only the standard library.
 
 Run as: uv run python -m engine.tools.harfbuzz_source, which prints the tree's path.
@@ -9,6 +11,7 @@ Run as: uv run python -m engine.tools.harfbuzz_source, which prints the tree's p
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import shutil
 import tarfile
@@ -134,6 +137,37 @@ def ensure_source(root: Path = ROOT) -> Path:
             shutil.rmtree(home)
         staged.rename(home)
     (home / STAMP_NAME).write_text(pin.sha256 + "\n")
+    return target
+
+
+def seed_source(root: Path, from_root: Path = ROOT) -> Path | None:
+    """Copy `from_root`'s HarfBuzz tree to `root`'s store when both `uv.lock`s pin the same sdist and `root` has no stamped tree for it, fetching `from_root`'s first if it has none (`ensure_source`), and return `root`'s tree; return None, copying nothing, when the pins differ or `root`'s lock names none, which leaves `root`'s own build to fetch its sdist. The copy is made in a temporary directory beside its home and renamed into place, and the stamp is written after the rename, as `ensure_source` does. A copy that fails, on a full disk among others (`OSError`, `shutil.Error` among them), raises `HarfBuzzSourceError` and leaves no stamped tree: the temporary directory goes with its context, and a stamp written in part is removed."""
+    try:
+        pin = locked_pin(root / "uv.lock")
+    except HarfBuzzSourceError:
+        return None
+    target = source_dir(root, pin)
+    if _stamped(target, pin):
+        return target
+    if locked_pin(from_root / "uv.lock") != pin:
+        return None
+    source = ensure_source(from_root)
+    home = target.parent
+    try:
+        home.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=home.parent, prefix=f".{home.name}.") as scratch:
+            staged = Path(scratch) / "tree"
+            shutil.copytree(source, staged / "src", symlinks=False)
+            if home.exists():
+                shutil.rmtree(home)
+            staged.rename(home)
+        (home / STAMP_NAME).write_text(pin.sha256 + "\n")
+    except OSError as error:
+        with contextlib.suppress(OSError):
+            (home / STAMP_NAME).unlink(missing_ok=True)
+        raise HarfBuzzSourceError(
+            f"could not copy {source} to {home} ({error}); make room there and run it again"
+        ) from None
     return target
 
 

@@ -69,7 +69,7 @@ class TestHermeticChildren:
                 ["cargo", "build", "--release", "--manifest-path", str(kernel_exec.MANIFEST)],
                 "engine/kernel-rs/",
             ),
-            ([str(sweep_binary.BINARY), "review-scan", "before.otf", "after.otf", "-"], "engine/sweep-rs/"),
+            ([str(sweep_binary.BINARY), "snapshot-load", "/scratch/snapshot"], "engine/sweep-rs/"),
             (
                 ["cargo", "build", "--release", "--manifest-path", str(sweep_binary.MANIFEST)],
                 "engine/sweep-rs/",

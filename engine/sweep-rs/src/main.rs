@@ -1,21 +1,18 @@
-//! `ams-sweep` is the command-line binary of the font-versus-settlement sweeps: it shapes texts with HarfBuzz ([`hb`]) over a compiled font and compares each with the kernel's settlement of the same text ([`sweep`]). It also builds the review corpus ([`review_corpus`]), with its table diff ([`table_diff`]) and its candidate scan, which shapes texts in two fonts and settles nothing ([`review_scan`]), each of which also runs on its own for the accept's sweep; takes and checks the accepted snapshot ([`snapshot`]) and runs the accept's sweep with its window diff in one process ([`accept_sweep`], [`window_diff`]), beside the Python that does the same; and runs the `data-expect` pin checker ([`check_pins`]). It is a crate beside the kernel (`engine/kernel-rs`), which it links by path for settlement, because no table is built with it: the kernel's sources are in the tables' stamp, and an edit here does not move it. The review corpus is built in it, so an edit here moves the corpus's `review_code` component instead (`fingerprint.review_code_paths`). Each sweep unit is one process of it: starting one costs about a hundredth of a second, and a process gives each unit a peak footprint of its own, which the sweeps price their units by, and keeps one unit's failure from the others. `engine/tools/sweep_binary.py` builds and spawns it, `engine/tools/sweep_exec.py` runs its sweeps and its shaping, `engine/tools/sweep_runner.py` runs a sweep's units in it, `engine/review/review_corpus.py` runs the corpus build, `engine/review/review_scan.py` and `engine/review/table_diff.py` run the accept sweep's scan and table diff, `engine/tools/pins_exec.py` runs the pin checker, and `make sweep-check` is its gate.
+//! `ams-sweep` is the command-line binary of the font-versus-settlement sweeps: it shapes texts with HarfBuzz ([`hb`]) over a compiled font and compares each with the kernel's settlement of the same text ([`sweep`]). It also builds the review corpus ([`review_corpus`]), with its table diff ([`table_diff`]) and its candidate scan, which shapes texts in two fonts and settles nothing ([`review_scan`]), both of which the accept's sweep runs too; takes, checks and installs the accepted snapshot ([`snapshot`]) and runs the accept's sweep with its window diff in one process ([`accept_sweep`], [`window_diff`]); and runs the `data-expect` pin checker ([`check_pins`]). It is a crate beside the kernel (`engine/kernel-rs`), which it links by path for settlement, because no table is built with it: the kernel's sources are in the tables' stamp, and an edit here does not move it. The review corpus is built in it, so an edit here moves the corpus's `review_code` component instead (`fingerprint.review_code_paths`). Each sweep unit is one process of it: starting one costs about a hundredth of a second, and a process gives each unit a peak footprint of its own, which the sweeps price their units by, and keeps one unit's failure from the others. `engine/tools/sweep_binary.py` builds and spawns it, `engine/tools/sweep_exec.py` runs its sweeps and its shaping, `engine/tools/sweep_runner.py` runs a sweep's units in it, `engine/review/review_corpus.py` runs the corpus build, `engine/review/snapshot_exec.py` runs the snapshot's take, load and install and the accept's sweep, `engine/tools/pins_exec.py` runs the pin checker, and `make sweep-check` is its gate.
 //!
 //! The CLI follows the kernel's: positional arguments, flags scanned by hand, and stdout carrying the answer and nothing else.
 //!
 //! - `ams-sweep shape <font> <texts> [--features=a,b,…] [--no-kern]` shapes each text of a file, or of standard input for `-`, over the font file, as `engine/pipeline/shapers.py`'s `Shaper.shape` does with uharfbuzz: the named features on, and `kern` off with `--no-kern`. A line of the input is one text, its code points in hexadecimal separated by spaces. Each output line is the text's shaped slots separated by tabs, a slot being `<glyph id>:<cluster>:<x advance>:<x offset>:<y offset>`. The engine suite holds its output equal to `Shaper.shape`'s.
-//! - `ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]` runs the review corpus's candidate scan over the two fonts ([`review_scan`]): it reads the request at `<request>`, a file or standard input for `-`, as `engine/review/review_scan.py`'s `scan` writes it (each font's glyph order, the glyphs whose outlines differ, the alphabet, the sweep's context, and each configuration's changed letters with their certificates and witnesses, extra texts and changed join rows), shapes every candidate text and witness of each configuration in both fonts and searches each changed join row's text, `--threads` threads at once, one when the flag is absent and never more than the machine's available parallelism or the scan's items, and writes the answer as one JSON document and a newline, which does not depend on `--threads`. A request that does not parse, a feature HarfBuzz cannot read, a font whose glyph count is not its order's length, and a shaping failure exit 1, the failure being the earliest in the scan's order at any width.
 //! - `ams-sweep harfbuzz-version` writes the linked HarfBuzz's version and a newline, which the engine suite holds equal to `uharfbuzz.version_string()`.
-//! - `ams-sweep table-diff <request> [--spec=<spec>]` diffs each configuration's settlement and join tables between an accepted snapshot and a build, and reads both sides' certificates, for the review corpus ([`table_diff`], whose docstring specifies the diff, the request it reads from a file, or from standard input for `-`, and the answer it writes to stdout). `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, read only to spell a build's certificates. `engine/review/table_diff.py` is its Python side, which the accept's sweep calls; the corpus build runs the same diff in its own process.
 //! - `ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]` builds the review corpus's output directory from one request read from a file, or from standard input for `-` ([`review_corpus`], whose docstring specifies the request, the build and the answer, one JSON line on stdout). `--threads` is the candidate scan's width, one thread when the flag is absent and never more than the machine's available parallelism; the corpus does not depend on it. `--lifeline` names the read end of a pipe the caller holds open while it waits; when it closes, the process exits at once with 3 and writes nothing more, so a caller that is stopped, by any signal, leaves no build finishing behind it. `engine/review/review_corpus.py` is its Python side, which `engine/review/build.py`'s `build_table_diff` calls.
-//! - `ams-sweep snapshot-take <request> [--lifeline=<path>]` takes a snapshot of a build into a home of accepted snapshots, as `snapshot.take` takes one, from one request read from a file, or from standard input for `-`, and writes its directory and record as one JSON line; `ams-sweep snapshot-load <directory>` checks a snapshot as `snapshot.load` checks one and writes its record; and `ams-sweep snapshot-install <directory> <home>` installs a snapshot taken elsewhere into a home, as `snapshot.install` does for the remake ([`snapshot`], whose docstring specifies the three). `--lifeline` stops the take with the home as it was when the caller goes, as `review-corpus`'s does. `engine/tools/snapshot_exec.py` runs them beside the Python.
-//! - `ams-sweep window-diff <old-windows> <new-build> <config>` diffs one configuration's windows rows, a snapshot's `windows` directory's against a build's, as `window_diff.diff_config` does, and writes what it found as one JSON line ([`window_diff`]).
-//! - `ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]` finds or makes the accept's sweep's record for a build against the current snapshot, as `accept_sweep.ensure` does, its table diff, window diffs and scan in this process, the scan `--threads` wide ([`accept_sweep`], whose docstring specifies the request, the lines it says on stderr, and the answer).
+//! - `ams-sweep snapshot-take <request> [--lifeline=<path>]` takes a snapshot of a build into a home of accepted snapshots from one request read from a file, or from standard input for `-`, and writes its directory and record as one JSON line; `ams-sweep snapshot-load <directory>` checks a snapshot and writes its record; and `ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]` installs a snapshot taken elsewhere into a home, as the remake installs one ([`snapshot`], whose docstring specifies the three). `--lifeline` stops a take or an install with the home as it was, or with the snapshot wholly installed, when the caller goes, as `review-corpus`'s does. `engine/review/snapshot_exec.py` runs them for `engine/review/snapshot.py`'s `take`, `load` and `install`.
+//! - `ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]` finds or makes the accept's sweep's record for a build against the current snapshot, its table diff, window diffs and scan in this process, the scan `--threads` wide ([`accept_sweep`], whose docstring specifies the request, the lines it says on stderr, and the answer). `engine/review/accept_sweep.py`'s `ensure` runs it through `engine/review/snapshot_exec.py`.
 //! - `ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+XXXX] [--triggers=U+XXXX,…] | --texts=<texts>) [--features=a,b,…] [--settle-features=a,b,…] [--memo-windows=N] [--config=<name>] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]` sweeps one unit of an acceptance configuration ([`sweep`]), shaping each text over the font with the `--features=` on and settling it with the kernel under the `--settle-features=`. The facts decide the unit's kind ([`sweep::Facts::kind`]): a unit whose features hold one of the facts' overlay features is the isolated overlay's, which settles nothing, expects each symbol's overlay label and takes no `--texts=`, `--triggers=`, `--settle-features=` or `--memo-windows=`; one whose features differ from its settlement features is a cosmetic configuration's, whose expected names take the facts' cosmetic renames for its features and which takes no `--texts=`, `--last=` or `--triggers=`; any other is a settlement configuration's. With `--max-length=`, the unit of the exhaustive sweep, its texts are every text of length 1 through `N` over the facts' alphabet, ending in the symbol at `--last=` when it is given, and holding one of the `--triggers=` letters when they are given. With `--texts=` in their place, a unit of the targeted sweep, they are the texts of a file, or of standard input for `-`, in its order, one a line in `shape`'s form, each code point a symbol of the facts' alphabet, and the walk's horizon is the longest of them. `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, and `<facts>` the facts file `sweep_exec.sweep_facts` writes for this font. `--memo-windows=` is the most windows the walk keeps before it releases its memos. The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, the flags `kernel_exec.settlement_flags` writes. `--config=` names the configuration in the result, `default` when it is not given. stdout is the unit's result as one JSON document and a newline. With `--progress`, a line `[p] shaped <count>` goes to stderr after each 65,536 texts of a length and after each length's last texts, an overlay unit's after each length alone, or with `--texts=` after each 65,536 texts and after the last, `<count>` being every text shaped so far. With `--cache-stats`, the walk's `[c]` lines (`ams_kernel::walk::Walk::cache_stats`) go to stderr once the texts are swept: its memos, its engine's, and the process's resident size. Nothing else goes to stderr on a clean exit.
 //!
 //! - `ams-sweep check-pins <root> [--pages=a,b] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=<font>:<reason>]…` collects the `data-expect` pins of the pin pages under `<root>` and checks each against the fonts given, and `ams-sweep parse-glyph-names <names>` parses glyph names as the checker reads them, one a line as JSON strings, from a file or standard input for `-`; [`check_pins`] says what each reads and answers. A page, font or glyph-facts sidecar that does not read, a page the scanner refuses (`html.rs`), and a font whose `curs` lookups the checker refuses, exit 1 with a message on stderr.
 //! - `ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]` shapes each requested text in the font as the pin checker does and checks it against the request's candidate expect strings; [`check_texts`] says what it reads and answers, and what exits 1.
 //!
-//! A usage mistake exits 2. A file that cannot be read, a text that is not code points, a listed text that is empty, names a code point outside the facts' alphabet or is too long to rank, facts that do not fit the spec or the font, a unit given a flag its kind refuses, a cosmetic unit whose features the facts give no renames for, a window the kernel refuses, a shaping failure, a table diff's input that [`table_diff`] refuses, a corpus build's input that [`review_corpus`] refuses or a file it cannot write, and a snapshot, windows output or sweep input that [`snapshot`], [`window_diff`] or [`accept_sweep`] refuses exit 1 with a one-line message on stderr; a corpus that fails its contract check ([`review_check`]) exits 1 with the check's errors, one a line.
+//! A usage mistake exits 2. A file that cannot be read, a text that is not code points, a listed text that is empty, names a code point outside the facts' alphabet or is too long to rank, facts that do not fit the spec or the font, a unit given a flag its kind refuses, a cosmetic unit whose features the facts give no renames for, a window the kernel refuses, a shaping failure, a corpus build's input that [`review_corpus`] refuses or a file it cannot write, and a snapshot, windows output or sweep input that [`snapshot`], [`window_diff`] or [`accept_sweep`] refuses exit 1 with a one-line message on stderr; a corpus that fails its contract check ([`review_check`]) exits 1 with the check's errors, one a line.
 
 #![deny(unsafe_code)]
 
@@ -41,6 +38,7 @@ mod review_outline;
 mod review_scan;
 mod review_units;
 mod snapshot;
+mod stop_signal;
 mod sweep;
 mod table_diff;
 mod window_diff;
@@ -50,7 +48,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep review-scan <before-font> <after-font> <request> [--threads=N]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]\n       ams-sweep table-diff <request> [--spec=spec.json]\n       ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep snapshot-take <request> [--lifeline=<path>]\n       ams-sweep snapshot-load <directory>\n       ams-sweep snapshot-install <directory> <home>\n       ams-sweep window-diff <old-windows> <new-build> <config>\n       ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-glyph-names <names>\n       ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]";
+const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]\n       ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep snapshot-take <request> [--lifeline=<path>]\n       ams-sweep snapshot-load <directory>\n       ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]\n       ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-glyph-names <names>\n       ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]";
 
 fn main() -> ExitCode {
     let Ok(arguments) = std::env::args_os()
@@ -76,18 +74,6 @@ fn main() -> ExitCode {
             };
             sweep_font(plan)
         }
-        "review-scan" => {
-            let Some(plan) = plan_review_scan(rest) else {
-                return usage();
-            };
-            review_scan(&plan)
-        }
-        "table-diff" => {
-            let Some(plan) = table_diff::plan(rest) else {
-                return usage();
-            };
-            table_diff::run(&plan)
-        }
         "review-corpus" => {
             let Some(plan) = review_corpus::plan(rest) else {
                 return usage();
@@ -110,22 +96,10 @@ fn main() -> ExitCode {
             snapshot::run_load(directory)
         }
         "snapshot-install" => {
-            let [directory, home] = rest else {
+            let Some(plan) = snapshot::plan_install(rest) else {
                 return usage();
             };
-            if [directory, home]
-                .iter()
-                .any(|argument| argument.is_empty() || argument.starts_with("--"))
-            {
-                return usage();
-            }
-            snapshot::run_install(directory, home)
-        }
-        "window-diff" => {
-            let Some(outcome) = window_diff::run(rest) else {
-                return usage();
-            };
-            outcome
+            snapshot::run_install(&plan)
         }
         "accept-sweep" => {
             let Some(plan) = accept_sweep::plan_command(rest) else {
@@ -261,58 +235,6 @@ fn write_out(text: &str) -> Result<(), String> {
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush())
         .map_err(|error| format!("stdout: {error}"))
-}
-
-/// What `review-scan` was asked for: the two fonts, the request (`-` for standard input), and how many threads it may run.
-#[derive(Debug, PartialEq, Eq)]
-struct ReviewScanPlan<'a> {
-    before: &'a str,
-    after: &'a str,
-    request: &'a str,
-    threads: Option<usize>,
-}
-
-/// Reads `review-scan`'s arguments, returning `None` on a usage error: three positionals and at most one `--threads=` with a positive count.
-fn plan_review_scan(rest: &[String]) -> Option<ReviewScanPlan<'_>> {
-    let mut positionals: Vec<&str> = Vec::new();
-    let mut threads: Option<usize> = None;
-    for argument in rest {
-        if let Some(value) = argument.strip_prefix("--threads=") {
-            if threads.replace(count_flag(value)?).is_some() {
-                return None;
-            }
-        } else if argument.starts_with("--") {
-            return None;
-        } else {
-            positionals.push(argument);
-        }
-    }
-    let [before, after, request] = positionals[..] else {
-        return None;
-    };
-    Some(ReviewScanPlan {
-        before,
-        after,
-        request,
-        threads,
-    })
-}
-
-/// Runs the review corpus's candidate scan and writes its answer. Without `--threads` the scan runs on one thread, because only the caller knows what else is using memory; any width is capped at the machine's parallelism here, and at the scan's items inside it.
-fn review_scan(plan: &ReviewScanPlan<'_>) -> Result<(), String> {
-    let request = review_scan::parse_request(&read_input(plan.request)?)
-        .map_err(|error| format!("{}: {error}", plan.request))?;
-    let workers = plan
-        .threads
-        .unwrap_or(1)
-        .min(ams_kernel::fanout::available_threads());
-    let answer = review_scan::answer(
-        &request,
-        Path::new(plan.before),
-        Path::new(plan.after),
-        workers,
-    )?;
-    write_out(&answer)
 }
 
 /// Where `sweep-font`'s texts come from: every text up to a length, or a list in a file, or on standard input for `-`.
@@ -565,34 +487,6 @@ mod tests {
             plan_sweep(&from_file).expect("a list in a file").texts,
             TextsFlag::List("unit.txt")
         );
-    }
-
-    /// A review scan names its two fonts and its request, and may name its width once.
-    #[test]
-    fn a_review_scan_names_its_fonts_its_request_and_its_width() {
-        let line = words(&["before.otf", "after.otf", "-", "--threads=6"]);
-        assert_eq!(
-            plan_review_scan(&line),
-            Some(ReviewScanPlan {
-                before: "before.otf",
-                after: "after.otf",
-                request: "-",
-                threads: Some(6),
-            })
-        );
-        let bare = words(&["b.otf", "a.otf", "request.json"]);
-        assert_eq!(plan_review_scan(&bare).expect("a bare scan").threads, None);
-        for wrong in [
-            &["b.otf", "a.otf"][..],
-            &["b.otf", "a.otf", "r.json", "extra"],
-            &["b.otf", "a.otf", "r.json", "--threads=0"],
-            &["b.otf", "a.otf", "r.json", "--threads=+2"],
-            &["b.otf", "a.otf", "r.json", "--threads="],
-            &["b.otf", "a.otf", "r.json", "--threads=2", "--threads=3"],
-            &["b.otf", "a.otf", "r.json", "--no-kern"],
-        ] {
-            assert!(plan_review_scan(&words(wrong)).is_none(), "{wrong:?}");
-        }
     }
 
     /// A missing depth or file, a flag given twice, an empty list or path, a code point in any other spelling, a zero count, a flag the subcommand does not spell, and a list of texts beside a depth, a last symbol or triggers are usage errors.

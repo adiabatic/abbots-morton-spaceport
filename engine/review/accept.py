@@ -9,18 +9,18 @@ The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make 
 - the accept sweep's record for the current inputs holds changes the corpus was not built with (`accept_sweep.refusal`), which the next `make artifact-cycle` adds to the corpus;
 - a human unit of the corpus is blank, skipped, rejected or neither.
 
-Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/review/window_diff.py`), then the shaping of those witnesses beside the corpus build's candidates in one process of the sweep binary, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. `--retake` skips the sweep with the verdict checks.
+Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs, in one process of the sweep binary: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/sweep-rs/src/window_diff.rs`), then the shaping of those witnesses beside the corpus build's candidates, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. `--retake` skips the sweep with the verdict checks.
 
 `--apply`, holding the pass lock and then the store's lock (`landing.locked`, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503), checks the verdicts again, then:
 
-1. takes a snapshot of engine/out/build (`snapshot.take`, into a staging directory under var/keep/review-snapshot renamed into place, keeping the snapshot it replaces as the previous one);
+1. takes a snapshot of engine/out/build (`snapshot.take`, which the sweep binary runs, into a staging directory under var/keep/review-snapshot renamed into place, keeping the snapshot it replaces as the previous one);
 2. writes the tracked pointer, engine/review-snapshot.json, naming it (`snapshot.write_pointer`), which goes into the commit with the edit it accepts, so the commit that last changed the pointer is the one the snapshot stands for (`snapshot.pointer_commit`);
 3. keeps the store as found, gzipped, at var/keep/review-accept/store.json.gz, replacing the one the last accept kept, and writes an empty store stamped for the served corpus (`verdict_store.write_store`);
 4. tells the open review tabs, when this checkout's review server listens (`store_guards.serves`), to reload onto the empty store (`ams:store/<snapshot digest>` through livereload's /forcereload, `review_server.force_reload`), so none goes on showing the verdicts the accept consumed.
 
 `--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), so the snapshot is of this tree's build, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them.
 
-The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET` inside this checkout's kernel crate target, with the `target` of every crate in the tree linked to it (`link_crate_targets`), so each crate's binary is where the tree's own modules look for it whatever revision the tree is, the crates' dependencies compile once across remakes, and the tree's crates never replace this checkout's own binaries, each at its crate's `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
+The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET` inside this checkout's kernel crate target, with the `target` of every crate in the tree linked to it (`link_crate_targets`), so each crate's binary is where the tree's own modules look for it whatever revision the tree is, the crates' dependencies compile once across remakes, and the tree's crates never replace this checkout's own binaries, each at its crate's `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's sweep binary, and the tree's snapshot take in the tree's own where its revision takes snapshots in the binary; a sweep binary that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
 
 `uv run python -m engine.review.accept build --out DIR` is the remake's build, which it runs inside the exported tree: the tables of the tree's sources stamped as a full run stamps them, and the glyph chain over them, which writes Senior-Regular.otf and kern.tsv.
 """
@@ -57,7 +57,7 @@ from engine.review.verdict_store import (  # noqa: E402
     read_store_document,
     write_store,
 )
-from engine.tools import store_guards  # noqa: E402
+from engine.tools import harfbuzz_source, store_guards, sweep_binary  # noqa: E402
 
 if TYPE_CHECKING:
     from engine.review.accept_sweep import Outcome
@@ -73,6 +73,10 @@ OPEN_VERDICTS = ("skip", "reject", "neither")
 
 class Refused(RuntimeError):
     """A refusal of the accept or the remake; the message names the cause and the remedy, and nothing was written."""
+
+
+class PartlyWritten(Refused):
+    """A failure of the accept after the sweep binary installed the snapshot: the message says what is installed and what to run next."""
 
 
 def read_corpus(corpus: Path) -> dict:
@@ -195,14 +199,22 @@ def plan_lines(
     standing: Standing | None,
     stamp: str | None,
     sweep: str | None = None,
+    named: snapshot.Current | None = None,
 ) -> list[str]:
-    """What `--apply` checks and writes, in its order: `sweep` is the accept sweep's line (`sweep_line`)."""
-    previous = snapshot.current(home)
+    """What `--apply` checks and writes, in its order: `sweep` is the accept sweep's line (`sweep_line`), and `named` what `current` under `home` names (`snapshot.read_current`), None when it names nothing."""
     records = sum(1 for verdict in (standing.verdicts.values() if standing else ()) if verdict is not None)
+    if named is not None and named.prunes:
+        kept = f", and keep {named.name} as the previous one"
+    elif named is not None and named.dangling:
+        kept = f", and delete no other snapshot, since the current one, {named.name}, is gone"
+    elif named is not None:
+        kept = ", and delete no other snapshot, since none is current"
+    else:
+        kept = ""
     return [
         *([sweep] if sweep else []),
         f"take a snapshot of {tables} (tables {snapshot.tables_stamp(tables)}) into {home}, make it current"
-        + (f", and keep {previous.name} as the previous one" if previous is not None else ""),
+        + kept,
         f"write {pointer} naming it",
         (
             f"keep {store.name} as found at {store.parent / KEEP / KEPT_STORE}"
@@ -302,11 +314,16 @@ def run(
             mismatch = match_refusal(manifest, tables)
             if mismatch is not None:
                 refusals.append(mismatch)
+    named: snapshot.Current | None = None
+    try:
+        named = snapshot.read_current(home)
+    except snapshot.SnapshotError as error:
+        refusals.append(str(error))
     swept: Outcome | None = None
     if not apply:
         if holder(store_guards.pass_lock_path_for(store)) is not None:
             refusals.append(store_guards.pass_refusal(store))
-        if not retake:
+        if not retake and named is not None:
             swept, refusal = _dry_sweep(sweep, store, manifest, blocked=bool(refusals))
             if refusal is not None:
                 refusals.append(refusal)
@@ -320,7 +337,9 @@ def run(
         if retake:
             print(span_line(manifest, standing, store.parent))
         print("--apply would:")
-        for line in plan_lines(store, tables, home, pointer, standing, stamp, sweep_line(swept, retake)):
+        for line in plan_lines(
+            store, tables, home, pointer, standing, stamp, sweep_line(swept, retake), named
+        ):
             print(f"  {line}")
         for refusal in refusals:
             print(f"ERROR: --apply would refuse: {refusal}.")
@@ -358,13 +377,17 @@ def run(
                 elif (verdicts := standing.refusal()) is not None:
                     raise Refused(verdicts)
                 for line in plan_lines(
-                    store, tables, home, pointer, standing, stamp, sweep_line(swept, retake)
+                    store, tables, home, pointer, standing, stamp, sweep_line(swept, retake), named
                 ):
                     print(line)
                 try:
                     taken = take(tables, home)
-                except snapshot.SnapshotError as error:
-                    raise Refused(str(error)) from None
+                except (
+                    snapshot.SnapshotError,
+                    sweep_binary.SweepBuildError,
+                    sweep_binary.SweepRunError,
+                ) as error:
+                    raise _take_failure(error, home, named, pointer, store, retake) from None
                 snapshot.write_pointer(taken, pointer)
                 _clear_store(store, stamp, standing.raw)
         told = tell(store, taken.digest[:12])
@@ -379,6 +402,9 @@ def run(
         return 0
     except LockBusy:
         message = store_guards.pass_refusal(store)
+    except PartlyWritten as written:
+        print(f"ERROR: {written}.")
+        return 1
     except Refused as refused:
         message = str(refused)
     print(
@@ -387,6 +413,42 @@ def run(
         + "."
     )
     return 1
+
+
+def _take_failure(
+    error: Exception, home: Path, before: snapshot.Current | None, pointer: Path, store: Path, retake: bool
+) -> Refused:
+    """What the accept says when the take fails with `error`, the binary's refusal (`snapshot.SnapshotError`) or the binary's own failure: the binary checks everything before it moves anything and commits by a rename, `current` and a prune, so the home holds either what it held, give or take a snapshot directory that is not current, or the new snapshot, current. Read from `current` (`snapshot.read_current`), the second is a `PartlyWritten` naming the snapshot and the recovery that writes the rest; the first a plain refusal, which for the binary's own failure says the home is as it was.
+
+    The recovery: a retake runs again as it is, since it checks no readiness, and the take finds the snapshot it installed and keeps it. An ordinary accept does not, since its readiness check fails while `current` names another snapshot than the pointer: the remake (`make review-snapshot-remake`) makes the pointer's snapshot, which the take kept as the previous one, current again with no build, keeping the new one beside it, and the accept then runs as it would have, its take finding the new snapshot there.
+    """
+    try:
+        now = snapshot.read_current(home)
+    except snapshot.SnapshotError:
+        now = None
+    failed = "the take refused" if isinstance(error, snapshot.SnapshotError) else "the sweep binary failed"
+    if now is not None and now.directory is not None and (before is None or now.name != before.name):
+        if retake:
+            recovery = (
+                "`make review-accept ARGS='--apply --retake'` again keeps that snapshot and writes them"
+            )
+        else:
+            accepted = (
+                f"the accepted snapshot {before.name}"
+                if before is not None and before.name
+                else "the accepted snapshot"
+            )
+            recovery = (
+                f"`make review-snapshot-remake` makes {accepted} current again, keeping {now.name} beside it, and "
+                f"`make review-accept ARGS=--apply` then keeps {now.name} and writes them"
+            )
+        return PartlyWritten(
+            f"{failed} after it installed the snapshot {now.name}, which is current under {home} ({error}); "
+            f"{pointer.name} is not written and {store.name} is as found; {recovery}"
+        )
+    if isinstance(error, snapshot.SnapshotError):
+        return Refused(str(error))
+    return Refused(f"the sweep binary failed, and {home} is as it was: {error}")
 
 
 def _dry_sweep(
@@ -452,9 +514,17 @@ def link_crate_targets(tree: Path, cargo_target: Path) -> None:
             target.symlink_to(cargo_target, target_is_directory=True)
 
 
-def build_in_tree(tree: Path, out: Path, scratch_home: Path, environment: Mapping[str, str]) -> None:
-    """Run the exported tree's own build and snapshot: its `engine.review.accept build` into `out`, then its `engine.review.snapshot take` of `out` into `scratch_home`, each with `uv run` in the tree, its output on this terminal, every crate's `target` first linked to the children's `CARGO_TARGET_DIR` (`link_crate_targets`)."""
+def build_in_tree(
+    tree: Path, out: Path, scratch_home: Path, environment: Mapping[str, str], *, repo_root: Path = ROOT
+) -> None:
+    """Run the exported tree's own build and snapshot: its `engine.review.accept build` into `out`, then its `engine.review.snapshot take` of `out` into `scratch_home`, each with `uv run` in the tree, its output on this terminal, every crate's `target` first linked to the children's `CARGO_TARGET_DIR` (`link_crate_targets`) and the HarfBuzz source the tree's sweep binary compiles copied there from `repo_root`'s when the two pin the same one (`harfbuzz_source.seed_source`), so the tree builds without the network as long as `uv.lock`'s uharfbuzz is the one this checkout pins."""
     link_crate_targets(tree, Path(environment["CARGO_TARGET_DIR"]))
+    try:
+        harfbuzz_source.seed_source(tree, repo_root)
+    except harfbuzz_source.HarfBuzzSourceError as error:
+        raise Refused(
+            f"the HarfBuzz source the tree's sweep binary compiles is not at hand: {error}"
+        ) from None
     for argv in (
         ["uv", "run", "python", "-m", "engine.review.accept", "build", "--out", str(out)],
         [
@@ -500,7 +570,7 @@ def remake(
     build: Callable[[Path, Path, Path], None] | None = None,
     pass_held: bool = False,
 ) -> int:
-    """Install the snapshot the pointer at `revision` names (the module docstring). `pass_held` says the caller holds the pass lock, as the cycle pass that starts with a remake does (`artifact_cycle.install_accepted_snapshot`), so the remake does not take it. `export(revision, tree)` writes the tree and `build(tree, out, scratch_home)` builds and snapshots it; both default to the real ones. The pass lock is the one beside `store`."""
+    """Install the snapshot the pointer at `revision` names (the module docstring). `pass_held` says the caller holds the pass lock, as the cycle pass that starts with a remake does (`artifact_cycle.install_accepted_snapshot`), so the remake does not take it. `export(revision, tree)` writes the tree and `build(tree, out, scratch_home)` builds and snapshots it; both default to the real ones. The pass lock is the one beside `store`. What can refuse the install without the build is checked before the export: a `current` under `home` that names nothing (`snapshot.read_current`), a `work` on another file system than `home`, and this checkout's sweep binary, which loads and installs the remade snapshot, failing to build."""
     started = time.perf_counter()
     try:
         revision = revision or snapshot.last_pointer_commit(repo_root)
@@ -518,13 +588,28 @@ def remake(
                 f"{revision}'s pointer names an {pointer.get('snapshot_format')!r} snapshot, and this checkout reads only "
                 f"{snapshot.SNAPSHOT_FORMAT}; take one with {RETAKE_REMEDY}"
             )
+        try:
+            named = snapshot.read_current(home)
+        except snapshot.SnapshotError as error:
+            raise Refused(str(error)) from None
+        if named.dangling:
+            print(
+                f"remake: the current snapshot under {home}, {named.name}, is gone, so the install deletes no other snapshot",
+                flush=True,
+            )
         found = snapshot.find(home, digest)
         if found is not None:
-            snapshot.make_current(found, home)
+            try:
+                snapshot.make_current(found, home)
+            except snapshot.SnapshotError as error:
+                raise Refused(f"{found.directory} is not made current: {error}") from None
             print(
                 f"remake: {home} already holds {digest[:12]}, the snapshot {revision[:12]}'s pointer names; it is current"
             )
             return 0
+        if (apart := _apart(work, home)) is not None:
+            raise Refused(apart)
+        sweep_binary.ensure_built()
         with contextlib.nullcontext() if pass_held else store_guards.pass_lock(store):
             shutil.rmtree(work, ignore_errors=True)
             tree, out, scratch_home = work / "tree", work / "out", work / "home"
@@ -547,7 +632,23 @@ def remake(
                     f"pointer names, so that commit does not remake it{_python_clause(pointer, remade, environment)} "
                     f"({work} is left for inspection); take one with {RETAKE_REMEDY}"
                 )
-            installed = snapshot.install(remade.directory, home)
+            try:
+                installed = snapshot.install(remade.directory, home)
+            except snapshot.SnapshotError as error:
+                raise Refused(
+                    f"the snapshot the build of {revision[:12]} took does not install under {home}: {error} ({work} is left for inspection)"
+                ) from None
+            except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+                if _installed(home, digest):
+                    shutil.rmtree(work, ignore_errors=True)
+                    print(
+                        f"remake: the sweep binary failed after it installed {digest[:12]}, the snapshot {revision[:12]}'s pointer names, "
+                        f"which is current under {home} ({error})"
+                    )
+                    return 0
+                raise Refused(
+                    f"the sweep binary failed, and {home} is as it was: {error} ({work} is left for inspection)"
+                ) from None
             shutil.rmtree(work, ignore_errors=True)
         print(
             f"remake: installed {installed.digest[:12]}, the snapshot {revision[:12]}'s pointer names, as current under "
@@ -558,8 +659,41 @@ def remake(
         message = store_guards.pass_refusal(store)
     except Refused as refused:
         message = str(refused)
+    except snapshot.SnapshotError as error:
+        message = str(error)
+    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+        message = f"the sweep binary failed: {error}"
     print(f"ERROR: {message}.")
     return 1
+
+
+def _apart(work: Path, home: Path) -> str | None:
+    """The remake's refusal when `work`, where the tree's build takes its snapshot, and `home`, which the install moves it into by one rename, are on different file systems, judged by their nearest directories that exist; None when they share one."""
+
+    def device(path: Path) -> int:
+        path = path.absolute()
+        while not path.exists():
+            path = path.parent
+        return path.stat().st_dev
+
+    if device(work) == device(home):
+        return None
+    return f"{work} and {home} are on different file systems, and the install moves the remade snapshot into {home} by one rename; put the two on one"
+
+
+def _installed(home: Path, digest: str) -> bool:
+    """Whether `current` under `home` names the snapshot with `digest` and its record says so, read without the binary."""
+    try:
+        named = snapshot.read_current(home)
+    except snapshot.SnapshotError:
+        return False
+    if named.directory is None or named.name != digest[: snapshot.DIGEST_NAME_LENGTH]:
+        return False
+    try:
+        record = json.loads((named.directory / snapshot.RECORD_NAME).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return False
+    return isinstance(record, dict) and record.get("digest") == digest
 
 
 def build_sources(out: Path) -> None:

@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from engine.pipeline import fingerprint, output_sink, spec_load
-from engine.review import review_corpus, shards, snapshot, sweep_record, tablediff, unit_ids
+from engine.review import review_corpus, shards, snapshot, sweep_record, unit_ids
 from engine.review.audit import (
     BATCH_SIZE,
     MACHINE_CHECKS,
@@ -44,12 +44,14 @@ REVIEW_SERVER_PORT = 7294
 
 BUILD_OUT = REPO_ROOT / "engine" / "out" / "build"
 
-# The table-diff classes in the manifest's order within a section, the ones that take no verdict, and what a fragment's `kinds` name: the row buckets (`tablediff.DIFF_BUCKETS`), the kind of a substitution unit whose letter's own rows did not change, and what a redrawn glyph's drawing changed in. The crate's `CLASSES` in `engine/sweep-rs/src/review_corpus.rs` is the class table these ids name.
+# The buckets of the table diff's row entries (the module doc of `engine/sweep-rs/src/table_diff.rs` specifies them), and a unit's `kinds` for its rows.
+DIFF_BUCKETS = ("added", "removed", "regrouped", "changed", "provenance-only")
+# The table-diff classes in the manifest's order within a section, the ones that take no verdict, and what a fragment's `kinds` name: the row buckets (`DIFF_BUCKETS`), the kind of a substitution unit whose letter's own rows did not change, and what a redrawn glyph's drawing changed in. The crate's `CLASSES` in `engine/sweep-rs/src/review_corpus.rs` is the class table these ids name.
 CLASS_IDS = ("joins", "settlement", "glyphs", "kerning", "provenance-only")
 NO_VERDICT_CLASS_IDS = frozenset({"kerning", "provenance-only"})
 CONTEXT_KIND = "context"
 GLYPH_KINDS = ("outline", "metrics", "anchors")
-KINDS = (*tablediff.DIFF_BUCKETS, CONTEXT_KIND, *GLYPH_KINDS)
+KINDS = (*DIFF_BUCKETS, CONTEXT_KIND, *GLYPH_KINDS)
 
 _FALLBACK_INDEX = """<!DOCTYPE html>
 <html lang="en">
@@ -229,8 +231,8 @@ def check_manifest(manifest: dict) -> list[str]:
             "inputs_fingerprint.snapshot must be a hash exactly when a snapshot is present",
         )
     need(
-        manifest.get("configs") == list(tablediff.SETTLED_CONFIGS),
-        f"configs must be every settled configuration ({', '.join(tablediff.SETTLED_CONFIGS)})",
+        manifest.get("configs") == list(snapshot.SETTLED_CONFIGS),
+        f"configs must be every settled configuration ({', '.join(snapshot.SETTLED_CONFIGS)})",
     )
     need(isinstance(manifest.get("batch_size"), int), "batch_size must be an integer")
     alphabet = manifest.get("alphabet")
@@ -896,14 +898,25 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     refuse_the_served_corpus(args.out)
     try:
+        accepted = args.snapshot
+        if accepted is None:
+            named = snapshot.read_current()
+            if named.dangling:
+                print(
+                    f"review.build: the current snapshot, {named.name}, is gone, so this corpus compares with none; `make review-snapshot-remake` remakes the accepted one",
+                    file=sys.stderr,
+                )
+            accepted = named.directory
         manifest = build_table_diff(
             args.out,
-            args.snapshot if args.snapshot is not None else snapshot.current(),
+            accepted,
             args.new_dir,
             batch_size=args.batch_size,
             sweep_path=REPO_ROOT / sweep_record.RECORD_RELATIVE,
             scan_threads=args.scan_threads,
         )
+    except snapshot.SnapshotError as error:
+        raise SystemExit(f"review.build: {error}") from None
     except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
         raise SystemExit(f"review.build: the sweep binary failed: {error}") from None
     totals = manifest["totals"]

@@ -1,20 +1,22 @@
-//! The snapshot of an accepted build, as `engine/review/snapshot.py` lays it out: `ams-sweep snapshot-take <request> [--lifeline=<path>]` takes one ([`take`]) into a home that holds the accepted snapshots, `ams-sweep snapshot-load <directory>` checks one and writes its record ([`load`]), and `ams-sweep snapshot-install <directory> <home>` installs one taken elsewhere, as the remake does (`snapshot.install`, [`install`]). The accept's sweep reads the current one through [`current`] and [`load`] ([`crate::accept_sweep`]). `snapshot.py`'s docstring says what a snapshot holds and why, and this module is its specification in the crate. `engine/tools/snapshot_exec.py` runs the three subcommands beside the Python.
+//! The snapshot of an accepted build, which `engine/review/snapshot.py`'s docstring describes: `ams-sweep snapshot-take <request> [--lifeline=<path>]` takes one ([`take`]) into a home that holds the accepted snapshots, `ams-sweep snapshot-load <directory>` checks one and writes its record ([`load`]), and `ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]` installs one taken elsewhere, as the remake does ([`install`]). `engine/review/snapshot.py`'s `take`, `load` and `install` run the three through `engine/review/snapshot_exec.py`, and the accept's sweep reads the current one through [`current`] and [`load`] ([`crate::accept_sweep`]). `snapshot.py`'s docstring says what a snapshot holds and why; this module is the specification of the format and of each step.
 //!
-//! **What a take holds that Python's does not.** A snapshot this crate takes of a build and one `snapshot.take` takes of it hold the same files, the same record but for `taken_at`, and the same digest, and so get the same directory name; the bytes of their gzipped files differ, since this crate packs with `miniz_oxide` ([`crate::gzip::pack_best`]) and Python with the zlib it links, while their unpacked bytes are the same. That is the snapshot format's own rule: the record and the digest cover each file's unpacked content and record no packed byte, so each implementation reads the other's snapshots as its own.
+//! **Packed bytes.** A gzipped file of a snapshot this crate takes is packed by `miniz_oxide` ([`crate::gzip::pack_best`]); the snapshots under `var/keep/review-snapshot/` that Python took are packed by the zlib Python links, and their unpacked bytes are the same. The record and the digest cover each file's unpacked content and record no packed byte, so a snapshot Python took loads, installs and is swept against as one this crate took, and takes the same directory name.
 //!
-//! **The take request.** One JSON object, [`TAKE_REQUEST_FORMAT`], with exactly these fields: `tables`, the build directory, and `home`, the snapshots' home, each as Python's `str(Path)` writes it; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes of the spec the build was loaded from, which spells the certificates; `configs`, the configurations to take, distinct and none empty (`tablediff.SETTLED_CONFIGS` for every snapshot the accept takes); `source`, the record's `source`, the build directory relative to the checkout as `snapshot._relative` writes it; and `python`, the record's `python` (`platform.python_version()` of the caller). The crate resolves no path of its own.
+//! **The take request.** One JSON object, [`TAKE_REQUEST_FORMAT`], with exactly these fields: `tables`, the build directory, and `home`, the snapshots' home, each as Python's `str(Path)` writes it; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes of the spec the build was loaded from, which spells the certificates; `configs`, the configurations to take, distinct and none empty (`snapshot.SETTLED_CONFIGS` for every snapshot the accept takes); `source`, the record's `source`, the build directory relative to the checkout as `snapshot._relative` writes it; and `python`, the record's `python` (`platform.python_version()` of the caller). The crate resolves no path of its own.
 //!
-//! **The take** is `snapshot.take`'s, step for step. Every configuration's settlement and join tables, the font and `kern.tsv` must be in the build directory, and the spec must read, before anything is written. The home is made, and a staging directory `.taking-<suffix>` (mode 0700) under it. For each configuration in order: its windows head and head file are read as the table diff reads a build's ([`crate::table_diff`]), and the head line's rules must be the settlement table's rules, input for input (`snapshot._rule_inputs`: the first field of every line that is no comment, no column line and not blank); its certificates are spelled over the spec and written gzipped, one `{"rule", "text", "under"}` line a rule (`snapshot._write_certificates`, `certificate_text`), a guard certificate's marker and configuration dropped and the configuration kept as `under`; its two tables are gzipped ([`crate::gzip::pack_best`]); and its windows output is placed under `windows/`, the head file and every part as a hard link to the build's file, or a copy where no link can be made, and the head's own bytes as they were read, then checked as [`load`] checks it. Every head must carry one tables' stamp. Then the font is copied, `kern.tsv` gzipped, the record written, `json.dumps(record, indent=1)` and a newline, with each file's content's SHA-256 and length read back from the staging directory, and the staging directory installed ([`install`]): checked as [`load`] checks a snapshot, renamed to the first [`DIGEST_NAME_LENGTH`] hex digits of its digest (mode 0755), or deleted where a directory there already reads as that snapshot, one there that does not read being deleted first; `current` pointed at it through `.current.partial`; and every other snapshot directory but the one `current` named before deleted. A refusal anywhere before the install deletes the staging directory and leaves the home as it was. With `--lifeline`, the caller's end deletes the staging directory and ends the process at once, except inside the install's rename, `current` and deletions, which finish first ([`crate::lifeline`]).
+//! **The take.** Every configuration's settlement and join tables, the font and `kern.tsv` must be in the build directory, and the spec must read, before anything is written. The home is made, its `current` read and refused unless it is missing, names a snapshot, or names one that is gone ([`current`]), the staging directories takes killed outright left removed ([`remove_stale_staging`]), and a staging directory `.taking-<suffix>` (mode 0700) made under it beside its lock file, which the take holds locked until it ends ([`staging_directory`]). For each configuration in order: its windows head and head file are read as the table diff reads a build's ([`crate::table_diff`]), and the head line's rules must be the settlement table's rules, input for input (the first field of every line that is no comment, no column line and not blank); its certificates are spelled over the spec as the witness stage spells a certificate's tokens (`witness._token_text`, [`crate::table_diff::Spelling::certificate`]) and written gzipped, one `{"rule", "text", "under"}` line a rule, `text` null for a certificate with no tokens, a guard certificate's marker and configuration dropped and the configuration kept as `under`; its two tables are gzipped ([`crate::gzip::pack_best`]); and its windows output is placed under `windows/`, the head file and every part as a hard link to the build's file, or a copy where no link can be made, and the head's own bytes as they were read, then checked as [`load`] checks it. Every head must carry one tables' stamp. Then the font is copied, `kern.tsv` gzipped, the record written, `json.dumps(record, indent=1)` and a newline, with each file's content's SHA-256 and length read back from the staging directory, and the staging directory installed ([`install`]): checked as [`load`] checks a snapshot, and a directory already under the name its digest gives read, all before anything is moved; then renamed to the first [`DIGEST_NAME_LENGTH`] hex digits of its digest (mode 0755), or left for deletion where a directory there already reads as that snapshot, its digest the staged one's, one there that does not read being deleted first and one that reads as another snapshot refused; `current` pointed at it through `.current.partial`; and, when `current` named a snapshot that is there, every other snapshot directory deleted but that one ([`Current::prunes`]); with `current` missing or naming a snapshot that is gone, none is deleted, since nothing says what a lost name kept, and the next install over a `current` that names a snapshot prunes as usual, so the home does not grow without bound. An install of a directory the home holds under its own name only makes it current. A refusal anywhere before the rename deletes the staging directory and leaves the home as it was. With `--lifeline`, the caller's end, SIGINT, SIGTERM or SIGHUP deletes the staging directory and its lock file and ends the process at once, except inside the install's rename, `current` and deletions, which finish first ([`crate::lifeline`]); an install's `--lifeline` does the same around its own rename, `current` and deletions.
+//!
+//! **The record** is `{"format", "digest", "taken_at", "python", "tables_stamp", "configs", "source", "files", "windows"}`: [`SNAPSHOT_FORMAT`], the digest, the time of the take to the second in UTC ([`utc_now`]), and the request's `python`, the heads' tables' stamp, the request's `configs` and `source`; `files`, each file of the directory but the record, by name, as `{"sha256", "bytes"}` of its content; and `windows`, each configuration's `{"table_digest"}`, the stamp its windows head records.
 //!
 //! **The answer** to a take is one JSON line, [`TAKE_ANSWER_FORMAT`]: `{"format", "directory", "record"}`, the installed directory, as the home joined with its name, and its record as [`load`] read it. A load's is [`LOAD_ANSWER_FORMAT`]: `{"format", "record"}`, and an install's is a take's with [`INSTALL_ANSWER_FORMAT`].
 //!
-//! **The digest** is `snapshot._digest`'s: the SHA-256 of the record's format, tables' stamp, configurations, each file's content SHA-256 and each configuration's windows `table_digest`, written as `json.dumps(..., sort_keys=True, separators=(",", ":"))`. A file's content is its unpacked bytes for a name ending in `.gz` and its own bytes otherwise, so the packed bytes, which are `miniz_oxide`'s here and zlib's in Python, are recorded nowhere ([`crate::gzip`]).
+//! **The digest** is the SHA-256 of the record's format, tables' stamp, configurations, each file's content SHA-256 and each configuration's windows `table_digest`, as `{"configs", "files", "format", "tables_stamp", "windows"}` with `files` and `windows` keyed in name order, written as `json.dumps(..., sort_keys=True, separators=(",", ":"))` writes it. A file's content is its unpacked bytes for a name ending in `.gz` and its own bytes otherwise, so the packed bytes are recorded nowhere ([`crate::gzip`]).
 //!
-//! **What this refuses that `snapshot.py` reads.** A `current` file that names no snapshot directory under its home, which `snapshot.current` takes as none, so a take or install would keep no previous snapshot and prune the rest, or that is not UTF-8, on which it raises ([`current`]); a record whose `taken_at` is neither a string nor null; a record whose file `bytes` is not written as an integer (Python's `==` takes `1234.0` and `true` for a length); a record holding a float elsewhere in what its digest hashes; a file entry that is not an object; a configuration that is not a name; a settlement table holding a carriage return or bytes that are not UTF-8; a head line naming another configuration, carrying certificates that do not count its rules, or holding a key twice; a head file stamp naming another file than the configuration's own; and what [`crate::windows`] and [`crate::gzip`] refuse. The writers write none of these.
+//! **What this refuses.** A `current` file that does not read, is not UTF-8, or names no snapshot directory's name ([`current`]); a record whose `taken_at` is neither a string nor null; a record whose file `bytes` is not written as an integer; a record holding a float elsewhere in what its digest hashes; a file entry that is not an object; a configuration that is not a name; a settlement table holding a carriage return or bytes that are not UTF-8; a head line naming another configuration, carrying certificates that do not count its rules, or holding a key twice; a head file stamp naming another file than the configuration's own; and what [`crate::windows`] and [`crate::gzip`] refuse. The writers write none of these.
 
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,7 +29,7 @@ use crate::pystr;
 use crate::table_diff::{Spelling, record, string_of};
 use crate::windows;
 
-/// `snapshot.SNAPSHOT_FORMAT`.
+/// The snapshot format, `snapshot.SNAPSHOT_FORMAT`.
 pub const SNAPSHOT_FORMAT: &str = "ams-review-snapshot/6";
 
 /// The value of a take request's `format` key.
@@ -42,7 +44,7 @@ pub const LOAD_ANSWER_FORMAT: &str = "ams-snapshot-load/1";
 /// The value of an install answer's `format` key.
 pub const INSTALL_ANSWER_FORMAT: &str = "ams-snapshot-install/1";
 
-/// `snapshot.RECORD_NAME`, `CURRENT_NAME`, `FONT_NAME`, `KERN_SOURCE`, `KERN_NAME` and `WINDOWS_DIR`.
+/// The record's name, the `current` file's, the font's, the build's kern table's and the snapshot's, and the windows directory's.
 pub const RECORD_NAME: &str = "snapshot.json";
 const CURRENT_NAME: &str = "current";
 pub const FONT_NAME: &str = "Senior-Regular.otf";
@@ -50,7 +52,7 @@ const KERN_SOURCE: &str = "kern.tsv";
 const KERN_NAME: &str = "kern.tsv.gz";
 pub const WINDOWS_DIR: &str = "windows";
 
-/// `snapshot.DIGEST_NAME_LENGTH`.
+/// How many hex digits of the digest name a snapshot's directory.
 pub const DIGEST_NAME_LENGTH: usize = 12;
 
 /// What mends a snapshot in another format, and a build that does not read.
@@ -122,7 +124,7 @@ fn configs_of(record: &Map<String, Value>) -> Result<Vec<String>, String> {
     }
 }
 
-/// The SHA-256 and length of a snapshot file's content (`snapshot._content`): its unpacked bytes for a name ending in `.gz`, its own bytes otherwise.
+/// The SHA-256 and length of a snapshot file's content: its unpacked bytes for a name ending in `.gz`, its own bytes otherwise.
 fn content(path: &Path) -> Result<(String, u64), String> {
     let shown = display(path);
     let bytes = fs::read(path).map_err(|error| format!("{shown}: {error}"))?;
@@ -137,7 +139,7 @@ fn content(path: &Path) -> Result<(String, u64), String> {
     ))
 }
 
-/// The record's digest (`snapshot._digest`), as the module docstring says.
+/// The record's digest, as the module docstring says.
 fn digest(record: &Map<String, Value>) -> Result<String, String> {
     let null = Value::Null;
     let files: Map<String, Value> = match record.get("files") {
@@ -189,7 +191,7 @@ fn digest(record: &Map<String, Value>) -> Result<String, String> {
     Ok(sha256_hex(text.as_bytes()))
 }
 
-/// The current UTC time to the second, as `snapshot.utc_now` writes it.
+/// The current UTC time to the second, `YYYY-MM-DDTHH:MM:SSZ`.
 pub fn utc_now() -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -205,7 +207,7 @@ pub fn utc_now() -> String {
     )
 }
 
-/// `config`'s windows output in `windows`, a snapshot's [`WINDOWS_DIR`], checked by its head (`snapshot._check_windows`): the head reads, its head file is the one its stamps name and reads, every part it lists is there at the size it records, and its tables' stamp is `stamp`. Returns its `table_digest` stamp.
+/// `config`'s windows output in `windows`, a snapshot's [`WINDOWS_DIR`], checked by its head: the head reads, its head file is the one its stamps name and reads, every part it lists is there at the size it records, and its tables' stamp is `stamp`. Returns its `table_digest` stamp.
 fn check_windows(windows: &Path, config: &str, stamp: Option<&str>) -> Result<String, String> {
     let shown = display(windows);
     let output = windows::Output::open(windows, config)
@@ -230,7 +232,7 @@ fn check_windows(windows: &Path, config: &str, stamp: Option<&str>) -> Result<St
     }
 }
 
-/// The record in `directory`'s `snapshot.json`, read but not checked against the directory's files: the crate's one reader of a snapshot's record, which [`load`] goes on to check and the corpus build reads a snapshot `snapshot.load` has checked through ([`crate::review_corpus`]). The record must be an object in [`SNAPSHOT_FORMAT`] whose `digest` is a string, `taken_at` a string or null, and `configs` a list of names or null; anything else is refused.
+/// The record in `directory`'s `snapshot.json`, read but not checked against the directory's files: the crate's one reader of a snapshot's record, which [`load`] goes on to check and the corpus build reads a snapshot [`load`] has checked through ([`crate::review_corpus`]). The record must be an object in [`SNAPSHOT_FORMAT`] whose `digest` is a string, `taken_at` a string or null, and `configs` a list of names or null; anything else is refused.
 pub fn read_record(directory: &Path) -> Result<Snapshot, String> {
     let record_path = directory.join(RECORD_NAME);
     let shown = display(&record_path);
@@ -264,7 +266,7 @@ pub fn read_record(directory: &Path) -> Result<Snapshot, String> {
     })
 }
 
-/// Reads the snapshot in `directory` and checks it, as `snapshot.load` does: the record is in [`SNAPSHOT_FORMAT`], every file it names is there with the content it records, every configuration it lists has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own.
+/// Reads the snapshot in `directory` and checks it: the record is in [`SNAPSHOT_FORMAT`], every file it names is there with the content it records, every configuration it lists has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own.
 pub fn load(directory: &Path) -> Result<Snapshot, String> {
     let read = read_record(directory)?;
     let record = read.record;
@@ -380,8 +382,29 @@ fn is_snapshot_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// The directory the `current` file under `home` names (`snapshot.current`), or none when there is no such file. A `current` that does not read, is not UTF-8, or names no snapshot directory there, one with a record, is refused, naming the file and what mends it: `snapshot.current` takes a name that names nothing as none and raises on bytes that are not UTF-8, and a take or install that took such a `current` as none would keep no previous snapshot and prune every other directory, the accepted one among them.
-pub fn current(home: &Path) -> Result<Option<PathBuf>, String> {
+/// What the `current` file under a home names ([`current`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Current {
+    /// There is no `current` file: no snapshot is current.
+    Missing,
+    /// `current` names this snapshot directory, which holds a record.
+    Snapshot(PathBuf),
+    /// `current` names a snapshot directory by this well-formed name, and no directory by that name holds a record: the snapshot it named is gone.
+    Dangling(String),
+}
+
+impl Current {
+    /// Whether an install over this `current` deletes the snapshot directories it does not keep: only when `current` names a snapshot that is there, which the install keeps beside the new one. A missing `current`, which the refusal of one that names nothing tells the user to make, and a dangling one delete nothing.
+    pub fn prunes(&self) -> bool {
+        matches!(self, Current::Snapshot(_))
+    }
+}
+
+/// The characters [`current`] trims from either end of the file's text, and only these, as `snapshot.read_current` trims them.
+const CURRENT_TRIMMED: [char; 4] = [' ', '\t', '\r', '\n'];
+
+/// What the `current` file under `home` names, as `snapshot.read_current` reads it; the two are held to one table of cases (`tests/fixtures/current-cases.json`). A missing file is [`Current::Missing`]. A file whose text, trimmed of spaces, tabs, carriage returns and newlines ([`CURRENT_TRIMMED`]), is a snapshot directory's name ([`is_snapshot_name`]) is [`Current::Snapshot`] when that directory holds a record and [`Current::Dangling`] otherwise. Anything else, a file that does not read, is not UTF-8 or holds no such name, is refused with the message `snapshot.read_current` gives, which names the file and what mends it: nothing can say what such a file meant to protect, so nothing may be pruned on its word.
+pub fn current(home: &Path) -> Result<Current, String> {
     let path = home.join(CURRENT_NAME);
     let shown = display(&path);
     let remedy = format!(
@@ -390,32 +413,25 @@ pub fn current(home: &Path) -> Result<Option<PathBuf>, String> {
     );
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("{shown} does not read ({error}); {remedy}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Current::Missing),
+        Err(_) => return Err(format!("{shown} does not read; {remedy}")),
     };
-    let text = String::from_utf8(bytes)
-        .map_err(|error| format!("{shown} is not UTF-8 ({error}); {remedy}"))?;
-    let name = text.trim();
-    let directory = home.join(name);
-    if !is_snapshot_name(name) || !directory.join(RECORD_NAME).is_file() {
+    let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not UTF-8; {remedy}"))?;
+    let name = text.trim_matches(CURRENT_TRIMMED);
+    if !is_snapshot_name(name) {
         return Err(format!(
-            "{shown} names {name:?}, which is no snapshot directory under {}; {remedy}",
-            display(home)
+            "{shown} names no snapshot directory, which is twelve lowercase hex digits; {remedy}"
         ));
     }
-    Ok(Some(directory))
+    let directory = home.join(name);
+    Ok(if directory.join(RECORD_NAME).is_file() {
+        Current::Snapshot(directory)
+    } else {
+        Current::Dangling(name.to_owned())
+    })
 }
 
-/// The name of the snapshot directory `current` under `home` names, or none ([`current`]).
-fn current_name(home: &Path) -> Result<Option<String>, String> {
-    Ok(current(home)?.and_then(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .map(str::to_owned)
-    }))
-}
-
-/// Points `current` under `home` at `name` through a staging file renamed into place (`snapshot._point`).
+/// Points `current` under `home` at `name` through a staging file renamed into place.
 fn point(home: &Path, name: &str) -> Result<(), String> {
     let staging = home.join(format!(".{CURRENT_NAME}.partial"));
     fs::write(&staging, format!("{name}\n"))
@@ -424,56 +440,113 @@ fn point(home: &Path, name: &str) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", display(&staging)))
 }
 
-/// Deletes every snapshot directory under `home` but those `keep` names (`snapshot._prune`), in name order, and returns their names.
-fn prune(home: &Path, keep: &[&str]) -> Result<Vec<String>, String> {
+/// Deletes every snapshot directory under `home` but those `keep` names, in name order, and returns their names and, for each that would not go, why. It runs after the commit, so it refuses nothing: what it leaves the next prune deletes.
+fn prune(home: &Path, keep: &[&str]) -> (Vec<String>, Vec<String>) {
     let mut names: Vec<String> = Vec::new();
-    for entry in fs::read_dir(home).map_err(|error| format!("{}: {error}", display(home)))? {
-        let entry = entry.map_err(|error| format!("{}: {error}", display(home)))?;
-        if let Ok(name) = entry.file_name().into_string() {
-            names.push(name);
+    let mut left = Vec::new();
+    match fs::read_dir(home) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(entry) => {
+                        if let Ok(name) = entry.file_name().into_string() {
+                            names.push(name);
+                        }
+                    }
+                    Err(error) => left.push(format!("{}: {error}", display(home))),
+                }
+            }
         }
+        Err(error) => left.push(format!("{}: {error}", display(home))),
     }
     names.sort();
     let mut removed = Vec::new();
     for name in names {
         let path = home.join(&name);
         if path.is_dir() && is_snapshot_name(&name) && !keep.contains(&name.as_str()) {
-            fs::remove_dir_all(&path).map_err(|error| format!("{}: {error}", display(&path)))?;
-            removed.push(name);
+            match fs::remove_dir_all(&path) {
+                Ok(()) => removed.push(name),
+                Err(error) => left.push(format!("{}: {error}", display(&path))),
+            }
         }
     }
-    Ok(removed)
+    (removed, left)
 }
 
-/// Moves the snapshot in `directory`, which must read ([`load`]), into `home` under the first [`DIGEST_NAME_LENGTH`] hex digits of its digest and makes it current (`snapshot.install`), as the module docstring says. `directory` must be on the file system that holds `home`. The rename, `current` and the deletions run under the lifeline's commit lock ([`crate::lifeline::hold`]).
+/// Whether two paths name one directory, by device and inode.
+fn same_directory(left: &Path, right: &Path) -> bool {
+    match (fs::metadata(left), fs::metadata(right)) {
+        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
+        _ => false,
+    }
+}
+
+/// Moves the snapshot in `directory`, which must read ([`load`]), into `home` under the first [`DIGEST_NAME_LENGTH`] hex digits of its digest and makes it current, as the module docstring says. `directory` must be on the file system that holds `home`; it may be that directory itself, which `snapshot.make_current` asks for, and is then only made current. Everything that reads or checks runs first, so the commit is the rename, `current` and the prune alone, which run under the lifeline's commit lock ([`crate::lifeline::hold`]), and the answer is the record read before it. A refusal comes before the rename, or from the write of `current` just after it, which leaves the snapshot in the home and the one current before still current; what the prune cannot delete is said on stderr and left for the next prune, so nothing after `current` is written fails the install.
 pub fn install(directory: &Path, home: &Path) -> Result<Snapshot, String> {
     let staged = load(directory)?;
     fs::create_dir_all(home).map_err(|error| format!("{}: {error}", display(home)))?;
-    let previous = current_name(home)?;
+    let previous = current(home)?;
     let name = staged.digest()[..DIGEST_NAME_LENGTH].to_owned();
     let installed = home.join(&name);
-    if installed.exists() && load(&installed).is_err() {
-        fs::remove_dir_all(&installed)
-            .map_err(|error| format!("{}: {error}", display(&installed)))?;
+    let same = same_directory(&staged.directory, &installed);
+    let mut kept: Option<Snapshot> = None;
+    if !same && installed.exists() {
+        match load(&installed) {
+            Ok(found) if found.digest() == staged.digest() => kept = Some(found),
+            Ok(found) => {
+                return Err(format!(
+                    "{} holds the snapshot {}, not {}, whose digest names it; move it aside or delete it",
+                    display(&installed),
+                    &found.digest()[..DIGEST_NAME_LENGTH.min(found.digest().len())],
+                    staged.digest()
+                ));
+            }
+            Err(_) => fs::remove_dir_all(&installed)
+                .map_err(|error| format!("{}: {error}", display(&installed)))?,
+        }
     }
-    let mut held = crate::lifeline::hold();
-    if installed.exists() {
-        fs::remove_dir_all(&staged.directory)
-            .map_err(|error| format!("{}: {error}", display(&staged.directory)))?;
-    } else {
-        fs::set_permissions(&staged.directory, fs::Permissions::from_mode(0o755))
-            .and_then(|()| fs::rename(&staged.directory, &installed))
-            .map_err(|error| format!("{}: {error}", display(&staged.directory)))?;
+    {
+        let mut held = crate::lifeline::hold();
+        if !same && kept.is_none() {
+            fs::set_permissions(&staged.directory, fs::Permissions::from_mode(0o755))
+                .and_then(|()| fs::rename(&staged.directory, &installed))
+                .map_err(|error| format!("{}: {error}", display(&staged.directory)))?;
+        }
+        *held = None;
+        point(home, &name)?;
+        crate::lifeline::committed(&held);
+        let (_, left) = match &previous {
+            Current::Snapshot(directory) if previous.prunes() => {
+                let previous = directory
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                prune(home, &[name.as_str(), previous])
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+        for left in left {
+            eprintln!(
+                "snapshot: {left}, which is not deleted; the next take or install deletes it"
+            );
+        }
     }
-    *held = None;
-    point(home, &name)?;
-    let mut keep = vec![name.as_str()];
-    if let Some(previous) = previous.as_deref() {
-        keep.push(previous);
-    }
-    prune(home, &keep)?;
-    drop(held);
-    load(&installed)
+    let record = match kept {
+        Some(found) => {
+            if let Err(error) = fs::remove_dir_all(&staged.directory) {
+                eprintln!(
+                    "snapshot: {}: {error}, which is not deleted; the home already holds the snapshot it holds",
+                    display(&staged.directory)
+                );
+            }
+            found.record
+        }
+        None => staged.record,
+    };
+    Ok(Snapshot {
+        directory: installed,
+        record,
+    })
 }
 
 // ---------------------------------------------------------------- the take
@@ -529,7 +602,7 @@ pub fn parse_take_request(text: &str) -> Result<TakeRequest, String> {
     })
 }
 
-/// The input of each rule of a settlement table in rule order (`snapshot._rule_inputs`): the first field of every line that is no comment, no column line and not blank, the line's newline included where it holds no tab, as Python's `split` leaves it.
+/// The input of each rule of a settlement table in rule order: the first field of every line that is no comment, no column line and not blank, the line's newline included where it holds no tab.
 fn rule_inputs(path: &Path) -> Result<Vec<String>, String> {
     let shown = display(path);
     let bytes = fs::read(path).map_err(|error| format!("{shown}: {error}"))?;
@@ -547,7 +620,7 @@ fn rule_inputs(path: &Path) -> Result<Vec<String>, String> {
     Ok(inputs)
 }
 
-/// One configuration's certificates file's text (`snapshot._write_certificates` over `certificates_of`): a line a rule, the certificate's tokens spelled over the spec, a guard certificate's marker and configuration dropped and the configuration kept as `under`.
+/// One configuration's certificates file's text: a line a rule, the certificate's tokens spelled over the spec, a guard certificate's marker and configuration dropped and the configuration kept as `under`.
 fn certificates_text(
     spelling: &Spelling,
     config: &str,
@@ -596,13 +669,13 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|error| format!("{}: {error}", display(path)))
 }
 
-/// Gzips the file at `source` into `target` ([`gzip::pack_best`], `snapshot._gzip_copy`).
+/// Gzips the file at `source` into `target` ([`gzip::pack_best`]).
 fn gzip_copy(source: &Path, target: &Path) -> Result<(), String> {
     let bytes = fs::read(source).map_err(|error| format!("{}: {error}", display(source)))?;
     write_file(target, &gzip::pack_best(&bytes))
 }
 
-/// Puts `source` at `target` as a hard link, or as a copy of its bytes where no link can be made (`snapshot._place`, whose `shutil.copyfile` copies the bytes alone), streamed through a buffer of [`COPY_BYTES`], since a windows part is a hundred megabytes and more.
+/// Puts `source` at `target` as a hard link, or as a copy of its bytes where no link can be made, the bytes alone, streamed through a buffer of [`COPY_BYTES`], since a windows part is a hundred megabytes and more.
 fn place(source: &Path, target: &Path) -> Result<(), String> {
     if fs::hard_link(source, target).is_ok() {
         return Ok(());
@@ -624,10 +697,10 @@ fn place(source: &Path, target: &Path) -> Result<(), String> {
     }
 }
 
-/// The buffer a copy of a windows part streams through (`snapshot._COPY_CHUNK`).
+/// The buffer a copy of a windows part streams through.
 const COPY_BYTES: usize = 1 << 20;
 
-/// Places `config`'s windows output from `tables` into `target` (`snapshot._take_windows`): every part its head lists and its head file as [`place`] puts them, then the head's own bytes as they were read; and checks what was placed as [`load`] does. Returns its `table_digest` stamp.
+/// Places `config`'s windows output from `tables` into `target`: every part its head lists and its head file as [`place`] puts them, then the head's own bytes as they were read; and checks what was placed as [`load`] does. Returns its `table_digest` stamp.
 fn take_windows(tables: &Path, target: &Path, config: &str, stamp: &str) -> Result<String, String> {
     let placed = || -> Result<(), String> {
         let head_path = tables.join(windows::head_name(config));
@@ -664,18 +737,45 @@ fn take_windows(tables: &Path, target: &Path, config: &str, stamp: &str) -> Resu
     check_windows(target, config, Some(stamp))
 }
 
-/// A new staging directory under `home`, `.taking-` and a suffix no other directory there has, made with mode 0700 as `tempfile.mkdtemp` makes one.
-fn staging_directory(home: &Path) -> Result<PathBuf, String> {
+/// A take's staging directory and the lock file beside it, which the take holds locked until it ends ([`staging_directory`]).
+struct Staging {
+    directory: PathBuf,
+    lock: fs::File,
+}
+
+/// A new staging directory under `home`, `.taking-` and a suffix no other directory there has, made with mode 0700, and its lock file ([`crate::lifeline::lock_path`]), made before it, exclusively, and locked, so a later take tells a directory a live take is writing from one a take that was killed left ([`remove_stale_staging`]). A lock file this call made and could not lock is removed, and one whose path names another file once locked, removed meanwhile by another take that found it free in the instant between its making and its locking, or by hand, is let go; either way the next name is tried.
+fn staging_directory(home: &Path) -> Result<Staging, String> {
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos())
         ^ std::process::id();
     for attempt in 0u32..1000 {
-        let path = home.join(format!(".taking-{:08x}", seed.wrapping_add(attempt)));
-        match fs::DirBuilder::new().mode(0o700).create(&path) {
-            Ok(()) => return Ok(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(format!("{}: {error}", display(&path))),
+        let directory = home.join(format!(".taking-{:08x}", seed.wrapping_add(attempt)));
+        let lock_path = crate::lifeline::lock_path(&directory);
+        let lock = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("{}: {error}", display(&lock_path))),
+        };
+        if lock.try_lock().is_err() {
+            let _ = fs::remove_file(&lock_path);
+            continue;
+        }
+        if !names_file(&lock_path, &lock) {
+            continue;
+        }
+        match fs::DirBuilder::new().mode(0o700).create(&directory) {
+            Ok(()) => return Ok(Staging { directory, lock }),
+            Err(error) => {
+                let _ = fs::remove_file(&lock_path);
+                if error.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(format!("{}: {error}", display(&directory)));
+                }
+            }
         }
     }
     Err(format!(
@@ -684,7 +784,72 @@ fn staging_directory(home: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-/// Takes a snapshot of the build the request names into its home and makes it current, as the module docstring says.
+/// Whether `path` names the file `file` has open, by device and inode.
+fn names_file(path: &Path, file: &fs::File) -> bool {
+    match (fs::metadata(path), file.metadata()) {
+        (Ok(named), Ok(open)) => named.dev() == open.dev() && named.ino() == open.ino(),
+        _ => false,
+    }
+}
+
+/// Removes, as far as it can, what takes that were killed outright left under `home`, SIGKILL being the one way to end a take that its lifeline cannot catch ([`crate::lifeline`]): each staging directory, `.taking-<suffix>`, or that name and `.gone` as a dying take's watcher renames it, whose lock file is missing or can be locked, and each lock file whose directory is gone and that can be locked; a lock file that is there and does not open is no sign of a dead take, so its directory is left and stderr says so. A live take makes and locks its lock file before its directory and holds the lock until it ends, and the kernel releases the lock with the process however it ends, so a directory whose lock file is missing or free is no live take's. That needs neither an age threshold, which a slow take outlives, nor a process id, which another process can reuse. Takes run under the accept's pass and store locks, so two at once into one home are the exception this keeps safe, not the rule; two of one build at once can still refuse one of them, the second rename meeting the first's directory, which the accept's locks, not the take, rule out. Returns the names it removed.
+fn remove_stale_staging(home: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(home) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(".taking-"))
+        .collect();
+    names.sort();
+    let mut removed = Vec::new();
+    for name in names {
+        let path = home.join(&name);
+        let (base, is_lock) = match name.strip_suffix(".lock") {
+            Some(base) => (base.to_owned(), true),
+            None => (name.trim_end_matches(".gone").to_owned(), false),
+        };
+        if is_lock && (home.join(&base).exists() || home.join(format!("{base}.gone")).exists()) {
+            continue;
+        }
+        let lock_path = crate::lifeline::lock_path(&home.join(&base));
+        let lock = match fs::OpenOptions::new().write(true).open(&lock_path) {
+            Ok(lock) => Some(lock),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                eprintln!(
+                    "snapshot: {}: {error}, so {} is left as a take's that may be running",
+                    display(&lock_path),
+                    display(&path)
+                );
+                continue;
+            }
+        };
+        if lock.as_ref().is_some_and(|lock| lock.try_lock().is_err()) {
+            continue;
+        }
+        let gone = if is_lock {
+            fs::remove_file(&path)
+        } else {
+            fs::remove_dir_all(&path).and_then(|()| {
+                fs::remove_file(&lock_path).or_else(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        Ok(())
+                    } else {
+                        Err(error)
+                    }
+                })
+            })
+        };
+        if gone.is_ok() {
+            removed.push(name);
+        }
+    }
+    removed
+}
+
+/// Takes a snapshot of the build the request names into its home and makes it current, as the module docstring says. Two takes into one home at once are kept apart by their staging directories, but two of one build can still refuse one of them, its rename meeting the other's directory under the same name: the accept's pass and store locks, not the take, rule that out.
 pub fn take(request: &TakeRequest) -> Result<Snapshot, String> {
     let tables = request.tables.as_path();
     let mut sources: Vec<(String, PathBuf)> = vec![
@@ -720,21 +885,24 @@ pub fn take(request: &TakeRequest) -> Result<Snapshot, String> {
     drop(spec);
     let home = request.home.as_path();
     fs::create_dir_all(home).map_err(|error| format!("{}: {error}", display(home)))?;
-    current_name(home)?;
-    let staging = staging_directory(home)?;
-    crate::lifeline::stage(Some(staging.clone()));
-    let taken = stage_and_install(request, &spelling, &staging);
+    current(home)?;
+    remove_stale_staging(home);
+    let Staging { directory, lock } = staging_directory(home)?;
+    crate::lifeline::stage(Some(directory.clone()));
+    let taken = stage_and_install(request, &spelling, &directory);
     {
         let mut held = crate::lifeline::hold();
-        if staging.exists() {
-            let _ = fs::remove_dir_all(&staging);
+        if directory.exists() {
+            let _ = fs::remove_dir_all(&directory);
         }
+        let _ = fs::remove_file(crate::lifeline::lock_path(&directory));
         *held = None;
     }
+    drop(lock);
     taken
 }
 
-/// Writes the snapshot into `staging` and installs it (`snapshot.take` inside its `try`).
+/// Writes the snapshot into `staging` and installs it, as the module docstring says; the caller deletes the staging directory whatever this returns.
 fn stage_and_install(
     request: &TakeRequest,
     spelling: &Spelling,
@@ -900,7 +1068,9 @@ pub fn run_take(plan: &TakePlan<'_>) -> Result<(), String> {
     if let Some(path) = plan.lifeline {
         crate::lifeline::watch(
             path,
-            "ams-sweep: snapshot-take: the lifeline closed, so the caller is gone; stopping with the home as it was\n",
+            "snapshot-take",
+            "stopping with the home as it was",
+            "stopping with the snapshot it took installed and current",
         )?;
     }
     let text = crate::read_input(plan.request)?;
@@ -920,9 +1090,50 @@ pub fn run_take(plan: &TakePlan<'_>) -> Result<(), String> {
         .map_err(|error| format!("stdout: {error}"))
 }
 
-/// Installs the snapshot in `directory` into `home` ([`install`]) and writes its directory and record as a take's answer is written, with [`INSTALL_ANSWER_FORMAT`].
-pub fn run_install(directory: &str, home: &str) -> Result<(), String> {
-    let installed = install(Path::new(directory), Path::new(home))?;
+/// What `snapshot-install` was asked for: the snapshot's directory, the home, and the lifeline to watch, if any.
+#[derive(Debug, PartialEq, Eq)]
+pub struct InstallPlan<'a> {
+    pub directory: &'a str,
+    pub home: &'a str,
+    pub lifeline: Option<&'a str>,
+}
+
+/// Reads `snapshot-install`'s arguments, returning `None` on a usage error: two non-empty positionals and at most one `--lifeline=` naming a path.
+pub fn plan_install(rest: &[String]) -> Option<InstallPlan<'_>> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut lifeline: Option<&str> = None;
+    for argument in rest {
+        if let Some(path) = argument.strip_prefix("--lifeline=") {
+            if path.is_empty() || lifeline.replace(path).is_some() {
+                return None;
+            }
+        } else if argument.is_empty() || argument.starts_with("--") {
+            return None;
+        } else {
+            positionals.push(argument);
+        }
+    }
+    let [directory, home] = positionals[..] else {
+        return None;
+    };
+    Some(InstallPlan {
+        directory,
+        home,
+        lifeline,
+    })
+}
+
+/// Installs the snapshot the plan names into its home ([`install`]) and writes its directory and record as a take's answer is written, with [`INSTALL_ANSWER_FORMAT`], watching the lifeline first when the plan names one: a caller that goes leaves the home as it was, or with the snapshot wholly installed, since the install's rename, `current` and deletions run under the lifeline's commit lock.
+pub fn run_install(plan: &InstallPlan<'_>) -> Result<(), String> {
+    if let Some(path) = plan.lifeline {
+        crate::lifeline::watch(
+            path,
+            "snapshot-install",
+            "stopping with the home as it was",
+            "stopping with the snapshot installed and current",
+        )?;
+    }
+    let installed = install(Path::new(plan.directory), Path::new(plan.home))?;
     crate::write_out(&format!(
         "{{\"format\":{},\"directory\":{},\"record\":{}}}\n",
         ams_kernel::emit::json_string(INSTALL_ANSWER_FORMAT),
@@ -961,9 +1172,9 @@ mod tests {
         record
     }
 
-    /// The digest is `snapshot._digest`'s over the record's format, stamp, configurations, files' content digests and windows digests, whatever else it holds and in whatever order its maps list them: Python's digest of this record.
+    /// The digest is taken over the record's format, stamp, configurations, files' content digests and windows digests, whatever else it holds and in whatever order its maps list them: the digest the Python take gave this record.
     #[test]
-    fn the_digest_is_pythons() {
+    fn the_digest_is_the_canonical_jsons() {
         let held = record(
             r#"{"format":"ams-review-snapshot/6","digest":null,"taken_at":"2026-12-13T05:00:00Z","python":"3.15.2","tables_stamp":"fp-é","configs":["ss03","default"],"source":"build","files":{"z.gz":{"sha256":"b","bytes":2},"Senior-Regular.otf":{"sha256":"a","bytes":1}},"windows":{"ss03":{"table_digest":"t3"},"default":{"table_digest":"td"}}}"#,
         );
@@ -979,11 +1190,68 @@ mod tests {
         assert_ne!(digest(&other).expect("a digest"), expected);
     }
 
-    /// `current` names a snapshot directory when its file holds a twelve-hex-digit name, whitespace around it allowed, of a directory with a record, and none when there is no file; a file that names anything else or is not UTF-8 is refused, naming the file and its mend. `point` writes it through its staging file; `prune` deletes only snapshot directories not kept.
+    /// `current` answers each case of the table `tests/fixtures/current-cases.json` holds, which `engine/test_review_snapshot.py` holds Python's reading of `current` to as well.
     #[test]
-    fn current_point_and_prune_keep_the_homes_shape() {
+    fn current_answers_each_case_of_the_shared_table() {
+        let table: Value = serde_json::from_str(
+            &fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/current-cases.json"),
+            )
+            .expect("the table"),
+        )
+        .expect("JSON");
+        let name = table["name"].as_str().expect("a name");
+        for case in table["cases"].as_array().expect("cases") {
+            let label = case["case"].as_str().expect("a label");
+            let home = scratch(&format!("current-{}", label.replace(' ', "-")));
+            match case["holds"].as_str() {
+                Some("record") => {
+                    fs::create_dir(home.join(name)).expect("a directory");
+                    fs::write(home.join(name).join(RECORD_NAME), "{}").expect("a record");
+                }
+                Some("directory") => fs::create_dir(home.join(name)).expect("a directory"),
+                _ => {}
+            }
+            match &case["current"] {
+                Value::Null => {}
+                Value::String(kind) if kind == "directory" => {
+                    fs::create_dir(home.join(CURRENT_NAME)).expect("a directory");
+                }
+                Value::String(hex) => {
+                    let bytes: Vec<u8> = (0..hex.len())
+                        .step_by(2)
+                        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex"))
+                        .collect();
+                    fs::write(home.join(CURRENT_NAME), bytes).expect("a current");
+                }
+                other => panic!("{label}: {other}"),
+            }
+            let expected = match case["answer"].as_str() {
+                Some("missing") => Ok(Current::Missing),
+                Some("snapshot") => Ok(Current::Snapshot(home.join(name))),
+                Some("dangling") => Ok(Current::Dangling(name.to_owned())),
+                Some("refused") => Err(case["message"]
+                    .as_str()
+                    .expect("a message")
+                    .replace("{file}", &display(&home.join(CURRENT_NAME)))
+                    .replace("{home}", &display(&home))),
+                other => panic!("{label}: {other:?}"),
+            };
+            assert_eq!(current(&home), expected, "{label}");
+            if let Some(prunes) = case.get("prunes").and_then(Value::as_bool) {
+                assert_eq!(
+                    current(&home).map(|answer| answer.prunes()),
+                    Ok(prunes),
+                    "{label}"
+                );
+            }
+        }
+    }
+
+    /// `point` writes `current` through its staging file; `prune` deletes only snapshot directories not kept.
+    #[test]
+    fn point_and_prune_keep_the_homes_shape() {
         let home = scratch("current");
-        assert_eq!(current(&home), Ok(None));
         for name in ["0123456789ab", "aaaaaaaaaaaa", "bbbbbbbbbbbb"] {
             fs::create_dir(home.join(name)).expect("a directory");
             fs::write(home.join(name).join(RECORD_NAME), "{}").expect("a record");
@@ -996,26 +1264,14 @@ mod tests {
             "aaaaaaaaaaaa\n"
         );
         assert!(!home.join(".current.partial").exists());
-        assert_eq!(current(&home), Ok(Some(home.join("aaaaaaaaaaaa"))));
-        fs::write(home.join(CURRENT_NAME), "  bbbbbbbbbbbb \n\n").expect("a pointer");
-        assert_eq!(current(&home), Ok(Some(home.join("bbbbbbbbbbbb"))));
-        for wrong in [
-            &b"BBBBBBBBBBBB"[..],
-            b"bbbbbbbbbbb",
-            b"cccccccccccc",
-            b"",
-            b"00b7ac02c56c\xff\n",
-        ] {
-            fs::write(home.join(CURRENT_NAME), wrong).expect("a pointer");
-            let error = current(&home).expect_err("a current that names no snapshot");
-            assert!(
-                error.contains("current") && error.ends_with("or delete it"),
-                "{error}"
-            );
-        }
+        assert_eq!(
+            current(&home),
+            Ok(Current::Snapshot(home.join("aaaaaaaaaaaa")))
+        );
         fs::remove_file(home.join(CURRENT_NAME)).expect("the pointer");
-        let removed = prune(&home, &["aaaaaaaaaaaa"]).expect("a prune");
+        let (removed, left) = prune(&home, &["aaaaaaaaaaaa"]);
         assert_eq!(removed, ["0123456789ab", "bbbbbbbbbbbb"]);
+        assert!(left.is_empty(), "{left:?}");
         let mut left: Vec<String> = fs::read_dir(&home)
             .expect("the home")
             .map(|entry| {
@@ -1048,9 +1304,9 @@ mod tests {
         assert!(rule_inputs(&path).is_err());
     }
 
-    /// A certificate spells its tokens over the spec (the mini spec's code points, which `snapshot.certificate_text` gives for these tokens), a guard certificate's marker and configuration dropped and the configuration kept, an empty one as none; one that does not spell out is refused naming its rule and tokens as Python's `repr` writes them.
+    /// A certificate spells its tokens over the spec (the mini spec's code points, which the witness stage gives these tokens), a guard certificate's marker and configuration dropped and the configuration kept, an empty one as none; one that does not spell out is refused naming its rule and tokens as Python's `repr` writes them.
     #[test]
-    fn the_certificates_are_written_as_python_writes_them() {
+    fn the_certificates_are_written_a_line_a_rule() {
         let text = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/review-units/spec.json"),
         )
@@ -1113,7 +1369,7 @@ mod tests {
         assert_eq!(fs::read(&copied).expect("the copy"), bytes);
     }
 
-    /// The time is UTC to the second, as `snapshot.utc_now` writes it.
+    /// The time is UTC to the second.
     #[test]
     fn the_time_is_written_to_the_second() {
         let now = utc_now();
@@ -1149,6 +1405,50 @@ mod tests {
             good.replace(",\"python\":\"3.15.2\"", ""),
         ] {
             assert!(parse_take_request(&wrong).is_err(), "{wrong}");
+        }
+    }
+
+    /// A take names its request and an install its directory and home, each with at most one lifeline naming a path.
+    #[test]
+    fn a_take_and_an_install_name_their_inputs_and_at_most_one_lifeline() {
+        let words =
+            |line: &[&str]| -> Vec<String> { line.iter().map(|word| (*word).to_owned()).collect() };
+        let take = words(&["-", "--lifeline=/dev/fd/3"]);
+        assert_eq!(
+            plan_take(&take),
+            Some(TakePlan {
+                request: "-",
+                lifeline: Some("/dev/fd/3")
+            })
+        );
+        let install = words(&["staged", "home", "--lifeline=/dev/fd/4"]);
+        assert_eq!(
+            plan_install(&install),
+            Some(InstallPlan {
+                directory: "staged",
+                home: "home",
+                lifeline: Some("/dev/fd/4")
+            })
+        );
+        let bare = words(&["staged", "home"]);
+        assert_eq!(plan_install(&bare).map(|plan| plan.lifeline), Some(None));
+        for wrong in [
+            &["staged"][..],
+            &["staged", "home", "more"],
+            &["staged", ""],
+            &["staged", "home", "--lifeline="],
+            &["staged", "home", "--lifeline=a", "--lifeline=b"],
+            &["staged", "home", "--threads=2"],
+        ] {
+            assert_eq!(plan_install(&words(wrong)), None, "{wrong:?}");
+        }
+        for wrong in [
+            &[][..],
+            &["a", "b"],
+            &["-", "--lifeline="],
+            &["-", "--other"],
+        ] {
+            assert_eq!(plan_take(&words(wrong)), None, "{wrong:?}");
         }
     }
 }

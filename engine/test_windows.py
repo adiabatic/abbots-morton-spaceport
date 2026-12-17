@@ -476,7 +476,7 @@ class TestTheSegments:
         assert run_build.serialized_tables(out_dir, "fp-sources") is not None
 
 
-# The functions outside engine/pipeline/table.py, the one Python reader of a configuration's table head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads a configuration's table head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. `table_diff.request_document` names the head file to the sweep crate's table diff, a reader of its own (`engine/sweep-rs/src/table_diff.rs`), which makes the same checks; the crate's own tests hold it to them, and `engine/test_review_table_diff.py` holds its refusals to `read_windows_head`'s. `glyph_chain_exec.request_document` names it to the build crate's glyph chain, whose reader (`engine/build-rs/src/tables.rs`) makes those checks too and is held to them by that crate's tests.
+# The functions outside engine/pipeline/table.py, the one Python reader of a configuration's table head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads a configuration's table head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. The sweep crate reads a build's head file in a reader of its own (`engine/sweep-rs/src/table_diff.rs`), which makes the same checks and names its own paths, so no Python names the head file to it; the crate's own tests hold it to those checks, and `engine/test_review_snapshot.py` holds the snapshot take's refusals to `read_windows_head`'s. `glyph_chain_exec.request_document` names it to the build crate's glyph chain, whose reader (`engine/build-rs/src/tables.rs`) makes those checks too and is held to them by that crate's tests.
 HEAD_NAME_READERS = {
     (
         "engine/pipeline/run_build.py",
@@ -494,10 +494,6 @@ HEAD_NAME_READERS = {
     ): "the plain payload of a build into its own scratch directory",
     ("engine/tools/artifact_cycle.py", "table_head_names"): "the head file whose existence it checks",
     ("engine/tools/memory_series.py", "counts"): "the head line of a payload read through its pipe",
-    (
-        "engine/review/table_diff.py",
-        "request_document",
-    ): "the head file it names to the sweep crate's table diff, which checks it against its head's stamps as `_head_file_bytes` does",
     (
         "engine/pipeline/glyph_chain_exec.py",
         "request_document",

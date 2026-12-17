@@ -66,7 +66,7 @@ def _rel(repo_root, path) -> str:
 
 
 def table_diff_inputs(repo_root, snapshot_home=None, build_out=None) -> dict:
-    """Return the table-diff components the sources and the current snapshot give now (`fingerprint.table_diff_values`): the record of the snapshot `current` names under `snapshot_home`, by default `var/keep/review-snapshot` under `repo_root`, the tables' stamp the sources give (`run_build.tables_inputs`), or with `build_out` the stamp the windows heads of the build there carry (`snapshot.tables_stamp`), which is what a build over it would copy, the artifact cycle's question when it decides whether to skip the corpus build, and the accept sweep's record under `repo_root` that applies to the snapshot, that stamp and the Senior-Regular.otf in `build_out`, by default engine/out/build (`sweep_record.component_for`). The modules are imported here, at the call, so the server loads them only when it first answers /status."""
+    """Return the table-diff components the sources and the current snapshot give now (`fingerprint.table_diff_values`): the record of the snapshot `current` names under `snapshot_home`, by default `var/keep/review-snapshot` under `repo_root`, the tables' stamp the sources give (`run_build.tables_inputs`), or with `build_out` the stamp the windows heads of the build there carry (`snapshot.tables_stamp`), which is what a build over it would copy, the artifact cycle's question when it decides whether to skip the corpus build, and the accept sweep's record under `repo_root` that applies to the snapshot, that stamp and the Senior-Regular.otf in `build_out`, by default engine/out/build (`sweep_record.component_for`). A dangling `current` counts as no snapshot, and one that names nothing raises `snapshot.SnapshotError` (`snapshot.read_current`). The modules are imported here, at the call, so the server loads them only when it first answers /status."""
     from engine.review import snapshot, sweep_record
 
     root = Path(repo_root)
@@ -187,8 +187,9 @@ RETAKE_REMEDY = "make review-accept ARGS='--apply --retake'"
 
 
 def _snapshot_check(pointer_path, snapshot_home) -> dict:
-    """Check that the snapshot the corpus compares with is the accepted one: the tracked pointer (`snapshot.read_pointer`) reads and names a snapshot in this checkout's format, a snapshot is current under `snapshot_home` and reads (`snapshot.load`), and its digest is the pointer's. A missing or mismatched snapshot is remade from the commit that last changed the pointer (`make review-snapshot-remake`); a pointer that does not read or names another format is replaced by a retake."""
-    from engine.review import snapshot
+    """Check that the snapshot the corpus compares with is the accepted one: the tracked pointer (`snapshot.read_pointer`) reads and names a snapshot in this checkout's format, a snapshot is current under `snapshot_home` (`snapshot.read_current`) and reads (`snapshot.load`, which the sweep binary runs), and its digest is the pointer's. A missing, gone or mismatched snapshot is remade from the commit that last changed the pointer (`make review-snapshot-remake`); a pointer that does not read or names another format is replaced by a retake; a `current` that names nothing is pointed at a snapshot directory or deleted. The check builds nothing and waits on no build, since the review server answers /status with it: a sweep binary that is missing or older than its sources fails it with `make sweep-build` as the remedy, a build under way with waiting for it, and an answer the binary gives in a form this process's Python does not read, from a binary newer than the Python this process loaded, with a restart of the process (`snapshot_exec.code_moved`)."""
+    from engine.review import snapshot, snapshot_exec
+    from engine.tools import sweep_binary
 
     try:
         pointer = snapshot.read_pointer(Path(pointer_path))
@@ -211,20 +212,59 @@ def _snapshot_check(pointer_path, snapshot_home) -> dict:
             "detail": f"The pointer names an {pointer.get('snapshot_format')!r} snapshot, and this checkout reads only {snapshot.SNAPSHOT_FORMAT}.",
             "remedy": RETAKE_REMEDY,
         }
-    directory = snapshot.current(Path(snapshot_home))
-    if directory is None:
+    try:
+        named = snapshot.read_current(Path(snapshot_home))
+    except snapshot.SnapshotError as error:
+        return {
+            "level": "fail",
+            "detail": f"{error}.",
+            "remedy": f"point {Path(snapshot_home) / snapshot.CURRENT_NAME} at a snapshot directory or delete it",
+        }
+    if named.dangling:
+        return {
+            "level": "fail",
+            "detail": f"The current snapshot, {named.name}, is gone from this machine; the pointer names {digest[:12]}.",
+            "remedy": REMAKE_REMEDY,
+        }
+    if named.directory is None:
         return {
             "level": "fail",
             "detail": f"No snapshot is current on this machine; the pointer names {digest[:12]}.",
             "remedy": REMAKE_REMEDY,
         }
     try:
-        found = snapshot.load(directory)
+        found = snapshot.load(named.directory, build=False)
     except snapshot.SnapshotError as error:
         return {
             "level": "fail",
             "detail": f"The current snapshot does not read: {error}.",
             "remedy": REMAKE_REMEDY,
+        }
+    except sweep_binary.SweepStaleError as error:
+        return {
+            "level": "fail",
+            "detail": f"The current snapshot is not checked: {error}.",
+            "remedy": "make sweep-build",
+        }
+    except sweep_binary.SweepBusyError as error:
+        return {
+            "level": "fail",
+            "detail": f"The current snapshot is not checked: {error}.",
+            "remedy": "wait for the sweep binary's build to end",
+        }
+    except snapshot_exec.SnapshotAnswerError as error:
+        restart = snapshot_exec.code_moved()
+        return {
+            "level": "fail",
+            "detail": f"The sweep binary that checks the current snapshot failed: {error}."
+            + (" Its answer is newer than the Python this process loaded." if restart else ""),
+            "remedy": "restart the review server" if restart else "make sweep-build",
+        }
+    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+        return {
+            "level": "fail",
+            "detail": f"The sweep binary that checks the current snapshot failed: {error}.",
+            "remedy": "make sweep-build",
         }
     if found.digest != digest:
         return {

@@ -1,38 +1,30 @@
-"""Write into `snapshot/` beside this file the inputs and golden outputs of the snapshot side's command-line tests (`engine/sweep-rs/tests/snapshot.rs`): two small builds in the forms the pipeline writes them, and what the Python the crate stands beside makes of them.
+"""Write into `snapshot/` beside this file the two small builds the snapshot side's command-line tests read (`engine/sweep-rs/tests/snapshot.rs`), in the forms the pipeline writes them.
 
 - `before/` and `after/`: each settled configuration's settlement and join tables, and its windows output in the segment format (`row_delta`): a head, a head file holding its head line, a base and, in `after/`, a segment of upserts and a tombstone over the same base; the rules and certificates name the mini fixture spec's runes, a guard certificate and a ligature among them, and the rows a deep class. `after/` settles ·Tea after ·Day+Utter and before ·May another way under every configuration but ss03, adds a window, drops one, and changes a join row under ss04. Every gzipped file is stored deflate blocks this script writes itself (`_gzipped`), so these files do not depend on the zlib the Python links. Each holds a `kern.tsv` and a `Senior-Regular.otf`, the review corpus fixtures' snapshot and new fonts.
-- `golden/snapshot.json`: the record `snapshot.take` writes of `before/` over the mini spec's dump (`review-units/spec.json`), taken at `TAKEN_AT` under Python `PYTHON`, with `before` as its source; its directory is its digest's first twelve hex digits.
-- `golden/python-snapshot/`: that snapshot's directory as `snapshot.take` wrote it, its tables and certificates packed by the zlib this Python links and its windows files copies of `before/`'s, which the crate's tests read as a snapshot Python took.
-- `golden/window-diff-<config>.json`: what `window_diff.diff_config` finds between that snapshot's windows rows and `after/`'s, written as `ams-sweep window-diff` writes it.
-- `golden/accept-sweep.json`: the record `accept_sweep.ensure` writes over that snapshot and `after/` at a context of 0 with its scan one thread wide, run at `TAKEN_AT`, its times and peaks zero. The fonts hold no Quikscript letter, so no text shows a change and every cell change is unwitnessed.
 
-Run it from the repository root, after a change to it, to the snapshot side's Python or to the mini fixture spec, with `uv run python engine/sweep-rs/tests/fixtures/make_snapshot.py`; it rewrites every file.
+The golden outputs under `snapshot/golden/` are not this script's: no program writes them, and the module doc of `engine/sweep-rs/tests/snapshot.rs` says how a rewrite of one is checked. A change to the builds here rewrites those goldens with them.
+
+Run it from the repository root, after a change to it or to the mini fixture spec, with `uv run python engine/sweep-rs/tests/fixtures/make_snapshot.py`; it rewrites `before/` and `after/`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import platform
 import shutil
 import struct
 import sys
-import tempfile
 import zlib
 from pathlib import Path
-from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.pipeline import fixtures  # noqa: E402
-from engine.review import accept_sweep, snapshot, tablediff, window_diff  # noqa: E402
+from engine.review import snapshot  # noqa: E402
 
 OUT = HERE / "snapshot"
-TAKEN_AT = "2026-12-13T00:00:00Z"
-PYTHON = "3.15.2"
 STAMP = "fp-fixture"
 CLASS = "#C0123456789ab"
 SETTLEMENT_COLUMNS = (
@@ -140,7 +132,7 @@ def _part(directory: Path, name: str, data: bytes, rows: int, rows_bytes: int) -
 
 def _write_build(directory: Path, after: bool) -> None:
     directory.mkdir(parents=True)
-    for config in tablediff.SETTLED_CONFIGS:
+    for config in snapshot.SETTLED_CONFIGS:
         rules = _rules(config, after)
         settlement = [f"# settlement table, config {config}", SETTLEMENT_COLUMNS] + [
             "\t".join(
@@ -242,78 +234,12 @@ def _write_build(directory: Path, after: bool) -> None:
     shutil.copyfile(font, directory / "Senior-Regular.otf")
 
 
-def _diff_json(found: window_diff.ConfigDiff) -> str:
-    """A diff as `ams-sweep window-diff` writes it."""
-    return (
-        json.dumps(
-            {
-                "config": found.config,
-                "groups": found.groups,
-                "differing": found.differing,
-                "one_sided": found.one_sided,
-                "windows": found.windows,
-                "cells": [
-                    {
-                        "input": cell.input,
-                        "old": cell.old,
-                        "new": cell.new,
-                        "windows": cell.windows,
-                        "example": list(cell.example),
-                        "witnesses": [list(labels) for labels in cell.witnesses],
-                    }
-                    for cell in found.cells
-                ],
-            },
-            separators=(",", ":"),
-        )
-        + "\n"
-    )
-
-
 def main(out: Path = OUT) -> None:
-    """Write every file into `out`."""
-    with (
-        mock.patch.object(snapshot, "utc_now", lambda: TAKEN_AT),
-        mock.patch.object(platform, "python_version", lambda: PYTHON),
-    ):
-        _write(out)
-
-
-def _write(out: Path) -> None:
-    shutil.rmtree(out, ignore_errors=True)
+    """Write both builds into `out`."""
+    for name in ("before", "after"):
+        shutil.rmtree(out / name, ignore_errors=True)
     _write_build(out / "before", after=False)
     _write_build(out / "after", after=True)
-    golden = out / "golden"
-    golden.mkdir()
-    spec = fixtures.mini_spec()
-    with tempfile.TemporaryDirectory() as scratch:
-        home = Path(scratch) / "home"
-        taken = snapshot.take(out / "before", home, spec=spec, repo_root=out)
-        (golden / "snapshot.json").write_bytes((taken.directory / snapshot.RECORD_NAME).read_bytes())
-        shutil.copytree(taken.directory, golden / "python-snapshot")
-        for config in tablediff.SETTLED_CONFIGS:
-            found = window_diff.diff_config(taken.windows, out / "after", config)
-            (golden / f"window-diff-{config}.json").write_text(_diff_json(found), encoding="utf-8")
-        record_path = Path(scratch) / "accept-sweep.json"
-        outcome = accept_sweep.ensure(
-            store=record_path,
-            tables=out / "after",
-            home=home,
-            record_path=record_path,
-            spec=spec,
-            repo_root=out,
-            ordinary_context=0,
-            diff=lambda accepted, tables, configs: {
-                config: window_diff.diff_config(accepted.windows, Path(tables), config) for config in configs
-            },
-            scan=lambda work: accept_sweep.run_scan(work, threads=1),
-            say=lambda _line: None,
-        )
-        record = outcome.record
-        assert record is not None
-        for field in ("diff_seconds", "seconds", "peak_diff_bytes", "peak_scan_bytes"):
-            record["cost"][field] = 0
-        (golden / "accept-sweep.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,6 @@
-//! Tests of the snapshot side's subcommands through their command lines, `ams-sweep snapshot-take`, `snapshot-load`, `window-diff` and `accept-sweep`, over the small builds and golden outputs `tests/fixtures/make_snapshot.py` writes from the Python the crate stands beside: the record Python's take writes, the diffs its window diff finds, and the record its accept sweep writes. The unit tests under `src/` call the readers, the diff and the merge as functions; these check what only a process shows: what each writes to disk and stdout, its exit status, and what it leaves behind when it refuses or its caller goes.
+//! Tests of the snapshot side's subcommands through their command lines, `ams-sweep snapshot-take`, `snapshot-load`, `snapshot-install` and `accept-sweep`, over the two small builds `tests/fixtures/make_snapshot.py` writes (`tests/fixtures/snapshot/before/` and `after/`) and the golden outputs under `tests/fixtures/snapshot/golden/`: the record a take of `before/` writes, a snapshot of it that Python took (`python-snapshot/`, whose gzipped files the system's zlib packed), each configuration's window diff of that snapshot against `after/` (which `src/window_diff.rs`'s unit tests read), and the record the accept's sweep writes over them. The unit tests under `src/` call the readers, the diff and the merge as functions; these check what only a process shows: what each writes to disk and stdout, its exit status, and what it leaves behind when it refuses or its caller goes.
+//!
+//! **The goldens.** No program writes the golden files, and the crate's output is held to them. `python-snapshot/` is never rewritten: it stands for the snapshots under `var/keep/review-snapshot/` that Python took, which the crate must go on loading, diffing against and installing. A change that must rewrite another golden, a snapshot format bump, a changed record or a change to the builds, writes it from the crate's own output and checks it by hand before committing it, since a golden the code under test wrote proves nothing by itself: `snapshot.json`'s digest is the SHA-256 of the canonical JSON of its format, tables' stamp, configurations, files' content SHA-256 digests and windows' `table_digest`s, computed apart from the crate (the module doc of `src/snapshot.rs` gives the form), and each file's `sha256` and `bytes` are those of `before/`'s file, unpacked, as `sha256sum` and `wc -c` give them; a window diff's changed windows are the rows `after/` settles differently from `before/` (`make_snapshot.py`'s `_windows` lists the rows each build holds, a handful a configuration, so the windows, groups and cells can be counted by hand) and each witness spells a text that reaches its window; and the sweep's record lists every cell change of the window diffs as unwitnessed, since the fixture fonts hold no Quikscript letter, with the counts the diffs give. `engine/test_review_accept_sweep.py` holds a sweep with finds, over the engine suite's mini builds, to a golden of its own.
 
 use std::io::Write as _;
 use std::os::unix::fs::MetadataExt as _;
@@ -137,7 +139,7 @@ fn tree(root: &Path) -> Vec<String> {
     found
 }
 
-/// The take writes the record Python's take writes but for the clock, names its directory for its digest, points `current` at it, gzips the tables to their own content, and links the windows files.
+/// The take writes the golden record but for the clock, names its directory for its digest, points `current` at it, gzips the tables to their own content, and links the windows files.
 #[test]
 fn a_take_writes_the_golden_snapshot() {
     let root = scratch("take");
@@ -413,16 +415,16 @@ fn restamp(build: &Path, config: &str, stamp: &str) {
     std::fs::write(&head_path, head.to_string()).expect("a head");
 }
 
-/// A take into a home whose `current` is not UTF-8, or names no snapshot directory there, is refused before anything is written, naming the file and its mend, and the home keeps every snapshot it held: a take that read such a `current` as none would prune the snapshot the tracked pointer names.
+/// A take into a home whose `current` is not UTF-8 or names no snapshot directory's name is refused before anything is written, naming the file and its mend, and the home keeps every snapshot it held. Deleting `current` as the refusal says, or a `current` that names a snapshot that is gone, lets the take go ahead: it makes its snapshot current and deletes nothing, since nothing says what a lost name kept. The next take over a `current` that names a snapshot deletes every snapshot directory but those two, so the home does not grow without bound.
 #[test]
-fn a_take_refuses_a_current_it_cannot_read() {
+fn a_take_refuses_a_current_it_cannot_read_and_deletes_nothing_without_a_current_snapshot() {
     let root = scratch("current");
     let home = root.join("home");
-    take(&root, &home);
+    let first = take(&root, &home);
     for wrong in [
         &b"00b7ac02c56c\xff\n"[..],
-        b"0123456789ab\n",
         b"not a name\n",
+        b"../00b7ac02c56c\n",
     ] {
         std::fs::write(home.join("current"), wrong).expect("a current");
         let before = tree(&home);
@@ -433,9 +435,121 @@ fn a_take_refuses_a_current_it_cannot_read() {
         );
         assert_eq!(tree(&home), before);
     }
+    let stray = home.join("0123456789ab");
+    let plant = || {
+        std::fs::create_dir_all(&stray).expect("an older snapshot");
+        std::fs::write(stray.join("snapshot.json"), "{}").expect("a record");
+    };
+    let swap = || {
+        let other = root.join("other");
+        std::fs::rename(root.join("after"), &other).expect("a rename");
+        std::fs::rename(root.join("before"), root.join("after")).expect("a rename");
+        std::fs::rename(&other, root.join("before")).expect("a rename");
+    };
+    let named = || std::fs::read_to_string(home.join("current")).expect("current");
+    let name = |path: &Path| format!("{}\n", path.file_name().expect("a name").to_string_lossy());
+    plant();
+    std::fs::remove_file(home.join("current")).expect("current, deleted as the refusal says");
+    swap();
+    let second = take(&root, &home);
+    assert_ne!(first, second);
+    assert!(first.is_dir() && stray.is_dir() && second.is_dir());
+    assert_eq!(named(), name(&second));
+    swap();
+    assert_eq!(take(&root, &home), first);
+    assert!(first.is_dir() && second.is_dir() && !stray.exists());
+    assert_eq!(named(), name(&first));
+    plant();
+    std::fs::write(home.join("current"), "fedcba987654\n").expect("a current");
+    swap();
+    assert_eq!(take(&root, &home), second);
+    assert!(first.is_dir() && stray.is_dir() && second.is_dir());
+    assert_eq!(named(), name(&second));
 }
 
-/// A snapshot Python took, its tables and certificates packed by zlib, loads to the record it was written with.
+/// A directory under the name the staged snapshot's digest gives that reads as another snapshot is not taken for it: the install is refused, naming the directory and what it holds, and the home and the staged snapshot are left as they were.
+#[test]
+fn an_install_refuses_a_directory_under_its_name_that_holds_another_snapshot() {
+    let root = scratch("install-misnamed");
+    let home = root.join("home");
+    let first = take(&root, &home);
+    let elsewhere = root.join("elsewhere");
+    let other = root.join("other");
+    std::fs::rename(root.join("after"), &other).expect("a rename");
+    std::fs::rename(root.join("before"), root.join("after")).expect("a rename");
+    std::fs::rename(&other, root.join("before")).expect("a rename");
+    let second = take(&root, &elsewhere);
+    let misnamed = home.join(second.file_name().expect("a name"));
+    std::fs::rename(&first, &misnamed).expect("the first snapshot under the second's name");
+    std::fs::write(home.join("current"), name_line(&misnamed)).expect("a current");
+    let before = tree(&home);
+    let staged = tree(&second);
+    let error = refused(&run(
+        &[
+            "snapshot-install",
+            second.to_str().expect("a path"),
+            home.to_str().expect("a path"),
+        ],
+        "",
+    ));
+    let first_name = first
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        error.contains(&format!("holds the snapshot {first_name}, not "))
+            && error.contains("move it aside or delete it"),
+        "{error}"
+    );
+    assert_eq!(tree(&home), before);
+    assert_eq!(tree(&second), staged);
+}
+
+fn name_line(path: &Path) -> String {
+    format!("{}\n", path.file_name().expect("a name").to_string_lossy())
+}
+
+/// An install of a snapshot directory the home already holds under its own name only makes it current, keeping the one current before and deleting the rest, as `snapshot.make_current` asks; with `current` naming a snapshot that is gone it deletes nothing.
+#[test]
+fn an_install_of_a_held_snapshot_makes_it_current() {
+    let root = scratch("install-in-place");
+    let home = root.join("home");
+    let first = take(&root, &home);
+    let other = root.join("other");
+    std::fs::rename(root.join("after"), &other).expect("a rename");
+    std::fs::rename(root.join("before"), root.join("after")).expect("a rename");
+    std::fs::rename(&other, root.join("before")).expect("a rename");
+    let second = take(&root, &home);
+    std::fs::create_dir_all(home.join("0123456789ab")).expect("an older snapshot");
+    let installed = answer(&run(
+        &[
+            "snapshot-install",
+            first.to_str().expect("a path"),
+            home.to_str().expect("a path"),
+        ],
+        "",
+    ));
+    assert_eq!(installed["directory"].as_str(), first.to_str());
+    assert_eq!(
+        std::fs::read_to_string(home.join("current")).expect("current"),
+        format!("{}\n", first.file_name().expect("a name").to_string_lossy())
+    );
+    assert!(first.is_dir() && second.is_dir() && !home.join("0123456789ab").exists());
+    std::fs::create_dir_all(home.join("0123456789ab")).expect("an older snapshot");
+    std::fs::write(home.join("current"), "fedcba987654\n").expect("a current");
+    answer(&run(
+        &[
+            "snapshot-install",
+            second.to_str().expect("a path"),
+            home.to_str().expect("a path"),
+        ],
+        "",
+    ));
+    assert!(first.is_dir() && second.is_dir() && home.join("0123456789ab").is_dir());
+}
+
+/// A snapshot Python took, its tables and certificates packed by zlib, loads to the record it was written with, and installs as one the crate took.
 #[test]
 fn a_snapshot_python_took_loads() {
     let directory = fixtures().join("snapshot/golden/python-snapshot");
@@ -444,6 +558,44 @@ fn a_snapshot_python_took_loads() {
         "",
     ));
     assert_eq!(loaded["record"], json(&golden("snapshot.json")));
+    let root = scratch("python-install");
+    let staged = root.join("staged");
+    copy_tree(&directory, &staged);
+    let home = root.join("home");
+    let installed = answer(&run(
+        &[
+            "snapshot-install",
+            staged.to_str().expect("a path"),
+            home.to_str().expect("a path"),
+        ],
+        "",
+    ));
+    assert_eq!(installed["record"], json(&golden("snapshot.json")));
+    assert!(!staged.exists());
+    let accepted = installed["directory"].as_str().expect("a directory");
+    let swept = answer(&run(
+        &["accept-sweep", "-", "--threads=1"],
+        &sweep_request(&root, &home, true, Some(spec())),
+    ));
+    assert_eq!(
+        untimed(swept["record"].clone()),
+        json(&golden("accept-sweep.json"))
+    );
+    assert!(Path::new(accepted).join("windows").is_dir());
+}
+
+/// Copies the tree at `source` into `target`.
+fn copy_tree(source: &Path, target: &Path) {
+    std::fs::create_dir_all(target).expect("a directory");
+    for entry in std::fs::read_dir(source).expect("a directory") {
+        let entry = entry.expect("an entry");
+        let path = entry.path();
+        if path.is_dir() {
+            copy_tree(&path, &target.join(entry.file_name()));
+        } else {
+            std::fs::copy(&path, target.join(entry.file_name())).expect("a copy");
+        }
+    }
 }
 
 /// A load answers the record of a snapshot that reads, and refuses one whose file is not the one its record names, exiting 1 with one line.
@@ -476,46 +628,6 @@ fn a_load_answers_the_record_and_refuses_a_changed_file() {
     assert_eq!(run(&["snapshot-load", "a", "b"], "").status.code(), Some(2));
 }
 
-/// Each configuration's window diff, the snapshot's rows against `after`'s base and segment, finds what Python's finds, written as one line.
-#[test]
-fn the_window_diff_answers_the_golden_diffs() {
-    let root = scratch("window-diff");
-    let directory = take(&root, &root.join("home"));
-    let windows = directory.join("windows");
-    for config in CONFIGS {
-        let output = run(
-            &[
-                "window-diff",
-                windows.to_str().expect("a path"),
-                root.join("after").to_str().expect("a path"),
-                config,
-            ],
-            "",
-        );
-        answer(&output);
-        assert_eq!(
-            String::from_utf8(output.stdout).expect("UTF-8"),
-            golden(&format!("window-diff-{config}.json")),
-            "{config}"
-        );
-    }
-    std::fs::remove_file(root.join("after/windows-ss07.tsv.gz.1.1.delta")).expect("a segment");
-    let error = refused(&run(
-        &[
-            "window-diff",
-            windows.to_str().expect("a path"),
-            root.join("after").to_str().expect("a path"),
-            "ss07",
-        ],
-        "",
-    ));
-    assert!(
-        error.contains("windows-ss07.tsv.gz.1.1.delta is missing"),
-        "{error}"
-    );
-    assert_eq!(run(&["window-diff", "a", "b"], "").status.code(), Some(2));
-}
-
 fn sweep_request(root: &Path, home: &Path, run: bool, spec: Option<String>) -> String {
     serde_json::json!({
         "format": "ams-accept-sweep-request/1",
@@ -543,7 +655,7 @@ fn untimed(mut record: Value) -> Value {
     record
 }
 
-/// The sweep writes the record Python's sweep writes but for its time and its peaks, says what it does on stderr, answers it; answers it again without sweeping; and answers none when it may not sweep and no record answers.
+/// The sweep writes the golden record but for its time and its peaks, says what it does on stderr, answers it; answers it again without sweeping; and answers none when it may not sweep and no record answers.
 #[test]
 fn the_accept_sweep_writes_the_golden_record() {
     let root = scratch("accept-sweep");
@@ -701,7 +813,10 @@ fn a_take_whose_caller_goes_mid_take_deletes_its_staging() {
         std::fs::read_dir(&home).ok().and_then(|entries| {
             entries
                 .filter_map(Result::ok)
-                .find(|entry| entry.file_name().to_string_lossy().starts_with(".taking-"))
+                .find(|entry| {
+                    entry.file_name().to_string_lossy().starts_with(".taking-")
+                        && entry.path().is_dir()
+                })
                 .map(|entry| entry.path())
         })
     };
@@ -720,4 +835,247 @@ fn a_take_whose_caller_goes_mid_take_deletes_its_staging() {
     assert_eq!(status.code(), Some(3));
     assert!(!staging.exists());
     assert_eq!(tree(&home), Vec::<String>::new());
+}
+
+/// An install whose lifeline, a FIFO here, closes while it reads the staged snapshot's record, itself a FIFO no one writes, exits 3 and leaves the home and the staged snapshot as they were; a usage mistake exits 2.
+#[test]
+fn an_install_whose_caller_is_gone_leaves_the_home_as_it_was() {
+    let root = scratch("install-lifeline");
+    let home = root.join("home");
+    take(&root, &home);
+    let before = tree(&home);
+    let staged = root.join("staged");
+    std::fs::create_dir(&staged).expect("a staged directory");
+    let fifo = root.join("lifeline");
+    for path in [&fifo, &staged.join("snapshot.json")] {
+        assert!(
+            Command::new("mkfifo")
+                .arg(path)
+                .status()
+                .expect("mkfifo runs")
+                .success()
+        );
+    }
+    let child = Command::new(SWEEP)
+        .args([
+            "snapshot-install",
+            staged.to_str().expect("a path"),
+            home.to_str().expect("a path"),
+            &format!("--lifeline={}", fifo.display()),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("the lifeline opens");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    drop(writer);
+    let output = child.wait_with_output().expect("the binary ends");
+    assert_eq!(output.status.code(), Some(3));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("snapshot-install: the lifeline closed")
+    );
+    assert_eq!(tree(&home), before);
+    assert_eq!(tree(&staged), ["snapshot.json"]);
+    for wrong in [
+        &["snapshot-install", "a"][..],
+        &["snapshot-install", "a", "b", "c"],
+        &["snapshot-install", "a", "b", "--lifeline="],
+        &["snapshot-install", "a", "b", "--lifeline=x", "--lifeline=y"],
+        &["snapshot-install", "a", "b", "--threads=2"],
+    ] {
+        assert_eq!(run(wrong, "").status.code(), Some(2), "{wrong:?}");
+    }
+}
+
+/// A take held mid-way, its `ss03` head file a FIFO no one writes, its lifeline a FIFO the test holds open: the take's process, running, the lifeline's write end, and its staging directory in the home, which is not `other`.
+fn held_take(
+    root: &Path,
+    home: &Path,
+    name: &str,
+    other: Option<&Path>,
+) -> (std::process::Child, std::fs::File, PathBuf) {
+    let fifo = root.join(format!("{name}-lifeline"));
+    let held_head = root.join("before/windows-ss03.head.json.gz");
+    if held_head.is_file() {
+        std::fs::remove_file(&held_head).expect("the head file");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&held_head)
+                .status()
+                .expect("mkfifo runs")
+                .success()
+        );
+    }
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo runs")
+            .success()
+    );
+    let mut child = Command::new(SWEEP)
+        .args([
+            "snapshot-take",
+            "-",
+            &format!("--lifeline={}", fifo.display()),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("the lifeline opens");
+    let mut stdin = child.stdin.take().expect("a stdin");
+    stdin
+        .write_all(take_request(root, home).as_bytes())
+        .expect("the request is written");
+    drop(stdin);
+    let started = std::time::Instant::now();
+    let staging = loop {
+        let staged = std::fs::read_dir(home).ok().and_then(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .find(|path| {
+                    path.file_name().is_some_and(|name| {
+                        let name = name.to_string_lossy();
+                        name.starts_with(".taking-") && !name.ends_with(".lock")
+                    }) && Some(path.as_path()) != other
+                        && path.join("certificates-default.ndjson.gz").exists()
+                })
+        });
+        if let Some(staging) = staged {
+            break staging;
+        }
+        assert!(started.elapsed().as_secs() < 30, "the take staged nothing");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    (child, writer, staging)
+}
+
+fn lock_of(staging: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.lock", staging.display()))
+}
+
+/// With a lifeline, SIGINT, SIGTERM and SIGHUP stop a take as its lifeline closing does: it deletes its staging directory and lock file and exits 3, never dying mid-staging by a signal's default disposition.
+#[test]
+fn a_stop_signal_stops_a_take_as_its_lifeline_closing_does() {
+    for signal in ["INT", "TERM", "HUP"] {
+        let root = scratch(&format!("stop-{signal}"));
+        let home = root.join("home");
+        let (mut child, writer, staging) = held_take(&root, &home, "take", None);
+        assert!(lock_of(&staging).is_file());
+        assert!(
+            Command::new("kill")
+                .args([&format!("-{signal}"), &child.id().to_string()])
+                .status()
+                .expect("kill runs")
+                .success()
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child.try_wait().expect("a wait").is_none() {
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "SIG{signal} did not stop the take: a process that starts with it ignored, as a shell script's background job starts with SIGINT, keeps it ignored, so run this test where it is not"
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().expect("the binary ends");
+        drop(writer);
+        assert_eq!(output.status.code(), Some(3), "{signal}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(&format!(
+                "snapshot-take: SIG{signal} arrived; stopping with the home as it was"
+            )),
+            "{signal}"
+        );
+        assert_eq!(tree(&home), Vec::<String>::new(), "{signal}");
+    }
+}
+
+/// A take killed outright, SIGKILL being the one signal it cannot handle, leaves its staging directory and its lock file; the next take into the home removes both. A take still running holds its lock file, so a take beside it leaves its staging directory alone, and the running take, stopped, removes its own.
+#[test]
+fn a_take_removes_what_a_killed_take_left_and_nothing_a_live_take_holds() {
+    let root = scratch("stale-staging");
+    let home = root.join("home");
+    let (mut killed, writer, staging) = held_take(&root, &home, "killed", None);
+    killed.kill().expect("a SIGKILL");
+    killed.wait().expect("the binary ends");
+    drop(writer);
+    assert!(staging.is_dir() && lock_of(&staging).is_file());
+    for entry in std::fs::read_dir(fixtures().join("snapshot/before")).expect("the fixture") {
+        let entry = entry.expect("an entry");
+        let target = root.join("before").join(entry.file_name());
+        if target.exists()
+            && std::fs::metadata(&target)
+                .expect("metadata")
+                .file_type()
+                .is_file()
+        {
+            continue;
+        }
+        let _ = std::fs::remove_file(&target);
+        std::fs::copy(entry.path(), &target).expect("a copy");
+    }
+    let (live, live_writer, live_staging) = held_take(&root, &home, "live", Some(&staging));
+    assert!(
+        !staging.exists() && !lock_of(&staging).exists(),
+        "the held take removed the killed one's leftovers"
+    );
+    let held_head = root.join("before/windows-ss03.head.json.gz");
+    std::fs::remove_file(&held_head).expect("the FIFO");
+    std::fs::copy(
+        fixtures().join("snapshot/before/windows-ss03.head.json.gz"),
+        &held_head,
+    )
+    .expect("a copy");
+    let taken = take(&root, &home);
+    assert!(taken.is_dir() && live_staging.is_dir() && lock_of(&live_staging).is_file());
+    drop(live_writer);
+    let output = live.wait_with_output().expect("the binary ends");
+    assert_eq!(output.status.code(), Some(3));
+    assert!(!live_staging.exists() && !lock_of(&live_staging).exists());
+    assert!(
+        tree(&home).iter().all(|name| !name.starts_with(".taking-")),
+        "{:?}",
+        tree(&home)
+    );
+}
+
+/// A staging directory whose lock file is there and does not open is no sign of a dead take: the next take leaves it, says so on stderr, and goes ahead.
+#[test]
+fn a_take_leaves_staging_whose_lock_file_does_not_open() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = scratch("unopenable-lock");
+    let home = root.join("home");
+    let staging = home.join(".taking-deadbeef");
+    std::fs::create_dir_all(&staging).expect("a staging directory");
+    let lock = lock_of(&staging);
+    std::fs::write(&lock, "").expect("a lock file");
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).expect("a mode");
+    if std::fs::OpenOptions::new().write(true).open(&lock).is_ok() {
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).expect("a mode");
+        eprintln!("this process opens a file of mode 000, so the case cannot be set up here");
+        return;
+    }
+    let output = run(&["snapshot-take", "-"], &take_request(&root, &home));
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).expect("a mode");
+    answer(&output);
+    assert!(staging.is_dir() && lock.is_file());
+    assert!(
+        stderr.contains(".taking-deadbeef.lock")
+            && stderr.contains("is left as a take's that may be running"),
+        "{stderr}"
+    );
 }

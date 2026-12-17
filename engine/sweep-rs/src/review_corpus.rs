@@ -8,7 +8,7 @@
 //!
 //! **Answer.** One JSON line, [`ANSWER_FORMAT`]: `{"format", "state": "unspelled"}` when a configuration changed and the request names no spec, which writes nothing, and the caller asks again with the spec; otherwise `{"format", "state": "built", "units", "rows", "batches", "snapshot", "texts", "scan_ms", "threads", "sweep_texts", "pruned"}`: the corpus's totals, the snapshot's digest or null, the texts the scan shaped and its milliseconds, the scan's width, the accept's sweep's texts taken as candidates, and the orphan shards deleted, sorted.
 //!
-//! **What this refuses.** A sweep record whose key matches but writes its context otherwise than as an integer, which `sweep_record.write` never writes; a snapshot record whose digest, time or configurations are not what `snapshot.take` writes; a snapshot whose certificates and outcomes differ in count where a glyph changed; and what [`crate::review_units`] and [`crate::table_diff`] refuse. A refused input, a file that does not read or write and a corpus that fails its contract check exit 1 with the message that says which.
+//! **What this refuses.** A sweep record whose key matches but writes its context otherwise than as an integer, which the accept's sweep never writes ([`crate::accept_sweep`]); a snapshot record whose digest, time or configurations are not what a take writes ([`crate::snapshot`]); a snapshot whose certificates and outcomes differ in count where a glyph changed; and what [`crate::review_units`] and [`crate::table_diff`] refuse. A refused input, a file that does not read or write and a corpus that fails its contract check exit 1 with the message that says which.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Read as _, Write as _};
@@ -183,11 +183,13 @@ pub fn plan(rest: &[String]) -> Option<Plan<'_>> {
     })
 }
 
-/// Watches the lifeline at `path` ([`crate::lifeline::watch`]): when it closes, the process exits at once with [`crate::lifeline::EXIT`], wherever the build stands, so no corpus is finished for a caller that is gone. The manifest is the build's last file, so a build stopped this way leaves none.
+/// Watches the lifeline at `path` ([`crate::lifeline::watch`]): when it closes, or SIGINT, SIGTERM or SIGHUP arrives, the process exits at once with [`crate::lifeline::EXIT`], wherever the build stands, so no corpus is finished for a caller that is gone. The manifest is the build's last file, so a build stopped this way leaves none.
 fn watch(path: &str) -> Result<(), String> {
     crate::lifeline::watch(
         path,
-        "ams-sweep: review-corpus: the lifeline closed, so the caller is gone; stopping before the manifest is written\n",
+        "review-corpus",
+        "stopping before the manifest is written",
+        "stopping with the manifest written",
     )
 }
 
@@ -875,7 +877,7 @@ impl SweepRecord {
             }
             if !held.is_u64() {
                 return Err(format!(
-                    "{}: the key's {name} is {held}, which `sweep_record.write` never writes, in a record that applies to these inputs otherwise; run the accept's sweep again",
+                    "{}: the key's {name} is {held}, which the accept's sweep never writes, in a record that applies to these inputs otherwise; run the accept's sweep again",
                     path.display()
                 ));
             }
@@ -1605,7 +1607,11 @@ fn write_corpus(
     if !errors.is_empty() {
         return Err(review_check::failure(&errors));
     }
-    write_json(&out.join("manifest.json"), &manifest)?;
+    {
+        let held = crate::lifeline::hold();
+        write_json(&out.join("manifest.json"), &manifest)?;
+        crate::lifeline::committed(&held);
+    }
     let pruned = prune_orphan_shards(out, &present)?;
     let sweep_texts = sweep.filter(|sweep| sweep.has_finds()).map_or(0, |sweep| {
         sweep.texts.iter().map(|(_, texts)| texts.len()).sum()

@@ -1,14 +1,18 @@
-//! The accept's window diff, `engine/review/window_diff.py` in the crate: every settlement window a build settles differently from the accepted snapshot, and witness texts for each cell change those windows make. `window_diff.py`'s docstring says why a window diff finds every visible change and what a witness is; this module is its specification in the crate, step for step. The accept's sweep runs it ([`crate::accept_sweep`]), one configuration after another in its own process, and `ams-sweep window-diff <old> <new> <config>` runs one configuration on its own and writes what [`diff_config`] found as one JSON line ([`ConfigDiff::json`]).
+//! The accept's window diff: every settlement window a build settles differently from the accepted snapshot, and witness texts for each cell change those windows make. The accept's sweep runs it ([`crate::accept_sweep`]), one configuration after another in its own process ([`diff_config`]).
+//!
+//! **Why it finds every change.** A configuration's windows rows (`engine/pipeline/table.py`) key each reachable settlement window, (input, left, right1 … right4), to the cell it settles to, where the left is the cell settled before the input and the right slots are raw tokens. In a text the two builds settle differently, the first position that differs follows a prefix both settle alike, so it has the same left cell in both, and its right slots are the text's own, so it is one window that both tables hold with two outcomes. Every visible settlement change therefore has a window in both tables whose outcome differs, and diffing the rows finds each one whatever the length of the text that shows it. A window only one table holds, behind a left cell only one build reaches, follows a first difference, so it is not compared.
+//!
+//! **What a witness is.** While it streams the build's rows, the diff keeps a graph of states ([`Witnesses`]), a state being a settled cell and the raw token after it: a row with input Y, left L' and right1 X that settles to L joins (L', Y) to (L, X), at the code points Y spells. A text starts at the run edge or after a boundary, so (#EDGE, Y) costs nothing and (boundary, Y) one code point. The cheapest path to (L, X) gives a prefix after which X follows a position settled to L. The path matches each position's next token and not the ones after it, so a witness can miss its window; the accept's sweep shapes every witness in both fonts and keeps only the changes they show, so the diff offers up to [`WITNESS_WINDOWS`] windows of each cell change, the cheapest first. A witness is the path's inputs, then the changed window's input and its right slots up to the first that is `#EDGE`, `#NA` or `*`, all as labels; [`crate::table_diff::Spelling::witness`] turns it into a text.
 //!
 //! **The streams.** Both configuration's windows outputs, the snapshot's `windows` directory's and the build's, are read as [`crate::windows::Output::rows`] reads them, and their deep classes from their head lines, the build's taking the snapshot's place where both define one. The rows are read a group at a time, a group being the rows of one (input, left, right1, right2), each held as its prefix, `input\tleft\tright1\tright2\t`, and its rows' remainders, `right3\tright4\toutcome\n`. Prefixes compare as bytes, which is the key order, since a tab sorts below every byte a label holds.
 //!
 //! **The diff.** The two streams are walked together by prefix: a group only the build holds is taken into the witness graph, one only the snapshot holds is counted one-sided, and one both hold is counted, taken into the graph, and, where its remainders differ, refined to concrete tokens ([`compare_group`]) and each concrete window both sides cover and settle differently gathered under its cell change, (input, old cell, new cell).
 //!
-//! **The witness graph.** Consecutive groups of one (input, left, right1) make one edge set, flushed when the next such key starts and at the end: unless right1 is the edge or a boundary, each distinct outcome its rows settle to, in the order the rows first name it, joins the state (left, input) to (outcome, right1). Labels take ids in the order they are first met, as `window_diff.Witnesses.id` assigns them: at a flush the left, the input, the right1, then each outcome; at a changed group the input, left, right1 and right2, then for each changed window its old and new cells and its right3 and right4. `window_diff.py` takes a flush's outcomes in the iteration order of a Python `set`, which a run's hash seed decides; the order here is one of the orders that set can take, and the ids only break ties between witnesses of equal cost. [`Witnesses::solve`] runs Dijkstra from the start states, (edge, input) at no cost and (boundary, input) at one, popping the least (cost, state), a state being `cell << 16 | token`, and each relaxation that strictly lowers a state's cost sets its parent.
+//! **The witness graph.** Consecutive groups of one (input, left, right1) make one edge set, flushed when the next such key starts and at the end: unless right1 is the edge or a boundary, each distinct outcome its rows settle to, in the order the rows first name it, joins the state (left, input) to (outcome, right1). Labels take ids in the order they are first met: at a flush the left, the input, the right1, then each outcome in the order the rows first name it; at a changed group the input, left, right1 and right2, then for each changed window its old and new cells and its right3 and right4. The ids only break ties between witnesses of equal cost. [`Witnesses::solve`] runs Dijkstra from the start states, (edge, input) at no cost and (boundary, input) at one, popping the least (cost, state), a state being `cell << 16 | token`, and each relaxation that strictly lowers a state's cost sets its parent.
 //!
 //! **The cells**, in (input, old, new) order of their labels' bytes: each changed window's witness is the cheapest prefix to its (left, input) state, then the input and its right slots up to the first that is the edge, `#NA` or `*`, with its cost in code points ([`Tokens::letters`]); the windows are ranked by (cost, witness labels, window labels), the first [`WITNESS_WINDOWS`] distinct witnesses kept, and the cheapest window, or the least window where none has a witness, is the cell's example.
 //!
-//! **What this refuses that `window_diff.py` reads.** A head line whose `deep_classes` is not a list of `[id, [members]]` string pairs or holds a key twice, and what [`crate::windows`] refuses. A changed group's row that is not seven fields is refused here as Python refuses it.
+//! **What this refuses.** A head line whose `deep_classes` is not a list of `[id, [members]]` string pairs or holds a key twice, a changed group's row that is not seven fields, and what [`crate::windows`] refuses. The writers write none of these.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
@@ -17,10 +21,9 @@ use std::time::Instant;
 
 use ams_kernel::hash::{HashMap, HashSet};
 
-use crate::pyform::Json;
 use crate::windows;
 
-/// `window_diff.WITNESS_WINDOWS`: how many changed windows of one cell change, cheapest witness first, the diff makes a witness for.
+/// How many changed windows of one cell change, cheapest witness first, the diff makes a witness for.
 pub const WITNESS_WINDOWS: usize = 4;
 
 /// `table.EDGE_LABEL`, `table.NA_LABEL`, the stand-in for any token neither side names, and `table.DEEP_CLASS_PREFIX`.
@@ -29,7 +32,7 @@ const NA: &[u8] = b"#NA";
 const ANY: &[u8] = b"*";
 const CLASS_PREFIX: &[u8] = b"#C";
 
-/// The boundary labels but the edge (`window_diff.BOUNDARIES`).
+/// The boundary labels but the edge.
 const BOUNDARIES: [&[u8]; 3] = [b"space", b"uni200C", b"periodcentered"];
 
 /// Label ids are packed four to an edge in 16 bits each.
@@ -40,7 +43,7 @@ fn is_boundary(label: &[u8]) -> bool {
     BOUNDARIES.contains(&label)
 }
 
-/// One cell change the diff found under one configuration (`window_diff.CellFind`).
+/// One cell change the diff found under one configuration: its input, its old and new cells, how many changed windows make it, its example window, and the witnesses of its cheapest windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellFind {
     pub input: String,
@@ -51,7 +54,7 @@ pub struct CellFind {
     pub witnesses: Vec<Vec<String>>,
 }
 
-/// What [`diff_config`] found under one configuration (`window_diff.ConfigDiff`, but its peak).
+/// What [`diff_config`] found under one configuration: the groups both sides hold, those whose rows differ, those only the snapshot holds, the changed windows, the cell changes, and the diff's time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConfigDiff {
     pub config: String,
@@ -63,46 +66,7 @@ pub struct ConfigDiff {
     pub seconds: f64,
 }
 
-impl ConfigDiff {
-    /// The diff as `window-diff` writes it, its fields in `window_diff.ConfigDiff`'s order but the time and the peak.
-    pub fn json(&self) -> Json {
-        Json::Map(vec![
-            ("config".into(), Json::str(&self.config)),
-            ("groups".into(), Json::int(self.groups)),
-            ("differing".into(), Json::int(self.differing)),
-            ("one_sided".into(), Json::int(self.one_sided)),
-            ("windows".into(), Json::int(self.windows)),
-            (
-                "cells".into(),
-                Json::List(
-                    self.cells
-                        .iter()
-                        .map(|cell| {
-                            Json::Map(vec![
-                                ("input".into(), Json::str(&cell.input)),
-                                ("old".into(), Json::str(&cell.old)),
-                                ("new".into(), Json::str(&cell.new)),
-                                ("windows".into(), Json::int(cell.windows)),
-                                ("example".into(), Json::strs(&cell.example)),
-                                (
-                                    "witnesses".into(),
-                                    Json::List(
-                                        cell.witnesses
-                                            .iter()
-                                            .map(|labels| Json::strs(labels))
-                                            .collect(),
-                                    ),
-                                ),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-        ])
-    }
-}
-
-/// Class membership and code-point counts over both outputs' deep classes (`window_diff.Tokens`).
+/// Class membership and code-point counts over both outputs' deep classes.
 pub struct Tokens {
     classes: HashMap<Vec<u8>, HashSet<Vec<u8>>>,
     letters: HashMap<Vec<u8>, u64>,
@@ -183,7 +147,7 @@ type Row<'r> = ((&'r [u8], &'r [u8]), &'r [u8]);
 /// One concrete window the two sides settle differently: its right3 and right4, and the old and new outcomes.
 type Changed<'r> = (Vec<u8>, Vec<u8>, &'r [u8], &'r [u8]);
 
-/// A group's rows as (right3, right4) and outcome, in row order (`window_diff._slots`); a row that is not three fields past its prefix is refused, as Python refuses it.
+/// A group's rows as (right3, right4) and outcome, in row order; a row that is not three fields past its prefix is refused.
 fn slots(remainders: &[u8]) -> Result<Vec<Row<'_>>, String> {
     let mut rows = Vec::new();
     for line in remainders.split_inclusive(|byte| *byte == b'\n') {
@@ -203,7 +167,7 @@ fn slots(remainders: &[u8]) -> Result<Vec<Row<'_>>, String> {
     Ok(rows)
 }
 
-/// The outcome a group's rows give the concrete `right3` and `right4` (`window_diff._lookup`).
+/// The outcome a group's rows give the concrete `right3` and `right4`.
 fn lookup<'r>(rows: &[Row<'r>], tokens: &Tokens, right3: &[u8], right4: &[u8]) -> Option<&'r [u8]> {
     let mut level: Vec<&Row<'r>> = rows
         .iter()
@@ -225,7 +189,7 @@ fn lookup<'r>(rows: &[Row<'r>], tokens: &Tokens, right3: &[u8], right4: &[u8]) -
     None
 }
 
-/// Each concrete (right3, right4) both sides' rows of one group cover and settle differently, with the two outcomes, in token order (`window_diff.compare_group`).
+/// Each concrete (right3, right4) both sides' rows of one group cover and settle differently, with the two outcomes, in token order.
 pub fn compare_group<'r>(
     old: &[Row<'r>],
     new: &[Row<'r>],
@@ -260,7 +224,7 @@ pub fn compare_group<'r>(
     Ok(found)
 }
 
-/// The state graph the witnesses are paths through (`window_diff.Witnesses`): label ids, and each (left, input, right1, outcome) the build's rows hold, packed into one integer.
+/// The state graph the witnesses are paths through: label ids, and each (left, input, right1, outcome) the build's rows hold, packed into one integer.
 #[derive(Default)]
 pub struct Witnesses {
     ids: HashMap<Vec<u8>, u32>,
@@ -395,7 +359,7 @@ impl Witnesses {
     }
 }
 
-/// The cheapest witness of one changed window, its labels, with the code points it spells at least, or none when no path reaches its left cell (`window_diff._witness`).
+/// The cheapest witness of one changed window, its labels, with the code points it spells at least, or none when no path reaches its left cell.
 fn witness(
     witnesses: &Witnesses,
     tokens: &mut Tokens,
@@ -415,7 +379,7 @@ fn witness(
     Some((cost, labels))
 }
 
-/// The deep classes a head line defines, by id (`window_diff._class_map`), read as the line streams.
+/// The deep classes a head line defines, by id, read as the line streams.
 fn class_map(line: &[u8]) -> Result<HashMap<Vec<u8>, HashSet<Vec<u8>>>, String> {
     let payload = &line[windows::WINDOWS_MARKER.len()..];
     let mut reader = serde_json::Deserializer::from_slice(payload);
@@ -475,7 +439,7 @@ struct Group {
     remainders: Vec<u8>,
 }
 
-/// An output's rows read a group at a time (`window_diff._groups`), the row after a group held in the line buffer the merge writes into.
+/// An output's rows read a group at a time, the row after a group held in the line buffer the merge writes into.
 struct Groups {
     rows: windows::Rows,
     line: Vec<u8>,
@@ -805,26 +769,81 @@ pub fn diff_config(old_dir: &Path, new_dir: &Path, config: &str) -> Result<Confi
     })
 }
 
-/// Runs `window-diff`: one configuration's diff, written as one JSON line.
-pub fn run(rest: &[String]) -> Option<Result<(), String>> {
-    let [old, new, config] = rest else {
-        return None;
-    };
-    if [old, new, config]
-        .iter()
-        .any(|argument| argument.is_empty() || argument.starts_with("--"))
-    {
-        return None;
-    }
-    Some(
-        diff_config(Path::new(old), Path::new(new), config)
-            .and_then(|found| crate::write_out(&format!("{}\n", found.json().compact()))),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pyform::Json;
+
+    /// A diff as one JSON line, its fields in [`ConfigDiff`]'s order but the time: the form of the golden diffs under `tests/fixtures/snapshot/golden/`.
+    fn json(found: &ConfigDiff) -> Json {
+        Json::Map(vec![
+            ("config".into(), Json::str(&found.config)),
+            ("groups".into(), Json::int(found.groups)),
+            ("differing".into(), Json::int(found.differing)),
+            ("one_sided".into(), Json::int(found.one_sided)),
+            ("windows".into(), Json::int(found.windows)),
+            (
+                "cells".into(),
+                Json::List(
+                    found
+                        .cells
+                        .iter()
+                        .map(|cell| {
+                            Json::Map(vec![
+                                ("input".into(), Json::str(&cell.input)),
+                                ("old".into(), Json::str(&cell.old)),
+                                ("new".into(), Json::str(&cell.new)),
+                                ("windows".into(), Json::int(cell.windows)),
+                                ("example".into(), Json::strs(&cell.example)),
+                                (
+                                    "witnesses".into(),
+                                    Json::List(
+                                        cell.witnesses
+                                            .iter()
+                                            .map(|labels| Json::strs(labels))
+                                            .collect(),
+                                    ),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+
+    fn fixtures() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/snapshot")
+    }
+
+    /// Each configuration's diff of `golden/python-snapshot/`, the snapshot of `before/` that Python took, against `after/`'s base and segment is its golden diff, written as one line; with `after/`'s ss07 segment gone, the diff of ss07 is refused, naming the missing part.
+    #[test]
+    fn each_configuration_diffs_to_its_golden_diff() {
+        let old = fixtures().join("golden/python-snapshot/windows");
+        let new = fixtures().join("after");
+        for config in crate::review_units::SETTLED_CONFIGS {
+            let found = diff_config(&old, &new, config).expect("a diff");
+            let golden = std::fs::read_to_string(
+                fixtures().join(format!("golden/window-diff-{config}.json")),
+            )
+            .expect("a golden diff");
+            assert_eq!(format!("{}\n", json(&found).compact()), golden, "{config}");
+        }
+        let cut = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-scratch/window-diff-cut");
+        let _ = std::fs::remove_dir_all(&cut);
+        std::fs::create_dir_all(&cut).expect("a scratch directory");
+        for entry in std::fs::read_dir(&new).expect("the fixture") {
+            let entry = entry.expect("an entry");
+            if entry.file_name() != "windows-ss07.tsv.gz.1.1.delta" {
+                std::fs::copy(entry.path(), cut.join(entry.file_name())).expect("a copy");
+            }
+        }
+        let error = diff_config(&old, &cut, "ss07").expect_err("a missing segment");
+        assert!(
+            error.contains("windows-ss07.tsv.gz.1.1.delta is missing"),
+            "{error}"
+        );
+    }
 
     fn rows(text: &str) -> Vec<u8> {
         text.replace('|', "\t").into_bytes()

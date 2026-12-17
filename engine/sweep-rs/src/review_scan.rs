@@ -1,21 +1,21 @@
-//! The review corpus's candidate scan. For each configuration of a table diff it shapes every candidate text in both fonts and reduces the two runs to the cell changes they show, the changed letters' quiet records, and the prefixes and pairs the changed join rows are looked for in, then searches each changed join row's text; for the accept's sweep (`engine/review/accept_sweep.py`) it also shapes each letter's witnesses. The corpus build runs the scan in its own process ([`crate::review_units::Finder::scan`] writes a request, reads it with [`parse_request`] and runs it with [`run`]) and folds the answer into units. The accept's sweep runs it through `review-scan` ([`answer`]): `engine/review/review_scan.py`'s `scan` hands the subcommand a request whose configurations hold no extra texts and no join rows, and reads the answer, which the sweep merges into what the corpus does not show; `ams-sweep accept-sweep` runs the same request in its own process ([`answers`], [`crate::accept_sweep`]). This doc is the scan's specification.
+//! The review corpus's candidate scan. For each configuration of a table diff it shapes every candidate text in both fonts and reduces the two runs to the cell changes they show, the changed letters' quiet records, and the prefixes and pairs the changed join rows are looked for in, then searches each changed join row's text; for the accept's sweep it also shapes each letter's witnesses. The corpus build runs the scan in its own process ([`crate::review_units::Finder::scan`] writes a request, reads it with [`parse_request`] and runs it with [`run`]) and folds the answer into units. The accept's sweep runs it in its own process too ([`crate::accept_sweep`], through [`answers`]), over a request whose configurations hold no extra texts and no join rows, and merges the answer into what the corpus does not show. This doc is the scan's specification.
 //!
 //! **Request.** One JSON object ([`parse_request`]) with exactly these keys:
 //!
 //! - `format`: [`REQUEST_FORMAT`].
 //! - `glyphs`: `[before, after]`, each font's glyph order, so a glyph id names the glyph at its index in the order rather than by HarfBuzz's own name, which is cut at 63 bytes.
-//! - `unlike`: the glyph names both orders hold whose outline or origin differs in the two fonts ([`crate::review_ink::Fonts::unlike`], `accept_sweep.unlike`), and nothing else. Every other name draws alike. It is not the glyphs [`crate::review_ink::Fonts::glyph_changes`] lists, which also counts a moved advance, sidebearing or cursive anchor: a glyph whose anchors alone move draws alike, and a text that holds it is quiet wherever its two runs' placements are equal.
+//! - `unlike`: the glyph names both orders hold whose outline or origin differs in the two fonts ([`crate::review_ink::Fonts::unlike`]), and nothing else. Every other name draws alike. It is not the glyphs [`crate::review_ink::Fonts::glyph_changes`] lists, which also counts a moved advance, sidebearing or cursive anchor: a glyph whose anchors alone move draws alike, and a text that holds it is quiet wherever its two runs' placements are equal.
 //! - `alphabet`: the alphabet's code points (`labels.spec_alphabet`), in the order the bounded pair search tries them.
 //! - `context`: how many symbols of context the input sweep puts around a changed letter (`sweep_record.SWEEP_CONTEXT`).
-//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on ([`crate::review_ink::features_for`], `accept_sweep.features_for`); `letters`, the letters whose rows changed in the order the settlement entries first name them ([`crate::review_units::Finder::add_config`], `accept_sweep.changed_letters`), each `{"rune", "word", "certificates", "witnesses"}`: the rune, its spelling ([`crate::review_units::SpecView::spelling`], `accept_sweep.spelling`) or null, the certificate texts of its rules in either table (`accept_sweep.rune_certificates`), and the witnesses the accept's sweep shapes for it, which the corpus build's request leaves empty; `extra_texts`, the texts the accept's sweep found under it (`engine/review/sweep_record.py`), which the accept's sweep's own request leaves empty; and `joins`, its changed join rows in diff order, which the accept's sweep's request leaves empty, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font or null.
+//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on ([`crate::review_ink::features_for`]); `letters`, the letters whose rows changed in the order the settlement entries first name them ([`crate::review_units::Finder::add_config`], and the accept's sweep's own reading of its table diff), each `{"rune", "word", "certificates", "witnesses"}`: the rune, its spelling ([`crate::review_units::SpecView::spelling`]) or null, the certificate texts of its rules in either table, and the witnesses the accept's sweep shapes for it, which the corpus build's request leaves empty; `extra_texts`, the texts the accept's sweep found under it (`engine/review/sweep_record.py`), which the accept's sweep's own request leaves empty; and `joins`, its changed join rows in diff order, which the accept's sweep's request leaves empty, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font or null.
 //!
-//! A text is a JSON string, read as its code points. JSON can carry no lone surrogate, so a text holding one cannot be written as a request, and each writer of a request (`review_scan.write_request`, [`crate::review_units::Finder::add_config`]) refuses it, naming the configuration and the text.
+//! A text is a JSON string, read as its code points. JSON can carry no lone surrogate, so a text holding one cannot be written as a request, and each writer of a request ([`crate::review_units::Finder::add_config`], and the accept's sweep's) refuses it, naming the configuration and the text.
 //!
 //! A writer owes two things the parser checks: a row's `inventory` is null unless the new table holds the row, since the inventory's texts are runs of the new font; and a configuration's extra texts and each letter's witnesses are distinct and none is empty, since an empty text shapes to no glyphs.
 //!
 //! The parser refuses a field missing or unknown, a value of the wrong type, an empty name, spelling, extra text, witness or inventory text, an empty certificate, a glyph named twice in one order, an `unlike` name either order lacks or given twice, an alphabet symbol, configuration, feature, letter, certificate or witness of one letter, extra text, or join pair given twice in its list, a join row that neither table holds, and an inventory text for a row the new table does not hold. [`Scan::new`] refuses a feature HarfBuzz cannot read and a sweep too large to index; [`answer`] refuses a font whose glyph count is not the length of its order.
 //!
-//! **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and for each letter with a spelling every text that holds the spelling with at most `context` alphabet symbols around it ([`sweep_texts`]), each once, in (length, code points) order, which is the order of Python's `(len(text), text)` key over `str`. "First" below means least in that order.
+//! **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and for each letter with a spelling every text that holds the spelling with at most `context` alphabet symbols around it ([`sweep_texts`]), each once, in (length, code points) order, the order a `(len(text), text)` key gives Python's `str`. "First" below means least in that order.
 //!
 //! **Shaping.** A text is shaped in each font through [`hb::Shaper`] at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), with the configuration's features on and `kern` off. A run is its glyph names, its clusters and each glyph's (x offset, y offset, x advance). A glyph id outside its font's order, a nonzero y advance and a cluster below the one before it are errors ([`glyph_fault`]). A text's two runs draw alike when their glyph names are equal, their placements are equal, and every glyph draws alike; its ink differs with every glyph name alike when the names are equal and the runs do not draw alike.
 //!
@@ -34,7 +34,7 @@
 //!
 //! **Counts.** A configuration's `texts` counts what it shaped: its candidates, its witnesses, and each distinct text the join search shaped, which counts once however many of its rows try it.
 //!
-//! **Answer.** One JSON line ([`write_answer`]): `{"format": ANSWER_FORMAT, "configs": [...]}`, one object a configuration in request order, each with `config`, `texts`, `substitutions`, `quiet`, `joins`, `witness_cells` and `witness_quiet`. `substitutions` lists the cell changes in the order the scan first meets them (by first candidate, then by position within it), each `{"rune", "old", "new", "length", "texts", "lefts"}`: the change, the length of its shortest candidates, those candidates in candidate order, and its left glyph pairs sorted. `quiet` lists, in request order, the letters no substitution of the configuration names, each `{"rune", "unattributed", "quiet_certificate", "quiet", "certificate"}`, the last its least certificate, each text or null ([`QuietAnswer`]). `joins` lists, in request order, each row's `{"text", "source"}`, the text null where none was found, the source one of `candidate`, `inventory`, `extended` and `search`. `witness_cells` lists the cell changes the witnesses show, in the order the witnesses first show them, each `{"rune", "old", "new", "text"}`, the text its first witness; `witness_quiet` lists, in request order, each letter with a quiet witness, `{"rune", "text"}`.
+//! **Answer.** One [`ConfigAnswer`] a configuration in request order ([`answers`]), with its `config`, `texts`, `substitutions`, `quiet`, `joins`, `witness_cells` and `witness_quiet`. `substitutions` lists the cell changes in the order the scan first meets them (by first candidate, then by position within it), each the change, the length of its shortest candidates, those candidates in candidate order, and its left glyph pairs sorted ([`CellAnswer`]). `quiet` lists, in request order, the letters no substitution of the configuration names, each with its `unattributed`, `quiet_certificate`, `quiet` and least `certificate`, each a text or none ([`QuietAnswer`]). `joins` lists, in request order, each row's text, none where none was found, and its [`Source`]. `witness_cells` lists the cell changes the witnesses show, in the order the witnesses first show them, each with its first witness; `witness_quiet` lists, in request order, each letter with a quiet witness and the witness.
 //!
 //! **Fan-out.** The main scan's items are each configuration's candidates in runs of [`CHUNK_TEXTS`], in configuration and candidate order. The witnesses' items, after them, are each configuration's witnesses in runs of the same length, in the same order. The join search's, after those, are each configuration's rows grouped by their two cells' spellings ([`row_groups`]), in configuration order and the order of each group's first row; a group searches its rows in order and shapes a text its rows try once, since rows of one spelling try the same bounded texts. Up to `workers` threads claim each list's items in order ([`claim`]), each with a shaper per font of its own, opened at its first item. A failure stops further claims and the earliest-listed failure is reported, before which every item has run, so the answer, and the failure where there is one, are the same at any width.
 //!
@@ -43,18 +43,14 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use ams_kernel::emit::json_string;
 use ams_kernel::error::IngestError;
 use ams_kernel::hash::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::hb::{self, ClusterLevel, Glyph};
 
-/// The value of every review-scan request's `format` key, which `review_scan.REQUEST_FORMAT` writes.
+/// The value of every scan request's `format` key.
 pub const REQUEST_FORMAT: &str = "ams-review-scan-request/2";
-
-/// The value of every review-scan answer's `format` key, which `review_scan.ANSWER_FORMAT` reads.
-pub const ANSWER_FORMAT: &str = "ams-review-scan-answer/2";
 
 /// How many candidates, or witnesses, of one configuration make one item of the main scan or of the witnesses' scan. A configuration's candidates (which `ConfigAnswer::texts` counts with its witnesses and the join search's texts) are many times this, so every worker stays busy to the end of the list while an item's reductions stay small beside its shaping.
 pub const CHUNK_TEXTS: usize = 2048;
@@ -63,7 +59,7 @@ pub const CHUNK_TEXTS: usize = 2048;
 pub const EDGE: &str = "#EDGE";
 
 /// The authority for the request's fields, which no dataclass declares.
-const WRITER: &str = "review_scan.write_request writes";
+const WRITER: &str = "its writer writes";
 
 const REQUEST_FIELDS: &[&str] = &[
     "format", "glyphs", "unlike", "alphabet", "context", "configs",
@@ -516,12 +512,12 @@ impl Texts {
     }
 }
 
-/// Python's `(len(text), text)` order over two texts.
+/// The `(len(text), text)` order over two texts: shorter first, then by code points.
 fn text_order(left: &[u32], right: &[u32]) -> std::cmp::Ordering {
     left.len().cmp(&right.len()).then_with(|| left.cmp(right))
 }
 
-/// Whether `text` holds `word` as a run of code points (Python's `word in text`).
+/// Whether `text` holds `word` as a run of code points.
 fn holds_word(text: &[u32], word: &[u32]) -> bool {
     text.windows(word.len()).any(|window| window == word)
 }
@@ -1269,17 +1265,6 @@ pub enum Source {
     Search,
 }
 
-impl Source {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Candidate => "candidate",
-            Self::Inventory => "inventory",
-            Self::Extended => "extended",
-            Self::Search => "search",
-        }
-    }
-}
-
 /// What the join search found for one row: its text, or none, and where it came from.
 type RowFound = (Option<Vec<u32>>, Source);
 
@@ -1789,116 +1774,7 @@ fn config_answer(
     }
 }
 
-fn json_text(text: &[u32]) -> String {
-    let string: String = text
-        .iter()
-        .map(|&point| char::from_u32(point).expect("a text holds code points"))
-        .collect();
-    json_string(&string)
-}
-
-fn json_optional(text: Option<&Vec<u32>>) -> String {
-    text.map_or_else(|| "null".to_owned(), |text| json_text(text))
-}
-
-/// The answer document, as the module docstring lays it out, on one line.
-pub fn write_answer(answers: &[ConfigAnswer]) -> String {
-    let mut out = format!("{{\"format\":{},\"configs\":[", json_string(ANSWER_FORMAT));
-    for (at, answer) in answers.iter().enumerate() {
-        if at > 0 {
-            out.push(',');
-        }
-        out.push_str(&format!(
-            "{{\"config\":{},\"texts\":{},\"substitutions\":[",
-            json_string(&answer.config),
-            answer.texts
-        ));
-        for (at, cell) in answer.substitutions.iter().enumerate() {
-            if at > 0 {
-                out.push(',');
-            }
-            let texts: Vec<String> = cell.texts.iter().map(|text| json_text(text)).collect();
-            let lefts: Vec<String> = cell
-                .lefts
-                .iter()
-                .map(|(before, after)| format!("[{},{}]", json_string(before), json_string(after)))
-                .collect();
-            out.push_str(&format!(
-                "{{\"rune\":{},\"old\":{},\"new\":{},\"length\":{},\"texts\":[{}],\"lefts\":[{}]}}",
-                json_string(&cell.rune),
-                json_string(&cell.old),
-                json_string(&cell.new),
-                cell.length,
-                texts.join(","),
-                lefts.join(",")
-            ));
-        }
-        out.push_str("],\"quiet\":[");
-        for (at, record) in answer.quiet.iter().enumerate() {
-            if at > 0 {
-                out.push(',');
-            }
-            out.push_str(&format!(
-                "{{\"rune\":{},\"unattributed\":{},\"quiet_certificate\":{},\"quiet\":{},\"certificate\":{}}}",
-                json_string(&record.rune),
-                json_optional(record.unattributed.as_ref()),
-                json_optional(record.quiet_certificate.as_ref()),
-                json_optional(record.quiet.as_ref()),
-                json_optional(record.certificate.as_ref())
-            ));
-        }
-        out.push_str("],\"joins\":[");
-        for (at, row) in answer.joins.iter().enumerate() {
-            if at > 0 {
-                out.push(',');
-            }
-            out.push_str(&format!(
-                "{{\"text\":{},\"source\":{}}}",
-                json_optional(row.text.as_ref()),
-                json_string(row.source.as_str())
-            ));
-        }
-        out.push_str("],\"witness_cells\":[");
-        for (at, cell) in answer.witness_cells.iter().enumerate() {
-            if at > 0 {
-                out.push(',');
-            }
-            out.push_str(&format!(
-                "{{\"rune\":{},\"old\":{},\"new\":{},\"text\":{}}}",
-                json_string(&cell.rune),
-                json_string(&cell.old),
-                json_string(&cell.new),
-                json_text(&cell.text)
-            ));
-        }
-        out.push_str("],\"witness_quiet\":[");
-        for (at, quiet) in answer.witness_quiet.iter().enumerate() {
-            if at > 0 {
-                out.push(',');
-            }
-            out.push_str(&format!(
-                "{{\"rune\":{},\"text\":{}}}",
-                json_string(&quiet.rune),
-                json_text(&quiet.text)
-            ));
-        }
-        out.push_str("]}");
-    }
-    out.push_str("]}\n");
-    out
-}
-
-/// Answers `request` over the fonts at `before` and `after` with at most `workers` threads: checks each font's glyph count against its order, scans, and writes the answer document ([`write_answer`]).
-pub fn answer(
-    request: &Request,
-    before: &Path,
-    after: &Path,
-    workers: usize,
-) -> Result<String, String> {
-    Ok(write_answer(&answers(request, before, after, workers)?))
-}
-
-/// What [`answer`] writes, each configuration's answer in request order, for a caller in this process (the accept's sweep, [`crate::accept_sweep`]).
+/// Each configuration's answer in request order, over the fonts at `before` and `after` with at most `workers` threads, once each font's glyph count is checked against its order: the accept's sweep scans through it ([`crate::accept_sweep`]).
 pub fn answers(
     request: &Request,
     before: &Path,
@@ -2599,57 +2475,6 @@ mod tests {
         assert_eq!(starts, vec![(0, 0, 2), (2, 2, 1), (3, 3, 2)]);
         cluster_starts(&[], 0, &mut starts);
         assert!(starts.is_empty());
-    }
-
-    /// The answer is one line, each text a JSON string, absent ones null.
-    #[test]
-    fn the_answer_is_one_line_of_json() {
-        let answer = ConfigAnswer {
-            config: "ss03+ss05".to_owned(),
-            texts: 3,
-            substitutions: vec![CellAnswer {
-                rune: "qsTea".to_owned(),
-                old: "qsTea.half".to_owned(),
-                new: "qsTea.full".to_owned(),
-                length: 1,
-                texts: vec![vec![0xE652]],
-                lefts: vec![(EDGE.to_owned(), EDGE.to_owned())],
-            }],
-            quiet: vec![QuietAnswer {
-                rune: "qsPea".to_owned(),
-                unattributed: None,
-                quiet_certificate: Some(vec![0x20, 0xE650]),
-                quiet: None,
-                certificate: None,
-            }],
-            joins: vec![found(None, Source::Candidate)],
-            witness_cells: vec![WitnessCellAnswer {
-                rune: "qsTea".to_owned(),
-                old: "qsTea.half.en-y5.en-ext-1".to_owned(),
-                new: "qsTea.half.en-y5".to_owned(),
-                text: vec![0xE653, 0xE67A, 0xE652],
-            }],
-            witness_quiet: vec![WitnessQuietAnswer {
-                rune: "qsPea".to_owned(),
-                text: vec![0xE650, 0x20],
-            }],
-        };
-        assert_eq!(
-            write_answer(&[answer]),
-            concat!(
-                "{\"format\":\"ams-review-scan-answer/2\",\"configs\":[{\"config\":\"ss03+ss05\",\"texts\":3,",
-                "\"substitutions\":[{\"rune\":\"qsTea\",\"old\":\"qsTea.half\",\"new\":\"qsTea.full\",\"length\":1,",
-                "\"texts\":[\"\\ue652\"],\"lefts\":[[\"#EDGE\",\"#EDGE\"]]}],",
-                "\"quiet\":[{\"rune\":\"qsPea\",\"unattributed\":null,\"quiet_certificate\":\" \\ue650\",\"quiet\":null,\"certificate\":null}],",
-                "\"joins\":[{\"text\":null,\"source\":\"candidate\"}],",
-                "\"witness_cells\":[{\"rune\":\"qsTea\",\"old\":\"qsTea.half.en-y5.en-ext-1\",\"new\":\"qsTea.half.en-y5\",\"text\":\"\\ue653\\ue67a\\ue652\"}],",
-                "\"witness_quiet\":[{\"rune\":\"qsPea\",\"text\":\"\\ue650 \"}]}]}\n"
-            )
-        );
-        assert_eq!(
-            write_answer(&[]),
-            "{\"format\":\"ams-review-scan-answer/2\",\"configs\":[]}\n"
-        );
     }
 
     fn whole_request() -> serde_json::Value {

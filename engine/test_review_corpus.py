@@ -1,4 +1,4 @@
-"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with the sweep binary (`ams-sweep review-corpus`), whose own tests (`engine/sweep-rs/tests/review_corpus.rs` and the unit tests under `engine/sweep-rs/src/`) cover what the build writes. Here: the request the caller writes, held through the crate's golden inputs to the golden corpus; the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; and the caller's strict reading of the answer. The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
+"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with the sweep binary (`ams-sweep review-corpus`), whose own tests (`engine/sweep-rs/tests/review_corpus.rs` and the unit tests under `engine/sweep-rs/src/`) cover what the build writes. Here: the request the caller writes, held through the crate's golden inputs to the golden corpus; the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
 
 The mini builds are made once a run (`build_once`): the accepted mini build, the edit that removes ·Tea's x-height entry extension, and a snapshot of the accepted build. Each case copies what it edits.
 """
@@ -20,7 +20,7 @@ import pytest
 from engine.pipeline import fixtures, output_sink, spec_load
 from engine.review import build, review_corpus, snapshot
 from engine.test_review_diff_units import _mini_build, _without_tea_extension
-from engine.tools import sweep_binary
+from engine.tools import memory_budget, sweep_binary
 from engine.tools.peak_rss import ReapedPeaks
 
 GOLDEN = Path(__file__).resolve().parent / "sweep-rs" / "tests" / "fixtures" / "review-corpus"
@@ -366,7 +366,7 @@ def test_a_binary_that_does_not_build_ends_the_command_line_with_its_failure(mon
         raise sweep_binary.SweepBuildError("cargo build failed")
 
     monkeypatch.setattr(review_corpus.sweep_binary, "ensure_built", failing)
-    monkeypatch.setattr(build.snapshot, "current", lambda: None)
+    monkeypatch.setattr(build.snapshot, "read_current", lambda: build.snapshot.Current(None, None))
     with pytest.raises(SystemExit, match="review.build: the sweep binary failed: cargo build failed"):
         build.main(["--out", str(tmp_path / "out"), "--new", str(GOLDEN / "new")])
 
@@ -407,3 +407,23 @@ def test_the_answer_is_read_strictly():
     ):
         with pytest.raises(review_corpus.CorpusAnswerError):
             review_corpus.read_answer(wrong, _PEAKS, 1)
+
+
+def test_the_width_is_the_cores_the_memory_allows_or_the_stated_one(monkeypatch):
+    """Unstated, the width is as many workers as the memory left after the reserve books at `REVIEW_SCAN_WORKER_BYTES`, capped at the cores; stated, it is the stated count floored at one, and a value that is not a count raises."""
+    monkeypatch.delenv("AMS_REVIEW_SCAN_THREADS", raising=False)
+    monkeypatch.setattr(memory_budget, "usable_cores", lambda: 8)
+    worker = review_corpus.REVIEW_SCAN_WORKER_BYTES
+    floor = memory_budget.RESERVE_FLOOR_BYTES
+    assert review_corpus.scan_threads(total_bytes=64_000_000_000) == 8
+    three_and_a_half = floor + 3 * worker + worker // 2
+    assert memory_budget.os_reserve_bytes(total_bytes=three_and_a_half) == floor
+    assert review_corpus.scan_threads(total_bytes=three_and_a_half) == 3
+    assert review_corpus.scan_threads(total_bytes=floor) == 1
+    monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "40")
+    assert review_corpus.scan_threads() == 40
+    monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "0")
+    assert review_corpus.scan_threads() == 1
+    monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "4 GB")
+    with pytest.raises(RuntimeError, match="AMS_REVIEW_SCAN_THREADS"):
+        review_corpus.scan_threads()

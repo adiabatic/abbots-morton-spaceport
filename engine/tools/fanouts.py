@@ -19,7 +19,6 @@ CYCLE = "engine/tools/artifact_cycle.py"
 DEEP_REPLAY = "engine/tools/deep_replay.py"
 DEEP_SWEEP = "engine/tools/deep_sweep.py"
 SWEEP_RUNNER = "engine/tools/sweep_runner.py"
-ACCEPT_SWEEP = "engine/review/accept_sweep.py"
 REVIEW_CORPUS = "engine/review/review_corpus.py"
 ROOT_CONFTEST = "conftest.py"
 
@@ -83,7 +82,7 @@ FANOUTS: tuple[Fanout, ...] = (
         overrides=("AMS_LIGATURE_OUTGOING_THREADS",),
     ),
     Fanout(
-        name="the candidate scan of the review corpus build, threads of its one `review-corpus` crate process (`review_corpus.build_corpus`), and of the accept's sweep, threads of one `review-scan` crate process (`review_scan.scan`): each thread shapes a run of one configuration's candidates or witnesses, or one group of its join rows, at a time",
+        name="the candidate scan of the review corpus build, threads of its one `review-corpus` crate process (`review_corpus.build_corpus`), and of the accept's sweep, threads of its one `accept-sweep` crate process (`accept_sweep.ensure`): each thread shapes a run of one configuration's candidates or witnesses, or one group of its join rows, at a time",
         width=(f"{REVIEW_CORPUS}:scan_threads", f"{CYCLE}:corpus_scan_threads"),
         constants=(f"{REVIEW_CORPUS}:REVIEW_SCAN_WORKER_BYTES", f"{CYCLE}:CORPUS_BUILD_BYTES"),
         overrides=("AMS_REVIEW_SCAN_THREADS",),
@@ -125,12 +124,6 @@ FANOUTS: tuple[Fanout, ...] = (
         pools=(f"{SWEEP_RUNNER}:run_units",),
         constants=(f"{CYCLE}:CONFORM_SWEEP_UNIT_BYTES", f"{CYCLE}:CORPUS_BUILD_BYTES", f"{CYCLE}:LAND_BYTES"),
         flags=(f"{GATES} --jobs",),
-    ),
-    Fanout(
-        name="the accept's window diffs: a spawn process per settlement configuration whose rules changed",
-        width=(f"{ACCEPT_SWEEP}:diff_width",),
-        pools=(f"{ACCEPT_SWEEP}:run_diffs",),
-        constants=(f"{ACCEPT_SWEEP}:WINDOW_DIFF_BYTES",),
     ),
     Fanout(
         name="a pytest `-n auto` pool, the font suite's or the engine suite's",

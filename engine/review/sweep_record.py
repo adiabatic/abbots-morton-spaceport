@@ -1,6 +1,6 @@
 """The record of the accept's sweep (`engine/review/accept_sweep.py`), which carries what the sweep finds to the corpus build.
 
-The accept writes it at `var/review/accept-sweep.json` (`RECORD_RELATIVE`, gitignored like the rest of `var/`): an `ams-review-accept-sweep/2` document holding the key it was swept for (`SweepKey`: the accepted snapshot's digest, the new build's tables' stamp, the new font's sha256, the corpus build's context and the sweep's method, `METHOD`), when it ran and what it cost, `configs`, every settled configuration's texts found, each as its code points the way a unit's `codepoints` writes them (an empty list where nothing was found), `changes`, what each text shows under its configuration, and `unwitnessed`, each cell change the window diff found that no witness and no corpus-build candidate shows, with the window that makes it.
+The sweep binary writes it, as the module doc of `engine/sweep-rs/src/accept_sweep.rs` specifies, at `var/review/accept-sweep.json` (`RECORD_RELATIVE`, gitignored like the rest of `var/`): an `ams-review-accept-sweep/2` document holding the key it was swept for (`SweepKey`: the accepted snapshot's digest, the new build's tables' stamp, the new font's sha256, the corpus build's context and the sweep's method, `METHOD`), when it ran and what it cost, its peaks among them (`peak_diff_bytes` and `peak_scan_bytes`, the sweep process's whole peak footprint once its window diffs and once its scan had run), `configs`, every settled configuration's texts found, each as its code points the way a unit's `codepoints` writes them (an empty list where nothing was found), `changes`, what each text shows under its configuration, and `unwitnessed`, each cell change the window diff found that no witness and no corpus-build candidate shows, with the window that makes it.
 
 A record applies to a build whose inputs give its key (`applicable`). The corpus build hands an applicable record's texts to the finder as candidates beside the certificates (`build.build_table_diff`), and the table-diff inputs fingerprint's `accept_sweep` component is the record's digest (`component`), or `NO_FINDS` when no record applies or the one that applies found nothing, since such a record adds no candidate. So the manifest says which record a corpus was built with, and a record with finds moves the component for the freshness check and `artifact_cycle.corpus_build_skippable` alike.
 """
@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -21,7 +20,7 @@ RECORD_FORMAT = "ams-review-accept-sweep/2"
 RECORD_RELATIVE = Path("var") / "review" / "accept-sweep.json"
 # The `accept_sweep` component of a corpus built with no record, or with one that found nothing: the digest of a fixed text, so the component is a hash like the others.
 NO_FINDS = hashlib.sha256(b"ams-review-accept-sweep: no finds").hexdigest()
-# How the sweep looks past the corpus build's context: the window diff's witnesses (`engine/review/window_diff.py`), beside the corpus build's own candidates. A change to what the diff or its witnesses find, or to which candidates count as showing a change already, bumps it, so no record of the old method answers for the new.
+# How the sweep looks past the corpus build's context: the window diff's witnesses (`engine/sweep-rs/src/window_diff.rs`), beside the corpus build's own candidates. A change to what the diff or its witnesses find, or to which candidates count as showing a change already, bumps it, so no record of the old method answers for the new.
 METHOD = "window-diff/2"
 # Letters of context around a changed letter that the corpus build's candidate scan puts in its texts, at most three letters with the letter itself, so every cycle pass builds the corpus in seconds: the context the corpus build asks the sweep binary for (`review_corpus.request_document`) and a record's key carries (`SweepKey.ordinary_context`). The accept's sweep shapes the window diff's witnesses beside these candidates, which reach whatever context a change needs.
 SWEEP_CONTEXT = 2
@@ -54,11 +53,6 @@ def key_for(
     return SweepKey(snapshot_digest, tables, font_sha256, ordinary_context, method)
 
 
-def encode(text: str) -> str:
-    """A text as its code points, colon-separated hex of at least four digits, the way a unit's `codepoints` writes them."""
-    return ":".join(f"{ord(character):04X}" for character in text)
-
-
 _CODEPOINT = re.compile(r"[0-9A-Fa-f]{1,6}")
 
 
@@ -67,7 +61,7 @@ def decode(codepoints: str) -> str:
 
 
 def _spells_a_text(codepoints: object) -> bool:
-    """Whether a `configs` entry spells a text a corpus build can take as a candidate: colon-separated hexadecimal code points (`encode`), at least one, none a surrogate, which no scan request can carry, or past Unicode."""
+    """Whether a `configs` entry spells a text a corpus build can take as a candidate: colon-separated hexadecimal code points, as a unit's `codepoints` writes them, at least one, none a surrogate, which no scan request can carry, or past Unicode."""
     if not isinstance(codepoints, str):
         return False
     values = codepoints.split(":")
@@ -77,7 +71,7 @@ def _spells_a_text(codepoints: object) -> bool:
 
 
 def read(path: Path) -> dict | None:
-    """The record at `path`, or None when there is no file there, it does not read, or it is not an `ams-review-accept-sweep/2` document, which includes one whose `configs` lists anything but texts `encode` writes, none empty and none holding a surrogate (`_spells_a_text`). The file's existence is asked first, so no file is opened when there is none."""
+    """The record at `path`, or None when there is no file there, it does not read, or it is not an `ams-review-accept-sweep/2` document, which includes one whose `configs` lists anything but colon-separated hexadecimal code points, none empty and none holding a surrogate (`_spells_a_text`). The file's existence is asked first, so no file is opened when there is none."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -174,39 +168,3 @@ def component_for(
         font_sha = None
     key = key_for(snapshot_digest(snapshot_record), tables, font_sha, ordinary_context, method)
     return component(applicable(path, key))
-
-
-def write(
-    path: Path,
-    key: SweepKey,
-    *,
-    ran_at: str,
-    cost: Mapping,
-    configs: Sequence[str],
-    finds: Mapping[str, Sequence[tuple[str, str]]],
-    unwitnessed: Sequence[Mapping[str, str]] = (),
-) -> dict:
-    """Write the record of a sweep over `key` to `path` through a staging file renamed into place, and return it. `finds` maps a configuration to its (text, change) pairs in order; every configuration of `configs` is listed, with an empty list where nothing was found. `unwitnessed` lists the cell changes no text shows, each as its configuration, its change and the window that makes it."""
-    listed = list(dict.fromkeys([*configs, *finds]))
-    record = {
-        "format": RECORD_FORMAT,
-        "key": key.record(),
-        "ran_at": ran_at,
-        "cost": dict(cost),
-        "configs": {
-            config: list(dict.fromkeys(encode(text) for text, _change in finds.get(config, ())))
-            for config in listed
-        },
-        "changes": [
-            {"config": config, "change": change, "text": encode(text)}
-            for config in listed
-            for text, change in finds.get(config, ())
-        ],
-        "unwitnessed": [dict(entry) for entry in unwitnessed],
-    }
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(f".{path.name}.partial")
-    staging.write_text(json.dumps(record, indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
-    os.replace(staging, path)
-    return record

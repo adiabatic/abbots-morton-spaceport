@@ -1,41 +1,62 @@
-"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), its window diff (`engine/review/window_diff.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; the window diff's refinement of deep slots, its witnesses and what it finds between two builds; the plan's request and the scan's finds, where a change shows only in a witness longer than the corpus build's sweep reaches; the merge's rules and order; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; the accept's flow around the sweep; and the window diffs' width.
+"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), which the sweep binary runs (`ams-sweep accept-sweep`, through `engine/review/snapshot_exec.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; a whole sweep with finds, held to its golden record, and the same sweep at the corpus build's own context, which finds nothing; the binary's spec request, its refusals and its failures; a caller that dies under each signal; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; and the accept's flow around the sweep. The crate's own tests (`engine/sweep-rs/src/accept_sweep.rs`, `window_diff.rs`, `review_scan.rs` and `engine/sweep-rs/tests/snapshot.rs`) cover the window diff, the scan's letters and witnesses, the merge and the record's form.
 
-The fonts and tables are real builds of the pipeline's mini fixture spec, as `engine/test_review_diff_units.py` builds them: the edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel. Its cell change shows in `·Day·Utter·Tea`, two letters of context from ·Tea, so the tests run the corpus build's sweep at a context of 0 or 1 to stand for a change only a longer context shows, and the window diff finds that text as the change's cheapest witness. A certificate of ·Tea's rules shows the change too, so the tests that need a change no corpus-build candidate shows scan without the certificates. The window diffs run in this process, and the scan in the sweep binary.
+The fonts and tables are real builds of the pipeline's mini fixture spec, as `engine/test_review_diff_units.py` builds them: the edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel. Its cell change shows in `·Day·Utter·Tea`, two letters of context from ·Tea, which a certificate of ·Tea's rules shows too. The bare builds are copies of the two whose windows heads hold no certificates (`_without_certificates`), so the corpus build's candidates at a context of 0 or 1 are ·Tea alone and miss the change, which only the window diff's witness `·Day·Utter·Tea` shows: they stand for a change only a longer context shows, and the sweep finds it.
 """
 
-import dataclasses
 import datetime
-import importlib.util
+import gzip
+import hashlib
 import json
 import os
 import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fingerprint, fixtures, kernel_io, run_build
-from engine.review import (
-    accept,
-    accept_sweep,
-    build,
-    review_scan,
-    snapshot,
-    status,
-    sweep_record,
-    table_diff,
-    window_diff,
-)
+from engine.pipeline import fingerprint, fixtures, kernel_io
+from engine.pipeline import table as table_module
+from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, status, sweep_record
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_review_diff_units import _mini_build, _without_tea_extension
-from engine.tools import memory_budget
+from engine.tools import sweep_binary
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC = fixtures.mini_spec()
 EDITED_SPEC = _without_tea_extension(fixtures.mini_spec())
-TEA = ""
-JUNCTION_TEXT = ""
+TEA = "\ue652"
+JUNCTION_TEXT = "\ue653\ue67a\ue652"
 CHANGE = "settlement qsTea: qsTea.half.en-y5.en-ext-1 -> qsTea.half.en-y5"
 CHANGED = ("default", "ss04", "ss05", "ss07")
 STAMP = "2026-11-26T09:00:00Z"
+# The record of the whole sweep of the bare builds at a context of 0, with what depends on the fonts' and tables' bytes left out (`_golden_form`); `engine/review/fixtures/README.md` says how a rewrite is checked.
+GOLDEN = REPO_ROOT / "engine" / "review" / "fixtures" / "accept-sweep" / "finds.json"
+
+
+def _without_certificates(build: Path) -> Path:
+    """Empty every rule's certificate in each configuration's head file of `build`, and record the new head file in its head, as a build commits a head file."""
+    for config in snapshot.SETTLED_CONFIGS:
+        head_file = table_module.windows_head_file(build, config)
+        marker, document = gzip.decompress(head_file.read_bytes()).rstrip(b"\n").split(b"\t", 1)
+        payload = json.loads(document)
+        payload["certificates"] = [[] for _ in payload["certificates"]]
+        raw = gzip.compress(
+            marker + b"\t" + json.dumps(payload, separators=(",", ":")).encode() + b"\n", mtime=0
+        )
+        head_file.unlink()
+        head_file.write_bytes(raw)
+        path = table_module.windows_head_path(build, config)
+        head = json.loads(path.read_text())
+        head["stamps"][table_module.HEAD_FILE_STAMP].update(
+            size=len(raw), sha256=hashlib.sha256(raw).hexdigest()
+        )
+        path.unlink()
+        path.write_text(json.dumps(head, indent=1) + "\n")
+    return build
 
 
 @pytest.fixture(scope="module")
@@ -48,6 +69,55 @@ def builds(tmp_path_factory):
     return accepted, edited, taken, home
 
 
+@pytest.fixture(scope="module")
+def bare(builds, tmp_path_factory):
+    """The bare builds and the accepted one's snapshot, current in a home of its own."""
+    accepted, edited, _taken, _home = builds
+    root = tmp_path_factory.mktemp("accept-sweep-bare")
+    bare_accepted = _without_certificates(Path(shutil.copytree(accepted, root / "accepted")))
+    bare_edited = _without_certificates(Path(shutil.copytree(edited, root / "edited")))
+    taken = snapshot.take(bare_accepted, root / "home", spec=SPEC)
+    return bare_accepted, bare_edited, taken, root / "home"
+
+
+def write_record(
+    path: Path,
+    key: sweep_record.SweepKey,
+    *,
+    ran_at: str,
+    cost: Mapping,
+    configs: Sequence[str],
+    finds: Mapping[str, Sequence[tuple[str, str]]],
+    unwitnessed: Sequence[Mapping[str, str]] = (),
+) -> dict:
+    """Write a record of the accept's sweep over `key` at `path`, as the sweep binary writes one (the module doc of `engine/sweep-rs/src/accept_sweep.rs`), and return it: `finds` maps a configuration to its (text, change) pairs in order, and every configuration of `configs` is listed, with an empty list where nothing was found."""
+
+    def encode(text: str) -> str:
+        return ":".join(f"{ord(character):04X}" for character in text)
+
+    listed = list(dict.fromkeys([*configs, *finds]))
+    record = {
+        "format": sweep_record.RECORD_FORMAT,
+        "key": key.record(),
+        "ran_at": ran_at,
+        "cost": dict(cost),
+        "configs": {
+            config: list(dict.fromkeys(encode(text) for text, _change in finds.get(config, ())))
+            for config in listed
+        },
+        "changes": [
+            {"config": config, "change": change, "text": encode(text)}
+            for config in listed
+            for text, change in finds.get(config, ())
+        ],
+        "unwitnessed": [dict(entry) for entry in unwitnessed],
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    return record
+
+
 def _shards(out: Path, manifest: dict) -> dict[str, bytes]:
     return {part: (out / part).read_bytes() for meta in manifest["classes"] for part in meta["shards"]}
 
@@ -56,28 +126,8 @@ def _units(out: Path, manifest: dict) -> list[dict]:
     return [unit for part in _shards(out, manifest) for unit in json.loads((out / part).read_text())]
 
 
-def _stripped(work: accept_sweep.Plan) -> accept_sweep.Plan:
-    """The plan with no certificate in its request, so the change stands for one no corpus-build candidate shows."""
-    return dataclasses.replace(
-        work,
-        configs=[
-            dataclasses.replace(
-                config,
-                letters=tuple(dataclasses.replace(letter, certificates=()) for letter in config.letters),
-            )
-            for config in work.configs
-        ],
-    )
-
-
-def _without_certificates(work: accept_sweep.Plan) -> review_scan.ReviewScan:
-    """Run the plan's scan with no certificates (`_stripped`)."""
-    return accept_sweep.run_scan(_stripped(work))
-
-
-def _diffs_in_process(accepted, tables, configs):
-    """Run the window diffs here, as the pool would."""
-    return {config: window_diff.diff_config(accepted.windows, Path(tables), config) for config in configs}
+def _quiet(**keywords):
+    return accept_sweep.ensure(say=lambda _line: None, threads=1, **keywords)
 
 
 # --- the context parameter ------------------------------------------------------------
@@ -88,7 +138,7 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
     _accepted, edited, taken, _home = builds
     plain = build.build_table_diff(tmp_path / "plain", taken.directory, edited, spec=EDITED_SPEC)
     stray = tmp_path / "stray.json"
-    sweep_record.write(
+    write_record(
         stray,
         sweep_record.SweepKey(
             "0" * 64, "fp-edited", "0" * 64, sweep_record.SWEEP_CONTEXT, sweep_record.METHOD
@@ -110,297 +160,259 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
     assert _shards(tmp_path / "named", named) == _shards(tmp_path / "plain", plain)
 
 
-def test_the_changed_letters_are_the_ones_the_corpus_build_finds_units_for(builds, tmp_path):
-    """The letters `changed_letters` reads off each configuration's row diff are the ones the corpus build finds units for: ·Tea under every configuration whose ·Tea is half at the x-height, where the corpus holds its cell change, and under ss03 only in its provenance."""
-    _accepted, edited, taken, _home = builds
-    diffs = list(table_diff.config_diffs(taken, edited, lambda: EDITED_SPEC))
-    assert [diff.config for diff in diffs] == ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"]
-    letters = {diff.config: accept_sweep.changed_letters(diff.settlement) for diff in diffs}
-    assert {config: sorted(changed) for config, (changed, _prov) in letters.items() if changed} == {
-        config: ["qsTea"] for config in CHANGED
-    }
-    assert letters["ss03"] == ({}, {"qsTea"})
-    manifest = build.build_table_diff(tmp_path / "out", taken.directory, edited, spec=EDITED_SPEC)
-    cells = [unit for unit in _units(tmp_path / "out", manifest) if "settlement qsTea:" in unit["row_key"]]
-    assert [unit["configs"] for unit in cells] == [list(CHANGED)]
-
-
-def test_a_configuration_turns_on_its_features():
-    assert accept_sweep.features_for("default") == {}
-    assert accept_sweep.features_for("ss03") == {"ss03": True}
-    assert accept_sweep.features_for("ss02+ss03+ss05") == {"ss02": True, "ss03": True, "ss05": True}
-
-
-def test_the_scan_letters_spell_their_runes_and_hold_their_certificates_shortest_first():
-    """A letter is its rune, the text it spells, a ligature's being its components' (`spelling`), or None for a label no rune spells, and its rules' certificates in either table, shortest first, a rule with no certificate left out; the letters keep the order they are asked for."""
-    pea, may, day, utter = "\ue650", "\ue665", "\ue653", "\ue67a"
-    assert accept_sweep.spelling(SPEC, "qsTea.noentry") == (0xE652,)
-    assert accept_sweep.spelling(SPEC, "qsDay_qsUtter") == (0xE653, 0xE67A)
-    assert accept_sweep.spelling(SPEC, "qsNowhere") is None
-    letters = accept_sweep.scan_letters(
-        SPEC,
-        ["qsMay", "qsNowhere"],
-        [("qsMay.loop", tuple(map(ord, pea + may))), ("qsMay.half", ())],
-        [("qsMay.loop.ex-y5", tuple(map(ord, day + utter))), ("qsOy.sole", (0xE679,))],
-    )
-    assert letters == (
-        review_scan.ScanLetter("qsMay", may, (pea + may, day + utter)),
-        review_scan.ScanLetter("qsNowhere", None, ()),
-    )
-
-
-def test_the_scan_letters_are_the_ones_the_corpus_builds_finder_scans():
-    """The letters the accept's sweep scans for a changed configuration (`changed_letters`, then `scan_letters`) are the ones the corpus build's finder queues for it (`Finder::add_config` in `engine/sweep-rs/src/review_units.rs`), which `sweep_record.METHOD` rests on. Both sides are held to the files `engine/sweep-rs/tests/fixtures/make_review_units.py` writes: here, the letters this side reads off its table-diff answer line, decoded as `table_diff.config_diffs` decodes one, over the mini spec, are its `letters.json`, its spec dump is the mini spec's, and every file is what the writer writes now; the crate's test holds the finder to the same `letters.json` over the same line and dump."""
-    path = Path(__file__).resolve().parent / "sweep-rs" / "tests" / "fixtures" / "make_review_units.py"
-    loader = importlib.util.spec_from_file_location("make_review_units", path)
-    assert loader is not None and loader.loader is not None
-    writer = importlib.util.module_from_spec(loader)
-    loader.loader.exec_module(writer)
+def test_the_finders_fixtures_are_what_their_writer_writes():
+    """The crate holds the corpus build's finder and the accept's sweep's reading of the table diff to the letters of `letters.json` (`Finder::add_config` in `engine/sweep-rs/src/review_units.rs` and `scan_letters` in `engine/sweep-rs/src/accept_sweep.rs`), over the answer line and spec dump `engine/sweep-rs/tests/fixtures/make_review_units.py` writes; those two files are what the writer writes now, the dump the mini spec's."""
+    path = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "make_review_units.py"
+    loader = importlib_spec(path)
     directory = path.parent / "review-units"
-    written = writer.files()
-    assert sorted(entry.name for entry in directory.iterdir()) == sorted(written)
+    written = loader.files()
+    assert sorted(entry.name for entry in directory.iterdir()) == sorted([*written, "letters.json"])
     for name, data in written.items():
         assert (directory / name).read_bytes() == data, f"{name} is not what {path.name} writes"
-    record = table_diff._config_line(table_diff._json_line((directory / "changed-config.json").read_bytes()))
-    diff = table_diff._config_diff(record["config"], record, held=True)
-    changed, _provenance = accept_sweep.changed_letters(diff.settlement)
-    letters = accept_sweep.scan_letters(SPEC, changed, diff.old_certificates, diff.new_certificates)
-    assert [
-        {
-            "rune": letter.rune,
-            "spelling": None if letter.word is None else [ord(point) for point in letter.word],
-            "certificates": [[ord(point) for point in text] for text in letter.certificates],
-        }
-        for letter in letters
-    ] == json.loads((directory / "letters.json").read_text(encoding="utf-8"))
     assert (directory / "spec.json").read_bytes() == kernel_io.spec_bytes(SPEC)
 
 
-# --- the window diff -----------------------------------------------------------------
+def importlib_spec(path: Path):
+    import importlib.util
+
+    loader = importlib.util.spec_from_file_location(path.stem, path)
+    assert loader is not None and loader.loader is not None
+    module = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(module)
+    return module
 
 
-def _rows(*rows: tuple[str, str, str]) -> dict[tuple[bytes, bytes], bytes]:
-    return {(right3.encode(), right4.encode()): outcome.encode() for right3, right4, outcome in rows}
+# --- the whole sweep ------------------------------------------------------------------
 
 
-def test_a_group_is_compared_at_the_tokens_either_side_splits_by():
-    """A group one side leaves unsplit (`#NA`) and the other splits by a class and a token compares at each concrete token either side names and at a token neither names: here the class member `a` and the token `c` moved, `b` did not, and a token neither names takes both sides' `#NA` rows."""
-    tokens = window_diff.Tokens({b"#Cab": frozenset({b"a", b"b"})})
-    old = _rows(("#NA", "#NA", "x"))
-    new = _rows(("#Cab", "#NA", "y"), ("c", "#NA", "z"), ("#NA", "#NA", "x"))
-    assert window_diff.compare_group(old, new, tokens) == [
-        (b"a", window_diff.ANY, b"x", b"y"),
-        (b"b", window_diff.ANY, b"x", b"y"),
-        (b"c", window_diff.ANY, b"x", b"z"),
-    ]
-    split = _rows(("a", "#EDGE", "x"), ("a", "#NA", "w"), ("#NA", "#NA", "v"))
-    unsplit = _rows(("a", "#NA", "w"), ("#NA", "#NA", "v"))
-    assert window_diff.compare_group(unsplit, split, tokens) == [(b"a", b"#EDGE", b"w", b"x")]
-    assert window_diff.compare_group(split, split, tokens) == []
-    with pytest.raises(ValueError, match="neither head defines"):
-        window_diff.compare_group(_rows(("#Cgone", "#NA", "x")), old, tokens)
+def _golden_form(record: dict) -> dict:
+    """A record with what depends on the fonts' and tables' bytes, or on the run, left out: when it ran, its times and peaks, and the snapshot's digest and the font's sha256 in its key."""
+    form = json.loads(json.dumps(record))
+    form.pop("ran_at")
+    for field in ("diff_seconds", "seconds", "peak_diff_bytes", "peak_scan_bytes"):
+        form["cost"][field] = 0
+    form["key"]["snapshot"] = form["key"]["font"] = None
+    return form
 
 
-def test_a_witness_is_the_cheapest_path_to_its_window_s_left_cell_and_next_token():
-    """(left, input, right1) -> outcome edges make the states: `B` settles to `B.x` before `C` only after `A`, which a boundary may precede, so the witness of a `C` window after `B.x` is `A B C` and its rights; one after the edge or a boundary is the window alone."""
-    witnesses = window_diff.Witnesses()
-    witnesses.add(b"#EDGE", b"A", b"B", [b"A.x"])
-    witnesses.add(b"space", b"A", b"B", [b"A.x"])
-    witnesses.add(b"A.x", b"B", b"C", [b"B.x"])
-    witnesses.add(b"#EDGE", b"B", b"C", [b"B.y"])
-    tokens = window_diff.Tokens({})
-    witnesses.solve(tokens)
-    assert witnesses.prefix(b"B.x", b"C") == (2, [b"A", b"B"])
-    assert witnesses.prefix(b"B.y", b"C") == (1, [b"B"])
-    assert witnesses.prefix(b"B.x", b"D") is None
-    assert witnesses.prefix(b"space", b"C") == (1, [b"space"])
-    window = (b"C", b"B.x", b"D", b"#EDGE", window_diff.ANY, window_diff.ANY)
-    assert window_diff._witness(witnesses, tokens, window) == (4, ("A", "B", "C", "D"))
-
-
-def test_the_window_diff_finds_the_change_and_witnesses_it_with_the_text_that_shows_it(builds):
-    """Between the accepted and the edited mini builds the diff finds ·Tea's one cell change under the configurations its rules changed in, and its cheapest witness spells `·Day·Utter·Tea`; between a build and itself it finds nothing."""
-    accepted, edited, taken, _home = builds
-    for config in CHANGED:
-        found = window_diff.diff_config(taken.windows, edited, config)
-        assert [(cell.input, cell.old, cell.new) for cell in found.cells] == [
-            ("qsTea", "qsTea.half.en-y5.en-ext-1", "qsTea.half.en-y5")
-        ]
-        (cell,) = found.cells
-        assert cell.windows == found.windows > 0 and found.differing > 0
-        assert 1 <= len(cell.witnesses) <= window_diff.WITNESS_WINDOWS
-        assert window_diff.spell(EDITED_SPEC, cell.witnesses[0]) == JUNCTION_TEXT
-    same = window_diff.diff_config(taken.windows, accepted, "default")
-    assert same.cells == () and same.differing == 0 and same.one_sided == 0
-
-
-def test_a_witness_spells_boundaries_ligatures_and_locked_inputs():
-    assert window_diff.spell(
-        SPEC, ("uni200C", "qsTea.noentry", "qsDay_qsUtter", "space", "periodcentered")
-    ) == ("\u200c\ue652\ue653\ue67a \u00b7")
-    assert window_diff.spell(SPEC, ("qsNowhere",)) is None
-
-
-# --- the scan -----------------------------------------------------------------------
-
-
-def _plan(builds, ordinary_context: int) -> accept_sweep.Plan:
-    _accepted, edited, taken, _home = builds
-    return accept_sweep.plan(
-        taken, edited, spec=EDITED_SPEC, ordinary_context=ordinary_context, diff=_diffs_in_process
+def test_a_sweep_finds_a_change_only_a_witness_shows_and_writes_its_golden_record(bare, tmp_path):
+    """·Tea's cell change shows only after ·Day+Utter, two letters to its left, and the bare builds hold no certificate that shows it, so at a corpus-build context of 0 the binary's sweep finds it in the witness `·Day·Utter·Tea` under every configuration whose rules changed, and writes the golden record; a second run answers with the record and sweeps nothing. At a context of 2 the corpus build's own sweep makes that text, so the candidates show the change and the sweep finds nothing."""
+    _accepted, edited, taken, home = bare
+    said: list[str] = []
+    found = accept_sweep.ensure(
+        store=tmp_path / "store.json",
+        tables=edited,
+        home=home,
+        spec=EDITED_SPEC,
+        ordinary_context=0,
+        threads=2,
+        say=said.append,
     )
-
-
-CELL = ("qsTea", "qsTea.half.en-y5.en-ext-1", "qsTea.half.en-y5")
-
-
-def test_a_change_only_a_witness_shows_is_found_with_its_shortest_witness(builds):
-    """·Tea's cell change shows only after ·Day+Utter, two letters to its left, so at a corpus-build context of 0 or 1, scanned without the certificates, it is found in the witness `·Day·Utter·Tea` under every configuration whose rules changed. At a context of 2 the corpus build's own sweep makes that text, so it is no witness, the candidates show the change, and nothing is found."""
-    for ordinary in (0, 1):
-        work = _stripped(_plan(builds, ordinary))
-        assert all(JUNCTION_TEXT in letter.witnesses for config in work.configs for letter in config.letters)
-        scanned = accept_sweep.run_scan(work)
-        assert all(answer.substitutions == () for answer in scanned.answers)
-        assert accept_sweep.merge_finds(scanned.answers) == {
-            config: [accept_sweep.SweepFind(JUNCTION_TEXT, CHANGE)] for config in CHANGED
-        }
-    work = _stripped(_plan(builds, 2))
-    assert all(JUNCTION_TEXT not in letter.witnesses for config in work.configs for letter in config.letters)
-    scanned = accept_sweep.run_scan(work)
-    assert all(
-        CELL in {(cell.rune, cell.old, cell.new) for cell in answer.substitutions}
-        for answer in scanned.answers
+    assert found.swept and found.path == tmp_path / sweep_record.RECORD_RELATIVE
+    record = found.record
+    assert record is not None and record == json.loads(found.path.read_text())
+    assert sweep_record.changes(record) == [CHANGE] and sweep_record.unwitnessed(record) == []
+    assert {config: values for config, values in record["configs"].items() if values} == {
+        config: ["E653:E67A:E652"] for config in CHANGED
+    }
+    assert record["key"]["snapshot"] == taken.digest and record["key"]["ordinary_context"] == 0
+    assert record["cost"]["threads_asked"] == 2
+    assert _golden_form(record) == json.loads(GOLDEN.read_text())
+    assert all(line.startswith("accept sweep: ") for line in said) and len(said) == 3
+    assert "found 1 change the corpus build's candidates do not show" in said[-1]
+    again = _quiet(
+        store=tmp_path / "store.json", tables=edited, home=home, spec=EDITED_SPEC, ordinary_context=0
     )
-    assert accept_sweep.merge_finds(scanned.answers) == {config: [] for config in CHANGED}
+    assert (again.swept, again.record) == (False, record)
+    wide = _quiet(store=tmp_path / "wide.json", tables=edited, home=home, spec=EDITED_SPEC)
+    assert wide.swept and wide.record is not None and not sweep_record.has_finds(wide.record)
+    assert wide.record["cost"]["letters"] == len(CHANGED)
 
 
-def test_a_certificate_that_shows_the_change_makes_it_no_find(builds):
-    """The corpus build shapes the letter's certificates too, so a change one of them shows is shown already, however long the certificate and however short the context."""
-    scanned = accept_sweep.run_scan(_plan(builds, 0))
-    assert all(
-        CELL in {(cell.rune, cell.old, cell.new) for cell in answer.substitutions}
-        for answer in scanned.answers
+def test_a_certificate_that_shows_the_change_makes_it_no_find(builds, tmp_path):
+    """The corpus build shapes each changed letter's certificates too, and a certificate of ·Tea's rules in the builds that keep theirs holds `·Day·Utter·Tea`, so at a context of 0 the change is shown already and the sweep, whose witnesses show it too, finds nothing."""
+    _accepted, edited, _taken, home = builds
+    found = _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC, ordinary_context=0)
+    assert found.swept and found.record is not None and not sweep_record.has_finds(found.record)
+    assert found.record["cost"]["letters"] == len(CHANGED) and found.record["cost"]["witnesses"] > 0
+    assert sweep_record.unwitnessed(found.record) == []
+
+
+def test_a_sweep_of_another_checkouts_store_asks_for_the_spec_only_when_a_rule_changed(
+    bare, tmp_path, monkeypatch
+):
+    """With no spec at hand, for a store outside this checkout, the binary answers that it needs one when a settlement row changed, and `ensure` dumps the store's spec once and asks again; with no rule changed it never asks."""
+    accepted, edited, _taken, home = bare
+    dumped: list[Path] = []
+    real = snapshot_exec.write_spec
+
+    def write_spec(spec, repo_root, path):
+        dumped.append(path)
+        return real(EDITED_SPEC, repo_root, path)
+
+    monkeypatch.setattr(snapshot_exec, "write_spec", write_spec)
+    found = _quiet(
+        store=tmp_path / "s.json",
+        tables=edited,
+        home=home,
+        repo_root=tmp_path / "elsewhere",
+        ordinary_context=0,
     )
-    assert accept_sweep.merge_finds(scanned.answers) == {config: [] for config in CHANGED}
+    assert len(dumped) == 1 and found.swept and sweep_record.has_finds(found.record)
+    dumped.clear()
+    same = _quiet(store=tmp_path / "same.json", tables=accepted, home=home, repo_root=tmp_path / "elsewhere")
+    assert dumped == [] and same.swept and same.record is not None and same.record["cost"]["letters"] == 0
 
 
-def test_the_plan_diffs_each_changed_configuration_and_carries_its_letters_witnesses(builds):
-    """The plan's request is the corpus build's letters under each configuration whose rules changed, ·Tea with its certificates, carrying the witnesses the window diff made for its cell change, shortest first, beyond what the corpus build's sweep makes."""
-    _accepted, edited, taken, _home = builds
-    planned = _plan(builds, 0)
-    assert list(planned.diffs) == list(CHANGED)
-    assert [
-        (config.config, [(letter.rune, letter.word) for letter in config.letters])
-        for config in planned.configs
-    ] == [(config, [("qsTea", TEA)]) for config in CHANGED]
-    assert all(
-        letter.certificates and letter.witnesses[0] == JUNCTION_TEXT
-        for config in planned.configs
-        for letter in config.letters
+def test_a_sweep_with_nothing_to_sweep_answers_none_or_a_record_that_found_nothing(builds, tmp_path):
+    """With no current snapshot, and with a build whose font is missing, there is nothing to sweep and no record; with a build whose rules did not change the record found nothing and diffed and shaped nothing; and with `run` unset only a record that answers is read."""
+    accepted, edited, _taken, home = builds
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    said: list[str] = []
+    none = accept_sweep.ensure(
+        store=tmp_path / "a.json", tables=edited, home=empty, spec=EDITED_SPEC, say=said.append
     )
-    assert (planned.before, planned.after) == (str(taken.font), str(edited / "Senior-Regular.otf"))
-    assert planned.letters == len(CHANGED) and planned.witnesses >= len(CHANGED)
+    assert (none.record, none.swept) == (None, False) and "no snapshot is current under" in said[0]
+    fontless = Path(shutil.copytree(accepted, tmp_path / "fontless"))
+    (fontless / snapshot.FONT_NAME).unlink()
+    missing = _quiet(store=tmp_path / "b.json", tables=fontless, home=home, spec=SPEC)
+    assert (missing.record, missing.swept) == (None, False)
+    same = _quiet(store=tmp_path / "c.json", tables=accepted, home=home, spec=SPEC)
+    assert same.swept and same.record is not None and same.record["cost"]["letters"] == 0
+    idle = _quiet(store=tmp_path / "idle" / "d.json", tables=edited, home=home, spec=EDITED_SPEC, run=False)
+    assert (idle.record, idle.swept) == (None, False) and not (tmp_path / "idle").exists()
 
 
-def test_a_scan_width_that_is_no_count_is_the_sweeps_error(monkeypatch):
-    """An `AMS_REVIEW_SCAN_THREADS` that states no width makes the scan a `SweepError`, which the accept prints as a refusal, before anything is opened."""
+def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_path, monkeypatch):
+    """A current snapshot that does not read ends the sweep with `SweepError` and the binary's message; a scan width that is no count, a spec that does not load once the binary asks for it, and a binary that does not build or crashes are `SweepError`s too, which the accept prints as one refusal."""
+    accepted, edited, taken, good = builds
+    home = tmp_path / "home"
+    shutil.copytree(taken.directory, home / taken.directory.name)
+    (home / snapshot.CURRENT_NAME).write_text(taken.directory.name + "\n")
+    (home / taken.directory.name / snapshot.FONT_NAME).write_bytes(b"not a font")
+    with pytest.raises(
+        accept_sweep.SweepError, match="Senior-Regular.otf is not the file snapshot.json records"
+    ):
+        _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
     monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "4 GB")
-    with pytest.raises(accept_sweep.SweepError, match="AMS_REVIEW_SCAN_THREADS"):
-        accept_sweep.run_scan(accept_sweep.Plan())
+    with pytest.raises(
+        accept_sweep.SweepError, match="the accept sweep's scan has no width: AMS_REVIEW_SCAN_THREADS"
+    ):
+        accept_sweep.ensure(
+            store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC, say=lambda _line: None
+        )
+    monkeypatch.delenv("AMS_REVIEW_SCAN_THREADS")
+
+    def refuse(*_arguments, **_keywords):
+        raise ValueError("a rune file that does not read")
+
+    monkeypatch.setattr(snapshot_exec, "load_spec", refuse)
+    with pytest.raises(
+        accept_sweep.SweepError, match="^the spec does not load: a rune file that does not read$"
+    ):
+        _quiet(store=tmp_path / "s.json", tables=edited, home=good, repo_root=tmp_path)
+    assert not (tmp_path / sweep_record.RECORD_RELATIVE).exists()
+
+    def no_build():
+        raise sweep_binary.SweepBuildError("the sweep binary did not build (cargo exited 101):\nerror[E0308]")
+
+    monkeypatch.setattr(sweep_binary, "ensure_built", no_build)
+    with pytest.raises(
+        accept_sweep.SweepError, match="^the accept sweep cannot run: the sweep binary did not build"
+    ):
+        _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
+    stand_in = tmp_path / "ams-sweep"
+    stand_in.write_text("#!/bin/sh\nkill -SEGV $$\n")
+    stand_in.chmod(0o755)
+    monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
+    monkeypatch.setattr(sweep_binary, "BINARY", stand_in)
+    with pytest.raises(
+        accept_sweep.SweepError,
+        match="^the accept sweep cannot run: the sweep binary exited -11 on accept-sweep",
+    ):
+        _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
 
 
-def test_a_witness_the_corpus_builds_sweep_makes_is_no_witness():
-    """A witness that holds the spelling with no more than the context's symbols around it is a text of the corpus build's sweep, so it is left out; one longer, or one without the spelling, stays, shortest first."""
-    witnesses = {"T", "aT", "Tb", "aTb", "xyz", "abTcd"}
-    assert accept_sweep._beyond_the_sweep(witnesses, "T", 1) == ("aTb", "xyz", "abTcd")
-    assert accept_sweep._beyond_the_sweep(witnesses, "T", 2) == ("xyz", "abTcd")
+# A caller of the sweep, a process of its own, held as the binary reads the build's font to key the record: the font is a FIFO no one writes. It starts from the dispositions a run started from a terminal inherits, because a suite run inside a detached pass inherits SIGHUP ignored from its `nohup`, and a caller that ignored the test's SIGHUP would never die.
+_CALLER = """
+import signal
+import sys
+from pathlib import Path
+from engine.review import accept_sweep
+from engine.test_review_diff_units import _without_tea_extension
+from engine.pipeline import fixtures
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+tables, home, record = (Path(argument) for argument in sys.argv[1:])
+accept_sweep.ensure(store=record, tables=tables, home=home, record_path=record, spec=_without_tea_extension(fixtures.mini_spec()), threads=1)
+"""
 
 
-def test_a_build_with_no_changed_letter_plans_no_diff_and_no_scan(builds):
-    accepted, _edited, taken, _home = builds
-    planned = accept_sweep.plan(
-        taken, accepted, spec=SPEC, diff=lambda *_args: pytest.fail("a window diff with no changed letter")
+def _running(pid: int) -> bool:
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+@pytest.mark.parametrize(
+    "stop", [signal.SIGTERM, signal.SIGHUP, signal.SIGKILL], ids=["sigterm", "sighup", "sigkill"]
+)
+def test_a_caller_that_dies_stops_the_sweep_before_its_record(builds, tmp_path, stop):
+    """A caller stopped by SIGTERM, SIGHUP or SIGKILL, as a stopped accept or pass stops it, takes the binary down with it: the binary's lifeline closes with the caller (`snapshot_exec.run`), and it exits within seconds with no record written, so no sweep goes on for a caller that is gone."""
+    _accepted, edited, _taken, home = builds
+    tables = Path(shutil.copytree(edited, tmp_path / "build"))
+    held = tables / snapshot.FONT_NAME
+    held.unlink()
+    os.mkfifo(held)
+    record = tmp_path / "accept-sweep.json"
+    caller = subprocess.Popen(
+        [sys.executable, "-c", _CALLER, str(tables), str(home), str(record)],
+        cwd=REPO_ROOT,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
-    assert planned == accept_sweep.Plan() and planned.letters == 0
-
-
-def test_a_change_no_text_shows_is_unwitnessed():
-    found = window_diff.ConfigDiff(
-        "default",
-        1,
-        1,
-        0,
-        2,
-        (
-            window_diff.CellFind("qsTea", "qsTea.a", "qsTea.b", 1, ("qsTea", "#EDGE", "qsIt"), ()),
-            window_diff.CellFind("qsIt.noentry", "qsIt.c", "qsIt.d", 1, ("qsIt.noentry", "uni200C"), ()),
-        ),
-        0.0,
-    )
-    shown = _answer("default", witness_cells=(review_scan.WitnessCell("qsTea", "qsTea.a", "qsTea.b", "T"),))
-    assert accept_sweep.unwitnessed({"default": found}, [shown]) == [
-        {"config": "default", "change": "settlement qsIt: qsIt.c -> qsIt.d", "window": "qsIt.noentry uni200C"}
-    ]
-    seen = _answer("default", substitutions=(_cell("qsIt", "qsIt.c", "qsIt.d"),))
-    assert accept_sweep.unwitnessed({"default": found}, [shown, seen]) == []
-
-
-# --- the merge ------------------------------------------------------------------------
-
-
-def _cell(rune: str, old: str, new: str) -> review_scan.ScanCell:
-    return review_scan.ScanCell(rune, old, new, 1, ("X",), (("#EDGE", "#EDGE"),))
-
-
-def _quiet(rune: str, unattributed: str | None = None) -> review_scan.ScanQuiet:
-    return review_scan.ScanQuiet(rune, unattributed, None, None, None)
-
-
-def _answer(config, *, substitutions=(), quiet=(), witness_cells=(), witness_quiet=()):
-    return review_scan.ScanAnswer(config, 10, substitutions, quiet, witness_cells, witness_quiet)
-
-
-def test_the_merge_keeps_what_no_candidate_shows_shortest_text_first():
-    """A witness cell stands where no candidate's substitution shows the change. A quiet witness stands only for a letter with a quiet record, which no candidate's substitution names, whose record holds no candidate whose ink differs with every glyph name alike, and that no standing cell change names."""
-    one = review_scan.WitnessCell("qsTea", "qsTea.a", "qsTea.b", "aaaT")
-    two = review_scan.WitnessCell("qsIt", "qsIt.a", "qsIt.b", "abIT")
-    shown = review_scan.WitnessCell("qsIt", "qsIt.c", "qsIt.d", "AAAA")
-    answers = [
-        _answer(
-            "default",
-            substitutions=(_cell("qsIt", "qsIt.c", "qsIt.d"),),
-            quiet=(_quiet("qsTea"), _quiet("qsAh")),
-            witness_cells=(shown, two, one),
-            witness_quiet=(("qsAh", "xAyz"),),
-        ),
-        _answer("ss03", quiet=(_quiet("qsAh"),), witness_quiet=(("qsAh", "qAqq"),)),
-        _answer("ss04", quiet=(_quiet("qsAh", "A"),), witness_quiet=(("qsAh", "qAqq"),)),
-        _answer(
-            "ss05", substitutions=(_cell("qsAh", "qsAh.x", "qsAh.y"),), witness_quiet=(("qsAh", "qAqq"),)
-        ),
-        _answer(
-            "ss07",
-            quiet=(_quiet("qsAh"),),
-            witness_cells=(review_scan.WitnessCell("qsAh", "qsAh.a", "qsAh.b", "AAAA"),),
-            witness_quiet=(("qsAh", "qA"),),
-        ),
-    ]
-    merged = accept_sweep.merge_finds(answers)
-    assert merged == accept_sweep.merge_finds(reversed(answers))
-    assert [(entry.text, entry.change) for entry in merged["default"]] == [
-        ("aaaT", "settlement qsTea: qsTea.a -> qsTea.b"),
-        ("abIT", "settlement qsIt: qsIt.a -> qsIt.b"),
-        ("xAyz", "quiet qsAh"),
-    ]
-    assert [(entry.text, entry.change) for entry in merged["ss03"]] == [("qAqq", "quiet qsAh")]
-    assert merged["ss04"] == [] and merged["ss05"] == []
-    assert [entry.change for entry in merged["ss07"]] == ["settlement qsAh: qsAh.a -> qsAh.b"]
+    binary: int | None = None
+    try:
+        deadline = time.monotonic() + 120
+        while binary is None:
+            assert caller.poll() is None, "the caller ended before the binary held"
+            assert time.monotonic() < deadline, "the binary never started"
+            found = subprocess.run(
+                ["pgrep", "-P", str(caller.pid), "-f", "ams-sweep accept-sweep"],
+                capture_output=True,
+                text=True,
+            ).stdout.split()
+            binary = int(found[0]) if found else None
+            time.sleep(0.05)
+        time.sleep(1.0)
+        assert _running(binary)
+        os.kill(caller.pid, stop)
+        try:
+            caller.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pytest.fail("the caller outlived its stop signal")
+        deadline = time.monotonic() + 10
+        while _running(binary):
+            assert time.monotonic() < deadline, "the binary outlived its caller"
+            time.sleep(0.05)
+        assert not record.exists() and not list(tmp_path.glob(".*.partial"))
+    finally:
+        if caller.poll() is None:
+            caller.kill()
+            caller.wait()
+        if binary is not None and _running(binary):
+            os.kill(binary, signal.SIGKILL)
 
 
 # --- the record -----------------------------------------------------------------------
 
 
 def _key(**changes) -> sweep_record.SweepKey:
+    import dataclasses
+
     return dataclasses.replace(
         sweep_record.SweepKey("d" * 64, "tables", "f" * 64, 0, sweep_record.METHOD), **changes
     )
@@ -412,7 +424,7 @@ def test_a_record_applies_only_to_the_inputs_it_was_swept_for(tmp_path):
         sweep_record.applicable(path, _key()) is None
         and sweep_record.component(None) == sweep_record.NO_FINDS
     )
-    record = sweep_record.write(
+    record = write_record(
         path,
         _key(),
         ran_at=STAMP,
@@ -439,9 +451,9 @@ def test_a_record_applies_only_to_the_inputs_it_was_swept_for(tmp_path):
 
 def test_the_component_is_the_records_finds_and_the_fixed_value_for_none(tmp_path):
     path = tmp_path / "accept-sweep.json"
-    empty = sweep_record.write(path, _key(), ran_at=STAMP, cost={}, configs=("default",), finds={})
+    empty = write_record(path, _key(), ran_at=STAMP, cost={}, configs=("default",), finds={})
     assert sweep_record.component(empty) == sweep_record.NO_FINDS
-    found = sweep_record.write(
+    found = write_record(
         path,
         _key(),
         ran_at=STAMP,
@@ -449,7 +461,7 @@ def test_the_component_is_the_records_finds_and_the_fixed_value_for_none(tmp_pat
         configs=("default",),
         finds={"default": [(JUNCTION_TEXT, CHANGE)]},
     )
-    again = sweep_record.write(
+    again = write_record(
         path,
         _key(),
         ran_at="2026-11-27T00:00:00Z",
@@ -478,20 +490,17 @@ def test_a_record_whose_texts_no_scan_can_carry_reads_as_no_record(builds, tmp_p
 
 
 def test_the_record_lists_unwitnessed_changes_outside_its_component(tmp_path):
-    """A cell change no text shows is listed with its window, which the accept prints; it adds no candidate, so the component is the one the finds alone give."""
+    """A cell change no text shows is listed with its window, which the sweep prints (`unwitnessed_lines` in `engine/sweep-rs/src/accept_sweep.rs`); it adds no candidate, so the component is the one the finds alone give."""
     path = tmp_path / "accept-sweep.json"
     missing = [{"config": "ss04", "change": "settlement qsIt: qsIt.c -> qsIt.d", "window": "qsIt qsOy.sole"}]
-    plain = sweep_record.write(path, _key(), ran_at=STAMP, cost={}, configs=("default",), finds={})
-    record = sweep_record.write(
+    plain = write_record(path, _key(), ran_at=STAMP, cost={}, configs=("default",), finds={})
+    record = write_record(
         path, _key(), ran_at=STAMP, cost={}, configs=("default",), finds={}, unwitnessed=missing
     )
     assert sweep_record.unwitnessed(record) == missing and sweep_record.component(
         record
     ) == sweep_record.component(plain)
     assert "and 1 cell change no witness shows" in accept_sweep.summary(record)
-    assert accept_sweep.unwitnessed_lines(record) == [
-        "accept sweep: no text shows settlement qsIt: qsIt.c -> qsIt.d under ss04, which the window qsIt qsOy.sole makes"
-    ]
 
 
 # --- the build ------------------------------------------------------------------------
@@ -506,7 +515,7 @@ def _record_for(path: Path, taken, edited, finds, ordinary=0, method=sweep_recor
         method,
     )
     assert key is not None
-    return sweep_record.write(path, key, ran_at=STAMP, cost={}, configs=CHANGED, finds=finds)
+    return write_record(path, key, ran_at=STAMP, cost={}, configs=CHANGED, finds=finds)
 
 
 def test_the_build_takes_an_applicable_records_texts_as_candidates_and_makes_units_of_them(builds, tmp_path):
@@ -631,9 +640,9 @@ def test_the_cycle_rebuilds_a_corpus_once_a_record_with_finds_applies(builds, tm
 
 
 @pytest.fixture
-def repo(tmp_path, builds):
-    """A checkout the accept reads: the served corpus's manifest, written by hand for the edited mini build, a store approving its one human unit, and a snapshot home holding the accepted mini snapshot as current."""
-    _accepted, edited, taken, _home = builds
+def repo(tmp_path, bare):
+    """A checkout the accept reads: the served corpus's manifest, written by hand for the bare edited build, a store approving its one human unit, and a snapshot home holding the bare accepted snapshot as current."""
+    _accepted, edited, taken, _home = bare
     home = tmp_path / "home"
     shutil.copytree(taken.directory, home / taken.directory.name)
     (home / snapshot.CURRENT_NAME).write_text(taken.directory.name + "\n")
@@ -662,7 +671,7 @@ def repo(tmp_path, builds):
     return tmp_path
 
 
-def _accept(root: Path, tables: Path, scan=_without_certificates, diff=_diffs_in_process, **kwargs) -> int:
+def _accept(root: Path, tables: Path, *, context: int = 0, **kwargs) -> int:
     store = root / AUTOSAVE_NAME
     kwargs.setdefault(
         "sweep",
@@ -672,9 +681,8 @@ def _accept(root: Path, tables: Path, scan=_without_certificates, diff=_diffs_in
             home=root / "home",
             run=run,
             spec=EDITED_SPEC,
-            ordinary_context=0,
-            diff=diff,
-            scan=scan,
+            ordinary_context=context,
+            threads=1,
         ),
     )
     return accept.run(
@@ -690,8 +698,8 @@ def _accept(root: Path, tables: Path, scan=_without_certificates, diff=_diffs_in
     )
 
 
-def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpus_lacks(repo, builds, capsys):
-    _accepted, edited, _taken, _home = builds
+def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpus_lacks(repo, bare, capsys):
+    _accepted, edited, _taken, _home = bare
     path = repo / sweep_record.RECORD_RELATIVE
     assert _accept(repo, edited) == 1
     out = capsys.readouterr().out
@@ -709,19 +717,20 @@ def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpu
     assert {config: values for config, values in record["configs"].items() if values} == {
         config: ["E653:E67A:E652"] for config in CHANGED
     }
-    assert record["cost"]["letters"] == len(CHANGED) and record["cost"]["threads_asked"] >= 1
+    assert record["cost"]["letters"] == len(CHANGED) and record["cost"]["threads_asked"] == 1
     assert record["cost"]["configs"] == len(CHANGED) and record["cost"]["windows"] > 0
     assert sweep_record.unwitnessed(record) == []
-    assert _accept(repo, edited, scan=lambda _work: pytest.fail("swept again")) == 1
-    assert "holds the sweep of these inputs" in capsys.readouterr().out
-    assert _accept(repo, edited, apply=True, scan=lambda _work: pytest.fail("swept again")) == 1
+    written = path.read_bytes()
+    assert _accept(repo, edited) == 1
+    assert "holds the sweep of these inputs" in capsys.readouterr().out and path.read_bytes() == written
+    assert _accept(repo, edited, apply=True) == 1
     out = capsys.readouterr().out
     assert "the Queue does not show" in out and "Nothing was written." in out
     assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) is None
 
 
-def test_the_accept_proceeds_once_the_corpus_was_built_with_the_records_finds(repo, builds, capsys):
-    _accepted, edited, _taken, _home = builds
+def test_the_accept_proceeds_once_the_corpus_was_built_with_the_records_finds(repo, bare, capsys):
+    _accepted, edited, _taken, _home = bare
     assert _accept(repo, edited) == 1
     capsys.readouterr()
     record = sweep_record.read(repo / sweep_record.RECORD_RELATIVE)
@@ -738,8 +747,8 @@ def test_the_accept_proceeds_once_the_corpus_was_built_with_the_records_finds(re
     assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) is not None
 
 
-def test_the_apply_sweeps_before_it_takes_the_snapshot(repo, builds, capsys):
-    _accepted, edited, _taken, _home = builds
+def test_the_apply_sweeps_before_it_takes_the_snapshot(repo, bare, capsys):
+    _accepted, edited, _taken, _home = bare
     assert _accept(repo, edited, apply=True) == 1
     out = capsys.readouterr().out
     assert (
@@ -750,38 +759,31 @@ def test_the_apply_sweeps_before_it_takes_the_snapshot(repo, builds, capsys):
     assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) is None
 
 
-def test_a_sweep_that_finds_nothing_lets_the_accept_through(repo, builds, capsys):
-    _accepted, edited, _taken, _home = builds
-    assert _accept(repo, edited, scan=accept_sweep.run_scan) == 0
+def test_a_sweep_that_finds_nothing_lets_the_accept_through(repo, bare, capsys):
+    _accepted, edited, _taken, _home = bare
+    assert _accept(repo, edited, context=2) == 0
     out = capsys.readouterr().out
     assert "found nothing the corpus build's candidates do not show" in out and "ERROR" not in out
     assert not sweep_record.has_finds(sweep_record.read(repo / sweep_record.RECORD_RELATIVE))
 
 
-def test_with_no_changed_letter_the_sweep_is_nothing(repo, builds, capsys):
-    accepted, _edited, _taken, _home = builds
+def test_with_no_changed_letter_the_sweep_is_nothing(repo, bare, capsys):
+    accepted, _edited, _taken, _home = bare
     manifest_path = repo / "engine" / "out" / "review" / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     manifest["fonts"]["after"]["sha256"] = fingerprint.file_sha256(accepted / "Senior-Regular.otf")
     manifest["inputs_fingerprint"]["tables"] = "fp-accepted"
     manifest_path.write_text(json.dumps(manifest))
-    assert (
-        _accept(
-            repo,
-            accepted,
-            scan=lambda _work: pytest.fail("a scan with no changed letter"),
-            diff=lambda *_args: pytest.fail("a window diff with no changed letter"),
-        )
-        == 0
-    )
+    assert _accept(repo, accepted) == 0
     out = capsys.readouterr().out
     assert "no letter's rules changed since the accepted snapshot, so there is nothing to sweep" in out
     record = sweep_record.read(repo / sweep_record.RECORD_RELATIVE)
     assert record is not None and record["cost"]["letters"] == 0 and not sweep_record.has_finds(record)
+    assert record["cost"]["configs"] == 0 and record["cost"]["threads_asked"] == 0
 
 
-def test_a_retake_skips_the_sweep(repo, builds, capsys):
-    _accepted, edited, _taken, _home = builds
+def test_a_retake_skips_the_sweep(repo, bare, capsys):
+    _accepted, edited, _taken, _home = bare
     called: list[bool] = []
     assert (
         _accept(
@@ -798,39 +800,30 @@ def test_a_retake_skips_the_sweep(repo, builds, capsys):
     assert not (repo / sweep_record.RECORD_RELATIVE).exists()
 
 
-def test_the_dry_run_only_reads_the_record_while_a_refusal_stands(repo, builds, capsys):
-    """While a refusal before the sweep stands (here a pass holding the pass lock), the dry run reads the record that answers for the inputs and sweeps nothing, so no diff or scan runs beside a pass."""
+def test_the_dry_run_only_reads_the_record_while_a_refusal_stands(repo, bare, capsys):
+    """While a refusal before the sweep stands (here a pass holding the pass lock), the dry run asks the binary only for the record that answers for the inputs, and sweeps nothing, so no diff or scan runs beside a pass."""
     from engine.review.store_lock import hold_flock
     from engine.tools import store_guards
 
-    _accepted, edited, _taken, _home = builds
+    _accepted, edited, _taken, _home = bare
     store = repo / AUTOSAVE_NAME
-    with hold_flock(store_guards.pass_lock_path_for(store)):
-        assert (
-            _accept(
-                repo,
-                edited,
-                scan=lambda _work: pytest.fail("swept beside a pass"),
-                diff=lambda *_args: pytest.fail("diffed beside a pass"),
-            )
-            == 1
+    asked: list[bool] = []
+
+    def sweep(run=True):
+        asked.append(run)
+        return accept_sweep.ensure(
+            store=store,
+            tables=edited,
+            home=repo / "home",
+            run=run,
+            spec=EDITED_SPEC,
+            ordinary_context=0,
+            threads=1,
         )
+
+    with hold_flock(store_guards.pass_lock_path_for(store)):
+        assert _accept(repo, edited, sweep=sweep) == 1
     out = capsys.readouterr().out
+    assert asked == [False]
     assert "a pass holds" in out and "run the accept's sweep once the refusals below clear" in out
     assert not (repo / sweep_record.RECORD_RELATIVE).exists()
-
-
-# --- the window diffs' width --------------------------------------------------------
-
-
-def test_the_diff_width_divides_the_memory_by_a_diff_capped_at_the_cores_and_the_configurations(monkeypatch):
-    monkeypatch.setattr(memory_budget, "usable_cores", lambda: 18)
-    big = 48 * 2**30
-    assert accept_sweep.diff_width(6, total_bytes=big)[0] == 6
-    assert accept_sweep.diff_width(0, total_bytes=big)[0] == 1
-    reserve = memory_budget.os_reserve_bytes(total_bytes=big)
-    tight = reserve + 2 * accept_sweep.WINDOW_DIFF_BYTES
-    width, fit = accept_sweep.diff_width(6, total_bytes=tight)
-    assert width == 2 and fit == memory_budget.describe_fit(
-        accept_sweep.WINDOW_DIFF_BYTES, cap=6, total_bytes=tight
-    )

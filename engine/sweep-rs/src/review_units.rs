@@ -9,7 +9,7 @@
 //! - A glyph unit is one glyph both fonts have that draws differently ([`GlyphChange`]): its decomposed outline, its advance and left side bearing, or its cursive anchors. A bitmap, anchor or advance edit leaves the settlement and join tables as they were, so only this kind shows it. A glyph only one font has is the row diff's to show: a stance rename shows there as removed and added rows whose drawings match, which the ink check approves. The glyphs outside Quikscript count too, a Latin glyph's edit being as visible as a letter's.
 //! - A kern unit is one facing pair whose kern value moved ([`KernChange`]). It is drawn with kerning on ([`Unit::kerning`]) and takes no verdict: the kerning view (`#view=kern`) is where kern values are authored and judged.
 //!
-//! **Input.** Each configuration whose rows changed comes from the table diff ([`crate::table_diff`]) as its settlement and join entries and both tables' certificates ([`ConfigDiff`], read by [`config_diff`]). [`Finder::add_config`] counts its rows, keeps its settlement entries by letter (an input's base label, the label up to its first dot) and each letter's buckets, and queues its part of the candidate scan: its changed letters in the order their first entry lists them, each with its spelling ([`SpecView::spelled`]) and its rules' certificate texts in either table, shortest first; the accept's sweep's texts under it; and its join rows, each with its cells' spellings and the kerning inventory's shortest text whose run in the new font holds the pair, where the new table holds it. [`Finder::scan`] writes one request (`review_scan.write_request`'s document), reads it as the scan reads every request ([`review_scan::parse_request`]), and runs it in this process ([`review_scan::run`]), its fonts' glyphs drawing alike or not as [`Fonts::unlike`] reads them.
+//! **Input.** Each configuration whose rows changed comes from the table diff ([`crate::table_diff`]) as its settlement and join entries and both tables' certificates ([`ConfigDiff`], read by [`config_diff`]). [`Finder::add_config`] counts its rows, keeps its settlement entries by letter (an input's base label, the label up to its first dot) and each letter's buckets, and queues its part of the candidate scan: its changed letters in the order their first entry lists them, each with its spelling ([`SpecView::spelled`]) and its rules' certificate texts in either table, shortest first; the accept's sweep's texts under it; and its join rows, each with its cells' spellings and the kerning inventory's shortest text whose run in the new font holds the pair, where the new table holds it. [`Finder::scan`] writes one request (the document [`crate::review_scan`] specifies), reads it as the scan reads every request ([`review_scan::parse_request`]), and runs it in this process ([`review_scan::run`]), its fonts' glyphs drawing alike or not as [`Fonts::unlike`] reads them.
 //!
 //! **The fold** ([`Finder::units`]). The cell changes, in (rune, old, new) order, each folded over the configurations whose candidates showed it ([`cover`]: of the texts the remaining configurations found, the first sixteen by (length, code points), the one that shows the change under the most remaining configurations, the first on a tie; a configuration whose own shortest texts do not hold a text is asked whether the text's two runs show the change); then the quiet letters, by rune, grouped by their text (the unattributed text, or else the first of the quiet certificate, the quiet text, the least certificate and the spelling), the attributed first; then the letters whose rows changed only in the records they credit, by rune, grouped by their shortest new certificate or spelling; then the join rows, by (left, right, `repr` of the old value, `repr` of the new), each folded over the configurations its text holds the pair under, then a unit with no text for the configurations no text was found for. A unit's configurations are listed in the settled configurations' order.
 //!
@@ -32,7 +32,7 @@ use crate::review_fragment::LETTERS;
 use crate::review_ink::{Fonts, GlyphChange, Run, features_for};
 use crate::review_scan;
 
-/// The configurations the build settles, in the order a unit lists its configurations (`tablediff.SETTLED_CONFIGS`).
+/// The configurations the build settles, in the order a unit lists its configurations (`snapshot.SETTLED_CONFIGS`).
 pub const SETTLED_CONFIGS: [&str; 6] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"];
 
 /// The left glyph at a run's start.
@@ -65,7 +65,7 @@ pub fn base_label(name: &str) -> &str {
 
 // ---------------------------------------------------------------- the table diff's entries
 
-/// A diff entry's bucket (`tablediff.DIFF_BUCKETS`).
+/// A diff entry's bucket (`build.DIFF_BUCKETS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bucket {
     Added,
@@ -98,7 +98,7 @@ impl Bucket {
     }
 }
 
-/// A settlement row's key (`tablediff.SettlementKey`): its input and its five slots, each none or its members in byte order.
+/// A settlement row's key: its input and its five slots, each none or its members in byte order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SettlementKey {
     pub input: String,
@@ -129,7 +129,7 @@ impl SettlementKey {
     }
 }
 
-/// A settlement row's value (`tablediff.SettlementValue`).
+/// A settlement row's value: its outcome, its joint flag and its provenance.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SettlementValue {
     pub outcome: String,
@@ -137,7 +137,7 @@ pub struct SettlementValue {
     pub provenance: String,
 }
 
-/// One settlement entry (`tablediff.SettlementDiffEntry`).
+/// One settlement entry of the table diff's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettlementEntry {
     pub bucket: Bucket,
@@ -147,10 +147,10 @@ pub struct SettlementEntry {
     pub paired: Vec<SettlementEntry>,
 }
 
-/// A join value (`tablediff.JoinValue`): the junction and the extension.
+/// A join value: the junction and the extension.
 pub type JoinValue = (String, i64);
 
-/// One join entry (`tablediff.JoinDiffEntry`).
+/// One join entry of the table diff's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinEntry {
     pub bucket: Bucket,
@@ -415,7 +415,7 @@ impl SpecView {
         Self { runes, boundary }
     }
 
-    /// The code points a settlement input or cell label spells, as `accept_sweep.spelling` reads them too: its rune's, a ligature's components', or none for a label naming no rune with code points.
+    /// The code points a settlement input or cell label spells, as the accept's sweep reads them too ([`crate::accept_sweep`]): its rune's, a ligature's components', or none for a label naming no rune with code points.
     pub fn spelling(&self, label: &str) -> Option<Vec<i64>> {
         let base = base_label(label);
         let (_, sequence) = self.runes.get(base)?;
@@ -2135,6 +2135,22 @@ pub fn kern_units(
 mod tests {
     use super::*;
 
+    /// JSON carries no lone surrogate, so the finder refuses a spelling or certificate holding one before it writes the scan's request, naming the configuration and the text; any other text is a JSON string.
+    #[test]
+    fn a_text_holding_a_lone_surrogate_is_refused() {
+        let refused = json_text(&[0xD800, 0xE650]).expect_err("a lone surrogate");
+        assert_eq!(
+            surrogate("ss05", &refused),
+            format!(
+                "ss05: the text {refused} holds a lone surrogate, which no review-scan request can carry"
+            )
+        );
+        assert!(refused.contains("D800"), "{refused}");
+        assert!(json_optional(Some(&vec![0xDFFF])).is_err());
+        assert!(matches!(json_text(&[0xE650]), Ok(Json::Str(text)) if text == "\u{E650}"));
+        assert!(matches!(json_optional(None), Ok(Json::Null)));
+    }
+
     fn row(
         leading_side: &str,
         following_side: &str,
@@ -3071,7 +3087,7 @@ mod tests {
         assert_eq!(finder.counts[0].1.texts, 41);
     }
 
-    /// The letters the corpus build's finder queues for a changed configuration are the ones the accept's sweep scans for it (`accept_sweep.scan_letters`), which `sweep_record.METHOD` rests on: over the table diff's answer line and the mini spec's dump that `engine/sweep-rs/tests/fixtures/make_review_units.py` writes, [`Finder::add_config`] queues the letters of its `letters.json`, each its rune, its spelling's code points or null and its certificates' code points, shortest first, in order; `engine/test_review_accept_sweep.py` holds that file to what the accept's sweep reads off the same line.
+    /// The letters the corpus build's finder queues for a changed configuration are the ones the accept's sweep scans for it, which `sweep_record.METHOD` rests on: over the table diff's answer line and the mini spec's dump that `engine/sweep-rs/tests/fixtures/make_review_units.py` writes, [`Finder::add_config`] queues the letters of `letters.json` beside them, each its rune, its spelling's code points or null and its certificates' code points, shortest first, in order; [`crate::accept_sweep`]'s test holds the sweep's own reading of the same line to the same file.
     #[test]
     fn the_finder_scans_the_letters_the_accepts_sweep_scans() {
         let record: Value = serde_json::from_str(&read_fixture("changed-config.json"))

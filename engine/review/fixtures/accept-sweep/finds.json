@@ -1,0 +1,61 @@
+{
+ "format": "ams-review-accept-sweep/2",
+ "key": {
+  "snapshot": null,
+  "tables": "fp-edited",
+  "font": null,
+  "ordinary_context": 0,
+  "method": "window-diff/2"
+ },
+ "cost": {
+  "configs": 4,
+  "windows": 2460,
+  "diff_seconds": 0,
+  "peak_diff_bytes": 0,
+  "letters": 4,
+  "witnesses": 16,
+  "texts": 20,
+  "threads_asked": 2,
+  "seconds": 0,
+  "peak_scan_bytes": 0
+ },
+ "configs": {
+  "default": [
+   "E653:E67A:E652"
+  ],
+  "ss03": [],
+  "ss04": [
+   "E653:E67A:E652"
+  ],
+  "ss05": [
+   "E653:E67A:E652"
+  ],
+  "ss03+ss05": [],
+  "ss07": [
+   "E653:E67A:E652"
+  ]
+ },
+ "changes": [
+  {
+   "config": "default",
+   "change": "settlement qsTea: qsTea.half.en-y5.en-ext-1 -> qsTea.half.en-y5",
+   "text": "E653:E67A:E652"
+  },
+  {
+   "config": "ss04",
+   "change": "settlement qsTea: qsTea.half.en-y5.en-ext-1 -> qsTea.half.en-y5",
+   "text": "E653:E67A:E652"
+  },
+  {
+   "config": "ss05",
+   "change": "settlement qsTea: qsTea.half.en-y5.en-ext-1 -> qsTea.half.en-y5",
+   "text": "E653:E67A:E652"
+  },
+  {
+   "config": "ss07",
+   "change": "settlement qsTea: qsTea.half.en-y5.en-ext-1 -> qsTea.half.en-y5",
+   "text": "E653:E67A:E652"
+  }
+ ],
+ "unwitnessed": []
+}

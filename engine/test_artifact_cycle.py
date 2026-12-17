@@ -4349,7 +4349,7 @@ def test_a_harness_foreground_pass_refuses_before_the_snapshot_remake(tmp_path, 
     _settled_repo(tmp_path, monkeypatch)
     _in_harness_shell(monkeypatch)
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
-    monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda root=None, home=None: ("d" * 64, "c" * 40))
+    monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda **_: ("d" * 64, "c" * 40))
     monkeypatch.setattr(
         ac, "install_accepted_snapshot", lambda dry_run=False: pytest.fail("remade the snapshot")
     )

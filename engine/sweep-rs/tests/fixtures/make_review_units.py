@@ -1,16 +1,16 @@
-"""Write into `review-units/` beside this file the inputs of the finder's cargo tests (`engine/sweep-rs/src/review_units.rs`), among them the test that holds the letters the corpus build's finder scans to the ones the accept's sweep scans. The tests make their edited copy of the mini bundle's font themselves.
+"""Write into `review-units/` beside this file the inputs of the finder's cargo tests (`engine/sweep-rs/src/review_units.rs`), and of the test that holds the letters the corpus build's finder scans to the ones the accept's sweep scans (`engine/sweep-rs/src/accept_sweep.rs`). The tests make their edited copy of the mini bundle's font themselves.
 
 - `spec.json`: the pipeline's mini fixture spec's dump (`kernel_io.spec_bytes` of `fixtures.mini_spec`).
-- `changed-config.json`: one changed configuration's line of `ams-sweep table-diff`'s answer over that spec, as the binary writes it: changed, provenance-only, regrouped, removed and added settlement rows over several runes, among them a `.noentry` input, a ligature, a letter whose rows changed both in what they settle to and in their provenance alone, one whose rows changed only in their provenance, and a label no rune spells; one changed join row; and both tables' certificates, the two lists of different lengths, holding texts of different lengths, a text both tables hold, texts of runes whose rows did not change, and rules with no text and with an empty one.
-- `letters.json`: the letters the accept's sweep scans for that configuration (`accept_sweep.changed_letters`, then `accept_sweep.scan_letters` over the mini spec), one letter a line, each its rune, its spelling's code points or null, and its certificates' code points, shortest first, in order.
+- `changed-config.json`: one changed configuration's line of the table diff's answer over that spec, as the crate writes it (`engine/sweep-rs/src/table_diff.rs`): changed, provenance-only, regrouped, removed and added settlement rows over several runes, among them a `.noentry` input, a ligature, a letter whose rows changed both in what they settle to and in their provenance alone, one whose rows changed only in their provenance, and a label no rune spells; one changed join row; and both tables' certificates, the two lists of different lengths, holding texts of different lengths, a text both tables hold, texts of runes whose rows did not change, and rules with no text and with an empty one.
 
-`engine/test_review_accept_sweep.py` holds `letters.json` to what the accept's sweep reads off `changed-config.json` and every file to what `files` makes, and the crate's tests hold the corpus build's finder (`Finder::add_config` in `engine/sweep-rs/src/review_units.rs`) to `letters.json`. Run it from the repository root, after a change to it, to the accept's sweep or to the mini fixture spec, with `uv run python engine/sweep-rs/tests/fixtures/make_review_units.py`; it rewrites every file.
+Beside them is `letters.json`, which this script does not write: the letters both of the crate's readings of that line scan, one letter a line, each its rune, its spelling's code points or null, and its certificates' code points, shortest first, in order. The crate's two readings are held to it. A change to this script, to the mini fixture spec or to which letters the sweep scans rewrites it by hand and checks it against the rules both crate modules' docs state: the letters are the runes of the line's settlement entries, a `.noentry` input under its letter, in the order the entries first name them, provenance-only entries and labels no rune spells left out of the spellings; each spelling is the rune's code point, or a ligature's components'; and each letter's certificates are the distinct texts of its rules' certificates in either table, none empty, shortest first and then by code points.
+
+`engine/test_review_accept_sweep.py` holds every file this writes to what `files` makes. Run it from the repository root, after a change to it or to the mini fixture spec, with `uv run python engine/sweep-rs/tests/fixtures/make_review_units.py`; it rewrites both files and leaves `letters.json` as it is.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -20,7 +20,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.pipeline import fixtures, kernel_io  # noqa: E402
-from engine.review import accept_sweep, table_diff  # noqa: E402
 
 OUT = HERE / "review-units"
 CONFIG = "default"
@@ -129,38 +128,17 @@ RECORD = {
 }
 
 
-def letters(record: dict) -> list[dict]:
-    """The letters the accept's sweep scans for the configuration of `record`, a changed configuration's answer line, as `letters.json` holds them."""
-    diff = table_diff._config_diff(record["config"], table_diff._config_line(record), held=True)
-    changed, _provenance = accept_sweep.changed_letters(diff.settlement)
-    scanned = accept_sweep.scan_letters(
-        fixtures.mini_spec(), changed, diff.old_certificates, diff.new_certificates
-    )
-    return [
-        {
-            "rune": letter.rune,
-            "spelling": None if letter.word is None else [ord(point) for point in letter.word],
-            "certificates": [[ord(point) for point in text] for text in letter.certificates],
-        }
-        for letter in scanned
-    ]
-
-
 def files() -> dict[str, bytes]:
     """Every file this writer writes, by name under `review-units/`."""
-    found = letters(RECORD)
     return {
         "spec.json": kernel_io.spec_bytes(fixtures.mini_spec()),
         "changed-config.json": (json.dumps(RECORD, separators=(",", ":")) + "\n").encode(),
-        "letters.json": ("[\n" + ",\n".join(json.dumps(letter) for letter in found) + "\n]\n").encode(),
     }
 
 
 def main() -> None:
-    written = files()
-    shutil.rmtree(OUT, ignore_errors=True)
-    OUT.mkdir(parents=True)
-    for name, data in written.items():
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, data in files().items():
         (OUT / name).write_bytes(data)
     print(f"wrote the review units' fixtures under {OUT}")
 

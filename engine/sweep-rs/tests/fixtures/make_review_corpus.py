@@ -1,6 +1,6 @@
 """Write the inputs of `review-corpus`'s golden test (`engine/sweep-rs/tests/review_corpus.rs`) into `review-corpus/` beside this file: a snapshot that holds no configuration, so the table diff answers every one absent, and a build with no tables, whose fonts and kern tables differ.
 
-- `snapshot/`: `Senior-Regular.otf`, the four cursive lookups' font of `make_fonts.py`; `kern.tsv.gz`, a kern table of three pairs gzipped as `snapshot._gzip_copy` packs one; and `snapshot.json`, the record `snapshot.load` checks, its digest `snapshot._digest`'s.
+- `snapshot/`: `Senior-Regular.otf`, the four cursive lookups' font of `make_fonts.py`; `kern.tsv.gz`, a kern table of three pairs gzipped with no name and a zero time in its header; and `snapshot.json`, the record `snapshot.load` checks, its files' content and its digest as `engine/test_review_snapshot.py` computes them apart from the crate (`content`, `record_digest`).
 - `new/`: `Senior-Regular.otf`, the same font with ·C (`qsC`) a pixel taller and a lookup that moves ·A's and ·B's cursive anchors, which the junction classifier refuses; `kern.tsv`, the kern table with one value moved, one pair gone, one added, and one between two glyphs outside Quikscript; and `kern-inventory.json`, whose pairs are that table's rows, the first with a witness.
 - `static/`: two app files, one in a subdirectory, and a dot file the copy leaves out, and no `index.html`, so the build writes its placeholder.
 
@@ -26,6 +26,7 @@ sys.path.insert(0, str(HERE.parents[3]))
 import make_fonts  # noqa: E402
 
 from engine.review import snapshot  # noqa: E402
+from engine.test_review_snapshot import content, record_digest  # noqa: E402
 
 OUT = HERE / "review-corpus"
 # The fonts' `head` creation and modification times, in seconds since 1904: the start of 2026.
@@ -248,7 +249,7 @@ def main() -> None:
     with open(OUT / "snapshot" / snapshot.KERN_NAME, "wb") as raw:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as packed:
             packed.write(_table(OLD_KERN).encode())
-    (OUT / "new" / snapshot.KERN_SOURCE).write_text(_table(NEW_KERN), encoding="utf-8")
+    (OUT / "new" / "kern.tsv").write_text(_table(NEW_KERN), encoding="utf-8")
     sides = ["qsPea", "qsTea", "qsDay", "qsKey", "exclam"]
     inventory = {
         "sides": [{"name": side} for side in sides],
@@ -267,7 +268,7 @@ def main() -> None:
     (OUT / "static" / ".hidden").write_text("left out\n", encoding="utf-8")
     files = {}
     for name in (snapshot.FONT_NAME, snapshot.KERN_NAME):
-        digest, length = snapshot._content(OUT / "snapshot" / name)
+        digest, length = content(OUT / "snapshot" / name)
         files[name] = {"sha256": digest, "bytes": length}
     record = {
         "format": snapshot.SNAPSHOT_FORMAT,
@@ -280,7 +281,7 @@ def main() -> None:
         "files": files,
         "windows": {},
     }
-    record["digest"] = snapshot._digest(record)
+    record["digest"] = record_digest(record)
     (OUT / "snapshot" / snapshot.RECORD_NAME).write_text(
         json.dumps(record, indent=1) + "\n", encoding="utf-8"
     )

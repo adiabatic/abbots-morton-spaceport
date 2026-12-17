@@ -1,8 +1,8 @@
-//! The review corpus's table diff, `ams-sweep table-diff`: for each settled configuration, the rows a build's settlement and join tables add, remove and change against the accepted snapshot's (`engine/review/snapshot.py`), and the certificates of both tables' rules. The corpus build runs the diff in its own process ([`answer_lines`], from [`crate::review_corpus`]) and finds its units in the answer. For the accept's sweep, `engine/review/table_diff.py` writes the request, runs the subcommand and decodes the answer into the Python types (`tablediff.SettlementDiffEntry`, `tablediff.JoinDiffEntry`, `table_diff.ConfigDiff`), from which the sweep finds its letters. This docstring is the specification of the diff.
+//! The review corpus's table diff: for each settled configuration, the rows a build's settlement and join tables add, remove and change against the accepted snapshot's ([`crate::snapshot`]), and the certificates of both tables' rules. The corpus build ([`crate::review_corpus`]) and the accept's sweep ([`crate::accept_sweep`]) each run it in their own process ([`answer_lines`]) and read its answer, the corpus build finding its units in it ([`crate::review_units`]) and the sweep its changed letters. This docstring is the specification of the diff.
 //!
 //! # The request
 //!
-//! One JSON object, [`REQUEST_FORMAT`]: `{"format":…, "configs":[{"config":…, "old":…, "new":…}, …]}`, each object with exactly its fields. A configuration is a non-empty name, listed once, and the configurations are answered in the request's order. `old` names the snapshot's three files of the configuration, `{"settlement":…, "joins":…, "certificates":…}` (`snapshot.settlement_name`, `joins_name`, `certificates_name`), or is `null` for a configuration the snapshot does not hold. `new` names the build's four, `{"settlement":…, "joins":…, "head":…, "head_file":…}`: its two tables, its windows output's head (`table.windows_head_path`) and its head file (`table.windows_head_file`). The request's writer names every path (`table_diff.request_document` for the accept's sweep, [`crate::review_corpus`] for the corpus build), so the diff itself names no file. A file whose name ends in `.gz` is read gzipped ([`crate::gzip`]) and any other as it is, as `tablediff.open_table` opens a table; every file is UTF-8.
+//! One JSON object, [`REQUEST_FORMAT`]: `{"format":…, "configs":[{"config":…, "old":…, "new":…}, …]}`, each object with exactly its fields. A configuration is a non-empty name, listed once, and the configurations are answered in the request's order. `old` names the snapshot's three files of the configuration, `{"settlement":…, "joins":…, "certificates":…}` ([`crate::snapshot::settlement_name`], [`crate::snapshot::joins_name`], [`crate::snapshot::certificates_name`]), or is `null` for a configuration the snapshot does not hold. `new` names the build's four, `{"settlement":…, "joins":…, "head":…, "head_file":…}`: its two tables, its windows output's head (`table.windows_head_path`) and its head file (`table.windows_head_file`). The request's writer names every path ([`request_for`], for the corpus build and the accept's sweep alike), so the diff itself names no file. A file whose name ends in `.gz` is read gzipped ([`crate::gzip`]), as a snapshot holds its tables, and any other as it is, as a build writes them; every file is UTF-8.
 //!
 //! # The tables
 //!
@@ -22,17 +22,17 @@
 //!
 //! # Certificates
 //!
-//! A `changed` configuration carries the certificates of both tables' rules. The snapshot's are its certificates file read whole, one JSON object a line, `{"rule":…, "text":…, "under":…}` and no other field, as `snapshot._write_certificates` writes it: `rule` is the line's index, `text` null or a list of code points, `under` null or a configuration. There must be one for each of the snapshot's rules, and each is paired with its rule's input. A configuration the snapshot does not hold has none.
+//! A `changed` configuration carries the certificates of both tables' rules. The snapshot's are its certificates file read whole, one JSON object a line, `{"rule":…, "text":…, "under":…}` and no other field, as a take writes it ([`crate::snapshot`]): `rule` is the line's index, `text` null or a list of code points, `under` null or a configuration. There must be one for each of the snapshot's rules, and each is paired with its rule's input. A configuration the snapshot does not hold has none.
 //!
-//! The build's are read only where some settlement row changed, from its windows head, as `table.read_windows_head` reads it. The head is the segment format's (`row_delta.parse_head`, read by [`crate::windows::read_head`]): exactly the fields `row_delta.Head.document` writes, its format, the output its file is named for, its generation and content as integers, its merge by key, its base and segments each exactly `row_delta.Part.document`'s fields and named for the output and the generation, and its stamps. The head file must be the one the `head_file` stamp names, by name, size and SHA-256 (`table._head_file_bytes`), and unpack to one line ending in its newline: this format's marker (`table.WINDOWS_FORMAT`), a tab and a JSON object holding at least the keys `table._windows_of` reads without a default, and `certificates`, holding no key twice, with nothing after it. Its `config` must be the configuration and its `inputs` the head's `inputs` stamp. Its rules are each the nine fields `artifacts::write_windows` writes, with their types (an input and an outcome string, five slots each null or a list of strings, a provenance list of strings, a boolean flag), and their inputs must be the build's settlement rows' inputs, in order; its certificates must be one token list a rule. The values of the keys this diff does not read are not checked, and the line is read as it streams, keeping only what the diff reads. Each certificate is spelled as `snapshot.certificate_text` spells it, over the `ams-spec/1` dump `--spec=` names: a guard certificate ([`ams_kernel::certificate::GUARD_MARKER`] and a configuration) drops those two tokens; a token list left empty has no text; a boundary label (`table.BOUNDARY_LEFT_LABELS` of the registry's boundary tokens) is its token's code point, and any other token must name a rune, whose sequence's members, or the rune itself when it has none, each give their code point. A rune with no code point, a token naming nothing, and a code point outside Unicode's range do not spell out. Each certificate is paired with its rule's input and outcome.
+//! The build's are read only where some settlement row changed, from its windows head, as `table.read_windows_head` reads it. The head is the segment format's (`row_delta.parse_head`, read by [`crate::windows::read_head`]): exactly the fields `row_delta.Head.document` writes, its format, the output its file is named for, its generation and content as integers, its merge by key, its base and segments each exactly `row_delta.Part.document`'s fields and named for the output and the generation, and its stamps. The head file must be the one the `head_file` stamp names, by name, size and SHA-256 (`table._head_file_bytes`), and unpack to one line ending in its newline: this format's marker (`table.WINDOWS_FORMAT`), a tab and a JSON object holding at least the keys `table._windows_of` reads without a default, and `certificates`, holding no key twice, with nothing after it. Its `config` must be the configuration and its `inputs` the head's `inputs` stamp. Its rules are each the nine fields `artifacts::write_windows` writes, with their types (an input and an outcome string, five slots each null or a list of strings, a provenance list of strings, a boolean flag), and their inputs must be the build's settlement rows' inputs, in order; its certificates must be one token list a rule. The values of the keys this diff does not read are not checked, and the line is read as it streams, keeping only what the diff reads. Each certificate is spelled as the take spells it ([`Spelling::certificate`]), and as the witness stage spells a certificate's tokens (`witness._token_text`), over the `ams-spec/1` dump the caller names: a guard certificate ([`ams_kernel::certificate::GUARD_MARKER`] and a configuration) drops those two tokens; a token list left empty has no text; a boundary label (`table.BOUNDARY_LEFT_LABELS` of the registry's boundary tokens) is its token's code point, and any other token must name a rune, whose sequence's members, or the rune itself when it has none, each give their code point. A rune with no code point, a token naming nothing, and a code point outside Unicode's range do not spell out. Each certificate is paired with its rule's input and outcome.
 //!
-//! The spec is read only when a certificate is spelled. Without `--spec=`, the answer stops at the first configuration whose build certificates would be spelled, with an `unspelled` line naming it, and the caller asks again from that configuration with the spec, so a caller that holds no spec loads one only when a settlement row changed.
+//! The spec is read only when a certificate is spelled. Without a spec, the answer stops at the first configuration whose build certificates would be spelled, with an `unspelled` line naming it, and the caller asks again from that configuration with the spec, so a caller that holds no spec loads one only when a settlement row changed.
 //!
 //! # What this refuses
 //!
-//! Beside what the sections above require, this refuses each of these, none of which the kernel's writers or `snapshot.take` writes:
+//! Beside what the sections above require, this refuses each of these, none of which the kernel's writers or the take ([`crate::snapshot`]) writes:
 //!
-//! - In a table: a config comment or column line missing or naming another configuration, an empty file among them; below the column line, a comment line, a column line again, a blank line, a line of whitespace alone, or a data row whose first field begins with `#` or is the column line's first field (`input`, `left`); a carriage return anywhere; an empty input, outcome, cell or junction; a slot with an empty member, an empty slot field among them, or a member named twice; a joint flag other than `joint` or `-`; an extension written otherwise than as Python's `str` writes an integer (`+1`, `01`, `-0`, ` 2`, `1_0`), or beyond 64 bits; two rows with one key.
+//! - In a table: a config comment or column line missing or naming another configuration, an empty file among them; below the column line, a comment line, a column line again, a blank line, a line of whitespace alone, or a data row whose first field begins with `#` or is the column line's first field (`input`, `left`); a carriage return anywhere; an empty input, outcome, cell or junction; a slot with an empty member, an empty slot field among them, or a member named twice; a joint flag other than `joint` or `-`; an extension written otherwise than as the kernel writes an integer (`+1`, `01`, `-0`, ` 2`, `1_0`), or beyond 64 bits; two rows with one key.
 //! - In a snapshot's certificates file: a field besides `rule`, `text` and `under`; a `rule` other than its line's index; a `text` other than null or a list of code points; an `under` other than null or a string.
 //! - In a head: a field besides the ones `row_delta.Head.document` or `Part.document` writes, or a count written as a string.
 //! - In a head file: more than one line, or a line without its newline; a head line naming another configuration; a key twice; no `certificates`, or a count of them other than the rules'; a rule whose fields are not the types above.
@@ -42,21 +42,20 @@
 //!
 //! # The answer
 //!
-//! Lines of JSON: first `{"format":"ams-table-diff/1"}` ([`ANSWER_FORMAT`]), then one line a configuration, in the request's order, each written as soon as it is decided: `{"config":…, "state":…}` with `state` one of `absent`, `same`, `unchanged` and `unspelled`, the last ending the answer, or, for `changed`, `{"config":…, "state":"changed", "settlement":[…], "joins":[…], "old":[…], "new":[…]}`.
+//! Lines of JSON, one a configuration, in the request's order, each given to the caller as soon as it is decided ([`answer_lines`]): `{"config":…, "state":…}` with `state` one of `absent`, `same`, `unchanged` and `unspelled`, the last ending the answer, or, for `changed`, `{"config":…, "state":"changed", "settlement":[…], "joins":[…], "old":[…], "new":[…]}`.
 //!
-//! - A settlement entry is `[bucket, key, old, new, paired]`, `tablediff.SettlementDiffEntry`'s fields: the bucket's name; the key `[input, backtrack, look1, look2, look3, look4]`, a slot `null` or its members in byte order; each value `[outcome, joint, provenance]` with `joint` a boolean, or `null` for a side without one; and `paired`, the members of a regrouped entry, each an entry of its own with no members, or `[]`. A regrouped entry has no value on either side.
+//! - A settlement entry is `[bucket, key, old, new, paired]`: the bucket's name ([`Bucket`]); the key `[input, backtrack, look1, look2, look3, look4]`, a slot `null` or its members in byte order; each value `[outcome, joint, provenance]` with `joint` a boolean, or `null` for a side without one; and `paired`, the members of a regrouped entry, each an entry of its own with no members, or `[]`. A regrouped entry has no value on either side.
 //! - A join entry is `[bucket, [left, right], old, new]`, each value `[junction, extension]` or `null`.
 //! - `old` is the snapshot's certificates, `[input, text]` a rule in rule order, `text` null or a list of code points.
 //! - `new` is the build's, `[input, outcome, text]` a rule in rule order, or `[]` when no settlement row changed.
 //!
-//! The answer depends on nothing but the inputs: one thread reads, diffs and writes each configuration in turn.
+//! The answer depends on nothing but the inputs: one thread reads, diffs and answers each configuration in turn.
 //!
 //! # Errors
 //!
-//! A request, a table, a certificates file, a head or a head file that is not what this docstring describes, a file that cannot be read, a spec that does not parse, a certificate that does not spell out, a snapshot whose certificates do not count its rules and a head whose rules are not the build table's exit 1 with a one-line message naming the file. Lines already written stay written, so a caller reading the answer as it comes has the configurations before the failure.
+//! A request, a table, a certificates file, a head or a head file that is not what this docstring describes, a file that cannot be read, a spec that does not parse, a certificate that does not spell out, a snapshot whose certificates do not count its rules and a head whose rules are not the build table's end the answer with a one-line message naming the file, which the caller's subcommand exits 1 with ([`remedied`] adds what mends it). The lines already given stay given, so a caller reading the answer as it comes has the configurations before the failure.
 
 use std::borrow::Cow;
-use std::io::Write as _;
 use std::path::Path;
 
 use ams_kernel::certificate::GUARD_MARKER;
@@ -67,9 +66,6 @@ use crate::gzip;
 
 /// The value of every request's `format` key.
 pub const REQUEST_FORMAT: &str = "ams-table-diff-request/1";
-
-/// The value of the answer's first line's `format` key.
-pub const ANSWER_FORMAT: &str = "ams-table-diff/1";
 
 /// `table.WINDOWS_MARKER`: the head line's opening, the format and a tab.
 const WINDOWS_MARKER: &str = "# ams-windows/3\t";
@@ -103,69 +99,6 @@ const JOIN_COLUMNS: &str = "left\tright\tjunction\textension";
 /// The largest Unicode scalar range a certificate's code point may take.
 const MAX_CODE_POINT: u32 = 0x10_FFFF;
 
-/// What `table-diff` was asked for: the request (`-` for standard input) and the spec dump, when one is given.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Plan<'a> {
-    pub request: &'a str,
-    pub spec: Option<&'a str>,
-}
-
-/// Reads `table-diff`'s arguments, returning `None` on a usage error: one positional, at most one non-empty `--spec=`, not both on standard input, and no other flag.
-pub fn plan(rest: &[String]) -> Option<Plan<'_>> {
-    let mut positionals: Vec<&str> = Vec::new();
-    let mut spec: Option<&str> = None;
-    for argument in rest {
-        if let Some(value) = argument.strip_prefix("--spec=") {
-            if value.is_empty() || spec.replace(value).is_some() {
-                return None;
-            }
-        } else if argument.starts_with("--") {
-            return None;
-        } else {
-            positionals.push(argument);
-        }
-    }
-    let [request] = positionals[..] else {
-        return None;
-    };
-    if request == "-" && spec == Some("-") {
-        return None;
-    }
-    Some(Plan { request, spec })
-}
-
-/// Answers the request, writing each configuration's line as soon as it is decided.
-pub fn run(plan: &Plan<'_>) -> Result<(), String> {
-    let text = crate::read_input(plan.request)?;
-    let request = parse_request(&text).map_err(|error| format!("{}: {error}", plan.request))?;
-    drop(text);
-    let mut spelling = LazySpelling {
-        path: plan.spec,
-        loaded: None,
-    };
-    let stdout = std::io::stdout();
-    let mut out = std::io::BufWriter::new(stdout.lock());
-    let mut emit = |line: &[u8]| -> Result<(), String> {
-        out.write_all(line)
-            .and_then(|()| out.write_all(b"\n"))
-            .and_then(|()| out.flush())
-            .map_err(|error| format!("stdout: {error}"))
-    };
-    let mut header = Vec::new();
-    header.extend_from_slice(b"{\"format\":");
-    push_string(&mut header, ANSWER_FORMAT);
-    header.push(b'}');
-    emit(&header)?;
-    for files in &request.configs {
-        let (line, stop) = answer(files, &mut spelling)?;
-        emit(&line)?;
-        if stop {
-            break;
-        }
-    }
-    Ok(())
-}
-
 /// Answers `request`, a request document's text, with the spec dump at `spec` when one is given, for a caller in this process (`review_corpus`): each configuration's line of the answer [`run`] writes, without its newline, goes to `each` as soon as it is decided, until the answer ends or `each` returns false. A failure is the message [`run`] exits with.
 pub(crate) fn answer_lines(
     request: &str,
@@ -187,7 +120,7 @@ pub(crate) fn answer_lines(
     Ok(())
 }
 
-/// The request over every settled configuration between the snapshot in `snapshot`, which holds the configurations `held`, and the build in `new` (`table_diff.request_document`): the snapshot's three files of each configuration it holds, and the build's two tables, windows head and head file. The corpus build and the accept's sweep both ask the diff this way.
+/// The request over every settled configuration between the snapshot in `snapshot`, which holds the configurations `held`, and the build in `new`: the snapshot's three files of each configuration it holds, and the build's two tables, windows head and head file. The corpus build and the accept's sweep both ask the diff this way.
 pub(crate) fn request_for(snapshot: &Path, held: &[String], new: &Path) -> String {
     let path = |path: std::path::PathBuf| crate::pyform::Json::str(path.to_string_lossy());
     let configs = crate::review_units::SETTLED_CONFIGS
@@ -245,7 +178,7 @@ pub(crate) fn request_for(snapshot: &Path, held: &[String], new: &Path) -> Strin
     .compact()
 }
 
-/// A refusal of the diff with what mends it where its own message says nothing (`table_diff._remedied`): a refused file of the build is mended by rebuilding it, and one of the snapshot by taking the snapshot again, the longer directory first. A message that names a file of neither, or already says what mends it, is the diff's alone.
+/// A refusal of the diff with what mends it where its own message says nothing : a refused file of the build is mended by rebuilding it, and one of the snapshot by taking the snapshot again, the longer directory first. A message that names a file of neither, or already says what mends it, is the diff's alone.
 pub(crate) fn remedied(message: String, snapshot: Option<&str>, new: &str) -> String {
     const REMEDIES: [&str; 2] = [
         "run `uv run python -m engine.pipeline.run_build`",
@@ -713,7 +646,7 @@ struct HeadRules {
     certificates: Vec<Vec<String>>,
 }
 
-/// A windows head's `inputs` stamp, the head read and checked as [`read_head`] reads it, for the review corpus's tables' stamp (`snapshot.tables_stamp`).
+/// A windows head's `inputs` stamp, the head read and checked as [`read_head`] reads it, for the build's tables' stamp ([`crate::review_corpus::tables_stamp`]).
 pub(crate) fn head_inputs(head_path: &str) -> Result<String, String> {
     head_document(head_path).map(|(_, inputs)| inputs)
 }
@@ -980,7 +913,7 @@ impl Spelling {
         }
     }
 
-    /// The code points a certificate's tokens spell, as `snapshot.certificate_text` spells them.
+    /// The code points a certificate's tokens spell, as the module docstring says.
     pub(crate) fn spell(&self, tokens: &[String]) -> Result<Vec<u32>, String> {
         let boundary = self.boundary.as_ref().map_err(Clone::clone)?;
         let point = |value: i64| {
@@ -1015,7 +948,7 @@ impl Spelling {
         Ok(values)
     }
 
-    /// The text a window diff's witness spells (`window_diff.spell`): a boundary label its boundary token's code point, any other label its base rune's letters, a ligature's components, or none for a label that spells nothing.
+    /// The text a window diff's witness spells ([`crate::window_diff`]): a boundary label its boundary token's code point, any other label its base rune's letters, a ligature's components, or none for a label that spells nothing.
     pub(crate) fn witness(&self, labels: &[String]) -> Result<Option<Vec<u32>>, String> {
         let boundary = self.boundary.as_ref().map_err(Clone::clone)?;
         let mut values = Vec::new();
@@ -1088,7 +1021,7 @@ impl LazySpelling<'_> {
 
 // ---------------------------------------------------------------- the diff
 
-/// A diff entry's bucket (`tablediff.DIFF_BUCKETS`).
+/// A diff entry's bucket, the `kinds` a corpus unit carries (`build.DIFF_BUCKETS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bucket {
     Added,
@@ -1110,7 +1043,7 @@ impl Bucket {
     }
 }
 
-/// One settlement entry, `tablediff.SettlementDiffEntry`.
+/// One settlement entry, as the module docstring's answer writes it.
 #[derive(Debug, PartialEq, Eq)]
 struct SettlementEntry<'r, 't> {
     bucket: Bucket,
@@ -1120,7 +1053,7 @@ struct SettlementEntry<'r, 't> {
     paired: Vec<SettlementEntry<'r, 't>>,
 }
 
-/// One join entry, `tablediff.JoinDiffEntry`.
+/// One join entry, as the module docstring's answer writes it.
 #[derive(Debug, PartialEq, Eq)]
 struct JoinEntry<'r, 't> {
     bucket: Bucket,
@@ -1565,7 +1498,7 @@ mod tests {
     const HEADER: &str = "# settlement table, config default\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n";
     const JOIN_HEADER: &str = "# join table, config default\nleft\tright\tjunction\textension\n";
 
-    /// `engine/test_review_tablediff.py`'s tables: ·It's outcome changes, ·May's row goes, ·Oy's arrives, ·Pea's one row splits in two, and ·Tea's stays.
+    /// Tables in which ·It's outcome changes, ·May's row goes, ·Oy's arrives, ·Pea's one row splits in two, and ·Tea's stays.
     const SETTLEMENT_OLD: &str = "qsIt\tqsTea.half.ex-y5\t-\t-\t-\t-\tqsIt.sole.en-y5\t-\tglyph_data/runes/qsIt.yaml:policy.extend[0]\nqsMay\tqsPea.full.ex-y0\tqsIt\t-\t-\t-\tqsMay.loop.en-y0\t-\t\nqsPea\tspace uni200C\t-\t-\t-\t-\tqsPea.full\t-\told-pointer\nqsTea\tqsOy.sole.ex-y0\t-\t-\t-\t-\tqsTea.full.en-y0\t-\t\n";
     const SETTLEMENT_NEW: &str = "qsIt\tqsTea.half.ex-y5\t-\t-\t-\t-\tqsIt.sole.en-y5.en-ext-1\t-\tglyph_data/runes/qsIt.yaml:policy.extend[0]\nqsOy\t-\t-\t-\t-\t-\tqsOy.sole\t-\t\nqsPea\tspace\t-\t-\t-\t-\tqsPea.full\t-\tnew-pointer\nqsPea\tuni200C\t-\t-\t-\t-\tqsPea.full.locked\t-\tnew-pointer\nqsTea\tqsOy.sole.ex-y0\t-\t-\t-\t-\tqsTea.full.en-y0\t-\t\n";
 
@@ -1605,40 +1538,6 @@ mod tests {
         ))
     }
 
-    #[test]
-    fn a_request_names_one_file_and_at_most_one_spec() {
-        let words = |line: &[&str]| {
-            line.iter()
-                .map(|word| (*word).to_owned())
-                .collect::<Vec<String>>()
-        };
-        assert_eq!(
-            plan(&words(&["request.json", "--spec=spec.json"])),
-            Some(Plan {
-                request: "request.json",
-                spec: Some("spec.json")
-            })
-        );
-        assert_eq!(
-            plan(&words(&["-"])),
-            Some(Plan {
-                request: "-",
-                spec: None
-            })
-        );
-        for line in [
-            &[][..],
-            &["a", "b"],
-            &["a", "--spec="],
-            &["a", "--spec=x", "--spec=y"],
-            &["a", "--threads=2"],
-            &["-", "--spec=-"],
-        ] {
-            assert_eq!(plan(&words(line)), None, "{line:?}");
-        }
-    }
-
-    /// The fixture's diff in the settlement diff's order: the changed row, the regrouped ·Pea with its removal then its two additions, the removal of ·May, the addition of ·Oy.
     #[test]
     fn the_settlement_diff_buckets_pairs_and_orders_its_entries() {
         assert_eq!(
@@ -1909,7 +1808,7 @@ mod tests {
         line.iter().map(|token| (*token).to_owned()).collect()
     }
 
-    /// `snapshot.certificate_text`: a boundary label is its token's code point, a ligature its components', a guard's marker and configuration are dropped, and a list left empty spells nothing.
+    /// A certificate's spelling: a boundary label is its token's code point, a ligature its components', a guard's marker and configuration are dropped, and a list left empty spells nothing.
     #[test]
     fn a_certificate_spells_as_snapshot_certificate_text_spells_it() {
         let spec = ams_kernel::parse::parse_spec(&spec_dump()).expect("the test dump parses");
@@ -2329,6 +2228,226 @@ mod tests {
         assert_eq!(
             String::from_utf8(out).expect("UTF-8"),
             "\"a\\\"b\\\\c\\nd\\te\\u0001·\u{E650}\""
+        );
+    }
+
+    const ROW: &str = "qsPea\tspace uni200C\t-\t-\t-\t-\tqsPea.full\t-\tp\n";
+    const JOIN: &str = "qsPea.full\tqsTea.full\ty5\t0\n";
+
+    /// One configuration's request entry over the rows given, each side's files written under `directory`: the snapshot's gzipped, with one certificate a rule, and the build's plain. The build's windows head is named but not written, so only a configuration whose settlement rows changed reaches it.
+    fn config_entry(
+        directory: &Path,
+        config: &str,
+        old: Option<(&str, &str)>,
+        new: (&str, &str),
+    ) -> String {
+        let settlement =
+            |rows: &str| format!("{SETTLEMENT_COMMENT}{config}\n{SETTLEMENT_COLUMNS}\n{rows}");
+        let joins = |rows: &str| format!("{JOIN_COMMENT}{config}\n{JOIN_COLUMNS}\n{rows}");
+        let old_entry = old.map_or("null".to_owned(), |(rows, join_rows)| {
+            let certificates: String = (0..rows.lines().count())
+                .map(|rule| format!("{{\"rule\":{rule},\"text\":[58960],\"under\":null}}\n"))
+                .collect();
+            format!(
+                "{{\"settlement\":{:?},\"joins\":{:?},\"certificates\":{:?}}}",
+                write(
+                    &directory.join(format!("settlement-{config}.tsv.gz")),
+                    &gzip::pack(settlement(rows).as_bytes())
+                ),
+                write(
+                    &directory.join(format!("joins-{config}.tsv.gz")),
+                    &gzip::pack(joins(join_rows).as_bytes())
+                ),
+                write(
+                    &directory.join(format!("certificates-{config}.ndjson.gz")),
+                    &gzip::pack(certificates.as_bytes())
+                ),
+            )
+        });
+        let build = directory.join("build");
+        std::fs::create_dir_all(&build).expect("a build directory");
+        let new_entry = format!(
+            "{{\"settlement\":{:?},\"joins\":{:?},\"head\":{:?},\"head_file\":{:?}}}",
+            write(
+                &build.join(format!("settlement-{config}.tsv")),
+                settlement(new.0).as_bytes()
+            ),
+            write(
+                &build.join(format!("joins-{config}.tsv")),
+                joins(new.1).as_bytes()
+            ),
+            build
+                .join(crate::windows::head_name(config))
+                .to_str()
+                .expect("Unicode"),
+            build
+                .join(crate::windows::head_file_name(config))
+                .to_str()
+                .expect("Unicode"),
+        );
+        format!("{{\"config\":{config:?},\"old\":{old_entry},\"new\":{new_entry}}}")
+    }
+
+    fn request(entries: &[String]) -> String {
+        format!(
+            "{{\"format\":\"{REQUEST_FORMAT}\",\"configs\":[{}]}}",
+            entries.join(",")
+        )
+    }
+
+    /// The lines [`answer_lines`] gives for `request` with the spec dump at `spec`, and its failure, if any.
+    fn answered(request: &str, spec: Option<&str>) -> (Vec<String>, Option<String>) {
+        let mut lines = Vec::new();
+        let ended = answer_lines(request, spec, |line| {
+            lines.push(String::from_utf8(line.to_vec()).expect("a UTF-8 line"));
+            Ok(true)
+        });
+        (lines, ended.err())
+    }
+
+    /// Four configurations: one whose joins alone changed, one whose tables are the same bytes, one neither side has, and one whose rows are the same with a slot's members listed in another order, each answered in its own line.
+    #[test]
+    fn a_request_is_answered_a_line_a_configuration() {
+        let directory = scratch("clean");
+        let entries = [
+            config_entry(
+                &directory,
+                "default",
+                Some((ROW, JOIN)),
+                (ROW, &JOIN.replace("\t0\n", "\t-1\n")),
+            ),
+            config_entry(&directory, "ss03", Some((ROW, JOIN)), (ROW, JOIN)),
+            format!(
+                "{{\"config\":\"ss04\",\"old\":null,\"new\":{{\"settlement\":{:?},\"joins\":\"j\",\"head\":\"h\",\"head_file\":\"f\"}}}}",
+                directory.join("nowhere.tsv").to_str().expect("Unicode")
+            ),
+            config_entry(
+                &directory,
+                "ss05",
+                Some((ROW, JOIN)),
+                (&ROW.replace("space uni200C", "uni200C space"), JOIN),
+            ),
+        ];
+        assert_eq!(
+            answered(&request(&entries), None),
+            (
+                vec![
+                    "{\"config\":\"default\",\"state\":\"changed\",\"settlement\":[],\"joins\":[[\"changed\",[\"qsPea.full\",\"qsTea.full\"],[\"y5\",0],[\"y5\",-1]]],\"old\":[[\"qsPea\",[58960]]],\"new\":[]}".to_owned(),
+                    "{\"config\":\"ss03\",\"state\":\"same\"}".to_owned(),
+                    "{\"config\":\"ss04\",\"state\":\"absent\"}".to_owned(),
+                    "{\"config\":\"ss05\",\"state\":\"unchanged\"}".to_owned(),
+                ],
+                None
+            )
+        );
+    }
+
+    /// Without a spec, the answer stops at the first configuration whose build certificates it would spell, and answers none after it; with a spec that does not read, that configuration is refused.
+    #[test]
+    fn without_a_spec_the_answer_stops_at_the_first_configuration_to_spell() {
+        let directory = scratch("unspelled");
+        let entries = [
+            config_entry(&directory, "default", Some((ROW, JOIN)), (ROW, JOIN)),
+            config_entry(
+                &directory,
+                "ss03",
+                Some((ROW, JOIN)),
+                (&ROW.replace("\tp\n", "\tq\n"), JOIN),
+            ),
+            config_entry(
+                &directory,
+                "ss05",
+                Some((ROW, JOIN)),
+                (ROW, &JOIN.replace("y5", "y0")),
+            ),
+        ];
+        assert_eq!(
+            answered(&request(&entries), None),
+            (
+                vec![
+                    "{\"config\":\"default\",\"state\":\"same\"}".to_owned(),
+                    "{\"config\":\"ss03\",\"state\":\"unspelled\"}".to_owned(),
+                ],
+                None
+            )
+        );
+        let (lines, error) = answered(&request(&entries), Some("/nonexistent/spec.json"));
+        assert_eq!(lines, ["{\"config\":\"default\",\"state\":\"same\"}"]);
+        assert!(error.is_some(), "a spec that does not read is a refusal");
+    }
+
+    /// A spec is read only to spell a certificate: given one that cannot be read, an answer that spells none, here a change to the joins alone, is answered as it is without one.
+    #[test]
+    fn a_spec_no_certificate_needs_is_never_read() {
+        let directory = scratch("spec-unread");
+        let entries = [config_entry(
+            &directory,
+            "default",
+            Some((ROW, JOIN)),
+            (ROW, &JOIN.replace("y5", "y0")),
+        )];
+        let without = answered(&request(&entries), None);
+        let with = answered(&request(&entries), Some("/nonexistent/spec.json"));
+        assert_eq!(with, without);
+        assert!(with.0[0].contains("\"state\":\"changed\"") && with.1.is_none());
+    }
+
+    /// A request, a table or a file the diff refuses ends the answer with one message naming what is wrong, after the lines of the configurations before it.
+    #[test]
+    fn a_refused_input_ends_the_answer_after_the_lines_before_it() {
+        let directory = scratch("refused");
+        let good = config_entry(&directory, "default", Some((ROW, JOIN)), (ROW, JOIN));
+        let flagged = config_entry(
+            &directory,
+            "ss03",
+            Some((ROW, JOIN)),
+            (&ROW.replace("\t-\tp\n", "\tyes\tp\n"), JOIN),
+        );
+        let missing = config_entry(
+            &directory,
+            "ss05",
+            Some((ROW, JOIN)),
+            (ROW, &JOIN.replace("y5", "y0")),
+        )
+        .replace("certificates-ss05", "certificates-gone");
+        let cases: [(String, &str); 5] = [
+            ("{".to_owned(), "not an ams-table-diff-request/1 request"),
+            (
+                "{\"format\":\"ams-table-diff-request/2\",\"configs\":[]}".to_owned(),
+                "its format is",
+            ),
+            (request(&[good.clone(), good.clone()]), "a second time"),
+            (
+                request(&[good.clone(), flagged]),
+                "the joint flag is \"yes\"",
+            ),
+            (request(&[missing]), "certificates-gone.ndjson.gz"),
+        ];
+        for (text, expected) in cases {
+            let (_lines, error) = answered(&text, None);
+            let error = error.expect(expected);
+            assert!(
+                error.contains(expected) && !error.contains('\n'),
+                "{expected}: {error}"
+            );
+        }
+        let build = directory.join("build");
+        let missing_tables = format!(
+            "{{\"config\":\"ss07\",\"old\":{{\"settlement\":\"/nonexistent/s.tsv.gz\",\"joins\":\"/nonexistent/j.tsv.gz\",\"certificates\":\"/nonexistent/c.ndjson.gz\"}},\"new\":{{\"settlement\":{:?},\"joins\":{:?},\"head\":\"h\",\"head_file\":\"f\"}}}}",
+            write(
+                &build.join("settlement-ss07.tsv"),
+                format!("{SETTLEMENT_COMMENT}ss07\n{SETTLEMENT_COLUMNS}\n{ROW}").as_bytes()
+            ),
+            write(
+                &build.join("joins-ss07.tsv"),
+                format!("{JOIN_COMMENT}ss07\n{JOIN_COLUMNS}\n{JOIN}").as_bytes()
+            ),
+        );
+        let (lines, error) = answered(&request(&[good, missing_tables]), None);
+        assert_eq!(lines, ["{\"config\":\"default\",\"state\":\"same\"}"]);
+        assert!(
+            error.is_some(),
+            "the configurations before the refusal stay answered"
         );
     }
 }

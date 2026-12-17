@@ -1,16 +1,16 @@
-//! The accept's sweep, `engine/review/accept_sweep.py`'s `ensure` with its record (`engine/review/sweep_record.py`), in one process: `ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]`. `accept_sweep.py`'s docstring says what the sweep is for; this module is its specification in the crate, step for step. The table diff ([`crate::table_diff`]), each configuration's window diff ([`crate::window_diff`]) and the candidate scan ([`crate::review_scan`]) run inside this process, the window diffs one after another and the scan `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism: the scan is the process's only fan-out. Each window diff reads its two sides on threads of its own ([`crate::window_diff`]). `engine/tools/snapshot_exec.py` runs the subcommand beside the Python.
+//! The accept's sweep with its record, in one process: `ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]`. `engine/review/accept_sweep.py`'s docstring says what the sweep is for, and its `ensure` runs this subcommand through `engine/review/snapshot_exec.py`; this module is the sweep's specification, step for step, and `engine/review/sweep_record.py` reads the record it writes. The table diff ([`crate::table_diff`]), each configuration's window diff ([`crate::window_diff`]) and the candidate scan ([`crate::review_scan`]) run inside this process, the window diffs one after another and the scan `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism: the scan is the process's only fan-out. Each window diff reads its two sides on threads of its own ([`crate::window_diff`]).
 //!
 //! **Request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `home`, the snapshots' home; `tables`, the build directory; `record`, where the sweep's record is (`sweep_record.RECORD_RELATIVE` beside the store); `run`, whether a sweep runs when no record answers for the inputs; `context`, the corpus build's letters of context (`sweep_record.SWEEP_CONTEXT`); and `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes, or null. Every path is written as Python's `str(Path)` writes it.
 //!
-//! **The sweep.** With no current snapshot under the home ([`crate::snapshot::current`]) there is nothing to sweep against. The current one must read ([`crate::snapshot::load`]). The key (`sweep_record.key_for`) is its digest, the build's tables' stamp ([`crate::review_corpus::tables_stamp`]), the SHA-256 of the build's `Senior-Regular.otf`, the context and [`METHOD`]; with one of them missing there is nothing to sweep. A record at `record` whose key is this key answers ([`crate::review_corpus::SweepRecord::applicable`]), and so does none when `run` is false. Otherwise the sweep runs: the table diff of every settled configuration against the snapshot (`table_diff.config_diffs`); under each changed configuration, its changed letters in the order its settlement entries first name them (`accept_sweep.changed_letters`), each with its spelling and the certificates of its rules in either table, shortest first (`scan_letters`); for each configuration with a spelled letter, its window diff, and each spelled letter's witnesses: the texts the diff's witnesses of its rune's cell changes spell (`window_diff.spell`, through [`crate::table_diff::Spelling::witness`]) that the corpus build's input sweep does not make, shortest first (`_beyond_the_sweep`); then one scan over the two fonts of every such configuration's letters with no extra texts and no join rows, with the glyphs whose outlines differ ([`crate::review_ink::Fonts::unlike`]); the merge of its answers (`merge_finds`) and the cell changes no text shows (`unwitnessed`); and the record, written as `sweep_record.write` writes it (`json.dumps(record, indent=1)` and a newline, through `.<name>.partial` renamed into place). A table diff that needs the spec when the request names none answers `unspelled` before anything is said or written, and the caller asks again with the spec.
+//! **The sweep.** With no current snapshot under the home, or a `current` that names a snapshot that is gone, there is nothing to sweep against, and a `current` that names no snapshot directory is refused ([`crate::snapshot::current`]). The current one must read ([`crate::snapshot::load`]). The key (`sweep_record.key_for`) is its digest, the build's tables' stamp ([`crate::review_corpus::tables_stamp`]), the SHA-256 of the build's `Senior-Regular.otf`, the context and [`METHOD`]; with one of them missing there is nothing to sweep. A record at `record` whose key is this key answers ([`crate::review_corpus::SweepRecord::applicable`]), and so does none when `run` is false. Otherwise the sweep runs: the table diff of every settled configuration against the snapshot ([`crate::table_diff::answer_lines`]); under each changed configuration, its changed letters, the letters the corpus build finds units for, in the order its settlement entries first name them ([`changed_letters`]), each with its spelling and the certificates of its rules in either table, shortest first ([`scan_letters`]); for each configuration with a spelled letter, its window diff, and each spelled letter's witnesses: the texts the diff's witnesses of its rune's cell changes spell ([`crate::table_diff::Spelling::witness`]) that the corpus build's input sweep does not make, shortest first ([`beyond_the_sweep`]); then one scan over the two fonts of every such configuration's letters with no extra texts and no join rows, with the glyphs whose outlines differ ([`crate::review_ink::Fonts::unlike`]); the merge of its answers ([`merge_finds`]) and the cell changes no text shows ([`unwitnessed`]); and the record ([`record_document`]), written as `json.dumps(record, indent=1)` writes it and a newline, through `.<name>.partial` renamed into place. A table diff that needs the spec when the request names none answers `unspelled` before anything is said or written, and the caller asks again with the spec.
 //!
-//! **What it says.** The lines `ensure` prints go to stderr as they happen, each its own line: no snapshot, nothing to sweep, the record that answers with what it found and each cell change no witness shows, and for a sweep that runs, what it diffs, what the diffs found, and what the sweep found and cost. The diff's line says it diffs one configuration at a time in this process, where Python's names the width of its pool, and the last line names this process's peaks, where Python's names the largest window diff's and the scan process's.
+//! **What it says.** Lines go to stderr as they happen, each its own line, and the caller prints them: no snapshot, nothing to sweep, the record that answers with what it found and each cell change no witness shows, and for a sweep that runs, what it diffs, what the diffs found, and what the sweep found and cost, its peaks among them.
 //!
 //! **Answer.** One JSON line, [`ANSWER_FORMAT`]: `{"format", "state": "unspelled"}`, or `{"format", "state": "answered", "swept", "record"}`, whether this run swept and wrote the record, and the record that answers for the inputs, or null.
 //!
-//! **The record's cost.** `configs`, `windows`, `letters`, `witnesses`, `texts` and `threads_asked` are counted as `ensure` counts them, `threads_asked` being the `--threads` width asked for; `diff_seconds` and `seconds` are times rounded to a tenth; `peak_diff_bytes` is this process's peak footprint once its window diffs ran, and `peak_scan_bytes` once its scan ran ([`crate::peak`]), each 0 where none ran. Both are the whole process's peak so far, its table diff, every window diff and, for the second, the scan included, so the second is never below the first and on the live build equals it: they are not Python's figures, where `peak_diff_bytes` is the largest single window diff process's peak, which `accept_sweep.WINDOW_DIFF_BYTES` is argued from, and `peak_scan_bytes` the scan process's alone.
+//! **The record's cost.** `configs`, `windows`, `letters`, `witnesses` and `texts` count the configurations diffed, their changed windows, the spelled letters scanned, their witnesses and the texts shaped, and `threads_asked` is the `--threads` width asked for; `diff_seconds` and `seconds` are times rounded to a tenth; `peak_diff_bytes` is this process's peak footprint once its window diffs ran, and `peak_scan_bytes` once its scan ran ([`crate::peak`]), each 0 where none ran. Both are the whole process's peak so far, its table diff, every window diff and, for the second, the scan included, so the second is never below the first. Nothing reads them back: they are for the person who reads the record.
 //!
-//! **What this refuses that `accept_sweep.py` reads.** A record that applies but for a context written as a float or a boolean, which [`crate::review_corpus::SweepRecord::applicable`] refuses; a build windows head that is there and does not read, which `snapshot.tables_stamp` takes as no stamp; and what the table diff, the window diff and the scan refuse.
+//! **What this refuses.** A record that applies but for a context written as a float or a boolean, which [`crate::review_corpus::SweepRecord::applicable`] refuses; a build windows head that is there and does not read, which `snapshot.tables_stamp` takes as no stamp; and what the table diff, the window diff and the scan refuse.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -35,7 +35,7 @@ pub const REQUEST_FORMAT: &str = "ams-accept-sweep-request/1";
 /// The value of every answer's `format` key.
 pub const ANSWER_FORMAT: &str = "ams-accept-sweep/1";
 
-/// `sweep_record.RECORD_FORMAT` and `sweep_record.METHOD`.
+/// The record's format, `sweep_record.RECORD_FORMAT`, and the sweep's method, `sweep_record.METHOD`, which a change to what the window diff or its witnesses find, or to which candidates count as showing a change already, bumps.
 pub const RECORD_FORMAT: &str = "ams-review-accept-sweep/2";
 pub const METHOD: &str = "window-diff/2";
 
@@ -180,7 +180,7 @@ fn thousands(count: usize) -> String {
     out
 }
 
-/// What a record found, in a clause (`accept_sweep.summary`).
+/// What a record found, in a clause, as `accept_sweep.summary` writes it.
 pub fn summary(record: &Map<String, Value>) -> String {
     let found = changes(record);
     let missing = unwitnessed_entries(record);
@@ -212,7 +212,7 @@ pub fn summary(record: &Map<String, Value>) -> String {
     clause
 }
 
-/// One line for each cell change the record says no text shows (`accept_sweep.unwitnessed_lines`).
+/// One line for each cell change the record says no text shows, its configuration, the change and the window that makes it, which the sweep writes after its closing line.
 pub fn unwitnessed_lines(record: &Map<String, Value>) -> Vec<String> {
     unwitnessed_entries(record)
         .into_iter()
@@ -229,7 +229,7 @@ pub fn unwitnessed_lines(record: &Map<String, Value>) -> Vec<String> {
 
 // ---------------------------------------------------------------- the plan
 
-/// A letter of a configuration as the scan reads it (`review_scan.ScanLetter`).
+/// A letter of a configuration as the scan reads it: its rune, its spelling or none, its rules' certificate texts, and its witnesses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanLetter {
     pub rune: String,
@@ -238,14 +238,14 @@ pub struct ScanLetter {
     pub witnesses: Vec<Text>,
 }
 
-/// One configuration of the scan (`review_scan.ScanConfig`).
+/// One configuration of the scan: its name, the features it turns on, and its letters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanConfig {
     pub config: String,
     pub letters: Vec<ScanLetter>,
 }
 
-/// The sweep's work (`accept_sweep.Plan`): each configuration's part of the scan, each one's window diff, and the alphabet.
+/// The sweep's work: each configuration's part of the scan, each one's window diff, and the alphabet.
 #[derive(Debug, Default)]
 pub struct Plan {
     pub configs: Vec<ScanConfig>,
@@ -254,7 +254,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// How many letters carry witnesses (`Plan.letters`).
+    /// How many letters carry witnesses: one a configuration and spelled letter whose rules changed there.
     pub fn letters(&self) -> usize {
         self.configs
             .iter()
@@ -263,7 +263,7 @@ impl Plan {
             .count()
     }
 
-    /// How many witnesses the letters carry (`Plan.witnesses`).
+    /// How many witnesses the letters carry, a witness two letters carry counted for each.
     pub fn witnesses(&self) -> usize {
         self.configs
             .iter()
@@ -294,7 +294,7 @@ impl LazySpec<'_> {
     }
 }
 
-/// The letters a configuration's settlement entries change, by rune in the order they first name it, provenance-only entries left out (`accept_sweep.changed_letters`).
+/// The letters a configuration's settlement entries change, by rune in the order they first name it, provenance-only entries left out.
 fn changed_letters(diff: &ConfigDiff) -> Vec<String> {
     let mut changed: Vec<String> = Vec::new();
     for entry in &diff.settlement {
@@ -309,7 +309,7 @@ fn changed_letters(diff: &ConfigDiff) -> Vec<String> {
     changed
 }
 
-/// The scan's letters of `runes` (`accept_sweep.scan_letters`): each rune, its spelling or none, and the certificate texts of its rules in either table, shortest first.
+/// The scan's letters of `runes`: each rune, its spelling or none, and the certificate texts of its rules in either table, shortest first.
 fn scan_letters(
     spec: &SpecView,
     runes: &[String],
@@ -341,12 +341,12 @@ fn scan_letters(
     Ok(letters)
 }
 
-/// Whether `word` occurs in `text`, as Python's `in` asks of two strings.
+/// Whether `word` occurs in `text` as a run of code points.
 fn holds(text: &[u32], word: &[u32]) -> bool {
     word.is_empty() || text.windows(word.len()).any(|window| window == word)
 }
 
-/// The witnesses the corpus build's input sweep of `word` does not make, shortest first (`accept_sweep._beyond_the_sweep`).
+/// The witnesses the corpus build's input sweep of `word` does not make, shortest first: those that do not hold the spelling, or hold it with more than `context` symbols around it.
 fn beyond_the_sweep(witnesses: Vec<Text>, word: &[u32], context: usize) -> Vec<Text> {
     let mut kept: Vec<Text> = witnesses
         .into_iter()
@@ -357,7 +357,7 @@ fn beyond_the_sweep(witnesses: Vec<Text>, word: &[u32], context: usize) -> Vec<T
     kept
 }
 
-/// Plans the sweep (`accept_sweep.plan`): the table diff, each changed configuration's letters, and for each configuration with a spelled letter its window diff and its letters' witnesses. None when the table diff needs the spec and the request names none.
+/// Plans the sweep: the table diff, each changed configuration's letters, and for each configuration with a spelled letter its window diff and its letters' witnesses. None when the table diff needs the spec and the request names none.
 fn plan(
     request: &Request,
     accepted: &Snapshot,
@@ -485,7 +485,7 @@ fn text_json(config: &str, text: &[u32]) -> Result<Json, String> {
         })
 }
 
-/// Runs the plan's scan in this process (`accept_sweep.run_scan`): the request `review_scan.write_request` writes, read by [`review_scan::parse_request`], over the snapshot's font and the build's.
+/// Runs the plan's scan in this process: its request, read by [`review_scan::parse_request`] as every request is, over the snapshot's font and the build's.
 fn run_scan(
     work: &Plan,
     accepted: &Snapshot,
@@ -557,14 +557,14 @@ fn run_scan(
         .map_err(|error| format!("the accept sweep's scan failed: {error}"))
 }
 
-/// One change the sweep found that no candidate of the corpus build shows (`accept_sweep.SweepFind`): its shortest text and what it is.
+/// One change the sweep found that no candidate of the corpus build shows: its shortest text and what it is, as a row key names it, `settlement <rune>: <old> -> <new>` for a cell change and `quiet <rune>` for a letter the text draws with different ink and every glyph name alike.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SweepFind {
     pub text: Text,
     pub change: String,
 }
 
-/// What the scan's answers show that the corpus build's candidates do not, by configuration in answer order, each configuration's finds shortest text first, then in code-point order, then by change (`accept_sweep.merge_finds`).
+/// What the scan's answers show that the corpus build's candidates do not, by configuration in answer order, each configuration's finds shortest text first, then in code-point order, then by change.
 pub fn merge_finds(answers: &[ConfigAnswer]) -> Vec<(String, Vec<SweepFind>)> {
     let mut merged = Vec::with_capacity(answers.len());
     for answer in answers {
@@ -625,7 +625,7 @@ pub fn merge_finds(answers: &[ConfigAnswer]) -> Vec<(String, Vec<SweepFind>)> {
     merged
 }
 
-/// Each cell change a window diff found that the scan shows nowhere under its configuration, as its configuration, its change and its cheapest window (`accept_sweep.unwitnessed`).
+/// Each cell change a window diff found that the scan shows nowhere under its configuration, as its configuration, its change and its cheapest window.
 pub fn unwitnessed(
     diffs: &[window_diff::ConfigDiff],
     answers: &[ConfigAnswer],
@@ -664,7 +664,7 @@ pub fn unwitnessed(
 
 // ---------------------------------------------------------------- the record
 
-/// A text as its code points, colon-separated hexadecimal of at least four digits (`sweep_record.encode`).
+/// A text as its code points, colon-separated hexadecimal of at least four digits, as a unit's `codepoints` writes them.
 pub fn encode(text: &[u32]) -> String {
     text.iter()
         .map(|point| format!("{point:04X}"))
@@ -696,7 +696,7 @@ fn bytes_json(bytes: u64) -> Json {
     Json::Int(i64::try_from(bytes).unwrap_or(i64::MAX))
 }
 
-/// The record `sweep_record.write` writes for `key`, as a document.
+/// The record for `key`, as a document: its format, its key, when it ran, its cost, every settled configuration's texts found (an empty list where none was), each change with its configuration and text, and each cell change no text shows with its window.
 pub fn record_document(
     key: &[(&str, Value); 5],
     ran_at: &str,
@@ -792,7 +792,7 @@ pub fn record_document(
     ])
 }
 
-/// Writes `document` to `path` through `.<name>.partial` renamed into place, its directory made first (`sweep_record.write`).
+/// Writes `document` to `path` through `.<name>.partial` renamed into place, its directory made first.
 fn write_record(path: &Path, document: &Json) -> Result<(), String> {
     let shown = path.display();
     if let Some(parent) = path
@@ -811,7 +811,10 @@ fn write_record(path: &Path, document: &Json) -> Result<(), String> {
     document.indented(&mut text, 0);
     text.push('\n');
     std::fs::write(&staging, text).map_err(|error| format!("{}: {error}", staging.display()))?;
-    std::fs::rename(&staging, path).map_err(|error| format!("{}: {error}", staging.display()))
+    let held = crate::lifeline::hold();
+    std::fs::rename(&staging, path).map_err(|error| format!("{}: {error}", staging.display()))?;
+    crate::lifeline::committed(&held);
+    Ok(())
 }
 
 fn format_gb(bytes: u64) -> String {
@@ -822,7 +825,7 @@ fn format_gb(bytes: u64) -> String {
 
 // ---------------------------------------------------------------- the sweep
 
-/// Finds the record for the request's inputs, running the sweep when none answers and `run` is set (`accept_sweep.ensure`), as the module docstring says. `threads` is the scan's width asked for, and `workers` the width it runs at.
+/// Finds the record for the request's inputs, running the sweep when none answers and `run` is set, as the module docstring says. `threads` is the scan's width asked for, and `workers` the width it runs at.
 pub fn ensure(
     request: &Request,
     threads: usize,
@@ -833,12 +836,22 @@ pub fn ensure(
         record: None,
         swept: false,
     };
-    let Some(directory) = snapshot::current(&request.home)? else {
-        say(&format!(
-            "accept sweep: no snapshot is current under {}, so there is nothing to sweep against",
-            request.home.display()
-        ));
-        return Ok(nothing);
+    let directory = match snapshot::current(&request.home)? {
+        snapshot::Current::Snapshot(directory) => directory,
+        snapshot::Current::Missing => {
+            say(&format!(
+                "accept sweep: no snapshot is current under {}, so there is nothing to sweep against",
+                request.home.display()
+            ));
+            return Ok(nothing);
+        }
+        snapshot::Current::Dangling(name) => {
+            say(&format!(
+                "accept sweep: the current snapshot under {}, {name}, is gone, so there is nothing to sweep against",
+                request.home.display()
+            ));
+            return Ok(nothing);
+        }
     };
     let accepted = snapshot::load(&directory)?;
     let font_sha = std::fs::read(request.tables.join(snapshot::FONT_NAME))
@@ -942,20 +955,20 @@ pub fn ensure(
         unreachable!("a record is an object")
     };
     say(&format!(
-        "accept sweep: found {}, in {seconds:.0}s{}{}; recorded in {path}",
+        "accept sweep: found {} in {seconds:.0}s{}; recorded in {path}",
         summary(&record),
         if peak_diff_bytes > 0 {
             format!(
-                ", peaking at {} GB once its window diffs ran",
-                format_gb(peak_diff_bytes)
-            )
-        } else {
-            String::new()
-        },
-        if scanned && peak_scan_bytes > 0 {
-            format!(
-                " and {} GB once its scan asked for {threads} threads ran",
-                format_gb(peak_scan_bytes)
+                ", the process peaking at {} GB by the end of its window diffs{}",
+                format_gb(peak_diff_bytes),
+                if scanned && peak_scan_bytes > 0 {
+                    format!(
+                        " and at {} GB by the end of its scan, which asked for {threads} threads",
+                        format_gb(peak_scan_bytes)
+                    )
+                } else {
+                    String::new()
+                }
             )
         } else {
             String::new()
@@ -995,7 +1008,9 @@ pub fn run(plan: &CommandPlan<'_>) -> Result<(), String> {
     if let Some(path) = plan.lifeline {
         crate::lifeline::watch(
             path,
-            "ams-sweep: accept-sweep: the lifeline closed, so the caller is gone; stopping before the record is written\n",
+            "accept-sweep",
+            "stopping before the record is written",
+            "stopping with the record written",
         )?;
     }
     let text = crate::read_input(plan.request)?;
@@ -1014,6 +1029,18 @@ pub fn run(plan: &CommandPlan<'_>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// JSON carries no lone surrogate, so a text holding one is refused before it reaches the scan's request, naming the configuration and the text's code points; any other text is a JSON string.
+    #[test]
+    fn a_text_holding_a_lone_surrogate_is_refused() {
+        assert_eq!(
+            text_json("ss05", &[0xD800, 0xE650]),
+            Err("ss05: the text D800 E650 holds a lone surrogate, which no review-scan request can carry".to_owned())
+        );
+        assert!(
+            matches!(text_json("ss05", &[0xE650, 0x20]), Ok(Json::Str(text)) if text == "\u{E650} ")
+        );
+    }
     use crate::review_scan::{CellAnswer, QuietAnswer, WitnessCellAnswer, WitnessQuietAnswer};
 
     fn text(text: &str) -> Text {
@@ -1093,7 +1120,7 @@ mod tests {
             .collect()
     }
 
-    /// A witness cell stands where no candidate's substitution shows the change; a quiet witness stands only for a letter with a quiet record, which no candidate's substitution names, whose record holds no unattributed candidate, and that no standing cell change names (`accept_sweep.merge_finds`).
+    /// A witness cell stands where no candidate's substitution shows the change; a quiet witness stands only for a letter with a quiet record, which no candidate's substitution names, whose record holds no unattributed candidate, and that no standing cell change names.
     #[test]
     fn the_merge_keeps_what_no_candidate_shows_shortest_text_first() {
         let answers = vec![
@@ -1211,9 +1238,9 @@ mod tests {
         );
     }
 
-    /// The record is written as `sweep_record.write` writes it: every settled configuration listed, texts as colon-separated code points, the times to a tenth.
+    /// The record is written as `json.dumps(record, indent=1)` writes it: every settled configuration listed, texts as colon-separated code points, the times to a tenth.
     #[test]
-    fn the_record_is_written_as_python_writes_it() {
+    fn the_record_is_written_as_json_dumps_writes_it() {
         let key: [(&str, Value); 5] = [
             ("snapshot", Value::from("s")),
             ("tables", Value::from("t")),
@@ -1301,9 +1328,9 @@ mod tests {
         .expect("a fixture of make_review_units.py")
     }
 
-    /// The letters the sweep scans for a changed configuration are its changed letters in the order its entries first name them, provenance-only ones left out, each with its spelling and its rules' certificates in either table, shortest first: over the table diff's answer line and the mini spec's dump `tests/fixtures/make_review_units.py` writes, the letters of its `letters.json`, which `engine/test_review_accept_sweep.py` holds to what `accept_sweep.changed_letters` and `scan_letters` read off the same line.
+    /// The letters the sweep scans for a changed configuration are its changed letters in the order its entries first name them, provenance-only ones left out, each with its spelling and its rules' certificates in either table, shortest first: over the table diff's answer line and the mini spec's dump `tests/fixtures/make_review_units.py` writes, the letters of its `letters.json`, which [`crate::review_units`]' test holds the corpus build's finder to as well.
     #[test]
-    fn the_scan_letters_are_the_ones_python_reads() {
+    fn the_scan_letters_are_the_ones_the_finder_queues() {
         let spec = ams_kernel::parse::parse_spec(&fixture("spec.json")).expect("a spec");
         let view = SpecView::of(&spec);
         let diff =
@@ -1325,7 +1352,7 @@ mod tests {
         assert_eq!(found, expected);
     }
 
-    /// A witness spells its boundaries as their tokens' code points, a ligature as its components', a locked or `.noentry` input as its letter, and nothing for a label that names no rune (`window_diff.spell`).
+    /// A witness spells its boundaries as their tokens' code points, a ligature as its components', a locked or `.noentry` input as its letter, and nothing for a label that names no rune.
     #[test]
     fn a_witness_spells_boundaries_ligatures_and_locked_inputs() {
         let spec = ams_kernel::parse::parse_spec(&fixture("spec.json")).expect("a spec");

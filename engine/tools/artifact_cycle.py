@@ -955,8 +955,13 @@ def corpus_build_skippable(
     recorded = manifest.get("inputs_fingerprint")
     if not isinstance(recorded, dict):
         return False
+    from engine.review import snapshot
+
     build_out = root / "engine" / "out" / "build"
-    expected = status.table_diff_inputs(root, build_out=build_out)
+    try:
+        expected = status.table_diff_inputs(root, build_out=build_out)
+    except snapshot.SnapshotError:
+        return False
     ignored = set(ignore) & set(recorded) & set(expected)
     if {key: value for key, value in recorded.items() if key not in ignored} != {
         key: value for key, value in expected.items() if key not in ignored
@@ -1698,7 +1703,7 @@ def corpus_scan_threads(
     ncores: int | None = None,
     total_bytes: int | None = None,
 ) -> int:
-    """Return the width of the corpus build's candidate scan, the `--scan-threads` the plan passes `engine.review.build`, or 0 on a pass that does not run the build. The plan books the corpus build in the build lane as one process: while gate:conform's sweep or gate:engine-contracts' pool runs on the pass, each takes every core that process and gate:make-test's pool leave (`_contracts_pool_terms`, `_conform_core_cap`), and their memory budgets book the process at `CORPUS_BUILD_BYTES`, which covers its scan at one thread, so the scan runs on that one core. On a pass that runs neither, nothing else is booked in the build lane, and the scan takes the cores gate:make-test's pool leaves, the build lane's share (`memory_budget.split_cores`) beside that pool and every core without it, as many as `review_corpus.REVIEW_SCAN_WORKER_BYTES` fits beside that pool's memory (`memory_budget.how_many_fit`), which books each thread of the binary's scan as a whole `review-scan` process's worker and so covers, past the first thread or two, the binary's process too; the build's Python process, and the part of the binary's that the first workers' booking leaves, are not subtracted there, since no pool beside them divides by what they leave, and they sit inside `memory_budget`'s reserve, as the accept's own process does beside its window diffs (`accept_sweep.diff_width`). `AMS_REVIEW_SCAN_THREADS` states the width instead, as it does for a bare build (`review_corpus.scan_threads`), floored at one; a value that is not a count raises here, while the plan resolves. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine."""
+    """Return the width of the corpus build's candidate scan, the `--scan-threads` the plan passes `engine.review.build`, or 0 on a pass that does not run the build. The plan books the corpus build in the build lane as one process: while gate:conform's sweep or gate:engine-contracts' pool runs on the pass, each takes every core that process and gate:make-test's pool leave (`_contracts_pool_terms`, `_conform_core_cap`), and their memory budgets book the process at `CORPUS_BUILD_BYTES`, which covers its scan at one thread, so the scan runs on that one core. On a pass that runs neither, nothing else is booked in the build lane, and the scan takes the cores gate:make-test's pool leaves, the build lane's share (`memory_budget.split_cores`) beside that pool and every core without it, as many as `review_corpus.REVIEW_SCAN_WORKER_BYTES` fits beside that pool's memory (`memory_budget.how_many_fit`), which books each thread of the binary's scan as a scan worker and so covers, past the first thread or two, the binary's process too; the build's Python process, and the part of the binary's that the first workers' booking leaves, are not subtracted there, since no pool beside them divides by what they leave, and they sit inside `memory_budget`'s reserve, as the accept's sweep's one process does while its window diffs run (`review_corpus.REVIEW_SCAN_WORKER_BYTES` says how much). `AMS_REVIEW_SCAN_THREADS` states the width instead, as it does for a bare build (`review_corpus.scan_threads`), floored at one; a value that is not a count raises here, while the plan resolves. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine."""
     if skip_corpus:
         return 0
     stated = os.environ.get("AMS_REVIEW_SCAN_THREADS")
@@ -3985,9 +3990,16 @@ HEAVY_STEPS = ("build", "corpus-build", "gate:make-test", "gate:conform", "gate:
 
 
 def heavy_stages(plan: Plan | None) -> list[str]:
-    """Return the stages of a pass that can each run for minutes: the plan's `HEAVY_STEPS` that it runs or decides only after run_build, or, before a plan is resolved, the accepted snapshot's remake when the pass would start with it (`install_accepted_snapshot`), which is a whole table build."""
+    """Return the stages of a pass that can each run for minutes: the plan's `HEAVY_STEPS` that it runs or decides only after run_build, or, before a plan is resolved, the accepted snapshot's remake when the pass would start with it (`install_accepted_snapshot`), which is a whole table build, judged from the current snapshot's record so the question builds nothing, and none when the snapshot home's `current` names nothing, which stops the pass at once."""
     if plan is None:
-        missing = cycle_paths.SNAPSHOT_INSTALL_ENABLED and missing_accepted_snapshot() is not None
+        from engine.review import snapshot
+
+        try:
+            missing = (
+                cycle_paths.SNAPSHOT_INSTALL_ENABLED and missing_accepted_snapshot(load=False) is not None
+            )
+        except snapshot.SnapshotError:
+            missing = False
         return ["the accepted snapshot's remake"] if missing else []
     stages: list[str] = []
     for name in HEAVY_STEPS:
@@ -4245,9 +4257,12 @@ def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> in
         return _run_pass(args)
 
 
-def missing_accepted_snapshot(root: Path | None = None, home: Path | None = None) -> tuple[str, str] | None:
-    """Return the accepted snapshot's digest and the commit whose build remakes it when this machine lacks that snapshot and a remake can install it, and None otherwise. The machine lacks it when the tracked pointer reads and names a snapshot in this checkout's format, and the snapshot current under `home` is missing, does not read, or is another one: the three states the readiness checklist answers with `make review-snapshot-remake` (`status._snapshot_check`). A remake can install it when the pointer on disk is the one the last commit to change it holds (`snapshot.last_pointer_commit`), since the remake builds that commit; a pointer an accept has written and nobody has committed names a snapshot taken here, which no commit remakes yet."""
+def missing_accepted_snapshot(
+    root: Path | None = None, home: Path | None = None, *, load: bool = True
+) -> tuple[str, str] | None:
+    """Return the accepted snapshot's digest and the commit whose build remakes it when this machine lacks that snapshot and a remake can install it, and None otherwise. The machine lacks it when the tracked pointer reads and names a snapshot in this checkout's format, and the snapshot current under `home` is missing, gone, does not read, or is another one: the states the readiness checklist answers with `make review-snapshot-remake` (`status._snapshot_check`). A remake can install it when the pointer on disk is the one the last commit to change it holds (`snapshot.last_pointer_commit`), since the remake builds that commit; a pointer an accept has written and nobody has committed names a snapshot taken here, which no commit remakes yet. With `load` the sweep binary checks the current snapshot (`snapshot.load`), and when it does not build or fails the answer is None, since whether the snapshot reads is unknown, and the corpus build reports the binary's failure; without it, for a caller that must build nothing, the current snapshot's record answers alone, its digest being the pointer's, and its files go unchecked: a snapshot whose record is right and whose files are not counts as present, so in that one state a dry run under-reports, saying nothing of the remake the pass, which loads the snapshot, would run. A `current` that names nothing raises `snapshot.SnapshotError` (`snapshot.read_current`), which no remake mends."""
     from engine.review import snapshot
+    from engine.tools import sweep_binary
 
     root = ROOT if root is None else root
     try:
@@ -4257,13 +4272,22 @@ def missing_accepted_snapshot(root: Path | None = None, home: Path | None = None
     if pointer is None or pointer.get("snapshot_format") != snapshot.SNAPSHOT_FORMAT:
         return None
     digest = str(pointer["digest"])
-    directory = snapshot.current(snapshot.DEFAULT_HOME if home is None else home)
-    if directory is not None:
+    directory = snapshot.read_current(snapshot.DEFAULT_HOME if home is None else home).directory
+    if directory is not None and not load:
+        try:
+            record = json.loads((directory / snapshot.RECORD_NAME).read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            record = None
+        if isinstance(record, dict) and record.get("digest") == digest:
+            return None
+    elif directory is not None:
         try:
             if snapshot.load(directory).digest == digest:
                 return None
         except snapshot.SnapshotError:
             pass
+        except sweep_binary.SweepBuildError, sweep_binary.SweepRunError:
+            return None
     commit = snapshot.last_pointer_commit(root)
     if commit is None:
         return None
@@ -4274,18 +4298,23 @@ def missing_accepted_snapshot(root: Path | None = None, home: Path | None = None
     return (digest, commit) if committed.get("digest") == digest else None
 
 
-def install_accepted_snapshot(*, dry_run: bool = False) -> None:
-    """Install the accepted snapshot on a machine that lacks it (`missing_accepted_snapshot`), as a pass's first act once its recovery is done, so the pass builds its corpus against the snapshot and can end ready on a fresh clone and after a pull that brings another machine's accept. It runs the remake (`engine.review.accept.remake`, which `make review-snapshot-remake` runs too) under the pass lock this pass holds: the build of the commit that accepted the snapshot, a whole table build, alone, before the pass plans anything or starts a gate. A remake that refuses prints why, and the pass goes on against whatever snapshot is current, which the readiness checklist reports with its remedy. A dry run prints what a pass would do and builds nothing. The engine suite switches it off (`cycle_paths.SNAPSHOT_INSTALL_ENABLED`)."""
+def install_accepted_snapshot(*, dry_run: bool = False) -> str | None:
+    """Install the accepted snapshot on a machine that lacks it (`missing_accepted_snapshot`), as a pass's first act once its recovery is done, so the pass builds its corpus against the snapshot and can end ready on a fresh clone and after a pull that brings another machine's accept. It runs the remake (`engine.review.accept.remake`, which `make review-snapshot-remake` runs too) under the pass lock this pass holds: the build of the commit that accepted the snapshot, a whole table build, alone, before the pass plans anything or starts a gate. A remake that refuses prints why, and the pass goes on against whatever snapshot is current, which the readiness checklist reports with its remedy. A dry run prints what a pass would do and builds nothing, the sweep binary included: it answers from the current snapshot's record (`missing_accepted_snapshot`'s `load`). Returns the pass's refusal when the snapshot home's `current` names nothing (`snapshot.read_current`), before any build, and None otherwise. The engine suite switches it off (`cycle_paths.SNAPSHOT_INSTALL_ENABLED`)."""
     if not cycle_paths.SNAPSHOT_INSTALL_ENABLED:
-        return
-    missing = missing_accepted_snapshot()
+        return None
+    from engine.review import snapshot
+
+    try:
+        missing = missing_accepted_snapshot(load=not dry_run)
+    except snapshot.SnapshotError as error:
+        return f"The snapshot home's current names nothing, so this pass stops before it plans: {error}."
     if missing is None:
-        return
+        return None
     digest, commit = missing
     lacks = f"This machine lacks the accepted snapshot, {digest[:12]}"
     if dry_run:
         print(f"{lacks}; a pass first remakes it from a build of {commit[:12]}, the commit that accepted it.")
-        return
+        return None
     from engine.review import accept
 
     print(
@@ -4294,6 +4323,7 @@ def install_accepted_snapshot(*, dry_run: bool = False) -> None:
     )
     if accept.remake(revision=commit, pass_held=True) != 0:
         print("The accepted snapshot is not installed, so the pass goes on without it.", flush=True)
+    return None
 
 
 def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
@@ -4306,7 +4336,9 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
         if (refusal := foreground_refusal(args)) is not None:
             print(refusal)
             return 2
-        install_accepted_snapshot(dry_run=args.dry_run)
+        if (refusal := install_accepted_snapshot(dry_run=args.dry_run)) is not None:
+            print(refusal)
+            return 2
     first_run = not (REVIEW_OUT / "manifest.json").exists()
 
     skip_make_test = False
