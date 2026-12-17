@@ -1032,14 +1032,9 @@ fn a_take_removes_what_a_killed_take_left_and_nothing_a_live_take_holds() {
         !staging.exists() && !lock_of(&staging).exists(),
         "the held take removed the killed one's leftovers"
     );
-    let held_head = root.join("before/windows-ss03.head.json.gz");
-    std::fs::remove_file(&held_head).expect("the FIFO");
-    std::fs::copy(
-        fixtures().join("snapshot/before/windows-ss03.head.json.gz"),
-        &held_head,
-    )
-    .expect("a copy");
-    let taken = take(&root, &home);
+    // The take beside the held one reads a copy of the build, so the head file the held take waits on stays a FIFO whether or not that take has opened it yet.
+    let beside = scratch("stale-staging-beside");
+    let taken = take(&beside, &home);
     assert!(taken.is_dir() && live_staging.is_dir() && lock_of(&live_staging).is_file());
     drop(live_writer);
     let output = live.wait_with_output().expect("the binary ends");
