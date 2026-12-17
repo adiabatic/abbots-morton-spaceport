@@ -17,7 +17,7 @@ from engine.pipeline import (
     geometry,
     kernel_exec,
     pack_gsub,
-    readback,
+    readback_exec,
     run_build,
 )
 from engine.pipeline.fixtures import mini_spec
@@ -232,6 +232,57 @@ def _drawing(font, name):
     return tuple(pen.value), font["hmtx"][name]
 
 
+# A plan that plans nothing, for holding a Bold to its Regular through the build crate's read-back, whose Bold check needs no plan.
+EMPTY_PLAN = (
+    json.dumps(
+        {
+            "format": readback_exec.PLAN_FORMAT,
+            "classes": [],
+            "gsub": {
+                "rule_count": 0,
+                "marker_glyphs": {},
+                "locked_glyphs": {},
+                "named_glyphs": [],
+                "ss10_input": {},
+                "formation_guarded_rows": [],
+                "formation_plain": [],
+                "marker_lines": {},
+                "settle_rules": [],
+                "namer_dot_stage": None,
+                "namer_midword": [],
+                "calt_stages": [],
+                "cosmetic_lines": {},
+            },
+            "cursive": [],
+            "kern": [],
+        },
+        separators=(",", ":"),
+    )
+    + "\n"
+)
+
+
+def _bold_check(regular, bold) -> tuple[list[str], dict]:
+    """The build crate's check of `bold` against `regular` (`verify_bold` in engine/build-rs/src/readback_bold.rs): its divergences and the report's `bold` counts. The plan plans nothing, so the report's other lines are about the plan, and none of them is Bold's."""
+    report = readback_exec.verify(regular, EMPTY_PLAN.encode(), bold=bold).report
+    assert not any(
+        line.startswith("\u2026 and ") for line in report["divergences"]
+    ), "the report lists every divergence"
+    return [line for line in report["divergences"] if line.startswith("bold: ")], report["checked"]["bold"]
+
+
+def _cmap14_sequences(font) -> dict[int, dict[int, str]]:
+    """The non-default variation sequences of the font's cmap format-14 subtables, by selector."""
+    sequences: dict[int, dict[int, str]] = {}
+    for subtable in font["cmap"].tables:
+        if subtable.format == 14:
+            for selector, entries in subtable.uvsDict.items():
+                for base, glyph in entries:
+                    if glyph is not None:
+                        sequences.setdefault(selector, {})[base] = glyph
+    return sequences
+
+
 @pytest.fixture(scope="module")
 def full(tmp_path_factory):
     """The checked-in runes' raw glyphs, the glyphs their variation sequences select, and the namer dot pair, compiled twice over a rune FEA that substitutes nothing: once with the non-Quikscript part and Bold beside it, and once without, as the tests' mini fonts are. Junior Regular, which `build_family` builds from the same glyph files, is built beside them."""
@@ -324,8 +375,7 @@ class TestTheFullFont:
         assert not midword & {"qsPea", "periodcentered", "space", "uni200C", "hyphen", "u10450"}
 
     def test_bold_shares_regulars_layout_and_overstrikes_its_outlines(self, full):
-        divergences: list[str] = []
-        checked = readback.verify_bold(full.regular, full.bold, divergences=divergences)
+        divergences, checked = _bold_check(full.regular, full.bold)
         assert divergences == []
         regular, bold = _open(full.regular), _open(full.bold)
         inked = [name for name in regular.getGlyphOrder() if _drawing(regular, name)[0]]
@@ -338,7 +388,7 @@ class TestTheFullFont:
         assert bold["name"].getDebugName(6) == "AbbotsMortonSpaceportSansSenior-Bold"
 
     def test_bold_s_check_finds_an_outline_that_is_not_overstruck(self, full, tmp_path):
-        """A Bold whose ·Pea is drawn as Regular's fails `readback.verify_bold`, as does one whose GSUB differs from Regular's by a byte."""
+        """A Bold whose ·Pea is drawn as Regular's fails read-back's Bold check (`verify_bold` in engine/build-rs/src/readback_bold.rs), as does one whose GSUB differs from Regular's by a byte."""
         regular = _open(full.regular)
         bold = _open(full.bold)
         source = regular["CFF "].cff.topDictIndex[0].CharStrings["qsPea"]
@@ -349,14 +399,13 @@ class TestTheFullFont:
         bold["GSUB"].table.LookupList.Lookup[0].LookupFlag = 8
         corrupted = tmp_path / "Senior-Bold.otf"
         bold.save(str(corrupted))
-        divergences: list[str] = []
-        readback.verify_bold(full.regular, corrupted, divergences=divergences)
+        divergences, _checked = _bold_check(full.regular, corrupted)
         assert "bold: Bold's GSUB is not byte for byte Regular's" in divergences
         assert "bold: Bold's qsPea is not Regular's outline widened 25 units to the right" in divergences
 
     def test_the_variation_sequences_reach_both_cmaps(self, full):
         for path in (full.regular, full.bold):
-            assert readback._cmap14_sequences(_open(path)) == full.variation.sequences
+            assert _cmap14_sequences(_open(path)) == full.variation.sequences
 
     def test_a_font_source_with_a_key_no_build_reads_is_refused(self, tmp_path):
         (tmp_path / "glyph_data").mkdir()
@@ -478,8 +527,8 @@ class TestTheLayoutBase:
             compile_font.layout_base_path(reused.path).read_bytes()
             == compile_font.layout_base_path(first.path).read_bytes()
         )
-        report = readback.verify_bold(reused.path, tmp_path / "reused" / "Senior-Bold.otf")
-        assert report["glyphs"] > 0
+        divergences, checked = _bold_check(reused.path, tmp_path / "reused" / "Senior-Bold.otf")
+        assert divergences == [] and checked["glyphs"] > 0
         with _open(reused.path) as font:
             assert {"GDEF", "GSUB", "GPOS"} <= set(font.keys())
             assert font["OS/2"].usMaxContext == _open(whole.path)["OS/2"].usMaxContext

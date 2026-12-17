@@ -1,11 +1,12 @@
-"""Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the table build, what the JSON line reports, and the two errors raised before the spec is loaded. Every later stage is stubbed; `engine/test_kernel_exec.py` tests a narrowed build against the crate."""
+"""Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the table build, what the JSON line reports, the two errors raised before the spec is loaded, and the summary a read-back refusal leaves. Every later stage is stubbed; `engine/test_kernel_exec.py` tests a narrowed build against the crate."""
 
 import json
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
-from engine.pipeline import compile_font, conform, emit_gpos, emit_gsub, kern, readback, run_build
+from engine.pipeline import compile_font, conform, emit_gpos, emit_gsub, kern, readback_exec, run_build
 from engine.tools import scratch_build
 
 
@@ -70,6 +71,40 @@ def test_the_build_takes_the_configurations_the_request_names_and_the_line_repor
         seen["build"] = list(configs)
         return {}, {}
 
+    _stub_stages(
+        monkeypatch,
+        tmp_path,
+        build_tables,
+        lambda *args, **rest: SimpleNamespace(summary="{}\n", report={"pass": True}),
+    )
+    scratch_build.main(["glyph_data/runes", str(tmp_path / "out"), *narrowing])
+    assert seen == {"build": build}
+    line = json.loads(capsys.readouterr().out)
+    assert line == {"configs": build, "defect_errors": []}
+
+
+def test_a_font_the_crate_refuses_leaves_a_summary_that_says_so(monkeypatch, tmp_path):
+    """A font the read-back crate refuses leaves a `readback_summary.json` that does not pass and names the refusal in place of any earlier summary, and the refusal stops the build."""
+
+    def refuse(*args, **rest):
+        raise readback_exec.ReadbackRunError("Senior-Regular.otf: its cmap is of version 1")
+
+    _stub_stages(monkeypatch, tmp_path, lambda *args, **rest: ({}, {}), refuse)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "readback_summary.json").write_text('{\n  "pass": true\n}\n')
+    with pytest.raises(readback_exec.ReadbackRunError, match="version 1"):
+        scratch_build.build_font(cast(Any, SimpleNamespace()), out, ["default"])
+    report = json.loads((out / "readback_summary.json").read_text())
+    assert (report["pass"], report["refused"], report["font"]) == (
+        False,
+        "Senior-Regular.otf: its cmap is of version 1",
+        str(out / "Senior-Regular.otf"),
+    )
+
+
+def _stub_stages(monkeypatch, tmp_path, build_tables, verify) -> None:
+    """Stubs every stage of a scratch build: the table build is `build_tables` and the read-back `verify`, and the compile returns the path it is given."""
     monkeypatch.setattr(scratch_build, "BUILD_OUT", tmp_path / "build")
     monkeypatch.setattr(scratch_build, "load_spec", lambda *args: SimpleNamespace())
     monkeypatch.setattr(run_build, "build_tables", build_tables)
@@ -81,11 +116,8 @@ def test_the_build_takes_the_configurations_the_request_names_and_the_line_repor
     monkeypatch.setattr(emit_gpos, "emit_gpos", lambda *args, **rest: "")
     monkeypatch.setattr(emit_gpos, "cursive_registrations", lambda *args, **rest: {})
     monkeypatch.setattr(compile_font, "build_font", lambda glyphs, fea, path, fea_path=None: path)
-    monkeypatch.setattr(readback, "verify_font", lambda *args, **rest: {"pass": True})
+    monkeypatch.setattr(readback_exec, "plan_text", lambda *args: "")
+    monkeypatch.setattr(readback_exec, "verify", verify)
     monkeypatch.setattr(kern, "run_stage", lambda *args, **rest: None)
     monkeypatch.setattr(kern, "write_classes", lambda *args, **rest: None)
     monkeypatch.setattr(emit_gpos, "kern_plan", lambda *args, **rest: None)
-    scratch_build.main(["glyph_data/runes", str(tmp_path / "out"), *narrowing])
-    assert seen == {"build": build}
-    line = json.loads(capsys.readouterr().out)
-    assert line == {"configs": build, "defect_errors": []}

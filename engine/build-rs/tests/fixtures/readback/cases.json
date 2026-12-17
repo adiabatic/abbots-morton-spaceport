@@ -32,8 +32,45 @@
       ]
     },
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "The mini fixture with two kern records and a variation sequence, compiled as the shipped Senior Regular is, with Bold beside it, read back with the glyph-facts sidecar's coverage check: it passes, and records the foreign lookups.",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "foreign_lookups": {
+          "gsub_lookups": 4,
+          "ccmp": 2,
+          "gpos_lookups": 10,
+          "kern": 2,
+          "mark": 8
+        },
+        "namer_rows": 4,
+        "kern": {
+          "rules": 4,
+          "adjacent_rules": 2,
+          "one_zwnj_rules": 2,
+          "value_lookups": 1,
+          "pairs": 156,
+          "values": [
+            "qs_kern_value_m50"
+          ]
+        },
+        "variation_sequences": {
+          "sequences": 1,
+          "glyphs": 1
+        },
+        "bold": {
+          "glyphs": 566,
+          "overstruck": 552,
+          "overstrike": 25
+        },
+        "isolation": {
+          "cmap_letters": 9,
+          "copies": 9,
+          "positions_checked": 1480
+        }
+      }
+    }
   },
   {
     "name": "full-coverage-short",
@@ -68,8 +105,11 @@
       ]
     },
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "full, with a glyph-facts sidecar that lacks the first rune glyph and names one the font does not hold.",
+    "expect": {
+      "pass": true
+    }
   },
   {
     "name": "full-no-variation",
@@ -79,13 +119,19 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "full and its Bold, read back with a request that names no variation sequence.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "variation sequences: cmap format 14 maps {65025: {58962: 'qsTea.half'}}, expected {}"
+      ]
+    }
   },
   {
     "name": "full-bold-is-regular",
     "font": "661a1e34e07632f3",
-    "bold": "8fe40dbaf27398b9",
+    "bold": "10cf442e2a0177a0",
     "plan": "d241d262fd8383d0",
     "variation_sequences": [
       [
@@ -100,8 +146,15 @@
     ],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "full, with full-retargeted given as its Bold, so Bold's layout and outlines are not Regular's, past the fifty divergences the report lists.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "bold: Bold's GSUB is not byte for byte Regular's",
+        "bold: Bold's .notdef is not Regular's outline widened 25 units to the right"
+      ]
+    }
   },
   {
     "name": "undispatched",
@@ -111,133 +164,243 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "The mini fixture narrowed to \u00b7Tea, \u00b7Oy and their ligature, whose settlement lookup holds its rules itself: it passes, read whole.",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "settle_dispatched": false,
+        "settle_nested_lookups": 0,
+        "settle_rules": 28,
+        "settle_bucketed_rules": 28,
+        "settle_font_rules": 28,
+        "settle_input_glyphs": 8,
+        "settle_subtable_formats": {
+          "format2": 3,
+          "format3": 0
+        },
+        "gsub_budget": {
+          "gsub_bytes": 892,
+          "lookups": 12,
+          "subtables": 15,
+          "lookuplist_offset_headroom": 65383,
+          "subtable_offset_headroom": 65261,
+          "tightest_lookup_index": 6,
+          "floor": 16384,
+          "largest_group_rule_bytes": 164,
+          "largest_group_lookup_index": 9,
+          "largest_group_subtable_index": 1,
+          "group_rule_bytes_ceiling": 49151
+        }
+      }
+    }
   },
   {
     "name": "undispatched-calt-unregistered",
-    "font": "22711ec1f87960ff",
+    "font": "e1a8b186e62fa646",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Unregister the settlement stage from calt.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "calt registration: calt carries 3 lookups [1, 5, 10], expected 4 for stages"
+      ]
+    }
   },
   {
     "name": "undispatched-lookup-flag",
-    "font": "346405c9f8755a2c",
+    "font": "6a0c0ecce42ca449",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Set LookupFlag 8 on the settlement lookup.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "lookupFlag: GSUB lookup 9 carries LookupFlag 8, expected 0"
+      ]
+    }
   },
   {
     "name": "undispatched-zwnj-advance",
-    "font": "e87b455161d5a299",
+    "font": "eb96f8180bbd2597",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Give uni200C an advance of 100.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "boundary glyphs: uni200C carries an advance of 100, expected 0"
+      ]
+    }
   },
   {
     "name": "undispatched-inked-zwnj",
-    "font": "dea0de7b05abbf54",
+    "font": "2473f8488cbd88a2",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Draw a square as uni200C.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "boundary glyphs: uni200C draws ink over (0, 0, 50, 100), expected an empty outline"
+      ]
+    }
   },
   {
     "name": "undispatched-reordered-settle",
-    "font": "4a60d4da998bb0ec",
+    "font": "f70bded8664a7a08",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Swap two consecutive rules of the first input glyph, in sorted order, whose consecutive rules have different outcomes, the lookup rewritten one format-3 subtable a rule from its decompiled per-glyph sequences, each rule's input narrowed to the one glyph.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsOy font rule 0 is [] [{qsTea.ss03}] -> qsOy.sole.ex-y0, expected a piece of plan rule 0, [] [{periodcentered space uni200C}] -> qsOy.sole",
+        "settle: 24 plan rules confirmed in the font, expected the plan's 28"
+      ],
+      "checked": {
+        "settle_dispatched": false,
+        "settle_rules": 24,
+        "settle_bucketed_rules": 24,
+        "settle_nested_lookups": 0
+      }
+    }
   },
   {
     "name": "undispatched-permuted-calt",
-    "font": "9e95e0347a0506f4",
+    "font": "8a55213decd8d86e",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Swap calt's first two stages.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "lookup order: qs_formation is lookup 5 but qs_ss02_marker is lookup 2, so the stages do not run in definition order"
+      ]
+    }
   },
   {
     "name": "undispatched-ss10-dropped",
-    "font": "1482fb1fcb5d37b5",
+    "font": "6ed9cdada63b497b",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Drop the ss10 feature.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "feature list: GSUB registers ['calt', 'ss02', 'ss03', 'ss05'], expected ['calt', 'ss02', 'ss03', 'ss05', 'ss10'] and any of ['ccmp']"
+      ]
+    }
   },
   {
     "name": "undispatched-cursive-moved",
-    "font": "319bdd5a2ab9b182",
+    "font": "46179e1592da8e65",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Move the first cursive anchor 50 units right.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cursive y0: qsTea.full.en-y0 is anchored ((100, 0), None), expected ((50, 0), None)"
+      ]
+    }
   },
   {
     "name": "undispatched-cmap-copy",
-    "font": "4e57c4b01361a78e",
+    "font": "4956fcac0fb0d930",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Map a code point of its own to an ss10 copy.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "isolation: copies ['qsOy.ss10'] carry cmap entries of their own"
+      ]
+    }
   },
   {
     "name": "undispatched-glyph-swap",
-    "font": "ac16114eac4cfbaf",
+    "font": "9357666a5e20d4fe",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Swap two glyphs' ids, every table following the names, so the font means what it meant.",
+    "expect": {
+      "pass": true
+    }
   },
   {
     "name": "undispatched-settle-on-a-ligature",
-    "font": "f25da26fe74aaa39",
+    "font": "6f362f727ef16de1",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
-    "refused": "pack_gsub reads its LigatureSubst subtable as a chained-context subtable",
-    "python_raises": true,
-    "source": "make_readback_fixtures.py"
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Swap calt's settlement and plain formation stages, so the settlement stage names a ligature lookup, which read-back reports as a settlement lookup that does not decompile.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: the lookup does not decompile \u2014 it holds a LigatureSubst subtable, where settlement's rules are chained-context",
+        "settle: 0 plan rules confirmed in the font, expected the plan's 28"
+      ]
+    }
+  },
+  {
+    "name": "undispatched-os2-version-1",
+    "font": "2ed2f919e66c7707",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": "its OS/2 table is of version 1",
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched: Write OS/2 as version 1, which holds no `usMaxContext`."
   },
   {
     "name": "full-retargeted",
-    "font": "8fe40dbaf27398b9",
+    "font": "10cf442e2a0177a0",
     "bold": null,
     "plan": "d241d262fd8383d0",
     "variation_sequences": [
@@ -253,8 +416,144 @@
     ],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "full: Map the first input glyph of the settlement dispatch's first bucket to another outcome in the lookup its first rule names.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        [
+          "settle: qsDay bucket 0 (lookup 31) font rule 0 is ",
+          ", expected a piece of plan rule 0, "
+        ],
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ]
+    }
+  },
+  {
+    "name": "full-two-single-subtables",
+    "font": "cf53531805a3a6a6",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": "subtables 0 and 1 both cover qsPea",
+    "source": "make_readback_fixtures.py",
+    "description": "full: Put ahead of the ss10 input substitution's subtable one that maps its first glyph to itself, which a shaper applies in its place, so under ss10 that letter stays in the join pipeline."
+  },
+  {
+    "name": "full-two-ligature-subtables",
+    "font": "897b49c06b68b246",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": "the ligatures of qsTea, joined across its subtables in the order a shaper tries them, hold one component sequence twice",
+    "source": "make_readback_fixtures.py",
+    "description": "full: Put after the plain formation lookup's subtable a second that forms the first glyph's first ligature as another glyph, which a shaper never reaches."
+  },
+  {
+    "name": "full-ligature-prefix-first",
+    "font": "8a6d89dd3f584f47",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": "the ligature set of qsTea lists a ligature after one whose components are a prefix of its own",
+    "source": "make_readback_fixtures.py",
+    "description": "full: List, after the plain formation lookup's first ligature, one whose components extend its own, which a shaper, forming the first ligature of the set that matches, never forms."
+  },
+  {
+    "name": "full-kern-split",
+    "font": "550f101670773ee2",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": "default language system registers two kern features",
+    "source": "make_readback_fixtures.py",
+    "description": "full: Split GPOS's `kern` feature into two of that tag, the first holding its first lookup and the second the rest, both registered, of which a shaper applies only the first."
+  },
+  {
+    "name": "full-calt-split",
+    "font": "bdd09beb3c93888d",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": "default language system registers two calt features",
+    "source": "make_readback_fixtures.py",
+    "description": "full: Split GSUB's `calt` feature into two of that tag, the first holding its first lookup and the second the rest, both registered, of which a shaper applies only the first."
+  },
+  {
+    "name": "full-default-uvs",
+    "font": "444a9cb8bc70d3fa",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": "in both its default and its non-default table",
+    "source": "make_readback_fixtures.py",
+    "description": "full: Put each variation sequence's base character in its selector's default table too, where a shaper looks first, so the sequence draws the base character's own glyph."
   },
   {
     "name": "undispatched-plan-retargeted",
@@ -264,8 +563,14 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched against a plan: Retarget the plan's first settlement rule to another outcome.",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsOy font rule 0 is [] [{periodcentered space uni200C}] -> qsOy.sole, expected a piece of plan rule 0, [] [{periodcentered space uni200C}] -> qsOy.sole.ex-y0"
+      ]
+    }
   },
   {
     "name": "undispatched-plan-displaced",
@@ -275,8 +580,172 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "make_readback_fixtures.py"
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched against a plan: Displace every cursive registration of the plan to (-1, -1).",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "cursive y0: qsTea.full.en-y0 is anchored ((50, 0), None), expected ((-1, -1), (-1, -1))"
+      ]
+    }
+  },
+  {
+    "name": "full-foreign-contextual",
+    "font": "9b9470ffc0bf8e4a",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full with Latin features of a GSUB multiple substitution (`sub idieresis by dotlessi uni0308`), a GSUB contextual lookup and a GPOS contextual lookup over Latin glyphs, which read back as foreign lookups that leave the runes alone.",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "foreign_lookups": {
+          "gsub_lookups": 7,
+          "ccmp": 4,
+          "gpos_lookups": 12,
+          "kern": 3,
+          "mark": 8
+        }
+      }
+    }
+  },
+  {
+    "name": "full-foreign-contextual-runes",
+    "font": "2bfd628115cdda98",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full with Latin features of a GSUB multiple substitution, a GSUB contextual lookup and a GPOS contextual lookup over rune glyphs, each a foreign lookup touching what only the plan's lookups may.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "foreign lookups: GSUB lookup 4 substitutes rune-owned glyphs ['qsPea', 'qsTea'], which only the plan's lookups may",
+        "foreign lookups: GSUB lookup 5 substitutes rune-owned glyphs ['qsPea', 'qsTea'], which only the plan's lookups may",
+        "foreign lookups: GPOS lookup 11 rule 0 moves rune-owned glyphs ['qsPea'] before rune-owned glyphs ['qsTea']"
+      ],
+      "checked": {
+        "foreign_lookups": {
+          "gsub_lookups": 7,
+          "ccmp": 4,
+          "gpos_lookups": 12,
+          "kern": 3,
+          "mark": 8
+        }
+      }
+    }
+  },
+  {
+    "name": "full-foreign-ligature-subtable-break",
+    "font": "75d69c81dd3a5359",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full with a Latin ligature lookup that a `subtable;` break splits into two subtables covering one first glyph, `f`: a shaper falls through from the first to the second, and it reads.",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "foreign_lookups": {
+          "gsub_lookups": 5,
+          "ccmp": 3,
+          "gpos_lookups": 10,
+          "kern": 2,
+          "mark": 8
+        }
+      }
+    }
+  },
+  {
+    "name": "full-foreign-ligature-extension-split",
+    "font": "e6009d82dba201a1",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full with a Latin ligature lookup of three Extension subtables, each covering the first glyph `a`, the longest ligature first, as feaLib writes a set split for size: it reads.",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "foreign_lookups": {
+          "gsub_lookups": 5,
+          "ccmp": 3,
+          "gpos_lookups": 10,
+          "kern": 2,
+          "mark": 8
+        }
+      }
+    }
+  },
+  {
+    "name": "full-foreign-ligature-prefix-across-subtables",
+    "font": "f8f7b7571e34d664",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": "the ligatures of f, joined across its subtables in the order a shaper tries them, list a ligature after one whose components are a prefix of its own",
+    "source": "make_readback_fixtures.py",
+    "description": "full with a Latin ligature lookup whose second subtable forms `f i l` after its first forms `f i`, which a shaper, trying the subtables in order, never forms."
   },
   {
     "name": "captured-a_clean_build_verifies",
@@ -286,8 +755,65 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestReadback::test_a_clean_build_verifies"
+    "source": "captured",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "settle_rules": 593,
+        "settle_font_rules": 1120,
+        "guarded_rows": 8,
+        "cursive_anchors": {
+          "y0": 95,
+          "y5": 87,
+          "y6": 13,
+          "y8": 19
+        },
+        "isolation": {
+          "cmap_letters": 9,
+          "copies": 9,
+          "positions_checked": 1476
+        },
+        "anchorless_copies": 9,
+        "gsub_budget": {
+          "gsub_bytes": 21830,
+          "lookups": 39,
+          "subtables": 121,
+          "lookuplist_offset_headroom": 64959,
+          "subtable_offset_headroom": 63899,
+          "tightest_lookup_index": 11,
+          "floor": 16384,
+          "largest_group_rule_bytes": 1406,
+          "largest_group_lookup_index": 28,
+          "largest_group_subtable_index": 10,
+          "group_rule_bytes_ceiling": 49151
+        },
+        "settle_subtable_formats": {
+          "format2": 94,
+          "format3": 0
+        },
+        "settle_dispatched": true,
+        "settle_input_glyphs": 24,
+        "settle_bucketed_rules": 961,
+        "settle_nested_lookups": 12,
+        "boundary_glyphs": {
+          "substituted_positions": 1474,
+          "uni200C": {
+            "advance": 0,
+            "inked": false
+          },
+          "space": {
+            "advance": 350,
+            "inked": false
+          }
+        },
+        "foreign_lookups": {
+          "gsub_lookups": 0,
+          "gpos_lookups": 0,
+          "kern": 0
+        }
+      }
+    },
+    "description": "A clean build verifies. Its expect also holds: the isolation claim is recorded off the bytes; the offset budget is read off the raw table; the largest group is measured in serialized rule bytes; the report counts the dispatch; the boundary glyphs are inert on the bytes; the budget figures are the reports own under the names the journal reads; verification is deterministic; reordering packed settlement rules; the outer lookup rewritten one rule a bucket verifies; read back expects the kern feature exactly when the plan has a rule; the mini font carries no foreign lookup."
   },
   {
     "name": "captured-a_bucket_holding_its_rules_out_of_the_plans_order",
@@ -297,8 +823,17 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_bucket_holding_its_rules_out_of_the_plans_order"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        [
+          "settle: qsDay bucket 0 (lookup 27) font rule 0 is ",
+          ", expected a piece of plan rule 0, "
+        ]
+      ]
+    },
+    "description": "A bucket holding its rules out of the plans order."
   },
   {
     "name": "captured-a_follower_the_plan_names_with_no_bucket",
@@ -308,8 +843,14 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_follower_the_plan_names_with_no_bucket"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay has no bucket for ['qsMay'], which its plan rules' first lookahead slots name"
+      ]
+    },
+    "description": "A follower the plan names with no bucket."
   },
   {
     "name": "captured-an_outer_rule_that_is_not_a_dispatch-two-lookahead-slots",
@@ -319,8 +860,14 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_an_outer_rule_that_is_not_a_dispatch[two lookahead slots]"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile as a dispatch \u2014 qsDay: an outer rule is not a dispatch on the glyph after the input"
+      ]
+    },
+    "description": "An outer rule that is not a dispatch (two lookahead slots)."
   },
   {
     "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-overlapping-overlaps",
@@ -330,8 +877,14 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_split_pieces_reassemble_only_into_the_rule_they_partition[overlapping-overlaps]"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 0 (lookup 27) font rule 1 overlaps font rule 0, both pieces of plan rule 0, "
+      ]
+    },
+    "description": "Split pieces reassemble only into the rule they partition (overlapping; overlaps)."
   },
   {
     "name": "captured-read_back_names_ten_glyphs_whose_dispatch_diverges_and_counts_the_rest",
@@ -341,8 +894,31 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_read_back_names_ten_glyphs_whose_dispatch_diverges_and_counts_the_rest"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: 0 plan rules confirmed in the font, expected the plan's 593"
+      ],
+      "checked": {
+        "settle_rules": 0
+      },
+      "named": {
+        "has no outer rule without lookahead": [
+          "settle: qsDay has no outer rule without lookahead for its 4 plan rules with none",
+          "settle: qsDay.noentry has no outer rule without lookahead for its 1 plan rules with none",
+          "settle: qsDay_qsUtter has no outer rule without lookahead for its 4 plan rules with none",
+          "settle: qsDay_qsUtter.noentry has no outer rule without lookahead for its 1 plan rules with none",
+          "settle: qsIt has no outer rule without lookahead for its 4 plan rules with none",
+          "settle: qsIt.noentry has no outer rule without lookahead for its 1 plan rules with none",
+          "settle: qsLow has no outer rule without lookahead for its 2 plan rules with none",
+          "settle: qsLow.noentry has no outer rule without lookahead for its 1 plan rules with none",
+          "settle: qsMay has no outer rule without lookahead for its 5 plan rules with none",
+          "settle: qsMay.noentry has no outer rule without lookahead for its 1 plan rules with none"
+        ]
+      }
+    },
+    "description": "Read back names ten glyphs whose dispatch diverges and counts the rest. More than ten glyphs' dispatch diverges (the nested lookups' lines name the rest), and the report names the first ten in sorted order, each with its count of plan rules with no lookahead."
   },
   {
     "name": "captured-a_lookup_offset_headroom_under_the_floor",
@@ -352,8 +928,29 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_lookup_offset_headroom_under_the_floor"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "gsub budget: lookup offset headroom 15,885 bytes, under the 16,384-byte floor"
+      ],
+      "checked": {
+        "gsub_budget": {
+          "gsub_bytes": 68418,
+          "lookups": 24576,
+          "subtables": 24658,
+          "lookuplist_offset_headroom": 15885,
+          "subtable_offset_headroom": 63899,
+          "tightest_lookup_index": 11,
+          "floor": 16384,
+          "largest_group_rule_bytes": 1406,
+          "largest_group_lookup_index": 28,
+          "largest_group_subtable_index": 10,
+          "group_rule_bytes_ceiling": 49151
+        }
+      }
+    },
+    "description": "A lookup offset headroom under the floor."
   },
   {
     "name": "captured-a_packed_group_over_the_ceiling_in_a_nested_lookup",
@@ -363,8 +960,29 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_packed_group_over_the_ceiling_in_a_nested_lookup"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "gsub budget: subtable 0 of settlement lookup 27 holds 49,486 bytes of format-2 rules, over the 49,151-byte ceiling"
+      ],
+      "checked": {
+        "gsub_budget": {
+          "gsub_bytes": 69212,
+          "lookups": 39,
+          "subtables": 121,
+          "lookuplist_offset_headroom": 64959,
+          "subtable_offset_headroom": 63899,
+          "tightest_lookup_index": 11,
+          "floor": 16384,
+          "largest_group_rule_bytes": 49486,
+          "largest_group_lookup_index": 27,
+          "largest_group_subtable_index": 0,
+          "group_rule_bytes_ceiling": 49151
+        }
+      }
+    },
+    "description": "A packed group over the ceiling in a nested lookup."
   },
   {
     "name": "captured-a_single_substitution_of_the_zwnj",
@@ -374,8 +992,14 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_single_substitution_of_the_zwnj"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "boundary glyphs: lookup 0 substitutes ['uni200C'] itself"
+      ]
+    },
+    "description": "A single substitution of the zwnj."
   },
   {
     "name": "captured-a_format2_class_zero_lead_admitting_the_zwnj-the-outer-lookup",
@@ -385,8 +1009,18 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_format2_class_zero_lead_admitting_the_zwnj[the outer lookup]"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "boundary glyphs: lookup 24 row 0 substitutes input slot 0, whose class admits ['uni200C']",
+        "boundary glyphs: lookup 24 row 1 substitutes input slot 0, whose class admits ['uni200C']",
+        "boundary glyphs: lookup 24 row 2 substitutes input slot 0, whose class admits ['uni200C']",
+        "boundary glyphs: lookup 24 row 3 substitutes input slot 0, whose class admits ['uni200C']",
+        "boundary glyphs: lookup 24 row 4 substitutes input slot 0, whose class admits ['uni200C']"
+      ]
+    },
+    "description": "A format2 class zero lead admitting the zwnj (the outer lookup)."
   },
   {
     "name": "captured-a_copy_in_a_formation_sequence",
@@ -396,8 +1030,14 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_copy_in_a_formation_sequence"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "isolation: lookup 3 forms qsTea.ss10 qsOy -> qsTea_qsOy, which names a copy (['qsTea.ss10'])"
+      ]
+    },
+    "description": "A copy in a formation sequence."
   },
   {
     "name": "captured-a_copy_with_a_cursive_anchor",
@@ -407,19 +1047,36 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_copy_with_a_cursive_anchor"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "isolation: GPOS lookup 0 registers cursive anchors on copies ['qsTea.ss10']"
+      ]
+    },
+    "description": "A copy with a cursive anchor."
   },
   {
-    "name": "captured-a_rule_without_exactly_one_input_slot-no-input-slot-in-format-3-format-3-rule-has-0-input-",
+    "name": "captured-a_rule_without_exactly_one_input_slot-no-input-slot-in-format-3-a-nested-lookup",
     "font": "2abe6bc1e02a50b2",
     "bold": null,
     "plan": "01c77102469b3e87",
     "variation_sequences": [],
     "coverage": null,
     "refused": "a chained-context rule has no input glyph",
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestCorruptions::test_a_rule_without_exactly_one_input_slot[no input slot in format 3-format-3 rule has 0 input slots, expected one-a nested lookup]"
+    "source": "captured",
+    "description": "A rule without exactly one input slot (no input slot in format 3; format; 3 rule has 0 input slots, expected one; a nested lookup)."
+  },
+  {
+    "name": "captured-a_rule_without_exactly_one_input_slot-no-input-slot-in-format-3-the-outer-lookup",
+    "font": "9e2960a0cacd974f",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": "a chained-context rule has no input glyph",
+    "source": "captured",
+    "description": "A rule without exactly one input slot (no input slot in format 3; format; 3 rule has 0 input slots, expected one; the outer lookup)."
   },
   {
     "name": "captured-a_corrupted_undispatched_lookup_is_reported-a-dropped-rule",
@@ -429,8 +1086,21 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_a_corrupted_undispatched_lookup_is_reported[a dropped rule]"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsOy font rule 0 is [] [{qsTea.ss03}] -> qsOy.sole.ex-y0, expected a piece of plan rule 0, [] [{periodcentered space uni200C}] -> qsOy.sole",
+        "settle: 24 plan rules confirmed in the font, expected the plan's 28"
+      ],
+      "checked": {
+        "settle_dispatched": false,
+        "settle_rules": 24,
+        "settle_bucketed_rules": 24,
+        "settle_nested_lookups": 0
+      }
+    },
+    "description": "A corrupted undispatched lookup is reported (a dropped rule)."
   },
   {
     "name": "captured-a_corrupted_undispatched_lookup_is_reported-a-retargeted-outcome",
@@ -440,8 +1110,21 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_a_corrupted_undispatched_lookup_is_reported[a retargeted outcome]"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsOy font rule 0 is [] [{periodcentered space uni200C}] -> qsOy.sole.ex-y0, expected a piece of plan rule 0, [] [{periodcentered space uni200C}] -> qsOy.sole",
+        "settle: 24 plan rules confirmed in the font, expected the plan's 28"
+      ],
+      "checked": {
+        "settle_dispatched": false,
+        "settle_rules": 24,
+        "settle_bucketed_rules": 24,
+        "settle_nested_lookups": 0
+      }
+    },
+    "description": "A corrupted undispatched lookup is reported (a retargeted outcome)."
   },
   {
     "name": "captured-a_lookup_that_holds_its_rules_itself_at_the_size_the_build_dispatches-the-minimum",
@@ -451,8 +1134,24 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_a_lookup_that_holds_its_rules_itself_at_the_size_the_build_dispatches[the minimum]"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup holds its 64 subtables itself, where one of 64 or more is dispatched"
+      ],
+      "checked": {
+        "settle_dispatched": false,
+        "settle_rules": 28,
+        "settle_bucketed_rules": 28,
+        "settle_font_rules": 64,
+        "settle_subtable_formats": {
+          "format2": 0,
+          "format3": 64
+        }
+      }
+    },
+    "description": "A lookup that holds its rules itself at the size the build dispatches (the minimum)."
   },
   {
     "name": "captured-a_second_input_slot_in_an_undispatched_lookup",
@@ -462,8 +1161,18 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_a_second_input_slot_in_an_undispatched_lookup"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile \u2014 format-2 rule has 2 input slots, expected one",
+        "settle: 0 plan rules confirmed in the font, expected the plan's 28"
+      ],
+      "checked": {
+        "settle_dispatched": false
+      }
+    },
+    "description": "A second input slot in an undispatched lookup."
   },
   {
     "name": "captured-an_undispatched_lookup_with_rules_for_a_glyph_the_plan_does_not_settle",
@@ -473,8 +1182,22 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_an_undispatched_lookup_with_rules_for_a_glyph_the_plan_does_not_settle"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: periodcentered font rule 0 resolves through lookup 7, which substitutes nothing for periodcentered",
+        "settle: periodcentered font rule 1 resolves through lookup 8, which substitutes nothing for periodcentered",
+        "settle: periodcentered font rule 2 resolves through lookup 8, which substitutes nothing for periodcentered",
+        "settle: periodcentered font rule 3 resolves through lookup 7, which substitutes nothing for periodcentered",
+        "settle: periodcentered carries 4 font rules past the pieces of its 0 plan rules"
+      ],
+      "checked": {
+        "settle_rules": 28,
+        "settle_font_rules": 32
+      }
+    },
+    "description": "An undispatched lookup with rules for a glyph the plan does not settle."
   },
   {
     "name": "captured-an_undispatched_lookup_without_the_rules_of_a_glyph",
@@ -484,8 +1207,18 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_an_undispatched_lookup_without_the_rules_of_a_glyph"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsOy has no more font rules, expected a piece of plan rule 0, [] [{periodcentered space uni200C}] -> qsOy.sole",
+        "settle: 24 plan rules confirmed in the font, expected the plan's 28"
+      ],
+      "checked": {
+        "settle_rules": 24
+      }
+    },
+    "description": "An undispatched lookup without the rules of a glyph."
   },
   {
     "name": "captured-pieces_of_a_rule_in_an_undispatched_lookup_reassemble",
@@ -495,8 +1228,22 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheUndispatchedLookup::test_pieces_of_a_rule_in_an_undispatched_lookup_reassemble"
+    "source": "captured",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "settle_dispatched": false,
+        "settle_nested_lookups": 0,
+        "settle_rules": 28,
+        "settle_bucketed_rules": 28,
+        "settle_font_rules": 29,
+        "settle_subtable_formats": {
+          "format2": 0,
+          "format3": 29
+        }
+      }
+    },
+    "description": "Pieces of a rule in an undispatched lookup reassemble."
   },
   {
     "name": "captured-a_kerned_build_reads_back_clean_in_both_rule_shapes",
@@ -506,8 +1253,23 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheKernLookup::test_a_kerned_build_reads_back_clean_in_both_rule_shapes"
+    "source": "captured",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "kern": {
+          "rules": 4,
+          "adjacent_rules": 2,
+          "one_zwnj_rules": 2,
+          "value_lookups": 1,
+          "pairs": 156,
+          "values": [
+            "qs_kern_value_m50"
+          ]
+        }
+      }
+    },
+    "description": "A kerned build reads back clean in both rule shapes."
   },
   {
     "name": "captured-a_wrong_value_is_reported_for_both_rule_shapes",
@@ -517,8 +1279,15 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheKernLookup::test_a_wrong_value_is_reported_for_both_rule_shapes"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "kern (adjacent): ",
+        "kern (one-zwnj): "
+      ]
+    },
+    "description": "A wrong value is reported for both rule shapes."
   },
   {
     "name": "captured-read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule",
@@ -528,8 +1297,14 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheKernLookup::test_read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "feature list: GPOS registers ['curs'], expected curs and kern"
+      ]
+    },
+    "description": "Read back expects the kern feature exactly when the plan has a rule."
   },
   {
     "name": "captured-read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule-1",
@@ -539,8 +1314,14 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheKernLookup::test_read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "kern: the kern feature carries lookups [5] after the curs lookups, but the plan has no kern rule"
+      ]
+    },
+    "description": "Read back expects the kern feature exactly when the plan has a rule."
   },
   {
     "name": "captured-a_foreign_kern_between_two_rune_glyphs",
@@ -560,8 +1341,14 @@
     ],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheFullFont::test_a_foreign_kern_between_two_rune_glyphs"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "kerns rune-owned pairs"
+      ]
+    },
+    "description": "A foreign kern between two rune glyphs."
   },
   {
     "name": "captured-a_foreign_lookup_that_substitutes_a_rune_glyph",
@@ -581,8 +1368,14 @@
     ],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheFullFont::test_a_foreign_lookup_that_substitutes_a_rune_glyph"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "substitutes rune-owned glyphs ['qsIt']"
+      ]
+    },
+    "description": "A foreign lookup that substitutes a rune glyph."
   },
   {
     "name": "captured-a_variation_sequence_the_cmap_does_not_carry",
@@ -602,8 +1395,14 @@
     ],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheFullFont::test_a_variation_sequence_the_cmap_does_not_carry"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "variation sequences: cmap format 14 maps {}, expected {65025: {58962: 'qsTea.half'}}"
+      ]
+    },
+    "description": "A variation sequence the cmap does not carry."
   },
   {
     "name": "captured-a_variation_glyph_settlement_names",
@@ -623,8 +1422,14 @@
     ],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheFullFont::test_a_variation_glyph_settlement_names"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "variation sequences: the plan's settlement, formation or substitutions name ['qsTea.half']"
+      ]
+    },
+    "description": "A variation glyph settlement names."
   },
   {
     "name": "captured-a_dropped_midword_row_is_a_divergence",
@@ -644,8 +1449,14 @@
     ],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_readback.py::TestTheFullFont::test_a_dropped_midword_row_is_a_divergence"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "namer dot: 4 rows, expected the guard row, and the lowering row"
+      ]
+    },
+    "description": "A dropped midword row is a divergence."
   },
   {
     "name": "captured-read_back_refuses_a_copy_that_moves_the_letters_after_it",
@@ -655,7 +1466,1121 @@
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
-    "python_raises": false,
-    "source": "engine/test_cosmetic.py::TestTheEmittedFont::test_read_back_refuses_a_copy_that_moves_the_letters_after_it"
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "would move the letters after it"
+      ]
+    },
+    "description": "Read back refuses a copy that moves the letters after it."
+  },
+  {
+    "name": "captured-unregistering_settlement_from_calt",
+    "font": "1d3fc3f87f952dda",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "calt registration: calt carries 4 lookups [1, 3, 8, 25], expected 5 for stages"
+      ]
+    },
+    "description": "Unregistering settlement from calt."
+  },
+  {
+    "name": "captured-permuting_the_calt_stage_order",
+    "font": "e775f8d41aeefd14",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "lookup order: qs_formation_guarded is lookup 3 but qs_formation is lookup 1"
+      ]
+    },
+    "description": "Permuting the calt stage order."
+  },
+  {
+    "name": "captured-a_nonzero_lookup_flag",
+    "font": "e115c9a9067b69b1",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "lookupFlag: GSUB lookup 24 carries LookupFlag 8, expected 0"
+      ]
+    },
+    "description": "A nonzero lookup flag."
+  },
+  {
+    "name": "captured-retargeting_a_settlement_outcome",
+    "font": "c6aa5d7594dd1d6c",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        [
+          "settle: qsDay bucket 0 (lookup 27) font rule 0 is ",
+          " -> qsPea, expected a piece of plan rule 0, "
+        ]
+      ]
+    },
+    "description": "Retargeting a settlement outcome."
+  },
+  {
+    "name": "captured-dropping_a_guarded_formation_subtable",
+    "font": "40635270e10e7add",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "formation guarded: qsDay carries 0 rows, expected 8"
+      ]
+    },
+    "description": "Dropping a guarded formation subtable."
+  },
+  {
+    "name": "captured-reordering_packed_settlement_rules",
+    "font": "61824e8f11bbcaa7",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        [
+          "settle: qsOy bucket 0 (lookup 27) font rule 0 is ",
+          "of plan rule"
+        ]
+      ],
+      "checked": {
+        "settle_font_rules": 1120
+      }
+    },
+    "description": "Reordering packed settlement rules."
+  },
+  {
+    "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-consecutive-None",
+    "font": "16afaedd615e26b1",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "settle_rules": 593,
+        "settle_subtable_formats": {
+          "format2": 11,
+          "format3": 1121
+        }
+      }
+    },
+    "description": "Split pieces reassemble only into the rule they partition (consecutive)."
+  },
+  {
+    "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-partial-cover",
+    "font": "a8e97355848d8531",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 covers 54 of the 57 contexts of plan rule 0, "
+      ]
+    },
+    "description": "Split pieces reassemble only into the rule they partition (partial; cover)."
+  },
+  {
+    "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-out-of-order-cover",
+    "font": "1bbed56bcb02500d",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 covers 54 of the 57 contexts of plan rule 0, "
+      ]
+    },
+    "description": "Split pieces reassemble only into the rule they partition (out of order; cover)."
+  },
+  {
+    "name": "captured-the_outer_lookup_rewritten_one_rule_a_bucket_verifies",
+    "font": "a0450be9de7f181b",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "settle_rules": 593,
+        "settle_input_glyphs": 24,
+        "settle_font_rules": 1120,
+        "settle_bucketed_rules": 961,
+        "settle_nested_lookups": 12
+      }
+    },
+    "description": "The outer lookup rewritten one rule a bucket verifies."
+  },
+  {
+    "name": "captured-two_buckets_of_a_glyph_that_share_a_follower",
+    "font": "5f134d630e281b7f",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 2 (lookup 29) dispatches on ['qsSee'], which an earlier bucket holds"
+      ]
+    },
+    "description": "Two buckets of a glyph that share a follower."
+  },
+  {
+    "name": "captured-a_bucket_missing_a_rule_its_followers_allow",
+    "font": "0b4435375d4b9374",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 is [{qsDay_qsUtter.full.en-y5.ex-y5 qsDay_qsUtter.full.ex-y5 qsDay_qsUtter.full.ex-y5.locked qsDay_qsUtter.half.en-y0.ex-y5 qsDay_qsUtter.half.en-y0.ex-y5.en-ext-1 qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsMay.loop.en-y0.ex-y5.en-ext-1.ex-ext-1 qsMay.loop.en-y0.ex-y5.ex-ext-1 qsMay.loop.ex-y5.ex-ext-1 qsMay.loop.ex-y5.locked.ex-ext-1 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked}] [{periodcentered space uni200C}] -> qsDay.full.en-y5, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ],
+      "lines": [
+        [
+          "settle: qsDay bucket 0 (lookup 27) font rule 0 is ",
+          ", expected a piece of plan rule 0, "
+        ]
+      ],
+      "checked": {
+        "settle_rules": 545
+      }
+    },
+    "description": "A bucket missing a rule its followers allow."
+  },
+  {
+    "name": "captured-a_follower_moved_to_a_bucket_whose_followers_allow_other_rules",
+    "font": "a5e6576b5293db0e",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 3 (lookup 30) dispatches on ['qsMay', 'qsUtter'], which do not allow the same plan rules"
+      ]
+    },
+    "description": "A follower moved to a bucket whose followers allow other rules."
+  },
+  {
+    "name": "captured-a_follower_no_plan_rule_names_in_a_bucket",
+    "font": "950dda85e16a0b14",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 1 (lookup 28) dispatches on ['qsDay.noentry'], which no plan rule's first lookahead slot names"
+      ]
+    },
+    "description": "A follower no plan rule names in a bucket."
+  },
+  {
+    "name": "captured-the_bucket_that_holds_zwnj_after_another",
+    "font": "25d204946d4cd712",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 1 (lookup 27) holds uni200C and is not the glyph's first outer rule"
+      ]
+    },
+    "description": "The bucket that holds zwnj after another."
+  },
+  {
+    "name": "captured-the_outer_rule_with_no_lookahead_before_another",
+    "font": "891bf56c6304715a",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 6 (lookup 34) has no lookahead and is not the glyph's last outer rule"
+      ]
+    },
+    "description": "The outer rule with no lookahead before another."
+  },
+  {
+    "name": "captured-no_outer_rule_with_no_lookahead_where_the_plan_has_rules_with_none",
+    "font": "9580e53c05f90ee1",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay has no outer rule without lookahead for its 4 plan rules with none"
+      ]
+    },
+    "description": "No outer rule with no lookahead where the plan has rules with none."
+  },
+  {
+    "name": "captured-one_nested_lookup_named_by_two_outer_rules_of_a_glyph",
+    "font": "fb1680c40af496ae",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 3 (lookup 28) is a nested lookup an earlier outer rule of the glyph names"
+      ]
+    },
+    "description": "One nested lookup named by two outer rules of a glyph."
+  },
+  {
+    "name": "captured-an_outer_rule_that_is_not_a_dispatch-a-backtrack",
+    "font": "f14fbf80c4a727fa",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile as a dispatch \u2014 qsDay: an outer rule is not a dispatch on the glyph after the input"
+      ]
+    },
+    "description": "An outer rule that is not a dispatch (a backtrack)."
+  },
+  {
+    "name": "captured-an_outer_rule_that_is_not_a_dispatch-two-records",
+    "font": "e39d8714ae447eeb",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile as a dispatch \u2014 qsDay: an outer rule is not a dispatch on the glyph after the input"
+      ]
+    },
+    "description": "An outer rule that is not a dispatch (two records)."
+  },
+  {
+    "name": "captured-an_outer_rule_that_is_not_a_dispatch-a-single-substitution",
+    "font": "d20b97dd83dbd007",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile as a dispatch \u2014 qsDay: an outer rule names lookup 23, which is no nested lookup"
+      ]
+    },
+    "description": "An outer rule that is not a dispatch (a single substitution)."
+  },
+  {
+    "name": "captured-a_nested_lookup_a_feature_registers-ss02",
+    "font": "6a2aa3cbecd58064",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "feature list: ss02 carries lookups [4, 27], expected exactly one"
+      ]
+    },
+    "description": "A nested lookup a feature registers (ss02)."
+  },
+  {
+    "name": "captured-a_nested_lookup_a_feature_registers-ccmp",
+    "font": "823863a9b95ec97a",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: feature ccmp registers the nested lookups [27], which only the outer lookup may reach"
+      ]
+    },
+    "description": "A nested lookup a feature registers (ccmp)."
+  },
+  {
+    "name": "captured-a_nested_lookup_another_lookups_rule_names",
+    "font": "ed87da6d91fed998",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: lookup 25 names the nested lookups [27], which belong to the outer lookup alone"
+      ]
+    },
+    "description": "A nested lookup another lookups rule names."
+  },
+  {
+    "name": "captured-a_nested_lookup_holding_rules_for_a_glyph_its_outer_rules_do_not_name",
+    "font": "b045d1953e60365b",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: nested lookup 38 holds rules for ['qsIt.noentry'], which no outer rule of theirs names"
+      ]
+    },
+    "description": "A nested lookup holding rules for a glyph its outer rules do not name."
+  },
+  {
+    "name": "captured-a_nested_lookup_no_outer_rule_names",
+    "font": "2b798588077caa52",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "foreign lookups: GSUB lookups [39] are reached by no feature"
+      ]
+    },
+    "description": "A nested lookup no outer rule names."
+  },
+  {
+    "name": "captured-a_nested_rule_retargeted_to_another_outcome",
+    "font": "9d81ecfe2b36f306",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        [
+          "settle: qsDay bucket 0 (lookup 27) font rule 0 is ",
+          " -> qsDay.half.en-y0.ex-y0, expected a piece of plan rule 0, "
+        ]
+      ]
+    },
+    "description": "A nested rule retargeted to another outcome."
+  },
+  {
+    "name": "captured-a_nested_rule_whose_input_is_widened_to_two_glyphs",
+    "font": "900809c8725e8ce1",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "settle: qsDay bucket 0 (lookup 27) rule 0 matches the input class ['qsDay', 'qsDay.noentry'], expected the single glyph"
+      ]
+    },
+    "description": "A nested rule whose input is widened to two glyphs."
+  },
+  {
+    "name": "captured-a_nested_rule_that_does_not_carry_one_record_at_sequence_index_0-two-records",
+    "font": "429b7222628abccf",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsDay bucket 0 (lookup 27) rule 0 carries substitutions [(0, 10), (0, 10)], expected one at sequence index 0",
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> None, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ]
+    },
+    "description": "A nested rule that does not carry one record at sequence index 0 (two records)."
+  },
+  {
+    "name": "captured-a_nested_rule_that_does_not_carry_one_record_at_sequence_index_0-no-record",
+    "font": "f5d31be4ed6b302a",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsDay bucket 0 (lookup 27) rule 0 carries substitutions [], expected one at sequence index 0",
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> None, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ]
+    },
+    "description": "A nested rule that does not carry one record at sequence index 0 (no record)."
+  },
+  {
+    "name": "captured-a_nested_rule_that_does_not_carry_one_record_at_sequence_index_0-a-record-at-sequence-inde",
+    "font": "d8403934fc9b2220",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "boundary glyphs: lookup 27 row 0 substitutes sequence index 1 past its 1 input slots",
+        "settle: qsDay bucket 0 (lookup 27) rule 0 carries substitutions [(1, 10)], expected one at sequence index 0",
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> None, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ]
+    },
+    "description": "A nested rule that does not carry one record at sequence index 0 (a record at sequence index 1)."
+  },
+  {
+    "name": "captured-a_nested_rule_whose_record_names_no_substitution_of_its_glyph-a-ligature-lookup",
+    "font": "50e78210b58097bf",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsDay bucket 0 (lookup 27) rule 0 resolves through lookup 3, which substitutes nothing for qsDay",
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> None, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ]
+    },
+    "description": "A nested rule whose record names no substitution of its glyph (a ligature lookup)."
+  },
+  {
+    "name": "captured-a_nested_rule_whose_record_names_no_substitution_of_its_glyph-a-single-substitution-withou",
+    "font": "951bfe4f82b8fb48",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsDay bucket 0 (lookup 27) rule 0 resolves through lookup 4, which substitutes nothing for qsDay",
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> None, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ]
+    },
+    "description": "A nested rule whose record names no substitution of its glyph (a single substitution without the glyph)."
+  },
+  {
+    "name": "captured-a_nested_rule_whose_record_names_no_substitution_of_its_glyph-no-lookup-of-the-list",
+    "font": "408501447ae227f2",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsDay bucket 0 (lookup 27) rule 0 resolves through lookup 39, which substitutes nothing for qsDay",
+        "settle: qsDay bucket 0 (lookup 27) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> None, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ]
+    },
+    "description": "A nested rule whose record names no substitution of its glyph (no lookup of the list)."
+  },
+  {
+    "name": "captured-a_rule_without_exactly_one_input_slot-a-second-input-slot-in-format-3-the-outer-lookup",
+    "font": "b8df0357d3fa9403",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile as a dispatch \u2014 format-3 rule has 2 input slots, expected one"
+      ]
+    },
+    "description": "A rule without exactly one input slot (a second input slot in format 3; format; 3 rule has 2 input slots, expected one; the outer lookup)."
+  },
+  {
+    "name": "captured-a_rule_without_exactly_one_input_slot-a-second-input-slot-in-format-3-a-nested-lookup",
+    "font": "8fd309a9a008b247",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile as a dispatch \u2014 format-3 rule has 2 input slots, expected one"
+      ]
+    },
+    "description": "A rule without exactly one input slot (a second input slot in format 3; format; 3 rule has 2 input slots, expected one; a nested lookup)."
+  },
+  {
+    "name": "captured-a_rule_without_exactly_one_input_slot-a-second-input-slot-in-format-2-the-outer-lookup",
+    "font": "09985ad7019df175",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile as a dispatch \u2014 format-2 rule has 2 input slots, expected one"
+      ]
+    },
+    "description": "A rule without exactly one input slot (a second input slot in format 2; format; 2 rule has 2 input slots, expected one; the outer lookup)."
+  },
+  {
+    "name": "captured-a_rule_without_exactly_one_input_slot-a-second-input-slot-in-format-2-a-nested-lookup",
+    "font": "e2d326899d0483db",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: the lookup does not decompile as a dispatch \u2014 format-2 rule has 2 input slots, expected one"
+      ]
+    },
+    "description": "A rule without exactly one input slot (a second input slot in format 2; format; 2 rule has 2 input slots, expected one; a nested lookup)."
+  },
+  {
+    "name": "captured-an_outer_rule_for_a_glyph_the_plan_does_not_settle",
+    "font": "07b7d942e915e7e1",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: periodcentered bucket 0 (lookup 27) has no lookahead, and the plan has no rule for periodcentered with none"
+      ],
+      "checked": {
+        "settle_rules": 593
+      }
+    },
+    "description": "An outer rule for a glyph the plan does not settle."
+  },
+  {
+    "name": "captured-a_bucket_of_followers_no_plan_rule_names",
+    "font": "efb515747b046382",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsDay bucket 7 (lookup 34) dispatches on ['qsDay.noentry'], which no plan rule's first lookahead slot names",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593"
+      ]
+    },
+    "description": "A bucket of followers no plan rule names."
+  },
+  {
+    "name": "captured-a_glyph_the_plan_settles_with_no_outer_rule",
+    "font": "e3672ad2852284da",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "settle: qsDay has no bucket for ['periodcentered', 'qsDay', 'qsDay_qsUtter', 'qsIt', 'qsLow', 'qsMay', 'qsSee', 'qsTea', 'qsTea.ss03', 'qsUtter', 'space', 'uni200C'], which its plan rules' first lookahead slots name",
+        "settle: 545 plan rules confirmed in the font, expected the plan's 593",
+        "settle: nested lookup 27 holds rules for ['qsDay'], which no outer rule of theirs names",
+        "settle: nested lookup 28 holds rules for ['qsDay'], which no outer rule of theirs names",
+        "settle: nested lookup 29 holds rules for ['qsDay'], which no outer rule of theirs names",
+        "settle: nested lookup 30 holds rules for ['qsDay'], which no outer rule of theirs names",
+        "settle: nested lookup 31 holds rules for ['qsDay'], which no outer rule of theirs names",
+        "settle: nested lookup 32 holds rules for ['qsDay'], which no outer rule of theirs names",
+        "settle: nested lookup 33 holds rules for ['qsDay'], which no outer rule of theirs names",
+        "settle: nested lookup 34 holds rules for ['qsDay'], which no outer rule of theirs names"
+      ]
+    },
+    "description": "A glyph the plan settles with no outer rule."
+  },
+  {
+    "name": "captured-a_packed_group_over_the_ceiling_is_a_divergence",
+    "font": "0488d88b879901cd",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "gsub budget: subtable 0 of settlement lookup 24 holds 49,510 bytes of format-2 rules, over the 49,151-byte ceiling"
+      ],
+      "checked": {
+        "gsub_budget": {
+          "gsub_bytes": 69152,
+          "lookups": 39,
+          "subtables": 121,
+          "lookuplist_offset_headroom": 64959,
+          "subtable_offset_headroom": 63899,
+          "tightest_lookup_index": 11,
+          "floor": 16384,
+          "largest_group_rule_bytes": 49510,
+          "largest_group_lookup_index": 24,
+          "largest_group_subtable_index": 0,
+          "group_rule_bytes_ceiling": 49151
+        }
+      }
+    },
+    "description": "A packed group over the ceiling is a divergence."
+  },
+  {
+    "name": "captured-a_settlement_input_class_admitting_space-the-outer-lookup",
+    "font": "aeb6b6aaad05d35f",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "boundary glyphs: lookup 24 row 0 substitutes input slot 0, whose class admits ['space']",
+        "boundary glyphs: lookup 24 row 1 substitutes input slot 0, whose class admits ['space']",
+        "boundary glyphs: lookup 24 row 2 substitutes input slot 0, whose class admits ['space']",
+        "boundary glyphs: lookup 24 row 3 substitutes input slot 0, whose class admits ['space']",
+        "boundary glyphs: lookup 24 row 4 substitutes input slot 0, whose class admits ['space']"
+      ]
+    },
+    "description": "A settlement input class admitting space (the outer lookup)."
+  },
+  {
+    "name": "captured-a_settlement_input_class_admitting_space-a-nested-lookup",
+    "font": "b9511a5a9f8ff6da",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "boundary glyphs: lookup 27 row 0 substitutes input slot 0, whose class admits ['space']",
+        "boundary glyphs: lookup 27 row 1 substitutes input slot 0, whose class admits ['space']"
+      ]
+    },
+    "description": "A settlement input class admitting space (a nested lookup)."
+  },
+  {
+    "name": "captured-a_format2_class_zero_lead_admitting_the_zwnj-a-nested-lookup",
+    "font": "4ba033721848068e",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "boundary glyphs: lookup 27 row 0 substitutes input slot 0, whose class admits ['uni200C']",
+        "boundary glyphs: lookup 27 row 1 substitutes input slot 0, whose class admits ['uni200C']"
+      ]
+    },
+    "description": "A format2 class zero lead admitting the zwnj (a nested lookup)."
+  },
+  {
+    "name": "captured-a_zwnj_with_an_advance",
+    "font": "d3889cd0251e519a",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "boundary glyphs: uni200C carries an advance of 100, expected 0"
+      ]
+    },
+    "description": "A zwnj with an advance."
+  },
+  {
+    "name": "captured-an_inked_zwnj",
+    "font": "8176d8cba0c195c9",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "boundary glyphs: uni200C draws ink over (50, 0, 250, 450), expected an empty outline"
+      ]
+    },
+    "description": "An inked zwnj."
+  },
+  {
+    "name": "captured-dropping_the_ss10_feature",
+    "font": "40651d6577e1cdb4",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "feature list: GSUB registers ['calt', 'ss02', 'ss03', 'ss04', 'ss05'], expected ['calt', 'ss02', 'ss03', 'ss04', 'ss05', 'ss10']"
+      ]
+    },
+    "description": "Dropping the ss10 feature."
+  },
+  {
+    "name": "captured-a_letter_the_ss10_input_leaves_in_the_join_pipeline",
+    "font": "3103dda64570a7ed",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "isolation: 1 letter cmap glyphs stay in the join pipeline under ss10: ['qsTea.ss03']"
+      ]
+    },
+    "description": "A letter the ss10 input leaves in the join pipeline."
+  },
+  {
+    "name": "captured-a_copy_with_a_cmap_entry",
+    "font": "4d3c4a88504a45f1",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "isolation: copies ['qsPea.ss10'] carry cmap entries of their own"
+      ]
+    },
+    "description": "A copy with a cmap entry."
+  },
+  {
+    "name": "captured-a_copy_in_a_marker_line",
+    "font": "ad5140d045e0aa69",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "isolation: lookup 5 substitutes a copy (['qsTea.ss10'])"
+      ]
+    },
+    "description": "A copy in a marker line."
+  },
+  {
+    "name": "captured-a_copy_in_the_zwnj_lock_class",
+    "font": "9463e5272108d914",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "isolation: lookup 8 row 0 input slot 0 admits a copy (['qsTea.ss10'])"
+      ]
+    },
+    "description": "A copy in the zwnj lock class."
+  },
+  {
+    "name": "captured-moving_a_cursive_anchor",
+    "font": "7ba69f8444ade4e1",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "cursive y0: qsTea.full.en-y0 is anchored ((100, 0), None), expected ((50, 0), None)"
+      ]
+    },
+    "description": "Moving a cursive anchor."
+  },
+  {
+    "name": "captured-dropping_a_cursive_registration",
+    "font": "aa5a51c6389bcb7c",
+    "bold": null,
+    "plan": "01c77102469b3e87",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "cursive y0: 94 registrations, expected 95; missing ['qsPea.full.en-y5.ex-y0'], unplanned []"
+      ]
+    },
+    "description": "Dropping a cursive registration."
+  },
+  {
+    "name": "captured-a_lookup_that_holds_its_rules_itself_at_the_size_the_build_dispatches-one-subtable-under-t",
+    "font": "58806260fdf8eddd",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "settle_dispatched": false,
+        "settle_rules": 28,
+        "settle_bucketed_rules": 28,
+        "settle_font_rules": 63,
+        "settle_subtable_formats": {
+          "format2": 0,
+          "format3": 63
+        }
+      }
+    },
+    "description": "A lookup that holds its rules itself at the size the build dispatches (one subtable under the minimum)."
+  },
+  {
+    "name": "captured-a_foreign_lookup_after_the_plans_lookups",
+    "font": "f2e4bdf6455a9665",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "foreign lookups: GSUB lookups [0, 1] are reached by both a planned and a foreign feature"
+      ]
+    },
+    "description": "A foreign lookup after the plans lookups."
+  },
+  {
+    "name": "captured-a_bold_whose_layout_is_not_regulars",
+    "font": "661a1e34e07632f3",
+    "bold": "76285e2f6de75bc5",
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "bold: Bold's GPOS is not byte for byte Regular's"
+      ]
+    },
+    "description": "A bold whose layout is not regulars."
+  },
+  {
+    "name": "captured-read_back_passes_and_checks_the_lookup",
+    "font": "de8fa4a587abc05a",
+    "bold": null,
+    "plan": "842019fa7d911567",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": true,
+      "checked": {
+        "cosmetic_substitutions": 2,
+        "cosmetic_registrations": 2
+      }
+    },
+    "description": "Read back passes and checks the lookup."
+  },
+  {
+    "name": "captured-read_back_refuses_a_plan_whose_lookup_the_font_does_not_hold",
+    "font": "de8fa4a587abc05a",
+    "bold": null,
+    "plan": "c365e5600b72eaf3",
+    "variation_sequences": [],
+    "coverage": null,
+    "refused": null,
+    "source": "captured",
+    "expect": {
+      "pass": false,
+      "lines": [
+        "cosmetic ss06: 2 substitutions, expected 3"
+      ]
+    },
+    "description": "Read back refuses a plan whose lookup the font does not hold."
   }
 ]

@@ -1,6 +1,8 @@
-//! Read-back of settlement and of the GSUB size limits ([`crate::readback`]): `readback._check_settle` and what it calls, `pack_gsub`'s decompiles of the settlement lookup (`per_glyph_sequences`, `per_glyph_buckets`, `largest_group`) with their `PackError` messages, and `readback.gsub_offset_budget`.
+//! Read-back of settlement and of the GSUB size limits ([`crate::readback`]): the settlement stage, the decompiles of the settlement lookup that `pack_gsub` writes (`per_glyph_sequences`, `per_glyph_buckets`, `largest_group`, ported with their `PackError` messages), and the offset budget.
 //!
-//! A settlement lookup that names a nested chained-context lookup is a dispatch: each input glyph's outer rules are decompiled into buckets, the rules each follower allows are derived from the plan alone, and each bucket's rules must reassemble into them (`_reassemble`). One that does not is compared as one lookup. A `PackError` is a divergence, as in Python; a subtable `pack_gsub` cannot read as a chained-context subtable at all, where Python fails with an `AttributeError`, is an error. Where `pack_gsub` takes a format-2 subtable's input glyphs from a set, whose iteration order Python does not fix, this takes them in glyph id order; only which of two failing glyphs a `PackError` names can depend on that order.
+//! A settlement lookup that names a nested chained-context lookup is a dispatch: each input glyph's outer rules are decompiled into buckets, the rules each follower allows are derived from the plan alone, and each bucket's rules must reassemble into them ([`reassemble`]). A glyph's outer rules must name each nested lookup once, their follower sets must miss each other and together be the glyphs the plan rules' first slots name, the set that holds `uni200C` must come first (the `pack_gsub` module docstring says why), and the rule with no lookahead must be last and present exactly when the plan has a rule with none; every follower of a bucket must allow the same plan rules. A nested lookup must be named by the outer lookup alone, by no feature and no other lookup, and hold rules only for the glyphs whose outer rules name it. The packer refines every rule into disjoint pieces over the atoms of its group, so a plan rule is matched to a run of consecutive font rules with its outcome that lie inside it, miss each other, together cover it, and hold `uni200C` wherever it does short of the farthest slot on a side, since HarfBuzz skips a ZWNJ a context slot does not hold; pieces that overlap, leave part of the rule uncovered, sit out of order or drop such a `uni200C` are divergences. Neither the expectation nor the reassembly calls the packer's bucketing or refinement, which would then be checking themselves. A settlement lookup that names no nested lookup is compared as one lookup, rule by rule in the plan's order, and one of `pack_gsub.MIN_SUBTABLES` subtables or more is a dispatch skipped. The report records the plan rules confirmed (`settle_rules`), the rules the nested lookups hold, each piece counted (`settle_font_rules`), the rules the buckets ought to hold (`settle_bucketed_rules`), the nested lookups (`settle_nested_lookups`), and the subtable formats of the outer and nested lookups together (`settle_subtable_formats`).
+//!
+//! A `PackError` is a divergence; a subtable `pack_gsub` cannot read as a chained-context subtable at all is an error. Where `pack_gsub` takes a format-2 subtable's input glyphs from a set, this takes them in glyph id order; only which of two failing glyphs a `PackError` names can depend on that order.
 
 use std::rc::Rc;
 
@@ -16,7 +18,7 @@ use crate::readback::{
 /// `pack_gsub.MIN_SUBTABLES`: the subtable count at which the build dispatches a settlement lookup.
 const MIN_SUBTABLES: usize = 64;
 
-/// The uint16 offset headroom of the raw GSUB table, `readback.gsub_offset_budget`, with the largest packed group once settlement has been read.
+/// The uint16 offset headroom of the raw GSUB table, with the largest packed group once settlement has been read.
 pub struct Budget {
     gsub_bytes: usize,
     lookups: usize,
@@ -74,7 +76,30 @@ impl Budget {
     }
 }
 
-/// `readback.gsub_offset_budget`: the LookupList's offsets to its lookups and each lookup's offsets to its subtables, read from the raw bytes.
+/// The divergences of a budget whose headrooms fall under `floor`: the tightest lookup's subtable offsets, then the LookupList's offsets to its lookups.
+pub fn under_the_floor(budget: &Budget, floor: i64) -> Vec<String> {
+    let mut found = Vec::new();
+    if budget.subtable_offset_headroom < floor {
+        let tightest = budget
+            .tightest_lookup_index
+            .map_or_else(|| "None".to_owned(), |index| index.to_string());
+        found.push(format!(
+            "gsub budget: subtable offset headroom {} bytes in lookup {tightest}, under the {}-byte floor",
+            thousands(budget.subtable_offset_headroom),
+            thousands(floor)
+        ));
+    }
+    if budget.lookuplist_offset_headroom < floor {
+        found.push(format!(
+            "gsub budget: lookup offset headroom {} bytes, under the {}-byte floor",
+            thousands(budget.lookuplist_offset_headroom),
+            thousands(floor)
+        ));
+    }
+    found
+}
+
+/// The LookupList's offsets to its lookups and each lookup's offsets to its subtables, read from the raw bytes.
 pub fn gsub_offset_budget(data: &[u8]) -> Result<Budget, String> {
     let mut budget = Budget {
         gsub_bytes: data.len(),
@@ -118,7 +143,7 @@ pub fn gsub_offset_budget(data: &[u8]) -> Result<Budget, String> {
     Ok(budget)
 }
 
-/// How a `pack_gsub` decompile fails: with a `PackError`, which read-back reports, or where Python fails outright.
+/// How a `pack_gsub` decompile fails: with a `PackError`, which read-back reports, or on a subtable it cannot read as chained-context at all, which read-back refuses.
 enum Fault {
     Pack(String),
     Crash(String),
@@ -163,8 +188,8 @@ fn per_glyph_sequences(ctx: &mut Ctx, lookup: &Lookup) -> Result<Sequences, Faul
     let mut place: HashMap<Sym, usize> = HashMap::default();
     for subtable in &lookup.subtables {
         let Some(chain) = subtable.chain() else {
-            return Err(Fault::Crash(format!(
-                "pack_gsub reads its {} subtable as a chained-context subtable, which fontTools cannot",
+            return Err(Fault::Pack(format!(
+                "it holds a {} subtable, where settlement's rules are chained-context",
                 subtable.kind()
             )));
         };
@@ -280,7 +305,7 @@ fn is_chained_context(lookup: &Lookup) -> bool {
     lookup.kind == 6
 }
 
-/// `readback._is_dispatch`: whether any rule of the lookup names a chained-context lookup.
+/// Whether any rule of the lookup names a chained-context lookup.
 pub fn is_dispatch(lookups: &[Lookup], index: usize) -> bool {
     lookups[index].invoked().into_iter().any(|named| {
         lookup_at(lookups, i64::from(named)).is_some_and(|target| {
@@ -377,7 +402,7 @@ fn settle_text(ctx: &Ctx, rule: &Triple) -> String {
     )
 }
 
-/// `readback._contexts`: how many glyph tuples the slots match, refused past 2^128.
+/// How many glyph tuples the slots match, refused past 2^128.
 fn contexts(ctx: &Ctx, rule: &Triple) -> Result<u128, String> {
     rule.0
         .iter()
@@ -388,7 +413,7 @@ fn contexts(ctx: &Ctx, rule: &Triple) -> Result<u128, String> {
         .ok_or_else(|| "a settlement rule matches more than 2^128 contexts".to_owned())
 }
 
-/// `readback._within`.
+/// Whether every slot of `piece` lies inside the same slot of `rule`.
 fn within(ctx: &Ctx, piece: &Triple, rule: &Triple) -> bool {
     piece.2 == rule.2
         && piece.0.len() == rule.0.len()
@@ -401,7 +426,7 @@ fn within(ctx: &Ctx, piece: &Triple, rule: &Triple) -> bool {
             .all(|(part, whole)| ctx.sets.len(*part) > 0 && ctx.sets.subset(*part, *whole))
 }
 
-/// `readback._disjoint`.
+/// Whether two rules' slots miss each other in some slot.
 fn disjoint(ctx: &Ctx, one: &Triple, other: &Triple) -> bool {
     one.0
         .iter()
@@ -410,7 +435,7 @@ fn disjoint(ctx: &Ctx, one: &Triple, other: &Triple) -> bool {
         .any(|(first, second)| ctx.sets.disjoint(*first, *second))
 }
 
-/// `readback._dropped_zwnj`.
+/// The slot a piece drops `uni200C` from, short of the farthest on its side, where its rule holds it: a piece HarfBuzz could match through a ZWNJ the rule would not.
 fn dropped_zwnj(ctx: &Ctx, piece: &Triple, rule: &Triple) -> Option<String> {
     for (side, parts, wholes) in [
         ("backtrack", &piece.0, &rule.0),
@@ -430,7 +455,7 @@ fn dropped_zwnj(ctx: &Ctx, piece: &Triple, rule: &Triple) -> Option<String> {
     None
 }
 
-/// `readback._reassemble`: the first failure, or none when every plan rule has its run and no font rule is left over.
+/// The first failure, or none when every plan rule has its run and no font rule is left over.
 fn reassemble(
     ctx: &Ctx,
     glyph: &str,
@@ -519,7 +544,7 @@ impl Outcomes {
     }
 }
 
-/// `readback._settle_triples`.
+/// The plan's settlement rules for one glyph as (backtrack, lookahead, outcome) triples, in the plan's order.
 fn settle_triples(
     ctx: &mut Ctx,
     outcomes: &mut Outcomes,
@@ -562,7 +587,7 @@ fn settle_triples(
     triples
 }
 
-/// `readback._check_glyph_buckets`: the first problem, the rule count the buckets ought to hold, and the rule count they hold.
+/// The first problem, the rule count the buckets ought to hold, and the rule count they hold.
 fn check_glyph_buckets(
     ctx: &mut Ctx,
     outcomes: &mut Outcomes,
@@ -728,7 +753,7 @@ fn check_glyph_buckets(
     Ok((problem, bucketed, held))
 }
 
-/// What `_check_settle` returns: the plan rules confirmed, the input glyphs, the font's rules, the rules the buckets ought to hold, and the nested lookups.
+/// What `check_settle` returns: the plan rules confirmed, the input glyphs, the font's rules, the rules the buckets ought to hold, and the nested lookups.
 pub struct Settled {
     total: usize,
     inputs: usize,
@@ -814,7 +839,7 @@ impl Settled {
     }
 }
 
-/// `readback._check_settle_whole`: the plan rules confirmed, the input glyphs and the font's rule count.
+/// The plan rules confirmed, the input glyphs and the font's rule count.
 fn check_settle_whole(
     ctx: &mut Ctx,
     expected: &[(Sym, Vec<Triple>)],
@@ -866,7 +891,7 @@ fn check_settle_whole(
     Ok((total, got.len(), held))
 }
 
-/// `readback._check_settle`.
+/// Settlement: the settlement lookup, through its dispatch or as one lookup, holds the plan's rules for every input glyph, in the plan's order, whole or in pieces that reassemble into them.
 pub fn check_settle(
     ctx: &mut Ctx,
     plan: &Plan,
@@ -977,7 +1002,13 @@ pub fn check_settle(
     for named in &nested {
         let sequences = match per_glyph_sequences(ctx, &lookups[*named]) {
             Ok(sequences) => sequences,
-            Err(Fault::Pack(error) | Fault::Crash(error)) => return Err(error),
+            Err(Fault::Pack(error)) => {
+                ctx.diverge(format!(
+                    "{stage}: nested lookup {named} does not decompile \u{2014} {error}"
+                ));
+                continue;
+            }
+            Err(Fault::Crash(error)) => return Err(error),
         };
         let stray: Vec<Sym> = sequences
             .iter()
@@ -1101,6 +1132,47 @@ mod tests {
             short,
             "A font rule 0 covers 1 of the 3 contexts of plan rule 0, [] [{B C uni200C}] -> A.alt1"
         );
+    }
+
+    /// Each headroom under the floor is one named divergence, the subtable offsets' first, and a raised floor finds both in a budget the shipped floor passes.
+    #[test]
+    fn a_headroom_under_the_floor_is_a_divergence() {
+        let words: [u16; 10] = [1, 0, 0, 0, 10, 1, 4, 6, 0, 2];
+        let mut data: Vec<u8> = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+        data.extend([0, 100, 1, 44]);
+        let budget = gsub_offset_budget(&data).unwrap();
+        assert!(
+            under_the_floor(&budget, crate::readback::SUBTABLE_OFFSET_HEADROOM_FLOOR).is_empty()
+        );
+        assert_eq!(
+            under_the_floor(&budget, 65_536),
+            [
+                "gsub budget: subtable offset headroom 65,235 bytes in lookup 0, under the 65,536-byte floor",
+                "gsub budget: lookup offset headroom 65,531 bytes, under the 65,536-byte floor",
+            ]
+        );
+    }
+
+    /// A glyph whose plan rules all lack a lookahead names no follower, so with no outer rule at all it lacks only the outer rule with no lookahead, and that is the one problem the glyph's buckets report.
+    #[test]
+    fn a_glyph_whose_plan_rules_all_lack_a_lookahead_with_no_outer_rule() {
+        let mut ctx = context(&["A", "A.alt1", "A.alt2", "B"]);
+        let before = ctx.sets.intern(vec![3]);
+        let want: Vec<Triple> = vec![(vec![before], vec![], Some(1)), (vec![], vec![], Some(2))];
+        let mut outcomes = Outcomes(HashMap::default());
+        let found = check_glyph_buckets(&mut ctx, &mut outcomes, 0, &want, &[], &[]).unwrap();
+        assert_eq!(
+            found,
+            (
+                Some(
+                    "A has no outer rule without lookahead for its 2 plan rules with none"
+                        .to_owned()
+                ),
+                0,
+                0
+            )
+        );
+        assert!(ctx.divergences.is_empty());
     }
 
     /// The raw budget reads the LookupList's offsets and each lookup's subtable offsets; a table too short for a header reports full headroom.

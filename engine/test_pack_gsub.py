@@ -9,6 +9,7 @@ import io
 import struct
 from copy import copy
 from itertools import product
+from pathlib import Path
 
 import pytest
 
@@ -780,10 +781,15 @@ feature calt { lookup t_settle; } calt;
         assert _shape_all(font, tmp_path, KEPT_WHOLE_PROBES) == shaped
 
     def test_a_group_stops_at_the_byte_cap(self, monkeypatch):
-        """A group refuses a rule that would take its rule tables past `GROUP_RULE_BYTES_CAP`, and the rule starts a new group after it, so a stream's rules keep their order. Each group's running total is the rule bytes `group_rule_bytes` measures on the subtable written from it. The cap sits under read-back's ceiling, so no group the packer writes trips it."""
-        from engine.pipeline import readback
+        """A group refuses a rule that would take its rule tables past `GROUP_RULE_BYTES_CAP`, and the rule starts a new group after it, so a stream's rules keep their order. Each group's running total is the rule bytes `group_rule_bytes` measures on the subtable written from it. The cap sits under read-back's ceiling (`GROUP_RULE_BYTES_CEILING` in engine/build-rs/src/readback.rs), so no group the packer writes trips it."""
+        import re
 
-        assert pack_gsub.GROUP_RULE_BYTES_CAP < readback.GROUP_RULE_BYTES_CEILING
+        crate = (Path(__file__).resolve().parent / "build-rs" / "src" / "readback.rs").read_text()
+        found = re.search(r"pub const SUBTABLE_OFFSET_HEADROOM_FLOOR: i64 = ([\d_]+);", crate)
+        assert found is not None
+        floor = int(found[1])
+        assert "pub const GROUP_RULE_BYTES_CEILING: i64 = 65_535 - SUBTABLE_OFFSET_HEADROOM_FLOOR;" in crate
+        assert pack_gsub.GROUP_RULE_BYTES_CAP < 65_535 - floor
         ot = pack_gsub._ot()
         rules = [
             pack_gsub.LogicalRule((), frozenset({"A"}), (frozenset({glyph}),), ((0, index),))
@@ -1688,7 +1694,7 @@ class TestDispatch:
         assert pack_gsub.per_glyph_sequences(original) == sequences
 
     def test_a_lookup_of_format2_subtables_alone_dispatches_and_does_not_repack(self, tmp_path):
-        """The dispatch buckets format-2 rules with the rest, so it takes a lookup that holds no format-3 subtable, which `pack_lookup` leaves alone for want of anything to repack. Read-back holds an undispatched settlement lookup to the subtable minimum by its count alone (`readback._check_settle`), so the dispatch must not ask for a format-3 subtable. The lookup here is the toy font's, packed into format-2 groups first."""
+        """The dispatch buckets format-2 rules with the rest, so it takes a lookup that holds no format-3 subtable, which `pack_lookup` leaves alone for want of anything to repack. Read-back holds an undispatched settlement lookup to the subtable minimum by its count alone (`check_settle` in engine/build-rs/src/readback_settle.rs), so the dispatch must not ask for a format-3 subtable. The lookup here is the toy font's, packed into format-2 groups first."""
         reference = _shape_all(_build_font(), tmp_path, DISPATCH_PROBES)
         font = _build_font()
         pack_gsub.pack_font(font, min_subtables=2)

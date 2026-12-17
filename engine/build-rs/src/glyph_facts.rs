@@ -9,7 +9,7 @@
 //!
 //! The document is `{"format": "ams-glyph-facts/1", "glyphs": {name: entry}}`, its keys sorted at every level, indented by one space, with a trailing newline, as `json.dumps(…, indent=1, sort_keys=True)` writes it.
 //!
-//! The build writes the sidecar once the font is compiled, and first holds it to the font's glyph order (`glyph_facts.check_coverage`: a fact for every glyph of the font whose name up to its first dot is a rune, and none for a glyph the font lacks). That check is the compile's part, which this module does not make.
+//! The build writes the sidecar once the font is compiled, and first holds it to the font's glyph order, in read-back (`check_coverage` in engine/build-rs/src/readback_bold.rs: a fact for every glyph of the font whose name up to its first dot is a rune, and none for a glyph the font lacks). That check reads the compiled font, which this module does not.
 
 use std::collections::{BTreeMap, BTreeSet};
 

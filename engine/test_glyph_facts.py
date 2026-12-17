@@ -1,4 +1,4 @@
-"""Tests for the glyph-facts sidecar's publish (`engine/pipeline/glyph_facts.py`): its coverage check, where it is written and when it is left in place, and that the pin checker (`engine/sweep-rs/src/pin_check.rs`, through `pins_exec.check_texts`) reads what the build crate writes (`engine/build-rs/src/glyph_facts.rs`, whose unit tests hold what each entry records) under the format both give it."""
+"""Tests for the glyph-facts sidecar's publish (`engine/pipeline/glyph_facts.py`): where it is written and when it is left in place, and that the pin checker (`engine/sweep-rs/src/pin_check.rs`, through `pins_exec.check_texts`) reads what the build crate writes (`engine/build-rs/src/glyph_facts.rs`, whose unit tests hold what each entry records) under the format both give it."""
 
 from __future__ import annotations
 
@@ -29,30 +29,15 @@ def _rune_glyphs(rune: str) -> list[str]:
     return [name for name in TTFont(str(MINI_FONT)).getGlyphOrder() if name.split(".", 1)[0] == rune]
 
 
-def test_coverage_names_a_rune_glyph_without_facts_and_facts_for_no_glyph():
-    facts = _facts({name: {} for name in ("qsMay", "qsMay.loop", "periodcentered")})
-    order = [*facts["glyphs"], "A", "qsAngleParenLeft"]
-    glyph_facts.check_coverage(order, facts, ("qsMay",))
-    with pytest.raises(glyph_facts.GlyphFactsError, match="no facts for 1 rune glyph"):
-        glyph_facts.check_coverage([*order, "qsMay.loop.en-y9"], facts, ("qsMay",))
-    with pytest.raises(glyph_facts.GlyphFactsError, match="facts for 1 glyph"):
-        glyph_facts.check_coverage([name for name in order if name != "qsMay"], facts, ("qsMay",))
-
-
 def test_the_sidecar_is_published_beside_the_senior_where_the_pin_gate_reads_it(tmp_path):
-    """The build publishes the crate's text under `FILE_NAME` in the directory it writes the Senior to, and the pin gate reads it there beside the font it checks (`manual_pins.run_gate`); the font suite reads it beside the build (`suite_fonts.glyph_facts_path`, which engine/test_build_fonts.py holds to `FILE_NAME`). A text that comes out the same leaves the file in place, and a text that does not cover the font is refused before anything is written."""
+    """The build publishes the crate's text under `FILE_NAME` in the directory it writes the Senior to, and the pin gate reads it there beside the font it checks (`manual_pins.run_gate`); the font suite reads it beside the build (`suite_fonts.glyph_facts_path`, which engine/test_build_fonts.py holds to `FILE_NAME`). A text that comes out the same leaves the file in place. Read-back's coverage check, which the build runs before it publishes, is the build crate's (engine/test_readback_exec.py holds its answer)."""
     text = json.dumps(_facts({name: {} for name in _rune_glyphs("qsBay")}), indent=1, sort_keys=True) + "\n"
-    path = glyph_facts.publish(tmp_path, MINI_FONT, text, ("qsBay",))
+    path = glyph_facts.publish(tmp_path, text)
     assert path == tmp_path / glyph_facts.FILE_NAME == tmp_path / "Senior.glyph-facts.json"
     assert path.read_text() == text
     inode = path.stat().st_ino
-    glyph_facts.publish(tmp_path, MINI_FONT, text, ("qsBay",))
+    glyph_facts.publish(tmp_path, text)
     assert path.stat().st_ino == inode
-    refused = tmp_path / "refused"
-    refused.mkdir()
-    with pytest.raises(glyph_facts.GlyphFactsError, match="no facts for"):
-        glyph_facts.publish(refused, MINI_FONT, text, ("qsBay", "qsTea"))
-    assert not (refused / glyph_facts.FILE_NAME).exists()
 
 
 def test_the_checker_reads_what_the_build_crate_writes(tmp_path: Path):

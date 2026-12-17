@@ -1,11 +1,10 @@
-"""Tests for the boundary between the build and the build crate's emission (`engine/pipeline/emit_exec.py`, which `run_build._run_glyph_chain` runs through `run_build.crate_glyph_chain`): the request's `emit` field, the texts that come through the pipes the build hands the binary and the ones its answer carries, the file it writes, the plan decoded into the objects read-back takes, the emission's refusals raised as the Python emitters raise them, and an emission outside the specification refused. What the crate emits is held by its own tests (`engine/build-rs/tests/emit.rs` and the unit tests of `engine/build-rs/src/emit_gsub.rs` and `emit_gpos.rs`). The Python emitters, which the scratch build, the review app's kern routes and the tests that compile a font of their own run, and the shipped-order writers the walk's tests use (`fixtures.emitted_order_tsv`, `fixtures.emitted_context_tsv`), are held to the crate over the same builds, so none of them describes a font or an order other than the one the build ships; engine/test_emit_fixtures.py holds the crate's goldens to the Python emitters' texts.
+"""Tests for the boundary between the build and the build crate's emission (`engine/pipeline/emit_exec.py`, which `run_build._run_glyph_chain` runs through `run_build.crate_glyph_chain`): the request's `emit` field, the texts that come through the pipes the build hands the binary and the ones its answer carries, the file it writes, the plan, which is byte for byte what `readback_exec.plan_text` writes for the Python emitters' plan, the emission's refusals raised as the Python emitters raise them, and an emission outside the specification refused. What the crate emits is held by its own tests (`engine/build-rs/tests/emit.rs` and the unit tests of `engine/build-rs/src/emit_gsub.rs` and `emit_gpos.rs`). The Python emitters, which the scratch build, the review app's kern routes and the tests that compile a font of their own run, and the shipped-order writers the walk's tests use (`fixtures.emitted_order_tsv`, `fixtures.emitted_context_tsv`), are held to the crate over the same builds, so none of them describes a font or an order other than the one the build ships; engine/test_emit_fixtures.py holds the crate's goldens to the Python emitters' texts.
 
 The builds are kernel builds of the pipeline's mini fixture with ·May's x-height exit declined `safe` (`engine/test_glyph_chain_exec.py`'s `kernable_spec`), whose kern stage resolves, under every settlement configuration, and of `engine/test_kern_glyphs.py`'s marked alphabet. A case that varies what the dump leaves out (kern records) or what the emission alone reads (the mid-word glyphs, a head the fold refuses) reads the build it varies.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import gzip
 import hashlib
 import json
@@ -17,7 +16,15 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import conform, emit_exec, emit_gpos, emit_gsub, fixtures, glyph_chain_exec
+from engine.pipeline import (
+    conform,
+    emit_exec,
+    emit_gpos,
+    emit_gsub,
+    fixtures,
+    glyph_chain_exec,
+    readback_exec,
+)
 from engine.pipeline import run_build
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
@@ -104,7 +111,7 @@ def _alike(
     configs: Collection[str] = CONFIGS,
     midword: Collection[str] = MIDWORD,
 ) -> emit_exec.Emission:
-    """Run the crate's emission as a build does and hold every text, the contexts, the counts and the decoded plan to the Python emitters' and the fixtures' over the same tables and records."""
+    """Run the crate's emission as a build does and hold every text, the contexts, the counts and the plan to the Python emitters' and the fixtures' over the same tables and records, the plan byte for byte as `readback_exec.plan_text` writes the Python emitters' plan."""
     ran = _emit(spec, build, out_dir, configs, midword)
     emission = ran.emission
     assert emission is not None and emission.refused is None
@@ -120,11 +127,8 @@ def _alike(
         for config, (decision, _joins) in tables.items()
     }
     assert (emission.gsub_rule_count, emission.kern_rules) == (gsub.rule_count, len(kern_plan.rules))
-    plan = emit_exec.decode_plan(emission.piped["plan"])
-    assert plan == emit_exec.Plan(
-        dataclasses.replace(gsub, fea_text="", class_definitions=[]),
-        emit_gpos.cursive_registrations(curs_glyphs, spec=spec),
-        kern_plan,
+    assert emission.piped["plan"].decode() == readback_exec.plan_text(
+        gsub, emit_gpos.cursive_registrations(curs_glyphs, spec=spec), kern_plan
     )
     written = json.loads((out_dir / run_build.BEHAVIOR_CLASSES_JSON).read_text())
     assert written["format"] == emit_gsub.BEHAVIOR_CLASSES_FORMAT
@@ -157,9 +161,9 @@ def test_a_request_carries_the_emit_field_only_when_given():
 def test_the_mini_build_emits_through_pipes_and_its_answer_what_the_python_emitters_write(builds, tmp_path):
     """The guarded formation lookup, the marker lookups of every configuration, the namer dot with its mid-word row, the settlement rows the six tables fold into, and each configuration's context agree, and the texts the build reads from pipes arrive whole."""
     emission = _alike(kernable_spec(), builds["kernable"], tmp_path)
-    plan = emit_exec.decode_plan(emission.piped["plan"])
-    assert plan.gsub.formation_guarded_rows and plan.gsub.marker_lines and plan.gsub.namer_midword
-    assert len(plan.gsub.settle_rules) == emission.gsub_rule_count > 0
+    plan = json.loads(emission.piped["plan"])["gsub"]
+    assert plan["formation_guarded_rows"] and plan["marker_lines"] and plan["namer_midword"]
+    assert len(plan["settle_rules"]) == emission.gsub_rule_count > 0
     assert len(emission.piped["emitted_order"]) > 1 << 16
 
 
@@ -172,7 +176,7 @@ def test_kern_records_and_no_midword_glyph_reach_the_emission_alike(builds, tmp_
     spec = _with_kern(kernable_spec(), "qsTea", _record("qsTea", -1, 0, family=("qsIt",)))
     emission = _alike(spec, builds["kernable"], tmp_path, midword=())
     assert emission.kern_rules > 0 and "feature kern {" in emission.texts["kern"]
-    assert emit_exec.decode_plan(emission.piped["plan"]).gsub.namer_midword == frozenset()
+    assert json.loads(emission.piped["plan"])["gsub"]["namer_midword"] == []
 
 
 def test_the_marked_alphabet_emits_alike(builds, tmp_path):

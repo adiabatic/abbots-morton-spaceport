@@ -1,19 +1,20 @@
-//! The CFF reader read-back ([`crate::readback`]) takes a compiled font's glyph order and outlines from: the `CFF ` table's frame read by hand as fontTools reads it, and each glyph's Type 2 charstring drawn through read-fonts' charstring evaluator into a sink that records what fontTools' `RecordingPen` records, as `engine/sweep-rs/src/review_outline.rs` draws one for the review corpus.
+//! The CFF reader read-back ([`crate::readback`]) takes a compiled font's glyph order and outlines from: read-fonts reads the `CFF ` table (its header, its INDEXes, the top DICT, the charset and the CharStrings INDEX), and each glyph's Type 2 charstring is drawn through read-fonts' charstring evaluator into a sink that records the pen calls, as `engine/sweep-rs/src/review_outline.rs` draws one for the review corpus.
 //!
-//! The frame is the header, the name, top DICT, string and global subroutine INDEXes, the top DICT, the charset, the CharStrings INDEX, the Private DICT and its local subroutine INDEX's header: what fontTools reads when read-back asks for the glyph order and the glyph set. It is kept by hand because fontTools fails on frames read-fonts reads without complaint (a real number Python's `float` does not parse, operands left on a DICT's stack, a string id past the string INDEX, a font name that is not ASCII, an INDEX item whose offsets run backwards or past the table), and read-back must not pass a font Python's read-back fails on. It reads as fontTools does where read-back's results can tell two readings apart: a DICT keeps an operator's last value, an operator fontTools does not know is skipped and its operands stay on the stack, a negative string id counts back from the end of the standard strings, an INDEX item of no bytes reads wherever its offset points, a glyph name the charset gives twice is renamed with the first free `.1`, `.2`, … suffix, and a predefined charset names as many glyphs as it holds, up to the CharStrings count.
+//! The reader reads the CFF the font compile writes and refuses what else it meets: a CFF of another major version (CFF2), a name INDEX of other than one font, a top DICT INDEX of other than one DICT, a top DICT that does not read or that holds a CID-keyed or variable font's operator (`ROS`, `FDArray`, `FDSelect`, `vstore`), a predefined charset, which the compile never writes, a charset that names no string for a glyph, and a glyph name that is not printable ASCII. A glyph name the charset gives twice is refused with the glyph order ([`crate::otf::Glyphs::new`]).
 //!
-//! A drawing is the sequence of [`PathOp`]s the pen records: a `moveTo` at each moving operator, a `lineTo` or `curveTo` at each segment, a `moveTo` to the current point first when a segment comes before any `moveTo` of its contour, and a `closePath` before each later `moveTo` and at the end of the charstring, when a contour is open. The points are the running sums of the operands.
+//! A drawing is the sequence of [`PathOp`]s a recording pen records: a `moveTo` at each moving operator, a `lineTo` or `curveTo` at each segment, a `moveTo` to the current point first when a segment comes before any `moveTo` of its contour, and a `closePath` before each later `moveTo` and at the end of the charstring, when a contour is open. The points are the running sums of the operands.
 //!
-//! Before a charstring is drawn it is walked once ([`walk`]), and it is refused when it holds what the font compile's writer (fontTools' `T2CharStringPen`, which writes integer operands, the move, line and curve operators and `endchar`) does not write: a fixed-point operand, a hint or hint-mask operator, a subroutine call or `return`, an operator escaped by 12 (the flex and arithmetic operators), an operator the format reserves, an `endchar` with operands past the width (`seac`), anything after `endchar`, more operands than the Type 2 stack holds, and an operator whose operands do not fill its arguments, which fontTools fails on. The review corpus's reader accepts hints and subroutines, which its fixtures draw; read-back draws only the boundary glyphs and, with Bold, the glyphs of a font the compile wrote, and no build's or published font holds either. The frame is refused where fontTools fails on it and where it holds what the font compile does not write: a CFF of another major version (CFF2), a name INDEX of other than one font, a top DICT INDEX of other than one DICT, a CID-keyed font (a top DICT with `ROS`), a top DICT with an `FDArray` or a `VarStore`, a reserved DICT operand byte (255), and an offset or size written as a real number or a negative number.
+//! Before a charstring is drawn it is walked once ([`walk`]), and it is refused when it holds what the font compile's writer (fontTools' `T2CharStringPen`, which writes integer operands, the move, line and curve operators and `endchar`) does not write: a fixed-point operand, a hint or hint-mask operator, a subroutine call or `return`, an operator escaped by 12 (the flex and arithmetic operators), an operator the format reserves, an `endchar` with operands past the width (`seac`), anything after `endchar`, more operands than the Type 2 stack holds, and an operator whose operands do not fill its arguments. The review corpus's reader accepts hints and subroutines, which its fixtures draw; read-back draws only the boundary glyphs and, with Bold, the glyphs of a font the compile wrote, and no build's or published font holds either.
 
-use read_fonts::FontData;
 use read_fonts::model::Error;
-use read_fonts::ps::Sid;
-use read_fonts::ps::cff::charset::Charset;
+use read_fonts::ps::cff::CffFontRef;
+use read_fonts::ps::cff::charset::CharsetKind;
+use read_fonts::ps::cff::dict::{self, Entry};
+use read_fonts::ps::cff::index::Index;
 use read_fonts::ps::charstring::{CharstringContext, CharstringKind, CommandSink, evaluate};
-use read_fonts::types::{Fixed, GlyphId};
-
-use ams_kernel::hash::{HashMap, HashSet};
+use read_fonts::tables::cff::Cff as CffTable;
+use read_fonts::types::Fixed;
+use read_fonts::{FontData, FontRead};
 
 /// A point of a drawing, in font units.
 pub type Point = (i64, i64);
@@ -35,321 +36,6 @@ pub struct Cff<'a> {
 
 /// The most operands the Type 2 argument stack holds.
 const STACK_LIMIT: usize = 48;
-
-/// How many standard strings a string id counts before the string INDEX's.
-const STANDARD_STRINGS: i64 = 391;
-
-/// An INDEX as fontTools reads one: its offsets read when it is met, an item read when it is asked for.
-struct Index<'a> {
-    data: &'a [u8],
-    /// The position an offset counts from: one before the first item.
-    base: usize,
-    offsets: Vec<u32>,
-    /// Where the next structure starts, as fontTools seeks past the INDEX.
-    end: usize,
-}
-
-impl<'a> Index<'a> {
-    /// The INDEX at `at`, refused where fontTools' `Index` fails: a count, offset size or offset past the table, or an offset size past 4.
-    fn read(data: &'a [u8], at: usize, what: &str) -> Result<Self, String> {
-        let past = || format!("its CFF {what} INDEX runs past the end of the table");
-        let count = usize::from(word(data, at).ok_or_else(past)?);
-        if count == 0 {
-            return Ok(Self {
-                data,
-                base: at + 1,
-                offsets: Vec::new(),
-                end: at + 2,
-            });
-        }
-        let size = usize::from(*data.get(at + 2).ok_or_else(past)?);
-        if size > 4 {
-            return Err(format!(
-                "its CFF {what} INDEX has the offset size {size}, past 4"
-            ));
-        }
-        let first = at + 3;
-        let base = (first + (count + 1) * size)
-            .checked_sub(1)
-            .expect("an INDEX's header is three bytes");
-        if base + 1 > data.len() {
-            return Err(past());
-        }
-        let offsets: Vec<u32> = (0..=count)
-            .map(|item| {
-                data[first + item * size..first + (item + 1) * size]
-                    .iter()
-                    .fold(0u32, |value, byte| (value << 8) | u32::from(*byte))
-            })
-            .collect();
-        let end = base + *offsets.last().expect("an INDEX of items has offsets") as usize;
-        Ok(Self {
-            data,
-            base,
-            offsets,
-            end,
-        })
-    }
-
-    fn count(&self) -> usize {
-        self.offsets.len().saturating_sub(1)
-    }
-
-    /// The item `item`, refused where fontTools' `Index.__getitem__` fails: an item whose offsets run backwards or past the table.
-    fn item(&self, item: usize, what: &str) -> Result<&'a [u8], String> {
-        let (start, end) = (self.offsets[item] as usize, self.offsets[item + 1] as usize);
-        if end < start {
-            return Err(format!(
-                "an item of its CFF {what} INDEX ends before it starts"
-            ));
-        }
-        if start == end {
-            return Ok(&[]);
-        }
-        self.data
-            .get(self.base + start..self.base + end)
-            .ok_or_else(|| {
-                format!("an item of its CFF {what} INDEX runs past the end of the table")
-            })
-    }
-}
-
-/// A big-endian `u16` at `at`, none past the end.
-fn word(data: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_be_bytes([*data.get(at)?, *data.get(at + 1)?]))
-}
-
-/// A DICT operand as fontTools reads one.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Operand {
-    Int(i64),
-    Real(f64),
-}
-
-/// What an operator takes from the stack, as `cffLib`'s operator tables say.
-#[derive(Clone, Copy)]
-enum Arg {
-    /// The operand on top of the stack.
-    Number,
-    /// The operand on top of the stack, read as a string id.
-    Sid,
-    /// The whole stack.
-    Array,
-    /// `blend`, which only a CFF2 font can hold.
-    Blend,
-}
-
-/// An escaped operator: `12` and its second byte.
-const fn escaped(second: u8) -> u16 {
-    0x0C00 | second as u16
-}
-
-const CHARSET: u16 = 15;
-const CHARSTRINGS: u16 = 17;
-const PRIVATE: u16 = 18;
-const SUBRS: u16 = 19;
-const VAR_STORE: u16 = 24;
-const ROS: u16 = escaped(30);
-const FD_ARRAY: u16 = escaped(36);
-
-/// The arguments of a top DICT operator, as `cffLib.topDictOperators` lists them.
-fn top_operator(operator: u16) -> Option<&'static [Arg]> {
-    use Arg::{Array, Number, Sid};
-    Some(match operator {
-        0..=4 => &[Sid],
-        ROS => &[Sid, Sid, Number],
-        PRIVATE => &[Number, Number],
-        5 | 14 => &[Array],
-        // FontMatrix, and BaseFontBlend, a delta, which fontTools sums but read-back never reads.
-        0x0C07 | 0x0C17 => &[Array],
-        0x0C00 | 0x0C15 | 0x0C16 | 0x0C26 => &[Sid],
-        13 | CHARSET | 16 | CHARSTRINGS | VAR_STORE | 25 => &[Number],
-        0x0C01..=0x0C06 | 0x0C08 | 0x0C14 | 0x0C1F..=0x0C25 => &[Number],
-        _ => return None,
-    })
-}
-
-/// The arguments of a Private DICT operator, as `cffLib.privateDictOperators` lists them; the deltas fontTools sums are read whole, since read-back reads none of them.
-fn private_operator(operator: u16) -> Option<&'static [Arg]> {
-    use Arg::{Array, Blend, Number};
-    Some(match operator {
-        6..=9 | 0x0C0C | 0x0C0D => &[Array],
-        23 => &[Blend],
-        10 | 11 | SUBRS | 20 | 21 | 22 => &[Number],
-        0x0C09..=0x0C0B | 0x0C0E..=0x0C13 => &[Number],
-        _ => return None,
-    })
-}
-
-/// A real number's nibbles as fontTools spells them, then read as Python's `float` reads the spelling, refused where it does not.
-fn real(data: &[u8], at: &mut usize) -> Result<f64, String> {
-    let mut spelled = String::new();
-    'bytes: loop {
-        let byte = *data
-            .get(*at)
-            .ok_or("a real number that runs past the end of its DICT")?;
-        *at += 1;
-        for nibble in [byte >> 4, byte & 0x0F] {
-            match nibble {
-                0..=9 => spelled.push(char::from(b'0' + nibble)),
-                0xA => spelled.push('.'),
-                0xB => spelled.push('E'),
-                0xC => spelled.push_str("E-"),
-                0xD => return Err("a real number with the reserved nibble 0xD".to_owned()),
-                0xE => spelled.push('-'),
-                _ => break 'bytes,
-            }
-        }
-    }
-    python_float(&spelled)
-        .ok_or_else(|| format!("the real number {spelled:?}, which Python's float does not read"))
-}
-
-/// The value of a real number's spelling, where Python's `float` reads it: a sign, digits with a point among or around them, and an exponent of digits.
-fn python_float(spelled: &str) -> Option<f64> {
-    let bytes = spelled.as_bytes();
-    let digits = |from: usize| {
-        bytes[from..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count()
-    };
-    let mut at = usize::from(bytes.first() == Some(&b'-'));
-    let whole = digits(at);
-    at += whole;
-    let mut fraction = 0;
-    if bytes.get(at) == Some(&b'.') {
-        fraction = digits(at + 1);
-        at += 1 + fraction;
-    }
-    if whole + fraction == 0 {
-        return None;
-    }
-    if bytes.get(at) == Some(&b'E') {
-        at += 1 + usize::from(bytes.get(at + 1) == Some(&b'-'));
-        let exponent = digits(at);
-        if exponent == 0 {
-            return None;
-        }
-        at += exponent;
-    }
-    if at != bytes.len() {
-        return None;
-    }
-    spelled.parse().ok()
-}
-
-/// A DICT's entries, each operator's last values, read as fontTools' `DictDecompiler` reads them with the operator table `table`; string ids are checked against `strings`, the string INDEX's count.
-fn dict(
-    data: &[u8],
-    table: fn(u16) -> Option<&'static [Arg]>,
-    strings: usize,
-    what: &str,
-) -> Result<HashMap<u16, Vec<Operand>>, String> {
-    let fail = |error: String| format!("its CFF {what} DICT holds {error}");
-    let mut stack: Vec<Operand> = Vec::new();
-    let mut entries: HashMap<u16, Vec<Operand>> = HashMap::default();
-    let mut at = 0;
-    let cut = || fail("an operand cut short".to_owned());
-    while at < data.len() {
-        let b0 = data[at];
-        at += 1;
-        let operand = match b0 {
-            28 => {
-                let value = word(data, at).ok_or_else(cut)?;
-                at += 2;
-                Operand::Int(i64::from(value as i16))
-            }
-            29 => {
-                let bytes = data.get(at..at + 4).ok_or_else(cut)?;
-                at += 4;
-                Operand::Int(i64::from(i32::from_be_bytes([
-                    bytes[0], bytes[1], bytes[2], bytes[3],
-                ])))
-            }
-            30 => Operand::Real(real(data, &mut at).map_err(fail)?),
-            32..=246 => Operand::Int(i64::from(b0) - 139),
-            247..=254 => {
-                let b1 = i64::from(*data.get(at).ok_or_else(cut)?);
-                at += 1;
-                Operand::Int(if b0 < 251 {
-                    (i64::from(b0) - 247) * 256 + b1 + 108
-                } else {
-                    -(i64::from(b0) - 251) * 256 - b1 - 108
-                })
-            }
-            255 => return Err(fail("the reserved operand byte 255".to_owned())),
-            _ => {
-                let operator = if b0 == 12 {
-                    let b1 = *data.get(at).ok_or_else(cut)?;
-                    at += 1;
-                    escaped(b1)
-                } else {
-                    u16::from(b0)
-                };
-                let Some(args) = table(operator) else {
-                    continue;
-                };
-                let mut values = vec![Operand::Int(0); args.len()];
-                for (place, arg) in args.iter().enumerate().rev() {
-                    match arg {
-                        Arg::Number | Arg::Sid => {
-                            let value = stack.pop().ok_or_else(|| {
-                                fail(format!("the operator {operator} with no operand"))
-                            })?;
-                            if let Arg::Sid = arg {
-                                sid(value, strings).map_err(fail)?;
-                            }
-                            values[place] = value;
-                        }
-                        Arg::Array => {
-                            values = std::mem::take(&mut stack);
-                        }
-                        Arg::Blend => {
-                            return Err(fail(
-                                "a blend operator, which only a CFF2 font holds".to_owned(),
-                            ));
-                        }
-                    }
-                }
-                entries.insert(operator, values);
-                continue;
-            }
-        };
-        stack.push(operand);
-    }
-    if !stack.is_empty() {
-        return Err(fail("operands no operator takes".to_owned()));
-    }
-    Ok(entries)
-}
-
-/// Refuses a string id fontTools' `IndexedStrings` does not find: a real number, or an integer before the standard strings' start counted back from their end or past the string INDEX.
-fn sid(value: Operand, strings: usize) -> Result<(), String> {
-    match value {
-        Operand::Int(id) if id >= -STANDARD_STRINGS && id < STANDARD_STRINGS + strings as i64 => {
-            Ok(())
-        }
-        Operand::Int(id) => Err(format!("the string id {id}, past its strings")),
-        Operand::Real(id) => Err(format!("the string id {id}, a real number")),
-    }
-}
-
-/// An offset or size a DICT gives: a whole number, not negative.
-fn place(
-    entries: &HashMap<u16, Vec<Operand>>,
-    operator: u16,
-    at: usize,
-    what: &str,
-) -> Result<Option<usize>, String> {
-    match entries.get(&operator).map(|values| values[at]) {
-        None => Ok(None),
-        Some(Operand::Int(value)) if value >= 0 => Ok(Some(value as usize)),
-        Some(value) => Err(format!(
-            "its CFF {what} is {value:?}, which is not an offset or size"
-        )),
-    }
-}
 
 /// The context read-back draws a charstring in: no subroutine and no accented character, which [`walk`] refuses before the charstring is drawn.
 struct Bare;
@@ -373,108 +59,86 @@ impl CharstringContext for Bare {
 }
 
 impl<'a> Cff<'a> {
-    /// Reads the `CFF ` table's frame and its glyph names, as the module docs say.
+    /// Reads the `CFF ` table and its glyph names, as the module docs say.
     pub fn parse(data: &'a [u8]) -> Result<Self, String> {
-        if data.len() < 4 {
-            return Err("its CFF table ends inside its header".to_owned());
-        }
-        if data[0] != 1 {
+        let major = *data.first().ok_or("its CFF table is empty")?;
+        if major != 1 {
             return Err(format!(
-                "its CFF table is of major version {}, where the font compile writes CFF 1",
-                data[0]
+                "its CFF table is of major version {major}, where the font compile writes CFF 1"
             ));
         }
-        let names = Index::read(data, usize::from(data[2]), "name")?;
-        if names.count() != 1 {
-            return Err(format!(
-                "its CFF table names {} fonts, where fontTools reads one",
-                names.count()
-            ));
-        }
-        if !names.item(0, "name")?.is_ascii() {
-            return Err("its CFF font's name is not ASCII".to_owned());
-        }
-        let tops = Index::read(data, names.end, "top DICT")?;
-        let strings = Index::read(data, tops.end, "string")?;
-        let strings_held = (0..strings.count())
-            .map(|item| strings.item(item, "string"))
-            .collect::<Result<Vec<_>, _>>()?;
-        Index::read(data, strings.end, "global subroutine")?;
-        if tops.count() != 1 {
-            return Err(format!(
-                "its CFF table holds {} top DICTs, where the font compile writes one",
-                tops.count()
-            ));
-        }
-        let top = dict(
-            tops.item(0, "top DICT")?,
-            top_operator,
-            strings_held.len(),
-            "top",
-        )?;
-        for (operator, what) in [
-            (ROS, "ROS (a CID-keyed font)"),
-            (FD_ARRAY, "FDArray"),
-            (VAR_STORE, "VarStore"),
-        ] {
-            if top.contains_key(&operator) {
+        let table = CffTable::read(FontData::new(data))
+            .map_err(|error| format!("its CFF table does not read: {error}"))?;
+        for (index, what) in [(table.names(), "names"), (table.top_dicts(), "top DICTs")] {
+            if index.count() != 1 {
                 return Err(format!(
-                    "its CFF top DICT holds {what}, which the font compile does not write"
+                    "its CFF table holds {} {what}, where the font compile writes one",
+                    index.count()
                 ));
             }
         }
-        let charstrings_at = place(&top, CHARSTRINGS, 0, "CharStrings offset")?
-            .ok_or("its CFF top DICT has no CharStrings")?;
-        let count = word(data, charstrings_at)
-            .ok_or("its CFF CharStrings INDEX runs past the end of the table")?;
-        let name = |id: u16| -> Result<String, String> {
-            let bytes = match Sid::new(id).resolve_standard() {
-                Ok(bytes) => bytes,
-                Err(at) => strings_held.get(at).ok_or_else(|| {
-                    format!("its CFF charset names the string {id}, past its strings")
-                })?,
-            };
-            Ok(bytes.iter().map(|byte| char::from(*byte)).collect())
-        };
-        let charset = place(&top, CHARSET, 0, "charset offset")?
-            .ok_or("its CFF top DICT has no charset, which fontTools then fails on")?;
-        let order = if charset > 2 {
-            custom_charset(data, charset, count, name)?
-        } else {
-            let predefined = Charset::new(FontData::default(), charset, u32::from(count))
-                .expect("a predefined charset");
-            let mut order = Vec::new();
-            for gid in 0..u32::from(count) {
-                let Some(id) = predefined.string_id(GlyphId::new(gid)) else {
-                    break;
-                };
-                order.push(name(id.to_u16())?);
+        let top = table
+            .top_dicts()
+            .get(0)
+            .ok_or("its CFF top DICT lies past the table")?;
+        for entry in dict::entries(top, None) {
+            match entry.map_err(|error| format!("its CFF top DICT does not read: {error}"))? {
+                Entry::Ros { .. }
+                | Entry::FdArrayOffset(_)
+                | Entry::FdSelectOffset(_)
+                | Entry::VariationStoreOffset(_) => {
+                    return Err(
+                        "its CFF top DICT holds a CID-keyed or variable font's operator, which the font compile does not write"
+                            .to_owned(),
+                    );
+                }
+                _ => {}
             }
-            order
-        };
-        let private_size = place(&top, PRIVATE, 0, "Private DICT's size")?;
-        let private_at = place(&top, PRIVATE, 1, "Private DICT's offset")?;
-        let (Some(size), Some(at)) = (private_size, private_at) else {
-            return Err("its CFF top DICT has no Private DICT".to_owned());
-        };
-        let private: &[u8] = if size == 0 {
-            &[]
-        } else {
-            data.get(at..at + size)
-                .ok_or("its CFF Private DICT runs past the end of the table")?
-        };
-        let private = dict(private, private_operator, strings_held.len(), "Private")?;
-        let charstrings = Index::read(data, charstrings_at, "CharStrings")?;
-        if let Some(subrs) = place(&private, SUBRS, 0, "local subroutines' offset")? {
-            Index::read(data, at + subrs, "local subroutine")?;
+        }
+        let font = CffFontRef::new_cff(data, 0, None)
+            .map_err(|error| format!("its CFF table does not read: {error}"))?;
+        if font.is_cid() {
+            return Err(
+                "its CFF table is CID-keyed, which the font compile does not write".to_owned(),
+            );
+        }
+        let charset = font
+            .charset()
+            .ok_or("its CFF table has no charset that reads")?;
+        if !matches!(charset.kind(), CharsetKind::Custom(_)) {
+            return Err(
+                "its CFF table names its glyphs by a predefined charset, which the font compile does not write"
+                    .to_owned(),
+            );
+        }
+        let count = font.num_glyphs();
+        let mut names = Vec::new();
+        for (gid, sid) in charset.iter() {
+            let name = font.string(sid).ok_or_else(|| {
+                format!("its CFF charset names no string for glyph {}", gid.to_u32())
+            })?;
+            if name.is_empty() || !name.iter().all(|byte| (0x21..=0x7E).contains(byte)) {
+                return Err(format!(
+                    "its CFF charset names glyph {} {:?}, which is not a glyph name of printable ASCII",
+                    gid.to_u32(),
+                    String::from_utf8_lossy(name)
+                ));
+            }
+            names.push(name.iter().map(|byte| char::from(*byte)).collect());
+        }
+        if names.len() != usize::try_from(count).expect("u32 fits usize") {
+            return Err(format!(
+                "its CFF charset names {} glyphs for its {count} charstrings",
+                names.len()
+            ));
         }
         Ok(Self {
-            names: unique(order),
-            charstrings,
+            names,
+            charstrings: font.charstrings().clone(),
         })
     }
 
-    /// The glyph order, as `TTFont.getGlyphOrder` reads it from the charset.
+    /// The glyph order, as the charset names it.
     pub fn glyph_order(&self) -> &[String] {
         &self.names
     }
@@ -482,7 +146,10 @@ impl<'a> Cff<'a> {
     /// The drawing of the glyph `gid`.
     pub fn outline(&self, gid: usize) -> Result<Vec<PathOp>, String> {
         let name = &self.names[gid];
-        let charstring = self.charstrings.item(gid, "CharStrings")?;
+        let charstring = self
+            .charstrings
+            .get(gid)
+            .ok_or_else(|| format!("the charstring of {name} lies past the end of its INDEX"))?;
         walk(charstring).map_err(|error| format!("the charstring of {name} holds {error}"))?;
         let mut recorder = Recorder::default();
         evaluate(&Bare, None, charstring, &mut recorder)
@@ -492,83 +159,6 @@ impl<'a> Cff<'a> {
         }
         Ok(recorder.ops)
     }
-}
-
-/// A charset of format 0, 1 or 2 at `at`, as fontTools' `parseCharset0` and `parseCharset` read one for `count` glyphs.
-fn custom_charset(
-    data: &[u8],
-    at: usize,
-    count: u16,
-    name: impl Fn(u16) -> Result<String, String>,
-) -> Result<Vec<String>, String> {
-    let past = || "its CFF charset runs past the end of the table".to_owned();
-    let count = usize::from(count);
-    let format = *data.get(at).ok_or_else(past)?;
-    let mut order = vec![".notdef".to_owned()];
-    match format {
-        0 => {
-            for glyph in 1..count {
-                order.push(name(
-                    word(data, at + 1 + 2 * (glyph - 1)).ok_or_else(past)?,
-                )?);
-            }
-        }
-        1 | 2 => {
-            let mut next = at + 1;
-            while order.len() < count {
-                let first = word(data, next).ok_or_else(past)?;
-                let left = if format == 1 {
-                    data.get(next + 2).copied().map(u16::from)
-                } else {
-                    word(data, next + 2)
-                }
-                .ok_or_else(past)?;
-                next += if format == 1 { 3 } else { 4 };
-                for id in u32::from(first)..=u32::from(first) + u32::from(left) {
-                    let id = u16::try_from(id).map_err(|_| {
-                        format!("its CFF charset names the string {id}, past its strings")
-                    })?;
-                    order.push(name(id)?);
-                }
-            }
-        }
-        _ => {
-            return Err(format!(
-                "its CFF charset is of format {format}, which fontTools does not read"
-            ));
-        }
-    }
-    if order.len() != count {
-        return Err(format!(
-            "its CFF charset names {} glyphs for its {count} charstrings",
-            order.len()
-        ));
-    }
-    Ok(order)
-}
-
-/// The glyph order with each name the charset gives twice renamed, as fontTools' `CharsetConverter` renames it: the first `.n` suffix, counting from the times the name has been given, that no name of the charset or renaming holds.
-fn unique(order: Vec<String>) -> Vec<String> {
-    let mut taken: HashSet<String> = order.iter().cloned().collect();
-    let mut given: HashMap<String, usize> = HashMap::default();
-    let mut renamed = Vec::with_capacity(order.len());
-    for name in order {
-        let name = match given.get(&name).copied() {
-            Some(mut suffix) => {
-                while taken.contains(&format!("{name}.{suffix}")) {
-                    suffix += 1;
-                }
-                given.insert(name.clone(), suffix + 1);
-                let fresh = format!("{name}.{suffix}");
-                taken.insert(fresh.clone());
-                fresh
-            }
-            None => name,
-        };
-        given.insert(name.clone(), 1);
-        renamed.push(name);
-    }
-    renamed
 }
 
 fn unfilled(operator: &str) -> String {
@@ -759,11 +349,24 @@ mod tests {
 
     /// A CFF table of one font whose glyphs draw `charstrings`, named by the standard strings in order.
     fn table(charstrings: &[Vec<u8>]) -> Vec<u8> {
-        let names = index(&[b"T".to_vec()]);
-        let (strings, globals) = (index(&[]), index(&[]));
+        let sids: Vec<u16> = (1..charstrings.len())
+            .map(|sid| u16::try_from(sid).unwrap())
+            .collect();
+        table_of(&[b"T".to_vec()], &[], &sids, charstrings)
+    }
+
+    /// A CFF table of the fonts `names` name, its string INDEX holding `strings`, whose glyphs after `.notdef` the charset names by `sids` and draw `charstrings`.
+    fn table_of(
+        names: &[Vec<u8>],
+        strings: &[Vec<u8>],
+        sids: &[u16],
+        charstrings: &[Vec<u8>],
+    ) -> Vec<u8> {
+        let names = index(names);
+        let (strings, globals) = (index(strings), index(&[]));
         let mut charset = vec![0];
-        for sid in 1..charstrings.len() {
-            charset.extend(u16::try_from(sid).unwrap().to_be_bytes());
+        for sid in sids {
+            charset.extend(sid.to_be_bytes());
         }
         let charstring_index = index(charstrings);
         let private = vec![139, 20];
@@ -799,6 +402,54 @@ mod tests {
             .iter()
             .map(|byte| u8::try_from(*byte).unwrap())
             .collect()
+    }
+
+    /// A table of two fonts, a glyph the charset names by a string the table lacks, a glyph name that is not printable ASCII, a predefined charset, a top DICT holding a variable font's operator and a CFF2 table are refused; a custom string names a glyph.
+    #[test]
+    fn the_frame_reads_what_the_compile_writes_and_refuses_the_rest() {
+        let charstrings = vec![program(&[14]), program(&[139, 139, 21, 14])];
+        let custom = table_of(&[b"T".to_vec()], &[b"qsPea".to_vec()], &[391], &charstrings);
+        assert_eq!(
+            Cff::parse(&custom).unwrap().glyph_order(),
+            [".notdef", "qsPea"]
+        );
+        for (data, phrase) in [
+            (
+                table_of(&[b"T".to_vec(), b"U".to_vec()], &[], &[1], &charstrings),
+                "2 names",
+            ),
+            (
+                table_of(&[b"T".to_vec()], &[], &[392], &charstrings),
+                "no string for glyph 1",
+            ),
+            (
+                table_of(
+                    &[b"T".to_vec()],
+                    &[b"qs\xc9".to_vec()],
+                    &[391],
+                    &charstrings,
+                ),
+                "printable ASCII",
+            ),
+        ] {
+            let error = Cff::parse(&data).err().unwrap();
+            assert!(error.contains(phrase), "{error}");
+        }
+        // The top DICT's first operand, the charset's offset, set to 0, the ISOAdobe charset.
+        let mut predefined = table(&charstrings);
+        let top = 4 + 2 + 1 + 2 * 2 + 1 + 2 + 1 + 2 * 2 + 1;
+        predefined[top..top + 4].copy_from_slice(&[0, 0, 0, 0]);
+        let error = Cff::parse(&predefined).err().unwrap();
+        assert!(error.contains("predefined charset"), "{error}");
+        // The top DICT's last operator, Private (18), at 19 + 23 - 1, made vstore (24).
+        let mut vstore = table(&charstrings);
+        assert_eq!(vstore[41], 18);
+        vstore[41] = 24;
+        let error = Cff::parse(&vstore).err().unwrap();
+        assert!(error.contains("variable font's operator"), "{error}");
+        let mut cff2 = table(&charstrings);
+        cff2[0] = 2;
+        assert!(Cff::parse(&cff2).err().unwrap().contains("major version 2"));
     }
 
     /// Every curve operator, a line before any move and two contours draw what fontTools' `RecordingPen` records for them, which it was checked against; the glyph order is the charset's names.
@@ -979,65 +630,5 @@ mod tests {
             assert!(error.contains(phrase), "{error}");
         }
         assert!(walk(&[139u8; 49]).unwrap_err().contains("stack"));
-    }
-
-    /// A DICT keeps an operator's last value and skips an operator fontTools does not know, its operands left for the next; operands no operator takes, a string id past the strings, a real number Python's float does not read, the reserved nibble and `blend` are refused.
-    #[test]
-    fn a_dict_reads_as_fonttools_reads_it() {
-        let top = |bytes: &[u8]| dict(bytes, top_operator, 2, "top");
-        assert_eq!(
-            top(&[239, 15, 189, 15]).unwrap()[&CHARSET],
-            [Operand::Int(50)]
-        );
-        assert_eq!(
-            top(&[140, 189, 31, 18]).unwrap()[&PRIVATE],
-            [Operand::Int(1), Operand::Int(50)]
-        );
-        assert_eq!(
-            top(&[30, 0x1A, 0xB5, 0xFF, 15]).unwrap()[&CHARSET],
-            [Operand::Real(100_000.0)]
-        );
-        assert!(top(&[248, 28, 0]).is_ok());
-        assert!(top(&[28, 0xFE, 0x79, 0]).is_ok());
-        for (bytes, phrase) in [
-            (vec![140, 31, 189, 15], "operands no operator takes"),
-            (vec![248, 29, 0], "string id 393"),
-            (vec![28, 0xFE, 0x78, 0], "string id -392"),
-            (vec![30, 0x1B, 0xFF, 15], "Python's float"),
-            (vec![30, 0x1D, 0xFF, 15], "reserved nibble"),
-            (vec![255, 15], "reserved operand byte"),
-            (vec![15], "no operand"),
-        ] {
-            let error = top(&bytes).unwrap_err();
-            assert!(error.contains(phrase), "{error}");
-        }
-        let error = dict(&[140, 23], private_operator, 0, "Private").unwrap_err();
-        assert!(error.contains("blend"), "{error}");
-    }
-
-    /// A glyph name the charset gives twice is renamed as fontTools renames it, and a font name that is not ASCII and an INDEX item whose offsets run backwards are refused.
-    #[test]
-    fn the_frame_reads_as_fonttools_reads_it() {
-        let names = |given: &[&str]| unique(given.iter().map(|name| (*name).to_owned()).collect());
-        assert_eq!(names(&["a", "a", "a.1", "a"]), ["a", "a.2", "a.1", "a.3"]);
-        let (rmoveto, endchar) = (21, 14);
-        let charstrings = vec![program(&[endchar]), program(&[139, 139, rmoveto, endchar])];
-        let data = table(&charstrings);
-        assert_eq!(
-            Cff::parse(&data).unwrap().glyph_order(),
-            [".notdef", "space"]
-        );
-        // The name INDEX starts at 4: count 1, offset size 2, offsets 1 and 2, then "T".
-        let mut not_ascii = data.clone();
-        not_ascii[11] = 0xC9;
-        assert!(Cff::parse(&not_ascii).err().unwrap().contains("not ASCII"));
-        let mut backwards = data.clone();
-        backwards[10] = 0;
-        assert!(
-            Cff::parse(&backwards)
-                .err()
-                .unwrap()
-                .contains("ends before it starts")
-        );
     }
 }

@@ -1,6 +1,6 @@
-//! Read-back of Bold against Regular (`readback.verify_bold`), of the boundary glyphs' ink (`BoundsPen` in `readback._check_boundary_glyphs`), and of the glyph-facts sidecar against the glyph order (`glyph_facts.check_coverage`) ([`crate::readback`]).
+//! Read-back of Bold against Regular, of the boundary glyphs' ink, and of the glyph-facts sidecar against the glyph order ([`crate::readback`]).
 //!
-//! Bold holds Regular's layout tables and cmap byte for byte, its `usMaxContext`, glyph order and advances, and draws every glyph as Regular's outline with each filled run widened by the overstrike to the right. An outline is compared as horizontal bands, each with its filled x intervals (`_filled_bands`): the outline's own y coordinates cut it into bands, and the nonzero winding of the vertical edges at a band's middle gives the intervals; Regular's are widened (`_overstruck`), and runs of adjacent bands with equal intervals are joined (`_coalesced`), so outlines cut at different y coordinates compare alike.
+//! Bold holds Regular's layout tables and cmap byte for byte, its `usMaxContext`, glyph order and advances, and draws every glyph as Regular's outline with each filled run widened by the overstrike to the right. An outline is compared as horizontal bands, each with its filled x intervals ([`filled_bands`]): the outline's own y coordinates cut it into bands, and the nonzero winding of the vertical edges at a band's middle gives the intervals; Regular's are widened ([`overstruck`]), and runs of adjacent bands with equal intervals are joined ([`coalesced`]), so outlines cut at different y coordinates compare alike. A boundary glyph's ink is the bounds of its outline's points ([`bounds`]), which no pixel outline draws with a curve.
 
 use crate::cff::{Cff, PathOp};
 use crate::otf::{self, Sfnt};
@@ -21,9 +21,8 @@ pub struct Bold<'a> {
 impl<'a> Bold<'a> {
     pub fn read(data: &'a [u8]) -> Result<Self, String> {
         let sfnt = Sfnt::parse(data)?;
-        let table = |tag: &[u8; 4]| sfnt.required(tag);
-        let cff = Cff::parse(table(b"CFF ")?)?;
-        let advances = otf::advances(table(b"hhea")?, table(b"maxp")?, table(b"hmtx")?)?;
+        let cff = Cff::parse(sfnt.required(b"CFF ")?)?;
+        let advances = otf::advances(sfnt.font())?;
         if advances.len() != cff.glyph_order().len() {
             return Err(format!(
                 "its maxp counts {} glyphs where its CFF table holds {}",
@@ -32,11 +31,8 @@ impl<'a> Bold<'a> {
             ));
         }
         Ok(Self {
-            tables: SHARED_TABLES
-                .iter()
-                .map(|tag| sfnt.table(tag))
-                .collect::<Result<_, _>>()?,
-            max_context: otf::max_context(table(b"OS/2")?)?,
+            tables: SHARED_TABLES.iter().map(|tag| sfnt.table(tag)).collect(),
+            max_context: otf::max_context(sfnt.font())?,
             advances,
             cff,
         })
@@ -46,7 +42,7 @@ impl<'a> Bold<'a> {
 /// A band of an outline: its bottom, its top, and its filled x intervals.
 type Band = (i64, i64, Vec<(i64, i64)>);
 
-/// `readback._filled_bands`: the outline's bands, or the message of a segment no pixel outline draws.
+/// The outline's bands, or the message of a segment no pixel outline draws.
 fn filled_bands(name: &str, ops: &[PathOp]) -> Result<Vec<Band>, String> {
     let mut edges: Vec<(i64, i64, i64, i64)> = Vec::new();
     let mut start: Option<(i64, i64)> = None;
@@ -121,7 +117,7 @@ fn filled_bands(name: &str, ops: &[PathOp]) -> Result<Vec<Band>, String> {
     Ok(bands)
 }
 
-/// `readback._overstruck`: every interval widened by `overstrike` to the right, overlapping ones merged.
+/// Every interval widened by `overstrike` to the right, overlapping ones merged.
 fn overstruck(bands: Vec<Band>, overstrike: i64) -> Vec<Band> {
     bands
         .into_iter()
@@ -138,7 +134,7 @@ fn overstruck(bands: Vec<Band>, overstrike: i64) -> Vec<Band> {
         .collect()
 }
 
-/// `readback._coalesced`: runs of adjacent bands with equal intervals joined, empty bands left out.
+/// Runs of adjacent bands with equal intervals joined, empty bands left out.
 fn coalesced(bands: Vec<Band>) -> Vec<Band> {
     let mut joined: Vec<Band> = Vec::new();
     for (bottom, top, intervals) in bands {
@@ -153,7 +149,7 @@ fn coalesced(bands: Vec<Band>) -> Vec<Band> {
     joined
 }
 
-/// `readback.verify_bold`, its divergences added to `ctx`'s: the report's `bold`.
+/// Bold against Regular, as the module docs say, its divergences added to `ctx`'s: the report's `bold`.
 pub fn verify_bold(ctx: &mut Ctx, regular: &Bold<'_>, bold: &Bold<'_>) -> Result<Json, String> {
     let stage = "bold";
     let overstrike = PIXEL / 2;
@@ -238,7 +234,7 @@ pub fn bounds(cff: &Cff<'_>, gid: usize) -> Result<Option<(i64, i64, i64, i64)>,
     Ok(found)
 }
 
-/// `glyph_facts.check_coverage`: the `GlyphFactsError` message unless the sidecar names every glyph of the font that draws a rune (its name up to the first dot is one of `runes`) and only glyphs the font holds.
+/// The coverage check: the `glyph_facts.GlyphFactsError` message unless the sidecar names every glyph of the font that draws a rune (its name up to the first dot is one of `runes`) and only glyphs the font holds.
 pub fn check_coverage(order: &[String], named: &[String], runes: &[String]) -> Option<String> {
     let mut missing: Vec<&str> = order
         .iter()

@@ -2225,7 +2225,7 @@ class TestTheStructureStamp:
         roster = [tmp_path / relative for relative in sorted(run_build.TABLE_BUILD_CODE_MODULES)]
         unread = [
             tmp_path / "engine" / "pipeline" / f"{name}.py"
-            for name in ("emit_gsub", "readback", "run_build", "spec_load")
+            for name in ("emit_gsub", "readback_exec", "run_build", "spec_load")
         ]
         for path in (*roster, *unread):
             path.parent.mkdir(parents=True, exist_ok=True)

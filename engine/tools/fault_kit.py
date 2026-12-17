@@ -1,8 +1,8 @@
 """The fault kit: inject each fault of its manifest, each one that some gate catches, as a patch against the tree under test, into the kit's own tree, build on the row's small alphabet, and check that its catching gates still catch it. A change that touches a catching gate's files runs it for the rows those gates decide (`--rows auto`, below); nothing in the build imports the kit.
 
-The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the authority on the rows. Its `gates` mapping is the closed vocabulary of catching gates: each names the modules whose code decides it (`modules`), the files that call it (`files`), whether the kernel crate's output feeds it (`crate`), and whether the build crate's glyph chain makes what it checks (`build_crate`, false when left out). Each row names a `slug` saying what the fault does, its patch (`faults/<id>.patch`, relative to the manifest), its `alphabet`, the runes its builds run on through the alphabet switch (`spec_load.RUNES_ENV`), the smallest that keeps the row's rule shape and what an unfaulted build needs, or another row's that holds it, the effect files a faulted build rewrites (`effect`), the gates that catch the fault but that no step can reach (`unreached`), and its steps. A step is an argv run at the tree's root, the gate it reaches (none for a step that only builds what a later step reads), the exit status a catch gives (`exit`), the substrings a catch must show (`require`), and the substrings it is expected to show (`detail`). Both take `output`, searched in the step's merged stdout and stderr, and `files`, a map from a root-relative path to the substrings searched in that file after the step. The required part is small on purpose, the gate's fixed message prefix and the faulted glyph where the message names one, because stance names, rule texts and positions move with ordinary rune edits; `detail` is reported as matched or missing and never decides a result. A row's gates are its steps' gates followed by its `unreached` ones.
+The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the authority on the rows. Its `gates` mapping is the closed vocabulary of catching gates: each names the modules whose code decides it (`modules`), the files that call it (`files`), whether the kernel crate's output feeds it (`crate`), whether the build crate's glyph chain makes what it checks (`build_crate`, false when left out), and whether the build crate's read-back checks it (`readback_crate`, false when left out). Each row names a `slug` saying what the fault does, its patch (`faults/<id>.patch`, relative to the manifest), its `alphabet`, the runes its builds run on through the alphabet switch (`spec_load.RUNES_ENV`), the smallest that keeps the row's rule shape and what an unfaulted build needs, or another row's that holds it, the effect files a faulted build rewrites (`effect`), the gates that catch the fault but that no step can reach (`unreached`), and its steps. A step is an argv run at the tree's root, the gate it reaches (none for a step that only builds what a later step reads), the exit status a catch gives (`exit`), the substrings a catch must show (`require`), and the substrings it is expected to show (`detail`). Both take `output`, searched in the step's merged stdout and stderr, and `files`, a map from a root-relative path to the substrings searched in that file after the step. The required part is small on purpose, the gate's fixed message prefix and the faulted glyph where the message names one, because stance names, rule texts and positions move with ordinary rune edits; `detail` is reported as matched or missing and never decides a result. A row's gates are its steps' gates followed by its `unreached` ones.
 
-Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), for a `crate` gate, the kernel crate's `Cargo.toml`, `Cargo.lock` and `src/`, and, for a `build_crate` gate, the build crate's `Cargo.toml`, `Cargo.lock`, `src/main.rs` and the glyph chain's sources (`artifact_cycle.GLYPH_CHAIN_CRATE_FILES`), which make the feature text, the read-back plan and the shipped order. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
+Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), for a `crate` gate, the kernel crate's `Cargo.toml`, `Cargo.lock` and `src/`, and, for a `build_crate` gate, the build crate's `Cargo.toml`, `Cargo.lock`, `src/main.rs` and the glyph chain's sources (`artifact_cycle.GLYPH_CHAIN_CRATE_FILES`), which make the feature text, the read-back plan and the shipped order, and for a `readback_crate` gate the same three files and read-back's sources (`READBACK_CRATE_FILES`), which hold the compiled font to that plan. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
 
 The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` when it moved since the last run (`SYNC_RECORD` holds what each clone came from) and stamped with the time of the clone, so cargo and the bytecode caches rebuild whatever a clone changed; the kernel crate's, the spec loader's crate's and the build crate's `target/release/` (`CRATE_RELEASES`) once each, so the first build, the first spec load and the first glyph chain there start warm; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
 
@@ -76,6 +76,20 @@ BUILD_CRATE_FILES = frozenset(
         f"{BUILD_CRATE_PREFIX}Cargo.lock",
         f"{BUILD_CRATE_PREFIX}src/main.rs",
         *GLYPH_CHAIN_CRATE_FILES,
+    )
+)
+# The build crate's sources read-back runs, as repo-relative paths: `engine/build-rs/src/readback.rs` and every module it reaches through a `crate::` path outside its tests, transitively, the font reader among them. engine/test_build_code_closure.py holds the roster to that closure in both directions.
+READBACK_CRATE_FILES = tuple(
+    f"{BUILD_CRATE_PREFIX}src/{module}.rs"
+    for module in ("cff", "otf", "pyjson", "readback", "readback_bold", "readback_gpos", "readback_settle")
+)
+# The build crate's files a `readback_crate` gate covers: its manifest, its lock, the binary's entry, and read-back's modules.
+READBACK_GATE_FILES = frozenset(
+    (
+        f"{BUILD_CRATE_PREFIX}Cargo.toml",
+        f"{BUILD_CRATE_PREFIX}Cargo.lock",
+        f"{BUILD_CRATE_PREFIX}src/main.rs",
+        *READBACK_CRATE_FILES,
     )
 )
 CLOSURE_PREFIXES = ("engine/", "tools/")
@@ -152,6 +166,7 @@ class Gate:
     crate: bool
     files: tuple[str, ...]
     build_crate: bool = False
+    readback_crate: bool = False
 
 
 @dataclass(frozen=True)
@@ -295,12 +310,16 @@ def parse_manifest(data: object, directory: Path) -> Manifest:
         build_crate = spec.get("build_crate", False)
         if not isinstance(build_crate, bool):
             raise ManifestError(f"gate {name}: build_crate must be true or false")
+        readback_crate = spec.get("readback_crate", False)
+        if not isinstance(readback_crate, bool):
+            raise ManifestError(f"gate {name}: readback_crate must be true or false")
         gates[name] = Gate(
             name,
             _strings(spec.get("modules"), f"gate {name}: modules"),
             crate,
             _strings(spec.get("files"), f"gate {name}: files"),
             build_crate,
+            readback_crate,
         )
     raw_rows = document.get("rows")
     if not isinstance(raw_rows, list):
@@ -404,13 +423,19 @@ def module_files(root: Path, module: str) -> list[str]:
 
 
 def gate_paths(gate: Gate, graph: ImportGraph) -> frozenset[str]:
-    """The files a gate covers apart from the kernel crate: its `files`, the import closure of its modules under `engine/` and `tools/`, and for a `build_crate` gate `BUILD_CRATE_FILES`."""
+    """The files a gate covers apart from the kernel crate: its `files`, the import closure of its modules under `engine/` and `tools/`, for a `build_crate` gate `BUILD_CRATE_FILES`, and for a `readback_crate` gate `READBACK_GATE_FILES`."""
     closure: set[str] = set()
     for module in gate.modules:
         for rel in module_files(graph.root, module):
             closure |= graph.closure(rel)
     build = BUILD_CRATE_FILES if gate.build_crate else frozenset()
-    return frozenset(gate.files) | build | {path for path in closure if path.startswith(CLOSURE_PREFIXES)}
+    readback = READBACK_GATE_FILES if gate.readback_crate else frozenset()
+    return (
+        frozenset(gate.files)
+        | build
+        | readback
+        | {path for path in closure if path.startswith(CLOSURE_PREFIXES)}
+    )
 
 
 def crate_path(path: str) -> bool:

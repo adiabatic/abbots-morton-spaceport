@@ -1,11 +1,12 @@
-//! Read-back of GPOS, of the lookups the plan does not own and of the variation sequences ([`crate::readback`]): `readback._check_cursive`, `_check_kern`, `_check_anchorless_copies`, `_check_cosmetic_registrations`, `_check_foreign` and `_check_variation_glyphs`, with what they call.
+//! Read-back of GPOS, of the lookups the plan does not own and of the variation sequences ([`crate::readback`], whose module docs say what each establishes): the GPOS feature list, the cursive registrations, the kern lookup, the anchorless copies, the cosmetic registrations, the foreign lookups and the variation sequences.
 //!
-//! Where `_check_kern` walks the leading glyphs of one rule in a set's iteration order, which Python does not fix, this walks them in name order; only the order of two messages about one rule's uncovered leading glyphs can depend on it.
+//! Where the kern check walks the leading glyphs of one rule, it walks them in name order; only the order of two messages about one rule's uncovered leading glyphs can depend on that order.
 
 use ams_kernel::hash::{HashMap, HashSet};
 
-use crate::otf::{Layout, Lookup, Pair, Subtable, Sym, keep_last};
+use crate::otf::{Layout, Lookup, Pair, Subtable, Sym};
 use crate::pyjson::{Json, repr_list, repr_text};
+use crate::readback::keep_last;
 use crate::readback::{
     BOUNDARY_GLYPHS, CURS_HEIGHT_YS, Ctx, FOREIGN_GPOS_FEATURES, FOREIGN_GSUB_FEATURES, Font,
     Indices, KERN_FEATURE, NAMER_DOT_GLYPHS, Plan, Point, Registration, SetId, chain_rows,
@@ -26,7 +27,7 @@ fn registration_repr(registration: &Registration) -> String {
     )
 }
 
-/// `readback._check_gpos_feature_list`.
+/// The GPOS feature list registers `curs`, and `kern` exactly when the plan has a kern rule, beside the foreign features.
 fn check_gpos_feature_list(ctx: &mut Ctx, gpos: &Layout, kerned: bool) -> bool {
     let tags: Vec<&str> = gpos
         .features
@@ -56,7 +57,7 @@ fn check_gpos_feature_list(ctx: &mut Ctx, gpos: &Layout, kerned: bool) -> bool {
     true
 }
 
-/// `readback._check_cursive`.
+/// Each height's `curs` lookup registers exactly the plan's anchors, in height order.
 pub fn check_cursive(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Result<Json, String> {
     let mut counts: Vec<(String, Json)> = Vec::new();
     if !check_gpos_feature_list(ctx, gpos, !plan.kern.is_empty()) {
@@ -164,7 +165,7 @@ pub fn check_cursive(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Result<Json, 
     Ok(Json::Object(counts))
 }
 
-/// `readback._kern_partition`: the `kern` lookups after every `curs` lookup and those before every one, the ones among them a divergence when `report`.
+/// The `kern` lookups after every `curs` lookup and those before every one, the ones among them a divergence when `report`.
 fn kern_partition(ctx: &mut Ctx, gpos: &Layout, report: bool) -> (Vec<u16>, Vec<u16>) {
     let indices = Indices::of(gpos);
     let curs = indices.get("curs");
@@ -191,7 +192,7 @@ fn kern_partition(ctx: &mut Ctx, gpos: &Layout, report: bool) -> (Vec<u16>, Vec<
     (planned, latin)
 }
 
-/// `readback._single_values`: the x-advance a single-adjustment lookup gives each glyph, the first subtable to cover a glyph giving it, or none unless every subtable is one that sets the x-advance alone.
+/// The x-advance a single-adjustment lookup gives each glyph, the first subtable to cover a glyph giving it, or none unless every subtable is one that sets the x-advance alone.
 fn single_values(lookup: &Lookup) -> Option<HashMap<Sym, i64>> {
     if lookup.subtables.is_empty() {
         return None;
@@ -222,7 +223,7 @@ fn single_values(lookup: &Lookup) -> Option<HashMap<Sym, i64>> {
     Some(values)
 }
 
-/// `readback._anchored_glyphs`: the glyphs any cursive subtable gives an entry anchor, and those it gives an exit anchor.
+/// The glyphs any cursive subtable gives an entry anchor, and those it gives an exit anchor.
 fn anchored_glyphs(gpos: &Layout) -> (HashSet<Sym>, HashSet<Sym>) {
     let (mut entries, mut exits) = (HashSet::default(), HashSet::default());
     for lookup in &gpos.lookups {
@@ -242,7 +243,7 @@ fn anchored_glyphs(gpos: &Layout) -> (HashSet<Sym>, HashSet<Sym>) {
     (entries, exits)
 }
 
-/// `readback._relation_text` of the first five.
+/// The first five pairs of a relation, each as `first|second=value`.
 fn relation_text(ctx: &Ctx, pairs: &[((Sym, Sym), i64)]) -> String {
     let items: Vec<String> = pairs
         .iter()
@@ -264,7 +265,7 @@ fn value_lookup_name(value: i64) -> String {
 /// A kern relation: (first glyph, second glyph) to the value it kerns by.
 type Relation = HashMap<(Sym, Sym), i64>;
 
-/// `readback._check_kern`.
+/// The kern lookup gives exactly the plan's (first glyph, second glyph) to value relation, adjacent and across one ZWNJ, and cannot move a join.
 pub fn check_kern(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Result<Json, String> {
     let stage = "kern";
     let (kern_indices, _latin) = kern_partition(ctx, gpos, false);
@@ -458,7 +459,7 @@ pub fn check_kern(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Result<Json, Str
     ]))
 }
 
-/// `readback._check_anchorless_copies`: the copies without a cursive anchor.
+/// The copies without a cursive anchor.
 pub fn check_anchorless_copies(ctx: &mut Ctx, gpos: &Layout, copies: &[Sym]) -> usize {
     let mut copies = copies.to_vec();
     copies.sort_unstable();
@@ -492,7 +493,7 @@ pub fn check_anchorless_copies(ctx: &mut Ctx, gpos: &Layout, copies: &[Sym]) -> 
 /// Each glyph's cursive subtables, as (lookup index, has an entry anchor, has an exit anchor).
 type Coverage = HashMap<Sym, Vec<(usize, bool, bool)>>;
 
-/// `readback._cursive_coverage`: for each glyph of `names`, every cursive subtable covering it, as (lookup index, has an entry anchor, has an exit anchor).
+/// For each glyph of `names`, every cursive subtable covering it, as (lookup index, has an entry anchor, has an exit anchor).
 fn cursive_coverage(gpos: &Layout, names: &[Sym]) -> Result<Coverage, String> {
     let mut found: Coverage = names.iter().map(|name| (*name, Vec::new())).collect();
     for (index, lookup) in gpos.lookups.iter().enumerate() {
@@ -513,7 +514,7 @@ fn cursive_coverage(gpos: &Layout, names: &[Sym]) -> Result<Coverage, String> {
     Ok(found)
 }
 
-/// `readback._check_cosmetic_registrations`: the copies checked.
+/// The copies checked.
 pub fn check_cosmetic_registrations(
     ctx: &mut Ctx,
     gpos: &Layout,
@@ -567,7 +568,7 @@ pub fn check_cosmetic_registrations(
     Ok(pairs.len())
 }
 
-/// `readback.rune_owned`: every `qs` glyph of the font, and its boundary glyphs and namer dot pair.
+/// Every `qs` glyph of the font, and its boundary glyphs and namer dot pair.
 fn rune_owned(ctx: &Ctx, plan: &Plan) -> Vec<Sym> {
     let dots: Vec<String> = match plan.namer_dot_stage {
         Some((dot, lowered, _)) => vec![ctx.name(dot).to_owned(), ctx.name(lowered).to_owned()],
@@ -587,7 +588,7 @@ fn rune_owned(ctx: &Ctx, plan: &Plan) -> Vec<Sym> {
         .collect()
 }
 
-/// `readback._reach`: the lookups the roots reach, directly or through the rules of a contextual lookup.
+/// The lookups the roots reach, directly or through the rules of a contextual lookup.
 fn reach(lookups: &[Lookup], roots: &[u16]) -> Vec<usize> {
     let mut seen: HashSet<usize> = HashSet::default();
     let mut queue: Vec<usize> = roots.iter().map(|root| usize::from(*root)).collect();
@@ -602,7 +603,7 @@ fn reach(lookups: &[Lookup], roots: &[u16]) -> Vec<usize> {
     found
 }
 
-/// `readback._partition`: the foreign lookups, those the foreign roots reach and the planned ones do not.
+/// The foreign lookups, those the foreign roots reach and the planned ones do not.
 fn partition(
     ctx: &mut Ctx,
     table: &Layout,
@@ -647,12 +648,18 @@ fn partition(
         .collect()
 }
 
-/// `readback._substituted`: every glyph a non-contextual GSUB subtable reads or writes, or none for a contextual one.
+/// Every glyph a non-contextual GSUB subtable reads or writes, or none for a contextual one.
 fn substituted(subtable: &Subtable) -> Option<Vec<Sym>> {
     match subtable {
         Subtable::SingleSubst(pairs) => {
             Some(pairs.iter().flat_map(|(from, to)| [*from, *to]).collect())
         }
+        Subtable::MultipleSubst(sequences) => Some(
+            sequences
+                .iter()
+                .flat_map(|(from, to)| std::iter::once(*from).chain(to.iter().copied()))
+                .collect(),
+        ),
         Subtable::AlternateSubst(sets) => Some(
             sets.iter()
                 .flat_map(|(glyph, alternates)| {
@@ -675,7 +682,7 @@ fn substituted(subtable: &Subtable) -> Option<Vec<Sym>> {
     }
 }
 
-/// `readback._moved_pairs`: the (first glyphs, second glyphs) of every pair a pair adjustment moves.
+/// The (first glyphs, second glyphs) of every pair a pair adjustment moves.
 fn moved_pairs(ctx: &mut Ctx, pair: &Pair) -> Vec<(Vec<Sym>, Vec<Sym>)> {
     let mut pairs = Vec::new();
     match pair {
@@ -718,7 +725,7 @@ fn moved_pairs(ctx: &mut Ctx, pair: &Pair) -> Vec<(Vec<Sym>, Vec<Sym>)> {
     pairs
 }
 
-/// `readback._single_movers`: the glyphs a single-adjustment lookup moves, or none unless every subtable is a single adjustment.
+/// The glyphs a single-adjustment lookup moves, or none unless every subtable is a single adjustment.
 fn single_movers(lookup: &Lookup) -> Option<Vec<Sym>> {
     let mut moved = Vec::new();
     for subtable in &lookup.subtables {
@@ -750,7 +757,7 @@ fn single_movers(lookup: &Lookup) -> Option<Vec<Sym>> {
     Some(moved)
 }
 
-/// `readback._check_foreign_gpos`.
+/// No foreign GPOS lookup moves a pair of two rune-owned glyphs.
 fn check_foreign_gpos(
     ctx: &mut Ctx,
     gpos: &Layout,
@@ -817,7 +824,7 @@ fn check_foreign_gpos(
                         ));
                     }
                 }
-                Subtable::ChainPos(_) => {
+                Subtable::ContextPos(_) | Subtable::ChainPos(_) => {
                     let (rows, problems) = chain_rows(ctx, lookup)?;
                     for problem in problems {
                         ctx.diverge(format!("{stage}: GPOS lookup {index} {problem}"));
@@ -868,7 +875,7 @@ fn check_foreign_gpos(
     Ok(())
 }
 
-/// `readback._check_foreign`: each table's foreign lookup count and each foreign feature's registered lookup count.
+/// Each table's foreign lookup count and each foreign feature's registered lookup count.
 pub fn check_foreign(ctx: &mut Ctx, font: &Font<'_>, plan: &Plan) -> Result<Json, String> {
     let owned = rune_owned(ctx, plan);
     let owns = |glyph: &Sym| owned.binary_search(glyph).is_ok();
@@ -954,7 +961,7 @@ fn same_dict(one: &[(i64, Vec<(i64, Sym)>)], other: &[(i64, Vec<(i64, Sym)>)]) -
     normal(one) == normal(other)
 }
 
-/// `readback._check_variation_glyphs`.
+/// The cmap's format-14 subtable maps exactly the expected variation sequences, and no stage of the plan and no cursive lookup names a glyph one selects.
 pub fn check_variation_glyphs(
     ctx: &mut Ctx,
     font: &Font<'_>,

@@ -22,6 +22,7 @@ from engine.pipeline import (
     glyph_chain_exec,
     kernel_exec,
     output_sink,
+    readback_exec,
     row_delta,
     run_build,
     run_build_gates,
@@ -77,6 +78,34 @@ def _crate_answer(configs, emit=None, piped=(), refused=None, **summary) -> Simp
     return SimpleNamespace(chain=chain, emission=emission, stderr="", peaks=run_build.ReapedPeaks(None, None))
 
 
+def _answer(report: dict, coverage: str | None = None, resident: int | None = None) -> readback_exec.Answer:
+    """The answer the build crate's read-back gives for `report`, with the coverage message `coverage` and the process's resident peak `resident`."""
+    return readback_exec.Answer(
+        json.dumps(report, indent=2) + "\n", report, coverage, run_build.ReapedPeaks(resident, None)
+    )
+
+
+def _stub_readback(
+    monkeypatch,
+    events,
+    report: dict,
+    message: str | None = None,
+    refusal: str | None = None,
+    failure: Exception | None = None,
+):
+    """Stubs the build crate's read-back to answer `report` and the coverage message `message`, to refuse with `refusal`, or to fail with `failure`, recording what it was handed in `events`."""
+
+    def verify(font, plan, *, bold=None, variation_sequences=None, coverage=None):
+        events.append(SimpleNamespace(font=font, plan=plan, bold=bold, coverage=coverage))
+        if refusal is not None:
+            raise readback_exec.ReadbackRunError(refusal)
+        if failure is not None:
+            raise failure
+        return _answer(report, message, 120_000_000)
+
+    monkeypatch.setattr(run_build.readback_exec, "verify", verify)
+
+
 def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True, refused=None, **summary):
     """Stubs the glyph chain: the build crate mints nothing and answers a summary whose fields `summary` replaces and an emission of empty texts, or the emission's refusal `refused`, having waited for each configuration's pack, every other stage returns an empty value, the compile writes a placeholder file and calls `on_compile`, and the read-back passes or fails according to `readback_pass`."""
 
@@ -90,13 +119,12 @@ def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True, ref
 
     monkeypatch.setattr(run_build, "crate_glyph_chain", crate)
     monkeypatch.setattr(
-        run_build.emit_exec, "decode_plan", lambda text: SimpleNamespace(gsub=None, cursive={}, kern=None)
-    )
-    monkeypatch.setattr(
         run_build.compile_font, "load_font_sources", lambda: run_build.compile_font.FontSources({}, {}, {})
     )
     monkeypatch.setattr(
-        run_build.glyph_facts, "publish", lambda out_dir, font_path, text, runes: out_dir / "facts"
+        run_build.glyph_facts,
+        "publish",
+        lambda out_dir, text: events.append("glyph_facts") or out_dir / "facts",
     )
     monkeypatch.setattr(
         run_build.kern_inventory,
@@ -121,10 +149,10 @@ def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True, ref
         return run_build.compile_font.BuiltSenior(path, False)
 
     monkeypatch.setattr(run_build.compile_font, "build_senior", build_senior)
-    monkeypatch.setattr(
-        run_build.readback,
-        "verify_font",
-        lambda font, plan, registrations, kern=None, variation_sequences=None, bold_path=None: {
+    _stub_readback(
+        monkeypatch,
+        events,
+        {
             "pass": readback_pass,
             "divergences": [] if readback_pass else ["a divergence"],
             "divergence_count": 0 if readback_pass else 1,
@@ -306,7 +334,7 @@ class TestTheReadbackRecord:
     def test_the_readback_line_carries_the_commit_and_the_figures_even_when_read_back_fails(
         self, monkeypatch, tmp_path, capsys, passed
     ):
-        """The `[t] readback` line ends with the commit `run` took before the build and the settlement lookup's figures from the read-back report, and is kept for run_build's check line. A failed read-back prints the line before it raises, so a build that falls through the headroom floor still records its figures."""
+        """The `[t] readback` line ends with the commit `run` took before the build, the settlement lookup's figures from the read-back report and the read-back process's resident peak, and is kept for run_build's check line. A failed read-back prints the line before it raises, so a build that falls through the headroom floor still records its figures."""
         events: list = []
         _stub_chain(monkeypatch, events)
         report = {
@@ -323,9 +351,7 @@ class TestTheReadbackRecord:
             "divergences": [] if passed else ["gsub budget: under the floor"],
             "divergence_count": 0 if passed else 1,
         }
-        monkeypatch.setattr(
-            run_build.readback, "verify_font", lambda font, plan, registrations, kern=None, **_checks: report
-        )
+        _stub_readback(monkeypatch, events, report)
         monkeypatch.setattr(run_build, "head_commit", lambda root=run_build.REPO_ROOT: "95521363")
         _stub_gates(monkeypatch, events)
         if passed:
@@ -348,6 +374,7 @@ class TestTheReadbackRecord:
             "gsub_lookups": 549,
             "settle_rules": 29_214,
             "largest_group_rule_bytes": 33_542,
+            "rss_gb": 0.12,
         }
         assert ct.parse_inner_timings(run_build._build_phase_lines[-1])[0]["commit"] == "95521363"
 
@@ -409,6 +436,97 @@ class TestWhatARedChainLeaves:
             _run(tmp_path)
         assert "replay:done" in events and "witnesses:done" in events
         assert "emitted:start" not in events
+
+
+class TestTheReadBack:
+    """After the compile the chain reads the fonts back in the build crate (`readback_exec.verify`), handing it the plan's bytes as the emission piped them, Regular, Bold, the variation sequences and the sidecar with the runes, then writes `readback_summary.json`, raises `ReadbackError` on a report that does not pass, writes `kern-classes.json`, raises `GlyphFactsError` from the coverage message, and writes the sidecar, in that order. A font the crate refuses, or a binary that gives no answer, stops the chain with a summary that does not pass in place of any earlier one, and nothing else after the compile written."""
+
+    def _chain(self, tmp_path):
+        return run_build._run_glyph_chain(SPEC, TABLES, tmp_path, None, STAMP)
+
+    def _written(self, tmp_path) -> list[str]:
+        return sorted(path.name for path in tmp_path.iterdir() if path.is_file())
+
+    def test_a_passing_report_writes_the_summary_the_classes_and_the_sidecar(self, monkeypatch, tmp_path):
+        events: list = []
+        _stub_chain(monkeypatch, events)
+        self._chain(tmp_path)
+        (call,) = [event for event in events if isinstance(event, SimpleNamespace)]
+        assert (call.font, call.plan, call.bold, call.coverage) == (
+            tmp_path / "Senior-Regular.otf",
+            b"",
+            tmp_path / run_build.BOLD_FONT,
+            ("", SPEC.runes),
+        )
+        assert events.index(call) < events.index("glyph_facts")
+        report = json.loads((tmp_path / "readback_summary.json").read_text())
+        assert report["pass"] is True
+        assert {"readback_summary.json", "kern-classes.json", "pipeline_summary.json"} <= set(
+            self._written(tmp_path)
+        )
+
+    def test_a_failing_report_writes_the_summary_and_nothing_after_it(self, monkeypatch, tmp_path):
+        events: list = []
+        _stub_chain(monkeypatch, events, readback_pass=False)
+        with pytest.raises(
+            run_build.readback.ReadbackError,
+            match=r"^1 read-back divergence\(s\) between the compiled font and the plan; see ",
+        ):
+            self._chain(tmp_path)
+        assert "readback_summary.json" in self._written(tmp_path)
+        assert "kern-classes.json" not in self._written(tmp_path)
+        assert "glyph_facts" not in events
+
+    def test_a_sidecar_that_does_not_cover_the_font_is_raised_after_the_classes_are_written(
+        self, monkeypatch, tmp_path
+    ):
+        events: list = []
+        _stub_chain(monkeypatch, events)
+        message = (
+            "the glyph-facts sidecar does not cover the font: facts for 1 glyph(s) the font lacks, ['qsGone']"
+        )
+        _stub_readback(monkeypatch, events, {"pass": True, "divergences": [], "divergence_count": 0}, message)
+        with pytest.raises(run_build.glyph_facts.GlyphFactsError) as raised:
+            self._chain(tmp_path)
+        assert str(raised.value) == message
+        assert isinstance(raised.value, run_build.readback.ReadbackError)
+        assert {"readback_summary.json", "kern-classes.json"} <= set(self._written(tmp_path))
+        assert "glyph_facts" not in events and "pipeline_summary.json" not in self._written(tmp_path)
+
+    def test_a_font_the_crate_refuses_leaves_a_summary_that_says_so(self, monkeypatch, tmp_path):
+        events: list = []
+        _stub_chain(monkeypatch, events)
+        refusal = "Senior-Regular.otf: its GSUB table holds FeatureVariations"
+        _stub_readback(monkeypatch, events, {}, refusal=refusal)
+        (tmp_path / "readback_summary.json").write_text('{\n  "pass": true\n}\n')
+        with pytest.raises(readback_exec.ReadbackRunError, match="FeatureVariations"):
+            self._chain(tmp_path)
+        report = json.loads((tmp_path / "readback_summary.json").read_text())
+        assert report == {
+            "pass": False,
+            "font": str(tmp_path / "Senior-Regular.otf"),
+            "refused": refusal,
+            "checked": {},
+            "divergences": [],
+            "divergence_count": 0,
+        }
+        assert "kern-classes.json" not in self._written(tmp_path)
+        assert "glyph_facts" not in events
+        assert (
+            run_build.failure_text(readback_exec.ReadbackRunError("a refusal"))
+            == "ReadbackRunError: a refusal"
+        )
+
+    def test_a_binary_that_gives_no_answer_leaves_a_summary_that_says_so(self, monkeypatch, tmp_path):
+        events: list = []
+        _stub_chain(monkeypatch, events)
+        failure = run_build.build_exec.RunError("the build binary exited -11 on readback: ")
+        _stub_readback(monkeypatch, events, {}, failure=failure)
+        with pytest.raises(run_build.build_exec.RunError, match="exited -11"):
+            self._chain(tmp_path)
+        report = json.loads((tmp_path / "readback_summary.json").read_text())
+        assert (report["pass"], report["error"], "refused" in report) == (False, str(failure), False)
+        assert "kern-classes.json" not in self._written(tmp_path)
 
 
 class TestTheGlyphChainCollect:
@@ -500,14 +618,10 @@ class TestTheFirstRed:
     ):
         events: list = []
         _stub_chain(monkeypatch, events, readback_pass=False)
-        monkeypatch.setattr(
-            run_build.readback,
-            "verify_font",
-            lambda font, plan, registrations, kern=None, **_checks: {
-                "pass": False,
-                "divergences": ["a divergence", "… and 199 more"],
-                "divergence_count": 200,
-            },
+        _stub_readback(
+            monkeypatch,
+            events,
+            {"pass": False, "divergences": ["a divergence", "… and 199 more"], "divergence_count": 200},
         )
         _stub_gates(monkeypatch, events)
         with pytest.raises(run_build.readback.ReadbackError, match=r"^200 read-back divergence\(s\)"):

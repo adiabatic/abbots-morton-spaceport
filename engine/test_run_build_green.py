@@ -405,8 +405,20 @@ def test_a_bare_run_that_raises_before_its_handlers_files_the_exception_and_clea
     assert ac.read_green_record(store) is None
 
 
-def test_a_crate_refusal_stops_a_full_run_with_its_message_and_clears_a_matching_green(monkeypatch, tmp_path):
-    """The build crate's refusal of a stage (`glyph_chain_exec.GlyphChainError`, a cell label past 63 bytes here) stops a bare run with the refusal's class and message, not a traceback, records it as a FAILED red and clears the green over the same content."""
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes"),
+        run_build.readback_exec.ReadbackRunError(
+            "Senior-Regular.otf: its GSUB table holds FeatureVariations"
+        ),
+    ],
+    ids=["glyph-chain", "readback"],
+)
+def test_a_crate_refusal_stops_a_full_run_with_its_message_and_clears_a_matching_green(
+    monkeypatch, tmp_path, refusal
+):
+    """The build crate's refusal of a stage (`glyph_chain_exec.GlyphChainError`, a cell label past 63 bytes here) or of the compiled font read-back reads (`readback_exec.ReadbackRunError`) stops a bare run with the refusal's class and message, not a traceback, records it as a FAILED red and clears the green over the same content."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
@@ -414,12 +426,12 @@ def test_a_crate_refusal_stops_a_full_run_with_its_message_and_clears_a_matching
     _stub_full_run(monkeypatch, tmp_path)
 
     def run(spec, inputs, **rest):
-        raise run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes")
+        raise refusal
 
     monkeypatch.setattr(run_build, "run", run)
     with pytest.raises(SystemExit) as error:
         run_build_gates.main([])
-    reason = "GlyphChainError: cell label 'qsTea.x' exceeds 63 bytes"
+    reason = f"{type(refusal).__name__}: {refusal}"
     assert str(error.value) == reason
     assert [(check["outcome"], check["status"], check["failures"]) for check in _checks()] == [
         ("red", "FAILED", [reason])
@@ -1440,11 +1452,15 @@ class TestKernOnly:
         [
             run_build.kern.KernError([("E-KERN-UNMATCHED", "qsNo.yaml:kern[0] matches no break")]),
             run_build.readback.ReadbackError("1 read-back divergence(s)"),
+            run_build.glyph_facts.GlyphFactsError("the glyph-facts sidecar does not cover the font"),
+            run_build.readback_exec.ReadbackRunError(
+                "Senior-Regular.otf: its GSUB table holds FeatureVariations"
+            ),
             run_build.emit_gpos.KernPlanError("qsTea.half has an entry anchor"),
             run_build.emit_gsub.EmitError("feature fold conflict at ('qsTea',)"),
             run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes"),
         ],
-        ids=["kern-error", "readback", "kern-plan", "emit", "crate-refusal"],
+        ids=["kern-error", "readback", "coverage", "readback-refusal", "kern-plan", "emit", "crate-refusal"],
     )
     def test_a_failed_chain_changes_nothing_under_the_build_and_leaves_the_next_pass_a_kern_only_rebuild(
         self, monkeypatch, tmp_path, error

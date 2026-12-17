@@ -6,7 +6,7 @@ The fixtures (`FIXTURES`), each a spec dump, the request's fields the dump leave
 - `marked`: `glyph-chain/marked/`'s inputs as they are, under `default`.
 - `narrowed`: under `emit/narrowed/`, the rune files narrowed to `NARROWED_RUNES`' dump, extras with no kern record and no kern glyph, and its tables under the six configurations, of which `NARROWED_CONFIGS` are kept: `ss04`'s holds a marker tag, `qsLow@ss03`. Each kept head leaves out the certificates and imports, which neither emitter reads, and keeps the rules `kept_rule` keeps, with their buckets. The alphabet forms ·See+Utter under a guard whose blocking followers make a class, and its rules carry joint rows and lookahead slots past the first.
 
-The goldens (`goldens`), under `golden/emit/<fixture>/` beside `fixtures/`: the texts `emit.rs` names but `behavior_classes.json`, and each configuration's context, written by the Python emitters over the crate's glyph chain (`glyph_chain_exec.run`) with the request the command-line test writes (`python_texts`: the GSUB text, the `curs` and kern texts, the plan as `plan_text` writes it from the Python objects, and the shipped order and contexts as the test fixtures write them, `fixtures.emitted_order_tsv` and `fixtures.emitted_context_tsv`), and `golden/emit/units/hand.fea`, the feature text `hand_fea` writes over hand-made tables of the pipeline's mini fixture, which `emit_gsub.rs`'s unit tests hold the crate to. `behavior_classes.json` has no Python writer, so its goldens are the crate's own, rewritten as `emit.rs`'s module docs say, and this writer leaves them as they are.
+The goldens (`goldens`), under `golden/emit/<fixture>/` beside `fixtures/`: the texts `emit.rs` names but `behavior_classes.json`, and each configuration's context, written by the Python emitters over the crate's glyph chain (`glyph_chain_exec.run`) with the request the command-line test writes (`python_texts`: the GSUB text, the `curs` and kern texts, the plan as `readback_exec.plan_text` writes it from the Python objects, and the shipped order and contexts as the test fixtures write them, `fixtures.emitted_order_tsv` and `fixtures.emitted_context_tsv`), and `golden/emit/units/hand.fea`, the feature text `hand_fea` writes over hand-made tables of the pipeline's mini fixture, which `emit_gsub.rs`'s unit tests hold the crate to. `behavior_classes.json` has no Python writer, so its goldens are the crate's own, rewritten as `emit.rs`'s module docs say, and this writer leaves them as they are.
 
 Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_emit_fixtures.py` writes the goldens over the checked-in inputs, `behavior_classes.json` left as it is; `--tables` first builds every fixture's tables again through the kernel (`run_build.build_tables`) from its checked-in dump; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand. `engine/test_emit_fixtures.py` holds the checked-in goldens to what `goldens` and `hand_fea` write over the checked-in inputs.
 """
@@ -29,7 +29,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT))
 
-from engine.pipeline import conform, emit_exec, emit_gpos, emit_gsub, fixtures, glyph_chain_exec  # noqa: E402
+from engine.pipeline import (
+    conform,
+    emit_gpos,
+    emit_gsub,
+    fixtures,
+    glyph_chain_exec,
+    readback_exec,
+)  # noqa: E402
 from engine.pipeline import kernel_io, run_build, spec_load  # noqa: E402
 from engine.pipeline import table as table_module  # noqa: E402
 from engine.pipeline.model import (
@@ -162,76 +169,6 @@ def read_tables(build: Path, configs: tuple[str, ...]) -> dict[str, tuple]:
     }
 
 
-def plan_text(
-    gsub: emit_gsub.GsubPlan,
-    cursive: dict[int, dict[str, emit_gpos.Registration]],
-    kern: emit_gpos.KernPlan,
-) -> str:
-    """The plan `emit.rs` specifies, written from the Python objects read-back takes."""
-    classes: list[list[str]] = []
-    positions: dict[tuple[str, ...], int] = {}
-
-    def class_of(members: frozenset[str]) -> int:
-        key = tuple(sorted(members))
-        if key not in positions:
-            positions[key] = len(classes)
-            classes.append(list(key))
-        return positions[key]
-
-    rows = []
-    for rule in gsub.settle_rules:
-        backtrack = None if rule.backtrack is None else class_of(rule.backtrack)
-        lookahead = [class_of(slot) for slot in rule.lookahead]
-        sources = [[name, index] for name, index in rule.sources]
-        rows.append([rule.input_glyph, backtrack, lookahead, rule.outcome, sources])
-
-    def mapping(pairs) -> dict[str, str]:
-        return dict(sorted(pairs.items()))
-
-    stage = gsub.namer_dot_stage
-    document = {
-        "format": emit_exec.PLAN_FORMAT,
-        "classes": classes,
-        "gsub": {
-            "rule_count": gsub.rule_count,
-            "marker_glyphs": mapping(gsub.marker_glyphs),
-            "locked_glyphs": mapping(gsub.locked_glyphs),
-            "named_glyphs": sorted(gsub.named_glyphs),
-            "ss10_input": mapping(gsub.ss10_input),
-            "formation_guarded_rows": [
-                [list(row.sequence), [sorted(slot) for slot in row.lookahead], row.ligature]
-                for row in gsub.formation_guarded_rows
-            ],
-            "formation_plain": [
-                [list(components), ligature] for components, ligature in gsub.formation_plain
-            ],
-            "marker_lines": {feature: mapping(pairs) for feature, pairs in sorted(gsub.marker_lines.items())},
-            "settle_rules": rows,
-            "namer_dot_stage": None if stage is None else [stage[0], stage[1], sorted(stage[2])],
-            "namer_midword": sorted(gsub.namer_midword),
-            "calt_stages": list(gsub.calt_stages),
-            "cosmetic_lines": {
-                feature: mapping(pairs) for feature, pairs in sorted(gsub.cosmetic_lines.items())
-            },
-        },
-        "cursive": [
-            [
-                y,
-                [
-                    [name, None if entry is None else list(entry), None if exit_ is None else list(exit_)]
-                    for name, (entry, exit_) in sorted(glyphs.items())
-                ],
-            ]
-            for y, glyphs in sorted(cursive.items())
-        ],
-        "kern": [
-            [rule.lead_class, list(rule.lead), rule.follow_class, list(rule.follow), rule.value]
-            for rule in kern.rules
-        ],
-    }
-    return json.dumps(document, separators=(",", ":")) + "\n"
-
-
 def python_texts(
     spec: ResolvedSpec, tables: dict[str, tuple], chain: glyph_chain_exec.GlyphChain
 ) -> dict[str, str]:
@@ -257,7 +194,7 @@ def python_texts(
         FILES["cursive"]: emit_gpos.emit_curs(curs_glyphs, spec=spec),
         FILES["kern"]: emit_gpos.emit_kern(kern_plan),
         FILES["emitted_order"]: fixtures.emitted_order_tsv(spec, tables),
-        FILES["plan"]: plan_text(gsub, cursive, kern_plan),
+        FILES["plan"]: readback_exec.plan_text(gsub, cursive, kern_plan),
     }
     texts.update(
         {

@@ -16,7 +16,7 @@ from engine.pipeline import (
     kernel_exec,
     kernel_io,
     model,
-    readback,
+    readback_exec,
     run_build,
     spec_load,
 )
@@ -210,34 +210,14 @@ class TestTheEmittedFont:
         assert all(record.entry is None and record.exit is None for record in built.cosmetic.values())
 
     def test_read_back_passes_and_checks_the_lookup(self, built):
-        report = readback.verify_font(built.font_path, built.plan, built.cursive)
+        """The compiled font reads back clean through the build crate against the Python emitter's plan, which counts the cosmetic lookup's substitutions and registrations. The crate's cases hold read-back's refusals of a copy that moves the letters after it and of a plan whose lookup the font does not hold (`captured-read_back_refuses_*` in engine/build-rs/tests/fixtures/readback/cases.json)."""
+        plan = readback_exec.plan_text(built.plan, built.cursive, None)
+        report = readback_exec.verify(built.font_path, plan.encode()).report
         assert report["pass"], report["divergences"]
         assert report["checked"]["cosmetic_substitutions"] == len(
             next(iter(built.plan.cosmetic_lines.values()))
         )
         assert report["checked"]["cosmetic_registrations"] == report["checked"]["cosmetic_substitutions"]
-
-    def test_read_back_refuses_a_copy_that_moves_the_letters_after_it(self, built, tmp_path):
-        from fontTools.ttLib import TTFont
-
-        copy = next(iter(next(iter(built.plan.cosmetic_lines.values())).values()))
-        font = TTFont(str(built.font_path))
-        advance, lsb = font["hmtx"].metrics[copy]
-        font["hmtx"].metrics[copy] = (advance + 50, lsb)
-        moved = tmp_path / "moved.otf"
-        font.save(str(moved))
-        font.close()
-        report = readback.verify_font(moved, built.plan, built.cursive)
-        assert any("would move the letters after it" in line for line in report["divergences"])
-
-    def test_read_back_refuses_a_plan_whose_lookup_the_font_does_not_hold(self, built):
-        ((feature, pairs),) = built.plan.cosmetic_lines.items()
-        extra = next(record.name for cell, record in built.cell_glyphs.items() if record.name not in pairs)
-        plan = dataclasses.replace(
-            built.plan, cosmetic_lines={feature: {**pairs, extra: model.cosmetic_copy_name(extra, feature)}}
-        )
-        report = readback.verify_font(built.font_path, plan, built.cursive)
-        assert any(line.startswith("cosmetic ss06") for line in report["divergences"]), report["divergences"]
 
     def test_the_sweep_shapes_the_cosmetic_configuration_as_default_with_the_copies(self, built, tmp_path):
         """The sweep binary shapes ss06 whole to `conform.COSMETIC_MAX_LENGTH`, settling it as `default` does and expecting the copies, and finds nothing."""

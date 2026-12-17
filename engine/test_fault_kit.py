@@ -28,7 +28,7 @@ GATES = {
         "files": ["engine/pipeline/run.py"],
     },
     "witness": {"modules": ["engine.pipeline.witness"], "crate": True, "files": []},
-    "read-back": {"modules": ["engine.pipeline.readback"], "crate": False, "files": []},
+    "read-back": {"modules": ["engine.pipeline.readback_exec"], "crate": False, "files": []},
     "conform": {"modules": ["engine.pipeline.conform"], "crate": True, "files": []},
 }
 MODULES = {
@@ -37,7 +37,7 @@ MODULES = {
     "replay.py": "from engine.pipeline import settle\n",
     "settle.py": "",
     "witness.py": "from engine.pipeline import settle\n",
-    "readback.py": "from engine.pipeline import pack\n",
+    "readback_exec.py": "from engine.pipeline import pack\n",
     "pack.py": "",
     "conform.py": "from engine.pipeline import shaping\n",
     "shaping.py": "",
@@ -130,7 +130,7 @@ def test_a_crate_change_selects_only_crate_backed_gates_rows(tmp_path):
 
 
 def _build_crate_kit(tmp_path: Path):
-    """The selection kit with read-back and the shipped-order walk made build-crate gates, as the manifest makes them: read-back's modules hold a stand-in for the emission's runner, which imports the glyph chain's, and three rows: 06 a build-crate fault the shipped-order walk catches, 08 one only read-back catches, and 13 a kernel fault the fold catches."""
+    """The selection kit with read-back and the shipped-order walk made build-crate gates and read-back a read-back-crate gate, as the manifest makes them: read-back's modules hold a stand-in for the emission's runner, which imports the glyph chain's, and three rows: 06 a build-crate fault the shipped-order walk catches, 08 one only read-back catches, and 13 a kernel fault the fold catches."""
     tree = tmp_path / "tree"
     (tree / "engine" / "pipeline").mkdir(parents=True)
     modules = {
@@ -143,9 +143,10 @@ def _build_crate_kit(tmp_path: Path):
         (tree / "engine" / "pipeline" / name).write_text(source)
     gates = {
         "read-back": {
-            "modules": ["engine.pipeline.readback", "engine.pipeline.emit_exec"],
+            "modules": ["engine.pipeline.readback_exec", "engine.pipeline.emit_exec"],
             "crate": False,
             "build_crate": True,
+            "readback_crate": True,
             "files": [],
         },
         "shipped-order": {
@@ -190,15 +191,21 @@ def _build_crate_kit(tmp_path: Path):
         ("engine/build-rs/Cargo.lock", ["06", "08"]),
         ("engine/pipeline/emit_exec.py", ["06", "08"]),
         ("engine/pipeline/glyph_chain_exec.py", ["06", "08"]),
+        ("engine/build-rs/src/readback.rs", ["08"]),
+        ("engine/build-rs/src/readback_settle.rs", ["08"]),
+        ("engine/build-rs/src/otf.rs", ["08"]),
+        ("engine/build-rs/src/cff.rs", ["08"]),
+        ("engine/pipeline/readback_exec.py", ["08"]),
         ("engine/build-rs/src/explain.rs", []),
         ("engine/build-rs/tests/emit.rs", []),
+        ("engine/build-rs/tests/readback.rs", []),
         ("engine/kernel-rs/src/engine.rs", ["06", "13"]),
     ],
 )
 def test_a_change_to_what_makes_the_plan_or_the_shipped_order_selects_their_gates_rows(
     tmp_path, changed, selected
 ):
-    """A build-crate gate covers the build crate's manifest, lock and binary entry and the glyph chain's modules (`fault_kit.BUILD_CRATE_FILES`, from `artifact_cycle.GLYPH_CHAIN_CRATE_FILES`), which make the feature text, the plan read-back checks the font against and the shipped order, and its modules the runner that carries them; a crate module the glyph chain does not reach, and the crate's tests, select nothing."""
+    """A build-crate gate covers the build crate's manifest, lock and binary entry and the glyph chain's modules (`fault_kit.BUILD_CRATE_FILES`, from `artifact_cycle.GLYPH_CHAIN_CRATE_FILES`), which make the feature text, the plan read-back checks the font against and the shipped order, and its modules the runner that carries them; a read-back-crate gate covers the same three files and read-back's modules (`fault_kit.READBACK_GATE_FILES`, from `fault_kit.READBACK_CRATE_FILES`), which hold the font to that plan; a crate module neither reaches, and the crate's tests, select nothing."""
     manifest, tree = _build_crate_kit(tmp_path)
     assert _selected(manifest, tree, changed) == selected
 
@@ -216,6 +223,9 @@ def test_rows_that_patch_either_crate_run_after_the_python_rows():
     for name in ("read-back", "shipped-order"):
         gate = manifest.gates[name]
         assert gate.build_crate and "engine.pipeline.emit_exec" in gate.modules, name
+    readback = manifest.gates["read-back"]
+    assert readback.readback_crate and "engine.pipeline.readback_exec" in readback.modules
+    assert not manifest.gates["shipped-order"].readback_crate
 
 
 def manifest_row(manifest, row_id: str):

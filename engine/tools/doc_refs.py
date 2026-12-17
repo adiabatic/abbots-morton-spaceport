@@ -93,6 +93,10 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
         "spec_load.outgoing_policy_record",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the loader's function is `outgoing_policy_record` in engine/spec-rs/src/resolve.rs",
     (
+        "engine/kernel-rs/src/liveness.rs",
+        "SUBTABLE_OFFSET_HEADROOM_FLOOR",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; read-back runs in the build crate, whose floor is `SUBTABLE_OFFSET_HEADROOM_FLOOR` in engine/build-rs/src/readback.rs",
+    (
         "engine/kernel-rs/src/main.rs",
         "emit_gsub.emitted_context_tsv",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's emission writes the context (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs)",
@@ -1009,6 +1013,8 @@ class _Checker:
             if not _IN_FILE_NAME_RE.fullmatch(name) or (path, lineno, name) in self.reported:
                 continue
             self.report.counts["symbol"] += 1
+            if (path, name) in HELD_REFERENCES:
+                continue
             if target.endswith(".py"):
                 module = tree.py_module(target)
                 if module is None or _py_resolves(tree, module, name.split(".")):

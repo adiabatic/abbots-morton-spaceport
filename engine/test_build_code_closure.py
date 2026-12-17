@@ -6,7 +6,7 @@ The reverse also holds: every entry on the list must be a module the driver reac
 
 The font compile's generic assembly (`font_assembly`, `glyph_records`, `departure_mono_import`) is package modules under engine/pipeline, which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash, but for the pin checker's runner (engine/tools/pins_exec.py), which it hashes as gate-side code.
 
-`artifact_cycle.GLYPH_CHAIN_CRATE_FILES` is the build crate's half of what the build runs to make the font's feature text, its read-back plan and its shipped order: the conformance sweep's and the deep sweep's keys hash it (`artifact_cycle.COMPILE_CODE_FILES`), and the fault kit's read-back and shipped-order gates cover it. A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/glyph_chain.rs`, read from the sources outside their test modules and comments, so a module the glyph chain comes to reach is in both keys and both gates, and one it stops reaching leaves them.
+`artifact_cycle.GLYPH_CHAIN_CRATE_FILES` is the build crate's half of what the build runs to make the font's feature text, its read-back plan and its shipped order: the conformance sweep's and the deep sweep's keys hash it (`artifact_cycle.COMPILE_CODE_FILES`), and the fault kit's read-back and shipped-order gates cover it. A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/glyph_chain.rs`, read from the sources outside their test modules and comments, so a module the glyph chain comes to reach is in both keys and both gates, and one it stops reaching leaves them. `fault_kit.READBACK_CRATE_FILES` is read-back's half, which holds the compiled font to that plan, and the fault kit's read-back gate covers it too; a check holds it to the closure of `engine/build-rs/src/readback.rs` the same way.
 
 `TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, with a check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
 """
@@ -19,6 +19,7 @@ from pathlib import Path
 
 from engine.pipeline import fingerprint, run_build
 from engine.tools.artifact_cycle import GLYPH_CHAIN_CRATE_FILES
+from engine.tools.fault_kit import READBACK_CRATE_FILES
 from engine.test_review_code_closure import BUILD_ENTRY_MODULES as CORPUS_ENTRY_MODULES
 from engine.test_review_code_closure import WIDTH_AND_TELEMETRY_MODULES
 
@@ -412,9 +413,10 @@ def _crate_references(path: Path) -> set[str]:
     return named
 
 
-def test_the_glyph_chain_s_crate_roster_is_its_module_closure():
+def _crate_closure(entry: str) -> set[str]:
+    """The build crate's sources `entry`'s module reaches through `crate::` paths outside its tests, transitively, itself among them, as repo-relative paths."""
     reached: set[str] = set()
-    pending = ["glyph_chain"]
+    pending = [entry]
     while pending:
         module = pending.pop()
         if module in reached:
@@ -423,9 +425,22 @@ def test_the_glyph_chain_s_crate_roster_is_its_module_closure():
         path = BUILD_CRATE_SOURCES / f"{module}.rs"
         assert path.is_file(), f"crate::{module} names no single-file module of the build crate"
         pending.extend(_crate_references(path) - reached)
-    closure = {f"engine/build-rs/src/{module}.rs" for module in reached}
+    return {f"engine/build-rs/src/{module}.rs" for module in reached}
+
+
+def test_the_glyph_chain_s_crate_roster_is_its_module_closure():
+    closure = _crate_closure("glyph_chain")
     assert set(GLYPH_CHAIN_CRATE_FILES) == closure, (
         f"missing {sorted(closure - set(GLYPH_CHAIN_CRATE_FILES))}, "
         f"beyond the closure {sorted(set(GLYPH_CHAIN_CRATE_FILES) - closure)}"
     )
     assert len(GLYPH_CHAIN_CRATE_FILES) == len(set(GLYPH_CHAIN_CRATE_FILES))
+
+
+def test_read_back_s_crate_roster_is_its_module_closure():
+    closure = _crate_closure("readback")
+    assert set(READBACK_CRATE_FILES) == closure, (
+        f"missing {sorted(closure - set(READBACK_CRATE_FILES))}, "
+        f"beyond the closure {sorted(set(READBACK_CRATE_FILES) - closure)}"
+    )
+    assert len(READBACK_CRATE_FILES) == len(set(READBACK_CRATE_FILES))

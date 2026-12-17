@@ -1169,7 +1169,7 @@ class TestTheCrateResolution:
 
 
 def with_records(spec: ResolvedSpec, rune: str, records: tuple[KernRecord, ...]) -> ResolvedSpec:
-    """The spec with `rune`'s kern records replaced by `records`, built by hand as engine/test_readback.py builds its records, with no provenance."""
+    """The spec with `rune`'s kern records replaced by `records`, built by hand as engine/test_mini_fonts.py builds its records, with no provenance."""
     block = KernBlock(records=records, inherits=spec.runes[rune].kern.inherits)
     return dataclasses.replace(
         spec, runes={**spec.runes, rune: dataclasses.replace(spec.runes[rune], kern=block)}

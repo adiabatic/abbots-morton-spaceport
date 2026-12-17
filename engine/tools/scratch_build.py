@@ -7,7 +7,7 @@ Usage:
 
 The out dir may not resolve under engine/out/build (`scratch_out_dir`), whether or not the run is narrowed. A narrowed build there would rewrite the settlement and join files of the configurations it names and leave the others as the last whole build wrote them, because the crate deletes nothing. The directory's readers (the snapshot take and the review corpus's table diff read it as one build) cannot tell that mixed set from a whole one. A whole-set build there would rewrite every table and `Senior-Regular.otf` from the candidate's runes but leave the stamped window enumerations, because it passes no inputs stamp. The artifact cycle's run_build skip key hashes the repo's inputs and only checks that those files exist, so the next pass would build the review corpus over the candidate's font.
 
-Prints a JSON line with the configurations built (`configs`) and the defect gate's errors (`defect_errors`). It runs the glyph chain in Python up to the compile (`run_build.mint_cell_glyphs`, `kern.run_stage`, `run_build._run_defect_gates`, and the emitters `emit_gsub` and `emit_gpos`), where `engine.pipeline.run_build.run()` runs it in the build crate, which engine/test_glyph_chain_exec.py and engine/test_emit_exec.py hold those stages to, since the crate reads the tables through the windows heads a scratch build does not write, and follows `run()` from there, read-back included, with the spec as a parameter. `build_font` is the build and read-back without the defect gates.
+Prints a JSON line with the configurations built (`configs`) and the defect gate's errors (`defect_errors`). It runs the glyph chain in Python up to the compile (`run_build.mint_cell_glyphs`, `kern.run_stage`, `run_build._run_defect_gates`, and the emitters `emit_gsub` and `emit_gpos`), where `engine.pipeline.run_build.run()` runs it in the build crate, which engine/test_glyph_chain_exec.py and engine/test_emit_exec.py hold those stages to, since the crate reads the tables through the windows heads a scratch build does not write, and follows `run()` from there, with the spec as a parameter: read-back runs in the build crate as a build's does (`readback_exec.verify`), over the plan the Python emitters made, written as the crate's emission writes one (`readback_exec.plan_text`). `build_font` is the build and read-back without the defect gates.
 """
 
 from __future__ import annotations
@@ -20,7 +20,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from engine.pipeline import compile_font, conform, emit_gpos, emit_gsub, kern, readback
+from engine.pipeline import (
+    build_exec,
+    compile_font,
+    conform,
+    emit_gpos,
+    emit_gsub,
+    kern,
+    readback,
+    readback_exec,
+)
 from engine.pipeline import run_build
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.spec_load import (
@@ -75,7 +84,7 @@ class FontBuild:
 
 
 def build_font(spec: ResolvedSpec, out_dir: Path, build_configs: list[str]) -> FontBuild:
-    """Build `spec`'s tables for `build_configs` into `out_dir`, resolve the kern records (`kern.run_stage`, which writes `kern.tsv` there), compile `Senior-Regular.otf` there with its kern lookup and without the full font's non-Quikscript glyphs and features (`compile_font.build_font` with no `FontSources`), which no Quikscript text reaches, read it back, and write `readback_summary.json` and `kern-classes.json`, as run_build's glyph chain does without its defect gates. Raises `readback.ReadbackError` after writing the report when read-back finds a divergence, and what the kern stage raises."""
+    """Build `spec`'s tables for `build_configs` into `out_dir`, resolve the kern records (`kern.run_stage`, which writes `kern.tsv` there), compile `Senior-Regular.otf` there with its kern lookup and without the full font's non-Quikscript glyphs and features (`compile_font.build_font` with no `FontSources`), which no Quikscript text reaches, read it back through the build crate against the Python emitters' plan (`readback_exec.plan_text`), and write `readback_summary.json` and `kern-classes.json`, as run_build's glyph chain does without its defect gates. Raises `readback.ReadbackError` after writing the report when read-back finds a divergence, `readback_exec.ReadbackRunError` when the binary refuses the font and `build_exec.RunError` when it gives no answer, each after writing `readback_exec.failure_summary` in the report's place, and what the kern stage raises."""
     out_dir.mkdir(parents=True, exist_ok=True)
     tables, _digests = run_build.build_tables(spec, out_dir, configs=build_configs)
 
@@ -93,13 +102,16 @@ def build_font(spec: ResolvedSpec, out_dir: Path, build_configs: list[str]) -> F
         all_glyphs, fea, out_dir / "Senior-Regular.otf", fea_path=out_dir / run_build.FEA_FILE
     )
 
-    readback_report = readback.verify_font(
-        font_path,
-        gsub_plan,
-        emit_gpos.cursive_registrations({**cell_glyphs, **bare, **copies}, spec=spec),
-        kern=kern_plan,
+    plan = readback_exec.plan_text(
+        gsub_plan, emit_gpos.cursive_registrations({**cell_glyphs, **bare, **copies}, spec=spec), kern_plan
     )
-    (out_dir / "readback_summary.json").write_text(json.dumps(readback_report, indent=2) + "\n")
+    try:
+        answer = readback_exec.verify(font_path, plan.encode())
+    except build_exec.RunError as error:
+        (out_dir / "readback_summary.json").write_text(readback_exec.failure_summary(font_path, error))
+        raise
+    readback_report = answer.report
+    (out_dir / "readback_summary.json").write_text(answer.summary)
     if not readback_report["pass"]:
         raise readback.ReadbackError(
             f"{readback_report['divergence_count']} read-back divergence(s) between the scratch font and the plan; see {out_dir / 'readback_summary.json'}"

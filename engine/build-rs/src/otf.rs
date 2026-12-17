@@ -1,31 +1,25 @@
-//! The font reader read-back ([`crate::readback`]) parses a compiled font with: a thin adapter over read-fonts, which reads the table directory and the GSUB and GPOS tables, into the decoded tables read-back compares with the plan, and by hand the cmap, the metrics and `OS/2`'s `usMaxContext`; [`crate::cff`] reads the glyph order and the outlines. It shares nothing with the font compile, so read-back stays an independent check of what the compile wrote.
+//! The font reader read-back ([`crate::readback`]) parses a compiled font with: a thin adapter over read-fonts, which reads the table directory, the GSUB and GPOS tables, the cmap, `maxp`, `hhea`, `hmtx` and `OS/2`'s `usMaxContext`, into the decoded tables read-back compares with the plan; [`crate::cff`] reads the glyph order and the outlines. It shares nothing with the font compile, so read-back stays an independent check of what the compile wrote.
 //!
-//! read-fonts reads a table's fixed header when it reads the table and any other field when asked for it, a field past the table's data as 0 and an array past it as empty, where fontTools, which read-back in Python reads through, reads a GSUB or GPOS table whole and fails on any part past its data. So the adapter holds every table it reads whole ([`whole`]), refuses an offset it follows when it is NULL where fontTools reads no table and read-back then fails on it, and checks the format word of a subtable type of one format, which read-fonts does not read. The cmap, `maxp`, `hhea`, `hmtx` and `OS/2` are read by hand, as fontTools reads them and none of read-fonts' readers do: a cmap subtable bounded by its `length`, a subtable of length 0 skipped, the subtable a later encoding record shares decoded, and the four other tables at the lengths their versions give.
+//! The reader reads the tables the font compile writes and the lookups feaLib writes for the Latin features beside the runes, and refuses, with a message naming it, a table a shaper would read otherwise than the reader does, rather than guess how the shaper would take it. read-fonts reads a table's fixed header when it reads the table and any other field when asked for it, a field past the table's data as 0 and an array past it as empty, so the adapter holds every table it reads whole ([`whole`]), follows an offset only when it is not NULL and lies inside its data ([`follow`]), and checks the format word of a subtable type of one format, which read-fonts does not read ([`format_one`]). Nothing is expanded before its count is bounded by the glyph order or by the table's own bytes.
 //!
-//! Where read-back's messages and counts can tell two readings apart, the adapter reads as fontTools does:
+//! A table the compile writes is sorted where a shaper searches it, holds each key once, and names no glyph past the glyph order; a shaper that rejects a part of a table drops it or the whole table, and one that meets a key twice applies the first. So the reader refuses, in the tables it reads:
 //!
-//! - a glyph id past the glyph order, where a table names one glyph by id, is named `glyph` and its five-digit id (`glyph01234`), as `TTFont.getGlyphName` names it;
-//! - a format-2 coverage's ranges are taken in the order of their start coverage indices, so a coverage's glyphs keep the order that pairs them with a subtable's records;
-//! - a ClassDef leaves out class 0, and a mapping keeps, for a key given twice, its first place and its last value ([`keep_last`]: a ClassDef, a single substitution, the ligature and alternate sets, the format-14 sequences);
-//! - a substitution's NULL coverage offset is read as a coverage of no glyph, and a NULL anchor, rule set, language system, mark, base, ligature or mark2 array or ligature attachment offset as no table; a coverage or ClassDef of a format fontTools does not know covers or classes no glyph, and an anchor of one in a mark attachment's arrays, which read-back never asks for, is left alone;
-//! - a table the directory lists twice is read from its last entry; a table read-back reads is refused when it lies past the end of the file, and one it does not read is left alone;
-//! - the cmap read-back reads characters through is the first subtable of the first (platform, encoding) pair of `TTFont.getBestCmap`'s order the font holds; a character mapped to glyph 0 is left out; a format-4 subtable's arrays are the words its `length` holds, its last segment is not read, a segment that ends before it starts maps nothing, and an index before its glyph index array's start counts back from the array's end; a subtable whose offset an earlier record names takes the earlier subtable's mapping, which is decoded then, the earlier subtable found by the earlier record's index among the subtables kept; the format-14 sequences are merged in the order fontTools files their selectors;
-//! - `hhea`'s count of long metrics is cut to `maxp`'s glyph count.
+//! - a font that is not a CFF-flavored sfnt (`OTTO`), a table directory whose tags are not in ascending order, and a table that starts inside the table directory (a NULL offset among them, which read-fonts reads as no table and a shaper as the table at the start of the file) or lies past the end of the file;
+//! - a GSUB or GPOS table of another major version, of minor version 2 or more, or of minor version 1 with a FeatureVariations offset; a script list whose tags are not in ascending order; a language system that registers two features of one tag, of which a shaper applies only the first; a lookup type the specification does not define, and GSUB's type 8 (reverse chaining), which neither the compile nor the Latin features use; an extension lookup that wraps another extension or whose subtables are of two types; a subtable or a coverage, ClassDef or anchor of a format the specification does not define for it; feature params on a tag other than `size`, `ss01` to `ss20` and `cv01` to `cv99`, and params of those tags that run past their table;
+//! - any field, record or array past the end of its table, and a NULL offset where the compile writes a table (every offset but a default language system's, a contextual or chained-context rule set's, and a cursive anchor's);
+//! - a glyph id past the glyph order wherever a table names a glyph; a coverage whose glyphs are not in ascending glyph order, or whose ranges overlap, run backwards or do not count their coverage indices from 0; a ClassDef whose ranges overlap or run backwards, or that gives a class past the glyph count; a format-2 pair adjustment whose class counts pass what its ClassDefs define;
+//! - a count that differs from the coverage it pairs with (a format-2 single substitution's substitutes, a multiple substitution's sequences, an alternate or ligature substitution's sets, a format-1 contextual or chained-context subtable's rule sets, a format-2 single adjustment's values, a format-1 pair adjustment's pair sets, a cursive attachment's records, a mark attachment's mark records and its base, ligature or mark2 records); a mark record with no anchor or a class past its attachment's class count; a pair set whose second glyphs are not in ascending order;
+//! - a glyph that two subtables of one single substitution cover, of which a shaper applies the first; a ligature set that holds one component sequence twice, or that lists a ligature after one whose components are a prefix of its own, which a shaper, forming the first ligature of the set that matches, never forms, and the same of a glyph's ligatures joined across the subtables of one ligature substitution in subtable order, the order a shaper tries them in, falling through from a covering subtable none of whose ligatures matches to the next;
+//! - a contextual or chained-context rule or format-3 subtable of no input glyph, and a ligature of no component;
+//! - a ValueRecord with a device or variation-index field or a bit past the eight fields, and an anchor of format 3 with a device or variation-index offset;
+//! - a cmap of a version other than 0; an encoding record other than the Unicode BMP (0, 3), full (0, 4) and variation (0, 5) records and the Windows BMP (3, 1) and full (3, 10) records, records not in ascending order, a subtable of another format than its record's (4, 12, 14), a subtable longer than the cmap, a format-4 subtable whose segments are not in ascending order, overlap, run backwards, end without the 0xFFFF segment or reach past their glyph index array, a format-12 subtable whose length is not its groups' or whose groups are not in ascending order, overlap, run backwards or pass U+10FFFF, two format-14 subtables, a format-14 subtable whose selectors or base characters are not in ascending order or that holds a base character in both the default and the non-default table of one selector, a format-4 and a format-12 subtable that map a BMP character differently, and a character or sequence mapped to a glyph past the glyph order;
+//! - a `maxp` of a version other than 0.5, the CFF font's; an `hhea` of a version other than 1.0, or that counts no long metric or more than `maxp`'s glyphs; an `hmtx` shorter than its metrics; and an `OS/2` table of a version before 2, which holds no `usMaxContext`, or after 5.
 //!
-//! Nothing is expanded past what a font of its glyph count can hold, and what fontTools fails on or no writer of these fonts produces is refused with a message naming it rather than read part way:
+//! The reader reads no other table and no other part of these: not GDEF, `head`, `name`, `post` or `gasp`, not `OS/2` past its version and `usMaxContext`, and not `hhea` past its version and its count of long metrics. It holds a table to what a shaper reads, not to what the build meant: a well-formed table that maps, positions or classes a glyph otherwise than the build intended reads without complaint, and [`crate::readback`]'s module docs say which of those read-back compares with the plan and which it does not check.
 //!
-//! - a font that is not a CFF-flavored sfnt (`OTTO`), and a table or offset past the end of its data;
-//! - a GSUB or GPOS table of another major version, of minor version 2 or more, or of minor version 1 with a FeatureVariations offset; a lookup type the specification does not define; GSUB lookups of type 2 (multiple), 5 (contextual) and 8 (reverse chaining) and GPOS lookups of type 7 (contextual); an extension lookup that wraps another extension; a subtable of a format the specification does not define, which fontTools reads no field of and read-back then fails on or reports, and an anchor of one in a cursive attachment, which read-back fails on;
-//! - an array past the end of its GSUB or GPOS table, which fontTools reads cut short at the table's end when an even number of bytes remains (and fails on otherwise), and a record or field past it, which fontTools fails on;
-//! - a coverage or ClassDef range that ends before it starts or past the glyph order, a coverage of more glyphs than the font holds, a ClassDef that classes more glyphs than the font holds or gives a class past the glyph count, and a format-2 pair adjustment whose class counts pass what its ClassDefs define;
-//! - a chained-context rule or format-3 subtable of no input glyph, a ligature of no component, a NULL offset where the format holds a table and fontTools fails on none (a script, feature, lookup, subtable, extension, coverage other than a substitution's, ClassDef, rule, ligature or alternate set, ligature or pair set), and a set or record count that differs from the coverage it pairs with (a format-2 single substitution's, a ligature or alternate subtable's, a format-1 chained-context subtable's);
-//! - a ValueRecord with a device or variation-index field or a bit past the eight fields, an anchor of format 3 with a device or variation-index offset;
-//! - a cmap subtable whose header lies past the cmap or whose `length` is not what its data holds (past the cmap's end, for formats 0, 2, 4 and 6; not its groups', for 12 and 13); a format-4 subtable with segments that overlap; a format-12 group that ends before it starts or past U+10FFFF or overlaps the group before it; a mapping to a glyph past the glyph order; two format-14 records of one offset; a best cmap of a format other than 4, 12 or 14;
-//! - a `maxp` or `hhea` of a length fontTools does not read, an `hhea` that counts no long metric, an `hmtx` shorter than its metrics, and an `OS/2` table of a version before 2 or after 5 or shorter than its version.
+//! The decoded tables hold what read-back's messages name: a ClassDef leaves out class 0, a subtable keeps the format its messages give (none for the substitution subtables, whose messages give no format), a contextual subtable is held as the chained-context subtable of no backtrack and no lookahead that matches what it matches, and the cmap read-back reads characters through is the full Windows subtable when the font holds one and the BMP subtable otherwise, which map the same.
 
-use std::hash::Hash;
-
-use ams_kernel::hash::HashMap;
+use read_fonts::tables::cmap::{Cmap4, Cmap12, Cmap14, PlatformId};
 use read_fonts::tables::gpos::{
     AnchorTable, BaseArray, CursivePosFormat1, LigatureArray, LigatureAttach, Mark2Array,
     MarkArray, MarkBasePosFormat1, MarkLigPosFormat1, MarkMarkPosFormat1, PairPos, PairSet,
@@ -33,18 +27,21 @@ use read_fonts::tables::gpos::{
 };
 use read_fonts::tables::gsub::{
     AlternateSet, AlternateSubstFormat1, Ligature as GsubLigature, LigatureSet,
-    LigatureSubstFormat1, SingleSubst,
+    LigatureSubstFormat1, MultipleSubstFormat1, Sequence as GsubSequence, SingleSubst,
 };
 use read_fonts::tables::layout::{
     ChainedClassSequenceRule, ChainedClassSequenceRuleSet, ChainedSequenceContext,
-    ChainedSequenceRule, ChainedSequenceRuleSet, ClassDef as RawClassDef, CoverageTable,
-    Feature as RawFeature, FeatureList, FeatureParams, LangSys as RawLangSys, Lookup as RawLookup,
-    LookupList, Script as RawScript, ScriptList, SequenceLookupRecord,
+    ChainedSequenceRule, ChainedSequenceRuleSet, ClassDef as RawClassDef, ClassSequenceRule,
+    ClassSequenceRuleSet, CoverageTable, Feature as RawFeature, FeatureList, FeatureParams,
+    LangSys as RawLangSys, Lookup as RawLookup, LookupList, Script as RawScript, ScriptList,
+    SequenceContext, SequenceLookupRecord, SequenceRule, SequenceRuleSet,
 };
 use read_fonts::types::{BigEndian, GlyphId16, Nullable, Offset16, Tag};
-use read_fonts::{FontData, FontRead, FontRef, MinByteRange, ReadError};
+use read_fonts::{FontData, FontRead, FontRef, MinByteRange, ReadError, TableProvider};
 
-/// A glyph: an index into [`Glyphs`]' names. The glyphs of the font's glyph order come first, each at its glyph id; then every other name read-back meets, a glyph id past the order or a name the plan holds, in the order it is met.
+use ams_kernel::hash::HashMap;
+
+/// A glyph: an index into [`Glyphs`]' names. The glyphs of the font's glyph order come first, each at its glyph id; then every name the plan holds that the font does not, in the order it is met.
 pub type Sym = u32;
 
 /// The glyph names read-back meets, interned, with the font's glyph order first.
@@ -56,7 +53,7 @@ pub struct Glyphs {
 }
 
 impl Glyphs {
-    /// The glyph order, refused when it names a glyph twice, which fontTools would read as one glyph.
+    /// The glyph order, refused when it names a glyph twice, which no font compile writes.
     pub fn new(order: Vec<String>) -> Result<Self, String> {
         let mut glyphs = Self {
             names: Vec::with_capacity(order.len()),
@@ -84,16 +81,23 @@ impl Glyphs {
         self.order
     }
 
-    /// The glyph a glyph id names: its glyph in the order, or `glyph%05d` past it.
-    pub fn gid(&mut self, gid: u32) -> Sym {
+    /// The glyph of the order a glyph id names, refused past the order.
+    pub fn gid(&self, gid: u32) -> Result<Sym, String> {
         if usize::try_from(gid).is_ok_and(|at| at < self.order) {
-            return gid;
+            return Ok(gid);
         }
-        self.intern(&format!("glyph{gid:05}"))
+        Err(format!(
+            "a table names glyph {gid}, past the {} glyphs of the font",
+            self.order
+        ))
     }
 
-    fn gid16(&mut self, gid: BigEndian<GlyphId16>) -> Sym {
+    fn gid16(&self, gid: BigEndian<GlyphId16>) -> Result<Sym, String> {
         self.gid(u32::from(gid.get().to_u16()))
+    }
+
+    fn gids(&self, gids: &[BigEndian<GlyphId16>]) -> Result<Vec<Sym>, String> {
+        gids.iter().map(|gid| self.gid16(*gid)).collect()
     }
 
     /// The glyph a name names, interned when no glyph has it.
@@ -128,72 +132,76 @@ impl Glyphs {
     }
 }
 
-/// A mapping with a Python dict's semantics: a key given twice keeps its first place and its last value.
-pub fn keep_last<K: Clone + Eq + Hash, V>(pairs: impl IntoIterator<Item = (K, V)>) -> Vec<(K, V)> {
-    let mut place: HashMap<K, usize> = HashMap::default();
-    let mut kept: Vec<(K, V)> = Vec::new();
-    for (key, value) in pairs {
-        if let Some(&at) = place.get(&key) {
-            kept[at].1 = value;
-        } else {
-            place.insert(key.clone(), kept.len());
-            kept.push((key, value));
-        }
-    }
-    kept
-}
-
 /// A read error in `what`, as a refusal.
 fn read(what: &str) -> impl Fn(ReadError) -> String + '_ {
     move |error| format!("{what} does not read: {error}")
 }
 
-/// A tag as fontTools reads it: its four bytes, each a Latin-1 character.
+/// A tag's four bytes, each a Latin-1 character.
 pub fn tag_text(tag: [u8; 4]) -> String {
     tag.iter().map(|byte| char::from(*byte)).collect()
 }
 
-/// A font's table directory.
+/// A font's table directory, its tags in ascending order and every table past the directory and inside the file.
 pub struct Sfnt<'a> {
-    data: &'a [u8],
-    records: Vec<([u8; 4], u32, u32)>,
+    font: FontRef<'a>,
 }
 
 impl<'a> Sfnt<'a> {
     pub fn parse(data: &'a [u8]) -> Result<Self, String> {
         let font = FontRef::new(data).map_err(read("its table directory"))?;
-        if font.table_directory().sfnt_version() != u32::from_be_bytes(*b"OTTO") {
+        let directory = font.table_directory();
+        if directory.sfnt_version() != u32::from_be_bytes(*b"OTTO") {
             return Err(
                 "it is not a CFF-flavored OpenType font (its sfnt version is not OTTO), the only kind the font compile writes"
                     .to_owned(),
             );
         }
-        let records = font
-            .table_directory()
-            .table_records()
-            .iter()
-            .map(|record| (record.tag().to_be_bytes(), record.offset(), record.length()))
-            .collect();
-        Ok(Self { data, records })
+        let records = directory.table_records();
+        if records
+            .windows(2)
+            .any(|pair| pair[0].tag() >= pair[1].tag())
+        {
+            return Err(
+                "its table directory's tags are not in ascending order, as the font compile writes them"
+                    .to_owned(),
+            );
+        }
+        let directory_end = 12 + 16 * records.len() as u64;
+        for record in records {
+            if u64::from(record.offset()) < directory_end {
+                return Err(format!(
+                    "its {} table starts inside the table directory",
+                    tag_text(record.tag().to_be_bytes())
+                ));
+            }
+            let end = u64::from(record.offset()) + u64::from(record.length());
+            if end > data.len() as u64 {
+                return Err(format!(
+                    "its {} table lies past the end of the file",
+                    tag_text(record.tag().to_be_bytes())
+                ));
+            }
+        }
+        Ok(Self { font })
     }
 
-    /// The bytes of the table `tag` names, read from its last directory entry, or none when the font holds none; refused when it lies past the end of the file.
-    pub fn table(&self, tag: &[u8; 4]) -> Result<Option<&'a [u8]>, String> {
-        let Some(&(_, offset, length)) = self.records.iter().rev().find(|(held, _, _)| held == tag)
-        else {
-            return Ok(None);
-        };
-        let start = usize::try_from(offset).expect("u32 fits usize");
-        let end = start.checked_add(usize::try_from(length).expect("u32 fits usize"));
-        end.and_then(|end| self.data.get(start..end))
-            .map(Some)
-            .ok_or_else(|| format!("its {} table lies past the end of the file", tag_text(*tag)))
+    /// The bytes of the table `tag` names, or none when the font holds none.
+    pub fn table(&self, tag: &[u8; 4]) -> Option<&'a [u8]> {
+        self.font
+            .table_data(Tag::new(tag))
+            .map(|data| data.as_bytes())
     }
 
     /// The bytes of a table read-back needs, refused when absent.
     pub fn required(&self, tag: &[u8; 4]) -> Result<&'a [u8], String> {
-        self.table(tag)?
+        self.table(tag)
             .ok_or_else(|| format!("it has no {} table", tag_text(*tag)))
+    }
+
+    /// The font as read-fonts reads it, for the tables read through it.
+    pub fn font(&self) -> &FontRef<'a> {
+        &self.font
     }
 }
 
@@ -228,7 +236,7 @@ pub struct Script {
     pub lang_sys_count: u16,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LangSys {
     pub required: u16,
     pub features: Vec<u16>,
@@ -273,7 +281,7 @@ impl Value {
 /// An anchor's coordinates.
 pub type Anchor = (i16, i16);
 
-/// A ClassDef as fontTools holds it: each glyph it gives a class other than 0, with the last class it gives.
+/// A ClassDef: each glyph it gives a class other than 0, with that class, in glyph order.
 #[derive(Clone, Debug, Default)]
 pub struct ClassDef(pub Vec<(Sym, u16)>);
 
@@ -284,7 +292,7 @@ impl ClassDef {
     }
 }
 
-/// A chained-context rule of format 1 (`T` a glyph) or 2 (`T` a class): its backtrack nearest first, its input after the first, its lookahead, and its records.
+/// A contextual or chained-context rule of format 1 (`T` a glyph) or 2 (`T` a class): its backtrack nearest first, its input after the first, its lookahead, and its records; a contextual rule's backtrack and lookahead are empty.
 #[derive(Clone, Debug)]
 pub struct Rule<T> {
     pub backtrack: Vec<T>,
@@ -293,7 +301,7 @@ pub struct Rule<T> {
     pub records: Vec<Record>,
 }
 
-/// A chained-context subtable, GSUB type 6 or GPOS type 8, in its own format.
+/// A contextual or chained-context subtable (GSUB type 5 or 6, GPOS type 7 or 8) in its own format. A contextual subtable is held as the chained-context subtable of no backtrack and no lookahead that matches what it matches: its ClassDefs of format 2 for the two sides class no glyph.
 #[derive(Debug)]
 pub enum Chain {
     Glyphs {
@@ -382,37 +390,45 @@ pub struct Ligature {
 pub enum Subtable {
     /// A single substitution's mapping in coverage order.
     SingleSubst(Vec<(Sym, Sym)>),
+    /// A multiple substitution's sequences in coverage order: each covered glyph with the glyphs it is replaced by, none for a deletion.
+    MultipleSubst(Vec<(Sym, Vec<Sym>)>),
     AlternateSubst(Vec<(Sym, Vec<Sym>)>),
     /// Each first glyph with its ligatures in set order.
     LigatureSubst(Vec<(Sym, Vec<Ligature>)>),
+    ContextSubst(Chain),
     ChainSubst(Chain),
     SinglePos {
         format: u16,
         value_format: u16,
         coverage: Vec<Sym>,
-        /// One value for format 1, one per record for format 2.
+        /// One value for format 1, one per covered glyph for format 2.
         values: Vec<Option<Value>>,
     },
     PairPos(Pair),
     CursivePos {
         coverage: Vec<Sym>,
+        /// One record per covered glyph.
         records: Vec<(Option<Anchor>, Option<Anchor>)>,
     },
+    /// A mark attachment's mark and base (ligature, mark2) coverages, all read-back reads of one.
     MarkPos {
         kind: MarkKind,
         marks: Vec<Sym>,
         bases: Vec<Sym>,
     },
+    ContextPos(Chain),
     ChainPos(Chain),
 }
 
 impl Subtable {
-    /// The fontTools class name of the subtable, which read-back's messages name it by.
+    /// The subtable's kind, by the name read-back's messages give it.
     pub fn kind(&self) -> &'static str {
         match self {
             Subtable::SingleSubst(_) => "SingleSubst",
+            Subtable::MultipleSubst(_) => "MultipleSubst",
             Subtable::AlternateSubst(_) => "AlternateSubst",
             Subtable::LigatureSubst(_) => "LigatureSubst",
+            Subtable::ContextSubst(_) => "ContextSubst",
             Subtable::ChainSubst(_) => "ChainContextSubst",
             Subtable::SinglePos { .. } => "SinglePos",
             Subtable::PairPos(_) => "PairPos",
@@ -422,17 +438,22 @@ impl Subtable {
                 MarkKind::Ligature => "MarkLigPos",
                 MarkKind::Mark => "MarkMarkPos",
             },
+            Subtable::ContextPos(_) => "ContextPos",
             Subtable::ChainPos(_) => "ChainContextPos",
         }
     }
 
-    /// The subtable's format as fontTools leaves it on the decoded subtable: none for the substitution subtables whose format fontTools drops once it has read them.
+    /// The subtable's format as read-back's messages give it: none for the substitution subtables, whose messages name no format.
     pub fn format(&self) -> Option<u16> {
         match self {
-            Subtable::SingleSubst(_) | Subtable::AlternateSubst(_) | Subtable::LigatureSubst(_) => {
-                None
-            }
-            Subtable::ChainSubst(chain) | Subtable::ChainPos(chain) => Some(chain.format()),
+            Subtable::SingleSubst(_)
+            | Subtable::MultipleSubst(_)
+            | Subtable::AlternateSubst(_)
+            | Subtable::LigatureSubst(_) => None,
+            Subtable::ContextSubst(chain)
+            | Subtable::ChainSubst(chain)
+            | Subtable::ContextPos(chain)
+            | Subtable::ChainPos(chain) => Some(chain.format()),
             Subtable::SinglePos { format, .. } => Some(*format),
             Subtable::PairPos(Pair::Glyphs { .. }) => Some(1),
             Subtable::PairPos(Pair::Classes { .. }) => Some(2),
@@ -440,10 +461,13 @@ impl Subtable {
         }
     }
 
-    /// The chained-context subtable this is, in either table.
+    /// The contextual or chained-context subtable this is, in either table.
     pub fn chain(&self) -> Option<&Chain> {
         match self {
-            Subtable::ChainSubst(chain) | Subtable::ChainPos(chain) => Some(chain),
+            Subtable::ContextSubst(chain)
+            | Subtable::ChainSubst(chain)
+            | Subtable::ContextPos(chain)
+            | Subtable::ChainPos(chain) => Some(chain),
             _ => None,
         }
     }
@@ -460,16 +484,20 @@ impl Lookup {
     }
 }
 
+/// `what` with its indefinite article.
+fn article(what: &str) -> String {
+    let vowel = what.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} {what}", if vowel { "an" } else { "a" })
+}
+
 fn unknown(what: &str, format: u16) -> String {
-    format!("a {what} of format {format}, which the font compile does not write")
+    format!(
+        "{} of format {format}, which the specification does not define",
+        article(what)
+    )
 }
 
-/// A format read-fonts reads only under its next-specification feature.
-fn next_format(what: &str) -> String {
-    format!("a {what} of a format past the specification's, which the font compile does not write")
-}
-
-/// Refuses a table any of whose fields or arrays lies past its data, which read-fonts reads as 0 or as an empty array and fontTools fails on.
+/// Refuses a table any of whose fields or arrays lies past its data, which read-fonts would read as 0 or as an empty array.
 fn whole<'a, T: MinByteRange<'a>>(table: T, what: &str) -> Result<T, String> {
     if table.min_table_bytes().len() != table.min_byte_range().len() {
         return Err(format!("{what} runs past the end of its data"));
@@ -486,11 +514,11 @@ fn read_whole<'a, T: FontRead<'a> + MinByteRange<'a>>(
     whole(T::read_with_args(data, args).map_err(read(what))?, what)
 }
 
-/// The data from `offset` on, refused when the offset is NULL, which fontTools reads as no table and then fails on, or lies past the data.
+/// The data from `offset` on, refused when the offset is NULL or lies past the data.
 fn split<'a>(data: FontData<'a>, offset: u32, what: &str) -> Result<FontData<'a>, String> {
     if offset == 0 {
         return Err(format!(
-            "{what} has a NULL offset where its format holds a table"
+            "{what} has a NULL offset where the font compile writes a table"
         ));
     }
     data.split_off(usize::try_from(offset).expect("u32 fits usize"))
@@ -507,7 +535,7 @@ fn follow<'a, T: FontRead<'a> + MinByteRange<'a>>(
     read_whole(split(data, offset, what)?, args, what)
 }
 
-/// The table `offset` names from the start of `data`, read whole, or none when the offset is NULL, as fontTools reads one it then leaves alone.
+/// The table `offset` names from the start of `data`, read whole, or none when the offset is NULL.
 fn nullable<'a, T: FontRead<'a> + MinByteRange<'a>>(
     data: FontData<'a>,
     offset: u32,
@@ -520,7 +548,7 @@ fn nullable<'a, T: FontRead<'a> + MinByteRange<'a>>(
     follow(data, offset, args, what).map(Some)
 }
 
-/// Refuses a subtable of a single-format type whose format word is not 1: fontTools reads none of the fields of a format it does not know, and read-fonts reads format 1's whatever the word says.
+/// Refuses a subtable of a single-format type whose format word is not 1, which read-fonts reads as format 1 whatever the word says.
 fn format_one(data: FontData<'_>, what: &str) -> Result<(), String> {
     match data.read_at::<u16>(0).map_err(read(what))? {
         1 => Ok(()),
@@ -528,81 +556,83 @@ fn format_one(data: FontData<'_>, what: &str) -> Result<(), String> {
     }
 }
 
-/// The format word of the table at the start of `data`, for the tables fontTools reads as empty or leaves alone in a format it does not know.
-fn format_word(data: FontData<'_>, what: &str) -> Result<u16, String> {
-    data.read_at::<u16>(0).map_err(read(what))
+/// Refuses a table whose format word is none of `formats`, before read-fonts reads it as a format of its own or of a later specification.
+fn one_of(data: FontData<'_>, formats: &[u16], what: &str) -> Result<(), String> {
+    let format = data.read_at::<u16>(0).map_err(read(what))?;
+    if !formats.contains(&format) {
+        return Err(unknown(what, format));
+    }
+    Ok(())
 }
 
-/// The glyphs of the coverage table at the start of `data`, in coverage order, as the module docs say; one of a format fontTools does not know covers no glyph, as fontTools reads it.
-fn coverage_at(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<Vec<Sym>, String> {
-    if !matches!(format_word(data, "a coverage table")?, 1 | 2) {
-        return Ok(Vec::new());
+/// Refuses a count that is not its coverage's.
+fn paired(count: usize, covered: usize, what: &str) -> Result<(), String> {
+    if count != covered {
+        return Err(format!(
+            "{what} holds {count} for its {covered} covered glyphs"
+        ));
     }
+    Ok(())
+}
+
+/// The glyphs of the coverage table at the start of `data`, in coverage order: a format-1 coverage's glyphs in ascending glyph order, and a format-2 coverage's ranges, in ascending glyph order and apart, taken in the order of their start coverage indices, which count every covered glyph once from 0. The order pairs each glyph with its subtable's records, as a shaper pairs them; the Mono fonts' coverages, renumbered after their compile, hold their ranges' indices out of glyph order.
+fn coverage_at(data: FontData<'_>, glyphs: &Glyphs) -> Result<Vec<Sym>, String> {
+    let order = glyphs.order_len();
+    one_of(data, &[1, 2], "coverage table")?;
     match read_whole::<CoverageTable>(data, (), "a coverage table")? {
-        CoverageTable::Format1(table) => Ok(table
-            .glyph_array()
-            .iter()
-            .map(|gid| glyphs.gid16(*gid))
-            .collect()),
-        CoverageTable::Format2(table) => {
-            let mut ranges: Vec<(u16, u16, u16)> = table
-                .range_records()
-                .iter()
-                .map(|range| {
-                    (
-                        range.start_coverage_index(),
-                        range.start_glyph_id().to_u16(),
-                        range.end_glyph_id().to_u16(),
-                    )
-                })
-                .collect();
-            ranges.sort_by_key(|(start_index, _, _)| *start_index);
-            let (order, mut total) = (glyphs.order_len(), 0usize);
-            for &(_, start, end) in &ranges {
-                if end < start {
-                    return Err("a coverage range ends before it starts".to_owned());
-                }
-                if usize::from(end) >= order {
-                    return Err(format!(
-                        "a coverage range runs to glyph {end}, past the {order} glyphs of the font"
-                    ));
-                }
-                total += usize::from(end - start) + 1;
-                if total > order {
-                    return Err(format!(
-                        "a coverage covers more glyphs than the font's {order}"
-                    ));
-                }
+        CoverageTable::Format1(table) => {
+            let covered = glyphs.gids(table.glyph_array())?;
+            if covered.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err("a coverage's glyphs are not in ascending glyph order".to_owned());
             }
-            Ok(ranges
-                .into_iter()
-                .flat_map(|(_, start, end)| start..=end)
-                .map(u32::from)
-                .collect())
+            Ok(covered)
         }
-        _ => Err(next_format("coverage table")),
+        CoverageTable::Format2(table) => {
+            let mut ranges: Vec<(u16, u16, u16)> = Vec::new();
+            for range in table.range_records() {
+                let (start, end) = (
+                    range.start_glyph_id().to_u16(),
+                    range.end_glyph_id().to_u16(),
+                );
+                if end < start || usize::from(end) >= order {
+                    return Err(format!(
+                        "a coverage range runs from glyph {start} to {end}, which ends before it starts or past the {order} glyphs of the font"
+                    ));
+                }
+                if ranges.last().is_some_and(|last| last.2 >= start) {
+                    return Err(
+                        "a coverage's ranges overlap or are not in ascending glyph order"
+                            .to_owned(),
+                    );
+                }
+                ranges.push((range.start_coverage_index(), start, end));
+            }
+            ranges.sort_unstable();
+            let mut covered: Vec<Sym> = Vec::new();
+            for (index, start, end) in ranges {
+                if usize::from(index) != covered.len() {
+                    return Err(
+                        "a coverage's ranges do not count their coverage indices once each from 0"
+                            .to_owned(),
+                    );
+                }
+                covered.extend((start..=end).map(u32::from));
+            }
+            Ok(covered)
+        }
+        _ => unreachable!("the format word was checked"),
     }
 }
 
-/// The glyphs of the coverage table `offset` names from the start of `data`, refused when the offset is NULL.
-fn coverage(data: FontData<'_>, offset: u32, glyphs: &mut Glyphs) -> Result<Vec<Sym>, String> {
+/// The glyphs of the coverage table `offset` names from the start of `data`.
+fn coverage(data: FontData<'_>, offset: u32, glyphs: &Glyphs) -> Result<Vec<Sym>, String> {
     coverage_at(split(data, offset, "a coverage table")?, glyphs)
 }
 
-/// The glyphs of a substitution's coverage table, a NULL offset read as no glyph, as fontTools reads a substitution's.
-fn substituted(data: FontData<'_>, offset: u32, glyphs: &mut Glyphs) -> Result<Vec<Sym>, String> {
-    if offset == 0 {
-        return Ok(Vec::new());
-    }
-    coverage(data, offset, glyphs)
-}
-
-/// The ClassDef at the start of `data` as fontTools holds it, as the module docs say; one of a format fontTools does not know classes no glyph, as fontTools reads it.
-fn class_def_at(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<ClassDef, String> {
-    if !matches!(format_word(data, "a ClassDef")?, 1 | 2) {
-        return Ok(ClassDef::default());
-    }
+/// The ClassDef at the start of `data`: each glyph it classes other than 0, in glyph order.
+fn class_def_at(data: FontData<'_>, glyphs: &Glyphs) -> Result<ClassDef, String> {
     let order = glyphs.order_len();
+    one_of(data, &[1, 2], "ClassDef")?;
     let past = |class: u16| -> Result<(), String> {
         if usize::from(class) > order {
             return Err(format!(
@@ -611,14 +641,14 @@ fn class_def_at(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<ClassDef, Str
         }
         Ok(())
     };
-    let entries: Vec<(Sym, u16)> = match read_whole::<RawClassDef>(data, (), "a ClassDef")? {
+    let mut entries: Vec<(Sym, u16)> = Vec::new();
+    match read_whole::<RawClassDef>(data, (), "a ClassDef")? {
         RawClassDef::Format1(table) => {
             let start = usize::from(table.start_glyph_id().to_u16());
             let values = table.class_value_array();
             if start + values.len() > order {
                 return Err(format!("a ClassDef classes glyphs past the font's {order}"));
             }
-            let mut entries = Vec::new();
             for (at, class) in values.iter().enumerate() {
                 let class = class.get();
                 past(class)?;
@@ -629,45 +659,38 @@ fn class_def_at(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<ClassDef, Str
                     ));
                 }
             }
-            entries
         }
         RawClassDef::Format2(table) => {
-            let mut entries = Vec::new();
-            let mut total = 0usize;
+            let mut last: Option<u16> = None;
             for range in table.class_range_records() {
                 let (start, end, class) = (
                     range.start_glyph_id().to_u16(),
                     range.end_glyph_id().to_u16(),
                     range.class(),
                 );
-                if end < start {
-                    return Err("a ClassDef range ends before it starts".to_owned());
-                }
-                if usize::from(end) >= order {
+                if end < start
+                    || usize::from(end) >= order
+                    || last.is_some_and(|last| start <= last)
+                {
                     return Err(format!(
-                        "a ClassDef range runs to glyph {end}, past the {order} glyphs of the font"
+                        "a ClassDef range runs from glyph {start} to {end}, which ends before it starts, past the {order} glyphs of the font or over the range before it"
                     ));
                 }
+                last = Some(end);
                 past(class)?;
-                total += usize::from(end - start) + 1;
-                if total > order {
-                    return Err(format!(
-                        "a ClassDef classes more glyphs than the font's {order}"
-                    ));
-                }
                 if class != 0 {
                     entries.extend((start..=end).map(|gid| (u32::from(gid), class)));
                 }
             }
-            entries
         }
-        _ => return Err(next_format("ClassDef")),
-    };
-    Ok(ClassDef(keep_last(entries)))
+        #[allow(unreachable_patterns)]
+        _ => unreachable!("the format word was checked"),
+    }
+    Ok(ClassDef(entries))
 }
 
-/// The ClassDef `offset` names from the start of `data`, refused when the offset is NULL.
-fn class_def(data: FontData<'_>, offset: u32, glyphs: &mut Glyphs) -> Result<ClassDef, String> {
+/// The ClassDef `offset` names from the start of `data`.
+fn class_def(data: FontData<'_>, offset: u32, glyphs: &Glyphs) -> Result<ClassDef, String> {
     class_def_at(split(data, offset, "a ClassDef")?, glyphs)
 }
 
@@ -678,16 +701,135 @@ fn records(found: &[SequenceLookupRecord]) -> Vec<Record> {
         .collect()
 }
 
-/// Refuses an input glyph count of 0, which fontTools reads as a count of -1.
-fn input_count(count: u16) -> Result<(), String> {
+/// Refuses an input glyph count of 0: a rule (`what`) must hold its input glyph.
+fn input_count(count: u16, what: &str) -> Result<(), String> {
     if count == 0 {
-        return Err("a chained-context rule has no input glyph".to_owned());
+        return Err(format!("{what} has no input glyph"));
     }
     Ok(())
 }
 
+/// A contextual subtable of any of the three formats, held as the chained-context subtable of no backtrack and no lookahead that matches what it matches.
+fn context(data: FontData<'_>, glyphs: &Glyphs) -> Result<Chain, String> {
+    one_of(data, &[1, 2, 3], "contextual subtable")?;
+    match read_whole::<SequenceContext>(data, (), "a contextual subtable")? {
+        SequenceContext::Format1(table) => {
+            let covered = coverage(
+                table.offset_data(),
+                table.coverage_offset().to_u32(),
+                glyphs,
+            )?;
+            let offsets = table.seq_rule_set_offsets();
+            paired(
+                offsets.len(),
+                covered.len(),
+                "a format-1 contextual subtable's rule sets",
+            )?;
+            let mut sets = Vec::with_capacity(offsets.len());
+            for offset in offsets {
+                let Some(set) = nullable::<SequenceRuleSet>(
+                    table.offset_data(),
+                    offset.get().offset().to_u32(),
+                    (),
+                    "a contextual rule set",
+                )?
+                else {
+                    sets.push(None);
+                    continue;
+                };
+                let mut rules = Vec::new();
+                for offset in set.seq_rule_offsets() {
+                    let rule: SequenceRule = follow(
+                        set.offset_data(),
+                        offset.get().to_u32(),
+                        (),
+                        "a contextual rule",
+                    )?;
+                    input_count(rule.glyph_count(), "a contextual rule")?;
+                    rules.push(Rule {
+                        backtrack: Vec::new(),
+                        input: glyphs.gids(rule.input_sequence())?,
+                        lookahead: Vec::new(),
+                        records: records(rule.seq_lookup_records()),
+                    });
+                }
+                sets.push(Some(rules));
+            }
+            Ok(Chain::Glyphs {
+                coverage: covered,
+                sets,
+            })
+        }
+        SequenceContext::Format2(table) => {
+            let data = table.offset_data();
+            let covered = coverage(data, table.coverage_offset().to_u32(), glyphs)?;
+            let input = class_def(data, table.class_def_offset().to_u32(), glyphs)?;
+            let mut sets = Vec::new();
+            for offset in table.class_seq_rule_set_offsets() {
+                let Some(set) = nullable::<ClassSequenceRuleSet>(
+                    data,
+                    offset.get().offset().to_u32(),
+                    (),
+                    "a contextual class rule set",
+                )?
+                else {
+                    sets.push(None);
+                    continue;
+                };
+                let mut rules = Vec::new();
+                for offset in set.class_seq_rule_offsets() {
+                    let rule: ClassSequenceRule = follow(
+                        set.offset_data(),
+                        offset.get().to_u32(),
+                        (),
+                        "a contextual class rule",
+                    )?;
+                    input_count(rule.glyph_count(), "a contextual rule")?;
+                    rules.push(Rule {
+                        backtrack: Vec::new(),
+                        input: rule
+                            .input_sequence()
+                            .iter()
+                            .map(|class| class.get())
+                            .collect(),
+                        lookahead: Vec::new(),
+                        records: records(rule.seq_lookup_records()),
+                    });
+                }
+                sets.push(Some(rules));
+            }
+            Ok(Chain::Classes {
+                coverage: covered,
+                backtrack: ClassDef::default(),
+                input,
+                lookahead: ClassDef::default(),
+                sets,
+            })
+        }
+        SequenceContext::Format3(table) => {
+            input_count(table.glyph_count(), "a contextual rule")?;
+            let data = table.offset_data();
+            Ok(Chain::Coverages {
+                backtrack: Vec::new(),
+                input: table
+                    .coverage_offsets()
+                    .iter()
+                    .map(|offset| coverage(data, offset.get().to_u32(), glyphs))
+                    .collect::<Result<_, _>>()?,
+                lookahead: Vec::new(),
+                records: records(table.seq_lookup_records()),
+            })
+        }
+        #[allow(unreachable_patterns)]
+        _ => Err(unknown(
+            "contextual subtable",
+            data.read_at::<u16>(0).unwrap_or(0),
+        )),
+    }
+}
+
 /// A chained-context subtable of any of the three formats.
-fn chain(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<Chain, String> {
+fn chain(data: FontData<'_>, glyphs: &Glyphs) -> Result<Chain, String> {
     match read_whole::<ChainedSequenceContext>(data, (), "a chained-context subtable")? {
         ChainedSequenceContext::Format1(table) => {
             let covered = coverage(
@@ -696,13 +838,11 @@ fn chain(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<Chain, String> {
                 glyphs,
             )?;
             let offsets = table.chained_seq_rule_set_offsets();
-            if offsets.len() != covered.len() {
-                return Err(format!(
-                    "a format-1 chained-context subtable holds {} rule sets for its {} covered glyphs",
-                    offsets.len(),
-                    covered.len()
-                ));
-            }
+            paired(
+                offsets.len(),
+                covered.len(),
+                "a format-1 chained-context subtable's rule sets",
+            )?;
             let mut sets = Vec::with_capacity(offsets.len());
             for offset in offsets {
                 let Some(set) = nullable::<ChainedSequenceRuleSet>(
@@ -723,23 +863,11 @@ fn chain(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<Chain, String> {
                         (),
                         "a chained-context rule",
                     )?;
-                    input_count(rule.input_glyph_count())?;
+                    input_count(rule.input_glyph_count(), "a chained-context rule")?;
                     rules.push(Rule {
-                        backtrack: rule
-                            .backtrack_sequence()
-                            .iter()
-                            .map(|gid| glyphs.gid16(*gid))
-                            .collect(),
-                        input: rule
-                            .input_sequence()
-                            .iter()
-                            .map(|gid| glyphs.gid16(*gid))
-                            .collect(),
-                        lookahead: rule
-                            .lookahead_sequence()
-                            .iter()
-                            .map(|gid| glyphs.gid16(*gid))
-                            .collect(),
+                        backtrack: glyphs.gids(rule.backtrack_sequence())?,
+                        input: glyphs.gids(rule.input_sequence())?,
+                        lookahead: glyphs.gids(rule.lookahead_sequence())?,
                         records: records(rule.seq_lookup_records()),
                     });
                 }
@@ -751,23 +879,15 @@ fn chain(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<Chain, String> {
             })
         }
         ChainedSequenceContext::Format2(table) => {
-            let covered = coverage(
-                table.offset_data(),
-                table.coverage_offset().to_u32(),
-                glyphs,
-            )?;
-            let mut defs = Vec::with_capacity(3);
-            for offset in [
-                table.backtrack_class_def_offset(),
-                table.input_class_def_offset(),
-                table.lookahead_class_def_offset(),
-            ] {
-                defs.push(class_def(table.offset_data(), offset.to_u32(), glyphs)?);
-            }
+            let data = table.offset_data();
+            let covered = coverage(data, table.coverage_offset().to_u32(), glyphs)?;
+            let backtrack = class_def(data, table.backtrack_class_def_offset().to_u32(), glyphs)?;
+            let input = class_def(data, table.input_class_def_offset().to_u32(), glyphs)?;
+            let lookahead = class_def(data, table.lookahead_class_def_offset().to_u32(), glyphs)?;
             let mut sets = Vec::new();
             for offset in table.chained_class_seq_rule_set_offsets() {
                 let Some(set) = nullable::<ChainedClassSequenceRuleSet>(
-                    table.offset_data(),
+                    data,
                     offset.get().offset().to_u32(),
                     (),
                     "a chained-context class rule set",
@@ -784,31 +904,19 @@ fn chain(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<Chain, String> {
                         (),
                         "a chained-context class rule",
                     )?;
-                    input_count(rule.input_glyph_count())?;
+                    input_count(rule.input_glyph_count(), "a chained-context rule")?;
+                    let classes = |found: &[BigEndian<u16>]| -> Vec<u16> {
+                        found.iter().map(|class| class.get()).collect()
+                    };
                     rules.push(Rule {
-                        backtrack: rule
-                            .backtrack_sequence()
-                            .iter()
-                            .map(|class| class.get())
-                            .collect(),
-                        input: rule
-                            .input_sequence()
-                            .iter()
-                            .map(|class| class.get())
-                            .collect(),
-                        lookahead: rule
-                            .lookahead_sequence()
-                            .iter()
-                            .map(|class| class.get())
-                            .collect(),
+                        backtrack: classes(rule.backtrack_sequence()),
+                        input: classes(rule.input_sequence()),
+                        lookahead: classes(rule.lookahead_sequence()),
                         records: records(rule.seq_lookup_records()),
                     });
                 }
                 sets.push(Some(rules));
             }
-            let lookahead = defs.pop().expect("three ClassDefs");
-            let input = defs.pop().expect("three ClassDefs");
-            let backtrack = defs.pop().expect("three ClassDefs");
             Ok(Chain::Classes {
                 coverage: covered,
                 backtrack,
@@ -818,25 +926,26 @@ fn chain(data: FontData<'_>, glyphs: &mut Glyphs) -> Result<Chain, String> {
             })
         }
         ChainedSequenceContext::Format3(table) => {
-            input_count(table.input_glyph_count())?;
+            input_count(table.input_glyph_count(), "a chained-context rule")?;
             let data = table.offset_data();
-            let mut side = |offsets: &[BigEndian<Offset16>]| -> Result<Vec<Vec<Sym>>, String> {
+            let side = |offsets: &[BigEndian<Offset16>]| -> Result<Vec<Vec<Sym>>, String> {
                 offsets
                     .iter()
                     .map(|offset| coverage(data, offset.get().to_u32(), glyphs))
                     .collect()
             };
-            let backtrack = side(table.backtrack_coverage_offsets())?;
-            let input = side(table.input_coverage_offsets())?;
-            let lookahead = side(table.lookahead_coverage_offsets())?;
             Ok(Chain::Coverages {
-                backtrack,
-                input,
-                lookahead,
+                backtrack: side(table.backtrack_coverage_offsets())?,
+                input: side(table.input_coverage_offsets())?,
+                lookahead: side(table.lookahead_coverage_offsets())?,
                 records: records(table.seq_lookup_records()),
             })
         }
-        _ => Err(next_format("chained-context subtable")),
+        #[allow(unreachable_patterns)]
+        _ => Err(unknown(
+            "chained-context subtable",
+            data.read_at::<u16>(0).unwrap_or(0),
+        )),
     }
 }
 
@@ -884,46 +993,80 @@ fn anchor(data: FontData<'_>, offset: u32) -> Result<Option<Anchor>, String> {
     )
 }
 
-/// Reads an anchor of a mark attachment's arrays, which read-back never asks for, as fontTools reads it: one of a format fontTools does not know is left alone.
-fn array_anchor(data: FontData<'_>, offset: u32) -> Result<(), String> {
-    if offset != 0
-        && !matches!(
-            format_word(split(data, offset, "an anchor")?, "an anchor")?,
-            1..=3
-        )
-    {
-        return Ok(());
-    }
-    anchor(data, offset).map(drop)
-}
-
-/// Reads every anchor of the mark array `offset` names, as fontTools reads them, for their bounds and formats; a NULL offset is read as no array, which read-back leaves alone.
-fn mark_array(data: FontData<'_>, offset: u32) -> Result<(), String> {
-    if let Some(array) = nullable::<MarkArray>(data, offset, (), "a mark array")? {
-        for record in array.mark_records() {
-            array_anchor(array.offset_data(), record.mark_anchor_offset().to_u32())?;
+/// A mark array, held to its coverage: a record for each covered mark, each with an anchor and a class under the attachment's class count.
+fn mark_array(data: FontData<'_>, offset: u32, covered: usize, classes: u16) -> Result<(), String> {
+    let array: MarkArray = follow(data, offset, (), "a mark array")?;
+    let records = array.mark_records();
+    paired(records.len(), covered, "a mark array's records")?;
+    for record in records {
+        if record.mark_class() >= classes {
+            return Err(format!(
+                "a mark record gives the class {}, past its attachment's {classes} classes",
+                record.mark_class()
+            ));
+        }
+        if anchor(array.offset_data(), record.mark_anchor_offset().to_u32())?.is_none() {
+            return Err("a mark record has a NULL anchor offset".to_owned());
         }
     }
     Ok(())
 }
 
-/// Reads every anchor of a base, ligature-component or mark2 record, as fontTools reads them.
+/// Every anchor a base, ligature-component or mark2 record names, any of them NULL, as a class no glyph of the row takes.
 fn anchors(data: FontData<'_>, offsets: &[BigEndian<Nullable<Offset16>>]) -> Result<(), String> {
     for offset in offsets {
-        array_anchor(data, offset.get().offset().to_u32())?;
+        anchor(data, offset.get().offset().to_u32())?;
     }
     Ok(())
 }
 
+/// How a list of ligatures, in the order a shaper tries them, holds one it never forms.
+#[derive(Debug, PartialEq, Eq)]
+enum Shadowed {
+    /// A component sequence given twice: a shaper forms the first.
+    Twice,
+    /// A ligature listed after one whose components are a prefix of its own: a shaper forms the shorter.
+    Prefix,
+}
+
+/// Whether ligatures' component sequences, in the order a shaper tries them, give one sequence twice or list one after a prefix of it. Sorted, equal sequences sit side by side, and the sequences that are a prefix of one come before it, each a prefix of the next, so one pass with a stack of them finds the earliest in the shaper's order of a sequence's prefixes.
+fn shadowed(sequences: &[&[Sym]]) -> Option<Shadowed> {
+    let mut order: Vec<usize> = (0..sequences.len()).collect();
+    order.sort_by(|one, other| sequences[*one].cmp(sequences[*other]));
+    if order
+        .windows(2)
+        .any(|pair| sequences[pair[0]] == sequences[pair[1]])
+    {
+        return Some(Shadowed::Twice);
+    }
+    // Each entry: a sequence, and the earliest position among it and the entries under it, every one a prefix of it.
+    let mut prefixes: Vec<(usize, usize)> = Vec::new();
+    for index in order {
+        while prefixes
+            .last()
+            .is_some_and(|(top, _)| !sequences[index].starts_with(sequences[*top]))
+        {
+            prefixes.pop();
+        }
+        let earliest = prefixes
+            .last()
+            .map_or(usize::MAX, |(_, earliest)| *earliest);
+        if earliest < index {
+            return Some(Shadowed::Prefix);
+        }
+        prefixes.push((index, earliest.min(index)));
+    }
+    None
+}
+
+/// A lookup type the specification defines and read-back does not read: GSUB's type 8, reverse chaining, the one type neither the font compile nor the Latin features use.
 fn unsupported(table: Table, kind: u16) -> String {
     let named = match (table, kind) {
-        (Table::Gsub, 2) => " (multiple substitution)",
-        (Table::Gsub, 5) | (Table::Gpos, 7) => " (contextual)",
         (Table::Gsub, 8) => " (reverse chaining)",
         _ => "",
     };
     format!(
-        "a {} lookup of type {kind}{named}, which the font compile does not write and read-back does not read",
+        "a {} lookup of type {kind}{named}, which read-back does not read",
         table.name()
     )
 }
@@ -933,12 +1076,12 @@ fn subtable(
     table: Table,
     kind: u16,
     data: FontData<'_>,
-    glyphs: &mut Glyphs,
+    glyphs: &Glyphs,
 ) -> Result<Subtable, String> {
     match (table, kind) {
         (Table::Gsub, 1) => match read_whole::<SingleSubst>(data, (), "a single substitution")? {
             SingleSubst::Format1(table) => {
-                let covered = substituted(
+                let covered = coverage(
                     table.offset_data(),
                     table.coverage_offset().to_u32(),
                     glyphs,
@@ -946,114 +1089,142 @@ fn subtable(
                 let delta = i32::from(table.delta_glyph_id());
                 let mut pairs = Vec::with_capacity(covered.len());
                 for sym in covered {
-                    let gid = gid_of(glyphs, sym);
-                    let target = u32::try_from((gid + delta).rem_euclid(65536)).expect("mod 65536");
-                    pairs.push((sym, glyphs.gid(target)));
+                    let target = (i32::try_from(sym).expect("a glyph id fits i32") + delta)
+                        .rem_euclid(65536);
+                    pairs.push((sym, glyphs.gid(target.unsigned_abs())?));
                 }
-                Ok(Subtable::SingleSubst(keep_last(pairs)))
+                Ok(Subtable::SingleSubst(pairs))
             }
             SingleSubst::Format2(table) => {
-                let covered = substituted(
+                let covered = coverage(
                     table.offset_data(),
                     table.coverage_offset().to_u32(),
                     glyphs,
                 )?;
-                let substitutes = table.substitute_glyph_ids();
-                if substitutes.len() != covered.len() {
-                    return Err(format!(
-                        "a format-2 single substitution holds {} substitutes for its {} covered glyphs",
-                        substitutes.len(),
-                        covered.len()
-                    ));
-                }
-                let pairs: Vec<(Sym, Sym)> = covered
-                    .into_iter()
-                    .zip(substitutes.iter().map(|gid| glyphs.gid16(*gid)))
-                    .collect();
-                Ok(Subtable::SingleSubst(keep_last(pairs)))
+                let substitutes = glyphs.gids(table.substitute_glyph_ids())?;
+                paired(
+                    substitutes.len(),
+                    covered.len(),
+                    "a format-2 single substitution's substitutes",
+                )?;
+                Ok(Subtable::SingleSubst(
+                    covered.into_iter().zip(substitutes).collect(),
+                ))
             }
-            _ => Err(next_format("single substitution")),
+            #[allow(unreachable_patterns)]
+            _ => Err(unknown(
+                "single substitution",
+                data.read_at::<u16>(0).unwrap_or(0),
+            )),
         },
-        (Table::Gsub, 3) => {
-            format_one(data, "alternate substitution")?;
-            let table: AlternateSubstFormat1 = read_whole(data, (), "an alternate substitution")?;
-            let covered = substituted(
+        (Table::Gsub, 2) => {
+            format_one(data, "multiple substitution")?;
+            let table: MultipleSubstFormat1 = read_whole(data, (), "a multiple substitution")?;
+            let covered = coverage(
                 table.offset_data(),
                 table.coverage_offset().to_u32(),
                 glyphs,
             )?;
-            if usize::from(table.alternate_set_count()) != covered.len() {
-                return Err(format!(
-                    "an alternate substitution holds {} alternate sets for its {} covered glyphs",
-                    table.alternate_set_count(),
-                    covered.len()
-                ));
+            let offsets = table.sequence_offsets();
+            paired(
+                offsets.len(),
+                covered.len(),
+                "a multiple substitution's sequences",
+            )?;
+            let mut sequences = Vec::with_capacity(covered.len());
+            for (glyph, offset) in covered.into_iter().zip(offsets) {
+                let sequence: GsubSequence =
+                    follow(table.offset_data(), offset.get().to_u32(), (), "a sequence")?;
+                sequences.push((glyph, glyphs.gids(sequence.substitute_glyph_ids())?));
             }
+            Ok(Subtable::MultipleSubst(sequences))
+        }
+        (Table::Gsub, 3) => {
+            format_one(data, "alternate substitution")?;
+            let table: AlternateSubstFormat1 = read_whole(data, (), "an alternate substitution")?;
+            let covered = coverage(
+                table.offset_data(),
+                table.coverage_offset().to_u32(),
+                glyphs,
+            )?;
+            let offsets = table.alternate_set_offsets();
+            paired(
+                offsets.len(),
+                covered.len(),
+                "an alternate substitution's sets",
+            )?;
             let mut sets = Vec::with_capacity(covered.len());
-            for (glyph, offset) in covered.into_iter().zip(table.alternate_set_offsets()) {
+            for (glyph, offset) in covered.into_iter().zip(offsets) {
                 let set: AlternateSet = follow(
                     table.offset_data(),
                     offset.get().to_u32(),
                     (),
                     "an alternate set",
                 )?;
-                sets.push((
-                    glyph,
-                    set.alternate_glyph_ids()
-                        .iter()
-                        .map(|gid| glyphs.gid16(*gid))
-                        .collect(),
-                ));
+                sets.push((glyph, glyphs.gids(set.alternate_glyph_ids())?));
             }
-            Ok(Subtable::AlternateSubst(keep_last(sets)))
+            Ok(Subtable::AlternateSubst(sets))
         }
         (Table::Gsub, 4) => {
             format_one(data, "ligature substitution")?;
             let table: LigatureSubstFormat1 = read_whole(data, (), "a ligature substitution")?;
-            let covered = substituted(
+            let covered = coverage(
                 table.offset_data(),
                 table.coverage_offset().to_u32(),
                 glyphs,
             )?;
-            if usize::from(table.ligature_set_count()) != covered.len() {
-                return Err(format!(
-                    "a ligature substitution holds {} ligature sets for its {} covered glyphs",
-                    table.ligature_set_count(),
-                    covered.len()
-                ));
-            }
+            let offsets = table.ligature_set_offsets();
+            paired(
+                offsets.len(),
+                covered.len(),
+                "a ligature substitution's sets",
+            )?;
             let mut sets = Vec::with_capacity(covered.len());
-            for (first, offset) in covered.into_iter().zip(table.ligature_set_offsets()) {
+            for (first, offset) in covered.into_iter().zip(offsets) {
                 let set: LigatureSet = follow(
                     table.offset_data(),
                     offset.get().to_u32(),
                     (),
                     "a ligature set",
                 )?;
-                let mut found = Vec::new();
+                let mut found: Vec<Ligature> = Vec::new();
                 for offset in set.ligature_offsets() {
                     let ligature: GsubLigature =
                         follow(set.offset_data(), offset.get().to_u32(), (), "a ligature")?;
                     if ligature.component_count() == 0 {
-                        return Err(
-                            "a ligature has no component, which fontTools reads as a count of -1"
-                                .to_owned(),
-                        );
+                        return Err("a ligature has no component".to_owned());
                     }
                     found.push(Ligature {
-                        glyph: glyphs.gid(u32::from(ligature.ligature_glyph().to_u16())),
-                        components: ligature
-                            .component_glyph_ids()
-                            .iter()
-                            .map(|gid| glyphs.gid16(*gid))
-                            .collect(),
+                        glyph: glyphs.gid(u32::from(ligature.ligature_glyph().to_u16()))?,
+                        components: glyphs.gids(ligature.component_glyph_ids())?,
                     });
+                }
+                let sequences: Vec<&[Sym]> = found
+                    .iter()
+                    .map(|ligature| ligature.components.as_slice())
+                    .collect();
+                match shadowed(&sequences) {
+                    Some(Shadowed::Twice) => {
+                        return Err(format!(
+                            "the ligature set of {} holds one component sequence twice",
+                            glyphs.name(first)
+                        ));
+                    }
+                    Some(Shadowed::Prefix) => {
+                        return Err(format!(
+                            "the ligature set of {} lists a ligature after one whose components are a prefix of its own, which a shaper, forming the first ligature of the set that matches, never forms",
+                            glyphs.name(first)
+                        ));
+                    }
+                    None => {}
                 }
                 sets.push((first, found));
             }
-            Ok(Subtable::LigatureSubst(keep_last(sets)))
+            Ok(Subtable::LigatureSubst(sets))
         }
+        (Table::Gsub, 5) => Ok(Subtable::ContextSubst(context(data, glyphs)?)),
         (Table::Gsub, 6) => Ok(Subtable::ChainSubst(chain(data, glyphs)?)),
+        (Table::Gpos, 7) => Ok(Subtable::ContextPos(context(data, glyphs)?)),
         (Table::Gpos, 8) => Ok(Subtable::ChainPos(chain(data, glyphs)?)),
         (Table::Gpos, 1) => match read_whole::<SinglePos>(data, (), "a single adjustment")? {
             SinglePos::Format1(table) => {
@@ -1071,7 +1242,12 @@ fn subtable(
             }
             SinglePos::Format2(table) => {
                 let value_format = value_format(table.value_format())?;
-                let values = table
+                let covered = coverage(
+                    table.offset_data(),
+                    table.coverage_offset().to_u32(),
+                    glyphs,
+                )?;
+                let values: Vec<Option<Value>> = table
                     .value_records()
                     .iter()
                     .map(|record| {
@@ -1080,18 +1256,23 @@ fn subtable(
                             .and_then(|record| value(&record))
                     })
                     .collect::<Result<_, _>>()?;
+                paired(
+                    values.len(),
+                    covered.len(),
+                    "a format-2 single adjustment's values",
+                )?;
                 Ok(Subtable::SinglePos {
                     format: 2,
                     value_format,
-                    coverage: coverage(
-                        table.offset_data(),
-                        table.coverage_offset().to_u32(),
-                        glyphs,
-                    )?,
+                    coverage: covered,
                     values,
                 })
             }
-            _ => Err(next_format("single adjustment")),
+            #[allow(unreachable_patterns)]
+            _ => Err(unknown(
+                "single adjustment",
+                data.read_at::<u16>(0).unwrap_or(0),
+            )),
         },
         (Table::Gpos, 2) => match read_whole::<PairPos>(data, (), "a pair adjustment")? {
             PairPos::Format1(table) => {
@@ -1102,19 +1283,32 @@ fn subtable(
                     table.coverage_offset().to_u32(),
                     glyphs,
                 )?;
-                let mut sets = Vec::new();
-                for offset in table.pair_set_offsets() {
+                let offsets = table.pair_set_offsets();
+                paired(
+                    offsets.len(),
+                    covered.len(),
+                    "a format-1 pair adjustment's pair sets",
+                )?;
+                let mut sets = Vec::with_capacity(offsets.len());
+                for offset in offsets {
                     let set: PairSet = follow(
                         table.offset_data(),
                         offset.get().to_u32(),
                         (table.value_format1(), table.value_format2()),
                         "a pair set",
                     )?;
-                    let mut found = Vec::new();
+                    let mut found: Vec<PairRecord> = Vec::new();
                     for record in set.pair_value_records().iter() {
                         let record = record.map_err(read("a pair value record"))?;
+                        let second = glyphs.gid(u32::from(record.second_glyph().to_u16()))?;
+                        if found.last().is_some_and(|last| last.0 >= second) {
+                            return Err(
+                                "a pair set's second glyphs are not in ascending glyph order"
+                                    .to_owned(),
+                            );
+                        }
                         found.push((
-                            glyphs.gid(u32::from(record.second_glyph().to_u16())),
+                            second,
                             value(record.value_record1())?,
                             value(record.value_record2())?,
                         ));
@@ -1169,7 +1363,11 @@ fn subtable(
                     moving,
                 }))
             }
-            _ => Err(next_format("pair adjustment")),
+            #[allow(unreachable_patterns)]
+            _ => Err(unknown(
+                "pair adjustment",
+                data.read_at::<u16>(0).unwrap_or(0),
+            )),
         },
         (Table::Gpos, 3) => {
             format_one(data, "cursive attachment")?;
@@ -1179,9 +1377,15 @@ fn subtable(
                 table.coverage_offset().to_u32(),
                 glyphs,
             )?;
-            let mut found = Vec::new();
-            for record in table.entry_exit_record() {
-                found.push((
+            let found = table.entry_exit_record();
+            paired(
+                found.len(),
+                covered.len(),
+                "a cursive attachment's entry and exit records",
+            )?;
+            let mut records = Vec::with_capacity(found.len());
+            for record in found {
+                records.push((
                     anchor(
                         table.offset_data(),
                         record.entry_anchor_offset().offset().to_u32(),
@@ -1194,104 +1398,120 @@ fn subtable(
             }
             Ok(Subtable::CursivePos {
                 coverage: covered,
-                records: found,
+                records,
             })
         }
         (Table::Gpos, 4) => {
             format_one(data, "mark-to-base attachment")?;
             let table: MarkBasePosFormat1 = read_whole(data, (), "a mark-to-base attachment")?;
             let data = table.offset_data();
-            mark_array(data, table.mark_array_offset().to_u32())?;
-            if let Some(bases) = nullable::<BaseArray>(
+            let classes = table.mark_class_count();
+            let marks = coverage(data, table.mark_coverage_offset().to_u32(), glyphs)?;
+            let bases = coverage(data, table.base_coverage_offset().to_u32(), glyphs)?;
+            mark_array(
+                data,
+                table.mark_array_offset().to_u32(),
+                marks.len(),
+                classes,
+            )?;
+            let array: BaseArray = follow(
                 data,
                 table.base_array_offset().to_u32(),
-                table.mark_class_count(),
+                classes,
                 "a base array",
-            )? {
-                for record in bases.base_records().iter() {
-                    let record = record.map_err(read("a base record"))?;
-                    anchors(bases.offset_data(), record.base_anchor_offsets())?;
-                }
+            )?;
+            let rows = array.base_records();
+            paired(rows.len(), bases.len(), "a base array's records")?;
+            for row in rows.iter() {
+                let row = row.map_err(read("a base record"))?;
+                anchors(array.offset_data(), row.base_anchor_offsets())?;
             }
             Ok(Subtable::MarkPos {
                 kind: MarkKind::Base,
-                marks: coverage(data, table.mark_coverage_offset().to_u32(), glyphs)?,
-                bases: coverage(data, table.base_coverage_offset().to_u32(), glyphs)?,
+                marks,
+                bases,
             })
         }
         (Table::Gpos, 5) => {
             format_one(data, "mark-to-ligature attachment")?;
             let table: MarkLigPosFormat1 = read_whole(data, (), "a mark-to-ligature attachment")?;
             let data = table.offset_data();
-            mark_array(data, table.mark_array_offset().to_u32())?;
-            if let Some(ligatures) = nullable::<LigatureArray>(
+            let classes = table.mark_class_count();
+            let marks = coverage(data, table.mark_coverage_offset().to_u32(), glyphs)?;
+            let bases = coverage(data, table.ligature_coverage_offset().to_u32(), glyphs)?;
+            mark_array(
+                data,
+                table.mark_array_offset().to_u32(),
+                marks.len(),
+                classes,
+            )?;
+            let array: LigatureArray = follow(
                 data,
                 table.ligature_array_offset().to_u32(),
-                table.mark_class_count(),
+                classes,
                 "a ligature array",
-            )? {
-                for offset in ligatures.ligature_attach_offsets() {
-                    let Some(attach) = nullable::<LigatureAttach>(
-                        ligatures.offset_data(),
-                        offset.get().to_u32(),
-                        table.mark_class_count(),
-                        "a ligature attachment",
-                    )?
-                    else {
-                        continue;
-                    };
-                    for record in attach.component_records().iter() {
-                        let record = record.map_err(read("a component record"))?;
-                        anchors(attach.offset_data(), record.ligature_anchor_offsets())?;
-                    }
+            )?;
+            let attaches = array.ligature_attach_offsets();
+            paired(
+                attaches.len(),
+                bases.len(),
+                "a ligature array's attachments",
+            )?;
+            for offset in attaches {
+                let attach: LigatureAttach = follow(
+                    array.offset_data(),
+                    offset.get().to_u32(),
+                    classes,
+                    "a ligature attachment",
+                )?;
+                for row in attach.component_records().iter() {
+                    let row = row.map_err(read("a component record"))?;
+                    anchors(attach.offset_data(), row.ligature_anchor_offsets())?;
                 }
             }
             Ok(Subtable::MarkPos {
                 kind: MarkKind::Ligature,
-                marks: coverage(data, table.mark_coverage_offset().to_u32(), glyphs)?,
-                bases: coverage(data, table.ligature_coverage_offset().to_u32(), glyphs)?,
+                marks,
+                bases,
             })
         }
         (Table::Gpos, 6) => {
             format_one(data, "mark-to-mark attachment")?;
             let table: MarkMarkPosFormat1 = read_whole(data, (), "a mark-to-mark attachment")?;
             let data = table.offset_data();
-            mark_array(data, table.mark1_array_offset().to_u32())?;
-            if let Some(marks) = nullable::<Mark2Array>(
+            let classes = table.mark_class_count();
+            let marks = coverage(data, table.mark1_coverage_offset().to_u32(), glyphs)?;
+            let bases = coverage(data, table.mark2_coverage_offset().to_u32(), glyphs)?;
+            mark_array(
+                data,
+                table.mark1_array_offset().to_u32(),
+                marks.len(),
+                classes,
+            )?;
+            let array: Mark2Array = follow(
                 data,
                 table.mark2_array_offset().to_u32(),
-                table.mark_class_count(),
+                classes,
                 "a mark2 array",
-            )? {
-                for record in marks.mark2_records().iter() {
-                    let record = record.map_err(read("a mark2 record"))?;
-                    anchors(marks.offset_data(), record.mark2_anchor_offsets())?;
-                }
+            )?;
+            let rows = array.mark2_records();
+            paired(rows.len(), bases.len(), "a mark2 array's records")?;
+            for row in rows.iter() {
+                let row = row.map_err(read("a mark2 record"))?;
+                anchors(array.offset_data(), row.mark2_anchor_offsets())?;
             }
             Ok(Subtable::MarkPos {
                 kind: MarkKind::Mark,
-                marks: coverage(data, table.mark1_coverage_offset().to_u32(), glyphs)?,
-                bases: coverage(data, table.mark2_coverage_offset().to_u32(), glyphs)?,
+                marks,
+                bases,
             })
         }
         _ => Err(unsupported(table, kind)),
     }
 }
 
-/// The glyph id a glyph of the order or past it stands for, as `TTFont.getGlyphID` gives it.
-fn gid_of(glyphs: &Glyphs, sym: Sym) -> i32 {
-    if (sym as usize) < glyphs.order_len() {
-        return i32::try_from(sym).expect("a glyph id fits i32");
-    }
-    glyphs
-        .name(sym)
-        .strip_prefix("glyph")
-        .and_then(|digits| digits.parse().ok())
-        .expect("a glyph past the order is named by its id")
-}
-
-/// Whether the feature tag's params fontTools reads: `size`, `ss01` to `ss20`, `cv01` to `cv99`.
-fn reads_params(tag: [u8; 4]) -> bool {
+/// Whether a feature of the tag holds params: `size`, `ss01` to `ss20` and `cv01` to `cv99`.
+fn holds_params(tag: [u8; 4]) -> bool {
     let number = tag[2..]
         .iter()
         .all(u8::is_ascii_digit)
@@ -1301,11 +1521,17 @@ fn reads_params(tag: [u8; 4]) -> bool {
         || (&tag[..2] == b"cv" && number.is_some_and(|number| (1..=99).contains(&number)))
 }
 
-/// Reads a feature's params, which fontTools reads for the tags [`reads_params`] names, for their bounds.
+/// A feature's params, read whole for a tag that holds them, and refused on any other tag.
 fn feature_params(feature: &RawFeature<'_>, tag: Tag) -> Result<(), String> {
     let offset = feature.feature_params_offset().offset().to_u32();
-    if offset == 0 || !reads_params(tag.to_be_bytes()) {
+    if offset == 0 {
         return Ok(());
+    }
+    if !holds_params(tag.to_be_bytes()) {
+        return Err(format!(
+            "its {} feature holds params, which no feature of that tag holds",
+            tag_text(tag.to_be_bytes())
+        ));
     }
     let what = "a feature's params";
     match FeatureParams::read_with_args(split(feature.offset_data(), offset, what)?, tag)
@@ -1317,8 +1543,65 @@ fn feature_params(feature: &RawFeature<'_>, tag: Tag) -> Result<(), String> {
     }
 }
 
+/// The `required` of a language system that requires no feature.
+const NO_FEATURE: u16 = 0xFFFF;
+
+/// The first glyph that two subtables of a single substitution cover, with the two subtables' positions: a shaper applies the first subtable that covers a glyph, and read-back compares the substitutions as one mapping.
+fn covered_twice(subtables: &[Subtable]) -> Option<(Sym, usize, usize)> {
+    let mut first: HashMap<Sym, usize> = HashMap::default();
+    for (position, subtable) in subtables.iter().enumerate() {
+        let Subtable::SingleSubst(pairs) = subtable else {
+            return None;
+        };
+        for (glyph, _) in pairs {
+            if let Some(earlier) = first.insert(*glyph, position) {
+                return Some((*glyph, earlier, position));
+            }
+        }
+    }
+    None
+}
+
+/// Refuses a ligature substitution whose ligatures of one first glyph, joined across its subtables in subtable order, give a component sequence twice or list a ligature after one whose components are a prefix of its own. A shaper tries a subtable that covers the glyph and falls through to the next when none of its ligatures matches, so it tries the joined list in that order, forming the first that matches; read-back compares the ligatures as one mapping.
+fn ligatures_across_subtables(subtables: &[Subtable], glyphs: &Glyphs) -> Result<(), String> {
+    let mut joined: HashMap<Sym, Vec<&[Sym]>> = HashMap::default();
+    let mut order: Vec<Sym> = Vec::new();
+    for subtable in subtables {
+        let Subtable::LigatureSubst(sets) = subtable else {
+            return Ok(());
+        };
+        for (first, ligatures) in sets {
+            let held = joined.entry(*first).or_insert_with(|| {
+                order.push(*first);
+                Vec::new()
+            });
+            held.extend(
+                ligatures
+                    .iter()
+                    .map(|ligature| ligature.components.as_slice()),
+            );
+        }
+    }
+    for first in order {
+        let shadow = match shadowed(&joined[&first]) {
+            Some(Shadowed::Twice) => {
+                "hold one component sequence twice, of which a shaper forms the first"
+            }
+            Some(Shadowed::Prefix) => {
+                "list a ligature after one whose components are a prefix of its own, which a shaper never forms"
+            }
+            None => continue,
+        };
+        return Err(format!(
+            "the ligatures of {}, joined across its subtables in the order a shaper tries them, {shadow}",
+            glyphs.name(first)
+        ));
+    }
+    Ok(())
+}
+
 /// Reads a GSUB or GPOS table whole.
-pub fn layout(table: Table, bytes: &[u8], glyphs: &mut Glyphs) -> Result<Layout, String> {
+pub fn layout(table: Table, bytes: &[u8], glyphs: &Glyphs) -> Result<Layout, String> {
     let name = table.name();
     let data = FontData::new(bytes);
     let word = |at: usize| data.read_at::<u16>(at).map_err(read(name));
@@ -1339,38 +1622,59 @@ pub fn layout(table: Table, bytes: &[u8], glyphs: &mut Glyphs) -> Result<Layout,
         (),
         &format!("the {name} script list"),
     )?;
+    let records = scripts.script_records();
+    if records
+        .windows(2)
+        .any(|pair| pair[0].script_tag() >= pair[1].script_tag())
+    {
+        return Err(format!(
+            "its {name} script list's tags are not in ascending order"
+        ));
+    }
     let mut decoded_scripts = Vec::new();
-    for record in scripts.script_records() {
+    // Every language system, by its script's tag and its own label, with the features it registers.
+    let mut systems: Vec<(String, String, LangSys)> = Vec::new();
+    let lang_sys = |lang: RawLangSys| LangSys {
+        required: lang.required_feature_index(),
+        features: lang
+            .feature_indices()
+            .iter()
+            .map(|index| index.get())
+            .collect(),
+    };
+    for record in records {
         let script: RawScript = follow(
             scripts.offset_data(),
             record.script_offset().to_u32(),
             (),
             "a script",
         )?;
-        for lang in script.lang_sys_records() {
-            nullable::<RawLangSys>(
-                script.offset_data(),
-                lang.lang_sys_offset().to_u32(),
-                (),
-                "a language system",
-            )?;
-        }
+        let tag = tag_text(record.script_tag().to_be_bytes());
         let default = nullable::<RawLangSys>(
             script.offset_data(),
             script.default_lang_sys_offset().offset().to_u32(),
             (),
             "a default language system",
         )?
-        .map(|lang| LangSys {
-            required: lang.required_feature_index(),
-            features: lang
-                .feature_indices()
-                .iter()
-                .map(|index| index.get())
-                .collect(),
-        });
+        .map(lang_sys);
+        if let Some(default) = &default {
+            systems.push((tag.clone(), "default".to_owned(), default.clone()));
+        }
+        for lang in script.lang_sys_records() {
+            let found: RawLangSys = follow(
+                script.offset_data(),
+                lang.lang_sys_offset().to_u32(),
+                (),
+                "a language system",
+            )?;
+            systems.push((
+                tag.clone(),
+                format!("{:?}", tag_text(lang.lang_sys_tag().to_be_bytes())),
+                lang_sys(found),
+            ));
+        }
         decoded_scripts.push(Script {
-            tag: tag_text(record.script_tag().to_be_bytes()),
+            tag,
             default,
             lang_sys_count: script.lang_sys_count(),
         });
@@ -1400,9 +1704,28 @@ pub fn layout(table: Table, bytes: &[u8], glyphs: &mut Glyphs) -> Result<Layout,
                 .collect(),
         });
     }
-    let extension = match table {
-        Table::Gsub => 7,
-        Table::Gpos => 9,
+    for (script, label, system) in &systems {
+        let mut seen: Vec<&str> = Vec::new();
+        let registered = system
+            .features
+            .iter()
+            .chain((system.required != NO_FEATURE).then_some(&system.required));
+        for index in registered {
+            let Some(feature) = decoded_features.get(usize::from(*index)) else {
+                continue;
+            };
+            if seen.contains(&feature.tag.as_str()) {
+                return Err(format!(
+                    "its {name} script {script}'s {label} language system registers two {} features, of which a shaper applies only the first",
+                    feature.tag
+                ));
+            }
+            seen.push(&feature.tag);
+        }
+    }
+    let (extension, last) = match table {
+        Table::Gsub => (7, 8),
+        Table::Gpos => (9, 9),
     };
     let undefined =
         |kind: u16| format!("a {name} lookup type {kind}, which the specification does not define");
@@ -1421,10 +1744,11 @@ pub fn layout(table: Table, bytes: &[u8], glyphs: &mut Glyphs) -> Result<Layout,
             &format!("{name} lookup {index}"),
         )?;
         let kind = lookup.lookup_type();
-        if kind == 0 || kind > extension {
+        if kind == 0 || kind > last {
             return Err(format!("{name} lookup {index}: {}", undefined(kind)));
         }
         let mut subtables = Vec::new();
+        let mut inner_kind: Option<u16> = None;
         for (position, offset) in lookup.subtable_offsets().iter().enumerate() {
             let where_ = format!("{name} lookup {index} subtable {position}");
             let decoded = (|| -> Result<Subtable, String> {
@@ -1437,13 +1761,27 @@ pub fn layout(table: Table, bytes: &[u8], glyphs: &mut Glyphs) -> Result<Layout,
                 if inner == extension {
                     return Err("an extension that wraps another extension".to_owned());
                 }
-                if inner == 0 || inner > extension {
+                if inner == 0 || inner > last {
                     return Err(undefined(inner));
                 }
+                if inner_kind.is_some_and(|kind| kind != inner) {
+                    return Err("an extension lookup whose subtables are of two types".to_owned());
+                }
+                inner_kind = Some(inner);
                 let offset = raw.read_at::<u32>(4).map_err(read("an extension"))?;
                 subtable(table, inner, split(raw, offset, "its extension")?, glyphs)
             })();
             subtables.push(decoded.map_err(|error| format!("{where_}: {error}"))?);
+        }
+        if let Some((glyph, earlier, later)) = covered_twice(&subtables) {
+            return Err(format!(
+                "{name} lookup {index}: subtables {earlier} and {later} both cover {}, where a shaper applies only the first",
+                glyphs.name(glyph)
+            ));
+        }
+        if subtables.len() > 1 {
+            ligatures_across_subtables(&subtables, glyphs)
+                .map_err(|error| format!("{name} lookup {index}: {error}"))?;
         }
         lookups.push(Lookup {
             kind,
@@ -1459,376 +1797,350 @@ pub fn layout(table: Table, bytes: &[u8], glyphs: &mut Glyphs) -> Result<Layout,
     })
 }
 
-/// The cmap as read-back reads it: the glyphs the best subtable maps a character to, and the format-14 subtables' non-default sequences.
+/// The cmap as read-back reads it: the glyphs the font maps a character to, and the format-14 subtable's non-default sequences.
 #[derive(Debug, Default)]
 pub struct CmapRead {
-    /// The glyphs `TTFont.getBestCmap` maps a character to, or none when the font holds no subtable of its preference order.
+    /// The glyphs the full Windows subtable, or the BMP subtable when the font holds none, maps a character to, in glyph order, each once; none when the font holds neither.
     pub best: Option<Vec<Sym>>,
-    /// Each selector's (base character, glyph) sequences, selectors and bases in the order fontTools merges them.
-    pub sequences: Vec<(u32, Vec<(u32, Sym)>)>,
+    /// Each selector's (base character, glyph) sequences, selectors and bases in ascending order.
+    pub sequences: Vec<Selector>,
 }
 
-/// `TTFont.getBestCmap`'s preference order of (platform, encoding) pairs.
-const CMAP_PREFERENCES: [(u16, u16); 8] = [
-    (3, 10),
-    (0, 6),
-    (0, 4),
-    (3, 1),
-    (0, 3),
-    (0, 2),
-    (0, 1),
-    (0, 0),
-];
+/// A variation selector and its (base character, glyph) sequences.
+pub type Selector = (u32, Vec<(u32, Sym)>);
 
 /// The highest Unicode code point.
 const LAST_CODE_POINT: u32 = 0x10_FFFF;
 
-/// A cmap subtable as fontTools holds it once it has read the cmap's header.
-struct CmapEntry<'a> {
-    platform: u16,
-    encoding: u16,
-    format: u16,
-    /// Its `length` bytes from its offset, cut short at the end of the cmap, as fontTools slices them.
-    bytes: &'a [u8],
-    /// The subtable whose mapping fontTools gave this one when an earlier record named its offset: an index into the subtables kept, which fontTools looks up by the earlier record's index.
-    shares: Option<usize>,
+/// A cmap subtable's bytes, from its offset to its `length`, refused past the cmap.
+fn cmap_subtable(bytes: &[u8], offset: u32, length: u32) -> Result<&[u8], String> {
+    let start = usize::try_from(offset).expect("u32 fits usize");
+    start
+        .checked_add(usize::try_from(length).expect("u32 fits usize"))
+        .and_then(|end| bytes.get(start..end))
+        .ok_or_else(|| "a cmap subtable runs past the end of its cmap".to_owned())
 }
 
-/// A big-endian integer of `size` bytes at `at`, none past the end.
-fn number(bytes: &[u8], at: usize, size: usize) -> Option<u32> {
-    let end = at.checked_add(size)?;
-    Some(
-        bytes
-            .get(at..end)?
-            .iter()
-            .fold(0u32, |value, byte| (value << 8) | u32::from(*byte)),
-    )
-}
-
-/// Reads the cmap read-back reads, as fontTools reads it: every encoding record and its subtable's header, then in full the subtable a later record shares, the best subtable, and every format-14 subtable.
-pub fn cmap(bytes: &[u8], glyphs: &mut Glyphs) -> Result<CmapRead, String> {
-    let past = |what: &str| format!("{what} lies past the end of its cmap");
-    let count = number(bytes, 2, 2).ok_or_else(|| past("its cmap's header"))?;
+/// Reads the cmap, as the module docs say: every encoding record, every subtable whole, and each character's glyph.
+pub fn cmap(font: &FontRef<'_>, glyphs: &Glyphs) -> Result<CmapRead, String> {
     let order = glyphs.order_len();
-    let mut kept: Vec<CmapEntry> = Vec::new();
-    let mut seen: Vec<(u32, usize)> = Vec::new();
-    for index in 0..count as usize {
-        let record = 4 + 8 * index;
-        let field = |at: usize, size: usize| {
-            number(bytes, record + at, size).ok_or_else(|| past("a cmap encoding record"))
-        };
-        let (platform, encoding, offset) = (field(0, 2)? as u16, field(2, 2)? as u16, field(4, 4)?);
-        let start = offset as usize;
-        let header = |at: usize, size: usize| {
-            number(bytes, start + at, size).ok_or_else(|| past("a cmap subtable's header"))
-        };
-        let format = header(0, 2)? as u16;
-        let length = match format {
-            8 | 10 | 12 | 13 => header(4, 4)?,
-            14 => header(2, 4)?,
-            _ => header(2, 2)?,
-        };
-        if length == 0 {
-            continue;
-        }
-        let held = &bytes[start..start.saturating_add(length as usize).min(bytes.len())];
-        let fits = match format {
-            0 | 2 | 4 | 6 => held.len() >= 6 && held.len() == length as usize,
-            12 | 13 => {
-                held.len() >= 16
-                    && number(held, 12, 4).is_some_and(|groups| {
-                        16 + 12 * u64::from(groups) == held.len() as u64
-                            && held.len() as u64 == u64::from(length)
-                    })
-            }
-            14 => held.len() >= 10,
-            _ => true,
-        };
-        if !fits {
-            return Err(format!(
-                "a format-{format} cmap subtable's length {length} is not what its data holds"
-            ));
-        }
-        let shares = match seen.iter().find(|(held, _)| *held == offset) {
-            Some(&(_, earlier)) if earlier < kept.len() => {
-                let root = kept[earlier].shares.unwrap_or(earlier);
-                if kept[earlier].shares.is_none() {
-                    mapping(&kept[earlier], order)?;
-                }
-                Some(root)
-            }
-            Some(_) => {
-                return Err(
-                    "a cmap record shares an offset with an earlier record fontTools cannot find"
-                        .to_owned(),
-                );
-            }
-            None => {
-                seen.push((offset, index));
-                None
-            }
-        };
-        kept.push(CmapEntry {
-            platform,
-            encoding,
-            format,
-            bytes: held,
-            shares,
-        });
+    let table = font.cmap().map_err(read("its cmap"))?;
+    let table = whole(table, "its cmap")?;
+    if table.version() != 0 {
+        return Err(format!(
+            "its cmap is of version {}, where the font compile writes 0",
+            table.version()
+        ));
     }
-    let mut found = CmapRead::default();
-    if let Some(best) = CMAP_PREFERENCES.iter().find_map(|wanted| {
-        kept.iter()
-            .find(|entry| (entry.platform, entry.encoding) == *wanted)
-    }) {
-        let root = best.shares.map_or(best, |root| &kept[root]);
-        found.best = Some(mapping(root, order)?);
-    }
-    let mut selectors: Vec<u32> = Vec::new();
-    let mut held: HashMap<u32, Vec<(u32, Sym)>> = HashMap::default();
-    for entry in kept.iter().filter(|entry| entry.format == 14) {
-        if entry.shares.is_some() {
-            return Err("a format-14 cmap subtable shares its offset with an earlier one, which fontTools then fails on".to_owned());
-        }
-        for (selector, pairs) in format_14(entry.bytes, order)? {
-            for (base, gid) in pairs {
-                held.entry(selector)
-                    .or_insert_with(|| {
-                        selectors.push(selector);
-                        Vec::new()
-                    })
-                    .push((base, glyphs.gid(gid)));
-            }
-        }
-    }
-    found.sequences = selectors
-        .into_iter()
-        .map(|selector| {
-            let pairs = held.remove(&selector).unwrap_or_default();
-            (selector, keep_last(pairs))
+    let bytes = table.offset_data().as_bytes();
+    let records = table.encoding_records();
+    let pairs: Vec<(u16, u16)> = records
+        .iter()
+        .map(|record| {
+            let platform = match record.platform_id() {
+                PlatformId::Unicode => 0,
+                PlatformId::Windows => 3,
+                _ => u16::MAX,
+            };
+            (platform, record.encoding_id())
         })
         .collect();
+    if pairs.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err("its cmap's encoding records are not in ascending order".to_owned());
+    }
+    let mut bmp: Option<Vec<(u32, u32)>> = None;
+    let mut full: Option<Vec<(u32, u32)>> = None;
+    let mut found = CmapRead::default();
+    let mut variation = false;
+    for (record, pair) in records.iter().zip(&pairs) {
+        let offset = record.subtable_offset().to_u32();
+        let header = FontData::new(bytes);
+        let format = header
+            .read_at::<u16>(usize::try_from(offset).expect("u32 fits usize"))
+            .map_err(|_| "a cmap subtable lies past the end of its cmap".to_owned())?;
+        let wanted = match pair {
+            (0, 3) | (3, 1) => 4,
+            (0, 4) | (3, 10) => 12,
+            (0, 5) => 14,
+            (platform, encoding) => {
+                return Err(format!(
+                    "its cmap holds an encoding record ({platform}, {encoding}), which the font compile does not write"
+                ));
+            }
+        };
+        if format != wanted {
+            return Err(format!(
+                "its cmap's ({}, {}) record names a subtable of format {format}, where the font compile writes {wanted}",
+                pair.0, pair.1
+            ));
+        }
+        let at = usize::try_from(offset).expect("u32 fits usize");
+        match format {
+            4 => {
+                let length = header
+                    .read_at::<u16>(at + 2)
+                    .map_err(|_| "a cmap subtable lies past the end of its cmap".to_owned())?;
+                let mapped = format_4(cmap_subtable(bytes, offset, u32::from(length))?, order)?;
+                if let Some(held) = &bmp
+                    && *held != mapped
+                {
+                    return Err("its cmap's BMP subtables map characters differently".to_owned());
+                }
+                bmp = Some(mapped);
+            }
+            12 => {
+                let length = header
+                    .read_at::<u32>(at + 4)
+                    .map_err(|_| "a cmap subtable lies past the end of its cmap".to_owned())?;
+                let mapped = format_12(cmap_subtable(bytes, offset, length)?, order)?;
+                if let Some(held) = &full
+                    && *held != mapped
+                {
+                    return Err("its cmap's full subtables map characters differently".to_owned());
+                }
+                full = Some(mapped);
+            }
+            _ => {
+                if variation {
+                    return Err(
+                        "its cmap holds two format-14 subtables, where the font compile writes one"
+                            .to_owned(),
+                    );
+                }
+                variation = true;
+                let length = header
+                    .read_at::<u32>(at + 2)
+                    .map_err(|_| "a cmap subtable lies past the end of its cmap".to_owned())?;
+                found.sequences = format_14(cmap_subtable(bytes, offset, length)?, glyphs)?;
+            }
+        }
+    }
+    if let (Some(bmp), Some(full)) = (&bmp, &full) {
+        let below: Vec<(u32, u32)> = full
+            .iter()
+            .copied()
+            .filter(|(code, _)| *code <= 0xFFFF)
+            .collect();
+        if *bmp != below {
+            return Err(
+                "its cmap's format-4 and format-12 subtables map a BMP character differently"
+                    .to_owned(),
+            );
+        }
+    }
+    if let Some(mapped) = full.or(bmp) {
+        let mut held: Vec<Sym> = mapped.into_iter().map(|(_, gid)| gid).collect();
+        held.sort_unstable();
+        held.dedup();
+        found.best = Some(held);
+    }
     Ok(found)
 }
 
-/// The glyph ids a subtable maps a character to, as fontTools decodes the subtable when read-back asks for its mapping; a format-14 subtable maps none.
-fn mapping(entry: &CmapEntry<'_>, order: usize) -> Result<Vec<Sym>, String> {
-    let mut mapped = vec![false; order];
-    let mut map = |code: u32, gid: u32| -> Result<(), String> {
-        if gid == 0 {
-            return Ok(());
-        }
-        let at = gid as usize;
-        if at >= order {
-            return Err(format!(
-                "the cmap maps U+{code:04X} to glyph {gid}, past the glyph order"
-            ));
-        }
-        mapped[at] = true;
-        Ok(())
-    };
-    match entry.format {
-        4 => format_4(entry.bytes, &mut map)?,
-        12 => format_12(entry.bytes, &mut map)?,
-        14 => {
-            format_14(entry.bytes, order)?;
-        }
-        format => {
-            return Err(format!(
-                "read-back reads characters through a cmap subtable of format {format}, where the font compile writes 4 or 12"
-            ));
-        }
+/// Refuses a glyph id past the glyph order that a cmap maps `code` to.
+fn mapped_glyph(code: u32, gid: u32, order: usize) -> Result<u32, String> {
+    if gid as usize >= order {
+        return Err(format!(
+            "the cmap maps U+{code:04X} to glyph {gid}, past the glyph order"
+        ));
     }
-    Ok(mapped
-        .iter()
-        .enumerate()
-        .filter(|(_, held)| **held)
-        .map(|(gid, _)| u32::try_from(gid).expect("a glyph id fits u32"))
-        .collect())
+    Ok(gid)
 }
 
-/// Decodes a format-4 subtable as fontTools does: the arrays are slices of the words past the header, as many as its `length` holds, the last segment is not read, a segment that ends before it starts maps nothing, and a glyph index before the array's start counts back from its end. Segments that overlap are refused, which fontTools expands one character at a time.
-fn format_4(
-    bytes: &[u8],
-    map: &mut impl FnMut(u32, u32) -> Result<(), String>,
-) -> Result<(), String> {
+/// The (character, glyph id) pairs of a format-4 subtable, in character order, those mapped to glyph 0 left out; its segments in ascending order, apart, ending with the 0xFFFF segment, each index inside the glyph index array.
+fn format_4(bytes: &[u8], order: usize) -> Result<Vec<(u32, u32)>, String> {
     let refuse = |what: &str| format!("a format-4 cmap subtable {what}");
-    let body = &bytes[6..];
-    let doubled = number(body, 0, 2).ok_or_else(|| refuse("ends inside its header"))?;
-    let rest = body
-        .get(8..)
-        .ok_or_else(|| refuse("ends inside its header"))?;
-    if rest.len() % 2 == 1 {
-        return Err(refuse("holds an odd number of bytes past its header"));
+    let table = read_whole::<Cmap4>(FontData::new(bytes), (), "a format-4 cmap subtable")?;
+    if table.seg_count_x2() % 2 == 1 {
+        return Err(refuse("counts an odd number of bytes of segments"));
     }
-    let words: Vec<u16> = rest
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_be_bytes(*pair))
-        .collect();
-    let segments = doubled as usize / 2;
-    let slice = |from: usize| {
-        let from = from.min(words.len());
-        &words[from..(from + segments).min(words.len())]
-    };
     let (ends, starts, deltas, offsets) = (
-        slice(0),
-        slice(segments + 1),
-        slice(2 * segments + 1),
-        slice(3 * segments + 1),
+        table.end_code(),
+        table.start_code(),
+        table.id_delta(),
+        table.id_range_offsets(),
     );
-    let array = &words[(4 * segments + 1).min(words.len())..];
-    let read = starts.len().saturating_sub(1);
-    let mut spans: Vec<(u16, u16)> = (0..read)
-        .filter(|&segment| ends[segment] >= starts[segment])
-        .map(|segment| (starts[segment], ends[segment]))
-        .collect();
-    spans.sort_unstable();
-    if spans.windows(2).any(|pair| pair[1].0 <= pair[0].1) {
-        return Err(refuse("holds segments that overlap"));
+    let array = table.glyph_id_array();
+    if ends.last().map(|end| end.get()) != Some(0xFFFF) {
+        return Err(refuse("does not end with the 0xFFFF segment"));
     }
-    for segment in 0..read {
-        let (start, end) = (starts[segment], ends[segment]);
-        let (Some(&delta), Some(&range_offset)) = (deltas.get(segment), offsets.get(segment))
-        else {
-            return Err(refuse("ends inside its segment arrays"));
-        };
-        if end < start {
-            continue;
+    let mut mapped = Vec::new();
+    let mut last: Option<u16> = None;
+    for segment in 0..ends.len() {
+        let (start, end) = (starts[segment].get(), ends[segment].get());
+        if end < start || last.is_some_and(|last| start <= last) {
+            return Err(refuse(
+                "holds segments that run backwards, overlap or are not in ascending order",
+            ));
         }
-        let partial =
-            i64::from(range_offset / 2) - i64::from(start) + segment as i64 - offsets.len() as i64;
+        last = Some(end);
+        let (delta, range_offset) = (deltas[segment].get(), offsets[segment].get());
         for code in start..=end {
             let gid = if range_offset == 0 {
-                (u32::from(code) + u32::from(delta)) & 0xFFFF
+                code.wrapping_add_signed(delta)
             } else {
-                let index = i64::from(code) + partial;
-                let length = array.len() as i64;
-                let at = if index < 0 { index + length } else { index };
-                if index >= length || at < 0 {
-                    return Err(refuse("reaches past its glyph index array"));
-                }
-                match array[at as usize] {
+                let at = usize::from(range_offset / 2) + usize::from(code - start);
+                let index = at
+                    .checked_sub(offsets.len() - segment)
+                    .filter(|index| *index < array.len())
+                    .ok_or_else(|| refuse("reaches past its glyph index array"))?;
+                match array[index].get() {
                     0 => 0,
-                    held => (u32::from(held) + u32::from(delta)) & 0xFFFF,
+                    held => held.wrapping_add_signed(delta),
                 }
             };
-            map(u32::from(code), gid)?;
+            if gid != 0 {
+                mapped.push((
+                    u32::from(code),
+                    mapped_glyph(u32::from(code), u32::from(gid), order)?,
+                ));
+            }
         }
     }
-    Ok(())
+    Ok(mapped)
 }
 
-/// Decodes a format-12 subtable, its groups bounded as the module docs say.
-fn format_12(
-    bytes: &[u8],
-    map: &mut impl FnMut(u32, u32) -> Result<(), String>,
-) -> Result<(), String> {
-    let groups = number(bytes, 12, 4).expect("the header was read") as usize;
-    let mut last_end: Option<u32> = None;
-    for group in 0..groups {
-        let at = 16 + 12 * group;
-        let field = |offset: usize| number(bytes, at + offset, 4).expect("the length was checked");
-        let (start, end, first) = (field(0), field(4), field(8));
-        if end < start || end > LAST_CODE_POINT || last_end.is_some_and(|last| start <= last) {
+/// The (character, glyph id) pairs of a format-12 subtable, in character order; its length exactly its groups', its groups in ascending order and apart, each bounded by U+10FFFF and the glyph order before it is expanded.
+fn format_12(bytes: &[u8], order: usize) -> Result<Vec<(u32, u32)>, String> {
+    let table = read_whole::<Cmap12>(FontData::new(bytes), (), "a format-12 cmap subtable")?;
+    let groups = table.groups();
+    if bytes.len() != 16 + 12 * groups.len() {
+        return Err(format!(
+            "a format-12 cmap subtable's length {} is not what its {} groups hold",
+            bytes.len(),
+            groups.len()
+        ));
+    }
+    let mut mapped = Vec::new();
+    let mut last: Option<u32> = None;
+    for group in groups {
+        let (start, end, first) = (
+            group.start_char_code(),
+            group.end_char_code(),
+            group.start_glyph_id(),
+        );
+        if end < start || end > LAST_CODE_POINT || last.is_some_and(|last| start <= last) {
             return Err(format!(
                 "a format-12 cmap group runs from U+{start:04X} to U+{end:04X}, which ends before it starts, past U+10FFFF or over the group before it"
             ));
         }
-        last_end = Some(end);
-        for code in start..=end {
-            map(
-                code,
-                first
-                    .checked_add(code - start)
-                    .ok_or_else(|| "a format-12 cmap group's glyph ids pass 2^32".to_owned())?,
-            )?;
+        last = Some(end);
+        let top = u64::from(first) + u64::from(end - start);
+        if top >= order as u64 {
+            return Err(format!(
+                "the cmap maps U+{end:04X} to glyph {top}, past the glyph order"
+            ));
         }
+        mapped.extend((start..=end).map(|code| (code, first + (code - start))));
     }
-    Ok(())
+    Ok(mapped)
 }
 
-/// A variation selector and its non-default (base character, glyph id) sequences.
-type Selector = (u32, Vec<(u32, u32)>);
-
-/// Decodes a format-14 subtable as fontTools does, into each selector's non-default (base character, glyph id) sequences, selectors in the order fontTools first files them, default sequences included.
-fn format_14(bytes: &[u8], order: usize) -> Result<Vec<Selector>, String> {
+/// Each selector of a format-14 subtable that maps a sequence to a glyph of its own, with its (base character, glyph) sequences; selectors and base characters in ascending order, each once, every table they name inside the subtable.
+fn format_14(bytes: &[u8], glyphs: &Glyphs) -> Result<Vec<Selector>, String> {
     let refuse = |what: &str| format!("a format-14 cmap subtable {what}");
-    let records = number(bytes, 6, 4).expect("the header was read") as usize;
-    let data = &bytes[10..];
-    if records.saturating_mul(11) > data.len() {
-        return Err(refuse("holds more selector records than its length"));
-    }
-    let mut filed: Vec<Selector> = Vec::new();
-    let mut place: HashMap<u32, usize> = HashMap::default();
-    let mut file = |selector: u32, filed: &mut Vec<Selector>| -> usize {
-        *place.entry(selector).or_insert_with(|| {
-            filed.push((selector, Vec::new()));
-            filed.len() - 1
-        })
-    };
-    let table = |offset: u32, size: usize| -> Result<(usize, usize), String> {
-        let start = (offset as usize)
-            .checked_sub(10)
-            .ok_or_else(|| refuse("names a sequence table inside its header"))?;
-        let count = number(data, start, 4)
-            .ok_or_else(|| refuse("names a sequence table past its end"))?
-            as usize;
-        if count.saturating_mul(size) > data.len().saturating_sub(start + 4) {
-            return Err(refuse("holds a sequence table that runs past its end"));
+    let data = FontData::new(bytes);
+    let table = read_whole::<Cmap14>(data, (), "a format-14 cmap subtable")?;
+    let mut found = Vec::new();
+    let mut last: Option<u32> = None;
+    for record in table.var_selector() {
+        let selector = record.var_selector().to_u32();
+        if last.is_some_and(|last| selector <= last) {
+            return Err(refuse("holds selectors not in ascending order"));
         }
-        Ok((start + 4, count))
-    };
-    for record in 0..records {
-        let at = 11 * record;
-        let field = |offset: usize, size: usize| number(data, at + offset, size).expect("bounded");
-        let (selector, defaults, mappings) = (field(0, 3), field(3, 4), field(7, 4));
-        if defaults != 0 && table(defaults, 4)?.1 > 0 {
-            file(selector, &mut filed);
-        }
-        if mappings != 0 {
-            let (start, count) = table(mappings, 5)?;
-            let index = file(selector, &mut filed);
-            for mapping in 0..count {
-                let at = start + 5 * mapping;
-                let (base, gid) = (
-                    number(data, at, 3).expect("bounded"),
-                    number(data, at + 3, 2).expect("bounded"),
-                );
-                if gid as usize >= order {
-                    return Err(format!(
-                        "a variation sequence maps to glyph {gid}, past the glyph order"
+        last = Some(selector);
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        if let Some(defaults) = record
+            .default_uvs(data)
+            .transpose()
+            .map_err(read("a default UVS table"))?
+        {
+            let defaults = whole(defaults, "a default UVS table")?;
+            let mut previous: Option<u32> = None;
+            for range in defaults.ranges() {
+                let start = range.start_unicode_value().to_u32();
+                let end = start + u32::from(range.additional_count());
+                if end > LAST_CODE_POINT || previous.is_some_and(|previous| start <= previous) {
+                    return Err(refuse(
+                        "holds default ranges past U+10FFFF, overlapping or not in ascending order",
                     ));
                 }
-                filed[index].1.push((base, gid));
+                previous = Some(end);
+                ranges.push((start, end));
             }
         }
+        let Some(mappings) = record
+            .non_default_uvs(data)
+            .transpose()
+            .map_err(read("a non-default UVS table"))?
+        else {
+            continue;
+        };
+        let mappings = whole(mappings, "a non-default UVS table")?;
+        let mut sequences: Vec<(u32, Sym)> = Vec::new();
+        for mapping in mappings.uvs_mapping() {
+            let base = mapping.unicode_value().to_u32();
+            if sequences.last().is_some_and(|(last, _)| base <= *last) {
+                return Err(refuse("holds base characters not in ascending order"));
+            }
+            let in_default = ranges
+                .binary_search_by(|(start, end)| {
+                    if base < *start {
+                        std::cmp::Ordering::Greater
+                    } else if base > *end {
+                        std::cmp::Ordering::Less
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
+                .is_ok();
+            if in_default {
+                return Err(format!(
+                    "a format-14 cmap subtable holds U+{base:04X} with selector U+{selector:04X} in both its default and its non-default table, where a shaper takes the default one"
+                ));
+            }
+            let gid = u32::from(mapping.glyph_id());
+            if gid as usize >= glyphs.order_len() {
+                return Err(format!(
+                    "a variation sequence maps to glyph {gid}, past the glyph order"
+                ));
+            }
+            sequences.push((base, gid));
+        }
+        if !sequences.is_empty() {
+            found.push((selector, sequences));
+        }
     }
-    Ok(filed)
+    Ok(found)
 }
 
-/// Each glyph's advance by glyph id, as fontTools reads `hmtx` with `hhea`'s count of long metrics, cut to `maxp`'s glyph count, refusing a `maxp` or `hhea` of a length fontTools does not read and an `hmtx` shorter than its metrics.
-pub fn advances(hhea: &[u8], maxp: &[u8], hmtx: &[u8]) -> Result<Vec<u16>, String> {
-    let version = number(maxp, 0, 4).unwrap_or(0);
-    let held = if version == 0x5000 { 6 } else { 32 };
-    if maxp.len() != held {
+/// Each glyph's advance by glyph id, as `hmtx` gives it with `hhea`'s count of long metrics and `maxp`'s glyph count.
+pub fn advances(font: &FontRef<'_>) -> Result<Vec<u16>, String> {
+    let maxp = whole(font.maxp().map_err(read("its maxp"))?, "its maxp")?;
+    let version = u32::from_be_bytes(maxp.version().to_be_bytes());
+    if version != 0x0000_5000 {
         return Err(format!(
-            "its maxp table of version 0x{version:08X} is {} bytes, where fontTools reads {held}",
-            maxp.len()
+            "its maxp is of version 0x{version:08X}, where the font compile writes 0x00005000"
         ));
     }
-    let count = number(maxp, 4, 2).expect("the length was checked") as usize;
-    if hhea.len() != 36 {
+    let count = usize::from(maxp.num_glyphs());
+    let hhea = whole(font.hhea().map_err(read("its hhea"))?, "its hhea")?;
+    if (hhea.version().major, hhea.version().minor) != (1, 0) {
         return Err(format!(
-            "its hhea table is {} bytes, where fontTools reads 36",
-            hhea.len()
+            "its hhea is of version {}.{}, where the font compile writes 1.0",
+            hhea.version().major,
+            hhea.version().minor
         ));
     }
-    let metrics = (number(hhea, 34, 2).expect("the length was checked") as usize).min(count);
-    if metrics == 0 {
-        return Err("its hhea counts no long metric".to_owned());
+    let metrics = usize::from(hhea.number_of_h_metrics());
+    if metrics == 0 || metrics > count {
+        return Err(format!(
+            "its hhea counts {metrics} long metrics for its {count} glyphs"
+        ));
     }
+    let hmtx = font
+        .table_data(Tag::new(b"hmtx"))
+        .ok_or("it has no hmtx table")?;
     if hmtx.len() < 4 * metrics + 2 * (count - metrics) {
         return Err(format!(
             "its hmtx is {} bytes, short of the metrics of its {count} glyphs",
@@ -1836,31 +2148,29 @@ pub fn advances(hhea: &[u8], maxp: &[u8], hmtx: &[u8]) -> Result<Vec<u16>, Strin
         ));
     }
     let mut found: Vec<u16> = (0..metrics)
-        .map(|gid| number(hmtx, 4 * gid, 2).expect("the length was checked") as u16)
+        .map(|gid| {
+            hmtx.read_at::<u16>(4 * gid)
+                .expect("the length was checked")
+        })
         .collect();
     found.resize(count, found[metrics - 1]);
     Ok(found)
 }
 
-/// `OS/2`'s `usMaxContext`, refusing a version that holds none (before 2) or that fontTools does not read (after 5), and a table shorter than its version.
-pub fn max_context(os2: &[u8]) -> Result<u16, String> {
-    let version = number(os2, 0, 2).ok_or_else(|| "its OS/2 table is empty".to_owned())?;
-    let held = match version {
-        2..=4 => 96,
-        5 => 100,
-        _ => {
-            return Err(format!(
-                "its OS/2 table is of version {version}, where the font compile writes 3 or 4"
-            ));
-        }
-    };
-    if os2.len() < held {
+/// `OS/2`'s `usMaxContext`, refusing a version that holds none (before 2) or that the font compile does not write (after 5).
+pub fn max_context(font: &FontRef<'_>) -> Result<u16, String> {
+    let os2 = whole(
+        font.os2().map_err(read("its OS/2 table"))?,
+        "its OS/2 table",
+    )?;
+    let version = os2.version();
+    if !(2..=5).contains(&version) {
         return Err(format!(
-            "its OS/2 table of version {version} is {} bytes, short of the {held} its version holds",
-            os2.len()
+            "its OS/2 table is of version {version}, where the font compile writes 3 or 4"
         ));
     }
-    Ok(number(os2, 94, 2).expect("the length was checked") as u16)
+    os2.us_max_context()
+        .ok_or_else(|| "its OS/2 table holds no usMaxContext".to_owned())
 }
 
 #[cfg(test)]
@@ -1875,71 +2185,64 @@ mod tests {
         words.iter().flat_map(|word| word.to_be_bytes()).collect()
     }
 
-    /// A glyph id past the order is named by its id, and the name interns once.
+    /// A glyph id past the order is refused; a glyph order that names a glyph twice is refused.
     #[test]
-    fn a_glyph_past_the_order_is_named_by_its_id() {
-        let mut glyphs = order(&[".notdef", "a"]);
-        assert_eq!(glyphs.gid(1), 1);
-        let past = glyphs.gid(1234);
-        assert_eq!(glyphs.name(past), "glyph01234");
-        assert_eq!(glyphs.gid(1234), past);
-        assert_eq!(gid_of(&glyphs, past), 1234);
+    fn a_glyph_past_the_order_or_named_twice_is_refused() {
+        let glyphs = order(&[".notdef", "a"]);
+        assert_eq!(glyphs.gid(1), Ok(1));
+        assert!(glyphs.gid(2).unwrap_err().contains("past the 2 glyphs"));
         assert!(Glyphs::new(vec!["a".into(), "a".into()]).is_err());
     }
 
-    /// A format-2 coverage takes its ranges in start-index order; a ClassDef leaves out class 0 and keeps a glyph's last class in its first place; a range past the glyph order, one that ends before it starts and a class past the glyph count are refused.
+    /// A coverage reads its glyphs in coverage order, a format-2 coverage's ranges by their start indices; a range past the order, one that ends before it starts, ranges out of glyph order, overlapping or miscounted and format-1 glyphs out of order are refused. A ClassDef leaves out class 0; overlapping ranges and a class past the glyph count are refused.
     #[test]
-    fn coverages_and_class_defs_read_as_fonttools_reads_them() {
-        let mut glyphs = order(&["n", "a", "b", "c", "d"]);
-        let bytes = words(&[2, 2, 3, 4, 1, 1, 1, 0]);
-        let read_coverage =
-            |bytes: &[u8], glyphs: &mut Glyphs| coverage_at(FontData::new(bytes), glyphs);
-        assert_eq!(read_coverage(&bytes, &mut glyphs).unwrap(), [1, 3, 4]);
-        assert!(
-            read_coverage(&words(&[2, 1, 2, 9, 0]), &mut glyphs)
-                .unwrap_err()
-                .contains("past the 5 glyphs")
-        );
-        assert!(
-            read_coverage(&words(&[2, 1, 3, 2, 0]), &mut glyphs)
-                .unwrap_err()
-                .contains("ends before it starts")
-        );
-        assert!(
-            read_coverage(&words(&[2, 2, 0, 4, 0, 0, 4, 5]), &mut glyphs)
-                .unwrap_err()
-                .contains("more glyphs")
-        );
-        let read_classes =
-            |bytes: &[u8], glyphs: &mut Glyphs| class_def_at(FontData::new(bytes), glyphs);
-        let found = read_classes(&words(&[2, 3, 1, 2, 5, 3, 3, 0, 1, 1, 2]), &mut glyphs).unwrap();
-        assert_eq!(found.0, [(1, 2), (2, 5)]);
-        assert_eq!(found.top_class(), 5);
-        assert!(
-            read_classes(&words(&[2, 1, 1, 1, 6]), &mut glyphs)
-                .unwrap_err()
-                .contains("class 6")
-        );
-        assert!(
-            read_classes(&words(&[1, 4, 2, 1, 1]), &mut glyphs)
-                .unwrap_err()
-                .contains("past the font")
-        );
-    }
-
-    /// A mapping keeps a repeated key's first place and last value.
-    #[test]
-    fn a_repeated_key_keeps_its_first_place_and_last_value() {
+    fn coverages_and_class_defs_read_strictly() {
+        let glyphs = order(&["n", "a", "b", "c", "d"]);
+        let read_coverage = |bytes: &[u8]| coverage_at(FontData::new(bytes), &glyphs);
         assert_eq!(
-            keep_last(vec![(3, 'a'), (1, 'b'), (3, 'c')]),
-            [(3, 'c'), (1, 'b')]
+            read_coverage(&words(&[2, 2, 1, 1, 0, 3, 4, 1])).unwrap(),
+            [1, 3, 4]
         );
+        assert_eq!(
+            read_coverage(&words(&[2, 2, 1, 1, 2, 3, 4, 0])).unwrap(),
+            [3, 4, 1]
+        );
+        assert_eq!(read_coverage(&words(&[1, 2, 1, 4])).unwrap(), [1, 4]);
+        for (bytes, phrase) in [
+            (words(&[2, 1, 2, 9, 0]), "past the 5 glyphs"),
+            (words(&[2, 1, 3, 2, 0]), "ends before it starts"),
+            (words(&[2, 2, 1, 1, 0, 3, 4, 5]), "coverage indices"),
+            (
+                words(&[2, 2, 3, 4, 0, 1, 1, 2]),
+                "not in ascending glyph order",
+            ),
+            (words(&[2, 2, 1, 2, 0, 2, 4, 2]), "overlap"),
+            (words(&[1, 2, 4, 1]), "not in ascending glyph order"),
+            (words(&[1, 2, 1, 1]), "not in ascending glyph order"),
+            (words(&[3, 9, 9]), "format 3"),
+        ] {
+            let error = read_coverage(&bytes).unwrap_err();
+            assert!(error.contains(phrase), "{error}");
+        }
+        let read_classes = |bytes: &[u8]| class_def_at(FontData::new(bytes), &glyphs);
+        let found = read_classes(&words(&[2, 2, 1, 2, 5, 3, 3, 0])).unwrap();
+        assert_eq!(found.0, [(1, 5), (2, 5)]);
+        assert_eq!(found.top_class(), 5);
+        for (bytes, phrase) in [
+            (words(&[2, 1, 1, 1, 6]), "class 6"),
+            (words(&[1, 4, 2, 1, 1]), "past the font"),
+            (words(&[2, 2, 1, 2, 1, 2, 3, 2]), "over the range before it"),
+            (words(&[7, 9]), "format 7"),
+        ] {
+            let error = read_classes(&bytes).unwrap_err();
+            assert!(error.contains(phrase), "{error}");
+        }
     }
 
-    /// A single adjustment of format 2 reads one value per record, its value format's fields alone.
+    /// A single adjustment of format 2 reads one value per covered glyph, its value format's fields alone; a device field and a count other than the coverage's are refused.
     #[test]
     fn a_single_adjustment_of_format_2_reads_each_record() {
-        let mut glyphs = order(&["n", "a", "b"]);
+        let glyphs = order(&["n", "a", "b"]);
         // Format 2, coverage at 16, value format 0x0005 (x placement, x advance), two records.
         let mut bytes = words(&[2, 16, 0x0005, 2, 10, -50i16 as u16, 0, 20]);
         bytes.extend(words(&[1, 2, 1, 2]));
@@ -1948,7 +2251,7 @@ mod tests {
             value_format,
             coverage,
             values,
-        } = subtable(Table::Gpos, 1, FontData::new(&bytes), &mut glyphs).unwrap()
+        } = subtable(Table::Gpos, 1, FontData::new(&bytes), &glyphs).unwrap()
         else {
             panic!("a single adjustment");
         };
@@ -1961,32 +2264,29 @@ mod tests {
                 ..Value::default()
             })
         );
-        assert_eq!(
-            values[1],
-            Some(Value {
-                x_advance: 20,
-                ..Value::default()
-            })
-        );
         let mut device = bytes.clone();
         device[4..6].copy_from_slice(&0x0044u16.to_be_bytes());
         assert!(
-            subtable(Table::Gpos, 1, FontData::new(&device), &mut glyphs)
+            subtable(Table::Gpos, 1, FontData::new(&device), &glyphs)
                 .unwrap_err()
                 .contains("device")
         );
+        // Format 2, coverage at 10 of two glyphs, value format 0x0004 (x advance), one record.
+        let short = words(&[2, 10, 4, 1, 20, 1, 2, 1, 2]);
+        let error = subtable(Table::Gpos, 1, FontData::new(&short), &glyphs).unwrap_err();
+        assert!(error.contains("1 for its 2 covered glyphs"), "{error}");
     }
 
-    /// A pair adjustment of format 1 reads each first glyph's pair set; a NULL pair-set offset is refused.
+    /// A pair adjustment of format 1 reads each first glyph's pair set; a NULL pair-set offset and second glyphs out of order are refused.
     #[test]
     fn a_pair_adjustment_of_format_1_reads_its_pair_sets() {
-        let mut glyphs = order(&["n", "a", "b"]);
+        let glyphs = order(&["n", "a", "b"]);
         // Format 1, coverage at 12, value formats 4 and 0, one pair set at 18: (b, -30).
         let mut bytes = words(&[1, 12, 4, 0, 1, 18]);
         bytes.extend(words(&[1, 1, 1]));
         bytes.extend(words(&[1, 2, -30i16 as u16]));
         let Subtable::PairPos(Pair::Glyphs { coverage, sets }) =
-            subtable(Table::Gpos, 2, FontData::new(&bytes), &mut glyphs).unwrap()
+            subtable(Table::Gpos, 2, FontData::new(&bytes), &glyphs).unwrap()
         else {
             panic!("a format-1 pair adjustment");
         };
@@ -2005,104 +2305,76 @@ mod tests {
         let mut null = bytes.clone();
         null[10..12].copy_from_slice(&[0, 0]);
         assert!(
-            subtable(Table::Gpos, 2, FontData::new(&null), &mut glyphs)
+            subtable(Table::Gpos, 2, FontData::new(&null), &glyphs)
                 .unwrap_err()
                 .contains("NULL")
         );
+        let mut unsorted = words(&[1, 12, 4, 0, 1, 18]);
+        unsorted.extend(words(&[1, 1, 1]));
+        unsorted.extend(words(&[2, 2, 5, 1, 5]));
+        assert!(
+            subtable(Table::Gpos, 2, FontData::new(&unsorted), &glyphs)
+                .unwrap_err()
+                .contains("ascending")
+        );
     }
 
-    /// A mark-to-ligature attachment reads its mark and ligature coverages and checks every anchor of its arrays.
+    /// A mark-to-ligature attachment reads its mark and ligature coverages and every anchor of its arrays; an anchor with a device table, a mark class past the class count and an array whose count is not its coverage's are refused.
     #[test]
     fn a_mark_to_ligature_attachment_reads_its_coverages_and_anchors() {
-        let mut glyphs = order(&["n", "mark", "lig"]);
+        let glyphs = order(&["n", "mark", "lig"]);
         // Format 1: mark coverage at 12, ligature coverage at 18, one class, mark array at 24, ligature array at 36.
-        let mut bytes = words(&[1, 12, 18, 1, 24, 36]);
-        bytes.extend(words(&[1, 1, 1])); // mark coverage: glyph 1
-        bytes.extend(words(&[1, 1, 2])); // ligature coverage: glyph 2
-        bytes.extend(words(&[1, 0, 6])); // mark array: class 0, anchor at 6
-        bytes.extend(words(&[1, 100, 200])); // its anchor
-        bytes.extend(words(&[1, 4])); // ligature array: one attach at 4
-        bytes.extend(words(&[1, 4])); // attach: one component, its anchor at 4
-        bytes.extend(words(&[1, 50, 60])); // the component's anchor
+        let build = |class: u16, attaches: u16| -> Vec<u8> {
+            let mut bytes = words(&[1, 12, 18, 1, 24, 36]);
+            bytes.extend(words(&[1, 1, 1])); // mark coverage: glyph 1
+            bytes.extend(words(&[1, 1, 2])); // ligature coverage: glyph 2
+            bytes.extend(words(&[1, class, 6])); // mark array: the class, anchor at 6
+            bytes.extend(words(&[1, 100, 200])); // its anchor
+            bytes.extend(words(&[attaches, 4])); // ligature array: the attachments, the first at 4
+            bytes.extend(words(&[1, 4])); // attach: one component, its anchor at 4
+            bytes.extend(words(&[1, 50, 60])); // the component's anchor
+            bytes
+        };
         let Subtable::MarkPos { kind, marks, bases } =
-            subtable(Table::Gpos, 5, FontData::new(&bytes), &mut glyphs).unwrap()
+            subtable(Table::Gpos, 5, FontData::new(&build(0, 1)), &glyphs).unwrap()
         else {
             panic!("a mark-to-ligature attachment");
         };
         assert_eq!((kind, marks, bases), (MarkKind::Ligature, vec![1], vec![2]));
-        let mut device = bytes.clone();
+        let mut device = build(0, 1);
         let last = device.len() - 6;
         device.splice(last..last + 2, 3u16.to_be_bytes());
         device.extend(words(&[30, 0]));
-        assert!(
-            subtable(Table::Gpos, 5, FontData::new(&device), &mut glyphs)
-                .unwrap_err()
-                .contains("device")
-        );
-    }
-
-    /// A format-12 cmap group that ends past U+10FFFF, before it starts, over the group before it or at a glyph past the glyph order is refused before anything is expanded, as is a subtable whose length is not its groups'.
-    #[test]
-    fn a_cmap_group_past_what_the_font_holds_is_refused() {
-        let glyphs = order(&["n", "a", "b"]);
-        let table = |groups: &[(u32, u32, u32)], length_delta: u32| -> Vec<u8> {
-            let mut bytes = words(&[0, 1, 3, 10, 0, 12]);
-            let length = 16 + 12 * u32::try_from(groups.len()).unwrap() + length_delta;
-            bytes.extend(words(&[12, 0]));
-            for field in [length, 0, u32::try_from(groups.len()).unwrap()] {
-                bytes.extend(field.to_be_bytes());
-            }
-            for (start, end, gid) in groups {
-                for field in [*start, *end, *gid] {
-                    bytes.extend(field.to_be_bytes());
-                }
-            }
-            bytes
-        };
-        let read_best = |bytes: &[u8]| cmap(bytes, &mut glyphs.clone()).map(|found| found.best);
-        assert_eq!(
-            read_best(&table(&[(0x41, 0x42, 1)], 0)).unwrap(),
-            Some(vec![1, 2])
-        );
-        for (groups, phrase) in [
-            (vec![(0x20, 0xFFFF_FFFF, 1)], "past U+10FFFF"),
-            (vec![(0x20, 0x1F, 1)], "ends before it starts"),
-            (
-                vec![(0x41, 0x42, 1), (0x42, 0x42, 1)],
-                "over the group before it",
-            ),
-            (vec![(0x41, 0x43, 1)], "past the glyph order"),
+        for (bytes, phrase) in [
+            (device, "device"),
+            (build(1, 1), "past its attachment's 1 classes"),
+            (build(0, 2), "2 for its 1 covered glyphs"),
         ] {
-            let error = read_best(&table(&groups, 0)).unwrap_err();
+            let error = subtable(Table::Gpos, 5, FontData::new(&bytes), &glyphs).unwrap_err();
             assert!(error.contains(phrase), "{error}");
         }
-        assert!(
-            read_best(&table(&[(0x41, 0x42, 1)], 4))
-                .unwrap_err()
-                .contains("length")
-        );
     }
 
     /// A format-2 pair adjustment whose class counts pass what its ClassDefs define is refused before any record is read, whatever its value formats.
     #[test]
     fn pair_class_counts_past_the_class_defs_are_refused() {
-        let mut glyphs = order(&["n", "a", "b"]);
+        let glyphs = order(&["n", "a", "b"]);
         // Format 2, coverage at 16, value formats 0 and 0, ClassDefs at 22 and 26, 65535 classes each.
         let mut bytes = words(&[2, 16, 0, 0, 22, 26, 0xFFFF, 0xFFFF]);
         bytes.extend(words(&[1, 1, 1, 2, 0, 2, 0]));
-        let error = subtable(Table::Gpos, 2, FontData::new(&bytes), &mut glyphs).unwrap_err();
+        let error = subtable(Table::Gpos, 2, FontData::new(&bytes), &glyphs).unwrap_err();
         assert!(
             error.contains("counts 65535 and 65535 classes where its ClassDefs define 1 and 1"),
             "{error}"
         );
     }
 
-    /// A GSUB or GPOS table with FeatureVariations, a feature's params past its table and a mark array past its subtable are refused; a version 1.1 table with no FeatureVariations reads.
+    /// A GSUB or GPOS table with FeatureVariations is refused, a version 1.1 table with none reads, and script tags out of order are refused.
     #[test]
-    fn skipped_structures_are_read_and_bounded_or_refused() {
-        let mut glyphs = order(&["n", "a"]);
-        // Version 1.minor; script list at `at`, empty; feature list holding ss01 with params at `params`; empty lookup list.
-        let gsub = |minor: u16, variations: u32, params: u16| -> Vec<u8> {
+    fn feature_variations_and_unsorted_scripts_are_refused() {
+        let glyphs = order(&["n", "a"]);
+        // Version 1.minor; script list at `at`, empty; feature list holding ss01 at 8 with params at `params`; empty lookup list.
+        let gsub = |minor: u16, variations: u32| -> Vec<u8> {
             let at = if minor == 1 { 14 } else { 10 };
             let mut bytes = words(&[1, minor, at, at + 2, at + 14]);
             if minor == 1 {
@@ -2110,60 +2382,52 @@ mod tests {
             }
             bytes.extend(words(&[0, 1]));
             bytes.extend(b"ss01");
-            bytes.extend(words(&[8, params, 0, 0]));
+            bytes.extend(words(&[8, 0, 0, 0]));
             bytes.extend(words(&[0, 0]));
             bytes
         };
-        assert!(layout(Table::Gsub, &gsub(0, 0, 0), &mut glyphs).is_ok());
-        assert!(layout(Table::Gsub, &gsub(1, 0, 0), &mut glyphs).is_ok());
+        assert!(layout(Table::Gsub, &gsub(0, 0), &glyphs).is_ok());
+        assert!(layout(Table::Gsub, &gsub(1, 0), &glyphs).is_ok());
         assert!(
-            layout(Table::Gsub, &gsub(1, 40, 0), &mut glyphs)
+            layout(Table::Gsub, &gsub(1, 40), &glyphs)
                 .unwrap_err()
                 .contains("FeatureVariations")
         );
-        assert!(
-            layout(Table::Gsub, &gsub(0, 0, 0xFFF0), &mut glyphs)
-                .unwrap_err()
-                .contains("params")
-        );
-        assert!(layout(Table::Gsub, &gsub(0, 0, 4), &mut glyphs).is_ok());
-        // Mark-to-base: mark coverage at 12, base coverage at 18, one class, mark array past the subtable, base array at 24.
-        let mut bytes = words(&[1, 12, 18, 1, 0xFFF0, 24]);
-        bytes.extend(words(&[1, 1, 1, 1, 1, 1, 0]));
-        let error = subtable(Table::Gpos, 4, FontData::new(&bytes), &mut glyphs).unwrap_err();
-        assert!(error.contains("mark array"), "{error}");
+        // Two scripts, latn before DFLT, each with no default language system and no record.
+        let mut scripts = words(&[1, 0, 10, 30, 32, 2]);
+        scripts.extend(b"latn");
+        scripts.extend(words(&[14]));
+        scripts.extend(b"DFLT");
+        scripts.extend(words(&[14, 0, 0, 0, 0]));
+        let error = layout(Table::Gsub, &scripts, &glyphs).unwrap_err();
+        assert!(error.contains("not in ascending order"), "{error}");
     }
 
-    /// The feature tags whose params fontTools reads are `size` and the two-digit stylistic sets and character variants it names.
+    /// A chained-context rule of no input glyph and a ligature set holding one sequence twice are refused.
     #[test]
-    fn params_are_read_for_the_tags_fonttools_names() {
-        for tag in [b"size", b"ss01", b"ss20", b"cv01", b"cv99"] {
-            assert!(reads_params(*tag), "{tag:?}");
-        }
-        for tag in [b"ss00", b"ss21", b"ss+1", b"cv00", b"cv 1", b"kern"] {
-            assert!(!reads_params(*tag), "{tag:?}");
-        }
-    }
-
-    /// A chained-context rule of no input glyph, which fontTools reads as a count of -1, is refused.
-    #[test]
-    fn a_rule_of_no_input_glyph_is_refused() {
-        let mut glyphs = order(&["n", "a"]);
+    fn a_rule_of_no_input_and_a_repeated_ligature_are_refused() {
+        let glyphs = order(&["n", "a", "b"]);
         // Format 1, coverage at 8, one rule set at 14 holding one rule at 4: no backtrack, input count 0.
         let mut bytes = words(&[1, 8, 1, 14]);
         bytes.extend(words(&[1, 1, 1]));
         bytes.extend(words(&[1, 4, 0, 0, 0, 0]));
         assert!(
-            chain(FontData::new(&bytes), &mut glyphs)
+            chain(FontData::new(&bytes), &glyphs)
                 .unwrap_err()
                 .contains("no input glyph")
         );
+        // Format 1, coverage at 8, one set at 14 holding two ligatures, at 6 and 12, each `a b -> b`.
+        let mut ligatures = words(&[1, 8, 1, 14]);
+        ligatures.extend(words(&[1, 1, 1]));
+        ligatures.extend(words(&[2, 6, 12, 2, 2, 2, 2, 2, 2]));
+        let error = subtable(Table::Gsub, 4, FontData::new(&ligatures), &glyphs).unwrap_err();
+        assert!(error.contains("one component sequence twice"), "{error}");
     }
 
-    /// A table whose records run past its data, which read-fonts reads as empty, is refused, as are a single-format subtable of another format, a lookup type the specification does not define and a NULL coverage outside a substitution; a substitution's NULL coverage, and a coverage or ClassDef of a format fontTools does not know, cover no glyph.
+    /// A table whose records run past its data, which read-fonts reads as empty, is refused, as are a single-format subtable of another format, a lookup type the specification does not define, a NULL coverage and a substitution count other than its coverage's.
     #[test]
-    fn what_read_fonts_reads_leniently_is_held_to_what_fonttools_reads() {
-        let mut glyphs = order(&["n", "a"]);
+    fn what_read_fonts_reads_leniently_is_refused() {
+        let glyphs = order(&["n", "a"]);
         // A feature list counting two records and holding one.
         let mut features = words(&[2]);
         features.extend(b"ss01");
@@ -2173,159 +2437,339 @@ mod tests {
             .unwrap();
         assert!(error.contains("runs past the end"), "{error}");
         let cursive = words(&[2, 6, 0, 1, 1, 1]);
-        let error = subtable(Table::Gpos, 3, FontData::new(&cursive), &mut glyphs).unwrap_err();
+        let error = subtable(Table::Gpos, 3, FontData::new(&cursive), &glyphs).unwrap_err();
         assert!(error.contains("cursive attachment of format 2"), "{error}");
-        let single = subtable(
+        let error =
+            subtable(Table::Gsub, 1, FontData::new(&words(&[1, 0, 1])), &glyphs).unwrap_err();
+        assert!(error.contains("NULL offset"), "{error}");
+        // Format 2, coverage at 8 of one glyph, two substitutes.
+        let error = subtable(
             Table::Gsub,
             1,
-            FontData::new(&words(&[1, 0, 1])),
-            &mut glyphs,
-        );
-        assert!(matches!(single, Ok(Subtable::SingleSubst(pairs)) if pairs.is_empty()));
-        let error = subtable(
-            Table::Gpos,
-            1,
-            FontData::new(&words(&[1, 0, 0])),
-            &mut glyphs,
+            FontData::new(&words(&[2, 8, 2, 1, 1, 1, 1, 1])),
+            &glyphs,
         )
         .unwrap_err();
-        assert!(error.contains("NULL offset"), "{error}");
-        assert!(
-            coverage_at(FontData::new(&words(&[3, 9, 9])), &mut glyphs)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            class_def_at(FontData::new(&words(&[7, 9])), &mut glyphs)
-                .unwrap()
-                .0
-                .is_empty()
-        );
+        assert!(error.contains("2 for its 1 covered glyphs"), "{error}");
         // A GSUB of one lookup, of type 9 and no subtable: script list at 10, feature list at 12, lookup list at 14, the lookup at 18.
         let gsub = words(&[1, 0, 10, 12, 14, 0, 0, 1, 4, 9, 0, 0]);
-        let error = layout(Table::Gsub, &gsub, &mut glyphs).unwrap_err();
+        let error = layout(Table::Gsub, &gsub, &glyphs).unwrap_err();
         assert!(error.contains("lookup type 9"), "{error}");
     }
 
-    /// The cmap reads as fontTools reads it: a subtable of length 0 is skipped, a subtable whose offset a later record names is decoded with its faults, a format-4 segment that ends before it starts maps nothing, segments out of order read, and segments that overlap are refused.
-    #[test]
-    fn a_cmap_reads_as_fonttools_reads_it() {
-        let glyphs = order(&["n", "a", "b", "c"]);
-        // A format-4 subtable of the segments given, (start, end, range offset), each of delta 0, and the final segment.
-        let format_4 = |segments: &[(u16, u16, u16)]| -> Vec<u8> {
-            let count = segments.len() + 1;
-            let field = |pick: fn(&(u16, u16, u16)) -> u16, last: u16| -> Vec<u16> {
-                segments.iter().map(pick).chain([last]).collect()
-            };
-            let mut body = words(&[u16::try_from(2 * count).unwrap(), 0, 0, 0]);
-            body.extend(words(&field(|segment| segment.1, 0xFFFF)));
-            body.extend(words(&[0]));
-            body.extend(words(&field(|segment| segment.0, 0xFFFF)));
-            body.extend(words(&vec![0; count]));
-            body.extend(words(&field(|segment| segment.2, 0)));
-            let mut bytes = words(&[4, u16::try_from(6 + body.len()).unwrap(), 0]);
-            bytes.extend(body);
-            bytes
+    /// A format-4 subtable of the segments given, (start, end, range offset), each of delta 0, and the final segment, with its glyph index array.
+    fn format_4_table(segments: &[(u16, u16, u16)], array: &[u16]) -> Vec<u8> {
+        let count = segments.len() + 1;
+        let field = |pick: fn(&(u16, u16, u16)) -> u16, last: u16| -> Vec<u16> {
+            segments.iter().map(pick).chain([last]).collect()
         };
-        let mut format_12 = words(&[12, 0]);
-        for field in [28u32, 0, 1, 1, 1, 1] {
-            format_12.extend(field.to_be_bytes());
-        }
-        // A cmap of the records given, (platform, encoding, subtable), over the subtables given.
-        let table = |records: &[(u16, u16, usize)], subtables: &[Vec<u8>]| -> Vec<u8> {
-            let mut offsets = Vec::new();
-            let mut at = 4 + 8 * records.len();
-            for subtable in subtables {
-                offsets.push(u32::try_from(at).unwrap());
-                at += subtable.len();
-            }
-            let mut bytes = words(&[0, u16::try_from(records.len()).unwrap()]);
-            for (platform, encoding, subtable) in records {
-                bytes.extend(words(&[*platform, *encoding]));
-                bytes.extend(offsets[*subtable].to_be_bytes());
-            }
-            for subtable in subtables {
-                bytes.extend(subtable);
-            }
-            bytes
-        };
-        let best = |bytes: &[u8]| cmap(bytes, &mut glyphs.clone()).map(|found| found.best);
-        let one = |segments: &[(u16, u16, u16)]| best(&table(&[(3, 1, 0)], &[format_4(segments)]));
-        assert_eq!(one(&[(3, 3, 0), (1, 1, 0)]).unwrap(), Some(vec![1, 3]));
-        assert_eq!(one(&[(2, 1, 0), (3, 3, 0)]).unwrap(), Some(vec![3]));
-        assert!(
-            one(&[(1, 2, 0), (2, 3, 0)])
-                .unwrap_err()
-                .contains("overlap")
-        );
-        let empty = words(&[4, 0, 0]);
-        assert_eq!(
-            best(&table(
-                &[(3, 1, 0), (3, 1, 1)],
-                &[empty, format_4(&[(2, 2, 0)])]
-            ))
-            .unwrap(),
-            Some(vec![2])
-        );
-        let past = format_4(&[(1, 1, 100)]);
-        assert_eq!(
-            best(&table(
-                &[(0, 3, 0), (3, 10, 1)],
-                &[past.clone(), format_12.clone()]
-            ))
-            .unwrap(),
-            Some(vec![1])
-        );
-        let error = best(&table(
-            &[(0, 3, 0), (3, 1, 0), (3, 10, 1)],
-            &[past, format_12],
-        ))
-        .unwrap_err();
-        assert!(error.contains("glyph index array"), "{error}");
+        let mut body = words(&[u16::try_from(2 * count).unwrap(), 0, 0, 0]);
+        body.extend(words(&field(|segment| segment.1, 0xFFFF)));
+        body.extend(words(&[0]));
+        body.extend(words(&field(|segment| segment.0, 0xFFFF)));
+        body.extend(words(&field(|_| 0, 1)));
+        body.extend(words(&field(|segment| segment.2, 0)));
+        body.extend(words(array));
+        let mut bytes = words(&[4, u16::try_from(6 + body.len()).unwrap(), 0]);
+        bytes.extend(body);
+        bytes
     }
 
-    /// The metrics are read at the lengths fontTools reads them: `maxp` of 6 bytes at version 0.5 and 32 otherwise, `hhea` of 36, an `hmtx` that holds every glyph's metric, `hhea`'s count of long metrics cut to `maxp`'s glyph count, and `OS/2` at its version's length.
+    /// Format 4 maps through deltas and its glyph index array and leaves glyph 0 out; segments out of order, overlapping or running backwards, an index past the array and a mapping past the glyph order are refused. Format 12 is held to its groups.
     #[test]
-    fn metrics_are_read_at_the_lengths_fonttools_reads() {
-        let maxp = |version: u32, count: u16, extra: usize| -> Vec<u8> {
-            let mut bytes = version.to_be_bytes().to_vec();
-            bytes.extend(count.to_be_bytes());
-            bytes.extend(vec![0; extra]);
-            bytes
-        };
-        let hhea = |metrics: u16, length: usize| -> Vec<u8> {
-            let mut bytes = vec![0; length];
-            bytes[34..36].copy_from_slice(&metrics.to_be_bytes());
-            bytes
-        };
-        let hmtx = words(&[500, 0, 600, 0, 0]);
+    fn cmap_subtables_read_strictly() {
+        let segments =
+            |found: &[(u16, u16, u16)], array: &[u16]| format_4(&format_4_table(found, array), 4);
+        assert_eq!(segments(&[(3, 3, 0)], &[]).unwrap(), [(3, 3)]);
         assert_eq!(
-            advances(&hhea(2, 36), &maxp(0x5000, 3, 0), &hmtx).unwrap(),
-            [500, 600, 600]
+            segments(&[(1, 2, 4)], &[2, 0]).unwrap(),
+            [(1, 2)],
+            "the second character maps through the array to glyph 0"
         );
-        assert_eq!(
-            advances(&hhea(9, 36), &maxp(0x5000, 2, 0), &hmtx).unwrap(),
-            [500, 600]
-        );
-        assert!(advances(&hhea(2, 36), &maxp(0x1_0000, 3, 26), &hmtx).is_ok());
-        for (hhea, maxp, phrase) in [
-            (hhea(2, 36), maxp(0x5000, 3, 1), "maxp"),
-            (hhea(2, 36), maxp(0x1_0000, 3, 0), "maxp"),
-            (hhea(2, 37), maxp(0x5000, 3, 0), "hhea"),
-            (hhea(0, 36), maxp(0x5000, 3, 0), "no long metric"),
-            (hhea(2, 36), maxp(0x5000, 4, 0), "hmtx"),
+        for (found, array, phrase) in [
+            (vec![(2, 3, 0), (1, 1, 0)], vec![], "ascending order"),
+            (vec![(1, 2, 0), (2, 3, 0)], vec![], "overlap"),
+            (vec![(2, 1, 0)], vec![], "backwards"),
+            (vec![(1, 2, 4)], vec![1], "glyph index array"),
+            (vec![(5, 5, 0)], vec![], "past the glyph order"),
         ] {
-            let error = advances(&hhea, &maxp, &hmtx).unwrap_err();
+            let error = segments(&found, &array).unwrap_err();
             assert!(error.contains(phrase), "{error}");
         }
-        let os2 = |version: u16, length: usize| -> Vec<u8> {
-            let mut bytes = vec![0; length];
-            bytes[0..2].copy_from_slice(&version.to_be_bytes());
-            bytes[94..96].copy_from_slice(&3u16.to_be_bytes());
+        let format_12_table = |groups: &[(u32, u32, u32)], extra: u32| -> Vec<u8> {
+            let mut bytes = words(&[12, 0]);
+            let length = 16 + 12 * u32::try_from(groups.len()).unwrap() + extra;
+            for field in [length, 0, u32::try_from(groups.len()).unwrap()] {
+                bytes.extend(field.to_be_bytes());
+            }
+            for (start, end, gid) in groups {
+                for field in [*start, *end, *gid] {
+                    bytes.extend(field.to_be_bytes());
+                }
+            }
+            bytes.extend(vec![0; extra as usize]);
             bytes
         };
-        assert_eq!(max_context(&os2(4, 96)).unwrap(), 3);
-        assert!(max_context(&os2(5, 96)).unwrap_err().contains("short"));
-        assert!(max_context(&os2(1, 96)).unwrap_err().contains("version 1"));
+        assert_eq!(
+            format_12(&format_12_table(&[(0x41, 0x42, 1)], 0), 3).unwrap(),
+            [(0x41, 1), (0x42, 2)]
+        );
+        for (groups, extra, phrase) in [
+            (vec![(0x20, 0xFFFF_FFFF, 1)], 0, "past U+10FFFF"),
+            (vec![(0x20, 0x1F, 1)], 0, "ends before it starts"),
+            (
+                vec![(0x41, 0x42, 1), (0x42, 0x42, 1)],
+                0,
+                "over the group before it",
+            ),
+            (vec![(0x41, 0x43, 1)], 0, "past the glyph order"),
+            (vec![(0x41, 0x42, 1)], 4, "length"),
+        ] {
+            let error = format_12(&format_12_table(&groups, extra), 3).unwrap_err();
+            assert!(error.contains(phrase), "{error}");
+        }
+    }
+
+    /// A GSUB of one lookup of type `kind` whose subtables are `subtables`, with no script and no feature: script list at 10, feature list at 12, lookup list at 14, the lookup at 18 and its subtables after its offsets.
+    fn one_lookup(kind: u16, subtables: &[Vec<u8>]) -> Vec<u8> {
+        let count = u16::try_from(subtables.len()).unwrap();
+        let mut bytes = words(&[1, 0, 10, 12, 14, 0, 0, 1, 4, kind, 0, count]);
+        let mut at = 6 + 2 * count;
+        for subtable in subtables {
+            bytes.extend(words(&[at]));
+            at += u16::try_from(subtable.len()).unwrap();
+        }
+        for subtable in subtables {
+            bytes.extend(subtable);
+        }
+        bytes
+    }
+
+    /// A reverse chaining lookup is named as the type the specification defines and read-back does not read, and an extension subtable of another format takes its article.
+    #[test]
+    fn a_reverse_chaining_lookup_and_an_extension_of_another_format_are_named() {
+        let glyphs = order(&["n", "a"]);
+        let error = layout(Table::Gsub, &one_lookup(8, &[words(&[1])]), &glyphs).unwrap_err();
+        assert!(
+            error.ends_with(
+                "a GSUB lookup of type 8 (reverse chaining), which read-back does not read"
+            ),
+            "{error}"
+        );
+        let error = layout(
+            Table::Gsub,
+            &one_lookup(7, &[words(&[2, 1, 0, 8])]),
+            &glyphs,
+        )
+        .unwrap_err();
+        assert!(
+            error.ends_with(
+                "an extension subtable of format 2, which the specification does not define"
+            ),
+            "{error}"
+        );
+        let error = layout(
+            Table::Gsub,
+            &one_lookup(7, &[words(&[1, 9, 0, 8])]),
+            &glyphs,
+        )
+        .unwrap_err();
+        assert!(
+            error.ends_with("a GSUB lookup type 9, which the specification does not define"),
+            "{error}"
+        );
+    }
+
+    /// A multiple substitution and the three formats of a contextual subtable read: a contextual rule is a chained-context rule of no backtrack and no lookahead.
+    #[test]
+    fn multiple_substitutions_and_contextual_subtables_read() {
+        let glyphs = order(&["n", "a", "b"]);
+        // Format 1, coverage at 8 of glyph 1, one sequence at 14 of glyphs 2 and 1.
+        let multiple = words(&[1, 8, 1, 14, 1, 1, 1, 2, 2, 1]);
+        let Subtable::MultipleSubst(sequences) =
+            subtable(Table::Gsub, 2, FontData::new(&multiple), &glyphs).unwrap()
+        else {
+            panic!("a multiple substitution");
+        };
+        assert_eq!(sequences, [(1, vec![2, 1])]);
+        // Format 1, coverage at 8 of glyph 1, one rule set at 14 holding one rule at 4: input `a b`, one record (0, 3).
+        let mut glyph_rules = words(&[1, 8, 1, 14, 1, 1, 1]);
+        glyph_rules.extend(words(&[1, 4, 2, 1, 2, 0, 3]));
+        // Format 2, coverage at 12 of glyph 1, ClassDef at 18 classing glyph 2 as 1, two rule sets, the second at 26 holding one rule at 4: input classes 1 1, no record.
+        let mut class_rules = words(&[2, 12, 18, 2, 0, 26, 1, 1, 1]);
+        class_rules.extend(words(&[1, 2, 1, 1]));
+        class_rules.extend(words(&[1, 4, 2, 0, 1]));
+        // Format 3, two input glyphs, coverages at 14 and 20, one record (1, 0).
+        let mut coverages = words(&[3, 2, 1, 14, 20, 1, 0, 1, 1, 1]);
+        coverages.extend(words(&[1, 1, 2]));
+        for (bytes, format) in [(glyph_rules, 1), (class_rules, 2), (coverages, 3)] {
+            let found = subtable(Table::Gsub, 5, FontData::new(&bytes), &glyphs).unwrap();
+            assert_eq!(found.kind(), "ContextSubst");
+            assert_eq!(found.format(), Some(format));
+            let chain = found
+                .chain()
+                .expect("a contextual subtable reads as a chain");
+            match chain {
+                Chain::Glyphs { coverage, sets } => {
+                    assert_eq!(coverage, &[1]);
+                    let rule = &sets[0].as_ref().unwrap()[0];
+                    assert!(rule.backtrack.is_empty() && rule.lookahead.is_empty());
+                    assert_eq!(
+                        (rule.input.as_slice(), rule.records.as_slice()),
+                        (&[2][..], &[(0, 3)][..])
+                    );
+                }
+                Chain::Classes {
+                    input,
+                    sets,
+                    backtrack,
+                    lookahead,
+                    ..
+                } => {
+                    assert_eq!(input.0, [(2, 1)]);
+                    assert!(backtrack.0.is_empty() && lookahead.0.is_empty());
+                    assert!(sets[0].is_none());
+                    assert_eq!(sets[1].as_ref().unwrap()[0].input, [1]);
+                }
+                Chain::Coverages {
+                    input,
+                    records,
+                    backtrack,
+                    lookahead,
+                } => {
+                    assert_eq!(input, &[vec![1], vec![2]]);
+                    assert!(backtrack.is_empty() && lookahead.is_empty());
+                    assert_eq!(records, &[(1, 0)]);
+                }
+            }
+        }
+        let found = subtable(
+            Table::Gpos,
+            7,
+            FontData::new(&words(&[3, 1, 0, 8, 1, 1, 1])),
+            &glyphs,
+        )
+        .unwrap();
+        assert_eq!(found.kind(), "ContextPos");
+        let error =
+            subtable(Table::Gsub, 5, FontData::new(&words(&[3, 0, 0])), &glyphs).unwrap_err();
+        assert!(
+            error.contains("a contextual rule has no input glyph"),
+            "{error}"
+        );
+    }
+
+    /// A ligature subtable of format 1 covering glyph 1 alone, its one set holding `ligatures`, each (ligature glyph, components).
+    fn ligature_subtable(ligatures: &[(u16, &[u16])]) -> Vec<u8> {
+        let count = u16::try_from(ligatures.len()).unwrap();
+        let mut set = words(&[count]);
+        let mut at = 2 + 2 * count;
+        for (_, components) in ligatures {
+            set.extend(words(&[at]));
+            at += 4 + 2 * u16::try_from(components.len()).unwrap();
+        }
+        for (glyph, components) in ligatures {
+            set.extend(words(&[
+                *glyph,
+                u16::try_from(components.len()).unwrap() + 1,
+            ]));
+            set.extend(words(components));
+        }
+        let mut bytes = words(&[1, 8, 1, 14, 1, 1, 1]);
+        bytes.extend(set);
+        bytes
+    }
+
+    /// A glyph two subtables of a single substitution cover, a ligature listed after one whose components are the same or a prefix of its own, in one set or across the subtables of a ligature substitution in subtable order, and a language system that registers two features of one tag are refused, each where a shaper applies only the first; ligatures of one glyph spread over subtables read where the joined list holds no such pair.
+    #[test]
+    fn what_a_shaper_applies_only_the_first_of_is_refused() {
+        let glyphs = order(&["n", "a", "b"]);
+        // Format 1, coverage at 6 of glyph 1, delta 1.
+        let single = words(&[1, 6, 1, 1, 1, 1]);
+        let error = layout(
+            Table::Gsub,
+            &one_lookup(1, &[single.clone(), single.clone()]),
+            &glyphs,
+        )
+        .unwrap_err();
+        assert!(error.contains("subtables 0 and 1 both cover a"), "{error}");
+        assert!(layout(Table::Gsub, &one_lookup(1, &[single]), &glyphs).is_ok());
+        let short_first = ligature_subtable(&[(2, &[2]), (2, &[2, 1])]);
+        let error = subtable(Table::Gsub, 4, FontData::new(&short_first), &glyphs).unwrap_err();
+        assert!(error.contains("the ligature set of a lists a ligature after one whose components are a prefix of its own"), "{error}");
+        let long_first = ligature_subtable(&[(2, &[2, 1]), (2, &[2])]);
+        assert!(subtable(Table::Gsub, 4, FontData::new(&long_first), &glyphs).is_ok());
+        let across = |first: &[(u16, &[u16])], second: &[(u16, &[u16])]| {
+            layout(
+                Table::Gsub,
+                &one_lookup(4, &[ligature_subtable(first), ligature_subtable(second)]),
+                &glyphs,
+            )
+        };
+        assert!(
+            across(&[(2, &[2])], &[(2, &[1])]).is_ok(),
+            "a subtable break that reuses a first glyph"
+        );
+        assert!(
+            across(&[(2, &[2, 1])], &[(2, &[2])]).is_ok(),
+            "a set split for size, longest first"
+        );
+        let error = across(&[(2, &[2])], &[(2, &[2, 1])]).unwrap_err();
+        assert!(error.contains("GSUB lookup 0: the ligatures of a, joined across its subtables in the order a shaper tries them, list a ligature after one whose components are a prefix of its own"), "{error}");
+        let error = across(&[(2, &[2])], &[(1, &[2])]).unwrap_err();
+        assert!(error.contains("the ligatures of a, joined across its subtables in the order a shaper tries them, hold one component sequence twice"), "{error}");
+        let held = |sequences: &[&[Sym]]| shadowed(sequences);
+        assert_eq!(held(&[&[1, 2, 3], &[1], &[1, 2]]), Some(Shadowed::Prefix));
+        assert_eq!(held(&[&[1, 2], &[1], &[3]]), None);
+        assert_eq!(held(&[&[2], &[1, 1], &[1]]), None);
+        assert_eq!(held(&[&[1, 1], &[2], &[1, 1]]), Some(Shadowed::Twice));
+        // DFLT's default language system, at 22, registers features 0 and 1, both `kern`, at 46; the lookup list at 50 is empty.
+        let mut gsub = words(&[1, 0, 10, 32, 50, 1]);
+        gsub.extend(b"DFLT");
+        gsub.extend(words(&[8, 4, 0, 0, 0xFFFF, 2, 0, 1, 2]));
+        gsub.extend(b"kern");
+        gsub.extend(words(&[14]));
+        gsub.extend(b"kern");
+        gsub.extend(words(&[14, 0, 0, 0]));
+        let error = layout(Table::Gsub, &gsub, &glyphs).unwrap_err();
+        assert!(
+            error.contains(
+                "its GSUB script DFLT's default language system registers two kern features"
+            ),
+            "{error}"
+        );
+    }
+
+    /// A format-14 subtable that holds a base character in both the default and the non-default table of one selector is refused, since a shaper takes the default one.
+    #[test]
+    fn a_base_character_in_both_tables_of_a_selector_is_refused() {
+        let glyphs = order(&["n", "a"]);
+        let table = |default_start: u32| -> Vec<u8> {
+            // One selector, U+FE00, its default table at 21 holding one range of one character, its non-default table at 29 mapping U+0061 to glyph 1.
+            let mut bytes = words(&[14]);
+            bytes.extend(39u32.to_be_bytes());
+            bytes.extend(1u32.to_be_bytes());
+            bytes.extend(&0xFE00u32.to_be_bytes()[1..]);
+            bytes.extend(21u32.to_be_bytes());
+            bytes.extend(29u32.to_be_bytes());
+            bytes.extend(1u32.to_be_bytes());
+            bytes.extend(&default_start.to_be_bytes()[1..]);
+            bytes.push(0);
+            bytes.extend(1u32.to_be_bytes());
+            bytes.extend(&0x61u32.to_be_bytes()[1..]);
+            bytes.extend(words(&[1]));
+            bytes
+        };
+        assert_eq!(
+            format_14(&table(0x62), &glyphs).unwrap(),
+            [(0xFE00, vec![(0x61, 1)])]
+        );
+        let error = format_14(&table(0x61), &glyphs).unwrap_err();
+        assert!(
+            error.contains(
+                "holds U+0061 with selector U+FE00 in both its default and its non-default table"
+            ),
+            "{error}"
+        );
     }
 }
