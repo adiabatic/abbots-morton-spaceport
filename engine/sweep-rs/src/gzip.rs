@@ -1,8 +1,8 @@
-//! Reads a gzip file (RFC 1952) into its unpacked bytes, whole ([`gunzip`]) for the table diff's inputs ([`crate::table_diff`]), the snapshot's tables and certificates and a build's windows head file, or as a stream ([`Reader`]) for a windows output's parts, which unpack to gigabytes ([`crate::windows`]); and writes one ([`pack_best`]) for the snapshot's tables ([`crate::snapshot`]).
+//! Reads a gzip file (RFC 1952) into its unpacked bytes, whole ([`gunzip`]) for the table diff's inputs ([`crate::table_diff`]), the snapshot's tables and certificates and a build's windows head file, or as a stream ([`Reader`]) for a windows output's parts, which unpack to gigabytes ([`crate::windows`]); and writes one ([`pack_best`]) for the snapshot's tables ([`crate::snapshot`]), and one at the default level ([`pack`]) for the store the accept keeps ([`crate::accept_apply`]).
 //!
 //! A file is one or more members back to back, as Python's `gzip` reads them. A member is a ten-byte header, the optional fields its flags name, a deflate stream and an eight-byte trailer. The header must carry the gzip magic, the deflate method and no reserved flag bit; an extra field, a name and a comment are skipped, and a header CRC is checked, as Python's reader checks it. The deflate stream is inflated by `miniz_oxide`, and the trailer's CRC-32 and length, modulo 2^32, must be the unpacked member's. Anything else refuses the file: an empty file, bytes after the last member, zero padding among them, a truncated member and a stream that does not inflate. Each member inflates into a buffer of its own, so a back-reference cannot reach into the member before it. The stream reads the same files and refuses the same ones, a damaged member when the read reaches it.
 //!
-//! [`pack_best`] frames one member as Python's `gzip.GzipFile(filename="", mode="wb", compresslevel=9, mtime=0)` frames it: no name, a zero time, the extra flags byte of the best compression and the unknown system. Its deflate stream is `miniz_oxide`'s at level 9, whose bytes are not zlib's: Python's packs the same content into other bytes. The snapshot's record and digest rest on the unpacked content, never on the packed bytes, so the two read as the same snapshot.
+//! [`pack_best`] frames one member as Python's `gzip.GzipFile(filename="", mode="wb", compresslevel=9, mtime=0)` frames it: no name, a zero time, the extra flags byte of the best compression and the unknown system. Its deflate stream is `miniz_oxide`'s at level 9, whose bytes are not zlib's: Python's packs the same content into other bytes. The snapshot's record and digest rest on the unpacked content, never on the packed bytes, so the two read as the same snapshot. [`pack`] frames one as `gzip.compress(bytes, compresslevel=6, mtime=0)` frames it, the extra flags byte of a middle level, and packs it with `miniz_oxide` at level 6, so its packed bytes too differ from Python's and its unpacked bytes are the same.
 
 use std::io::Read;
 
@@ -505,8 +505,7 @@ impl<R: Read> Read for Reader<R> {
     }
 }
 
-/// `bytes` gzipped as one member with no name and no time, as Python's `gzip.GzipFile(filename="", mtime=0)` frames it, for the tests that write the table diff's inputs.
-#[cfg(test)]
+/// `bytes` gzipped as one member with no name and no time at the default level, as Python's `gzip.compress(bytes, compresslevel=6, mtime=0)` frames it: the extra flags byte of a level between the fastest and the best, and the unknown system. The accept keeps the store as found in it ([`crate::accept_apply`]), and the tests write the table diff's inputs with it. Its deflate stream is `miniz_oxide`'s at level 6, whose bytes are not zlib's.
 pub fn pack(bytes: &[u8]) -> Vec<u8> {
     let mut member = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
     member.extend(miniz_oxide::deflate::compress_to_vec(bytes, 6));

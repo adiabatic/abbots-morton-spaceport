@@ -1,6 +1,6 @@
 """Run the snapshot side's subcommands of the sweep binary for `engine/review/snapshot.py` and `engine/review/accept_sweep.py`: `ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install` (`engine/sweep-rs/src/snapshot.rs` specifies them) for `snapshot.take`, `load` and `install`, and `ams-sweep accept-sweep` (`engine/sweep-rs/src/accept_sweep.rs`) for `accept_sweep.ensure`. Each module doc in the crate specifies its request and its answer; `run` runs one process of the binary over a request, `answer` reads its answer strictly, and the callers in those two modules write the request and turn the answer into what they return.
 
-A process that writes, a take, an install or a sweep, gets the read end of a pipe as its lifeline (`--lifeline`), whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends, by any signal, SIGKILL among them, the kernel closes it and the binary stops: a take or an install leaves the home as it was or with the snapshot wholly installed, and a sweep writes no record. The binary takes SIGINT, SIGTERM and SIGHUP as its lifeline closing too, so a terminal's Ctrl-C, which reaches it beside this process, or a closed terminal window stops it the same way. An exception that ends this process's wait, a `KeyboardInterrupt` among them, closes the lifeline first and gives the binary `STOP_GRACE_SECONDS` to clean up and exit before it is killed, since SIGKILL is the one signal that leaves a take's staging directory behind (a later take removes it). The binary's refusal, an exit of 1, raises `Refused` with its message, which the caller raises as its own error (`snapshot.SnapshotError`, `accept_sweep.SweepError`). An answer that is not the one the crate specifies, a usage error and any other failure of the binary raise `SnapshotAnswerError`, a `sweep_binary.SweepRunError`; a binary that does not build raises `sweep_binary.SweepBuildError`.
+A process that writes, a take, an install or a sweep, gets the read end of a pipe as its lifeline (`--lifeline`), whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends, by any signal, SIGKILL among them, the kernel closes it and the binary stops: a take or an install leaves the home as it was or with the snapshot wholly installed, and a sweep writes no record. The binary takes SIGINT, SIGTERM and SIGHUP as its lifeline closing too, so a terminal's Ctrl-C, which reaches it beside this process, or a closed terminal window stops it the same way. An exception that ends this process's wait, a `KeyboardInterrupt` among them, closes the lifeline first and gives the binary `STOP_GRACE_SECONDS` to clean up and exit before it is killed, since SIGKILL is the one signal that leaves a take's staging directory behind (a later take removes it); a binary that says it was stopped after its commit and finishes what follows it (`FINISHING_PREFIX`, the accept's pointer and store after its take) is waited for up to `FINISH_WAIT_SECONDS` instead, and this process says so on the terminal. The binary's refusal, an exit of 1, raises `Refused` with its message, which the caller raises as its own error (`snapshot.SnapshotError`, `accept_sweep.SweepError`). An answer that is not the one the crate specifies, a usage error and any other failure of the binary raise `SnapshotAnswerError`, a `sweep_binary.SweepRunError`; a binary that does not build raises `sweep_binary.SweepBuildError`.
 
 A caller that must build nothing passes `build=False`: the binary must then be the one its sources build (`sweep_binary.require_current`), and a build that holds its relink lock is waited for only `sweep_binary.BUSY_WAIT_SECONDS`. `code_moved` says whether the Python this process loaded has changed on disk since, which a long-lived process that meets an answer it does not read names as the reason to restart.
 
@@ -13,7 +13,9 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import threading
+import time
 import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -35,6 +37,9 @@ SWEEP_ANSWER_FORMAT = "ams-accept-sweep/1"
 ERROR_PREFIX = "ams-sweep: "
 # How long a binary whose lifeline this process closed is given to clean up and exit before it is killed.
 STOP_GRACE_SECONDS = 5.0
+# What a binary that was stopped after its commit and finishes the writes that follow it says first on stderr (`lifeline::FINISHING` in the crate), and how long it is then waited for: an accept's pointer and store after its take's install, whose prune of old snapshot directories can outlast `STOP_GRACE_SECONDS`.
+FINISHING_PREFIX = "finishing: "
+FINISH_WAIT_SECONDS = 600.0
 
 
 def _protocol_digest() -> str:
@@ -128,10 +133,7 @@ def run(
                 if held is not None:
                     os.close(held)
                     held = None
-                    try:
-                        process.wait(timeout=STOP_GRACE_SECONDS)
-                    except subprocess.TimeoutExpired:
-                        pass
+                    _wait_after_stop(process, stderr_pipe, lines)
                 if process.poll() is None:
                     process.kill()
                     process.wait()
@@ -151,6 +153,36 @@ def run(
             f"the sweep binary wrote an error on a clean {arguments[0]} exit: {chr(10).join(errors)}"
         )
     return Ran(taken[0] if taken else b"", tuple(lines))
+
+
+def _wait_after_stop(process: subprocess.Popen, stderr_pipe, lines: list[str]) -> None:
+    """Wait for a binary whose lifeline this process has closed: `STOP_GRACE_SECONDS`, or, once it says it is finishing what follows its commit (`FINISHING_PREFIX`), `FINISH_WAIT_SECONDS`, saying so on this terminal. Its stderr is read on meanwhile, on a thread of its own, into `lines`. A second interrupt during the wait ends it, and the caller then kills the binary."""
+    drained: list[str] = []
+
+    def drain() -> None:
+        for raw in stderr_pipe:
+            drained.append(raw.decode(errors="replace").rstrip("\n"))
+
+    drainer = threading.Thread(target=drain, daemon=True)
+    drainer.start()
+    deadline = time.monotonic() + STOP_GRACE_SECONDS
+    announced = False
+    while process.poll() is None:
+        finishing = next((text for text in (*lines, *drained) if text.startswith(FINISHING_PREFIX)), None)
+        if finishing is not None and not announced:
+            announced = True
+            deadline = time.monotonic() + FINISH_WAIT_SECONDS
+            print(
+                f"waiting for the sweep binary, which was stopped after its commit and finishes first: {finishing}",
+                file=sys.stderr,
+                flush=True,
+            )
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    if process.poll() is not None:
+        drainer.join(timeout=1.0)
+        lines.extend(drained)
 
 
 def line(stdout: bytes, command: str) -> object:

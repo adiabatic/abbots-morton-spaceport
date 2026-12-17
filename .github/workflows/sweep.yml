@@ -15,6 +15,7 @@ on:
       - 'engine/review/fixtures/ink/before.otf'
       - 'reference/DepartureMono-Regular.otf'
       - 'doc/glyph-names.md'
+      - 'engine/review/fixtures/verdict-record-samples.json'
       - '.github/workflows/sweep.yml'
   pull_request:
     paths:
@@ -27,6 +28,7 @@ on:
       - 'engine/review/fixtures/ink/before.otf'
       - 'reference/DepartureMono-Regular.otf'
       - 'doc/glyph-names.md'
+      - 'engine/review/fixtures/verdict-record-samples.json'
       - '.github/workflows/sweep.yml'
 
 permissions:

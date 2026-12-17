@@ -433,11 +433,13 @@ pub fn current(home: &Path) -> Result<Current, String> {
 
 /// Points `current` under `home` at `name` through a staging file renamed into place.
 fn point(home: &Path, name: &str) -> Result<(), String> {
-    let staging = home.join(format!(".{CURRENT_NAME}.partial"));
-    fs::write(&staging, format!("{name}\n"))
-        .map_err(|error| format!("{}: {error}", display(&staging)))?;
-    fs::rename(&staging, home.join(CURRENT_NAME))
-        .map_err(|error| format!("{}: {error}", display(&staging)))
+    let path = home.join(CURRENT_NAME);
+    crate::atomic::replace_bytes(
+        &path,
+        &crate::atomic::staging_path(&path, ".", ".partial"),
+        false,
+        format!("{name}\n").as_bytes(),
+    )
 }
 
 /// Deletes every snapshot directory under `home` but those `keep` names, in name order, and returns their names and, for each that would not go, why. It runs after the commit, so it refuses nothing: what it leaves the next prune deletes.

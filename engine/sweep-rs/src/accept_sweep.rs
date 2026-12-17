@@ -794,27 +794,24 @@ pub fn record_document(
 
 /// Writes `document` to `path` through `.<name>.partial` renamed into place, its directory made first.
 fn write_record(path: &Path, document: &Json) -> Result<(), String> {
-    let shown = path.display();
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("{}: {error}", parent.display()))?;
+    if path.file_name().and_then(|name| name.to_str()).is_none() {
+        return Err(format!("{} names no file", path.display()));
     }
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| format!("{shown} names no file"))?;
-    let staging = path.with_file_name(format!(".{name}.partial"));
     let mut text = String::new();
     document.indented(&mut text, 0);
     text.push('\n');
-    std::fs::write(&staging, text).map_err(|error| format!("{}: {error}", staging.display()))?;
-    let held = crate::lifeline::hold();
-    std::fs::rename(&staging, path).map_err(|error| format!("{}: {error}", staging.display()))?;
-    crate::lifeline::committed(&held);
-    Ok(())
+    crate::atomic::replace_bytes_committed(
+        path,
+        &crate::atomic::staging_path(path, ".", ".partial"),
+        false,
+        text.as_bytes(),
+        |staging, path| {
+            let held = crate::lifeline::hold();
+            std::fs::rename(staging, path)?;
+            crate::lifeline::committed(&held);
+            Ok(())
+        },
+    )
 }
 
 fn format_gb(bytes: u64) -> String {

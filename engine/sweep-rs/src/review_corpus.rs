@@ -413,28 +413,12 @@ fn replace_file(
     path: &Path,
     fill: impl FnOnce(&mut std::fs::File) -> Result<(), String>,
 ) -> Result<u64, String> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
-    let mut staging = path.as_os_str().to_owned();
-    staging.push(".partial");
-    let staging = PathBuf::from(staging);
-    let outcome = (|| {
-        let mut file = std::fs::File::create(&staging)
-            .map_err(|error| format!("{}: {error}", staging.display()))?;
-        fill(&mut file)?;
-        file.flush()
-            .map_err(|error| format!("{}: {error}", staging.display()))?;
-        drop(file);
-        let written = std::fs::metadata(&staging)
-            .map_err(|error| format!("{}: {error}", staging.display()))?
-            .len();
-        std::fs::rename(&staging, path).map_err(|error| format!("{}: {error}", path.display()))?;
-        Ok(written)
-    })();
-    if outcome.is_err() {
-        let _ = std::fs::remove_file(&staging);
-    }
-    outcome
+    crate::atomic::replace(
+        path,
+        &crate::atomic::staging_path(path, "", ".partial"),
+        false,
+        fill,
+    )
 }
 
 fn write_all(file: &mut std::fs::File, bytes: &[u8]) -> Result<(), String> {

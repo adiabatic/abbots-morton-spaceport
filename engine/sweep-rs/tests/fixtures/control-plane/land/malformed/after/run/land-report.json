@@ -1,0 +1,12 @@
+{
+ "landed": false,
+ "reason": "the store <root>/verdicts-autosave.json holds a verdict record on u-2 that is not an object with a string `unit`, `verdict` and `at` and a `note`, if any, that is a string or false-valued, and the land refuses a store holding such a record so that it never lands one; replace it with a readable store, or move it aside so the review server starts an empty one",
+ "old_stamp": null,
+ "new_stamp": null,
+ "carried": false,
+ "records": 0,
+ "orphaned": 0,
+ "skips_dropped": 0,
+ "discard": null,
+ "locked_s": 0.0
+}

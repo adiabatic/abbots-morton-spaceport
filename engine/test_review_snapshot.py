@@ -1,4 +1,4 @@
-"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the guard certificates, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The crate's own tests (`engine/sweep-rs/tests/snapshot.rs` and the unit tests in `engine/sweep-rs/src/snapshot.rs`) cover the format's every refusal and a snapshot Python took (`engine/sweep-rs/tests/fixtures/snapshot/golden/python-snapshot/`).
+"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the guard certificates, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The crate's own tests (`engine/sweep-rs/tests/snapshot.rs` and the unit tests in `engine/sweep-rs/src/snapshot.rs`) cover the format's every refusal and a snapshot Python took (`engine/sweep-rs/tests/fixtures/snapshot/golden/python-snapshot/`).
 
 The build directory is a real table build of the pipeline's mini fixture spec (`run_build.build_tables`, which writes the tables and each configuration's windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
 """
@@ -775,3 +775,58 @@ def test_the_crates_snapshot_builds_are_what_their_writer_writes(tmp_path):
             for p in (module.OUT / build).rglob("*")
         }
         assert written == held, build
+
+
+STOPPED_STUB = """
+import os, sys, time
+lifeline = next(argument for argument in sys.argv if argument.startswith("--lifeline=")).split("=", 1)[1]
+sys.stderr.write("go\\n")
+sys.stderr.flush()
+descriptor = os.open(lifeline, os.O_RDONLY)
+while os.read(descriptor, 64):
+    pass
+if "--finishing" in sys.argv:
+    sys.stderr.write("finishing: stub: the lifeline closed; it writes the rest before it ends\\n")
+    sys.stderr.flush()
+time.sleep(1.5)
+open(sys.argv[1], "w").write("done")
+sys.stdout.write("{}\\n")
+"""
+
+
+@pytest.mark.parametrize("finishing", [False, True], ids=["before-its-commit", "after-its-commit"])
+def test_a_stopped_binary_that_finishes_after_its_commit_is_waited_for(
+    finishing, tmp_path, monkeypatch, capsys
+):
+    """An interrupt closes the binary's lifeline and waits `STOP_GRACE_SECONDS` before it kills the binary, unless the binary says it was stopped after its commit and finishes what follows it (`snapshot_exec.FINISHING_PREFIX`): that one is waited for to its end, and the terminal says why. A stub stands in for the binary: it waits for its lifeline to close, says it finishes or not, and ends after three times the grace given here."""
+    stub = tmp_path / "stub.py"
+    stub.write_text(STOPPED_STUB, encoding="utf-8")
+    done = tmp_path / "done"
+    monkeypatch.setattr(snapshot_exec, "STOP_GRACE_SECONDS", 0.5)
+    monkeypatch.setattr(sweep_binary, "require_current", lambda: None)
+    spawned: list[subprocess.Popen] = []
+
+    def spawn(arguments, *, stdin, stderr=subprocess.PIPE, pass_fds=(), lock_timeout=None):
+        process = subprocess.Popen(
+            [sys.executable, str(stub), *arguments],
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            pass_fds=tuple(pass_fds),
+        )
+        spawned.append(process)
+        return process
+
+    monkeypatch.setattr(sweep_binary, "spawn", spawn)
+
+    def say(line: str) -> None:
+        if line == "go":
+            raise KeyboardInterrupt
+
+    arguments = [str(done), *(["--finishing"] if finishing else [])]
+    with pytest.raises(KeyboardInterrupt):
+        snapshot_exec.run(arguments, None, lifeline=True, say=say, build=False)
+    assert spawned and spawned[0].returncode == (0 if finishing else -9)
+    assert done.exists() == finishing
+    told = capsys.readouterr().err
+    assert ("finishes first: finishing: stub" in told) == finishing
