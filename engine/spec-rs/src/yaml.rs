@@ -3,6 +3,8 @@
 //! [`compose`] refuses what YAML 1.1 and 1.2 read differently or the store never writes: a plain integer with a leading zero (`017`, octal 15 in YAML 1.1 and 17 in 1.2), an integer outside the 64-bit range, a tag on any node (`!!str`, `!local`) and a `%` directive. It refuses, too, a second document, a document nested past [`MAX_DEPTH`] levels and an alias to a collection that holds it, and [`crate::lines::read`] refuses a key a mapping already holds and a document whose aliases expand past [`MAX_NODES`] nodes. Each is a [`YamlError`] at a line, as is any syntax error the parser reports, so no input ends the process.
 //!
 //! An alias is the node its anchor names, so the line index walks an aliased node at the anchor's lines.
+//!
+//! [`compose_all`] reads a stream of `---`-separated documents, for a reader of files that may hold several (the font compile's glyph files, `engine/build-rs/src/font_data.rs`), and refuses in each document what [`compose`] refuses in its one.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -146,9 +148,14 @@ fn check_tag(tag: Option<&Cow<'_, Tag>>, line: usize) -> Result<(), YamlError> {
     ))
 }
 
-/// Refuses a `%` directive in the text before a document's `---`, which starts at character `start`.
-fn check_directives(text: &str, start: usize) -> Result<(), YamlError> {
-    let preamble: String = text.chars().take(start).collect();
+/// Refuses a `%` directive in the text before a document's `---`: the characters from `from`, where the previous document ended (0 for the first), to `start`, where the `---` starts.
+fn check_directives(text: &str, from: usize, start: usize) -> Result<(), YamlError> {
+    let lines_before = text.chars().take(from).filter(|ch| *ch == '\n').count();
+    let preamble: String = text
+        .chars()
+        .skip(from)
+        .take(start.saturating_sub(from))
+        .collect();
     for (number, line) in preamble.lines().enumerate() {
         let line = line.trim_start_matches('\u{feff}');
         if line.starts_with('%') {
@@ -157,7 +164,7 @@ fn check_directives(text: &str, start: usize) -> Result<(), YamlError> {
                     "the directive {} is not allowed: remove it",
                     str_repr(line.trim_end())
                 ),
-                Some(number + 1),
+                Some(lines_before + number + 1),
             ));
         }
     }
@@ -166,26 +173,41 @@ fn check_directives(text: &str, start: usize) -> Result<(), YamlError> {
 
 /// Composes a text's one document, or None for a text that holds none.
 pub fn compose(text: &str) -> Result<Option<Rc<Node>>, YamlError> {
+    Ok(compose_stream(text, true)?.into_iter().next().flatten())
+}
+
+/// Composes every document of a text, in order, each None for an empty one, where [`compose`] refuses a second. An anchor names a node of its own document only. Each document is refused as [`compose`] refuses one.
+pub fn compose_all(text: &str) -> Result<Vec<Option<Rc<Node>>>, YamlError> {
+    compose_stream(text, false)
+}
+
+/// The documents of a text, refusing a second one when `single`.
+fn compose_stream(text: &str, single: bool) -> Result<Vec<Option<Rc<Node>>>, YamlError> {
     let mut stack: Vec<Frame> = Vec::new();
     let mut anchors: HashMap<usize, Rc<Node>> = HashMap::new();
-    let mut root: Option<Rc<Node>> = None;
-    let mut documents = 0;
+    let mut documents: Vec<Option<Rc<Node>>> = Vec::new();
+    let mut previous_end = 0;
     for item in Parser::new_from_str(text) {
         let (event, span) =
             item.map_err(|error| YamlError::new(error.info(), Some(error.marker().line())))?;
         let line = span.start.line();
         let node = match event {
             Event::DocumentStart(explicit) => {
-                documents += 1;
-                if documents > 1 {
+                if single && !documents.is_empty() {
                     return Err(YamlError::new(
                         "a file holds one YAML document, and this is a second",
                         Some(line),
                     ));
                 }
                 if explicit {
-                    check_directives(text, span.start.index())?;
+                    check_directives(text, previous_end, span.start.index())?;
                 }
+                anchors.clear();
+                documents.push(None);
+                continue;
+            }
+            Event::DocumentEnd => {
+                previous_end = span.end.index();
                 continue;
             }
             Event::Scalar(scalar, style, anchor, tag) => {
@@ -262,7 +284,11 @@ pub fn compose(text: &str) -> Result<Option<Rc<Node>>, YamlError> {
                 Some(node) => node.clone(),
                 None => {
                     return Err(YamlError::new(
-                        "an alias names a collection that holds it",
+                        if single {
+                            "an alias names a collection that holds it"
+                        } else {
+                            "an alias names a collection that holds it, or an anchor of another document"
+                        },
                         Some(line),
                     ));
                 }
@@ -270,7 +296,11 @@ pub fn compose(text: &str) -> Result<Option<Rc<Node>>, YamlError> {
             _ => continue,
         };
         match stack.last_mut() {
-            None => root = Some(node),
+            None => {
+                if let Some(slot) = documents.last_mut() {
+                    *slot = Some(node);
+                }
+            }
             Some(Frame::Sequence { items, .. }) => items.push(node),
             Some(Frame::Mapping { pairs, key, .. }) => match key.take() {
                 None => *key = Some(node),
@@ -278,7 +308,7 @@ pub fn compose(text: &str) -> Result<Option<Rc<Node>>, YamlError> {
             },
         }
     }
-    Ok(root)
+    Ok(documents)
 }
 
 /// Counts one more node of a document's expansion, refusing the one past [`MAX_NODES`].
@@ -408,6 +438,47 @@ mod tests {
         assert_eq!(
             load("---\na: \"x\n  %y\"\n").unwrap().repr(),
             "{'a': 'x %y'}"
+        );
+    }
+
+    /// Every document of a stream, an empty one as None, each with anchors of its own; a directive between two documents is refused at its line, and each document as [`compose`] refuses one.
+    #[test]
+    fn a_stream_composes_into_its_documents() {
+        let documents = compose_all("a: &x 1\nb: *x\n---\n---\nc: [2]\n").unwrap();
+        let values: Vec<String> = documents
+            .iter()
+            .map(|document| {
+                document
+                    .as_ref()
+                    .map_or(Value::None, |node| construct(node))
+                    .repr()
+            })
+            .collect();
+        assert_eq!(values, ["{'a': 1, 'b': 1}", "None", "{'c': [2]}"]);
+        assert!(compose_all("").unwrap().is_empty());
+        assert_eq!(
+            compose_all("a: &x 1\n---\nb: *x\n").unwrap_err().message,
+            "an alias names a collection that holds it, or an anchor of another document"
+        );
+        let error = compose_all("a: 1\n...\n%YAML 1.2\n---\nb: 2\n").unwrap_err();
+        assert_eq!(
+            (error.message.as_str(), error.line),
+            (
+                "the directive '%YAML 1.2' is not allowed: remove it",
+                Some(3)
+            )
+        );
+        assert!(
+            compose_all("a: 1\n---\nb: 017\n")
+                .unwrap_err()
+                .message
+                .contains("leading zero")
+        );
+        assert!(
+            compose("a: 1\n---\nb: 2\n")
+                .unwrap_err()
+                .message
+                .contains("second")
         );
     }
 

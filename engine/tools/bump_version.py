@@ -9,7 +9,7 @@ The version is written in three files, and FONTLOG.md's newest entry is headed w
 
 A version is released once its `release/X.YYY` tag exists, and a released version's entry never changes.
 
-`minor` adds .001 to the version (17.007 to 17.008) and `major` takes the next whole number (17.007 to 18.000). Either writes the new version into glyph_data/metadata.yaml and pyproject.toml, runs `uv lock`, and opens an empty heading for the new version directly under `## Changelog`, keeping one already open for it. It refuses, writing nothing, while `--check` finds a problem in the files or the released entries; while the version is unreleased, since the bump would skip it; while a release tag at or past the new version exists; when the minor part would pass 999; and when the newest entry is headed with neither the version nor the new one.
+`minor` adds .001 to the version (17.007 to 17.008) and `major` takes the next whole number (17.007 to 18.000). Either writes the new version into glyph_data/metadata.yaml and pyproject.toml, sets the metadata's `copyright_year`, the year the fonts' copyright notice names, to the year the bump runs in (`current_year`) when the metadata has one, since the build reads the year from there and never from the clock, runs `uv lock`, and opens an empty heading for the new version directly under `## Changelog`, keeping one already open for it. It refuses, writing nothing, while `--check` finds a problem in the files or the released entries; while the version is unreleased, since the bump would skip it; while a release tag at or past the new version exists; when the minor part would pass 999; and when the newest entry is headed with neither the version nor the new one.
 
 `--check` writes nothing, prints one line per problem and exits 1 on any: the three files disagree, the newest entry is not headed with the version, or a released entry differs from its text at its release tag. The entries in `EDITED_AFTER_RELEASE` were edited after their release, before released entries were frozen, and each is held to the digest of its text at the freeze instead. `make lint` runs the same check as its `versions` rule (`engine/tools/repo_lint.py`).
 
@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from datetime import datetime
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -97,13 +98,18 @@ class Entry:
     text: str
 
 
-def metadata_field(text: str) -> Field | None:
-    """The `metadata.version` scalar as written, or None when the key is missing. YAML reads `16.000` as the float 16.0, so the node's text is read instead of its value."""
+def current_year() -> int:
+    """The year a bump runs in, which it writes as the metadata's `copyright_year`."""
+    return datetime.now().year
+
+
+def metadata_field(text: str, name: str = "version") -> Field | None:
+    """The `metadata.<name>` scalar as written, `metadata.version` by default, or None when the key is missing. YAML reads `16.000` as the float 16.0, so the node's text is read instead of its value."""
     try:
         node: yaml.Node | None = yaml.compose(text)
     except yaml.YAMLError:
         return None
-    for key in ("metadata", "version"):
+    for key in ("metadata", name):
         if not isinstance(node, yaml.MappingNode):
             return None
         node = next(
@@ -450,16 +456,22 @@ def bump(tree: Tree, kind: str, lock: Lock = run_uv_lock) -> tuple[bool, list[st
             or f"{FONTLOG}:{newest.line}: the newest entry is neither {current} nor {new}"
         ]
     root = tree.root
-    (root / METADATA).write_text(
-        _replace((root / METADATA).read_text(encoding="utf-8"), tree.metadata, new), encoding="utf-8"
-    )
+    metadata_text = (root / METADATA).read_text(encoding="utf-8")
+    year_field, year = metadata_field(metadata_text, "copyright_year"), str(current_year())
+    edits = [(tree.metadata, new)] + ([(year_field, year)] if year_field and year_field.value != year else [])
+    for found, value in sorted(edits, key=lambda edit: edit[0].start, reverse=True):
+        metadata_text = _replace(metadata_text, found, value)
+    (root / METADATA).write_text(metadata_text, encoding="utf-8")
     (root / PYPROJECT).write_text(
         _replace((root / PYPROJECT).read_text(encoding="utf-8"), tree.pyproject, new_pyproject),
         encoding="utf-8",
     )
     if fontlog != tree.fontlog:
         (root / FONTLOG).write_text(fontlog, encoding="utf-8")
-    lines = [f"{METADATA}: {current} -> {new}", f"{PYPROJECT}: {tree.pyproject.value} -> {new_pyproject}"]
+    lines = [f"{METADATA}: {current} -> {new}"]
+    if year_field and year_field.value != year:
+        lines.append(f"{METADATA}: copyright_year {year_field.value} -> {year}")
+    lines.append(f"{PYPROJECT}: {tree.pyproject.value} -> {new_pyproject}")
     failure = lock(root)
     try:
         locked = toml_version((root / LOCK).read_text(encoding="utf-8"), "[[package]]", tree.project)

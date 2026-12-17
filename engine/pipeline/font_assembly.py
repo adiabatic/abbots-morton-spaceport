@@ -9,7 +9,6 @@ import hashlib
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -677,6 +676,25 @@ def assemble_fea(latin_fea: str, quikscript_fea: str | None) -> str | None:
     return "\n\n".join(fea_code_parts)
 
 
+def copyright_notice(metadata: dict[str, Any]) -> str | None:
+    """The metadata's copyright notice with its `copyright_year` after the notice's first `© `, or None when the metadata has no `copyright`. Raises ValueError for a notice that holds `© ` beside metadata with no `copyright_year`, for a `copyright_year` beside no such notice, and for a year that is not an integer, as the build crate's decoder refuses them (`engine/build-rs/src/font_data.rs`)."""
+    notice = metadata.get("copyright")
+    marked = isinstance(notice, str) and "© " in notice
+    if "copyright_year" not in metadata:
+        if marked:
+            raise ValueError(
+                "metadata's copyright holds `© `, which the year goes after, and the metadata has no `copyright_year`"
+            )
+        return notice
+    year = metadata["copyright_year"]
+    if not marked:
+        raise ValueError("metadata's `copyright_year` names a year for no `© ` in its copyright")
+    if isinstance(year, bool) or not isinstance(year, int):
+        raise ValueError(f"metadata's `copyright_year` is {year!r}, not an integer")
+    assert isinstance(notice, str)
+    return notice.replace("© ", f"© {year} ", 1)
+
+
 @dataclass(frozen=True)
 class CompiledSeniorOTL:
     """The Senior layout tables as compiled bytes, keyed by tag, with the `usMaxContext` value feaLib computes for them. The font that receives the tables does not run feaLib, so it takes its OS/2 `usMaxContext` from here; engine/pipeline/compile_font.py hands Bold the tables Regular compiled this way."""
@@ -887,14 +905,11 @@ def build_font(
         "uniqueFontIdentifier": f"FontBuilder:{font_name}.{style_name}",
         "fullName": {"en": f"{font_name} {style_name}"},
         "psName": ps_name,
-        "version": f"Version {version}",
+        "version": f"Version {version:.3f}",
     }
 
-    if "copyright" in metadata:
-        copyright_str = metadata["copyright"]
-        if "© " in copyright_str:
-            year = datetime.now().year
-            copyright_str = copyright_str.replace("© ", f"© {year} ", 1)
+    copyright_str = copyright_notice(metadata)
+    if copyright_str is not None:
         name_strings["copyright"] = {"en": copyright_str}
     if "license" in metadata:
         name_strings["licenseDescription"] = {"en": metadata["license"]}

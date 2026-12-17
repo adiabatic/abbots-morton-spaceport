@@ -20,6 +20,10 @@ sha2 = { version = "0.11", default-features = false }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 # Read-back's font reader (`otf.rs`, `cff.rs`): the table directory and the layout tables are read through read-fonts, and the outlines read-back draws through its charstring evaluator; at the version the sweep crate locks, so the lock gains only crates the sweep crate's lock holds at the same versions.
 read-fonts = "0.47"
+# The font compile's tables but `CFF ` (`font_tables.rs`): head, hhea, hmtx, maxp, OS/2, name, post, cmap and gasp as owned tables, serialized with their offsets, and the font file around them, its table directory and checksums; at the release that pairs with the read-fonts above, so the lock holds one read-fonts. The compile writes `CFF ` itself (`cff_write.rs`), since no maintained crate writes CFF 1.
+write-fonts = "0.56"
+# The spec loader's YAML reader (`ams_spec::yaml`), through which the compile reads the glyph files and the glyph-name map (`font_data.rs`) under the strict YAML 1.2 rules the spec loader holds the rune files to. The spec crate's sources are already in the build's code stamps (`fingerprint.spec_crate_paths`). The library brings the rest of the spec loader with it, the four regex crates its schema check uses among them (`regex`, `regex-automata`, `regex-syntax`, `aho-corasick`), which this crate does not call.
+ams-spec = { path = "../spec-rs" }
 
 [dev-dependencies]
 # The kernel's hand-written spec dumps (`ams_kernel::index::fixtures`), which the tests settle over. The feature reaches only dev targets.

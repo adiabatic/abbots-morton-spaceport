@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and so does a change to the files outside the crate that it embeds or its tests read: the glyph-name map its pin grammar compiles in, the mini bundle's Senior, the ink comparison's other font, Departure Mono, and the letter table of doc/glyph-names.md, which the corpus build's notation is held to. The build crate links the kernel crate by path, so a kernel change runs its gate as well. The spec crate's tests read the schemas under engine/schema/, so a schema change runs its gate. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record, and the release check writes nothing. The accept's dry run is owed for the Python that runs its sweep and the two modules of the sweep crate only that sweep runs, whose own gate holds them to small fixtures and not to the live build. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
+# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and so does a change to the files outside the crate that it embeds or its tests read: the glyph-name map its pin grammar compiles in, the mini bundle's Senior, the ink comparison's other font, Departure Mono, and the letter table of doc/glyph-names.md, which the corpus build's notation is held to. The build crate links the kernel crate and the spec loader's crate by path, so a change to either runs its gate as well. The spec crate's tests read the schemas under engine/schema/, so a schema change runs its gate. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record, and the release check writes nothing. The accept's dry run is owed for the Python that runs its sweep and the two modules of the sweep crate only that sweep runs, whose own gate holds them to small fixtures and not to the live build. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
 OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("make kernel-gate", ("engine/kernel-rs/**",)),
     (
@@ -29,7 +29,7 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "doc/glyph-names.md",
         ),
     ),
-    ("make build-check", ("engine/build-rs/**", "engine/kernel-rs/**")),
+    ("make build-check", ("engine/build-rs/**", "engine/kernel-rs/**", "engine/spec-rs/**")),
     ("make spec-check", ("engine/spec-rs/**", "engine/schema/**")),
     (
         "make review-accept",

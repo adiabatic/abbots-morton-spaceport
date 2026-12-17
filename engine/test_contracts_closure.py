@@ -121,7 +121,7 @@ class TestHermeticChildren:
         assert cc.crate_child(argv) is None
 
     def test_a_crates_inputs_are_its_files_and_what_its_build_reads(self):
-        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, `uv.lock`, whose HarfBuzz pin its build script compiles, and the review app's files, which its corpus build copies from the directory its request names; the build crate's are its own and the kernel's; the spec crate's are its own and the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names without its caller reading them, and no other file under glyph_data/."""
+        """The kernel's inputs are its own files; the sweep crate's are its own, the kernel's it links, `uv.lock`, whose HarfBuzz pin its build script compiles, and the review app's files, which its corpus build copies from the directory its request names; the build crate's are its own, the kernel's and the spec crate's it links, and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry); the spec crate's are its own and the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names without its caller reading them, and no other file under glyph_data/."""
         files = {
             "engine/kernel-rs/src/engine.rs": "e",
             "engine/kernel-rs/Cargo.lock": "l",
@@ -147,7 +147,13 @@ class TestHermeticChildren:
                 "uv.lock",
                 "engine/review/static/app.js",
             },
-            "engine/build-rs/": {*kernel, "engine/build-rs/src/explain.rs"},
+            "engine/build-rs/": {
+                *kernel,
+                "engine/build-rs/src/explain.rs",
+                "engine/spec-rs/src/load.rs",
+                "glyph_data/punctuation.yaml",
+                "glyph_data/latin_letters.yaml",
+            },
             "engine/spec-rs/": {
                 "engine/spec-rs/src/load.rs",
                 "glyph_data/runes/qsPea.yaml",

@@ -277,6 +277,23 @@ class TestBump:
         assert "since release/17.007" in out
         assert _run(root, "--check", capsys=capsys)[0] == 0
 
+    def test_a_bump_sets_the_copyright_year_to_the_year_it_runs_in(self, root, capsys, monkeypatch):
+        """The metadata's `copyright_year`, which the build writes into the fonts' copyright notice, becomes the year the bump runs in, beside the version, and is left as it is when it names that year already."""
+        text = METADATA.format(version="17.007") + "  copyright: © T\n  copyright_year: 2025\n"
+        (root / "glyph_data" / "metadata.yaml").write_text(text)
+        monkeypatch.setattr(bump_version, "current_year", lambda: 2027)
+        code, out = _run(root, "minor", capsys=capsys)
+        assert code == 0, out
+        assert _files(root)["glyph_data/metadata.yaml"] == text.replace("17.007", "17.008").replace(
+            "2025", "2027"
+        )
+        assert "glyph_data/metadata.yaml: copyright_year 2025 -> 2027" in out
+        _commit(root, "17.008")
+        code, out = _run(root, "major", capsys=capsys)
+        assert code == 0, out
+        assert "copyright_year" not in out
+        assert "copyright_year: 2027\n" in _files(root)["glyph_data/metadata.yaml"]
+
     def test_major_takes_the_next_whole_number(self, root, capsys):
         assert _run(root, "major", capsys=capsys)[0] == 0
         files = _files(root)

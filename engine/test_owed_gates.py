@@ -67,7 +67,8 @@ def test_the_owed_gates_follow_the_changed_paths():
         ("make review-accept", ["engine/sweep-rs/src/window_diff.rs"]),
     ]
     assert owed_gates.owed(["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"]) == [
-        ("make spec-check", ["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"])
+        ("make build-check", ["engine/spec-rs/src/load.rs"]),
+        ("make spec-check", ["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"]),
     ]
     assert owed_gates.owed(
         ["engine/review/accept.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]

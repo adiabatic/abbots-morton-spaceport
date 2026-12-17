@@ -20,6 +20,8 @@ from engine.tools.release_fonts import Completed, FontFile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VERSION = "16.001"
+# The year the tests run the release in, which the root's metadata names as its `copyright_year`.
+YEAR = 2031
 TAG = f"release/{VERSION}"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 OTHER_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
@@ -62,12 +64,13 @@ def _font(path: Path, version: float) -> None:
 
 @pytest.fixture
 def root(tmp_path, monkeypatch) -> Path:
-    """A root that passes every file check: the metadata's version, a FONTLOG section for it, and the six fonts in site/ carrying it, with the currency check passed, since `fonts_staleness` has tests of its own below."""
+    """A root that passes every file check: the metadata's version and its copyright year, the year the release runs in, a FONTLOG section for the version, and the six fonts in site/ carrying it, with the currency check passed, since `fonts_staleness` has tests of its own below."""
     root = tmp_path / "root"
     (root / "glyph_data").mkdir(parents=True)
     (root / "glyph_data" / "metadata.yaml").write_text(
-        f"metadata:\n  font_name: Test\n  version: {VERSION}\n  units_per_em: 550\n"
+        f"metadata:\n  font_name: Test\n  version: {VERSION}\n  copyright: © T\n  copyright_year: {YEAR}\n  units_per_em: 550\n"
     )
+    monkeypatch.setattr(release_fonts, "current_year", lambda: YEAR)
     (root / "FONTLOG.md").write_text(FONTLOG)
     (root / "site").mkdir()
     for name in release_fonts.release_font_names():
@@ -290,6 +293,11 @@ REFUSALS = {
         lambda root, mp: _font(root / "site" / "AbbotsMortonSpaceportSansJunior-Bold.otf", 16.0),
         {},
         "AbbotsMortonSpaceportSansJunior-Bold.otf carries 16.000",
+    ),
+    "a copyright year other than the release's": (
+        lambda root, mp: mp.setattr(release_fonts, "current_year", lambda: YEAR + 1),
+        {},
+        f"glyph_data/metadata.yaml's copyright_year is '{YEAR}', not {YEAR + 1}, the year this release is cut in",
     ),
     "no FONTLOG heading": (
         lambda root, mp: (root / "FONTLOG.md").write_text(FONTLOG.replace(f"### {VERSION}", "### 16.002")),

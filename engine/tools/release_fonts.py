@@ -8,6 +8,7 @@ The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.
 - the working tree is not clean (an untracked file counts, since the build reads the tree), or HEAD is on no branch of origin as last fetched, so the tag would name a commit the remote does not have;
 - the six fonts in site/ are not what `make all` publishes for the tree (`fonts_staleness`): the build's Senior is not current (`build_fonts.senior_staleness`, the check `make all` builds on), site/'s Senior is not its copy, or site/'s Mono and Junior are not the bytes a build of them into a scratch directory writes. The command never builds; `make all` does;
 - a font's version (`head.fontRevision` and name ID 5, read to three decimals) is not the metadata's;
+- the metadata's `copyright_year`, the year the fonts' copyright notice names, is not the year the command runs in (`current_year`), which `make bump-minor` and `make bump-major` set it to;
 - FONTLOG.md has no `### <version>` section with text in it, read as the workflow's `awk` reads it for the release notes (`changelog_section`);
 - a published release for the tag exists, the tag is on origin, or a local tag of that name names another commit.
 
@@ -34,7 +35,7 @@ from pathlib import Path
 from engine.pipeline import build_family, fingerprint, spec_exec, spec_load
 from engine.pipeline.compile_font import FontSourceError
 from engine.tools import build_fonts
-from engine.tools.bump_version import VERSION_FORM, metadata_version
+from engine.tools.bump_version import VERSION_FORM, current_year, metadata_field, metadata_version
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FONTLOG = Path("FONTLOG.md")
@@ -322,6 +323,25 @@ def _check_fonts(release: Release, root: Path) -> None:
         release.ok(f"the fonts in site/ carry version {release.version}")
 
 
+def _check_copyright_year(release: Release, root: Path) -> None:
+    year = str(current_year())
+    try:
+        found = metadata_field(
+            (root / "glyph_data" / "metadata.yaml").read_text(encoding="utf-8"), "copyright_year"
+        )
+    except OSError:
+        found = None
+    held = found.value if found else None
+    if held == year:
+        release.ok(f"the fonts' copyright notice names {year}, the year of the release")
+        return
+    problem = f"glyph_data/metadata.yaml's copyright_year is {held!r}, not {year}, the year this release is cut in, which the fonts' copyright notice names"
+    release.refuse_release(
+        f"{problem}; set it, then run `make all`",
+        f"{problem}; a rehearsal's draft is never published",
+    )
+
+
 def _check_fontlog(release: Release, root: Path) -> None:
     assert release.version is not None
     relaxed = "; a rehearsal's draft carries a rehearsal note instead, but the run's changelog step reads the section and fails without it"
@@ -432,6 +452,7 @@ def prepare(root: Path = REPO_ROOT, runner: Runner = run_command, rehearsal: boo
         release.version = None
     _check_tree(release, runner)
     _check_fonts(release, root)
+    _check_copyright_year(release, root)
     if release.version is not None:
         _check_fontlog(release, root)
         _check_release_and_tag(release, runner)

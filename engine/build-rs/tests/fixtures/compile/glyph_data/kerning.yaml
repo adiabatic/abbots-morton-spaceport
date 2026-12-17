@@ -1,0 +1,5 @@
+kerning:
+  a-before-acute:
+    left: [A]
+    right: [acute]
+    value: -1

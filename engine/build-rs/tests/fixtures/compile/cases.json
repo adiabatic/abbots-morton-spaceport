@@ -1,0 +1,351 @@
+{
+ "runes": {
+  "format": "ams-compile-request/1",
+  "variant": "senior",
+  "glyphs": [
+   {
+    "name": "qsPea",
+    "bitmap": [
+     "#  ",
+     "#  ",
+     "#  ",
+     "###",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea",
+    "bitmap": [
+     "###",
+     " # ",
+     " # ",
+     " # ",
+     " # ",
+     " # "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea.half",
+    "bitmap": [
+     "## ",
+     " # ",
+     " # ",
+     " # ",
+     " # ",
+     " # "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea_qsOy",
+    "bitmap": [
+     "####",
+     " # #",
+     " # #",
+     " # #",
+     " ###",
+     " #  "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsOy",
+    "bitmap": [
+     "###",
+     "# #",
+     "# #",
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": -3,
+    "advance_width": null
+   },
+   {
+    "name": "qsPea.wide",
+    "bitmap": [],
+    "y_offset": 0,
+    "advance_width": 4
+   },
+   {
+    "name": "periodcentered",
+    "bitmap": [
+     "#"
+    ],
+    "y_offset": 3,
+    "advance_width": null
+   },
+   {
+    "name": "periodcentered.lowered",
+    "bitmap": [
+     "#"
+    ],
+    "y_offset": 2,
+    "advance_width": null
+   }
+  ],
+  "variation_sequences": [],
+  "glyph_files": null,
+  "glyph_names": "tests/fixtures/compile/postscript_glyph_names.yaml",
+  "layout": null,
+  "outputs": {
+   "regular": "tests/golden/compile/runes-Regular.otf",
+   "bold": "tests/golden/compile/runes-Bold.otf"
+  }
+ },
+ "full": {
+  "format": "ams-compile-request/1",
+  "variant": "senior",
+  "glyphs": [
+   {
+    "name": "qsPea",
+    "bitmap": [
+     "#  ",
+     "#  ",
+     "#  ",
+     "###",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea",
+    "bitmap": [
+     "###",
+     " # ",
+     " # ",
+     " # ",
+     " # ",
+     " # "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea.half",
+    "bitmap": [
+     "## ",
+     " # ",
+     " # ",
+     " # ",
+     " # ",
+     " # "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea_qsOy",
+    "bitmap": [
+     "####",
+     " # #",
+     " # #",
+     " # #",
+     " ###",
+     " #  "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsOy",
+    "bitmap": [
+     "###",
+     "# #",
+     "# #",
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": -3,
+    "advance_width": null
+   },
+   {
+    "name": "qsPea.wide",
+    "bitmap": [],
+    "y_offset": 0,
+    "advance_width": 4
+   },
+   {
+    "name": "periodcentered",
+    "bitmap": [
+     "#"
+    ],
+    "y_offset": 3,
+    "advance_width": null
+   },
+   {
+    "name": "periodcentered.lowered",
+    "bitmap": [
+     "#"
+    ],
+    "y_offset": 2,
+    "advance_width": null
+   }
+  ],
+  "variation_sequences": [
+   [
+    65025,
+    [
+     [
+      58962,
+      "qsTea.half"
+     ]
+    ]
+   ]
+  ],
+  "glyph_files": [
+   "tests/fixtures/compile/glyph_data/kerning.yaml",
+   "tests/fixtures/compile/glyph_data/letters.yaml",
+   "tests/fixtures/compile/glyph_data/metadata.yaml"
+  ],
+  "glyph_names": "tests/fixtures/compile/postscript_glyph_names.yaml",
+  "layout": null,
+  "outputs": {
+   "regular": "tests/golden/compile/full-Regular.otf",
+   "bold": "tests/golden/compile/full-Bold.otf"
+  }
+ },
+ "junior": {
+  "format": "ams-compile-request/1",
+  "variant": "junior",
+  "glyphs": [
+   {
+    "name": "qsPea.prop",
+    "bitmap": [
+     "#  ",
+     "#  ",
+     "#  ",
+     "###",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsPea",
+    "bitmap": [
+     "#    ",
+     "#    ",
+     "#    ",
+     "###  ",
+     "  #  ",
+     "  #  "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea.prop",
+    "bitmap": [
+     "###",
+     " # ",
+     " # ",
+     " # ",
+     " # ",
+     " # "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea",
+    "bitmap": [
+     "###  ",
+     " #   ",
+     " #   ",
+     " #   ",
+     " #   ",
+     " #   "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsTea.half.prop",
+    "bitmap": [
+     "## ",
+     " # ",
+     " # ",
+     " # ",
+     " # ",
+     " # "
+    ],
+    "y_offset": 0,
+    "advance_width": null
+   },
+   {
+    "name": "qsOy.prop",
+    "bitmap": [
+     "###",
+     "# #",
+     "# #",
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": -3,
+    "advance_width": null
+   },
+   {
+    "name": "qsOy",
+    "bitmap": [
+     "###  ",
+     "# #  ",
+     "# #  ",
+     "###  ",
+     "  #  ",
+     "  #  ",
+     "  #  ",
+     "  #  ",
+     "  #  "
+    ],
+    "y_offset": -3,
+    "advance_width": null
+   }
+  ],
+  "variation_sequences": [
+   [
+    65025,
+    [
+     [
+      58962,
+      "qsTea.half"
+     ]
+    ]
+   ]
+  ],
+  "glyph_files": [
+   "tests/fixtures/compile/glyph_data/kerning.yaml",
+   "tests/fixtures/compile/glyph_data/letters.yaml",
+   "tests/fixtures/compile/glyph_data/metadata.yaml"
+  ],
+  "glyph_names": "tests/fixtures/compile/postscript_glyph_names.yaml",
+  "layout": {
+   "copy": "tests/fixtures/compile/junior-layout.otf"
+  },
+  "outputs": {
+   "regular": "tests/golden/compile/junior-Regular.otf",
+   "bold": "tests/golden/compile/junior-Bold.otf"
+  }
+ }
+}

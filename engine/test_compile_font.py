@@ -1,6 +1,7 @@
 """Integration tests for `compile_font.build_font`. The mini font: six glyphs of four mini-spec letters and a hand-written settlement lookup compiled through `font_assembly.build_font`'s `quikscript_fea=` path, then shaped and classified. The full font: the checked-in runes' raw glyphs and variation glyphs compiled with the non-Quikscript part (`compile_font.load_font_sources`), then compared glyph for glyph with the Junior `build_family` builds from the same glyph files, and its Bold with its Regular."""
 
 import json
+import re
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -667,3 +668,60 @@ class TestSweepBinaryShapes:
         assert sweep_exec.shape(out_path, [text], features={"ss03"}) == sweep_exec.shape(out_path, [text])
         with pytest.raises(sweep_binary.SweepRunError, match="cannot read the feature tag"):
             sweep_exec.shape(out_path, [text], features={"="})
+
+
+class TestTheNameTableReadsTheMetadata:
+    """The version string and the copyright notice come from glyph_data/metadata.yaml alone: the version to three decimals, the form `bump_version` writes, and the copyright year from `copyright_year`, never the clock."""
+
+    METADATA = {
+        "font_name": "T",
+        "units_per_em": 550,
+        "pixel_size": 50,
+        "ascender": 550,
+        "descender": -150,
+        "cap_height": 400,
+        "x_height": 300,
+    }
+
+    def _names(self, **metadata: Any) -> dict[int, str]:
+        from engine.pipeline import font_assembly
+
+        glyph_data: Any = {
+            "metadata": {**self.METADATA, **metadata},
+            "glyphs": {"space": {"advance_width": 7, "bitmap": []}},
+            "kerning": {},
+        }
+        font = font_assembly.build_font(glyph_data, variant="junior")
+        try:
+            return {record.nameID: record.toUnicode() for record in font["name"].names}
+        finally:
+            font.close()
+
+    @pytest.mark.parametrize(
+        "written", ["17.009", "17.010", "17.100", "18.000", "1.000"], ids=lambda text: text
+    )
+    def test_the_version_string_is_the_version_as_bump_version_writes_it(self, written):
+        import yaml
+
+        assert self._names(version=yaml.safe_load(f"v: {written}")["v"])[5] == f"Version {written}"
+
+    def test_the_copyright_year_is_the_metadata_s(self):
+        notice = "© A, with glyphs © 2022 B"
+        names = self._names(version=1.0, copyright=notice, copyright_year=1999)
+        assert names[0] == "© 1999 A, with glyphs © 2022 B"
+        assert 0 not in self._names(version=1.0)
+        assert self._names(version=1.0, copyright="A")[0] == "A"
+
+    @pytest.mark.parametrize(
+        "metadata, message",
+        [
+            ({"copyright": "© A"}, "has no `copyright_year`"),
+            ({"copyright": "A", "copyright_year": 2026}, "names a year for no `© `"),
+            ({"copyright_year": 2026}, "names a year for no `© `"),
+            ({"copyright": "© A", "copyright_year": "2026"}, "'2026', not an integer"),
+            ({"copyright": "© A", "copyright_year": True}, "True, not an integer"),
+        ],
+    )
+    def test_a_notice_and_a_year_that_do_not_agree_are_refused(self, metadata, message):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            self._names(version=1.0, **metadata)
