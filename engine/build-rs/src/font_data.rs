@@ -44,7 +44,7 @@ pub struct Bitmap {
 
 /// One glyph record (`glyph_records.GlyphDef`): each key the record leaves out is `None`, or false for `is_mark` and empty for `kerning`.
 ///
-/// The glyph assembly ([`crate::assembly`]) reads `bitmap`, `y_offset`, `advance_width`, `top_mark_y` and `bottom_mark_y` (a composite's anchors), `base`, `top`, `bottom`, `is_mark`, `base_x_adjust` and `base_y_adjust`. The Latin `mark` and `kern` features read the rest, `top_mark_x`, `bottom_mark_x`, `mark_base_x_adjust`, `mark_base_y_adjust` and `kerning`, beside the base anchors (`font_assembly.generate_mark_fea` and `generate_kern_fea` in the Python compile); no code in this crate writes those features.
+/// The glyph assembly ([`crate::assembly`]) reads `bitmap`, `y_offset`, `advance_width`, `top_mark_y` and `bottom_mark_y` (a composite's anchors), `base`, `top`, `bottom`, `is_mark`, `base_x_adjust` and `base_y_adjust`. The Latin `mark` and `kern` features ([`crate::latin_fea`]) read the rest, `top_mark_x`, `bottom_mark_x`, `mark_base_x_adjust`, `mark_base_y_adjust` and `kerning`, beside the base anchors, `is_mark`, `y_offset`, the bitmaps' sizes and the adjustments.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GlyphDef {
     pub bitmap: Option<Bitmap>,
@@ -74,7 +74,7 @@ impl GlyphDef {
     }
 }
 
-/// One Latin kern rule: each selector the rule leaves out is `None`. The decoder's check that no rule names a rune glyph reads the selectors [`KernRule::named`] lists; the Latin `kern` feature reads every field (`font_assembly.generate_kern_fea` in the Python compile), and no code in this crate writes it.
+/// One Latin kern rule: each selector the rule leaves out is `None`. The decoder's check that no rule names a rune glyph reads the selectors [`KernRule::named`] lists; the Latin `kern` feature reads every field ([`crate::latin_fea::kern_fea`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KernRule {
     pub left: Option<Vec<String>>,

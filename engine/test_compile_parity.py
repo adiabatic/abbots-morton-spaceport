@@ -1,4 +1,4 @@
-"""The build crate's font compile (`ams-build compile`) held to the fontTools build of the same inputs through the parity harness (`engine/tools/compile_parity.py`): the pipeline's mini fixture compiled as the Python compile compiles it, runes alone and as the shipped font is with the non-Quikscript part of glyph_data/, a variation sequence and Bold, and the crate's fonts with the Python build's layout tables copied in. The harness's own comparison is held to catch what it compares. The compiler's cutover deletes this test with the harness."""
+"""The build crate's font compile (`ams-build compile`) held to the fontTools build of the same inputs through the parity harness (`engine/tools/compile_parity.py`): the pipeline's mini fixture compiled as the Python compile compiles it, runes alone and as the shipped font is with the non-Quikscript part of glyph_data/, a variation sequence and Bold, and the crate's fonts, both with the Python build's layout tables copied in and complete, their layout compiled by the crate from the same feature text. The harness's own comparison is held to catch what it compares, the layout tables' parsed content among it. The compiler's cutover deletes this test with the harness."""
 
 import dataclasses
 import json
@@ -65,13 +65,18 @@ def runes_alone(tmp_path_factory):
     glyphs = {**curs_glyphs, **run_build.namer_dot_glyphs()}
     gsub_plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
     directory = tmp_path_factory.mktemp("compile-runes")
-    reference = compile_font.build_font(
-        glyphs,
-        gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec),
-        directory / "Python.otf",
-    )
+    text = gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec)
+    reference = compile_font.build_font(glyphs, text, directory / "Python.otf")
     request, ran = _crate(glyphs, reference, directory / "Crate.otf")
-    return SimpleNamespace(reference=reference, crate=directory / "Crate.otf", request=request, ran=ran)
+    (directory / "rune.fea").write_text(text)
+    _crate(
+        glyphs,
+        compile_parity.compiled_layout(directory / "rune.fea", directory / "Complete.fea"),
+        directory / "Complete.otf",
+    )
+    return SimpleNamespace(
+        directory=directory, reference=reference, crate=directory / "Crate.otf", request=request, ran=ran
+    )
 
 
 @pytest.fixture(scope="module")
@@ -115,9 +120,14 @@ def full(tmp_path_factory):
     )
     glyphs = {**curs_glyphs, **variation.glyphs, **run_build.namer_dot_glyphs()}
     directory = tmp_path_factory.mktemp("compile-full")
+    texts = {
+        "substitution": gsub_plan.fea_text,
+        "cursive": emit_gpos.emit_curs(curs_glyphs, spec=spec),
+        "kern": emit_gpos.emit_kern(kern_plan),
+    }
     reference = compile_font.build_font(
         glyphs,
-        gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan),
+        compile_font.RuneFea(**texts),
         directory / "Python-Regular.otf",
         sources=sources,
         variation_sequences=variation.sequences,
@@ -131,7 +141,23 @@ def full(tmp_path_factory):
         sources=sources,
         sequences=variation.sequences,
     )
-    return SimpleNamespace(directory=directory, request=request, ran=ran)
+    complete_request, complete_ran = _crate(
+        glyphs,
+        compile_parity.compiled_layout(
+            compile_parity.rune_feature_files(directory, texts), directory / "Complete.fea"
+        ),
+        directory / "Complete-Regular.otf",
+        bold=directory / "Complete-Bold.otf",
+        sources=sources,
+        sequences=variation.sequences,
+    )
+    return SimpleNamespace(
+        directory=directory,
+        request=request,
+        ran=ran,
+        complete_request=complete_request,
+        complete_ran=complete_ran,
+    )
 
 
 class TestTheCrateCompilesAsFontToolsDoes:
@@ -154,6 +180,34 @@ class TestTheCrateCompilesAsFontToolsDoes:
                 "ltag table",
             }, style
             assert compile_parity.rendering_differences(reference, crate) == [], style
+
+    def test_the_complete_fonts_hold_the_python_builds_layout(self, runes_alone, full):
+        """The crate's fonts with the layout it compiles differ from the Python build only where the compiler intends: GDEF, GSUB and GPOS parse to the same content, and `usMaxContext` is the one feaLib computes. The feature file the crate writes is the Python build's sidecar byte for byte, from one text and from the emission's three."""
+        comparison = compile_parity.compare(runes_alone.reference, runes_alone.directory / "Complete.otf")
+        assert comparison.differences == []
+        assert _labels(comparison) == RUNES_ALONE_INTENDED
+        assert (runes_alone.directory / "Complete.fea").read_bytes() == (
+            runes_alone.directory / "Python.fea"
+        ).read_bytes()
+        for style in ("Regular", "Bold"):
+            reference = full.directory / f"Python-{style}.otf"
+            complete = full.directory / f"Complete-{style}.otf"
+            comparison = compile_parity.compare(reference, complete)
+            assert comparison.differences == [], style
+            assert _labels(comparison) == RUNES_ALONE_INTENDED | {
+                "cmap (0, 4) record",
+                "name (0, 4) record of name ID 19",
+                "ltag table",
+            }, style
+            assert compile_parity.rendering_differences(reference, complete) == [], style
+        assert (full.directory / "Complete.fea").read_bytes() == (
+            full.directory / "Python-Regular.fea"
+        ).read_bytes()
+        regular, bold = (
+            compile_parity.layout_tables(full.directory / f"Complete-{style}.otf")
+            for style in ("Regular", "Bold")
+        )
+        assert regular == bold and set(regular) == {"GDEF", "GSUB", "GPOS"}
 
     def test_the_answer_names_each_font_and_its_tables(self, full):
         fonts = full.ran.answer["fonts"]
@@ -246,6 +300,110 @@ class TestTheComparisonCatchesWhatItCompares:
         comparison = compile_parity.compare(runes_alone.reference, edited)
         assert any(line.startswith("CFF qsPea: path") for line in comparison.differences)
         assert compile_parity.rendering_differences(runes_alone.reference, edited) != []
+
+
+def _lookup(font, tag, kind):
+    """The first lookup of a type in a font's GSUB or GPOS, with its index."""
+    lookups = font[tag].table.LookupList.Lookup
+    index = next(index for index, lookup in enumerate(lookups) if lookup.LookupType == kind)
+    return index, lookups[index]
+
+
+def _retarget_a_chained_rule(font):
+    """Point the first record of the first chained-context lookup's first rule at another lookup."""
+
+    def records(value):
+        if hasattr(value, "SubstLookupRecord") and value.SubstLookupRecord:
+            yield value.SubstLookupRecord[0]
+        for held in vars(value).values() if hasattr(value, "__dict__") else ():
+            for item in held if isinstance(held, list) else [held]:
+                if hasattr(item, "__dict__"):
+                    yield from records(item)
+
+    record = next(records(_lookup(font, "GSUB", 6)[1].SubTable[0]))
+    record.LookupListIndex = 0 if record.LookupListIndex else 1
+
+
+def _move_cursive_anchor(font):
+    record = _lookup(font, "GPOS", 3)[1].SubTable[0].EntryExitRecord[0]
+    anchor = record.EntryAnchor or record.ExitAnchor
+    anchor.XCoordinate += 50
+
+
+def _move_feature_lookups(font):
+    record = next(
+        record
+        for record in font["GSUB"].table.FeatureList.FeatureRecord
+        if len(record.Feature.LookupListIndex) > 1
+    )
+    record.Feature.LookupListIndex.reverse()
+
+
+def _require_a_feature(font):
+    font["GSUB"].table.ScriptList.ScriptRecord[0].Script.DefaultLangSys.ReqFeatureIndex = 0
+
+
+class TestTheLayoutComparisonCatchesWhatItCompares:
+    """Each edit through fontTools to the layout the crate compiled is a difference the comparison names by table and place, and none passes."""
+
+    @pytest.mark.parametrize(
+        "edit, expected",
+        [
+            (
+                lambda font: font["GDEF"].table.GlyphClassDef.classDefs.__setitem__("qsPea", 3),
+                "GDEF<GDEF>.GlyphClassDef<ClassDef>.classDefs.qsPea: only in the candidate",
+            ),
+            (_move_feature_lookups, "GSUB features["),
+            (_require_a_feature, "GSUB scripts[0]"),
+            (lambda font: setattr(_lookup(font, "GSUB", 1)[1], "LookupFlag", 8), "GSUB lookup "),
+            (
+                lambda font: _lookup(font, "GSUB", 1)[1].SubTable[0].mapping.clear(),
+                "GSUB lookup ",
+            ),
+            (_retarget_a_chained_rule, "GSUB lookup "),
+            (_move_cursive_anchor, "GPOS lookup "),
+            (lambda font: font["GPOS"].table.LookupList.Lookup.pop(), "GPOS lookups: "),
+            (lambda font: setattr(font["OS/2"], "usMaxContext", 1), "OS/2 usMaxContext"),
+        ],
+        ids=[
+            "a glyph class",
+            "a feature's lookups reordered",
+            "a required feature",
+            "a lookup flag",
+            "a substitution dropped",
+            "a chained rule's lookup",
+            "an anchor moved",
+            "a lookup dropped",
+            "another usMaxContext",
+        ],
+    )
+    def test_an_edit_to_the_layout_is_a_difference(self, full, tmp_path, edit, expected):
+        from fontTools.ttLib import TTFont
+
+        font = TTFont(str(full.directory / "Complete-Regular.otf"))
+        edit(font)
+        edited = tmp_path / "Edited.otf"
+        font.save(str(edited))
+        comparison = compile_parity.compare(full.directory / "Python-Regular.otf", edited)
+        assert any(line.startswith(expected) for line in comparison.differences), comparison.differences
+
+    def test_a_dispatch_written_in_other_class_def_formats_is_a_difference(self, tmp_path):
+        """The dispatch's outer lookup holds its context ClassDefs as arrays (format 1), which fontTools reads as the same classes and writes back in the smaller format. So the checked-in dispatched font, saved again through fontTools, parses to the same content and is still a difference: the comparison reads the formats from the bytes."""
+        from fontTools.ttLib import TTFont
+
+        golden = compile_font.REPO_ROOT / "engine" / "build-rs" / "tests" / "golden" / "compile"
+        crate = golden / "dispatch-Regular.otf"
+        resaved = tmp_path / "Resaved.otf"
+        font = TTFont(str(crate))
+        font["GSUB"].ensureDecompiled()
+        font.save(str(resaved))
+        assert compile_parity.compare(crate, crate).differences == []
+        differences = compile_parity.compare(crate, resaved).differences
+        layout = [line for line in differences if not line.startswith("head ")]
+        assert layout and all(
+            "the chained-context subtable's format and its Coverage and ClassDef formats are (2, (" in line
+            for line in layout
+        ), differences
 
 
 def _set_notice(font, text):
@@ -421,6 +579,33 @@ def test_the_request_names_its_fields_as_compile_rs_specifies(tmp_path):
     ]
     assert request["variation_sequences"] == [[0xFE00, [[0xE650, "qsPea"]]]]
     assert json.loads(json.dumps(request)) == request
+    assert request["layout"] is None
+    copied = compile_parity.request_document(
+        "senior",
+        [],
+        variation_sequences=None,
+        glyph_files=None,
+        glyph_names=tmp_path / "names.yaml",
+        layout=tmp_path / "Other.otf",
+        regular=tmp_path / "R.otf",
+        bold=None,
+    )
+    assert copied["layout"] == {"copy": str(tmp_path / "Other.otf")}
+    files = compile_parity.rune_feature_files(tmp_path, {"substitution": "s", "cursive": "c", "kern": ""})
+    assert compile_parity.compiled_layout(files, tmp_path / "F.fea") == {
+        "compile": {
+            "features": {
+                "substitution": str(tmp_path / "substitution.fea"),
+                "cursive": str(tmp_path / "cursive.fea"),
+                "kern": None,
+            },
+            "fea": str(tmp_path / "F.fea"),
+        }
+    }
+    assert compile_parity.compiled_layout(tmp_path / "junior.fea", None) == {
+        "compile": {"features": str(tmp_path / "junior.fea"), "fea": None}
+    }
+    assert compile_parity.compiled_layout(None, None) == {"compile": {"features": None, "fea": None}}
 
 
 def test_the_compile_goldens_are_what_the_fixture_writer_writes(capsys):

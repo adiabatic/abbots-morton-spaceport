@@ -1,4 +1,4 @@
-//! `ams-build compile`: the font compile's tables but the layout. The build compiles its fonts through the Python compile (`compile_font.build_senior` for Senior, `build_family.build_mono_and_junior` for Junior), and no build runs this subcommand. It reads the runes' glyph records from its request and the font's non-Quikscript data from the files the request names ([`crate::font_data`]), assembles the glyph order, the cmap, the outlines and the metrics ([`crate::assembly`]), writes `CFF ` ([`crate::cff_write`]) and `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `name`, `post`, `cmap` and `gasp` ([`crate::font_tables`], whose docs give every field), puts the layout tables beside them as the request's `layout` gives them, and writes Regular and, when asked, Bold. `engine/tools/compile_parity.py` holds what it writes to the fontTools build of the same inputs.
+//! `ams-build compile`: the font compile. The build compiles its fonts through the Python compile (`compile_font.build_senior` for Senior, `build_family.build_mono_and_junior` for Junior), and no build runs this subcommand. It reads the runes' glyph records from its request and the font's non-Quikscript data from the files the request names ([`crate::font_data`]), assembles the glyph order, the cmap, the outlines and the metrics ([`crate::assembly`]), writes `CFF ` ([`crate::cff_write`]) and `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `name`, `post`, `cmap` and `gasp` ([`crate::font_tables`], whose docs give every field), compiles the layout tables from the font's feature file ([`crate::latin_fea`] writes the Latin features and assembles the file, [`crate::layout`] compiles it and dispatches the settlement lookup through [`crate::pack_gsub`]), and writes Regular and, when asked, Bold, both with the one layout. `engine/tools/compile_parity.py` holds what it writes to the fontTools build of the same inputs. Mono, whose layout tables are Departure Mono's, is no variant of it.
 //!
 //! # The request
 //!
@@ -9,20 +9,29 @@
 //! - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, as the glyph chain answers them for Senior and `build_family.FamilyGlyphs.sequences` holds them for Junior.
 //! - `glyph_files`: the glyph files to read, in the order they merge (`fingerprint.font_data_paths` less its last entry), or null for a Senior compile of runes alone, named by `compile_font.METADATA`; Junior takes a list.
 //! - `glyph_names`: the glyph-name map, `postscript_glyph_names.yaml`, which every compile reads.
-//! - `layout`: null for a font with no layout tables and a `usMaxContext` of 0, or `{"copy": <font>}` for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`. Regular and Bold take the same layout, as a Python build hands Bold Regular's.
-//! - `outputs`: `{"regular": <path>, "bold": <path> or null}`, two different paths.
+//! - `layout`: where the layout tables come from, one of:
+//!   - null, for a font with no layout tables and a `usMaxContext` of 0;
+//!   - `{"compile": {"features", "fea"}}`, for the tables compiled from the font's feature file: the Latin features its glyph data gives, a blank line, and the Quikscript feature code `features` names, an empty part left out, and no layout tables when both are empty. `features` is null for no Quikscript feature code; a path, for one file holding it whole, as Junior's is (`build_family.junior_fea`); or `{"substitution", "cursive", "kern"}`, the paths of the emission's three texts ([`crate::emit`]), `kern` null when no pair is kerned, which are joined as `compile_font.RuneFea.text` joins them. `fea` is the path the feature file is written at, with a newline after it, as the `.fea` sidecar beside a built font holds it, or null to write none; none is written for a font with no feature text;
+//!   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`: the parity harness's hybrid, a font whose layout another compiler made.
+//!
+//!   Regular and Bold take the same layout, as a Python build hands Bold Regular's.
+//! - `outputs`: `{"regular": <path>, "bold": <path> or null}`, two different paths, neither the feature file's.
+//!
+//! The Quikscript feature code reaches the compile as files here. A caller that holds the emission's texts in this process hands them over in memory instead ([`compile_with`] takes a [`Quikscript`]), and the request's `features` is then not read.
 //!
 //! # What it writes
 //!
-//! Every font is assembled and written in memory before either file is written, so a run that fails writes nothing. Then Regular, then Bold, each unless the file at its path holds the same bytes already, which leaves it in place, as `font_assembly._write_if_changed` does. The same request writes the same bytes on every run: no clock, no hash map's order reaches them.
+//! Every font is assembled and written in memory before any file is written, so a run that fails writes nothing. Then Regular, then Bold, then the feature file, each unless the file at its path holds the same bytes already, which leaves it in place, as `font_assembly._write_if_changed` does. The same request writes the same bytes on every run: no clock, no hash map's order reaches them.
+//!
+//! The Python compile keeps a layout base beside Senior (`Senior-Regular.layout-base.json`), so that a compile after a kern edit takes GDEF and GSUB from the font on disk and compiles GPOS alone. This compile keeps none: it compiles the layout whole on every run, which on the shipped font takes a small part of the Python compile's time (`engine/tools/compile_parity.py --measure` reports both, and the Python compile's time over its layout base).
 //!
 //! # The answer
 //!
-//! One line of compact JSON on stdout, `{"format": "ams-compile/1", "fonts": [...]}` ([`ANSWER_FORMAT`]), one entry per font written, Regular first: `{"style", "path", "glyphs", "bytes", "tables"}`, `tables` each table's `[tag, length]` in file order. With `--timings`, `[t] <stage> <secs>s` lines go to stderr after it, in the format `engine/tools/console.py` defines: `compile_read` (the request and the glyph files), `compile_assembly`, `compile_write` and `compile_total`.
+//! One line of compact JSON on stdout, `{"format": "ams-compile/1", "fonts": [...]}` ([`ANSWER_FORMAT`]), one entry per font written, Regular first: `{"style", "path", "glyphs", "bytes", "tables"}`, `tables` each table's `[tag, length]` in file order. A warning of the feature compiler goes to stderr as a `[warn] the feature text: …` line. With `--timings`, `[t] <stage> <secs>s` lines go to stderr after it, in the format `engine/tools/console.py` defines, to the millisecond: `compile_read` (the request, the glyph files and the feature files), `compile_assembly`, then for a layout it compiles `compile_feature_text` (the Latin features and the feature file), `compile_features` (the feature compiler), `compile_pack` (the dispatch and `usMaxContext`, with what the dispatch wrote after it: the lookups dispatched, their nested lookups, the rules their buckets hold, and the pieces, format-2 subtables and rules kept whole the outer and nested lookups hold) and `compile_layout_write` (the layout tables' serializer), then `compile_write` and `compile_total`.
 //!
 //! # Errors
 //!
-//! A request that is not what these docs describe, a file that cannot be read, a glyph file or glyph-name map [`crate::font_data`] refuses, a font [`crate::assembly`] refuses (with `font_assembly`'s message where it raises one), a layout font read-fonts cannot read, and a table that cannot hold what it must exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout.
+//! A request that is not what these docs describe, a file that cannot be read, a glyph file or glyph-name map [`crate::font_data`] refuses, a font [`crate::assembly`] refuses (with `font_assembly`'s message where it raises one), a Latin kern rule [`crate::latin_fea`] refuses, a feature file [`crate::layout`] refuses (its first error by line and column, where the Python compile raises feaLib's), a lookup [`crate::pack_gsub`] refuses, a layout font read-fonts cannot read, and a table that cannot hold what it must exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout.
 
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -35,6 +44,8 @@ use crate::assembly::{self, RuneGlyph, Variant};
 use crate::font_data::{self, FontSources};
 use crate::font_tables::{self, FontSpec, LAYOUT_TAGS, Layout};
 use crate::glyph_chain::{object, shape};
+use crate::latin_fea;
+use crate::layout;
 
 /// The value of every request's `format` key.
 pub const REQUEST_FORMAT: &str = "ams-compile-request/1";
@@ -53,6 +64,95 @@ const REQUEST_FIELDS: &[&str] = &[
 ];
 const GLYPH_FIELDS: &[&str] = &["name", "bitmap", "y_offset", "advance_width"];
 const OUTPUT_FIELDS: &[&str] = &["regular", "bold"];
+const COMPILE_FIELDS: &[&str] = &["features", "fea"];
+const RUNE_FEATURE_FIELDS: &[&str] = &["substitution", "cursive", "kern"];
+
+/// The files a request names for the Quikscript feature code of a layout it compiles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FeatureFiles {
+    /// No Quikscript feature code: the font compiles its Latin features alone.
+    None,
+    /// One file that holds the whole code.
+    Text(String),
+    /// The rune feature text in the emission's three texts; `kern` is `None` when no pair is kerned.
+    Rune {
+        substitution: String,
+        cursive: String,
+        kern: Option<String>,
+    },
+}
+
+/// The Quikscript feature code a font compiles after its Latin features, in memory: what [`FeatureFiles`] names, read, or what the emission holds when it hands its texts to the compile in one process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Quikscript {
+    /// None.
+    None,
+    /// One text: Junior's feature code (`build_family.junior_fea`), or a hand-written one.
+    Text(String),
+    /// The rune feature text in the emission's three texts ([`crate::emit`]), `kern` empty when no pair is kerned.
+    Rune {
+        substitution: String,
+        cursive: String,
+        kern: String,
+    },
+}
+
+impl Quikscript {
+    /// The code as one text (`compile_font.RuneFea.text` for the emission's three: the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it), or `None` for none.
+    pub fn text(&self) -> Option<String> {
+        match self {
+            Quikscript::None => None,
+            Quikscript::Text(text) => Some(text.clone()),
+            Quikscript::Rune {
+                substitution,
+                cursive,
+                kern,
+            } => {
+                let mut text = format!("{substitution}\n{cursive}");
+                if !kern.is_empty() {
+                    text.push('\n');
+                    text.push_str(kern);
+                }
+                Some(text)
+            }
+        }
+    }
+}
+
+impl FeatureFiles {
+    /// Reads the files.
+    pub fn read(&self) -> Result<Quikscript, String> {
+        let read =
+            |path: &str| std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"));
+        Ok(match self {
+            FeatureFiles::None => Quikscript::None,
+            FeatureFiles::Text(path) => Quikscript::Text(read(path)?),
+            FeatureFiles::Rune {
+                substitution,
+                cursive,
+                kern,
+            } => Quikscript::Rune {
+                substitution: read(substitution)?,
+                cursive: read(cursive)?,
+                kern: kern.as_deref().map(read).transpose()?.unwrap_or_default(),
+            },
+        })
+    }
+}
+
+/// Where a compile's fonts take their layout tables from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayoutSource {
+    /// No layout tables, and a `usMaxContext` of 0.
+    None,
+    /// The GDEF, GSUB and GPOS of the font at this path, as their bytes stand, and its `usMaxContext`.
+    Copy(String),
+    /// The tables this compile makes of the font's feature file ([`crate::layout`]), with the path the feature file is written at, if any.
+    Compile {
+        features: FeatureFiles,
+        fea: Option<String>,
+    },
+}
 
 /// One parsed request.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,8 +162,8 @@ pub struct Request {
     pub variation_sequences: Vec<(u32, Vec<(u32, String)>)>,
     pub glyph_files: Option<Vec<String>>,
     pub glyph_names: String,
-    /// The font whose layout tables the fonts take, or `None` for none.
-    pub layout_copy: Option<String>,
+    /// Where the fonts' layout tables come from.
+    pub layout: LayoutSource,
     pub regular: String,
     pub bold: Option<String>,
 }
@@ -180,11 +280,43 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
     if variant == Variant::Junior && glyph_files.is_none() {
         return Err("a junior compile names its glyph files".to_owned());
     }
-    let layout_copy = match &top["layout"] {
-        Value::Null => None,
-        layout => {
-            Some(text(&object(layout, "layout", &["copy"])?["copy"], "layout.copy")?.to_owned())
+    let layout = match &top["layout"] {
+        Value::Null => LayoutSource::None,
+        Value::Object(fields) if fields.contains_key("compile") => {
+            let compile = object(
+                &object(&top["layout"], "layout", &["compile"])?["compile"],
+                "layout.compile",
+                COMPILE_FIELDS,
+            )?;
+            let features = match &compile["features"] {
+                Value::Null => FeatureFiles::None,
+                Value::String(path) => FeatureFiles::Text(path.clone()),
+                features => {
+                    let what = "layout.compile.features";
+                    let parts = object(features, what, RUNE_FEATURE_FIELDS)?;
+                    FeatureFiles::Rune {
+                        substitution: text(
+                            &parts["substitution"],
+                            &format!("{what}.substitution"),
+                        )?
+                        .to_owned(),
+                        cursive: text(&parts["cursive"], &format!("{what}.cursive"))?.to_owned(),
+                        kern: match &parts["kern"] {
+                            Value::Null => None,
+                            kern => Some(text(kern, &format!("{what}.kern"))?.to_owned()),
+                        },
+                    }
+                }
+            };
+            let fea = match &compile["fea"] {
+                Value::Null => None,
+                fea => Some(text(fea, "layout.compile.fea")?.to_owned()),
+            };
+            LayoutSource::Compile { features, fea }
         }
+        layout => LayoutSource::Copy(
+            text(&object(layout, "layout", &["copy"])?["copy"], "layout.copy")?.to_owned(),
+        ),
     };
     let outputs = object(&top["outputs"], "outputs", OUTPUT_FIELDS)?;
     let regular = text(&outputs["regular"], "outputs.regular")?.to_owned();
@@ -195,13 +327,18 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
     if bold.as_deref() == Some(regular.as_str()) {
         return Err("outputs.regular and outputs.bold name one path".to_owned());
     }
+    if let LayoutSource::Compile { fea: Some(fea), .. } = &layout
+        && (*fea == regular || Some(fea) == bold.as_ref())
+    {
+        return Err("layout.compile.fea and a font of outputs name one path".to_owned());
+    }
     Ok(Request {
         variant,
         glyphs,
         variation_sequences,
         glyph_files,
         glyph_names: text(&top["glyph_names"], "glyph_names")?.to_owned(),
-        layout_copy,
+        layout,
         regular,
         bold,
     })
@@ -296,25 +433,45 @@ pub fn copy_layout(path: &str) -> Result<Layout, String> {
     })
 }
 
-/// The `[t]` lines a run records.
+/// The `[t]` lines a run records, each a stage, its seconds, and what follows them on its line, if anything.
 #[derive(Default)]
 pub struct Timings {
-    lines: Vec<(&'static str, f64)>,
+    lines: Vec<(&'static str, f64, String)>,
 }
 
 impl Timings {
     fn record(&mut self, label: &'static str, since: Instant) {
-        self.lines.push((label, since.elapsed().as_secs_f64()));
+        self.lines
+            .push((label, since.elapsed().as_secs_f64(), String::new()));
     }
 
-    /// The `[t] <stage> <secs>s` lines.
+    /// The `[t] <stage> <secs>s` lines, to the millisecond: most stages of a compile take less than a tenth of a second.
     pub fn text(&self) -> String {
         let mut out = String::new();
-        for (label, seconds) in &self.lines {
-            let _ = writeln!(out, "[t] {label} {seconds:.1}s");
+        for (label, seconds, tail) in &self.lines {
+            let _ = writeln!(out, "[t] {label} {seconds:.3}s{tail}");
         }
         out
     }
+}
+
+/// What the dispatch wrote, for the line of its stage: the counts [`crate::pack_gsub::Dispatched`] gives, summed over the lookups dispatched, or nothing when none was.
+fn dispatch_tail(dispatched: &[crate::pack_gsub::Dispatched]) -> String {
+    if dispatched.is_empty() {
+        return String::new();
+    }
+    let sum = |count: fn(&crate::pack_gsub::Dispatched) -> usize| -> usize {
+        dispatched.iter().map(count).sum()
+    };
+    format!(
+        " ({} dispatched, {} nested lookups, {} bucketed rules, {} pieces, {} format-2 subtables, {} kept whole)",
+        dispatched.len(),
+        sum(|lookup| lookup.nested_lookups.len()),
+        sum(|lookup| lookup.bucketed_rules),
+        sum(|lookup| lookup.outer_packed_rules + lookup.nested_packed_rules),
+        sum(|lookup| lookup.format2_subtables),
+        sum(|lookup| lookup.kept_format3),
+    )
 }
 
 /// One font written: its style, path and bytes, its glyph count, and its tables' tags and lengths in file order.
@@ -326,18 +483,39 @@ pub struct Font {
     pub tables: Vec<(Tag, usize)>,
 }
 
-/// Compiles the fonts a request asks for, in memory.
-pub fn compile(request: &Request, timings: &mut Timings) -> Result<Vec<Font>, String> {
+/// What a compile made, in memory: the fonts, Regular first; the feature file of a layout it compiled, with the path to write it at, if the request names one and the font has feature code; and the feature compiler's warnings, each one line.
+pub struct Compiled {
+    pub fonts: Vec<Font>,
+    pub fea: Option<(String, String)>,
+    pub warnings: Vec<String>,
+}
+
+/// Compiles the fonts a request asks for, in memory, reading the Quikscript feature code of a layout it compiles from the files the request names.
+pub fn compile(request: &Request, timings: &mut Timings) -> Result<Compiled, String> {
     let start = Instant::now();
+    let quikscript = match &request.layout {
+        LayoutSource::Compile { features, .. } => features.read()?,
+        _ => Quikscript::None,
+    };
+    compile_with(request, &quikscript, timings, start)
+}
+
+/// Compiles the fonts a request asks for, in memory, a layout it compiles taking `quikscript` for its Quikscript feature code and reading no file for it: the entry of a caller that holds the emission's texts in this process. `start` is when the run began reading.
+pub fn compile_with(
+    request: &Request,
+    quikscript: &Quikscript,
+    timings: &mut Timings,
+    start: Instant,
+) -> Result<Compiled, String> {
     let names = font_data::read_glyph_names(&request.glyph_names)?;
     let sources: Option<FontSources> = request
         .glyph_files
         .as_ref()
         .map(|files| font_data::read_sources(files, &names))
         .transpose()?;
-    let layout = match &request.layout_copy {
-        Some(path) => copy_layout(path)?,
-        None => Layout::default(),
+    let copied = match &request.layout {
+        LayoutSource::Copy(path) => Some(copy_layout(path)?),
+        _ => None,
     };
     timings.record("compile_read", start);
 
@@ -357,6 +535,54 @@ pub fn compile(request: &Request, timings: &mut Timings) -> Result<Vec<Font>, St
         )?);
     }
     timings.record("compile_assembly", assembling);
+
+    let mut warnings = Vec::new();
+    let mut fea = None;
+    let layout = match (&request.layout, copied) {
+        (LayoutSource::Compile { fea: fea_path, .. }, _) => {
+            let featuring = Instant::now();
+            let (metadata, data) =
+                assembly::glyph_data(request.variant, &request.glyphs, sources.as_ref());
+            let latin = latin_fea::latin_fea(
+                &assembly::proportional_records(&data),
+                sources.as_ref().map(|sources| &sources.kerning),
+                metadata.pixel_size,
+            )?;
+            let text = latin_fea::assemble(&latin, quikscript.text().as_deref());
+            timings.record("compile_feature_text", featuring);
+            match text {
+                None => Layout::default(),
+                Some(text) => {
+                    let glyph_names: Vec<&str> = assembled[0]
+                        .glyphs
+                        .iter()
+                        .map(|glyph| glyph.name.as_str())
+                        .collect();
+                    let compiled = layout::compile(&glyph_names, &text)?;
+                    timings.lines.extend([
+                        ("compile_features", compiled.stages.features, String::new()),
+                        (
+                            "compile_pack",
+                            compiled.stages.pack,
+                            dispatch_tail(&compiled.dispatched),
+                        ),
+                        (
+                            "compile_layout_write",
+                            compiled.stages.serialize,
+                            String::new(),
+                        ),
+                    ]);
+                    warnings = compiled.warnings;
+                    if let Some(path) = fea_path {
+                        fea = Some((path.clone(), format!("{text}\n")));
+                    }
+                    compiled.layout
+                }
+            }
+        }
+        (_, Some(copied)) => copied,
+        (_, None) => Layout::default(),
+    };
 
     let writing = Instant::now();
     let mut fonts = Vec::with_capacity(styles.len());
@@ -378,7 +604,11 @@ pub fn compile(request: &Request, timings: &mut Timings) -> Result<Vec<Font>, St
         });
     }
     timings.record("compile_write", writing);
-    Ok(fonts)
+    Ok(Compiled {
+        fonts,
+        fea,
+        warnings,
+    })
 }
 
 /// Writes `bytes` to `path` unless the file there holds them already.
@@ -413,19 +643,31 @@ pub fn answer(fonts: &[Font]) -> String {
     format!("{document}\n")
 }
 
-/// Runs a request: compiles the fonts, writes them, and returns the answer line.
-pub fn run(request_path: &str, timings: &mut Timings) -> Result<String, String> {
+/// What a run answers with: the answer line for stdout, and the feature compiler's warnings, each one line.
+pub struct Ran {
+    pub answer: String,
+    pub warnings: Vec<String>,
+}
+
+/// Runs a request: compiles the fonts, writes them and the feature file the request names, and returns the answer line.
+pub fn run(request_path: &str, timings: &mut Timings) -> Result<Ran, String> {
     let start = Instant::now();
     let request = parse_request(
         &std::fs::read_to_string(request_path)
             .map_err(|error| format!("{request_path}: {error}"))?,
     )?;
-    let fonts = compile(&request, timings)?;
-    for font in &fonts {
+    let compiled = compile(&request, timings)?;
+    for font in &compiled.fonts {
         write_bytes(&font.path, &font.bytes)?;
     }
+    if let Some((path, text)) = &compiled.fea {
+        write_bytes(path, text.as_bytes())?;
+    }
     timings.record("compile_total", start);
-    Ok(answer(&fonts))
+    Ok(Ran {
+        answer: answer(&compiled.fonts),
+        warnings: compiled.warnings,
+    })
 }
 
 #[cfg(test)]
@@ -462,11 +704,66 @@ mod tests {
             parsed.variation_sequences,
             vec![(0xFE00, vec![(0xE250, "qsPea".to_owned())])]
         );
-        assert_eq!(parsed.layout_copy.as_deref(), Some("font.otf"));
+        assert_eq!(parsed.layout, LayoutSource::Copy("font.otf".to_owned()));
         assert_eq!(
             (parsed.regular.as_str(), parsed.bold.as_deref()),
             ("R.otf", Some("B.otf"))
         );
+    }
+
+    /// The layout a request compiles names its Quikscript feature code as no file, one file, or the emission's three, and the feature file's place.
+    #[test]
+    fn a_request_names_the_layout_it_compiles() {
+        let layout = |layout: Value| {
+            let mut value = request();
+            value["layout"] = layout;
+            parse_request(&value.to_string()).unwrap().layout
+        };
+        assert_eq!(layout(Value::Null), LayoutSource::None);
+        assert_eq!(
+            layout(serde_json::json!({"compile": {"features": null, "fea": null}})),
+            LayoutSource::Compile {
+                features: FeatureFiles::None,
+                fea: None
+            }
+        );
+        assert_eq!(
+            layout(serde_json::json!({"compile": {"features": "j.fea", "fea": "J.fea"}})),
+            LayoutSource::Compile {
+                features: FeatureFiles::Text("j.fea".to_owned()),
+                fea: Some("J.fea".to_owned())
+            }
+        );
+        assert_eq!(
+            layout(serde_json::json!(
+                {"compile": {"features": {"substitution": "s", "cursive": "c", "kern": null}, "fea": null}}
+            )),
+            LayoutSource::Compile {
+                features: FeatureFiles::Rune {
+                    substitution: "s".to_owned(),
+                    cursive: "c".to_owned(),
+                    kern: None
+                },
+                fea: None
+            }
+        );
+    }
+
+    /// The emission's three texts join as `compile_font.RuneFea.text` joins them: a newline between the substitution and the cursive text whatever they hold, and the kern text after another only when it is not empty.
+    #[test]
+    fn the_rune_feature_text_is_its_three_texts_joined() {
+        let rune = |kern: &str| Quikscript::Rune {
+            substitution: "s\n".to_owned(),
+            cursive: "c\n".to_owned(),
+            kern: kern.to_owned(),
+        };
+        assert_eq!(rune("k\n").text().as_deref(), Some("s\n\nc\n\nk\n"));
+        assert_eq!(rune("").text().as_deref(), Some("s\n\nc\n"));
+        assert_eq!(
+            Quikscript::Text("t".to_owned()).text().as_deref(),
+            Some("t")
+        );
+        assert_eq!(Quikscript::None.text(), None);
     }
 
     #[test]
@@ -504,6 +801,31 @@ mod tests {
             refused(&|value| {
                 value.as_object_mut().unwrap().remove("layout");
             })
+            .contains("holds the fields")
+        );
+        assert!(
+            refused(&|value| value["layout"] = serde_json::json!({"compile": {"features": null}}))
+                .contains("holds the fields")
+        );
+        assert!(
+            refused(&|value| value["layout"] =
+                serde_json::json!({"compile": {"features": 3, "fea": null}}))
+            .contains("layout.compile.features")
+        );
+        assert!(
+            refused(&|value| value["layout"] = serde_json::json!(
+                {"compile": {"features": {"substitution": "s.fea", "cursive": null, "kern": null}, "fea": null}}
+            ))
+            .contains("layout.compile.features.cursive is null, not a string")
+        );
+        assert!(
+            refused(&|value| value["layout"] =
+                serde_json::json!({"compile": {"features": null, "fea": "B.otf"}}))
+            .contains("layout.compile.fea and a font of outputs name one path")
+        );
+        assert!(
+            refused(&|value| value["layout"] =
+                serde_json::json!({"compile": {"features": null, "fea": null}, "copy": "f.otf"}))
             .contains("holds the fields")
         );
         let twice = request().to_string().replacen(

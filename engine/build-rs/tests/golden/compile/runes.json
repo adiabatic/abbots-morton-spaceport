@@ -476,6 +476,11 @@
     250,
     300
    ]
+  },
+  "layout": {
+   "GSUB": null,
+   "GPOS": null,
+   "GDEF": null
   }
  },
  "Bold": {
@@ -955,6 +960,11 @@
     275,
     300
    ]
+  },
+  "layout": {
+   "GSUB": null,
+   "GPOS": null,
+   "GDEF": null
   }
  }
 }

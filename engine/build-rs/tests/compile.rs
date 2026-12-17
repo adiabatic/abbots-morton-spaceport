@@ -1,4 +1,4 @@
-//! `ams-build compile` through its command line: the fonts it writes for each case of `tests/fixtures/compile/cases.json`, byte for byte its goldens under `tests/golden/compile/`, the same bytes again on a second run, which leaves the files in place; each font read back through read-fonts against what fontTools reads in the fontTools build of the same inputs (`<case>.json` beside the goldens), with the intended differences held as intended; and the command lines and requests it refuses ([`compile`'s module docs](../src/compile.rs) specify them).
+//! `ams-build compile` through its command line: the fonts it writes for each case of `tests/fixtures/compile/cases.json`, and the feature file of a case that compiles its layout, byte for byte its goldens under `tests/golden/compile/`, the same bytes again on a second run, which leaves the files in place; each font read back through read-fonts against what fontTools reads in the fontTools build of the same inputs (`<case>.json` beside the goldens), the layout's registrations among it, with the intended differences held as intended; and the command lines, requests and feature files it refuses ([`compile`'s module docs](../src/compile.rs) specify them).
 //!
 //! `tests/fixtures/make_compile_fixtures.py` writes the cases, the goldens and the fontTools build's readings, and describes the cases; it holds the crate's fonts to the fontTools build through the parity harness (`engine/tools/compile_parity.py`) as it writes them, and `engine/test_compile_parity.py` holds the checked-in files to what it writes. A change that means to move a font's bytes writes them again with that writer.
 
@@ -35,8 +35,11 @@ fn compile(arguments: &[&str]) -> Output {
         .expect("the binary runs")
 }
 
-/// A case's request with its fonts written under `target/test-scratch/compile/<directory>/`, written beside them; the request's path and its fonts' paths.
-fn staged(case: &Value, directory: &str) -> (PathBuf, BTreeMap<&'static str, PathBuf>) {
+/// A case's request with its fonts, and the feature file of a layout it compiles, written under `target/test-scratch/compile/<directory>/`, written beside them; the request's path, its fonts' paths and its feature file's.
+fn staged(
+    case: &Value,
+    directory: &str,
+) -> (PathBuf, BTreeMap<&'static str, PathBuf>, Option<PathBuf>) {
     let out = scratch("compile", directory);
     let mut request = case.clone();
     let fonts: BTreeMap<&'static str, PathBuf> = STYLES
@@ -47,9 +50,14 @@ fn staged(case: &Value, directory: &str) -> (PathBuf, BTreeMap<&'static str, Pat
         "regular": fonts["Regular"].to_str().expect("a UTF-8 path"),
         "bold": fonts["Bold"].to_str().expect("a UTF-8 path"),
     });
+    let fea = request["layout"]["compile"]["fea"].is_string().then(|| {
+        let fea = out.join("features.fea");
+        request["layout"]["compile"]["fea"] = json!(fea.to_str().expect("a UTF-8 path"));
+        fea
+    });
     let path = out.join("request.json");
     std::fs::write(&path, request.to_string()).expect("the request is writable");
-    (path, fonts)
+    (path, fonts, fea)
 }
 
 fn run_ok(request: &Path) -> Value {
@@ -71,8 +79,16 @@ fn run_ok(request: &Path) -> Value {
 #[test]
 fn each_case_writes_its_golden_fonts_and_the_same_bytes_again() {
     for (name, case) in cases() {
-        let (request, fonts) = staged(&case, &name);
+        let (request, fonts, fea) = staged(&case, &name);
         let answer = run_ok(&request);
+        if let Some(fea) = &fea {
+            assert!(
+                std::fs::read(fea).expect("the feature file is written")
+                    == std::fs::read(manifest(&format!("tests/golden/compile/{name}.fea")))
+                        .expect("the golden is readable"),
+                "{name}: the feature file differs from its golden"
+            );
+        }
         assert_eq!(answer["format"], "ams-compile/1");
         let written = answer["fonts"].as_array().expect("a list");
         assert_eq!(written.len(), 2, "{name}");
@@ -90,24 +106,26 @@ fn each_case_writes_its_golden_fonts_and_the_same_bytes_again() {
             assert_eq!(entry["bytes"], bytes.len());
             assert_eq!(entry["path"], fonts[style].to_str().expect("UTF-8"));
         }
-        let modified: Vec<_> = STYLES
+        let written: Vec<&PathBuf> = STYLES
             .iter()
-            .map(|style| {
-                std::fs::metadata(&fonts[*style])
-                    .and_then(|meta| meta.modified())
-                    .expect("a time")
-            })
+            .map(|style| &fonts[*style])
+            .chain(&fea)
             .collect();
+        let modified = |path: &PathBuf| {
+            std::fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .expect("a time")
+        };
+        let before: Vec<_> = written.iter().map(|path| modified(path)).collect();
         std::thread::sleep(std::time::Duration::from_millis(20));
         let again = run_ok(&request);
         assert_eq!(again, answer, "{name}");
-        for (style, before) in STYLES.iter().zip(modified) {
-            let after = std::fs::metadata(&fonts[*style])
-                .and_then(|meta| meta.modified())
-                .expect("a time");
+        for (path, before) in written.iter().zip(before) {
             assert_eq!(
-                after, before,
-                "{name} {style}: a font holding the same bytes is left in place"
+                modified(path),
+                before,
+                "{name} {}: a file holding the same bytes is left in place",
+                path.display()
             );
         }
     }
@@ -503,8 +521,152 @@ fn each_font_reads_through_read_fonts_as_fonttools_reads_the_fonttools_build() {
                 held["family_name"].as_str().expect("a name"),
                 "{what}"
             );
+            assert_eq!(layout(&font, &order), want["layout"], "{what}");
         }
     }
+}
+
+/// Each lookup's type and subtable count, read from a GSUB's or GPOS's bytes: the lookup list's offset at byte 8, a lookup's offset in the list, and the lookup's first and third fields.
+fn lookups(data: &[u8]) -> Vec<(u16, u16)> {
+    let word = |at: usize| usize::from(u16::from_be_bytes([data[at], data[at + 1]]));
+    let list = word(8);
+    (0..word(list))
+        .map(|index| {
+            let lookup = list + word(list + 2 + 2 * index);
+            (word(lookup) as u16, word(lookup + 4) as u16)
+        })
+        .collect()
+}
+
+/// A font's layout registrations as `make_compile_fixtures.py` records fontTools' reading of them: each of GSUB's and GPOS's features with its lookup indices, each lookup's type and subtable count, and GDEF's glyph classes by glyph name; null for a table the font lacks.
+fn layout(font: &FontRef, order: &[String]) -> Value {
+    let registrations = |features: Vec<(String, Vec<u16>)>, tag: &[u8; 4]| {
+        let data = font.table_data(Tag::new(tag)).expect("the table");
+        json!({
+            "features": features.into_iter().map(|(tag, lookups)| json!([tag, lookups])).collect::<Vec<_>>(),
+            "lookups": lookups(data.as_bytes()).into_iter().map(|(kind, subtables)| json!([kind, subtables])).collect::<Vec<_>>(),
+        })
+    };
+    let features = |list: read_fonts::tables::layout::FeatureList| -> Vec<(String, Vec<u16>)> {
+        list.feature_records()
+            .iter()
+            .map(|record| {
+                let feature = record.feature(list.offset_data()).expect("a feature");
+                (
+                    record.feature_tag().to_string(),
+                    feature
+                        .lookup_list_indices()
+                        .iter()
+                        .map(|index| index.get())
+                        .collect(),
+                )
+            })
+            .collect()
+    };
+    let gsub = font.gsub().ok().map(|table| {
+        registrations(
+            features(table.feature_list().expect("a feature list")),
+            b"GSUB",
+        )
+    });
+    let gpos = font.gpos().ok().map(|table| {
+        registrations(
+            features(table.feature_list().expect("a feature list")),
+            b"GPOS",
+        )
+    });
+    let gdef = font.gdef().ok().and_then(|table| {
+        let classes = table.glyph_class_def()?.expect("a glyph class definition");
+        let named: BTreeMap<String, u32> = classes
+            .iter()
+            .filter(|(_, class)| *class != 0)
+            .map(|(glyph, class)| (order[glyph.to_u32() as usize].clone(), class))
+            .collect();
+        Some(json!(named))
+    });
+    json!({"GSUB": gsub, "GPOS": gpos, "GDEF": gdef})
+}
+
+/// With `--timings`, each stage is a `[t] <stage> <secs>s` line on stderr, to the millisecond, and the dispatch's stage ends with what it wrote, the counts `pack_gsub.pack_font` answers for the same lookup; a case with no layout to compile names no layout stage. A warning of the feature compiler is a `[warn]` line there, with or without `--timings`.
+#[test]
+fn timings_name_each_stage_and_what_the_dispatch_wrote() {
+    let cases = cases();
+    let timed = |case: &str, directory: &str| -> Vec<(String, String)> {
+        let (request, _, _) = staged(&cases[case], directory);
+        let output = compile(&["compile", request.to_str().expect("UTF-8"), "--timings"]);
+        assert!(output.status.success());
+        String::from_utf8(output.stderr)
+            .expect("UTF-8")
+            .lines()
+            .map(|line| {
+                let rest = line.strip_prefix("[t] ").expect("a timing line");
+                let (label, rest) = rest.split_once(' ').expect("a label");
+                let (seconds, tail) = rest.split_once('s').expect("seconds");
+                let (whole, fraction) = seconds.split_once('.').expect("a decimal");
+                assert!(
+                    whole.parse::<u32>().is_ok()
+                        && fraction.len() == 3
+                        && fraction.parse::<u32>().is_ok(),
+                    "{line}"
+                );
+                (label.to_owned(), tail.to_owned())
+            })
+            .collect()
+    };
+    let lines = timed("dispatch", "timings-dispatch");
+    let labels: Vec<&str> = lines.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "compile_read",
+            "compile_assembly",
+            "compile_feature_text",
+            "compile_features",
+            "compile_pack",
+            "compile_layout_write",
+            "compile_write",
+            "compile_total"
+        ]
+    );
+    for (label, tail) in &lines {
+        let expected = if label == "compile_pack" {
+            " (1 dispatched, 11 nested lookups, 623 bucketed rules, 1901 pieces, 87 format-2 subtables, 32 kept whole)"
+        } else {
+            ""
+        };
+        assert_eq!(tail, expected, "{label}");
+    }
+    // A warning names its line in the whole feature file, the Latin features' lines before the Quikscript code's.
+    let (warned, _, _) = {
+        let mut case = cases["junior-features"].clone();
+        let staged_features = scratch("compile", "warned-inputs").join("features.fea");
+        std::fs::write(
+            &staged_features,
+            "@pair = [qsPea qsTea];\n@pair = [qsTea qsOy];\nfeature ss01 {\n    sub @pair by A;\n} ss01;\n",
+        )
+        .expect("writable");
+        case["layout"]["compile"]["features"] = json!(staged_features.to_str().expect("UTF-8"));
+        staged(&case, "warned")
+    };
+    let output = compile(&["compile", warned.to_str().expect("UTF-8")]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("UTF-8"),
+        "[warn] the feature text: line 16, column 1, at `@pair` (`@pair = [qsTea qsOy];`): duplicate glyph class definition\n"
+    );
+    let labels: Vec<String> = timed("full", "timings-full")
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "compile_read",
+            "compile_assembly",
+            "compile_write",
+            "compile_total"
+        ]
+    );
 }
 
 fn refused(request: &Value, directory: &str) -> String {
@@ -558,6 +720,69 @@ fn what_no_font_is_made_from_is_refused() {
     let mut layout = request.clone();
     layout["layout"] = json!({"copy": "tests/fixtures/compile/postscript_glyph_names.yaml"});
     assert!(refused(&layout, "refused-layout").contains("postscript_glyph_names.yaml"));
+}
+
+/// A feature file the layout cannot be compiled from exits 1 with one line that names the cause, by the feature file's line and column where the feature compiler names one, and writes nothing, the feature file among it: a feature file that is not there, a glyph the font does not hold, a glyph class of no glyphs, and a Latin kern rule that names a glyph the font does not hold.
+#[test]
+fn a_feature_file_no_layout_is_made_from_is_refused() {
+    let cases = cases();
+    let staged_request = |directory: &str, case: &str, features: Option<&str>| {
+        let out = scratch("compile", directory);
+        let mut request = cases[case].clone();
+        request["outputs"] = json!({
+            "regular": out.join("R.otf").to_str().expect("UTF-8"),
+            "bold": null,
+        });
+        let features = features.map(|text| {
+            let staged = scratch("compile", &format!("{directory}-inputs")).join("features.fea");
+            std::fs::write(&staged, text).expect("writable");
+            json!(staged.to_str().expect("UTF-8"))
+        });
+        request["layout"] = json!({"compile": {
+            "features": features.unwrap_or(json!("tests/fixtures/compile/features/gone.fea")),
+            "fea": out.join("F.fea").to_str().expect("UTF-8"),
+        }});
+        (request, directory.to_owned())
+    };
+    let (request, directory) = staged_request("refused-no-features", "dispatch", None);
+    assert!(refused(&request, &directory).contains("features/gone.fea: "));
+    let (request, directory) = staged_request(
+        "refused-glyph",
+        "dispatch",
+        Some("feature ss01 {\n    sub qsPea by qsGone;\n} ss01;\n"),
+    );
+    assert_eq!(
+        refused(&request, &directory),
+        "ams-build: the feature text does not validate: line 2, column 18, at `qsGone` (`sub qsPea by qsGone;`): glyph not in font\n"
+    );
+    let (request, directory) = staged_request(
+        "refused-empty-class",
+        "senior",
+        Some("feature calt {\n    sub qsPea' [] by qsTea;\n} calt;\n"),
+    );
+    let message = refused(&request, &directory);
+    assert!(
+        message.contains("(`sub qsPea' [] by qsTea;`): a glyph class holds no glyph"),
+        "{message}"
+    );
+    assert!(
+        message.starts_with("ams-build: the feature text does not compile: line "),
+        "{message}"
+    );
+    let staged_files = scratch("compile", "refused-kern-rules");
+    let kerning = staged_files.join("kerning.yaml");
+    std::fs::write(
+        &kerning,
+        "kerning:\n  a-before-acute:\n    left: [A]\n    right: [acute, breve]\n    value: -1\n",
+    )
+    .expect("writable");
+    let (mut request, directory) = staged_request("refused-kern", "senior", Some(""));
+    let files = request["glyph_files"].as_array_mut().expect("a list");
+    files.push(json!(kerning.to_str().expect("UTF-8")));
+    assert_eq!(
+        refused(&request, &directory),
+        "ams-build: the Latin kern rule a-before-acute names the glyph breve in its `right`, and the font has no glyph of that name\n"
+    );
 }
 
 #[test]

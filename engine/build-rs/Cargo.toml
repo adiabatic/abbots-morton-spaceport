@@ -18,12 +18,14 @@ serde = "1"
 sha2 = { version = "0.11", default-features = false }
 # Inflate for a windows head file (`gzip.rs`, which frames the member and checks its CRC-32 itself): the pure-Rust deflate decoder the sweep crate also uses, which forbids unsafe code, with `adler2` its only dependency.
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
-# Read-back's font reader (`otf.rs`, `cff.rs`): the table directory and the layout tables are read through read-fonts, and the outlines read-back draws through its charstring evaluator; at the version the sweep crate locks, so the lock gains only crates the sweep crate's lock holds at the same versions.
-read-fonts = "0.47"
-# The font compile's tables but `CFF ` (`font_tables.rs`): head, hhea, hmtx, maxp, OS/2, name, post, cmap and gasp as owned tables, serialized with their offsets, and the font file around them, its table directory and checksums; at the release that pairs with the read-fonts above, so the lock holds one read-fonts. The compile writes `CFF ` itself (`cff_write.rs`), since no maintained crate writes CFF 1.
-write-fonts = "0.56"
+# Read-back's font reader (`otf.rs`, `cff.rs`): the table directory and the layout tables are read through read-fonts, and the outlines read-back draws through its charstring evaluator; at the release write-fonts 0.55 pairs with (below), so the lock holds one read-fonts. The sweep crate's lock holds 0.47; the two crates share no lock, and this one follows when a `fea-rs` release takes write-fonts 0.56.
+read-fonts = "0.46"
+# The font compile's tables but `CFF ` (`font_tables.rs`): head, hhea, hmtx, maxp, OS/2, name, post, cmap and gasp as owned tables, serialized with their offsets, the font file around them, its table directory and checksums, and the layout tables the feature compiler builds as its owned tables (`layout.rs`, `pack_gsub.rs`); at the release `fea-rs` 2.0.0 requires (0.55, where 0.56 differs only in its `glyf`, `gvar` and `MVAR` writers, which this crate does not use). The compile writes `CFF ` itself (`cff_write.rs`), since no maintained crate writes CFF 1.
+write-fonts = "0.55"
 # The spec loader's YAML reader (`ams_spec::yaml`), through which the compile reads the glyph files and the glyph-name map (`font_data.rs`) under the strict YAML 1.2 rules the spec loader holds the rune files to. The spec crate's sources are already in the build's code stamps (`fingerprint.spec_crate_paths`). The library brings the rest of the spec loader with it, the four regex crates its schema check uses among them (`regex`, `regex-automata`, `regex-syntax`, `aho-corasick`), which this crate does not call.
 ams-spec = { path = "../spec-rs" }
+# The feature compiler (`layout.rs`): parses, validates and compiles the font's feature file into GDEF, GSUB and GPOS as write-fonts' owned tables; the newest release on crates.io. It brings `fontdrasil` (with `icu_properties` and its data crates, which this crate does not call), `smol_str`, `ansi_term`, and `tracing-subscriber` with its dependencies, which its library links for its own command line.
+fea-rs = "2.0.0"
 
 [dev-dependencies]
 # The kernel's hand-written spec dumps (`ams_kernel::index::fixtures`), which the tests settle over. The feature reaches only dev targets.
