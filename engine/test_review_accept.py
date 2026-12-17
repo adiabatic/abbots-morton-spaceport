@@ -3,21 +3,25 @@
 The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as engine/test_review_snapshot.py builds one; the corpus is a manifest written by hand, since the accept reads only its stamp, its human units, its after font and its `tables` component. The readiness check and the reload sent to the open tabs are stubbed.
 """
 
-import functools
+import fcntl
 import gzip
 import json
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from engine.pipeline import fingerprint, fixtures, run_build
-from engine.review import accept, snapshot, status
-from engine.review.store_lock import hold_flock, holder, lock_path_for
+from engine.review import accept, accept_sweep, snapshot, status
+from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths, harfbuzz_source, store_guards, sweep_binary
@@ -78,7 +82,7 @@ def _store(root: Path, verdicts) -> None:
 def _run(root: Path, built: Path, **kwargs) -> int:
     kwargs.setdefault("readiness", lambda: READY)
     kwargs.setdefault("tell", lambda _store, _digest: False)
-    kwargs.setdefault("take", functools.partial(snapshot.take, spec=SPEC))
+    kwargs.setdefault("spec", SPEC)
     return accept.run(
         store=root / AUTOSAVE_NAME,
         corpus=root / "engine" / "out" / "review",
@@ -203,10 +207,10 @@ def test_a_current_that_names_nothing_refuses_the_accept_and_one_that_dangles_is
     assert (home / "0123456789ab").is_dir()
 
 
-def test_a_binary_that_fails_after_it_installs_the_snapshot_says_what_is_installed_and_what_to_run(
+def test_an_accept_that_fails_after_it_installs_the_snapshot_says_what_is_installed_and_what_to_run(
     repo, built, tmp_path, capsys
 ):
-    """The binary checks everything before it moves the snapshot in, so a failure before the move leaves the home as it was, and the accept says nothing was written. One after it, an answer lost once the snapshot is current, is no refusal that wrote nothing: the accept reads `current`, names the snapshot it holds and the recovery that writes the pointer and the store. Here the readiness check is the snapshot row itself (`status._snapshot_check`), which fails while `current` names another snapshot than the pointer, so the plain rerun refuses; the recovery the accept names, the remake and then the accept, is followed to the end."""
+    """The binary checks everything before it moves the snapshot in, so a take that refuses leaves the home as it was, and the accept says nothing was written. A failure after the move, here a pointer whose directory takes no new file, is no refusal that wrote nothing: the accept names the snapshot the home holds and the recovery that writes the pointer and the store. Here the readiness check is the snapshot row itself (`status._snapshot_check`), which fails while `current` names another snapshot than the pointer, so the plain rerun refuses; the recovery the accept names, the remake and then the accept, is followed to the end."""
     home = repo / "home"
     pointer = repo / snapshot.POINTER_RELATIVE
     _git(repo, "init", "-q")
@@ -224,23 +228,26 @@ def test_a_binary_that_fails_after_it_installs_the_snapshot_says_what_is_install
 
     store = (repo / AUTOSAVE_NAME).read_bytes()
     pointed = pointer.read_bytes()
-
-    def fails_before(_tables, _home):
-        raise sweep_binary.SweepRunError("the binary was killed")
-
-    assert _run(repo, edited, apply=True, take=fails_before, readiness=readiness) == 1
+    broken = tmp_path / "broken-build"
+    shutil.copytree(edited, broken)
+    (broken / "kern.tsv").unlink()
+    assert _run(repo, broken, apply=True, readiness=readiness) == 1
     out = capsys.readouterr().out
-    assert f"the sweep binary failed, and {home} is as it was" in out and "Nothing was written" in out
+    assert f"{broken} has no kern.tsv" in out and "Nothing was written" in out
+    assert snapshot.current(home) == accepted.directory
 
-    def fails_after(tables, home):
-        snapshot.take(tables, home, spec=SPEC)
-        raise sweep_binary.SweepRunError("the binary gave no answer")
-
-    assert _run(repo, edited, apply=True, take=fails_after, readiness=readiness) == 1
+    pointer.parent.chmod(0o555)
+    try:
+        assert _run(repo, edited, apply=True, readiness=readiness) == 1
+    finally:
+        pointer.parent.chmod(0o755)
     out = capsys.readouterr().out
     new = snapshot.current(home)
     assert new is not None and new != accepted.directory and accepted.directory.is_dir()
-    assert f"the sweep binary failed after it installed the snapshot {new.name}, which is current" in out
+    assert (
+        f"the snapshot {new.name} is installed and current under {home}, but review-snapshot.json is not written"
+        in out
+    )
     assert (
         f"`make review-snapshot-remake` makes the accepted snapshot {accepted.directory.name} current again, "
         f"keeping {new.name} beside it, and `make review-accept ARGS=--apply` then keeps {new.name}"
@@ -267,37 +274,27 @@ def test_a_binary_that_fails_after_it_installs_the_snapshot_says_what_is_install
 
 
 def test_a_retake_that_fails_after_it_installs_the_snapshot_runs_again_as_it_is(repo, built, capsys):
-    """A retake checks no readiness, so after a failure past its commit the same retake runs again: its take finds the snapshot it installed, keeps it and writes the pointer and the store."""
-
-    def fails_after(tables, home):
-        snapshot.take(tables, home, spec=SPEC)
-        raise sweep_binary.SweepRunError("the binary gave no answer")
-
+    """A retake checks no readiness, so after a failure past its take's install (a pointer whose directory takes no new file) the same retake runs again: its take finds the snapshot it installed, keeps it and writes the pointer and the store."""
     retake = dict(apply=True, retake=True, stamped=lambda _tables: True)
-    assert _run(repo, built, take=fails_after, **retake) == 1
+    pointer = repo / snapshot.POINTER_RELATIVE
+    pointer.parent.chmod(0o555)
+    try:
+        assert _run(repo, built, **retake) == 1
+    finally:
+        pointer.parent.chmod(0o755)
     out = capsys.readouterr().out
     current = snapshot.current(repo / "home")
-    assert current is not None
+    assert current is not None and not pointer.exists()
     assert "`make review-accept ARGS='--apply --retake'` again keeps that snapshot and writes them" in out
     assert _run(repo, built, **retake) == 0
     assert snapshot.current(repo / "home") == current
-    assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) is not None
+    assert snapshot.read_pointer(pointer) is not None
 
 
-def test_the_apply_takes_the_snapshot_writes_the_pointer_and_empties_the_store(
-    repo, built, capsys, monkeypatch
-):
-    """The apply runs beside a listening review server: it writes the empty store holding the store's lock, which the server's saves take without waiting, so a save made meanwhile gets a retryable 503, and then tells the open tabs to reload onto the empty store by the snapshot's digest."""
+def test_the_apply_takes_the_snapshot_writes_the_pointer_and_empties_the_store(repo, built, capsys):
+    """The apply takes the snapshot, writes the pointer naming it, keeps the store as found, gzipped, and writes it empty, stamped for the corpus, and then tells the open review tabs to reload onto the empty store by the snapshot's digest."""
     store = repo / AUTOSAVE_NAME
     before = store.read_bytes()
-    locked: list[bool] = []
-    write_store = accept.write_store
-
-    def write_locked(path, *args, **kwargs):
-        locked.append(holder(lock_path_for(path)) is not None)
-        return write_store(path, *args, **kwargs)
-
-    monkeypatch.setattr(accept, "write_store", write_locked)
     told: list[tuple[Path, str, list]] = []
 
     def tell(path: Path, digest: str) -> bool:
@@ -306,7 +303,6 @@ def test_the_apply_takes_the_snapshot_writes_the_pointer_and_empties_the_store(
 
     assert _run(repo, built, apply=True, tell=tell) == 0
     out = capsys.readouterr().out
-    assert locked == [True]
     current = snapshot.current(repo / "home")
     assert current is not None
     taken = snapshot.load(current)
@@ -317,6 +313,48 @@ def test_the_apply_takes_the_snapshot_writes_the_pointer_and_empties_the_store(
     assert gzip.decompress((repo / accept.KEEP / accept.KEPT_STORE).read_bytes()) == before
     assert f"the snapshot {taken.digest[:12]} is current" in out
     assert told == [(store, taken.digest[:12], [])] and "the open review tabs reload onto it" in out
+
+
+def test_the_apply_waits_for_a_writer_holding_the_store_s_lock_and_says_so(repo, built, capsys):
+    """The section takes the store's lock, which the review server holds through each save, waiting for a writer that holds it and saying so once, and writes the store only once the lock is let go."""
+    store = repo / AUTOSAVE_NAME
+    held = store_lock(store, quiet=True)
+    held.__enter__()
+    released: list[float] = []
+
+    def release() -> None:
+        released.append(time.time())
+        held.__exit__(None, None, None)
+
+    timer = threading.Timer(1.0, release)
+    timer.start()
+    try:
+        assert _run(repo, built, apply=True) == 0
+    finally:
+        timer.join()
+    out = capsys.readouterr().out
+    assert (
+        out.count(f"waiting for the verdict store's lock ({lock_path_for(store)}); another writer holds it")
+        == 1
+    )
+    assert released and store.stat().st_mtime >= released[0] - 0.05
+    assert json.loads(store.read_text(encoding="utf-8"))["verdicts"] == []
+
+
+@pytest.mark.parametrize("flags", ["dry", "apply", "retake"])
+def test_a_store_the_binary_does_not_read_refuses_the_accept_and_is_left_as_found(repo, built, capsys, flags):
+    """A store file no writer writes (here a JSON list), which the review server reads as no store, refuses the dry run, the apply and the retake alike with the binary's line, and nothing is written, so the accept never empties a store it cannot keep as found."""
+    (repo / AUTOSAVE_NAME).write_bytes(b"[]\n")
+    arguments = {
+        "dry": {},
+        "apply": {"apply": True},
+        "retake": {"apply": True, "retake": True, "stamped": lambda _tables: True},
+    }[flags]
+    assert _run(repo, built, **arguments) == 1
+    out = capsys.readouterr().out
+    assert f"the store {repo / AUTOSAVE_NAME} does not read as an ams-review-verdicts/1 store" in out
+    assert "the accept refuses a store it does not read so that it never empties one" in out
+    _untouched(repo, b"[]\n")
 
 
 def test_the_open_tabs_are_told_only_while_this_checkouts_server_listens(tmp_path, monkeypatch):
@@ -841,3 +879,814 @@ def test_a_seed_that_fails_part_way_ends_the_remake_on_one_line_and_leaves_no_st
         [path.name for path in seeded.parent.parent.iterdir()] if seeded.parent.parent.exists() else []
     )
     assert leftovers == [] or leftovers == [seeded.parent.name], leftovers
+
+
+# --- the accept that ends without its answer ---------------------------------------------
+
+STOP_WAIT_SECONDS = 20.0
+
+
+def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
+    """Run the sweep binary to its end as `subprocess.run` does, spawned holding its relink lock shared, as every spawn of it is (`sweep_binary.spawn_held`), so a build in another process never replaces it under the exec."""
+    with sweep_binary.spawn_held():
+        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
+    return subprocess.CompletedProcess(argv, process.returncode, out, err)
+
+
+ACCEPT_BUILD = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "snapshot" / "after"
+SPEC_DUMP = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "review-units" / "spec.json"
+ACCEPT_STORE = (
+    b'{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "exported_at": "S", "verdicts": [\n'
+    b'{"unit": "u-1", "verdict": "approve", "note": "", "at": "1"},\n'
+    b'{"unit": "u-2", "verdict": "approve", "note": "", "at": "1"}\n]}\n'
+)
+OLDER = [f"0000000000{index:02x}" for index in range(1, 16)]
+
+
+def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) -> dict:
+    """A checkout the accept writes into: a copy of the sweep crate's fixture build, a corpus manifest naming two human units and a store approving both. With `accepted`, the ordinary case: an accept already ran, so a snapshot is current and the pointer names it, and the build has moved on since (its `kern.tsv` edited), so the next take installs another snapshot. With `older_files`, fifteen older snapshot directories of that many files each, which the take's install prunes after its commit, beside a current one (the accepted snapshot, or with none accepted a stand-in)."""
+    shutil.copytree(ACCEPT_BUILD, root / "build")
+    (root / "engine" / "out" / "review").mkdir(parents=True)
+    (root / "engine" / "out" / "review" / "manifest.json").write_text(
+        '{"generated_at": "S", "human_unit_ids": ["u-1", "u-2"], "totals": {"units": 2}}', encoding="utf-8"
+    )
+    (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
+    places = dict(
+        store=root / AUTOSAVE_NAME,
+        corpus=root / "engine" / "out" / "review",
+        tables=root / "build",
+        home=root / "home",
+        pointer=root / "engine" / "review-snapshot.json",
+    )
+    home = root / "home"
+    if accepted:
+        request = root / "first-request.json"
+        request.write_bytes(_accept_request(places))
+        first = _run_binary(
+            [str(sweep_binary.BINARY), "accept-apply", str(request)], timeout=STOP_WAIT_SECONDS
+        )
+        assert first.returncode == 0, first.stderr
+        (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
+        shutil.rmtree(root / "var")
+        (root / "build" / "kern.tsv").write_text("# kern table, edited since the accept\n", encoding="utf-8")
+    elif older_files:
+        (home / "000000000000").mkdir(parents=True)
+        (home / "000000000000" / "snapshot.json").write_text("{}", encoding="utf-8")
+        (home / "current").write_text("000000000000\n", encoding="utf-8")
+    for name in OLDER if older_files else ():
+        (home / name).mkdir()
+        for index in range(older_files):
+            (home / name / f"f{index}").write_bytes(b"x")
+    return places
+
+
+def _accept_request(places: dict) -> bytes:
+    take = {
+        "spec": str(SPEC_DUMP),
+        "configs": list(snapshot.SETTLED_CONFIGS),
+        "source": "build",
+        "python": "3.15.2",
+    }
+    return json.dumps(accept.accept_request("apply", retake=False, swept=None, take=take, **places)).encode()
+
+
+def _until(condition, what: str) -> None:
+    deadline = time.monotonic() + STOP_WAIT_SECONDS
+    while not condition():
+        if time.monotonic() > deadline:
+            pytest.fail(f"{what} never happened")
+        time.sleep(0.0005)
+
+
+@pytest.mark.parametrize("accepted", [False, True], ids=["fresh-home", "accepted-snapshot"])
+@pytest.mark.parametrize(
+    "stop",
+    [
+        "before-the-take",
+        "during-the-take",
+        "killed-after-the-commit",
+        "stopped-after-the-commit",
+        "after-everything",
+    ],
+)
+def test_an_accept_that_ends_without_its_answer_is_read_from_disk(stop, accepted, tmp_path):
+    """Whatever ended the accept, what the caller says of it (`accept_written`) is what is on disk, read from the pointer, the store and `current` against what was there before: a stop before the take, while the binary waits for the store's lock, and one during it, while the take waits on a windows head file that is a FIFO, write nothing and exit 3; a SIGKILL after the commit, while the install prunes, leaves the snapshot current with the pointer and the store unwritten; a stop at that moment instead lets the accept finish, exit 0 with its answer; and a whole run writes everything."""
+    places = _accept_places(tmp_path, older_files=600 if "after-the-commit" in stop else 0, accepted=accepted)
+    request = tmp_path / "request.json"
+    request.write_bytes(_accept_request(places))
+    if stop == "during-the-take":
+        head = places["tables"] / "windows-default.tsv.gz.head"
+        head.unlink()
+        os.mkfifo(head)
+    before = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
+    held = store_lock(places["store"], quiet=True) if stop == "before-the-take" else None
+    if held is not None:
+        held.__enter__()
+    with sweep_binary.spawn_held():
+        process = subprocess.Popen(
+            [str(sweep_binary.BINARY), "accept-apply", str(request), "--lifeline=/dev/stdin"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    try:
+        if stop in ("before-the-take", "during-the-take"):
+            time.sleep(0.4)
+            assert process.poll() is None
+            assert process.stdin is not None
+            process.stdin.close()
+        elif "after-the-commit" in stop:
+            _until(lambda: not all((places["home"] / name).exists() for name in OLDER), "the prune")
+            if stop == "killed-after-the-commit":
+                process.kill()
+            else:
+                assert process.stdin is not None
+                process.stdin.close()
+        else:
+            process.wait(timeout=STOP_WAIT_SECONDS)
+        out, err = process.communicate(timeout=STOP_WAIT_SECONDS)
+    except BaseException:
+        process.kill()
+        raise
+    finally:
+        if held is not None:
+            held.__exit__(None, None, None)
+    expected_exit = {
+        "before-the-take": 3,
+        "during-the-take": 3,
+        "killed-after-the-commit": -9,
+        "stopped-after-the-commit": 0,
+        "after-everything": 0,
+    }[stop]
+    assert process.returncode == expected_exit, err
+    after = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
+    written = _judged(places, before, after)
+    pointer_changed = after.pointer != before.pointer
+    names_current = (
+        after.pointer is not None and after.current is not None and after.current.encode() in after.pointer
+    )
+    store_as_found = places["store"].read_bytes() == ACCEPT_STORE
+    current_moved = after.current != before.current
+    assert "None" not in written.message
+    if stop in ("before-the-take", "during-the-take"):
+        assert (pointer_changed, store_as_found, current_moved) == (False, True, False)
+        assert written.state == "none" and "are as the accept found them (it ended)" in written.message
+        assert "retake" not in written.message and "remake" not in written.message
+        assert not list(places["home"].glob(".taking-*")) if places["home"].exists() else True
+    elif stop == "killed-after-the-commit":
+        assert (pointer_changed, store_as_found, current_moved) == (False, True, True)
+        assert written.state == "part"
+        assert f"the snapshot {after.current} is current" in written.message
+        assert (
+            "review-snapshot.json is not written" in written.message
+            and "verdicts-autosave.json is as found" in written.message
+        )
+        assert (
+            f"make review-snapshot-remake` makes the accepted snapshot {before.current} current again"
+            in written.message
+        )
+    else:
+        assert (pointer_changed, names_current, store_as_found, current_moved) == (True, True, False, True)
+        assert written.state == "all" and written.digest is not None and written.digest[:12] == after.current
+        if stop == "stopped-after-the-commit":
+            assert (
+                b'"state": "accepted"' in out
+                and b"writes the pointer and the store and answers before it ends" in err
+            )
+
+
+def _judged(places: dict, before, after):
+    return accept.accept_written(
+        before,
+        after,
+        stamp="S",
+        retake=False,
+        cause="it ended",
+        store=places["store"],
+        home=places["home"],
+        pointer=places["pointer"],
+    )
+
+
+@pytest.mark.parametrize("finish", [False, True], ids=["stopped-before-the-take", "run-to-the-end"])
+def test_a_save_the_server_makes_meanwhile_is_not_taken_for_the_accept_s(finish, tmp_path):
+    """A verdict the review server saves after the caller first reads the checkout and before the binary takes the store's lock is the server's: an accept then stopped before its take wrote nothing, and the caller says the store was changed by another writer, advising nothing; one run to the end keeps the store with the new verdict as found and empties it, and is whole."""
+    places = _accept_places(tmp_path, accepted=True)
+    request = tmp_path / "request.json"
+    request.write_bytes(_accept_request(places))
+    before = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
+    saved = ACCEPT_STORE.replace(b'"note": ""', b'"note": "edited"', 1)
+    with store_lock(places["store"], quiet=True):
+        places["store"].write_bytes(saved)
+        with sweep_binary.spawn_held():
+            process = subprocess.Popen(
+                [str(sweep_binary.BINARY), "accept-apply", str(request), "--lifeline=/dev/stdin"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        assert process.stdin is not None
+        time.sleep(0.4)
+        if not finish:
+            process.stdin.close()
+    try:
+        if finish:
+            process.wait(timeout=STOP_WAIT_SECONDS)
+        process.communicate(timeout=STOP_WAIT_SECONDS)
+    except BaseException:
+        process.kill()
+        raise
+    after = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
+    written = _judged(places, before, after)
+    assert "None" not in written.message
+    if finish:
+        assert process.returncode == 0 and written.state == "all"
+        assert gzip.decompress(after.kept or b"") == saved
+    else:
+        assert process.returncode == 3 and written.state == "none"
+        assert places["store"].read_bytes() == saved and after.pointer == before.pointer
+        assert "verdicts-autosave.json was changed by another writer, not by the accept" in written.message
+        assert "retake" not in written.message and "emptied" not in written.message
+
+
+def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
+    """`accept.accept_apply` judges a binary that ends without its answer by what is on disk: nothing written is a refusal that says the checkout is as the accept found it, everything written returns the whole accept with the snapshot's digest, and part of it is a partial write naming the part, never `current` alone; each message ends with the cause, never with the lines the binary said."""
+    real_run = accept.snapshot_exec.run
+
+    def run_then(kind):
+        def run(arguments, stdin, **_options):
+            if kind != "nothing":
+                with sweep_binary.spawn_held():
+                    process = subprocess.Popen(
+                        [str(sweep_binary.BINARY), *arguments],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                assert process.stdin is not None
+                process.stdin.write(stdin)
+                process.stdin.close()
+                if kind == "part":
+                    _until(lambda: not all((home / name).exists() for name in OLDER), "the prune")
+                    process.kill()
+                process.wait(timeout=STOP_WAIT_SECONDS)
+            raise accept.snapshot_exec.SnapshotAnswerError("the answer was lost")
+
+        return run
+
+    for kind in ("nothing", "all", "part"):
+        root = tmp_path / kind
+        root.mkdir()
+        places = _accept_places(root, older_files=600 if kind == "part" else 0)
+        home = places["home"]
+        monkeypatch.setattr(accept.snapshot_exec, "run", run_then(kind))
+        arguments: dict[str, Any] = dict(
+            spec=SPEC, retake=False, swept=None, say=lambda _line: None, **places
+        )
+        if kind == "nothing":
+            with pytest.raises(accept.Refused, match="are as the accept found them") as refused:
+                accept.accept_apply(**arguments)
+            assert str(refused.value).endswith(
+                "(the sweep binary ended without its answer: the answer was lost)"
+            )
+        elif kind == "all":
+            written = accept.accept_apply(**arguments)
+            pointed = snapshot.read_pointer(places["pointer"])
+            assert written.state == "all" and pointed is not None and pointed["digest"] == written.digest
+            assert written.message.startswith("the accept is written whole: ")
+        else:
+            with pytest.raises(
+                accept.PartlyWritten,
+                match="review-snapshot.json is not written; verdicts-autosave.json is as found",
+            ):
+                accept.accept_apply(**arguments)
+        monkeypatch.setattr(accept.snapshot_exec, "run", real_run)
+
+
+# --- a Ctrl-C during the accept -------------------------------------------------------------
+
+# A process that runs `accept.run`'s `--apply` over a checkout `_stopped_checkout` made, with the readiness check, the sweep and the reload stubbed, and stops where its second argument says: in the sweep (`sweep`), or in the reload it sends the open tabs (`tell`), each saying so in the file `driver-at`; or, with `build-read`, it puts a FIFO where a windows head of the build is once the refusals before the section are clear, so the binary waits on it inside its section, before its take installs anything.
+_ACCEPT_DRIVER = """
+import os, sys, time
+from pathlib import Path
+from engine.pipeline import fixtures
+from engine.review import accept, accept_sweep
+
+root, stop_at = Path(sys.argv[1]), sys.argv[2]
+tables = root / "build"
+
+def at(where):
+    (root / "driver-at").write_text(where)
+
+def sweep(run=True):
+    if stop_at == "sweep":
+        at("sweep")
+        time.sleep(120)
+    if stop_at == "build-read":
+        head = tables / "windows-default.tsv.gz.head"
+        head.unlink()
+        os.mkfifo(head)
+    return accept_sweep.Outcome(root / "var" / "review" / "accept-sweep.json", None, swept=False)
+
+def tell(_store, _digest):
+    if stop_at == "tell":
+        at("tell")
+        time.sleep(120)
+    return False
+
+sys.exit(
+    accept.run(
+        store=root / "verdicts-autosave.json",
+        corpus=root / "engine" / "out" / "review",
+        tables=tables,
+        home=root / "home",
+        pointer=root / "engine" / "review-snapshot.json",
+        apply=True,
+        readiness=lambda: ({"checks": {"corpus": {"level": "ok", "detail": "present"}}}, True),
+        tell=tell,
+        sweep=sweep,
+        spec=fixtures.mini_spec(),
+    )
+)
+"""
+
+
+def _stopped_checkout(root: Path, *, older: int) -> dict:
+    """A checkout that already has an accepted snapshot: a copy of the sweep crate's fixture build, a corpus manifest that shows it naming two human units, and a store approving both, accepted once in this process, after which the store is approved again and the build's kern table edited, so the next accept takes another snapshot. Beside the accepted one, `older` files in each of fifteen older snapshot directories give the take's prune, after its commit, time to be stopped in."""
+    tables = root / "build"
+    shutil.copytree(ACCEPT_BUILD, tables)
+    _write_json(
+        root / "engine" / "out" / "review" / "manifest.json",
+        {
+            "generated_at": "S",
+            "human_unit_ids": ["u-1", "u-2"],
+            "totals": {"units": 2},
+            "fonts": {"after": {"sha256": fingerprint.file_sha256(tables / "Senior-Regular.otf")}},
+            "inputs_fingerprint": {"tables": snapshot.tables_stamp(tables)},
+        },
+    )
+    (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
+    places = dict(
+        store=root / AUTOSAVE_NAME,
+        corpus=root / "engine" / "out" / "review",
+        tables=tables,
+        home=root / "home",
+        pointer=root / "engine" / "review-snapshot.json",
+    )
+    unswept = accept_sweep.Outcome(root / "var" / "review" / "accept-sweep.json", None, swept=False)
+    assert (
+        accept.run(
+            store=places["store"],
+            corpus=places["corpus"],
+            tables=tables,
+            home=places["home"],
+            pointer=places["pointer"],
+            apply=True,
+            readiness=lambda: READY,
+            tell=lambda _store, _digest: False,
+            sweep=lambda run=True: unswept,
+            spec=SPEC,
+        )
+        == 0
+    )
+    (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
+    (tables / "kern.tsv").write_text("# kern table, edited since the accept\n", encoding="utf-8")
+    for name in OLDER:
+        (places["home"] / name).mkdir()
+        for index in range(older):
+            (places["home"] / name / f"f{index}").write_bytes(b"x")
+    return places
+
+
+def _group_members(group: int) -> list[tuple[int, int]]:
+    """(pid, resident bytes) of every live process in the process group `group`."""
+    listing = subprocess.run(
+        ["ps", "-A", "-o", "pid=,pgid=,rss=,stat="], capture_output=True, text=True
+    ).stdout
+    found = []
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) == 4 and int(parts[1]) == group and not parts[3].startswith("Z"):
+            found.append((int(parts[0]), int(parts[2]) * 1024))
+    return found
+
+
+def _ps_binary(group: int) -> bool:
+    listing = subprocess.run(["ps", "-A", "-o", "pgid=,command="], capture_output=True, text=True).stdout
+    return any(
+        line.split(None, 1)[0] == str(group) and "ams-sweep accept-apply" in line
+        for line in listing.splitlines()
+        if line.strip()
+    )
+
+
+@pytest.mark.parametrize("stop", ["sweep", "store-lock", "build-read", "prune", "tell"])
+def test_a_ctrl_c_ends_the_accept_saying_what_is_written(stop, tmp_path):
+    """A Ctrl-C, SIGINT to the accept's process group as a terminal sends it, reaching `accept.run` and the sweep binary beside it, on a checkout that already has an accepted snapshot, at each point an `--apply` can be stopped: in the accept's sweep, before the section; while the binary waits for the store's lock, which another writer holds; while it reads the build, holding the lock, before its take installs anything; after its take's commit, while it prunes older snapshots; and in the reload sent to the open tabs, after the section. The accept exits 130 and its last lines say what is on disk, which is what is there: nothing written for the first three, the snapshot left current and the accept the one already made; the whole accept for the last two, which the binary finishes once its commit is made. A watchdog kills the whole group past 1 GB resident or 60 s and fails the test."""
+    places = _stopped_checkout(tmp_path, older=600 if stop == "prune" else 0)
+    before = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
+    held = store_lock(places["store"], quiet=True) if stop == "store-lock" else None
+    if held is not None:
+        held.__enter__()
+    driver = subprocess.Popen(
+        [sys.executable, "-c", _ACCEPT_DRIVER, str(tmp_path), stop],
+        cwd=REPO_ROOT,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    group = driver.pid
+    killed: list[str] = []
+    started = time.monotonic()
+
+    def watch_until(condition, what: str) -> None:
+        while not condition():
+            members = _group_members(group)
+            elapsed = time.monotonic() - started
+            heavy = [pid for pid, resident in members if resident > 1 << 30]
+            if heavy or elapsed > 60:
+                killed.append(f"{what}: {'resident' if heavy else 'time'}")
+                os.killpg(group, signal.SIGKILL)
+                pytest.fail(f"the watchdog killed the accept: {killed}")
+            if driver.poll() is not None and not condition():
+                pytest.fail(f"the accept ended before {what}: {driver.communicate()}")
+            time.sleep(0.005)
+
+    try:
+        if stop in ("sweep", "tell"):
+            watch_until(lambda: (tmp_path / "driver-at").exists(), f"the {stop}")
+        elif stop in ("store-lock", "build-read"):
+            watch_until(lambda: _ps_binary(group), "the binary's start")
+            time.sleep(0.5)
+        else:
+            watch_until(lambda: not all((places["home"] / name).exists() for name in OLDER), "the prune")
+        os.killpg(group, signal.SIGINT)
+        watch_until(lambda: driver.poll() is not None, "the accept's end")
+        out, err = driver.communicate(timeout=5)
+    finally:
+        if held is not None:
+            held.__exit__(None, None, None)
+        if driver.poll() is None:
+            os.killpg(group, signal.SIGKILL)
+            driver.wait()
+    assert driver.returncode == 130, (out, err)
+    after = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
+    lines = out.strip().splitlines()
+    if stop in ("sweep", "store-lock", "build-read"):
+        assert after == before
+        if stop == "sweep":
+            assert lines[-1] == "ERROR: interrupted before the accept's section. Nothing was written."
+        else:
+            assert lines[-1] == (
+                f"ERROR: {places['home']}, review-snapshot.json and verdicts-autosave.json are as the accept found "
+                "them (interrupted). Nothing was written."
+            )
+        assert not list(places["home"].glob(".taking-*"))
+        return
+    digest = snapshot.read_pointer(places["pointer"])
+    assert digest is not None and after.current == digest["digest"][:12] != before.current
+    assert json.loads(places["store"].read_text(encoding="utf-8"))["verdicts"] == []
+    assert gzip.decompress(after.kept or b"") == ACCEPT_STORE
+    assert lines[-1].startswith("next: commit review-snapshot.json with the edit it accepts")
+    if stop == "prune":
+        assert lines[-3] == (
+            f"ERROR: the accept is written whole: the snapshot {after.current} is current under "
+            f"{places['home']} and review-snapshot.json names it; verdicts-autosave.json is emptied, kept as found at "
+            f"{places['store'].parent / accept.KEEP / accept.KEPT_STORE} (interrupted)."
+        )
+        assert lines[-2] == (
+            "no open review tab is told to reload onto it: this checkout's review server does not listen, or did "
+            "not take it"
+        )
+    else:
+        assert lines[-2] == (
+            f"ERROR: interrupted after the accept was written whole: the snapshot {after.current} is current and "
+            "review-snapshot.json names it; verdicts-autosave.json is empty; the open review tabs may not be told "
+            "to reload onto it."
+        )
+
+
+# --- a save that reaches the store after the accept emptied it --------------------------------
+
+
+def _save_after_the_accept(store: Path, human: list[str], stamp: str) -> None:
+    """A tab's save, sent again after the accept's lock turned it away, reaching the store the accept has just emptied, through the review server's locked save path."""
+    from engine.review.serve import DELTA_FORMAT, receive_autosave_locked
+    from engine.review.verdict_store import ServedCorpus, VerdictStore
+
+    delta = {
+        "format": DELTA_FORMAT,
+        "manifest_generated_at": stamp,
+        "sets": [
+            {"unit": human[0], "verdict": "reject", "note": "after the accept", "at": "2026-12-17T23:59:59Z"}
+        ],
+    }
+    status_code, reply = receive_autosave_locked(
+        VerdictStore(store), json.dumps(delta).encode(), lambda: ServedCorpus(stamp, frozenset(human))
+    )
+    assert status_code == 200, reply
+
+
+@pytest.mark.parametrize("ending", ["answer-lost", "ctrl-c"])
+def test_an_accept_written_whole_stays_whole_when_a_save_reaches_the_store_before_it_is_judged(
+    ending, repo, built, capsys, monkeypatch
+):
+    """The binary writes the whole accept, and then, before the caller reads what is on disk, a tab's save reaches the emptied store: the caller is held there, between the binary's end and its reading, with the answer lost or a Ctrl-C. The store no longer reads as empty, but the copy the accept kept changed in this run and unpacks to the store as it was found, so the accept is judged whole, says a save has reached the store since, and advises nothing that would rewrite the kept copy, which still holds the verdicts the accept took."""
+    store = repo / AUTOSAVE_NAME
+    found = store.read_bytes()
+    real_run = accept.snapshot_exec.run
+
+    def run_then_save(arguments, stdin, **options):
+        ran = real_run(arguments, stdin, **options)
+        if arguments[0] == "accept-apply" and options.get("lifeline"):
+            _save_after_the_accept(store, HUMAN, STAMP)
+            if ending == "ctrl-c":
+                raise KeyboardInterrupt
+            raise accept.snapshot_exec.SnapshotAnswerError("accept-apply answered other than one line")
+        return ran
+
+    monkeypatch.setattr(accept.snapshot_exec, "run", run_then_save)
+    told: list[str] = []
+    code = _run(repo, built, apply=True, tell=lambda _store, digest: told.append(digest) or True)
+    out = capsys.readouterr().out
+    current = snapshot.current(repo / "home")
+    assert current is not None
+    pointed = snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE)
+    assert pointed is not None and pointed["digest"][:12] == current.name
+    assert gzip.decompress((repo / accept.KEEP / accept.KEPT_STORE).read_bytes()) == found
+    assert [record["note"] for record in json.loads(store.read_text(encoding="utf-8"))["verdicts"]] == [
+        "after the accept"
+    ]
+    assert "retake" not in out and "remake" not in out and "Nothing was written" not in out
+    assert "is emptied, kept as found at" in out and "and a save has reached it since" in out
+    assert told == [current.name]
+    if ending == "answer-lost":
+        assert code == 0
+        assert (
+            "(the sweep binary ended without its answer: accept-apply answered other than one line)." in out
+        )
+        assert (
+            "verdicts-autosave.json is emptied, and a save has reached it since; the open review tabs reload onto it"
+            in out
+        )
+    else:
+        assert code == 130
+        assert "ERROR: the accept is written whole: " in out and "(interrupted)." in out
+        assert "the open review tabs reload onto it" in out
+
+
+def test_a_partial_accept_whose_kept_copy_is_new_advises_setting_it_aside_before_any_retake():
+    """A pointer written and a store not seen empty, with a kept copy that changed in this run but is not the store as it was before (a save reached the store before the binary took its lock, and another after), is judged in part; the copy then holds the verdicts the accept took, so the remedy says to set it aside first and that an accept run again, the retake among them, replaces it."""
+    found = b'{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "exported_at": "S", "verdicts": [\n{"unit": "u-1", "verdict": "approve", "note": "", "at": "1"}\n]}\n'
+    taken = found.replace(b'"at": "1"', b'"at": "2"')
+    since = b'{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "exported_at": "T", "verdicts": [\n{"unit": "u-2", "verdict": "reject", "note": "", "at": "3"}\n]}\n'
+    pointer = json.dumps(
+        {
+            "format": "ams-review-snapshot-pointer/1",
+            "snapshot_format": snapshot.SNAPSHOT_FORMAT,
+            "digest": "a" * 64,
+            "taken_at": "t",
+            "python": None,
+        }
+    ).encode()
+    before = accept.Held("bbbbbbbbbbbb", None, found, None)
+    after = accept.Held("aaaaaaaaaaaa", pointer, since, gzip.compress(taken))
+    written = accept.accept_written(
+        before,
+        after,
+        store=Path("/r/verdicts-autosave.json"),
+        home=Path("/r/home"),
+        pointer=Path("/r/engine/review-snapshot.json"),
+        stamp="S",
+        retake=False,
+        cause="interrupted",
+    )
+    assert written.state == "part"
+    assert (
+        "/r/var/keep/review-accept/store.json.gz holds the store the accept found, with the verdicts it took: copy it aside before anything else"
+        in written.message
+    )
+    assert "`make review-accept ARGS='--apply --retake'` among them, replaces it" in written.message
+
+
+def _no_cargo(**_options) -> None:
+    pytest.fail("the dry run ran cargo")
+
+
+def _require_current_recording(monkeypatch, held: list[bool]) -> None:
+    """Make `require_current` record whether this process holds the sweep binary's relink lock shared while it reads the stamp, then answer as it does. The lock's own enters and exits are counted, so no probe of the lock file disturbs a test running beside this one."""
+    holding: list[int] = []
+
+    class Counted(sweep_binary._RelinkLock):
+        def __enter__(self):
+            entered = super().__enter__()
+            holding.append(self._mode)
+            return entered
+
+        def __exit__(self, *exc) -> None:
+            holding.remove(self._mode)
+            super().__exit__(*exc)
+
+    real = sweep_binary.require_current
+
+    def recording() -> None:
+        held.append(fcntl.LOCK_SH in holding)
+        real()
+
+    monkeypatch.setattr(sweep_binary, "_RelinkLock", Counted)
+    monkeypatch.setattr(sweep_binary, "require_current", recording)
+
+
+def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_refusals(
+    repo, built, capsys, monkeypatch
+):
+    """A dry run builds nothing, as a fresh process runs it (no build yet in the process). It reads the binary's stamp holding the relink lock shared, as the land does. With the binary current it reads the store and plans the writes in it and runs no cargo. With the binary stale, the sources having moved since its build, it runs no binary and no cargo: it lists no writes, gives the refusals before the store's in the base's order, a pass holding the pass lock among them, then says it cannot read the store or list the writes and names `make sweep-build`, and exits 1, writing nothing."""
+    monkeypatch.setattr(sweep_binary, "_BUILT", False)
+    monkeypatch.setattr(sweep_binary, "cargo_build", _no_cargo)
+    before = (repo / AUTOSAVE_NAME).read_bytes()
+    locked: list[bool] = []
+    _require_current_recording(monkeypatch, locked)
+    assert _run(repo, built) == 0
+    assert "--apply would:\n  run the accept's sweep" in capsys.readouterr().out
+    assert locked and all(locked)
+    locked.clear()
+
+    monkeypatch.setattr(sweep_binary, "_BUILT", False)
+    monkeypatch.setattr(
+        sweep_binary, "sources_digest", lambda root=None: "the sources as edited since the build"
+    )
+    monkeypatch.setattr(
+        accept.snapshot_exec, "run", lambda *_arguments, **_options: pytest.fail("the dry run ran the binary")
+    )
+    with hold_flock(store_guards.pass_lock_path_for(repo / AUTOSAVE_NAME)):
+        assert _run(repo, built) == 1
+        held = store_guards.pass_refusal(repo / AUTOSAVE_NAME)
+    assert locked == [True]
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines == [
+        "--apply would:",
+        "  (not listed: the dry run builds nothing, and the sweep binary that reads the store and plans the writes is stale)",
+        f"ERROR: --apply would refuse: {held}.",
+        f"ERROR: the dry run cannot read the store or list the writes: the sweep binary at {sweep_binary.BINARY} is not the one its sources build; run `make sweep-build`; a dry run builds nothing.",
+        "dry run: nothing written; `make review-accept ARGS=--apply` writes the accept",
+    ]
+    _untouched(repo, before)
+
+
+def test_a_binary_that_fails_its_first_run_ends_the_apply_on_one_line(repo, built, capsys, monkeypatch):
+    """A binary that builds but fails its first run, as one Gatekeeper stops does, ends `--apply` (here a retake, which runs no sweep before the section) on one line saying the home is as it was, as a binary that does not build does, and nothing is written."""
+
+    def first_run_fails() -> None:
+        raise sweep_binary.SweepRunError("the sweep binary exited -9 on its first run: ")
+
+    monkeypatch.setattr(sweep_binary, "ensure_built", first_run_fails)
+    before = (repo / AUTOSAVE_NAME).read_bytes()
+    assert _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True) == 1
+    out = capsys.readouterr().out.splitlines()[-1] + "\n"
+    assert out == (
+        f"ERROR: the sweep binary failed, and {repo / 'home'} is as it was: the sweep binary exited -9 on its first "
+        "run:. Nothing was written.\n"
+    )
+    _untouched(repo, before)
+
+
+def test_a_retake_after_an_accept_that_died_before_it_emptied_the_store_is_judged_by_what_the_files_hold(
+    repo, built, capsys, monkeypatch
+):
+    """An accept that died between keeping the store and emptying it leaves the kept copy and the pointer written and the store as found. The retake it advises keeps the same bytes, so the kept copy does not change in this run, and empties the store; with its answer lost and a tab's save reaching the store before the caller reads it, the accept is judged whole by what the files hold, the kept copy unpacking to the store as this run found it and the store holding none of its verdicts: no "nothing was written", no other writer blamed, and no advice that rewrites the kept copy."""
+    store = repo / AUTOSAVE_NAME
+    found = store.read_bytes()
+    assert _run(repo, built, apply=True) == 0
+    kept_path = repo / accept.KEEP / accept.KEPT_STORE
+    kept = kept_path.read_bytes()
+    store.write_bytes(found)
+    real_run = accept.snapshot_exec.run
+
+    def run_then_save(arguments, stdin, **options):
+        ran = real_run(arguments, stdin, **options)
+        if arguments[0] == "accept-apply" and options.get("lifeline"):
+            _save_after_the_accept(store, HUMAN, STAMP)
+            raise accept.snapshot_exec.SnapshotAnswerError("accept-apply answered other than one line")
+        return ran
+
+    monkeypatch.setattr(accept.snapshot_exec, "run", run_then_save)
+    capsys.readouterr()
+    assert _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True) == 0
+    out = capsys.readouterr().out
+    assert kept_path.read_bytes() == kept and gzip.decompress(kept) == found
+    assert "the accept is written whole: " in out and "and a save has reached it since" in out
+    assert "Nothing was written" not in out and "another writer" not in out
+    assert "--retake'`" not in out and "remake" not in out
+
+
+def _judged_from(before: accept.Held, after: accept.Held, *, retake: bool = False) -> accept.Written:
+    return accept.accept_written(
+        before,
+        after,
+        store=Path("/r/verdicts-autosave.json"),
+        home=Path("/r/home"),
+        pointer=Path("/r/engine/review-snapshot.json"),
+        stamp="S",
+        retake=retake,
+        cause="interrupted",
+    )
+
+
+def _store_bytes(records: list[tuple[str, str, str]], exported: str = "t") -> bytes:
+    return json.dumps(
+        {
+            "format": "ams-review-verdicts/1",
+            "manifest_generated_at": "S",
+            "exported_at": exported,
+            "verdicts": [
+                {"unit": unit, "verdict": verdict, "note": "", "at": at} for unit, verdict, at in records
+            ],
+        }
+    ).encode()
+
+
+def _pointer_bytes(digest: str) -> bytes:
+    return json.dumps(
+        {
+            "format": "ams-review-snapshot-pointer/1",
+            "snapshot_format": snapshot.SNAPSHOT_FORMAT,
+            "digest": digest,
+            "taken_at": "t",
+            "python": None,
+        }
+    ).encode()
+
+
+def test_what_an_accept_wrote_is_judged_by_what_the_files_hold_and_no_advice_rewrites_the_kept_copy_unannounced():
+    """The sequences around a store the accept emptied, read from the files alone. Whole: an accept whose store a save reached since; a retake after an accept that died between the kept copy and the empty store, with a save since or without; a retake over a store found empty, with a save since. Not emptied, with advice that sets the kept copy aside before anything that replaces it and names the next step: an accept that died between the kept copy and the empty store, and one whose emptied store a tab refilled with every verdict it had. Nothing written: a tab cleared one verdict meanwhile, beside a kept copy of the same store from a run before."""
+    old, new = "1" * 64, "2" * 64
+    full = _store_bytes([(f"u-{index}", "approve", "a") for index in range(30)])
+    one = _store_bytes([("u-7", "reject", "b")], "t3")
+    less = _store_bytes([(f"u-{index}", "approve", "a") for index in range(29)], "t4")
+    empty = _store_bytes([], "t1")
+    whole = [
+        (
+            "a save since",
+            accept.Held(old[:12], _pointer_bytes(old), full, gzip.compress(b"older")),
+            accept.Held(new[:12], _pointer_bytes(new), one, gzip.compress(full)),
+            True,
+        ),
+        (
+            "a retake after a died accept, a save since",
+            accept.Held(new[:12], _pointer_bytes(new), full, gzip.compress(full)),
+            accept.Held(new[:12], _pointer_bytes(new), one, gzip.compress(full)),
+            True,
+        ),
+        (
+            "a retake after a died accept",
+            accept.Held(new[:12], _pointer_bytes(new), full, gzip.compress(full)),
+            accept.Held(new[:12], _pointer_bytes(new), empty, gzip.compress(full)),
+            False,
+        ),
+        (
+            "a retake over an empty store, a save since",
+            accept.Held(old[:12], _pointer_bytes(old), _store_bytes([], "t0"), gzip.compress(full)),
+            accept.Held(new[:12], _pointer_bytes(new), one, gzip.compress(_store_bytes([], "t0"))),
+            True,
+        ),
+    ]
+    for label, before, after, since in whole:
+        written = _judged_from(before, after, retake=True)
+        assert (written.state, written.saved_since) == ("all", since), label
+        assert "retake" not in written.message and "another writer" not in written.message, label
+    for label, before, after in [
+        (
+            "an accept that died before it emptied the store",
+            accept.Held(old[:12], _pointer_bytes(old), full, gzip.compress(b"older")),
+            accept.Held(new[:12], _pointer_bytes(new), full, gzip.compress(full)),
+        ),
+        (
+            "a tab refilled the emptied store",
+            accept.Held(old[:12], _pointer_bytes(old), full, gzip.compress(b"older")),
+            accept.Held(
+                new[:12],
+                _pointer_bytes(new),
+                _store_bytes([(f"u-{index}", "approve", "a") for index in range(30)], "t9"),
+                gzip.compress(full),
+            ),
+        ),
+    ]:
+        written = _judged_from(before, after)
+        assert written.state == "part", label
+        assert "copy it aside before anything else" in written.message, label
+        assert written.message.index("copy it aside") < written.message.index(
+            "then `make review-accept ARGS='--apply --retake'` writes the rest"
+        ), label
+    written = _judged_from(
+        accept.Held(new[:12], _pointer_bytes(new), full, gzip.compress(full)),
+        accept.Held(new[:12], _pointer_bytes(new), less, gzip.compress(full)),
+    )
+    assert written.state != "all" and not written.saved_since

@@ -1,6 +1,6 @@
 """Accept the table-diff corpus's changes, and remake the accepted snapshot on a machine without it.
 
-The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the accept sweep's record (below), and exits 1 when `--apply` would refuse. Its refusals, each with nothing written but that record, in this order:
+The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the accept sweep's record (below), and exits 1 when `--apply` would refuse. It builds nothing: it reads the store and plans the writes in the sweep binary (`accept_plan`), and with a binary that is not the one its sources build it says so in their place, naming `make sweep-build`, and exits 1. Its refusals, each with nothing written but that record, in this order:
 
 - the corpus under engine/out/review has no manifest that reads;
 - `make verdict-ready`'s blocking checks fail (`store_guards.readiness_refusal`), among them the snapshot row and the freshness of the corpus against the sources;
@@ -11,12 +11,14 @@ The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make 
 
 Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs, in one process of the sweep binary: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/sweep-rs/src/window_diff.rs`), then the shaping of those witnesses beside the corpus build's candidates, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. `--retake` skips the sweep with the verdict checks.
 
-`--apply`, holding the pass lock and then the store's lock (`landing.locked`, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503), checks the verdicts again, then:
+`--apply`, holding the pass lock, runs the section that holds the store's lock in the sweep binary (`ams-sweep accept-apply`, which the module doc of `engine/sweep-rs/src/accept_apply.rs` specifies, through `accept_apply`), with a lifeline. It takes the store's lock, waiting for it, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503; it checks the verdicts again, then:
 
-1. takes a snapshot of engine/out/build (`snapshot.take`, which the sweep binary runs, into a staging directory under var/keep/review-snapshot renamed into place, keeping the snapshot it replaces as the previous one);
-2. writes the tracked pointer, engine/review-snapshot.json, naming it (`snapshot.write_pointer`), which goes into the commit with the edit it accepts, so the commit that last changed the pointer is the one the snapshot stands for (`snapshot.pointer_commit`);
-3. keeps the store as found, gzipped, at var/keep/review-accept/store.json.gz, replacing the one the last accept kept, and writes an empty store stamped for the served corpus (`verdict_store.write_store`);
+1. takes a snapshot of engine/out/build into a staging directory under var/keep/review-snapshot renamed into place, keeping the snapshot it replaces as the previous one;
+2. writes the tracked pointer, engine/review-snapshot.json, naming it, which goes into the commit with the edit it accepts, so the commit that last changed the pointer is the one the snapshot stands for (`snapshot.pointer_commit`);
+3. keeps the store as found, gzipped, at var/keep/review-accept/store.json.gz, replacing the one the last accept kept, and writes an empty store stamped for the served corpus;
 4. tells the open review tabs, when this checkout's review server listens (`store_guards.serves`), to reload onto the empty store (`ams:store/<snapshot digest>` through livereload's /forcereload, `review_server.force_reload`), so none goes on showing the verdicts the accept consumed.
+
+The dry run reads the store and plans those writes in the binary too (`accept_plan`). A store the binary does not read, which the review server reads as no store, is refused, dry run, `--apply` and `--retake` alike, so the accept never empties a store it cannot keep as found. A stop before the binary's take installs the snapshot writes nothing, and one after it lets the binary write the pointer and the store before it ends. A binary that ends without its answer is judged by what is on disk (`accept_written`): nothing written, all of it, or part of it, for which the accept names what to run. A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written.
 
 `--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), so the snapshot is of this tree's build, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them.
 
@@ -37,8 +39,9 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -48,15 +51,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.pipeline import fingerprint  # noqa: E402
-from engine.review import landing, snapshot  # noqa: E402
+from engine.review import snapshot, snapshot_exec  # noqa: E402
 from engine.review.store_lock import LockBusy, holder  # noqa: E402
-from engine.review.verdict_store import (  # noqa: E402
-    AUTOSAVE_NAME,
-    MalformedStore,
-    latest_by_unit,
-    read_store_document,
-    write_store,
-)
+from engine.review.verdict_store import AUTOSAVE_NAME, latest_by_unit, parse_autosave_payload  # noqa: E402
 from engine.tools import harfbuzz_source, store_guards, sweep_binary  # noqa: E402
 
 if TYPE_CHECKING:
@@ -67,8 +64,12 @@ KEPT_STORE = "store.json.gz"
 REMAKE_WORK = ROOT / "var" / "cycle" / "snapshot-remake"
 REMAKE_CARGO_TARGET = ROOT / "engine" / "kernel-rs" / "target" / "snapshot-remake"
 RETAKE_REMEDY = "make review-accept ARGS='--apply --retake'"
-# The verdicts that stand between a human unit and the accept: a blank (no record) counts too, and so does a skip.
-OPEN_VERDICTS = ("skip", "reject", "neither")
+# The `format` values of the sweep binary's accept-apply request and its two answers (`engine/sweep-rs/src/accept_apply.rs`).
+ACCEPT_REQUEST_FORMAT = "ams-accept-apply-request/1"
+ACCEPT_PLAN_FORMAT = "ams-accept-plan/1"
+ACCEPT_APPLY_FORMAT = "ams-accept-apply/1"
+# The line a whole accept ends with.
+_NEXT_LINE = "next: commit {pointer} with the edit it accepts, and run `make artifact-cycle`, which builds the corpus against the new snapshot"
 
 
 class Refused(RuntimeError):
@@ -110,136 +111,6 @@ def match_refusal(manifest: Mapping, tables: Path) -> str | None:
     return None
 
 
-@dataclass(frozen=True)
-class Standing:
-    """The store as the accept reads it against the corpus: its bytes (None with no store file), the corpus's human unit ids, and each human unit's verdict, None for a blank."""
-
-    raw: bytes | None
-    human: frozenset[str]
-    verdicts: Mapping[str, str | None]
-
-    def units(self, verdict: str | None) -> list[str]:
-        return sorted(unit for unit, found in self.verdicts.items() if found == verdict)
-
-    def refusal(self) -> str | None:
-        """Why the corpus's changes cannot be accepted as the store stands, or None: every human unit holds a verdict, and none is a skip, a reject or a neither."""
-        parts = [
-            f"{len(units):,} {label}"
-            for label, units in (
-                ("blank", self.units(None)),
-                *((verdict, self.units(verdict)) for verdict in OPEN_VERDICTS),
-            )
-            if units
-        ]
-        if not parts:
-            return None
-        return (
-            f"of the corpus's {len(self.human):,} human units, {', '.join(parts)}: verdict every unit, "
-            "approving, finding either fine or calling identical, before the accept, or fix what was rejected and "
-            "run `make artifact-cycle` first"
-        )
-
-
-def read_standing(store: Path, human: frozenset[str], raw: bytes | None = None) -> Standing:
-    """Read the store, or its bytes `raw`, as `Standing`, refusing one that does not read or holds a record the carry refuses (`verdict_store.read_store_document`)."""
-    if raw is None:
-        try:
-            raw = Path(store).read_bytes()
-        except FileNotFoundError:
-            raw = None
-    document = None
-    if raw is not None:
-        try:
-            document = read_store_document(raw, f"the store {store}")
-        except MalformedStore as malformed:
-            raise Refused(str(malformed)) from None
-    records = latest_by_unit(document["verdicts"]) if document is not None else {}
-    verdicts = {unit: (records.get(unit) or {}).get("verdict") for unit in human}
-    return Standing(raw, human, verdicts)
-
-
-def human_units(manifest: Mapping) -> frozenset[str]:
-    ids = manifest.get("human_unit_ids")
-    return frozenset(unit for unit in ids if isinstance(unit, str)) if isinstance(ids, list) else frozenset()
-
-
-def span_line(manifest: Mapping | None, standing: Standing | None, root: Path) -> str:
-    """What a retake accepts unreviewed: every change since the commit the old snapshot stands for, and the corpus's counts when it reads."""
-    since = "an unknown commit (no snapshot this checkout reads is current)"
-    if manifest is not None:
-        from engine.review import status
-
-        since = status.baseline_since(manifest, root)
-    line = f"--retake accepts unreviewed every change since {since}"
-    if manifest is not None and standing is not None:
-        units = (manifest.get("totals") or {}).get("units")
-        open_units = sum(1 for verdict in standing.verdicts.values() if verdict in (None, *OPEN_VERDICTS))
-        line += f": the corpus lists {units} changes, {len(standing.human):,} of them human units, {open_units:,} not accepted"
-    return line
-
-
-def sweep_line(swept: Outcome | None, retake: bool) -> str:
-    """The plan's line for the accept's sweep: what its record for these inputs found, that it runs once the refusals clear, or that `--retake` skips it. `swept` is the sweep's `accept_sweep.Outcome`, None when it did not run and no record answers for the inputs."""
-    if retake:
-        return "skip the accept's sweep, as --retake skips the verdict checks"
-    if swept is None or swept.record is None:
-        return "run the accept's sweep once the refusals below clear, and refuse while it finds a change the corpus does not show"
-    from engine.review import accept_sweep
-
-    return (
-        f"take the accept sweep's record {swept.path.name}, which found {accept_sweep.summary(swept.record)}"
-    )
-
-
-def plan_lines(
-    store: Path,
-    tables: Path,
-    home: Path,
-    pointer: Path,
-    standing: Standing | None,
-    stamp: str | None,
-    sweep: str | None = None,
-    named: snapshot.Current | None = None,
-) -> list[str]:
-    """What `--apply` checks and writes, in its order: `sweep` is the accept sweep's line (`sweep_line`), and `named` what `current` under `home` names (`snapshot.read_current`), None when it names nothing."""
-    records = sum(1 for verdict in (standing.verdicts.values() if standing else ()) if verdict is not None)
-    if named is not None and named.prunes:
-        kept = f", and keep {named.name} as the previous one"
-    elif named is not None and named.dangling:
-        kept = f", and delete no other snapshot, since the current one, {named.name}, is gone"
-    elif named is not None:
-        kept = ", and delete no other snapshot, since none is current"
-    else:
-        kept = ""
-    return [
-        *([sweep] if sweep else []),
-        f"take a snapshot of {tables} (tables {snapshot.tables_stamp(tables)}) into {home}, make it current"
-        + kept,
-        f"write {pointer} naming it",
-        (
-            f"keep {store.name} as found at {store.parent / KEEP / KEPT_STORE}"
-            if standing is not None and standing.raw is not None
-            else f"keep no store ({store.name} does not exist)"
-        ),
-        f"write an empty {store.name} stamped for the corpus {stamp}, dropping its {records:,} verdicts on the corpus's human units",
-        "tell the open review tabs to reload onto the empty store, when this checkout's review server listens",
-    ]
-
-
-def _write_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
-
-
-def _clear_store(store: Path, stamp: str, raw: bytes | None) -> None:
-    """Keep the store as found and write the empty store stamped `stamp`. The caller holds the store's lock."""
-    if raw is not None:
-        _write_atomic(store.parent / KEEP / KEPT_STORE, gzip.compress(raw, compresslevel=6, mtime=0))
-    write_store(store, stamp, {}, {})
-
-
 def tell_open_tabs(store: Path, digest: str) -> bool:
     """Tell the tabs open on this checkout's review server, when it listens and may write `store` (`store_guards.serves`), to reload onto the store the accept emptied (`ams:store/<digest>`, `review_server.force_reload`), and return whether the server took it."""
     from engine.tools.review_server import force_reload
@@ -261,6 +132,377 @@ def default_sweep(*, store: Path, tables: Path, home: Path, run: bool = True) ->
     return accept_sweep.ensure(store=store, tables=tables, home=home, run=run)
 
 
+# --- the section in the sweep binary ---------------------------------------------------
+
+
+class Interrupted(KeyboardInterrupt):
+    """A Ctrl-C that ended the accept's section, carrying what `accept_written` judged is on disk once the binary beside it had ended."""
+
+    def __init__(self, written: Written) -> None:
+        super().__init__(written.state)
+        self.written = written
+
+
+def git_facts(repo_root: Path) -> dict:
+    """What git says of the tracked pointer under `repo_root`: the last commit that changed it (`snapshot.last_pointer_commit`) and the digest the pointer at that commit names (`snapshot.pointer_at`), each None when there is none or it does not read."""
+    commit = snapshot.last_pointer_commit(Path(repo_root))
+    digest = None
+    if commit is not None:
+        try:
+            digest = snapshot.pointer_at(commit, Path(repo_root)).get("digest")
+        except snapshot.SnapshotError:
+            digest = None
+    return {"commit": commit, "digest": digest if isinstance(digest, str) else None}
+
+
+def accept_request(
+    mode: str,
+    *,
+    store: Path,
+    corpus: Path,
+    tables: Path,
+    home: Path,
+    pointer: Path,
+    retake: bool,
+    swept: Outcome | None,
+    take: dict | None = None,
+) -> dict:
+    """The sweep binary's request for the accept's section (`mode` `apply`) or the dry run's reading of the store (`plan`), `ACCEPT_REQUEST_FORMAT`, which the module doc of `engine/sweep-rs/src/accept_apply.rs` specifies; `swept` is the accept's sweep's `accept_sweep.Outcome`, or None. Git is asked only for a retake, whose span line names the commit the old snapshot stands for."""
+    return {
+        "format": ACCEPT_REQUEST_FORMAT,
+        "mode": mode,
+        "store": str(store),
+        "corpus": str(corpus),
+        "tables": str(tables),
+        "home": str(home),
+        "pointer": str(pointer),
+        "retake": retake,
+        "git": git_facts(Path(store).parent) if retake else {"commit": None, "digest": None},
+        "sweep": None if swept is None else {"path": str(swept.path), "record": swept.record},
+        "take": take,
+    }
+
+
+def accept_plan(
+    *, store: Path, corpus: Path, tables: Path, home: Path, pointer: Path, retake: bool, swept: Outcome | None
+) -> dict:
+    """The dry run's reading of the store and its plan of `--apply`'s writes, in the sweep binary (`ams-sweep accept-apply` in plan mode, without the store's lock): `{refusal, span, lines}`, the store's or the verdicts' refusal, a retake's span line, and the plan's lines. It builds nothing: a binary that is not the one its sources build raises `sweep_binary.SweepStaleError`, and one a build holds raises `SweepBusyError`."""
+    request = accept_request(
+        "plan",
+        store=store,
+        corpus=corpus,
+        tables=tables,
+        home=home,
+        pointer=pointer,
+        retake=retake,
+        swept=swept,
+    )
+    ran = snapshot_exec.run(["accept-apply", "-"], json.dumps(request).encode(), lifeline=False, build=False)
+    return snapshot_exec.answer(
+        ran.stdout, "accept-apply", frozenset({"format", "refusal", "span", "lines"}), ACCEPT_PLAN_FORMAT
+    )
+
+
+def _say_to(say: Callable[[str], None]) -> Callable[[str], None]:
+    """Route a line the binary says: a line of the take's (`snapshot: `) to stderr, as the snapshot's warnings go, and every other to `say`."""
+
+    def routed(line: str) -> None:
+        if line.startswith("snapshot: "):
+            print(line, file=sys.stderr, flush=True)
+        else:
+            say(line)
+
+    return routed
+
+
+@dataclass(frozen=True)
+class Held:
+    """What a checkout holds of an accept's writes (`held_now`): the snapshot directory `current` names, None for none or a `current` that does not read, and the bytes of the pointer, the store and the store the last accept kept (`KEEP` / `KEPT_STORE` beside the store), None for no file."""
+
+    current: str | None
+    pointer: bytes | None
+    store: bytes | None
+    kept: bytes | None
+
+
+def held_now(*, store: Path, home: Path, pointer: Path) -> Held:
+    """What the checkout holds of an accept's writes now."""
+    try:
+        named = snapshot.read_current(Path(home)).name
+    except snapshot.SnapshotError:
+        named = None
+
+    def read(path: Path) -> bytes | None:
+        try:
+            return Path(path).read_bytes()
+        except OSError:
+            return None
+
+    return Held(named, read(pointer), read(store), read(Path(store).parent / KEEP / KEPT_STORE))
+
+
+@dataclass(frozen=True)
+class Written:
+    """What an accept wrote (`accept_written`): `state` is `none`, `all` or `part`; `digest` the snapshot the pointer names when this accept wrote it; `message` what is on disk, for a partial write what to run, and last why the accept was judged from disk, empty for an accept the binary answered for; and `saved_since`, for a whole accept, whether a save has reached the emptied store since."""
+
+    state: str
+    digest: str | None
+    message: str
+    saved_since: bool = False
+
+
+def _pointer_digest(raw: bytes | None, pointer: Path) -> str | None:
+    if raw is None:
+        return None
+    try:
+        return snapshot.parse_pointer(raw.decode("utf-8"), str(pointer))["digest"]
+    except snapshot.SnapshotError, UnicodeDecodeError:
+        return None
+
+
+def _empty_for(raw: bytes | None, stamp: object) -> bool:
+    """Whether the store's bytes read as the empty store an accept writes for the corpus stamped `stamp`: no verdict and no tombstone."""
+    if raw is None or not isinstance(stamp, str):
+        return False
+    try:
+        document = parse_autosave_payload(raw)
+    except ValueError:
+        return False
+    return (
+        document is not None
+        and document["manifest_generated_at"] == stamp
+        and document["verdicts"] == []
+        and not document.get("cleared")
+    )
+
+
+def _verdicts_in(raw: bytes | None) -> dict[str, tuple] | None:
+    """The store's latest record by unit as `(verdict, note, at)`, or None for no store or one that does not read."""
+    try:
+        document = parse_autosave_payload(raw) if raw is not None else None
+    except ValueError:
+        return None
+    if document is None:
+        return None
+    return {
+        unit: (record.get("verdict"), record.get("note") or "", record.get("at"))
+        for unit, record in latest_by_unit(document["verdicts"]).items()
+    }
+
+
+def _kept_as(kept: bytes | None, found: bytes | None) -> bool:
+    """Whether the kept copy's bytes unpack to `found`, the store as the accept found it."""
+    if kept is None or found is None:
+        return False
+    try:
+        return gzip.decompress(kept) == found
+    except OSError, EOFError:
+        return False
+
+
+def accept_written(
+    before: Held,
+    after: Held,
+    *,
+    store: Path,
+    home: Path,
+    pointer: Path,
+    stamp: object,
+    retake: bool,
+    cause: str,
+) -> Written:
+    """What an accept wrote, judged by what each of its writes is now, never by whether a file merely differs from before nor from `current` alone; `before` is what the checkout held before the binary started, `after` what it holds now.
+
+    The snapshot counts as installed when `current` moved to it, or when the pointer changed and names the snapshot `current` names; the pointer as written when its content changed to name that snapshot. The store counts as kept and emptied by what the files hold: when the copy the accept keeps of it (`KEEP` / `KEPT_STORE`) changed or the store did, and the store reads as the empty store this accept writes for the corpus stamped `stamp`; or when the kept copy unpacks to the store as this run found it and the store holds none of the verdicts it held then, as they were: the accept kept it and emptied it, and a save has reached it since (`saved_since`), as a tab's save that met the accept's lock and was sent again does. That holds whether this run wrote the kept copy or a run before it kept the same bytes and died before it emptied the store, which a retake then empties; a store that still holds a verdict it was found with, one a save cleared or one a tab sent again, is not judged emptied, and a store found empty counts only when this run wrote the kept copy. The accept is whole when the store is emptied and the pointer names the snapshot `current` names, which an accept of the snapshot already accepted leaves with neither of them changed. A store that changed otherwise was changed by another writer, the review server's save, and is said to be.
+
+    The message leads with what is on disk, then for a partial write what to run, then in parentheses `cause`, why the accept was judged from disk. Nothing written gives a message that says the home, the pointer and the store are as the accept found them, which its caller follows with its own line that nothing was written. Every remedy that runs an accept again says that it replaces the kept copy, and once this accept has kept the store it found, none is advised before that copy is set aside, since it is then the only copy of the verdicts the accept took.
+    """
+    store_name = Path(store).name
+    pointer_name = Path(pointer).name
+    kept = Path(store).parent / KEEP / KEPT_STORE
+    after_digest = _pointer_digest(after.pointer, Path(pointer))
+    pointer_changed = after.pointer != before.pointer
+    names_current = (
+        after_digest is not None
+        and after.current is not None
+        and after_digest[: snapshot.DIGEST_NAME_LENGTH] == after.current
+    )
+    installed = (
+        after.current
+        if after.current is not None
+        and (after.current != before.current or (pointer_changed and names_current))
+        else None
+    )
+    pointed = installed is not None and pointer_changed and names_current
+    kept_changed = after.kept is not None and after.kept != before.kept
+    found_verdicts = _verdicts_in(before.store) or {}
+    now_verdicts = _verdicts_in(after.store) or {}
+    saved_since = (
+        _kept_as(after.kept, before.store)
+        and after.store != before.store
+        and not _empty_for(after.store, stamp)
+        and (bool(found_verdicts) or kept_changed)
+        and all(now_verdicts.get(unit) != verdict for unit, verdict in found_verdicts.items())
+    )
+    emptied = saved_since or (
+        _empty_for(after.store, stamp)
+        and after.kept is not None
+        and (kept_changed or after.store != before.store)
+    )
+    if emptied:
+        store_said = f"{store_name} is emptied, kept as found at {kept}" + (
+            ", and a save has reached it since" if saved_since else ""
+        )
+    elif after.store == before.store:
+        store_said = f"{store_name} is as found"
+    else:
+        store_said = f"{store_name} was changed by another writer meanwhile, not by the accept"
+    if installed is None and not pointed and not emptied:
+        if after.store == before.store:
+            message = f"{home}, {pointer_name} and {store_name} are as the accept found them ({cause})"
+        else:
+            message = f"{home} and {pointer_name} are as the accept found them, and {store_name} was changed by another writer, not by the accept ({cause})"
+        return Written("none", None, message)
+    if emptied and names_current:
+        return Written(
+            "all",
+            after_digest,
+            f"the accept is written whole: the snapshot {after.current} is current under {home} and {pointer_name} names it; {store_said} ({cause})",
+            saved_since,
+        )
+    snapshot_said = (
+        f"the snapshot {installed} is current under {home}"
+        if installed is not None
+        else f"no snapshot is newly current under {home}"
+    )
+    replacing = f"keeping {store_name} as found at {kept} in place of the copy there"
+    if kept_changed and not emptied:
+        recovery = (
+            f"{kept} holds the store the accept found, with the verdicts it took: copy it aside before anything else, "
+            f"since an accept run again, `make review-accept ARGS='--apply --retake'` among them, replaces it, {replacing}; "
+            f"then `make review-accept ARGS='--apply --retake'` writes the rest and empties {store_name}"
+        )
+    elif not pointed and installed is not None:
+        if retake:
+            recovery = f"`make review-accept ARGS='--apply --retake'` again keeps that snapshot and writes the rest, {replacing}"
+        else:
+            accepted = (
+                f"the accepted snapshot {before.current}" if before.current else "the accepted snapshot"
+            )
+            recovery = (
+                f"`make review-snapshot-remake` makes {accepted} current again, keeping {installed} beside it, and "
+                f"`make review-accept ARGS=--apply` then keeps {installed} and writes the rest, {replacing}"
+            )
+    elif pointed and not emptied:
+        recovery = (
+            f"`make review-accept ARGS='--apply --retake'` writes the rest, {replacing}, and empties it"
+        )
+    else:
+        recovery = "look at the home, the pointer and the store before running the accept again"
+    message = (
+        f"the accept is written in part: {snapshot_said}; "
+        f"{pointer_name} {'names it' if pointed else 'is not written'}; {store_said}; {recovery} ({cause})"
+    )
+    return Written("part", after_digest if pointed else None, message)
+
+
+def _cause_of(error: Exception) -> str:
+    """The first clause of a binary's failure, without the lines it said: `the sweep binary exited -9 on accept-apply`, not the plan lines that follow it."""
+    first = str(error).strip().splitlines()[0] if str(error).strip() else type(error).__name__
+    return first.split(": ", 1)[0]
+
+
+def accept_apply(
+    *,
+    spec=None,
+    repo_root: Path = snapshot.REPO_ROOT,
+    configs: Sequence[str] = snapshot.SETTLED_CONFIGS,
+    say: Callable[[str], None] = print,
+    now: str | None = None,
+    store: Path,
+    corpus: Path,
+    tables: Path,
+    home: Path,
+    pointer: Path,
+    retake: bool,
+    swept: Outcome | None,
+) -> Written:
+    """Run the accept's section in the sweep binary (`ams-sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it, and `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
+    places = dict(store=store, home=home, pointer=pointer)
+    with tempfile.TemporaryDirectory(prefix="accept-apply-spec-") as scratch:
+        try:
+            spec_path = snapshot_exec.write_spec(spec, Path(repo_root), Path(scratch) / "spec.json")
+        except snapshot_exec.Refused as refusal:
+            raise Refused(str(refusal)) from None
+        take = {
+            "spec": str(spec_path),
+            "configs": list(configs),
+            "source": snapshot._relative(Path(tables), Path(repo_root)),
+            "python": platform.python_version(),
+        }
+        request = accept_request(
+            "apply",
+            store=store,
+            corpus=corpus,
+            tables=tables,
+            home=home,
+            pointer=pointer,
+            retake=retake,
+            swept=swept,
+            take=take,
+        )
+        try:
+            sweep_binary.ensure_built()
+        except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+            said = "; ".join(line.strip() for line in str(error).splitlines() if line.strip())
+            raise Refused(f"the sweep binary failed, and {home} is as it was: {said}") from None
+        try:
+            stamp = read_corpus(corpus).get("generated_at")
+        except Refused:
+            stamp = None
+        before = held_now(**places)
+
+        def judged(cause: str) -> Written:
+            return accept_written(
+                before, held_now(**places), stamp=stamp, retake=retake, cause=cause, **places
+            )
+
+        try:
+            ran = snapshot_exec.run(
+                ["accept-apply", "-", *([f"--now={now}"] if now else [])],
+                json.dumps(request).encode(),
+                lifeline=True,
+                say=_say_to(say),
+            )
+            found = snapshot_exec.answer(
+                ran.stdout,
+                "accept-apply",
+                frozenset({"format", "state", "digest", "message"}),
+                ACCEPT_APPLY_FORMAT,
+            )
+        except snapshot_exec.Refused as refusal:
+            raise Refused(str(refusal)) from None
+        except sweep_binary.SweepRunError as error:
+            return _whole(judged(f"the sweep binary ended without its answer: {_cause_of(error)}"))
+        except KeyboardInterrupt:
+            raise Interrupted(judged("interrupted")) from None
+    if found["state"] == "accepted" and isinstance(found["digest"], str):
+        return Written("all", found["digest"], "")
+    if found["state"] == "partly-written" and isinstance(found["message"], str):
+        raise PartlyWritten(found["message"])
+    return _whole(judged("the sweep binary answered in another form than its own"))
+
+
+def _whole(written: Written) -> Written:
+    """An accept judged whole, or the refusal or partial write a judgment of less is."""
+    if written.state == "none":
+        raise Refused(written.message)
+    if written.state == "part":
+        raise PartlyWritten(written.message)
+    assert written.digest is not None
+    return written
+
+
 def run(
     *,
     store: Path,
@@ -272,11 +514,11 @@ def run(
     retake: bool = False,
     readiness: Callable[[], tuple[dict, bool]] | None = None,
     stamped: Callable[[Path], bool] = tables_current,
-    take: Callable[..., snapshot.Snapshot] = snapshot.take,
     tell: Callable[[Path, str], bool] = tell_open_tabs,
     sweep: Callable[..., Outcome] | None = None,
+    spec=None,
 ) -> int:
-    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp (the retake's check), `take` takes the snapshot, `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), and `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs."""
+    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp (the retake's check), `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs, and `spec` is the spec the take reads, this checkout's store when None. The store's reading and the section that holds its lock run in the sweep binary (`accept_plan`, `accept_apply`). A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written."""
     if sweep is None:
         sweep = functools.partial(default_sweep, store=store, tables=tables, home=home)
     if readiness is None:
@@ -291,13 +533,11 @@ def run(
             autosave_path=store,
         )
     refusals: list[str] = []
-    manifest: dict | None = None
     try:
         manifest = read_corpus(corpus)
     except Refused as refused:
         print(f"ERROR: {refused}. Nothing was written.")
         return 1
-    human = human_units(manifest)
     stamp = manifest.get("generated_at")
     if retake:
         if not stamped(tables):
@@ -321,28 +561,52 @@ def run(
         refusals.append(str(error))
     swept: Outcome | None = None
     if not apply:
+        unbuilt = None
+        with sweep_binary.spawn_held():
+            try:
+                sweep_binary.require_current()
+            except sweep_binary.SweepStaleError as error:
+                unbuilt = str(error)
+        if unbuilt is None:
+            sweep_binary.adopt_parent_build()
         if holder(store_guards.pass_lock_path_for(store)) is not None:
             refusals.append(store_guards.pass_refusal(store))
-        if not retake and named is not None:
+        if not retake and named is not None and unbuilt is None:
             swept, refusal = _dry_sweep(sweep, store, manifest, blocked=bool(refusals))
             if refusal is not None:
                 refusals.append(refusal)
-        standing: Standing | None = None
-        try:
-            standing = read_standing(store, human)
-            if not retake and (verdicts := standing.refusal()) is not None:
-                refusals.append(verdicts)
-        except Refused as refused:
-            refusals.append(str(refused))
-        if retake:
-            print(span_line(manifest, standing, store.parent))
+        planned = {"refusal": None, "span": None, "lines": []}
+        if unbuilt is None:
+            try:
+                planned = accept_plan(
+                    store=store,
+                    corpus=corpus,
+                    tables=tables,
+                    home=home,
+                    pointer=pointer,
+                    retake=retake,
+                    swept=swept,
+                )
+            except (snapshot_exec.Refused, sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+                print(f"ERROR: the sweep binary failed: {error}. Nothing was written.")
+                return 1
+        if planned["refusal"] is not None:
+            refusals.append(planned["refusal"])
+        if retake and planned["span"] is not None:
+            print(planned["span"])
         print("--apply would:")
-        for line in plan_lines(
-            store, tables, home, pointer, standing, stamp, sweep_line(swept, retake), named
-        ):
+        for line in planned["lines"]:
             print(f"  {line}")
+        if unbuilt is not None:
+            print(
+                "  (not listed: the dry run builds nothing, and the sweep binary that reads the store and plans the writes is stale)"
+            )
         for refusal in refusals:
             print(f"ERROR: --apply would refuse: {refusal}.")
+        if unbuilt is not None:
+            print(
+                f"ERROR: the dry run cannot read the store or list the writes: {unbuilt}; a dry run builds nothing."
+            )
         wrote = swept is not None and swept.swept
         print(
             "dry run: nothing written"
@@ -353,7 +617,7 @@ def run(
             )
             + "; `make review-accept ARGS=--apply` writes the accept"
         )
-        return 1 if refusals else 0
+        return 1 if refusals or unbuilt is not None else 0
     try:
         if refusals:
             raise Refused(refusals[0])
@@ -370,36 +634,16 @@ def run(
                 refusal = accept_sweep.refusal(manifest, swept)
                 if refusal is not None:
                     raise Refused(refusal)
-            with landing.locked(store):
-                standing = read_standing(store, human)
-                if retake:
-                    print(span_line(manifest, standing, store.parent))
-                elif (verdicts := standing.refusal()) is not None:
-                    raise Refused(verdicts)
-                for line in plan_lines(
-                    store, tables, home, pointer, standing, stamp, sweep_line(swept, retake), named
-                ):
-                    print(line)
-                try:
-                    taken = take(tables, home)
-                except (
-                    snapshot.SnapshotError,
-                    sweep_binary.SweepBuildError,
-                    sweep_binary.SweepRunError,
-                ) as error:
-                    raise _take_failure(error, home, named, pointer, store, retake) from None
-                snapshot.write_pointer(taken, pointer)
-                _clear_store(store, stamp, standing.raw)
-        told = tell(store, taken.digest[:12])
-        print(
-            f"accepted: the snapshot {taken.digest[:12]} is current and {pointer.name} names it; {store.name} is "
-            "empty" + ("; the open review tabs reload onto it" if told else "")
-        )
-        print(
-            f"next: commit {pointer.name} with the edit it accepts, and run `make artifact-cycle`, which builds the "
-            "corpus against the new snapshot"
-        )
-        return 0
+            written = accept_apply(
+                spec=spec,
+                store=store,
+                corpus=corpus,
+                tables=tables,
+                home=home,
+                pointer=pointer,
+                retake=retake,
+                swept=swept,
+            )
     except LockBusy:
         message = store_guards.pass_refusal(store)
     except PartlyWritten as written:
@@ -407,48 +651,59 @@ def run(
         return 1
     except Refused as refused:
         message = str(refused)
-    print(
-        f"ERROR: {message}. Nothing was written"
-        + (f" but the accept sweep's record, {swept.path}" if swept is not None and swept.swept else "")
-        + "."
-    )
+    except Interrupted as stopped:
+        written = stopped.written
+        if written.state == "none":
+            print(f"ERROR: {written.message}. Nothing was written" + _record_clause(swept) + ".")
+            return 130
+        print(f"ERROR: {written.message}.")
+        if written.state == "all" and written.digest is not None:
+            try:
+                told = tell(store, written.digest[:12])
+            except KeyboardInterrupt:
+                told = False
+            print(
+                "the open review tabs reload onto it"
+                if told
+                else "no open review tab is told to reload onto it: this checkout's review server does not listen, or did not take it"
+            )
+            print(_NEXT_LINE.format(pointer=pointer.name))
+        return 130
+    except KeyboardInterrupt:
+        print(
+            "ERROR: interrupted before the accept's section. Nothing was written"
+            + _record_clause(swept)
+            + "."
+        )
+        return 130
+    else:
+        digest = written.digest
+        assert digest is not None
+        if written.message:
+            print(written.message + ".")
+        try:
+            told = tell(store, digest[:12])
+            print(
+                f"accepted: the snapshot {digest[:12]} is current and {pointer.name} names it; {store.name} is "
+                + ("emptied, and a save has reached it since" if written.saved_since else "empty")
+                + ("; the open review tabs reload onto it" if told else "")
+            )
+            print(_NEXT_LINE.format(pointer=pointer.name))
+        except KeyboardInterrupt:
+            print(
+                f"ERROR: interrupted after the accept was written whole: the snapshot {digest[:12]} is current and "
+                f"{pointer.name} names it; {store.name} is empty; the open review tabs may not be told to reload onto it."
+            )
+            print(_NEXT_LINE.format(pointer=pointer.name))
+            return 130
+        return 0
+    print(f"ERROR: {message}. Nothing was written" + _record_clause(swept) + ".")
     return 1
 
 
-def _take_failure(
-    error: Exception, home: Path, before: snapshot.Current | None, pointer: Path, store: Path, retake: bool
-) -> Refused:
-    """What the accept says when the take fails with `error`, the binary's refusal (`snapshot.SnapshotError`) or the binary's own failure: the binary checks everything before it moves anything and commits by a rename, `current` and a prune, so the home holds either what it held, give or take a snapshot directory that is not current, or the new snapshot, current. Read from `current` (`snapshot.read_current`), the second is a `PartlyWritten` naming the snapshot and the recovery that writes the rest; the first a plain refusal, which for the binary's own failure says the home is as it was.
-
-    The recovery: a retake runs again as it is, since it checks no readiness, and the take finds the snapshot it installed and keeps it. An ordinary accept does not, since its readiness check fails while `current` names another snapshot than the pointer: the remake (`make review-snapshot-remake`) makes the pointer's snapshot, which the take kept as the previous one, current again with no build, keeping the new one beside it, and the accept then runs as it would have, its take finding the new snapshot there.
-    """
-    try:
-        now = snapshot.read_current(home)
-    except snapshot.SnapshotError:
-        now = None
-    failed = "the take refused" if isinstance(error, snapshot.SnapshotError) else "the sweep binary failed"
-    if now is not None and now.directory is not None and (before is None or now.name != before.name):
-        if retake:
-            recovery = (
-                "`make review-accept ARGS='--apply --retake'` again keeps that snapshot and writes them"
-            )
-        else:
-            accepted = (
-                f"the accepted snapshot {before.name}"
-                if before is not None and before.name
-                else "the accepted snapshot"
-            )
-            recovery = (
-                f"`make review-snapshot-remake` makes {accepted} current again, keeping {now.name} beside it, and "
-                f"`make review-accept ARGS=--apply` then keeps {now.name} and writes them"
-            )
-        return PartlyWritten(
-            f"{failed} after it installed the snapshot {now.name}, which is current under {home} ({error}); "
-            f"{pointer.name} is not written and {store.name} is as found; {recovery}"
-        )
-    if isinstance(error, snapshot.SnapshotError):
-        return Refused(str(error))
-    return Refused(f"the sweep binary failed, and {home} is as it was: {error}")
+def _record_clause(swept: Outcome | None) -> str:
+    """The clause a line that says nothing was written adds for the accept sweep's record, when this run wrote it."""
+    return f" but the accept sweep's record, {swept.path}" if swept is not None and swept.swept else ""
 
 
 def _dry_sweep(
@@ -773,15 +1028,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     store = args.autosave.absolute()
-    return run(
-        store=store,
-        corpus=(args.corpus or store.parent / "engine" / "out" / "review").absolute(),
-        tables=args.tables.absolute(),
-        home=args.home.absolute(),
-        pointer=args.pointer.absolute(),
-        apply=args.apply,
-        retake=args.retake,
-    )
+    try:
+        return run(
+            store=store,
+            corpus=(args.corpus or store.parent / "engine" / "out" / "review").absolute(),
+            tables=args.tables.absolute(),
+            home=args.home.absolute(),
+            pointer=args.pointer.absolute(),
+            apply=args.apply,
+            retake=args.retake,
+        )
+    except KeyboardInterrupt:
+        if not args.apply:
+            raise
+        print("ERROR: interrupted before the accept's section. Nothing was written.")
+        return 130
 
 
 if __name__ == "__main__":

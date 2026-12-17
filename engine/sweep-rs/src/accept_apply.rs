@@ -1,14 +1,14 @@
-//! The accept's writes and what it says of them, `ams-sweep accept-apply <request> [--lifeline=<path>]`: the section of `engine/review/accept.py`'s `run` that holds the verdict store's lock, which reads the store against the corpus, takes the snapshot, writes the tracked pointer and keeps and empties the store, and the dry run's reading of the same store and its plan of those writes. `accept.py`'s docstring says what the accept is for and the order of its refusals; this module is the specification of the section, step for step, and of its request and answers. The refusals before it, the readiness check, the corpus's match with the build, `current`, the pass lock and the accept's sweep, and the open tabs' reload and the two lines after it, stay with the caller.
+//! The accept's writes and what it says of them, `ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]`: the section of the accept (`make review-accept`) that holds the verdict store's lock, which reads the store against the corpus, takes the snapshot, writes the tracked pointer and keeps and empties the store, and the dry run's reading of the same store and its plan of those writes. `engine/review/accept.py`'s `run` runs both (`accept.accept_apply`, `accept.accept_plan`); its docstring says what the accept is for and the order of its refusals, and this module is the specification of the section, step for step, and of its request and answers. The refusals before it, the readiness check, the corpus's match with the build, `current`, the pass lock and the accept's sweep, and the open tabs' reload and the two lines after it, are the caller's.
 //!
 //! **The request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `mode`, `plan` for the dry run or `apply`; `store`, `corpus`, `tables`, `home` and `pointer`, the verdict store, the served corpus's directory, the build, the snapshots' home and the tracked pointer, each as Python's `str(Path)` writes it; `retake`, whether the accept is a retake; `git`, `{commit, digest}`, what git says of the tracked pointer, as the readiness request carries it ([`crate::review_status`]); `sweep`, the accept's sweep as the caller found it, `{path, record}` with the record or null, or null when none was found; and `take`, for `apply`, the take's `spec`, `configs`, `source` and `python` as a take request carries them ([`crate::snapshot`]), and null for `plan`.
 //!
-//! **Reading the corpus and the store.** The corpus's manifest is read as `accept.read_corpus` and `human_units` read it: its human units are the strings of its `human_unit_ids`, none when that is not a list, its stamp its `generated_at`, and what a retake prints its `totals.units` and its `baseline`. The store is read as `accept.read_standing` reads it ([`crate::verdict_store::parse_store`], naming it `the store <path>`): each human unit's verdict, or none for a blank, and the store's bytes. A store `verdict_store.well_formed` refuses refuses the accept with `MalformedStore`'s message, as Python's does; one the crate does not read at all, which Python reads as no store, refuses it too ([`crate::verdict_store::Refusal::Unread`]), retake or not, where a Python retake keeps it gzipped and empties it.
+//! **Reading the corpus and the store.** The corpus's manifest is read as `accept.read_corpus` reads it: its human units are the strings of its `human_unit_ids`, none when that is not a list, its stamp its `generated_at`, and what a retake prints its `totals.units` and its `baseline`. The store is read whole ([`crate::verdict_store::parse_store`], naming it `the store <path>`): each human unit's verdict, or none for a blank, and the store's bytes. A store holding a record `verdict_store.well_formed` refuses refuses the accept with the message the review server gives it (`verdict_store.MalformedStore`); one this crate does not read at all, which the review server reads as no store, refuses it too ([`crate::verdict_store::Refusal::Unread`]), retake or not, so the accept never empties a store it cannot keep as found.
 //!
-//! **The plan**, `mode: plan`, reads the corpus and the store without the lock and answers [`PLAN_FORMAT`]: `{"format", "refusal", "span", "lines"}`. `refusal` is the store's refusal, or, but for a retake, the verdicts' (`Standing.refusal`), or null; `span` is the line a retake prints first (`accept.span_line`), null for any other accept; `lines` are what `--apply` writes, in its order (`accept.plan_lines`), with the sweep's line first (`accept.sweep_line`) and a store that does not read planned as none, as Python plans it.
+//! **The plan**, `mode: plan`, reads the corpus and the store without the lock and answers [`PLAN_FORMAT`]: `{"format", "refusal", "span", "lines"}`. `refusal` is the store's refusal, or, but for a retake, the verdicts' while a human unit is blank, skipped, rejected or neither, or null; `span` is the line a retake says first, what it accepts unreviewed (every change since the commit the old snapshot stands for, and the corpus's counts), null for any other accept; `lines` are what `--apply` writes, in its order, the sweep's line first; a store that is there and does not read is planned as no store, with the line saying so beside the refusal that names it.
 //!
-//! **The apply**, `mode: apply`, takes the store's lock, waiting and saying so first ([`crate::store_lock::announce_wait`]); reads the corpus and the store; for a retake says the span line, and otherwise refuses while a human unit is blank, skipped, rejected or neither; says the plan's lines; takes the snapshot of the build into the home in this process ([`crate::snapshot::take`]); writes the pointer, `{format, snapshot_format, digest, taken_at, python}` as `json.dumps(record, indent=2)` and a newline, through `.<name>.partial`; keeps the store's bytes as found, gzipped at level 6 with a zero time, at `var/keep/review-accept/store.json.gz` beside the store, through `store.json.gz.tmp`, replacing what the last accept kept; and writes an empty store stamped for the corpus ([`crate::verdict_store::write_store`]). Each line goes to stderr as it is said, for the caller to print. A refusal exits 1 with its message, and nothing is written; the answer is one JSON line, [`APPLY_FORMAT`]: `{"format", "state": "accepted", "digest", "message": null}` once everything is written, or `{"format", "state": "partly-written", "digest": null, "message"}` when a step failed after the take installed the snapshot, the message saying what is installed and what to run, as `accept._take_failure` says it. The kept store's deflate stream is `miniz_oxide`'s ([`crate::gzip::pack`]), so its packed bytes are not the ones Python's zlib writes; its header and its unpacked bytes are.
+//! **The apply**, `mode: apply`, takes the store's lock, waiting and saying so first ([`crate::store_lock::announce_wait`]); reads the corpus and the store; for a retake says the span line, and otherwise refuses while a human unit is blank, skipped, rejected or neither; says the plan's lines; takes the snapshot of the build into the home in this process ([`crate::snapshot::take`]); writes the pointer, `{format, snapshot_format, digest, taken_at, python}` as `json.dumps(record, indent=2)` and a newline, through `.<name>.partial`; keeps the store's bytes as found, gzipped at level 6 with a zero time, at `var/keep/review-accept/store.json.gz` beside the store, through `store.json.gz.tmp`, replacing what the last accept kept; and writes an empty store stamped for the corpus ([`crate::verdict_store::write_store`]). Each line goes to stderr as it is said, for the caller to print. A refusal exits 1 with its message, and nothing is written; the answer is one JSON line, [`APPLY_FORMAT`]: `{"format", "state": "accepted", "digest", "message": null}` once everything is written, or `{"format", "state": "partly-written", "digest": null, "message"}` when a step failed after the take installed the snapshot, the message saying what is installed and what to run. The kept store's deflate stream is `miniz_oxide`'s ([`crate::gzip::pack`]), so its packed bytes are not the ones Python's zlib writes; its header and its unpacked bytes are.
 //!
-//! **Its caller's end.** With `--lifeline`, the caller's end or SIGINT, SIGTERM or SIGHUP before the take installs the snapshot stops the accept at once, exit 3, with nothing written but what a take killed outright leaves, as the take's own lifeline does ([`crate::lifeline`]). One after the install ends nothing ([`crate::lifeline::finish_after_commit`]): the accept writes the pointer and the store and its answer and exits as it would have, 0, a line on stderr saying it was stopped; so a stop never leaves the snapshot current with the pointer or the store unwritten, a state Python's accept leaves when a Ctrl-C falls between its take and its writes, and the exit status says which happened, 3 for nothing written and 0 with the answer for everything. Only SIGKILL leaves part of an accept, and a caller that meets an exit other than 0 or 1 reads the state from disk (`control_plane_exec.accept_written`).
+//! **Its caller's end.** With `--lifeline`, the caller's end or SIGINT, SIGTERM or SIGHUP before the take installs the snapshot stops the accept at once, exit 3, with nothing written but what a take killed outright leaves, as the take's own lifeline does ([`crate::lifeline`]). One after the install ends nothing ([`crate::lifeline::finish_after_commit`]): the accept writes the pointer and the store and its answer and exits as it would have, 0, a line on stderr saying it was stopped; so a stop never leaves the snapshot current with the pointer or the store unwritten, and the exit status says which happened, 3 for nothing written and 0 with the answer for everything. Only SIGKILL leaves part of an accept, and a caller that meets an exit other than 0 or 1 reads the state from disk (`accept.accept_written`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,7 +36,7 @@ const POINTER_FORMAT: &str = "ams-review-snapshot-pointer/1";
 /// Where the accept keeps the store as found, beside the store, `accept.KEEP` and `KEPT_STORE`.
 const KEPT_STORE: &str = "var/keep/review-accept/store.json.gz";
 
-/// The verdicts that stand between a human unit and the accept, `accept.OPEN_VERDICTS`.
+/// The verdicts that stand between a human unit and the accept, beside a blank.
 const OPEN_VERDICTS: [&str; 3] = ["skip", "reject", "neither"];
 
 const REQUEST_FIELDS: &[&str] = &[
@@ -169,7 +169,7 @@ struct Corpus {
     stamp: Option<Json>,
 }
 
-/// `accept.read_corpus` and `human_units`: the manifest, refused when it does not read as a JSON object.
+/// The corpus's manifest as `accept.read_corpus` reads it, refused when it does not read as a JSON object, with its human units and its stamp.
 fn read_corpus(corpus: &Path) -> Result<Corpus, String> {
     let path = corpus.join("manifest.json");
     let raw = std::fs::read(&path).map_err(|error| {
@@ -208,7 +208,7 @@ fn read_corpus(corpus: &Path) -> Result<Corpus, String> {
     })
 }
 
-/// The store against the corpus, `accept.Standing`: its bytes, `None` with no file, and each human unit's verdict, `None` for a blank.
+/// The store against the corpus: its bytes, `None` with no file, and each human unit's verdict, `None` for a blank.
 struct Standing {
     raw: Option<Vec<u8>>,
     verdicts: BTreeMap<String, Option<String>>,
@@ -222,7 +222,7 @@ impl Standing {
             .count()
     }
 
-    /// `Standing.refusal`: why the corpus's changes cannot be accepted as the store stands, or `None`.
+    /// Why the corpus's changes cannot be accepted as the store stands, or `None`: every human unit holds a verdict, and none is a skip, a reject or a neither.
     fn refusal(&self) -> Option<String> {
         let parts: Vec<String> = [None]
             .into_iter()
@@ -260,7 +260,7 @@ impl Standing {
     }
 }
 
-/// `accept.read_standing`: the store at `store` against the human units, refused as the module docstring says.
+/// The store at `store` against the human units, refused as the module docstring says.
 fn read_standing(store: &Path, human: &[String]) -> Result<Standing, String> {
     let raw = match std::fs::read(store) {
         Ok(raw) => Some(raw),
@@ -298,7 +298,7 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// `accept.span_line`: what a retake accepts unreviewed.
+/// What a retake accepts unreviewed: every change since the commit the old snapshot stands for, and the corpus's counts.
 fn span_line(corpus: &Corpus, standing: Option<&Standing>, git: &Git) -> String {
     let mut line = format!(
         "--retake accepts unreviewed every change since {}",
@@ -320,7 +320,7 @@ fn span_line(corpus: &Corpus, standing: Option<&Standing>, git: &Git) -> String 
     line
 }
 
-/// `accept.sweep_line`: the plan's line for the accept's sweep.
+/// The plan's line for the accept's sweep: what its record found, that it runs once the refusals clear, or that a retake skips it.
 fn sweep_line(request: &Request) -> String {
     if request.retake {
         return "skip the accept's sweep, as --retake skips the verdict checks".to_owned();
@@ -352,7 +352,7 @@ fn current_name(named: &Current) -> Option<String> {
     }
 }
 
-/// `accept.plan_lines`: what `--apply` checks and writes, in its order.
+/// What `--apply` checks and writes, in its order.
 fn plan_lines(
     request: &Request,
     corpus: &Corpus,
@@ -393,10 +393,14 @@ fn plan_lines(
             request.home.display()
         ),
         format!("write {} naming it", request.pointer.display()),
-        if standing.is_some_and(|standing| standing.raw.is_some()) {
-            format!("keep {store} as found at {}", kept_store.display())
-        } else {
-            format!("keep no store ({store} does not exist)")
+        match standing {
+            Some(standing) if standing.raw.is_some() => {
+                format!("keep {store} as found at {}", kept_store.display())
+            }
+            None if request.store.symlink_metadata().is_ok() => format!(
+                "keep no store: {store} does not read as a verdict store, which --apply refuses (below)"
+            ),
+            _ => format!("keep no store ({store} does not exist)"),
         },
         format!(
             "write an empty {store} stamped for the corpus {}, dropping its {} verdicts on the corpus's human units",
@@ -441,7 +445,7 @@ fn plan(request: &Request) -> Result<Json, String> {
     ]))
 }
 
-/// How a step after the take failed: the recovery `accept._take_failure` names for the snapshot `now` installed and current.
+/// The recovery a partial write names for the snapshot `now` installed and current: a retake runs again as it is, its take finding that snapshot; an ordinary accept's readiness check fails while `current` names another snapshot than the pointer, so the remake makes the accepted one current again first.
 fn recovery(request: &Request, before: Option<&Current>, now: &str) -> String {
     if request.retake {
         return "`make review-accept ARGS='--apply --retake'` again keeps that snapshot and writes them".to_owned();
@@ -455,7 +459,7 @@ fn recovery(request: &Request, before: Option<&Current>, now: &str) -> String {
     )
 }
 
-/// What the accept answers after a take that refused: a partial write when `current` names another snapshot than before, which the take installed, and otherwise the take's refusal, as `accept._take_failure` decides.
+/// What the accept answers after a take that refused: a partial write when `current` names another snapshot than before, which the take installed, and otherwise the take's refusal.
 fn take_failure(request: &Request, before: Option<&Current>, error: &str) -> Outcome {
     let now = snapshot::current(&request.home).ok();
     if let Some(Current::Snapshot(directory)) = &now {
@@ -498,7 +502,7 @@ fn pointer_bytes(taken: &snapshot::Snapshot) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// Keeps the store's bytes as found and writes the empty store, as `accept._clear_store` does; the caller holds the store's lock.
+/// Keeps the store's bytes as found and writes the empty store; the caller holds the store's lock.
 fn clear_store(store: &Path, stamp: &str, raw: Option<&[u8]>, now: &str) -> Result<(), String> {
     if let Some(raw) = raw {
         let kept = store
@@ -673,7 +677,7 @@ mod tests {
         }
     }
 
-    /// The verdicts' refusal counts each kind that stands between a unit and the accept, as `Standing.refusal` words it; a store whose every human unit is approved, found fine or called identical refuses nothing.
+    /// The verdicts' refusal counts each kind that stands between a unit and the accept; a store whose every human unit is approved, found fine or called identical refuses nothing.
     #[test]
     fn the_verdicts_refuse_as_python_words_it() {
         assert_eq!(

@@ -693,7 +693,7 @@ def _accept(root: Path, tables: Path, *, context: int = 0, **kwargs) -> int:
         pointer=root / snapshot.POINTER_RELATIVE,
         readiness=lambda: ({"checks": {}}, True),
         tell=lambda _store, _digest: False,
-        take=lambda tables_dir, home: snapshot.take(tables_dir, home, spec=EDITED_SPEC),
+        spec=EDITED_SPEC,
         **kwargs,
     )
 

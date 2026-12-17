@@ -3,7 +3,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-/// `<prefix><name><suffix>` beside `path`, the staging file a writer names for it: `<name>.tmp`, as Python's `verdict_store` and `landing` name theirs, `.<name>.partial`, as `snapshot.write_pointer` names its, or `<name>.partial`.
+/// `<prefix><name><suffix>` beside `path`, the staging file a writer names for it: `<name>.tmp`, as the review server's store writer names its (`verdict_store.write_store`), `.<name>.partial`, as `snapshot.write_pointer` names its, or `<name>.partial`.
 pub fn staging_path(path: &Path, prefix: &str, suffix: &str) -> PathBuf {
     let name = path
         .file_name()

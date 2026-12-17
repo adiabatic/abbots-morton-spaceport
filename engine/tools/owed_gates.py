@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and so does a change to the files outside the crate that it embeds or its tests read: the glyph-name map its pin grammar compiles in, the mini bundle's Senior, the ink comparison's other font, Departure Mono, the letter table of doc/glyph-names.md, which the corpus build's notation is held to, and the verdict record samples the verdict store's reader is held to. The build crate links the kernel crate and the spec loader's crate by path, so a change to either runs its gate as well. The spec crate's tests read the schemas under engine/schema/, so a schema change runs its gate. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record, and the release check writes nothing. The accept's dry run is owed for the Python that runs its sweep and the two modules of the sweep crate only that sweep runs, whose own gate holds them to small fixtures and not to the live build. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
+# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and so does a change to the files outside the crate that it embeds or its tests read: the glyph-name map its pin grammar compiles in, the mini bundle's Senior, the ink comparison's other font, Departure Mono, the letter table of doc/glyph-names.md, which the corpus build's notation is held to, and the verdict record samples the verdict store's reader is held to. The build crate links the kernel crate and the spec loader's crate by path, so a change to either runs its gate as well. The spec crate's tests read the schemas under engine/schema/, so a schema change runs its gate. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record and builds nothing, and the release check writes nothing. The accept's dry run is owed for the Python that runs it, and for the modules of the sweep crate that only the accept runs and no cycle pass runs over the live checkout, whose own gate holds them to small fixtures: its sweep's (accept_sweep.rs, window_diff.rs) and its plan's (accept_apply.rs, and review_status.rs, whose baseline line the plan writes). The plan reads the store through verdict_store.rs and pyform.rs, which every land runs too; the section's writes, its lock and its lifeline run in no dry run. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
 OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("make kernel-gate", ("engine/kernel-rs/**",)),
     (
@@ -38,7 +38,9 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/review/accept.py",
             "engine/review/accept_sweep.py",
             "engine/review/snapshot_exec.py",
+            "engine/sweep-rs/src/accept_apply.rs",
             "engine/sweep-rs/src/accept_sweep.rs",
+            "engine/sweep-rs/src/review_status.rs",
             "engine/sweep-rs/src/window_diff.rs",
             "engine/tools/store_guards.py",
         ),

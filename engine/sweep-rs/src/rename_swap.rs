@@ -1,4 +1,4 @@
-//! The one call that swaps two directories in place, which the land swaps a pass's corpus in for the served one with ([`crate::land`]), as `landing._swap_call` makes it: `renamex_np` with `RENAME_SWAP` on macOS and `renameat2` with `RENAME_EXCHANGE` on Linux, and none elsewhere. A call into the C library is `unsafe`; this module, [`crate::stop_signal`], [`crate::peak`], [`crate::store_lock`] and [`crate::hb`] are the only ones that allow it, behind functions that are safe to call.
+//! The one call that swaps two directories in place, which the land swaps a pass's corpus in for the served one with ([`crate::land`]): `renamex_np` with `RENAME_SWAP` on macOS and `renameat2` with `RENAME_EXCHANGE` on Linux, and none elsewhere. A call into the C library is `unsafe`; this module, [`crate::stop_signal`], [`crate::peak`], [`crate::store_lock`] and [`crate::hb`] are the only ones that allow it, behind functions that are safe to call.
 
 #![allow(unsafe_code)]
 

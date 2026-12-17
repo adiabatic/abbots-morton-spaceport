@@ -28,7 +28,7 @@ pub fn block() -> Result<Stops, String> {
     Ok(Stops(unsafe { set.assume_init() }))
 }
 
-/// The signal mask a section of the calling thread ran under before [`hold_off`] blocked the stop signals, restored when it is dropped: a stop signal that arrived meanwhile is then delivered, and takes its default disposition, as `landing._signals_blocked` leaves it.
+/// The signal mask a section of the calling thread ran under before [`hold_off`] blocked the stop signals, restored when it is dropped: a stop signal that arrived meanwhile is then delivered, and takes its default disposition.
 pub struct HeldOff(libc::sigset_t);
 
 /// Blocks SIGINT, SIGTERM and SIGHUP in the calling thread for a section that must finish once begun, the land's swap and store write ([`crate::land`]), until the returned [`HeldOff`] is dropped.

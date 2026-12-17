@@ -1,6 +1,7 @@
-//! Tests of the review control plane's subcommands through their command lines: `ams-sweep land` over the cases `tests/fixtures/make_control_plane.py` writes from `engine/review/landing.py` (`tests/fixtures/control-plane/land/<case>/`), each landed in a scratch copy of its `before/` tree with the clock fixed and held to the `after/` tree, the lines and the exit status the Python gave; and what only a process shows: a store the crate refuses left as it was, the lock that excludes a second writer, a land killed at any moment leaving the old store or the new one and never part of one, and a stop signal in the middle of the land's section, which waits for the section to finish.
+//! Tests of the review control plane's subcommands through their command lines: `ams-sweep land` over the cases under `tests/fixtures/control-plane/land/<case>/`, each landed in a scratch copy of its `before/` tree with the clock fixed and held to its `after/` tree, the lines and the exit status checked in beside it; and what only a process shows: a store the crate refuses left as it was, the lock that excludes a second writer, a land killed at any moment leaving the old store or the new one and never part of one, and a stop signal in the middle of the land's section, which waits for the section to finish.
 
 use std::os::fd::AsRawFd as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 /// The binary Cargo built for this crate.
 const SWEEP: &str = env!("CARGO_BIN_EXE_ams-sweep");
 
-/// The time the goldens were written with (`make_control_plane.py`'s `NOW`).
+/// The time the goldens were written with.
 const NOW: &str = "2026-12-17T12:00:00Z";
 
 fn fixtures() -> PathBuf {
@@ -126,7 +127,7 @@ fn run(arguments: &[String]) -> Output {
         .expect("the binary runs")
 }
 
-/// Each case lands in a copy of its tree as the Python's land did: every file it leaves, byte for byte, what it prints and its exit status.
+/// Each case lands in a copy of its tree as its golden says: every file it leaves, byte for byte, what it prints and its exit status.
 #[test]
 fn each_land_case_leaves_what_the_python_left() {
     let cases = fixtures().join("land");
@@ -316,7 +317,60 @@ fn big_store(count: usize) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// A land killed outright at any moment leaves the old store or the whole new one, never part of one, and the corpus swapped or not: the store's write goes through a staging file renamed into place. Over a store of some megabytes, killed at moments spread evenly across the time a whole land takes and a little past it, every kill leaves one of the two, and some kills land on each side.
+/// A swap the three renames cannot finish puts the live tree back: with the live corpus inside the staged one, the swap call answers `EINVAL` and the renames' second step, moving the staged tree into its own child, fails too, so the land renames the live tree back from `<live>.superseded` (the staged directory, which holds both names, changes as it does), says why, exits 1 and writes no report, leaving the store as it was.
+#[test]
+fn a_swap_the_renames_cannot_finish_puts_the_live_tree_back() {
+    let root = scratch("put-back");
+    let store = br#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "A", "exported_at": "A", "verdicts": [
+{"unit": "u-1", "verdict": "approve", "note": "", "at": "1"}
+]}
+"#;
+    std::fs::write(root.join("verdicts-autosave.json"), store).unwrap();
+    let staged = root.join("engine/out/review.next");
+    let live = staged.join("inner");
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(
+        staged.join("manifest.json"),
+        br#"{"generated_at": "B", "human_unit_ids": ["u-1"]}"#,
+    )
+    .unwrap();
+    std::fs::write(live.join("units-000.json"), b"old").unwrap();
+    let listed = || std::fs::metadata(&staged).unwrap().modified().unwrap();
+    let untouched = listed();
+    std::thread::sleep(Duration::from_millis(20));
+    let output = run(&[
+        "land".into(),
+        "--autosave".into(),
+        root.join("verdicts-autosave.json")
+            .to_string_lossy()
+            .into_owned(),
+        "--run-dir".into(),
+        root.join("run").to_string_lossy().into_owned(),
+        "--corpus".into(),
+        staged.to_string_lossy().into_owned(),
+        "--staged".into(),
+        staged.to_string_lossy().into_owned(),
+        "--live".into(),
+        live.to_string_lossy().into_owned(),
+        format!("--now={NOW}"),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("ams-sweep: land: "));
+    assert_eq!(std::fs::read(live.join("units-000.json")).unwrap(), b"old");
+    assert!(!staged.join("inner.superseded").exists());
+    assert_ne!(
+        listed(),
+        untouched,
+        "the live tree was never renamed aside and back"
+    );
+    assert_eq!(
+        std::fs::read(root.join("verdicts-autosave.json")).unwrap(),
+        store
+    );
+    assert!(!root.join("run/land-report.json").exists());
+}
+
+/// A land killed outright at any moment leaves the old store or the whole new one, never part of one, and the corpus swapped or not: the store's write goes through a staging file renamed into place. Each kind of kill is checked for that, over a store of some megabytes. Two pin the two outcomes whatever the machine's speed: a kill while the land is held inside its section reading the store, which here comes from a FIFO fed only part of it, leaves the store and the corpus as they were; and a kill once the new store is seen in place leaves it whole beside the new corpus. The rest fall at moments spread across the time a whole land takes and a little past it, and may land on either side.
 #[test]
 fn a_land_killed_at_any_moment_leaves_the_old_store_or_the_new_one() {
     let store = big_store(30_000);
@@ -335,6 +389,23 @@ fn a_land_killed_at_any_moment_leaves_the_old_store_or_the_new_one() {
     .unwrap();
     let pristine = scratch("killed-pristine");
     copy_tree(&root, &pristine);
+    let store_path = root.join("verdicts-autosave.json");
+    let live = || {
+        std::fs::read(root.join("engine/out/review/units-000.json")).expect("a corpus is served")
+    };
+    let fresh = || {
+        let _ = std::fs::remove_dir_all(&root);
+        copy_tree(&pristine, &root);
+    };
+    let spawn = || {
+        Command::new(SWEEP)
+            .args(swap_arguments(&root))
+            .arg(format!("--now={NOW}"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the land starts")
+    };
     let started = Instant::now();
     let full = Command::new(SWEEP)
         .args(swap_arguments(&root))
@@ -343,39 +414,90 @@ fn a_land_killed_at_any_moment_leaves_the_old_store_or_the_new_one() {
         .expect("the land runs");
     let took = started.elapsed();
     assert!(full.status.success());
-    let landed = std::fs::read(root.join("verdicts-autosave.json")).unwrap();
-    let mut outcomes = [0usize; 2];
+    let landed = std::fs::read(&store_path).unwrap();
+    assert_ne!(landed, store);
+
+    fresh();
+    std::fs::remove_file(&store_path).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&store_path)
+            .status()
+            .expect("mkfifo runs")
+            .success()
+    );
+    let mut child = spawn();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut feed = loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&store_path)
+        {
+            Ok(feed) => break feed,
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {
+                assert!(
+                    child.try_wait().expect("waited").is_none(),
+                    "the land ended before it opened the store"
+                );
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    panic!("the land never opened the store");
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => panic!("the FIFO does not open: {error}"),
+        }
+    };
+    std::io::Write::write_all(&mut feed, &store[..4096]).expect("the FIFO takes part of the store");
+    let _ = child.kill();
+    let _ = wait_for(&mut child, Duration::from_secs(20));
+    drop(feed);
+    assert!(
+        std::os::unix::fs::FileTypeExt::is_fifo(
+            &std::fs::metadata(&store_path).unwrap().file_type()
+        ),
+        "a kill inside the section, before the write, replaced the store"
+    );
+    assert_eq!(live(), b"old", "a kill before the swap swapped the corpus");
+
+    fresh();
+    let mut child = spawn();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::fs::read(&store_path).unwrap() != landed {
+        if child.try_wait().expect("waited").is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("the new store never appeared");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let _ = child.kill();
+    let _ = wait_for(&mut child, Duration::from_secs(20));
+    assert_eq!(std::fs::read(&store_path).unwrap(), landed);
+    assert_eq!(live(), b"new", "the store was written before the swap");
+
     for trial in 0..24u64 {
-        let _ = std::fs::remove_dir_all(&root);
-        copy_tree(&pristine, &root);
-        let mut child = Command::new(SWEEP)
-            .args(swap_arguments(&root))
-            .arg(format!("--now={NOW}"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the land starts");
+        fresh();
+        let mut child = spawn();
         std::thread::sleep(took.mul_f64(1.2 * f64::from(u32::try_from(trial).unwrap()) / 24.0));
         let _ = child.kill();
         let _ = wait_for(&mut child, Duration::from_secs(20));
-        let found = std::fs::read(root.join("verdicts-autosave.json")).expect("a store is there");
-        let live = std::fs::read(root.join("engine/out/review/units-000.json"))
-            .expect("a corpus is served");
-        if found == store {
-            outcomes[0] += 1;
-        } else {
+        let found = std::fs::read(&store_path).expect("a store is there");
+        if found != store {
             assert_eq!(found, landed, "trial {trial} left part of a store");
             assert_eq!(
-                live, b"new",
+                live(),
+                b"new",
                 "trial {trial} wrote the store before the swap"
             );
-            outcomes[1] += 1;
         }
     }
-    assert!(outcomes[0] > 0 && outcomes[1] > 0, "{outcomes:?}");
 }
 
-/// A stop signal that reaches the land inside its section waits for the section: the land reads the store from a FIFO here, which holds it inside the lock until the store is written in, and a SIGTERM sent meanwhile lets it swap the corpus and write the carried store before it ends the process, by the signal and with no report, as `landing._signals_blocked` leaves it.
+/// A stop signal that reaches the land inside its section waits for the section: the land reads the store from a FIFO here, which holds it inside the lock until the store is written in, and a SIGTERM sent meanwhile lets it swap the corpus and write the carried store before it ends the process, by the signal and with no report.
 #[test]
 fn a_stop_signal_inside_the_section_waits_for_it() {
     let root = scratch("signaled");

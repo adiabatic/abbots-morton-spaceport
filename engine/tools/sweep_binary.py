@@ -1,6 +1,6 @@
 """Build and spawn `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, of the review corpus build, of the accepted snapshot and the accept's sweep, and of the `data-expect` pin checker. Its `main.rs` lists the subcommands and what each reads and writes. This module is the build-and-spawn half every caller of the binary shares; the callers hold their subcommands' requests and answers: `engine/tools/sweep_exec.py` the sweeps' and `shape`'s, `engine/review/review_corpus.py` the review corpus build's, `engine/review/snapshot_exec.py` the snapshot's take, load and install and the accept's sweep, and `engine/tools/pins_exec.py` the pin checker's `check-pins`, `check-texts` and `parse-glyph-names`.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait on a build (the review server's readiness check), gives up after `lock_timeout` seconds with `SweepBusyError`. A build stamps the binary with the digest of what it was built from (`sources_digest`, `stamp_path`), so a caller that must build nothing (a dry run, the review server) asks `require_current` whether the binary on disk is the one its sources build, and refuses with `SweepStaleError`, naming `make sweep-build`, when it is not. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked. `run` runs the binary to completion and returns its stdout; `run_reaped` also feeds it standard input from a thread, passes its progress lines on, and returns its peaks.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait on a build (the review server's readiness check), gives up after `lock_timeout` seconds with `SweepBusyError`. A caller that starts the binary with a `subprocess.Popen` of its own, as the artifact cycle starts the land (`artifact_cycle._do_land`), holds the lock shared for that spawn through `spawn_held`. A build stamps the binary with the digest of what it was built from (`sources_digest`, `stamp_path`), so a caller that must build nothing (a dry run, the review server) asks `require_current` whether the binary on disk is the one its sources build, and refuses with `SweepStaleError`, naming `make sweep-build`, when it is not. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked. `run` runs the binary to completion and returns its stdout; `run_reaped` also feeds it standard input from a thread, passes its progress lines on, and returns its peaks.
 
 The module imports no pipeline or review code, only the standard library and the leaves `harfbuzz_source` and `peak_rss`, so the review corpus build and the root conftest can import it without importing the sweeps' pipeline code. It is in the corpus's `review_code` component (`fingerprint.review_code_paths`) and in gate:make-test's closure (`artifact_cycle.MAKE_TEST_ENGINE_FILES`) with the crate it builds.
 
@@ -9,12 +9,13 @@ Run as `uv run python -m engine.tools.sweep_binary` (`make sweep-build`) to buil
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import IO
 
@@ -196,9 +197,16 @@ def ensure_built() -> None:
 
 
 def adopt_parent_build() -> None:
-    """Make `ensure_built` do nothing in this process: for a process whose parent ran `ensure_built` before starting it, an xdist worker of the font suite (the root conftest's `pytest_configure`), so the workers do not each run cargo under the relink lock. A rebuild by another process after that still waits on `spawn`'s shared lock, as it does after a process's own `ensure_built`."""
+    """Make `ensure_built` do nothing in this process: for a process whose parent ran `ensure_built` before starting it, an xdist worker of the font suite (the root conftest's `pytest_configure`), so the workers do not each run cargo under the relink lock, and for a caller that has found the binary current (`require_current`) and must build nothing, the accept's dry run (`accept.run`). A rebuild by another process after that still waits on `spawn`'s shared lock, as it does after a process's own `ensure_built`."""
     global _BUILT
     _BUILT = True
+
+
+@contextlib.contextmanager
+def spawn_held(lock_timeout: float | None = None) -> Iterator[None]:
+    """Hold the relink lock shared for a spawn of the binary, as `spawn` holds it for its own: the caller starts the process inside, and the lock goes once it is started, so a build waits only for the fork and the exec and the process never holds it. `lock_timeout`, when given, is the longest the caller waits while a build holds it, after which `SweepBusyError` is raised."""
+    with _RelinkLock(fcntl.LOCK_SH, lock_timeout):
+        yield
 
 
 def spawn(
@@ -211,7 +219,7 @@ def spawn(
 ) -> subprocess.Popen:
     """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. `pass_fds` are descriptors the binary inherits under the same numbers, such as the corpus build's lifeline (`review_corpus._ask`). `lock_timeout`, when given, is the longest the caller waits for the lock while a build holds it, after which `SweepBusyError` is raised. Raises `SweepRunError` for a missing binary."""
     try:
-        with _RelinkLock(fcntl.LOCK_SH, lock_timeout):
+        with spawn_held(lock_timeout):
             return subprocess.Popen(
                 [str(BINARY), *arguments],
                 stdin=stdin,

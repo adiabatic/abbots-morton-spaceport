@@ -21,7 +21,7 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.review import build, landing
-from engine.tools import artifact_cycle, cycle_timings, fault_kit
+from engine.tools import artifact_cycle, cycle_timings, fault_kit, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMALL = "qsTea, qsUtter,qsDay_qsUtter,qsDay"
@@ -166,13 +166,25 @@ def _refuse_to_run(*args, **kwargs):
     raise AssertionError("the entry point ran past its refusal")
 
 
+def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
+    """Run the sweep binary to its end as `subprocess.run` does, spawned holding its relink lock shared, as every spawn of it is (`sweep_binary.spawn_held`), so a build in another process never replaces it under the exec."""
+    with sweep_binary.spawn_held():
+        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
+    return subprocess.CompletedProcess(argv, process.returncode, out, err)
+
+
 @pytest.mark.parametrize(
     "entry",
     [
         "the artifact cycle",
         "run_build",
         "the review build",
-        "the land",
     ],
 )
 def test_each_entry_point_that_writes_the_live_tree_refuses_the_switch(monkeypatch, tmp_path, entry):
@@ -185,24 +197,31 @@ def test_each_entry_point_that_writes_the_live_tree_refuses_the_switch(monkeypat
     monkeypatch.setattr(gc, "freeze", _refuse_to_run)
     monkeypatch.setattr(gc, "disable", _refuse_to_run)
     monkeypatch.setattr(build, "build_table_diff", _refuse_to_run)
-    monkeypatch.setattr(landing, "land", _refuse_to_run)
-    scratch = [str(tmp_path / name) for name in ("autosave.json", "run", "corpus")]
     run = {
         "the artifact cycle": lambda: artifact_cycle.main(["--review-out", str(tmp_path / "corpus")]),
         "run_build": run_build.cli,
         "the review build": lambda: build.main(["--out", str(tmp_path / "corpus")]),
-        "the land": lambda: landing.main(
-            [
-                "--autosave",
-                scratch[0],
-                "--run-dir",
-                scratch[1],
-                "--corpus",
-                scratch[2],
-            ]
-        ),
     }[entry]
     with pytest.raises(SystemExit) as refused:
         run()
     assert isinstance(refused.value.code, str)
     assert refused.value.code.startswith(f"{entry} refuses: {spec_load.RUNES_ENV} is set")
+
+
+def test_the_land_refuses_the_switch_in_the_spec_loader_s_words_before_it_reads_its_arguments(
+    monkeypatch, tmp_path
+):
+    """The land, which runs in the sweep binary, refuses the switch under a cycle's run id as the Python entry points do: the spec loader's refusal (`spec_load.small_alphabet_refusal`), word for word, on stderr, exit 1 and nothing written, before it reads its arguments. Under the fault kit's run id it goes on to read them."""
+    sweep_binary.ensure_built()
+    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
+    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, CYCLE_RUN_ID)
+    argv = landing.land_argv(tmp_path / "autosave.json", tmp_path / "run", tmp_path / "corpus")
+    refused = _run_binary([*argv, "--no-such-flag"], text=True)
+    assert (refused.returncode, refused.stdout) == (1, "")
+    assert refused.stderr.strip() == spec_load.small_alphabet_refusal("the land")
+    assert list(tmp_path.iterdir()) == []
+    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, spec_load.FAULT_KIT_RUN)
+    assert spec_load.small_alphabet_refusal("the land") is None
+    kit = _run_binary(argv, text=True)
+    assert kit.returncode == 1 and kit.stdout.startswith("land aborted: ")
+    assert "refuses" not in kit.stderr

@@ -1,10 +1,12 @@
-//! The land, `ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]`, which moves a pass's corpus into place and carries the verdict store onto it, as `engine/review/landing.py`'s `main` does with the same arguments; that module's docstring says why it runs as it does beside a listening review server, and this module is the specification of what it does, step for step.
+//! The land, `ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]`, which moves a pass's corpus into place and carries the verdict store onto it: the artifact cycle's land step, which runs it in a session of its own and waits for it (`artifact_cycle._do_land`), with the arguments `engine/review/landing.py`'s `land_argv` writes. This module is its specification, step for step.
 //!
-//! **The land.** The alphabet switch refuses it first, as `spec_load.small_alphabet_refusal("the land")` does: while `AMS_RUNES` is set and `AMS_CYCLE_RUN` is not `fault-kit`, the land prints the refusal on stderr and exits 1. It reads the corpus's manifest (`manifest.json` under `--corpus`): its `generated_at`, the new stamp, and its `human_unit_ids`. It takes the store's lock ([`crate::store_lock`]), waiting without saying so, and then blocks SIGINT, SIGTERM and SIGHUP until the section ends ([`crate::stop_signal::hold_off`]). It reads the store whole ([`crate::verdict_store::read_store`]); a store on another stamp than the new one is carried onto it by unit id ([`crate::verdict_store::carry`]), and when the carry sends records to the orphan document of the store's stamp, that document is read whole, before anything moves; one the carry sends nothing to is neither read nor written. With `--staged` and `--live`, the two trees are swapped ([`exchange_dirs`]) and the swapped-out tree renamed to a discard name beside the live one ([`move_to_discard`]); then the orphan document is written when the carry added to it, and the carried store over the live one. The lock is let go and the signals unblocked, and the swapped-out tree is deleted, or with `--keep-discard` left for the caller and named in the report. A store with no file, and one already on the new stamp, are left as they are. `--now=STAMP`, which `landing.py` does not take, is the time every write stamps (`exported_at`, an orphan's `recorded_at`, a skip's tombstone with no `at`), for the tests and the parity harness; without it each is the time of the write, as `verdict_store.now_stamp` gives it.
+//! **Beside a listening review server.** A corpus-changing pass builds its corpus beside the served one, at `engine/out/review.next`, or promotes a staged one, and the land moves it into place and carries the store onto it in one short section under the store's lock ([`crate::store_lock`]), which the review server takes for each save (`serve.receive_autosave_locked`). A save the server applies before the land takes the lock is in the store the land reads; one made while the land holds it gets a retryable 503 and waits in the tab's outbox; one made after it reaches the carried store, and a tab that saves on the old corpus's stamp has its save carried onto the store by unit id (rule 2 in `engine/review/verdict_store.py`'s docstring). A land killed between the swap and the store's write leaves the new corpus served beside a store on the old stamp, which the next save stamped for the served corpus carries onto it in the same way (rule 3 there), as the next pass's land does. Under the lock a tree is only ever renamed, never deleted.
 //!
-//! **What it writes and says.** The report, `land-report.json` under `--run-dir`, made first, is `json.dumps(result, indent=1)` and a newline written through `land-report.json.tmp`: `{landed, reason, old_stamp, new_stamp, carried, records, orphaned, skips_dropped, discard, locked_s}`, as `landing.LandResult.as_dict` writes it, `locked_s` the seconds the lock was held rounded to three places. Then one line: `landed the corpus and carried the store onto <stamp>: N verdicts, N orphaned, N skips dropped`, or `landed <the corpus|nothing> on <stamp>; the store's N verdicts stay as they are`, and `[t] land-locked <s>s`; an aborted land says `land aborted: <reason>; nothing moved` and exits 1.
+//! **The land.** The alphabet switch refuses it first, as `spec_load.small_alphabet_refusal("the land")` words it: while `AMS_RUNES` is set and `AMS_CYCLE_RUN` is not `fault-kit`, the land prints the refusal on stderr and exits 1. It reads the corpus's manifest (`manifest.json` under `--corpus`): its `generated_at`, the new stamp, and its `human_unit_ids`. It takes the store's lock ([`crate::store_lock`]), waiting without saying so, and then blocks SIGINT, SIGTERM and SIGHUP until the section ends ([`crate::stop_signal::hold_off`]). It reads the store whole ([`crate::verdict_store::read_store`]), which is small: it holds the verdicts made since the last accept, on the served corpus's human units. A store on another stamp than the new one is carried onto it by unit id ([`crate::verdict_store::carry`]): a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped and leaves a tombstone, a verdict off the new corpus's human units goes to the orphan document of the stamp it was made on (`var/verdict-orphans/<stamp>.json`), which no pass refuses over, and a tombstone stays on the new corpus's human units alone. When the carry sends records to the orphan document, that document is read whole, before anything moves; one the carry sends nothing to is neither read nor written. With `--staged` and `--live`, the two trees are swapped ([`exchange_dirs`]) and the swapped-out tree renamed to a discard name beside the live one ([`move_to_discard`]); then the orphan document is written when the carry added to it, and the carried store over the live one. The lock is let go and the signals unblocked, and the swapped-out tree is deleted, or with `--keep-discard` left for the caller, which tells the open tabs to move before it deletes the tree, and named in the report. A store with no file, and one already on the new stamp, as on a promotion of a corpus built for it, are left as they are. `--now=STAMP` is the time every write stamps (`exported_at`, an orphan's `recorded_at`, a skip's tombstone with no `at`), for the tests; without it each is the time of the write, as `verdict_store.now_stamp` gives it.
 //!
-//! **What aborts it** with nothing moved, a report naming the reason, and exit 1: a store holding a record `verdict_store.well_formed` refuses, with `landing.land`'s reason; and, where Python lands, a store the crate does not read ([`crate::verdict_store::Refusal::Unread`]), an orphan document the carry adds records to that does not read whole ([`crate::verdict_store::read_orphans`]), and a manifest that does not read, whose `generated_at` is not a string, or whose `human_unit_ids` is not a list of strings (Python raises on the first, writes a store stamped with whatever the second holds, and takes the third as no human units, orphaning every verdict). `--staged` without `--live`, or the reverse, and `--keep-discard` without them are usage errors, exit 2; Python ignores them. A failure to read, write or rename once the section has begun exits 1 with the error and writes no report, as Python's raise does: one between the swap and the store's write leaves the new corpus served beside a store on the old stamp, which the next save stamped for the served corpus carries onto it, as `landing.py`'s docstring says.
+//! **What it writes and says.** The report, `land-report.json` under `--run-dir` (`landing.REPORT_NAME`, which the cycle reads), made first, is the report as `json.dumps(report, indent=1)` writes it and a newline, written through `land-report.json.tmp`: `{landed, reason, old_stamp, new_stamp, carried, records, orphaned, skips_dropped, discard, locked_s}`, where `records` counts the verdicts the store holds after the land, `orphaned` those it sent to the orphan document, `skips_dropped` the skips it dropped, `discard` the swapped-out tree left for the caller, and `locked_s` the seconds the lock was held, rounded to three places. Then one line: `landed the corpus and carried the store onto <stamp>: N verdicts, N orphaned, N skips dropped`, or `landed <the corpus|nothing> on <stamp>; the store's N verdicts stay as they are`, and `[t] land-locked <s>s`; an aborted land says `land aborted: <reason>; nothing moved` and exits 1.
+//!
+//! **What aborts it** with nothing moved, a report naming the reason, and exit 1: a store holding a record `verdict_store.well_formed` refuses; a store this crate does not read ([`crate::verdict_store::Refusal::Unread`]), which the review server reads as no store; an orphan document the carry adds records to that does not read whole ([`crate::verdict_store::read_orphans`]); and a manifest that does not read, whose `generated_at` is not a string, or whose `human_unit_ids` is not a list of strings. The cycle reports such a land as its land step's failure, with the reason, and the corpus it built stays beside the served one: the next pass promotes it when it still reproduces that pass's inputs (`artifact_cycle.promotable_corpus`), and otherwise builds a new one, and either lands once the store reads. `--staged` without `--live`, or the reverse, and `--keep-discard` without them are usage errors, exit 2. A failure to read, write or rename once the section has begun exits 1 with the error and writes no report: one between the swap and the store's write leaves the new corpus served beside a store on the old stamp, which the next save carries, as above.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -142,7 +144,7 @@ fn now(fixed: Option<&str>) -> String {
     fixed.map_or_else(crate::snapshot::utc_now, str::to_owned)
 }
 
-/// What a land did, `landing.LandResult`.
+/// What a land did, which its report holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LandResult {
     pub landed: bool,
@@ -216,10 +218,19 @@ fn read_manifest(corpus: &Path) -> Result<(String, BTreeSet<String>), String> {
     ))
 }
 
-/// Swaps the trees at `staged` and `live`, as `landing.exchange_dirs` does: one swap call where the platform has one and the file system takes it ([`crate::rename_swap::swap`]), and otherwise three renames through `<live>.superseded`, a leftover there first renamed to a discard name.
+/// Swaps the trees at `staged` and `live`: one swap call where the platform has one and the file system takes it ([`crate::rename_swap::swap`]), and otherwise three renames through `<live>.superseded`, a leftover there first renamed to a discard name; the cycle's `recover_superseded_corpus` finishes the renames of a land that dies between them.
 pub fn exchange_dirs(staged: &Path, live: &Path) -> Result<(), String> {
+    exchange_dirs_by(staged, live, crate::rename_swap::swap)
+}
+
+/// [`exchange_dirs`] with the swap call `swap`, which a test replaces with one that answers as a file system that refuses the call does.
+fn exchange_dirs_by(
+    staged: &Path,
+    live: &Path,
+    swap: impl FnOnce(&Path, &Path) -> std::io::Result<bool>,
+) -> Result<(), String> {
     let shown = |error: std::io::Error| format!("{}: {error}", staged.display());
-    match crate::rename_swap::swap(staged, live) {
+    match swap(staged, live) {
         Ok(true) => return Ok(()),
         Ok(false) => {}
         Err(error)
@@ -246,7 +257,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     crate::atomic::staging_path(path, "", suffix)
 }
 
-/// Renames `tree` to the first free discard name beside `live`, `<live>.discard` and then `<live>.discard-<n>`, and returns the path to delete, as `landing.move_to_discard` does: `tree` itself when it cannot be renamed there.
+/// Renames `tree` to the first free discard name beside `live`, `<live>.discard` and then `<live>.discard-<n>`, the names `landing.discard_paths` finds, and returns the path to delete: `tree` itself when it cannot be renamed there.
 pub fn move_to_discard(tree: &Path, live: &Path) -> PathBuf {
     let mut discard = sibling(live, ".discard");
     let mut number = 0;
@@ -260,7 +271,7 @@ pub fn move_to_discard(tree: &Path, live: &Path) -> PathBuf {
     }
 }
 
-/// Lands the corpus the plan names, as the module docstring says. An `Err` is a failure Python raises on, after which no report is written.
+/// Lands the corpus the plan names, as the module docstring says. An `Err` is a failure once the section has begun, after which no report is written.
 pub fn land(plan: &Plan) -> Result<LandResult, String> {
     let (new_stamp, human) = match read_manifest(&plan.corpus) {
         Ok(read) => read,
@@ -363,7 +374,7 @@ pub fn land(plan: &Plan) -> Result<LandResult, String> {
     })
 }
 
-/// Runs `land` from its arguments, as `landing.main` does, and returns the exit status.
+/// Runs `land` from its arguments and returns the exit status.
 pub fn main(rest: &[String]) -> ExitCode {
     if let Some(refusal) = small_alphabet_refusal("the land") {
         eprintln!("{refusal}");
@@ -491,7 +502,66 @@ mod tests {
         assert_eq!(py_path("./"), PathBuf::from("."));
     }
 
-    /// An aborted land's report and a landed one's, as `json.dumps(as_dict(), indent=1)` writes them.
+    /// Two corpus trees under a test's own directory, `review.next` holding `new` and `review` holding `old`.
+    fn trees(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-scratch/land")
+            .join(name);
+        let _ = fs::remove_dir_all(&root);
+        let staged = root.join("review.next");
+        let live = root.join("review");
+        for (tree, marker) in [(&staged, "new"), (&live, "old")] {
+            fs::create_dir_all(tree).unwrap();
+            fs::write(tree.join("units-000.json"), marker).unwrap();
+        }
+        (root, staged, live)
+    }
+
+    fn marker(tree: &Path) -> String {
+        fs::read_to_string(tree.join("units-000.json")).unwrap()
+    }
+
+    /// A file system that refuses the swap call (`ENOTSUP`, `EINVAL` or `ENOSYS`), or a platform with none, gets the three renames through `<live>.superseded`: the live path holds the staged tree, the staged path the old one, and no `.superseded` is left; a leftover `.superseded` beside the live tree is first renamed to a discard name, never deleted. Any other error of the call is the land's, with nothing moved.
+    #[test]
+    fn a_refused_swap_call_falls_back_to_the_three_renames() {
+        for refusal in [libc::ENOTSUP, libc::EINVAL, libc::ENOSYS] {
+            let (root, staged, live) = trees(&format!("refused-{refusal}"));
+            exchange_dirs_by(&staged, &live, |_, _| {
+                Err(std::io::Error::from_raw_os_error(refusal))
+            })
+            .unwrap();
+            assert_eq!(
+                (marker(&live), marker(&staged)),
+                ("new".into(), "old".into())
+            );
+            assert!(!sibling(&live, ".superseded").exists());
+            let _ = fs::remove_dir_all(&root);
+        }
+        let (root, staged, live) = trees("none");
+        let leftover = sibling(&live, ".superseded");
+        fs::create_dir_all(&leftover).unwrap();
+        fs::write(leftover.join("units-000.json"), "leftover").unwrap();
+        exchange_dirs_by(&staged, &live, |_, _| Ok(false)).unwrap();
+        assert_eq!(
+            (marker(&live), marker(&staged)),
+            ("new".into(), "old".into())
+        );
+        assert!(!leftover.exists());
+        assert_eq!(marker(&sibling(&live, ".discard")), "leftover");
+        let _ = fs::remove_dir_all(&root);
+        let (root, staged, live) = trees("denied");
+        let denied = exchange_dirs_by(&staged, &live, |_, _| {
+            Err(std::io::Error::from_raw_os_error(libc::EACCES))
+        });
+        assert!(denied.is_err());
+        assert_eq!(
+            (marker(&live), marker(&staged)),
+            ("old".into(), "new".into())
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// An aborted land's report and a landed one's, as `json.dumps(report, indent=1)` writes them.
     #[test]
     fn the_report_writes_as_python_writes_it() {
         assert_eq!(

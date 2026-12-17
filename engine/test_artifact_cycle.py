@@ -1,4 +1,5 @@
 import argparse
+import fcntl
 import functools
 import hashlib
 import itertools
@@ -27,7 +28,7 @@ from engine.tools import console
 from engine.tools import cycle_paths
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
-from engine.tools import write_meter
+from engine.tools import sweep_binary, write_meter
 from engine.tools.peak_rss import format_gb
 from engine.tools.cycle_timings import CycleTimings, PassWrites
 
@@ -52,6 +53,25 @@ def _no_stated_widths(monkeypatch):
 
 
 REAL_DO_LAND = ac._do_land
+
+
+@pytest.fixture(scope="module")
+def _sweep_binary():
+    """Build the sweep binary, for a test that runs the real land."""
+    sweep_binary.ensure_built()
+
+
+def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
+    """Run the sweep binary to its end as `subprocess.run` does, spawned holding its relink lock shared, as every spawn of it is (`sweep_binary.spawn_held`), so a build in another process never replaces it under the exec."""
+    with sweep_binary.spawn_held():
+        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
+    return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
 
 def _land_ok(report, *, spawn, emit, registry, plan):
@@ -415,7 +435,7 @@ def test_the_plan_lands_the_table_diff_corpus_right_after_its_build():
     assert names.index("land") == names.index("corpus-build") + 1
     assert plan.scratch_dir is not None and plan.land
     argv = _argv({step.name: step for step in plan.steps}["land"])
-    assert argv[:5] == ["uv", "run", "python", "-m", "engine.review.landing"]
+    assert argv[:2] == [str(sweep_binary.BINARY), "land"]
     for gone in ("--prepared", "--journal", "--scan-state", "--allow-orphans"):
         assert gone not in argv
     assert argv[argv.index("--run-dir") + 1] == str(plan.scratch_dir)
@@ -4069,17 +4089,28 @@ def test_recover_superseded_corpus_settles_the_leftover_before_the_first_run_que
     assert (leftover / "manifest.json").exists()
 
 
-def test_a_landed_corpus_still_answers_for_itself(tmp_path):
-    """Nothing inside a corpus names the path it was built at, so a corpus the land swaps in from another path is still complete there. The outgoing tree ends at the staged path."""
+def test_a_landed_corpus_still_answers_for_itself(tmp_path, _sweep_binary):
+    """Nothing inside a corpus names the path it was built at, so a corpus the land swaps in from another path is still complete there. The outgoing tree ends under a discard name, left for the pass to delete."""
     source = tmp_path / "staged"
     _write_corpus(source, {}, "2026-01-01T00:00:00Z")
+    manifest = json.loads((source / "manifest.json").read_text())
+    (source / "manifest.json").write_text(json.dumps({**manifest, "human_unit_ids": []}))
     live = tmp_path / "review"
     live.mkdir()
     (live / "stale.txt").write_text("outgoing")
 
-    landing.exchange_dirs(source, live)
+    argv = landing.land_argv(
+        tmp_path / "verdicts-autosave.json",
+        tmp_path / "run",
+        source,
+        staged=source,
+        live=live,
+        keep_discard=True,
+    )
+    landed = _run_binary(argv, text=True)
+    assert landed.returncode == 0, landed.stderr
 
-    assert (source / "stale.txt").exists()
+    assert (landing.discard_path_for(live) / "stale.txt").exists()
     assert not (live / "stale.txt").exists()
     assert ac.corpus_complete(live)
 
@@ -5844,11 +5875,10 @@ def test_only_a_pass_that_moves_the_corpus_lands():
     assert "--out" not in _argv({step.name: step for step in first.steps}["corpus-build"])
 
 
-def test_the_planned_land_carries_the_store_by_unit_id_and_keeps_a_tombstone_of_any_age():
-    """The land the cycle plans, run with its own arguments, carries the live store onto the new corpus by unit id: a verdict on a unit the new corpus still has stays, one the new corpus lacks goes to the orphan document of the old stamp, and a clear has no age limit, so a tombstone decades older than the pass on one of the landed corpus's human units stays, and an older verdicts file cannot bring the cleared verdict back."""
+def test_the_planned_land_carries_the_store_by_unit_id_and_keeps_a_tombstone_of_any_age(_sweep_binary):
+    """The land the cycle plans, run with its own arguments in the sweep binary, carries the live store onto the new corpus by unit id: a verdict on a unit the new corpus still has stays, one the new corpus lacks goes to the orphan document of the old stamp, and a clear has no age limit, so a tombstone decades older than the pass on one of the landed corpus's human units stays, and an older verdicts file cannot bring the cleared verdict back."""
     plan = _plan()
     argv = plan.argv("land")
-    argv = argv[argv.index("engine.review.landing") + 1 :]
     for corpus_dir, corpus_stamp in ((ac.REVIEW_OUT, "A"), (ac.next_corpus_dir(), "B")):
         corpus_dir.mkdir(parents=True)
         (corpus_dir / "manifest.json").write_text(
@@ -5856,7 +5886,8 @@ def test_the_planned_land_carries_the_store_by_unit_id_and_keeps_a_tombstone_of_
         )
     cleared = [{"unit": "u-2", "at": "2001-01-01T00:00:00Z"}]
     ac.AUTOSAVE.write_text(json.dumps({**_verdicts_doc("A", ["u-1", "u-3"]), "cleared": cleared}))
-    assert ac.landing.main(argv) == 0
+    landed_run = _run_binary(argv, text=True)
+    assert landed_run.returncode == 0, landed_run.stderr
     landed = json.loads(ac.AUTOSAVE.read_text())
     assert landed["manifest_generated_at"] == "B"
     assert [record["unit"] for record in landed["verdicts"]] == ["u-1"]
@@ -6632,7 +6663,7 @@ def test_a_failed_build_never_lands(monkeypatch):
 
 
 def test_a_rebuilding_pass_lands_its_corpus_and_carries_the_store_with_the_saves_made_during_it(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, _sweep_binary
 ):
     """The land runs for real around a stubbed build. The build writes only beside the served corpus, into an emptied `review.next`, and the land reads the live store under its lock, so a save the server applied while the pass ran is among what it carries onto the new corpus by unit id. The land swaps the corpus in, keeps the verdict whose unit the new corpus still has, sends the one whose unit it lacks to the orphan document, deletes the outgoing tree, and the tabs are told the new stamp once. The new corpus drops one of the store's two units, half its verdicts, and the land goes ahead, since no pass refuses over an orphan."""
     _patch_timing_cycle(monkeypatch)
@@ -6673,7 +6704,7 @@ def test_a_rebuilding_pass_lands_its_corpus_and_carries_the_store_with_the_saves
 
     def spawn(name, argv, **kwargs):
         if name == "land":
-            return _step(name, ac.landing.main(argv[argv.index("engine.review.landing") + 1 :]))
+            return _step(name, _run_binary(argv).returncode)
         return _step(name)
 
     monkeypatch.setattr(ac, "_do_corpus_build", build)
@@ -7331,3 +7362,255 @@ def test_a_version_bump_of_the_lock_moves_no_run_build_input_while_a_pin_bump_st
     assert ac.moved_input_labels(record, current) == ["uv.lock"]
     assert ac.gates_only_rerun(record, current) is None
     assert ac.moved_inputs_note(record, current) == "uv.lock (changed)"
+
+
+def _require_current_recording(monkeypatch, held: list[bool]) -> None:
+    """Make `require_current` record whether this process holds the sweep binary's relink lock shared while it reads the stamp, then answer as it does. The lock's own enters and exits are counted, so no probe of the lock file disturbs a test running beside this one."""
+    holding: list[int] = []
+
+    class Counted(sweep_binary._RelinkLock):
+        def __enter__(self):
+            entered = super().__enter__()
+            holding.append(self._mode)
+            return entered
+
+        def __exit__(self, *exc) -> None:
+            holding.remove(self._mode)
+            super().__exit__(*exc)
+
+    real = sweep_binary.require_current
+
+    def recording() -> None:
+        held.append(fcntl.LOCK_SH in holding)
+        real()
+
+    monkeypatch.setattr(sweep_binary, "_RelinkLock", Counted)
+    monkeypatch.setattr(sweep_binary, "require_current", recording)
+
+
+def _stale_stamp(monkeypatch, tmp_path) -> Path:
+    """Point the sweep binary's stamp at a scratch file that names other sources, so the binary on disk reads as stale without touching the checkout's own stamp, and return the file; a build writes it as it writes the real one."""
+    stamp = tmp_path / "ams-sweep.sources"
+    stamp.write_text("sources as they stood before an edit\n", encoding="utf-8")
+    monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stamp)
+    return stamp
+
+
+def _land_with(spawned: list[str], capsys) -> tuple[ac.CycleReport, dict | None, str]:
+    def spawn(name, argv, **kwargs):
+        spawned.append(name)
+        return _step(name)
+
+    capsys.readouterr()
+    report = ac.CycleReport()
+    landed = REAL_DO_LAND(report, spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan())
+    return report, landed, capsys.readouterr().out
+
+
+def test_a_stale_sweep_binary_is_rebuilt_once_at_the_land_and_the_land_then_runs(
+    monkeypatch, tmp_path, capsys, _sweep_binary
+):
+    """In a driver that has already built the binary once, as a live pass's has by the land, `ensure_built` does nothing more, so a binary that has gone stale since, what it is built from having moved while the pass ran, is rebuilt at the land by `cargo_build` itself, here for real, saying so; the land then runs. Both reads of the stamp, before the build and after it, hold the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it."""
+    assert sweep_binary._BUILT
+    stamp = _stale_stamp(monkeypatch, tmp_path)
+    real_build = sweep_binary.cargo_build
+    builds: list[str] = []
+
+    def build(**options):
+        builds.append("cargo_build")
+        real_build(**options)
+
+    monkeypatch.setattr(sweep_binary, "cargo_build", build)
+    held: list[bool] = []
+    _require_current_recording(monkeypatch, held)
+    spawned: list[str] = []
+    report, _landed, out = _land_with(spawned, capsys)
+    assert builds == ["cargo_build"] and spawned == ["land"] and held == [True, True]
+    assert stamp.read_text(encoding="utf-8").strip() == sweep_binary.sources_digest()
+    assert "the sweep binary is not the one its sources build; rebuilding it before the land" in out
+    assert not report.land_status.startswith("FAILED (the sweep binary")
+
+
+def test_a_stale_sweep_binary_that_does_not_build_or_stays_stale_fails_the_land_step_and_nothing_moves(
+    monkeypatch, tmp_path, capsys, _sweep_binary
+):
+    """A rebuild at the land that fails, or that leaves the binary stale, fails the land step with the reason and starts no land, so nothing moves; the build is tried once, by `cargo_build`, although the driver has built the binary once already."""
+    assert sweep_binary._BUILT
+    _stale_stamp(monkeypatch, tmp_path)
+    builds: list[str] = []
+
+    def unbuilt(**_options):
+        builds.append("cargo_build")
+        raise sweep_binary.SweepBuildError(
+            "the sweep binary did not build (cargo exited 101):\nerror[E0308]: mismatched types"
+        )
+
+    monkeypatch.setattr(sweep_binary, "cargo_build", unbuilt)
+    spawned: list[str] = []
+    report, landed, out = _land_with(spawned, capsys)
+    assert landed is None and spawned == [] and builds == ["cargo_build"] and report.land_started is None
+    assert (
+        report.land_status == "FAILED (the sweep binary did not build)"
+        and report.step_returncodes["land"] == 1
+    )
+    assert "ERROR: the land did not complete: the sweep binary did not build (cargo exited 101):" in out
+    assert "error[E0308]: mismatched types" in out and "nothing moved" in out
+
+    builds.clear()
+    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_options: builds.append("cargo_build"))
+    report, landed, out = _land_with(spawned, capsys)
+    assert landed is None and spawned == [] and builds == ["cargo_build"]
+    assert report.land_status == "FAILED (the sweep binary is not the one its sources build)"
+    assert (
+        f"the sweep binary at {sweep_binary.BINARY} is not the one its sources build; run `make sweep-build`"
+        in out
+    )
+
+
+def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_that_fails_fails_its_step(
+    monkeypatch, tmp_path, capsys
+):
+    """The land is spawned holding the sweep binary's relink lock shared (`sweep_binary.spawn_held`), as every spawn of the binary is, so a build, which holds it exclusively while it replaces the binary, never runs under the exec: while a build holds it the spawn waits, and once the land has started the lock is free again while it runs. A spawn that fails, the binary gone, fails the land step with the error (`StepNotStarted`, which `_run_step` raises for its spawn alone), and no exception leaves the step; an `OSError` raised once the land has started, as a step log's write on a full disk would raise, is not taken for a land that did not start."""
+    kwargs_seen: list[dict] = []
+
+    def spawn(name, argv, **kwargs):
+        kwargs_seen.append(kwargs)
+        return _step(name)
+
+    monkeypatch.setattr(ac, "land_binary_stale", lambda: None)
+    REAL_DO_LAND(
+        ac.CycleReport(), spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan()
+    )
+    assert kwargs_seen[0]["spawn_lock"] is sweep_binary.spawn_held and kwargs_seen[0]["uninterruptible"]
+
+    marker = tmp_path / "started"
+    release = tmp_path / "release"
+    results: list[ac._StepResult] = []
+    waits = (
+        f"import os, time; open({str(marker)!r}, 'w').close(); deadline = time.monotonic() + 60\n"
+        f"while not os.path.exists({str(release)!r}) and time.monotonic() < deadline: time.sleep(0.01)"
+    )
+
+    def land() -> None:
+        results.append(
+            ac._run_step(
+                "land",
+                [sys.executable, "-c", waits],
+                emit=ac._Emitter(),
+                registry=ac._ChildRegistry(),
+                stream=False,
+                uninterruptible=True,
+                spawn_lock=sweep_binary.spawn_held,
+            )
+        )
+
+    building = sweep_binary._RelinkLock(fcntl.LOCK_EX)
+    building.__enter__()
+    try:
+        runner = threading.Thread(target=land)
+        runner.start()
+        time.sleep(0.5)
+        assert not marker.exists() and runner.is_alive()
+    finally:
+        building.__exit__(None, None, None)
+    deadline = time.monotonic() + 30
+    while not marker.exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    with sweep_binary._RelinkLock(fcntl.LOCK_EX, 30.0):
+        assert runner.is_alive() and not results
+    release.touch()
+    runner.join(30)
+    assert results[0].returncode == 0
+
+    gone = tmp_path / "ams-sweep-gone"
+    plan = _plan()
+    monkeypatch.setattr(plan, "argv", lambda name: [str(gone), "land"])
+    report = ac.CycleReport()
+    capsys.readouterr()
+    landed = REAL_DO_LAND(
+        report, spawn=ac._run_step, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=plan
+    )
+    assert landed is None and report.land_started is None
+    assert report.land_status == "FAILED (the land did not start)" and report.step_returncodes["land"] == 1
+    assert (
+        f"ERROR: the land did not complete: the land did not start: [Errno 2] No such file or directory: '{gone}'"
+        in capsys.readouterr().out
+    )
+    with pytest.raises(ac.StepNotStarted):
+        ac._run_step("land", [str(gone)], emit=ac._Emitter(), registry=ac._ChildRegistry(), stream=False)
+
+    def runs_then_fails(name, argv, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    report = ac.CycleReport()
+    with pytest.raises(OSError, match="No space left on device"):
+        REAL_DO_LAND(
+            report, spawn=runs_then_fails, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan()
+        )
+    assert report.land_started is not None and not report.land_status.startswith(
+        "FAILED (the land did not start"
+    )
+
+
+def test_a_store_the_land_does_not_read_fails_the_pass_and_the_corpus_it_built_lands_once_the_store_reads(
+    monkeypatch, tmp_path, _sweep_binary
+):
+    """A store no writer writes stops the land with nothing moved: the pass fails on its land step, whose row gives the land's reason, the served corpus and the store are as they were, and the corpus the pass built stays complete beside the served one. Once the store reads again, the next pass keeps that corpus (`recover_next_corpus`), offers it for promotion when it reproduces the pass's inputs (`promotable_corpus`), and its land swaps it in and carries the store onto it."""
+    _patch_timing_cycle(monkeypatch)
+    sent = _record_reloads(monkeypatch)
+    monkeypatch.setattr(ac, "ROOT", tmp_path)
+    monkeypatch.setattr(ac, "JSTEST_DIR", tmp_path / "engine" / "review" / "jstests")
+    live = tmp_path / "engine" / "out" / "review"
+    monkeypatch.setattr(ac, "REVIEW_OUT", live)
+    monkeypatch.setattr(ac, "AUTOSAVE", tmp_path / "verdicts-autosave.json")
+    _write_corpus(live, {}, "A")
+    (live / "units-000.json").write_text("old")
+    next_dir = ac.next_corpus_dir()
+    ac.AUTOSAVE.write_bytes(b"[]\n")
+
+    def build(report, *, spawn, emit, registry, review_out, **kwargs):
+        _write_corpus(review_out, {}, "B")
+        manifest = json.loads((review_out / "manifest.json").read_text())
+        (review_out / "manifest.json").write_text(json.dumps({**manifest, "human_unit_ids": ["u-1"]}))
+        (review_out / "units-000.json").write_text("new")
+        return True
+
+    def spawn(name, argv, **kwargs):
+        if name == "land":
+            ran = _run_binary(argv, text=True)
+            return _step(name, ran.returncode, ran.stdout, ran.stderr)
+        return _step(name)
+
+    monkeypatch.setattr(ac, "_do_corpus_build", build)
+    monkeypatch.setattr(ac, "_do_land", REAL_DO_LAND)
+    plan = _plan(record_greens=True)
+    report = ac.CycleReport()
+    assert ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=spawn) == 1
+    assert report.land_status.startswith(
+        f"FAILED (the store {ac.AUTOSAVE} does not read as an ams-review-verdicts/1 store"
+    )
+    rows = {row.name: (row.outcome, row.detail) for row in ac.summary_rows(report, plan, retention_ran=False)}
+    assert rows["land"][0] == "FAILED" and "the land refuses a store it does not read" in rows["land"][1]
+    assert (live / "units-000.json").read_text() == "old" and ac.AUTOSAVE.read_bytes() == b"[]\n"
+    assert ac.corpus_complete(next_dir) and (next_dir / "units-000.json").read_text() == "new"
+    assert sent == []
+
+    _replace_store(ac.AUTOSAVE, _verdicts_doc("A", ["u-1", "u-2"]))
+    assert (
+        ac.recover_next_corpus()
+        == f"Kept {next_dir}, the complete corpus an earlier pass built beside the served one."
+    )
+    monkeypatch.setattr(
+        ac, "corpus_build_skippable", lambda root=None, review_out=None, ignore=(): review_out == next_dir
+    )
+    assert ac.promotable_corpus(tmp_path) == next_dir
+    promoted = _plan(skip_corpus=True, promote_corpus=next_dir, corpus_note=ac.CORPUS_PROMOTE_NOTE)
+    report = ac.CycleReport()
+    assert ac._run_cycle(promoted, report, ac._Emitter(), ac._ChildRegistry(), spawn=spawn) == 0
+    assert (live / "units-000.json").read_text() == "new" and not next_dir.exists()
+    landed = json.loads(ac.AUTOSAVE.read_text())
+    assert landed["manifest_generated_at"] == "B" and [record["unit"] for record in landed["verdicts"]] == [
+        "u-1"
+    ]
+    assert sent == ["ams:corpus/B"]

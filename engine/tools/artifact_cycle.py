@@ -1,6 +1,6 @@
 """Run the commit-time artifact cycle in one command.
 
-The cycle recompiles Senior-Regular.otf and checks it, builds the table-diff review corpus beside the served one (`engine.review.build`: the accepted snapshot of the build, which the tracked engine/review-snapshot.json names and var/keep/review-snapshot/ holds, against engine/out/build), and lands it, carrying the verdict store onto it by unit id (`engine.review.landing`). It then runs the gates. Once they have joined and their pytest controllers have written this pass's per-worker peaks to the timings journal, it compares the checked-in per-unit peaks with what this machine measured (`engine.tools.calibrate_budgets --check`). It always ends with a summary table, even on failure, and a green pass that is not a staging pass ends with the readiness checklist, above which a `review diff` line counts the corpus's unaccepted changes since the snapshot (`readiness_block`, `verdict_ready.diff_summary_line`). The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY, and `make review-accept ARGS=--apply` accepts them.
+The cycle recompiles Senior-Regular.otf and checks it, builds the table-diff review corpus beside the served one (`engine.review.build`: the accepted snapshot of the build, which the tracked engine/review-snapshot.json names and var/keep/review-snapshot/ holds, against engine/out/build), and lands it, carrying the verdict store onto it by unit id (the sweep binary's `ams-sweep land`, `engine/sweep-rs/src/land.rs`). It then runs the gates. Once they have joined and their pytest controllers have written this pass's per-worker peaks to the timings journal, it compares the checked-in per-unit peaks with what this machine measured (`engine.tools.calibrate_budgets --check`). It always ends with a summary table, even on failure, and a green pass that is not a staging pass ends with the readiness checklist, above which a `review diff` line counts the corpus's unaccepted changes since the snapshot (`readiness_block`, `verdict_ready.diff_summary_line`). The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY, and `make review-accept ARGS=--apply` accepts them.
 
 The terminal shows one banner per step with that step's description, the phases and counters its child prints, every warning, and a closing line. All child output is written under var/build-logs/<stamp>-<short sha>/: one log per step with stdout and stderr merged in arrival order, plan.txt, and a copy of the terminal output. var/build-logs/latest points at the newest run, and a failed step's log is replayed under its banner. engine.tools.console defines the line protocol children print and the renderer that reads it.
 
@@ -47,7 +47,7 @@ Between the run_build skip and a full rebuild there is a third mode, the gates-o
 
 A fourth mode is the kern-only rebuild. When the diff against the run_build green is confined to runes' kern lines and the font's non-Quikscript data (`font_only_label`: a rune's `kern` block is in the run_build skip key through `fingerprint.kern_lines` and in no other key, and the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules and the glyph-name map through `fingerprint.font_data_lines`), engine/out/build holds the build a gates-only rerun would read, and its Stage A record matches the sources on disk (`stage_a_current`), the cycle spawns `run_build --kern-only`. It runs the glyph chain alone over the tables on disk (`run_build.kern_only_run`): the kern stage, the defect gates at the kerned offsets, the GSUB and GPOS emission, the compile and read-back. The string replay, the witness stage, the shipped-order walk and the Manual-pin gate read nothing a kern block or a Latin glyph feeds, so their summaries stand, and the pass records a green over the new inputs as a gates-only rerun does (`kern_only_rebuild`). The matching Stage A record is what shows those summaries are a passing run's over these inputs, so without it the cycle rebuilds. The child carries that record forward and publishes its files only once read-back passes, so a kern-only child that fails leaves the prior build, its summaries and the record in place, and the next pass plans a kern-only rebuild again.
 
-The review server keeps running through every pass. Two things a cycle writes belong to the running app: the corpus it serves (a rebuild rewrites the shards a tab loads and restamps the manifest the tab's saves are keyed on) and the verdict store it saves into. So no pass writes the corpus in place. A corpus-changing pass builds the table-diff corpus at engine/out/review.next, which it empties first, and the land (`engine.review.landing`) then swaps the corpus in and, when the stamp moves, carries the store onto it by unit id (`verdict_store.carry`) in one short section under the store's lock: a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped, and the rest go to var/verdict-orphans/, which no pass refuses over. The store is small and the review server writes it whole on every save, so the land reads every save made before it takes the lock, and a save made while it holds the lock gets a retryable 503. The land runs as a child in its own session that a stop signal does not reach and the driver waits for (`_ChildRegistry`). A land killed between its swap and its store write leaves a store on the old stamp, which the next save stamped for the served corpus, or the next pass's land, carries onto the new one. After the land the pass sends `ams:corpus/<generated_at>` through livereload's /forcereload, and the open tabs save, wait while the reader types, and reload onto the new corpus. Only the first run builds in place, since no server can serve a corpus that does not exist yet.
+The review server keeps running through every pass. Two things a cycle writes belong to the running app: the corpus it serves (a rebuild rewrites the shards a tab loads and restamps the manifest the tab's saves are keyed on) and the verdict store it saves into. So no pass writes the corpus in place. A corpus-changing pass builds the table-diff corpus at engine/out/review.next, which it empties first, and the land (`ams-sweep land`, whose command line `landing.land_argv` writes) then swaps the corpus in and, when the stamp moves, carries the store onto it by unit id in one short section under the store's lock: a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped, and the rest go to var/verdict-orphans/, which no pass refuses over. The store is small and the review server writes it whole on every save, so the land reads every save made before it takes the lock, and a save made while it holds the lock gets a retryable 503. The land runs as a child in its own session that a stop signal does not reach and the driver waits for (`_ChildRegistry`), spawned under the sweep binary's relink lock, the binary rebuilt first when what it is built from moved (`_do_land`). A land killed between its swap and its store write leaves a store on the old stamp, which the next save stamped for the served corpus, or the next pass's land, carries onto the new one. After the land the pass sends `ams:corpus/<generated_at>` through livereload's /forcereload, and the open tabs save, wait while the reader types, and reload onto the new corpus. Only the first run builds in place, since no server can serve a corpus that does not exist yet.
 
 The cycle asks a listening server's /capabilities what it is (`probe_server`). A server from this checkout on the working tree's land-protocol and freshness code (`landing.code_digest`) keeps running; one from this checkout on other code is restarted on the tree's code first (`restart_review_server`) when the pass writes the corpus or the store under it, and keeps running through a pass that writes neither (`server_can_keep_running`); and one serving another checkout is left alone and sent no reload. A listener that gives no usable /capabilities answer, such as a server stalled on a long request or a process that is not a review server, is never stopped: a pass that writes neither the corpus nor the store runs beside it, and any other pass refuses. --recipe-serves, which `make review-cycle` passes, says the recipe serves the corpus after the pass, so the readiness checklist leaves the server row to it.
 
@@ -81,7 +81,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -151,8 +151,8 @@ _GATE_POOL_WORKERS = 6
 CORPUS_BUILD_BYTES = 600_000_000
 # How the plan lines name the corpus build where a width subtracts its one core.
 CORPUS_BUILD_PROCESS = "the corpus build's process"
-# The peak memory of the land (`engine.review.landing`), the build-lane step after the corpus build that moves the corpus and the store into place. It holds the store whole, which lasts from one accept to the next and holds the verdicts made since, a few hundred records at most, and the new corpus's human unit ids, so its peak is its interpreter's. The constant comes from the land step of cycle pass 65de92ca6254 at 55 runes on the 18-core M5 Pro 48 GiB MacBook Pro, taken on 2026-11-22, when the land streamed stores of up to 332,250 records beside a journal: 0.218 GB peak resident, plus a quarter, rounded up to the next tenth of a gigabyte, 0.3. It is below the corpus build's CORPUS_BUILD_BYTES, which `test_the_land_holds_less_than_the_build_lane_step_before_it` checks, and the land runs after the corpus build in the same lane, so the build lane's reservation (`_conform_build_lane`), which covers the build, covers it too, and no width depends on it. The land row of `make job-costs` checks it against the land step's peak.
-LAND_BYTES = 300_000_000
+# The peak memory of the land (`ams-sweep land`, `engine/sweep-rs/src/land.rs`), the build-lane step after the corpus build that moves the corpus and the store into place: one process of the sweep binary, which spawns nothing. It reads the store whole, which lasts from one accept to the next and holds the verdicts made since on the served corpus's human units, the new corpus's human unit ids, and the orphan document it adds to, so its peak grows with the store. Measured on 2026-12-17 on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode, by `peak_rss.reap_peaks_bytes` at the reap as the cycle reads a step's peak, over copies of the main checkout's corpus, its live store and the store its last accept kept, 630 verdicts, the most any land in its build logs has carried: 2.9 MB resident for the live store, and 3.9 to 4.4 MB for the 630-verdict store kept whole, half carried and half orphaned onto each of the five orphan documents there, or all orphaned. The highest, 4.4 MB, plus a quarter, rounded up to the next tenth of a gigabyte, is 0.1. Synthetic stores show the growth, about 1.1 to 1.4 KB a record, half of them carried and half orphaned: 10.1 MB at 5,131 records, 45.6 MB at 30,000, 124 MB at 100,000 and 441 MB at 332,250, so the constant holds a store of about 70,000 records. It is below the corpus build's CORPUS_BUILD_BYTES, which `test_the_land_holds_less_than_the_build_lane_step_before_it` checks, and the land runs after the corpus build in the same lane, so the build lane's reservation (`_conform_build_lane`), which covers the build, covers it too, and no width depends on it. A pass that finds the binary stale at the land rebuilds it first, outside this booking, as the comment at that build in `_do_land` argues. The land row of `make job-costs` checks the constant against the land step's peak.
+LAND_BYTES = 100_000_000
 # The peak memory of one conformance-sweep unit, the divisor of gate:conform's width (`conform_job_budget`). A unit is one `ams-sweep sweep-font` process (`engine/sweep-rs/`), which a thread of the sweep starts and reaps (`run_build_gates.run_font_conformance`, `sweep_runner.run_units`), over one settlement configuration's texts up to `conform.SWEEP_MAX_LENGTH` that end in one symbol, the ss10 overlay whole, or a cosmetic configuration whole (`run_build_gates.sweep_units`). It holds the binary, the spec dump, the facts file, the font HarfBuzz shapes with, the engine's memos, which it releases every `ENGINE_WINDOWS` settles (`engine/sweep-rs/src/sweep.rs`), the split-buffer check's segment memo, which `SEGMENT_MEMO_LENGTH` there bounds whatever the maximum length, and its walk memo, every window its texts reach but the ones that spell out a whole text, kept to its last text. The sweep's own process, which loads the tables to mint the glyph inventory and then waits on the units' threads, is not a unit and sits inside the reserve, as a pytest controller does.
 # Measured on the 18-core M5 Pro 48 GiB MacBook Pro on the 47-symbol alphabet, in Low Power Mode, on 2026-11-30, by a hand `run_build --conform-only --jobs 9` over the live build beside one other single-core sweep, whose `conform-sweep` pool record in the cycle-timings journal holds each configuration's highest unit: a settlement configuration's units peak at 29.7 to 32.8 MB of footprint, a cosmetic configuration's at 24.1 to 24.5 MB and the ss10 overlay's at 13.7 MB; five settlement units run one at a time peak at 26.8 to 27.2 MB resident and 21.8 to 22.1 MB of footprint. Those readings are of units without the split-buffer check's segment memo, which adds most to a unit whose texts end in a splitter, since such a unit keeps every three-symbol segment and reuses none: on the same machine and alphabet in Low Power Mode on 2026-11-30, run alone five times with the memo and five without, interleaved, `default`'s unit of the space peaked at 38.0 to 38.3 MB of footprint with it against 22.0 to 23.5 MB without, its unit of ·Tea at 24.5 to 25.1 MB against 22.0 to 23.7 MB, and ss06's unit at 21.1 to 21.3 MB against 20.7 to 20.9 MB. The constant is the highest reading above with the largest of those increases beside it, 32.8 MB and 16.0 MB, plus a quarter, rounded up to the tenth of a gigabyte, as `deep_sweep.DEEP_SWEEP_UNIT_BYTES` is. At this figure memory limits no fleet machine's width: a hand run is as wide as the cores, and a cycle's width is `_conform_core_cap`'s. The conform-sweep row of `make job-costs` checks it: `run_build_gates.run_font_conformance` writes one kind:"pool" record per conformance sweep at `conform.SWEEP_MAX_LENGTH`, one observation per configuration (its highest unit). The gate:conform step peak is not used, because `peak_rss.reap_peak_rss_bytes` takes the maximum over the tree and so reads the sweep's own process.
 CONFORM_SWEEP_UNIT_BYTES = 100_000_000
@@ -1064,7 +1064,7 @@ def promotable_corpus(
 
 
 def recover_superseded_corpus(live: Path | None = None, *, delete: bool = True) -> str | None:
-    """Handle whatever a land's three-rename fallback left under the `.superseded` name (`landing.exchange_dirs`), before a pass checks whether it has a corpus. Beside a live tree it is an old corpus whose move did not finish, and it is deleted. Alone, it is the live corpus that a land which died between the renames had moved aside, and one rename puts it back, so the next pass reads the corpus it had instead of starting as a first run. It runs at the start of every pass, after the land recovery, because the green-finish retention never runs on the failed or first-run passes that leave the tree behind. `delete=False` is the dry run's form: the delete cannot be undone and no plan question reads the tree it removes, so the tree stays for the next real pass, while the put-back still runs, because every plan question reads the live corpus and a dry run's plan must be the one a real pass follows. Returns the line to print, or None when there was nothing to do."""
+    """Handle whatever a land's three-rename fallback left under the `.superseded` name (`exchange_dirs` in `engine/sweep-rs/src/land.rs`), before a pass checks whether it has a corpus. Beside a live tree it is an old corpus whose move did not finish, and it is deleted. Alone, it is the live corpus that a land which died between the renames had moved aside, and one rename puts it back, so the next pass reads the corpus it had instead of starting as a first run. It runs at the start of every pass, after the land recovery, because the green-finish retention never runs on the failed or first-run passes that leave the tree behind. `delete=False` is the dry run's form: the delete cannot be undone and no plan question reads the tree it removes, so the tree stays for the next real pass, while the put-back still runs, because every plan question reads the live corpus and a dry run's plan must be the one a real pass follows. Returns the line to print, or None when there was nothing to do."""
     live_dir = live if live is not None else REVIEW_OUT
     superseded = live_dir.with_name(f"{live_dir.name}.superseded")
     if not superseded.exists():
@@ -1182,7 +1182,7 @@ class Step:
 
 @dataclass
 class Plan:
-    """The resolved pass. `corpus_dir` is the corpus the pass serves when it ends (the staging directory on a staging pass), `update_corpus` the one the corpus build writes, and `next_corpus` the tree the land swaps in for the served one (`review.next` on a building pass, the staged directory on a promotion, None when the corpus does not move). `land` says whether the pass lands a corpus, carrying the verdict store onto it (`engine.review.landing`), with its scratch files under `scratch_dir`, and `broadcast` whether it tells the listening review server's tabs what moved, which it does not for a server serving another checkout."""
+    """The resolved pass. `corpus_dir` is the corpus the pass serves when it ends (the staging directory on a staging pass), `update_corpus` the one the corpus build writes, and `next_corpus` the tree the land swaps in for the served one (`review.next` on a building pass, the staged directory on a promotion, None when the corpus does not move). `land` says whether the pass lands a corpus, carrying the verdict store onto it (`landing.land_argv`), with its scratch files under `scratch_dir`, and `broadcast` whether it tells the listening review server's tabs what moved, which it does not for a server serving another checkout."""
 
     short_id: str
     first_run: bool
@@ -2023,21 +2023,14 @@ def build_plan(
         plan.steps.append(Step("corpus-build", corpus_argv, corpus_note_text, lane="build"))
 
     if land_dir is not None:
-        land_argv = [
-            "uv",
-            "run",
-            "python",
-            "-m",
-            "engine.review.landing",
-            "--autosave",
-            str(AUTOSAVE),
-            "--run-dir",
-            str(land_dir),
-            "--corpus",
-            str(next_corpus or REVIEW_OUT),
-        ]
-        if next_corpus is not None:
-            land_argv += ["--staged", str(next_corpus), "--live", str(REVIEW_OUT), "--keep-discard"]
+        land_argv = landing.land_argv(
+            AUTOSAVE,
+            land_dir,
+            next_corpus or REVIEW_OUT,
+            staged=next_corpus,
+            live=REVIEW_OUT if next_corpus is not None else None,
+            keep_discard=next_corpus is not None,
+        )
         land_note = f"swaps {next_corpus} in for engine/out/review and, when the stamp moves, carries the verdict store onto it by unit id under the verdict store's lock: a verdict whose unit the new corpus still has stays, a skip is dropped, and the rest go to var/verdict-orphans/; the review server keeps running"
         plan.steps.append(Step("land", land_argv, land_note, lane="build"))
 
@@ -2585,27 +2578,34 @@ def _run_step(
     stream: bool,
     env: dict[str, str] | None = None,
     uninterruptible: bool = False,
+    spawn_lock: Callable[[], contextlib.AbstractContextManager] | None = None,
 ) -> _StepResult:
     """Run one child to completion, passing every line of both pipes to the console, which logs each line and shows the ones that matter. This opens the step's banner but does not close it: the caller closes it with `_close_step` once it has read the step's detail from the files the child wrote. `env`, when given, is overlaid on this process's environment for this child only.
 
     `stream` also sends the child's unparsed lines to the terminal. Only the job-costs diff uses it, because it is the one child output a person must read to act on. Other child output reaches the terminal only as console events, and every line reaches the log, so a failed step's full output is replayed under its banner.
 
-    When the registry has been torn down, a stop signal has already arrived, so the child is not started (or is terminated at once), no banner opens, and the result's return code is 130. The child stays in the cycle's process group, so a signal sent to that group reaches it and everything it spawns. An `uninterruptible` child (the land) starts its own session instead, so neither a Ctrl-C at the terminal nor a signal to the group reaches it, and the registry waits for it rather than signaling it. It also inherits the pass lock's descriptor when this process holds the lock (`pass_lock`), so a driver that dies while its land runs does not let the next pass start before the land has finished.
+    When the registry has been torn down, a stop signal has already arrived, so the child is not started (or is terminated at once), no banner opens, and the result's return code is 130. The child stays in the cycle's process group, so a signal sent to that group reaches it and everything it spawns. An `uninterruptible` child (the land) starts its own session instead, so neither a Ctrl-C at the terminal nor a signal to the group reaches it, and the registry waits for it rather than signaling it. It also inherits the pass lock's descriptor when this process holds the lock (`pass_lock`), so a driver that dies while its land runs does not let the next pass start before the land has finished. `spawn_lock`, when given, is held around the spawn alone, as a binary's relink lock is held for its spawns (`sweep_binary.spawn_held`); a spawn that fails raises `StepNotStarted`, an `OSError` with the spawn's own error number, message and file, before any banner opens.
     """
     if registry.closed:
         return _StepResult(name, 130, "", "", 0.0)
     start = time.perf_counter()
-    proc = subprocess.Popen(
-        argv,
-        cwd=ROOT,
-        env=None if env is None else {**os.environ, **env},
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        bufsize=1,
-        start_new_session=uninterruptible,
-        pass_fds=tuple(_held_pass_lock) if uninterruptible else (),
-    )
+    try:
+        with spawn_lock() if spawn_lock is not None else contextlib.nullcontext():
+            proc = subprocess.Popen(
+                argv,
+                cwd=ROOT,
+                env=None if env is None else {**os.environ, **env},
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=1,
+                start_new_session=uninterruptible,
+                pass_fds=tuple(_held_pass_lock) if uninterruptible else (),
+            )
+    except OSError as error:
+        if error.errno is None:
+            raise StepNotStarted(*error.args) from error
+        raise StepNotStarted(error.errno, error.strerror, error.filename) from error
     if not registry.add(proc, uninterruptible=uninterruptible):
         _terminate_child(proc, uninterruptible=uninterruptible)
         return _StepResult(name, 130, "", "", 0.0)
@@ -2996,14 +2996,94 @@ def land_detail(data: dict) -> str:
     return ", ".join(parts)
 
 
+def land_binary_stale() -> str | None:
+    """Why the sweep binary on disk is not the one its sources build (`sweep_binary.require_current`, whose refusal names `make sweep-build`), or None. It is read holding the binary's relink lock shared (`sweep_binary.spawn_held`): a build in another process unlinks the binary, copies the new one in and then rewrites its stamp, and a read between those would call a current binary stale. A live pass has built the binary by the land, in the driver when it first loads the accepted snapshot (`install_accepted_snapshot`) and in the corpus build's process when that runs, so it is stale here only when what it is built from changed after that build, an edit made while the pass ran, or when neither built it, on a checkout with no accepted snapshot whose pass promotes a corpus it did not build."""
+    from engine.tools import sweep_binary
+
+    with sweep_binary.spawn_held():
+        try:
+            sweep_binary.require_current()
+        except sweep_binary.SweepStaleError as error:
+            return str(error)
+    return None
+
+
+def _land_not_run(
+    emit: console.CycleConsole, report: CycleReport, plan: Plan, started: float, status: str, lines: list[str]
+) -> None:
+    """Fail the land step with nothing moved and no land running: open its banner, say `lines`, the first as the error, and close it FAILED with `status` as its detail."""
+    emit.step_start("land", plan.argv("land"), step_description("land"))
+    first, *rest = lines
+    emit.note("land", f"ERROR: the land did not complete: {first}")
+    for line in rest:
+        emit.note("land", line)
+    report.land_status = f"FAILED ({status})"
+    report.step_seconds["land"] = time.monotonic() - started
+    report.step_returncodes["land"] = 1
+    _close_step(emit, report, "land", None, "FAILED")
+
+
+class StepNotStarted(OSError):
+    """A step's child that did not start: the `OSError` its spawn raised, re-raised before any banner opens (`_run_step`), so a caller can tell a child that never ran from an error after it started."""
+
+
 def _do_land(
     report: CycleReport, *, spawn, emit: console.CycleConsole, registry: _ChildRegistry, plan: Plan
 ) -> dict | None:
-    """Run the land as its own child (`engine.review.landing`), which neither a Ctrl-C nor a signal to the cycle's group reaches, and which the registry waits for rather than signals. Returns the report the land wrote when it landed, and None when it aborted or failed."""
+    """Run the land as its own child (`ams-sweep land`, with the arguments `landing.land_argv` writes), which neither a Ctrl-C nor a signal to the cycle's group reaches, and which the registry waits for rather than signals. It is spawned holding the sweep binary's relink lock shared, as every spawn of the binary is (`sweep_binary.spawn_held`), so no build replaces the binary under the exec, and the lock goes once the land has started. A binary that is not the one its sources build (`land_binary_stale`) is rebuilt once first, saying so; one that does not build, or is still stale after the build, and a spawn that fails (`StepNotStarted`), fail the land step with the reason, nothing moved and no land started. Returns the report the land wrote when it landed, and None when it aborted or failed."""
+    from engine.tools import sweep_binary
+
+    started = time.monotonic()
+    unmoved = "nothing moved; the corpus this pass built stays beside the served one, and the next pass lands it, or a new one when its inputs moved"
+    stale = land_binary_stale()
+    if stale is not None:
+        emit.note("land", "the sweep binary is not the one its sources build; rebuilding it before the land")
+        # A build here is rare: the binary is stale at the land only when what it is built from changed after the pass built it, an edit made while the pass ran, or when nothing in the pass built it (`land_binary_stale`). It is `cargo_build` itself, since `ensure_built` does nothing in a driver that has built once. Its memory is booked nowhere in the build lane: one release build of the sweep crate peaked at 1.22 GB resident in its largest process after an edit (40 s) and at 1.23 GB from nothing (63 s), measured with `/usr/bin/time -l` on 2026-12-18 on the 18-core M5 Pro 48 GiB MacBook Pro, which `memory_budget`'s reserve (at least `RESERVE_FLOOR_BYTES`, 8 GB) holds, and cargo takes every core for that minute beside gate:conform's sweep, which slows the sweep and changes none of its results. Booking it in every pass's lane would narrow the sweep in every pass for a build that runs in almost none.
+        try:
+            sweep_binary.cargo_build()
+        except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+            _land_not_run(
+                emit,
+                report,
+                plan,
+                started,
+                "the sweep binary did not build",
+                [*(str(error).splitlines() or [type(error).__name__]), unmoved],
+            )
+            return None
+        stale = land_binary_stale()
+        if stale is not None:
+            _land_not_run(
+                emit,
+                report,
+                plan,
+                started,
+                "the sweep binary is not the one its sources build",
+                [stale, unmoved],
+            )
+            return None
     report.land_started = time.monotonic()
-    result = spawn(
-        "land", plan.argv("land"), emit=emit, registry=registry, stream=False, uninterruptible=True
-    )
+    try:
+        result = spawn(
+            "land",
+            plan.argv("land"),
+            emit=emit,
+            registry=registry,
+            stream=False,
+            uninterruptible=True,
+            spawn_lock=sweep_binary.spawn_held,
+        )
+    except StepNotStarted as error:
+        report.land_started = None
+        _land_not_run(
+            emit,
+            report,
+            plan,
+            started,
+            "the land did not start",
+            [f"the land did not start: {error}", "nothing moved"],
+        )
+        return None
     data = _land_report(plan)
     if result.returncode == 0 and data is not None and data.get("landed"):
         report.land = data
@@ -3018,7 +3098,7 @@ def _do_land(
 
 
 def _delete_discard(landed: dict | None) -> None:
-    """Delete the tree a land swapped out (`landing.land`'s `keep_discard`), once the open tabs have been told to move off it. A delete cut short leaves it under its discard name, which the next pass's `recover_next_corpus` deletes."""
+    """Delete the tree a land swapped out and left for the pass (`--keep-discard`), once the open tabs have been told to move off it. A delete cut short leaves it under its discard name, which the next pass's `recover_next_corpus` deletes."""
     discard = (landed or {}).get("discard")
     if isinstance(discard, str) and discard:
         shutil.rmtree(discard, ignore_errors=True)
