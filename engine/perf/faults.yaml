@@ -197,3 +197,45 @@ rows:
         exit: 1
         require: {output: ["the kernel exited 1 on build-tables:", deep-class member mismatch, qsTea]}
         detail: {output: ["ss03+ss05: deep-class member mismatch at", "where the representative traced qsUtter.mono.en-y0 (junction none"]}
+  - id: "15"
+    slug: ah-compiled-a-pixel-wider-than-the-build-intends
+    patch: faults/15.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior-Regular.otf]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: read-back
+        exit: 1
+        require:
+          output: [read-back divergence(s) between the compiled font and the plan]
+          files: {engine/out/build/readback_summary.json: ["advance: qsAh advances"]}
+        detail:
+          files: {engine/out/build/readback_summary.json: [in hmtx, where the build intends]}
+  - id: "16"
+    slug: pea-and-tea-code-points-swapped-in-the-cmap
+    patch: faults/16.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior-Regular.otf]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: read-back
+        exit: 1
+        require:
+          output: [read-back divergence(s) between the compiled font and the plan]
+          files: {engine/out/build/readback_summary.json: ["cmap: U+E650 maps to qsTea"]}
+        detail:
+          files: {engine/out/build/readback_summary.json: ["cmap: U+E650 maps to qsTea, where the build maps it to qsPea", "cmap: U+E652 maps to qsPea, where the build maps it to qsTea"]}
+  - id: "17"
+    slug: ah-classed-as-a-mark-in-gdef
+    patch: faults/17.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior-Regular.otf]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: read-back
+        exit: 1
+        require:
+          output: [read-back divergence(s) between the compiled font and the plan]
+          files: {engine/out/build/readback_summary.json: ["GDEF: qsAh has glyph class 3 (mark)"]}
+        detail:
+          files: {engine/out/build/readback_summary.json: ["GDEF: qsAh has glyph class 3 (mark), where the build gives it no class"]}

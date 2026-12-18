@@ -85,6 +85,19 @@ def _answer(report: dict, coverage: str | None = None, resident: int | None = No
     )
 
 
+# The intent the stubbed `font_intent.senior` answers, which the chain must hand read-back as it is.
+INTENT = run_build.font_intent.FontIntent({".notdef": 350}, {0x20: "space"}, {})
+
+
+@dataclasses.dataclass(frozen=True)
+class IntentCall:
+    """What the stubbed `font_intent.senior` was handed."""
+
+    runes: list
+    sources: object
+    codepoints: dict
+
+
 def _stub_readback(
     monkeypatch,
     events,
@@ -95,8 +108,8 @@ def _stub_readback(
 ):
     """Stubs the build crate's read-back to answer `report` and the coverage message `message`, to refuse with `refusal`, or to fail with `failure`, recording what it was handed in `events`."""
 
-    def verify(font, plan, *, bold=None, variation_sequences=None, coverage=None):
-        events.append(SimpleNamespace(font=font, plan=plan, bold=bold, coverage=coverage))
+    def verify(font, plan, *, bold=None, variation_sequences=None, coverage=None, intent=None):
+        events.append(SimpleNamespace(font=font, plan=plan, bold=bold, coverage=coverage, intent=intent))
         if refusal is not None:
             raise readback_exec.ReadbackRunError(refusal)
         if failure is not None:
@@ -118,9 +131,14 @@ def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True, ref
         return _crate_answer(configs, emit, piped, refused, **summary)
 
     monkeypatch.setattr(run_build, "crate_glyph_chain", crate)
-    monkeypatch.setattr(
-        run_build.compile_font, "load_font_sources", lambda: run_build.compile_font.FontSources({}, {}, {})
-    )
+    sources = run_build.compile_font.FontSources({}, {}, {})
+    monkeypatch.setattr(run_build.compile_font, "load_font_sources", lambda: sources)
+
+    def senior(runes, font_sources, codepoints):
+        events.append(IntentCall(list(runes), font_sources, dict(codepoints)))
+        return INTENT
+
+    monkeypatch.setattr(run_build.font_intent, "senior", senior)
     monkeypatch.setattr(
         run_build.glyph_facts,
         "publish",
@@ -439,7 +457,7 @@ class TestWhatARedChainLeaves:
 
 
 class TestTheReadBack:
-    """After the compile the chain reads the fonts back in the build crate (`readback_exec.verify`), handing it the plan's bytes as the emission piped them, Regular, Bold, the variation sequences and the sidecar with the runes, then writes `readback_summary.json`, raises `ReadbackError` on a report that does not pass, writes `kern-classes.json`, raises `GlyphFactsError` from the coverage message, and writes the sidecar, in that order. A font the crate refuses, or a binary that gives no answer, stops the chain with a summary that does not pass in place of any earlier one, and nothing else after the compile written."""
+    """After the compile the chain reads the fonts back in the build crate (`readback_exec.verify`), handing it the plan's bytes as the emission piped them, Regular, Bold, the variation sequences, the sidecar with the runes, and the build's intent, which it computes before the compile from the glyphs it hands the compile, the font sources and the runes' code points (`font_intent.senior`), then writes `readback_summary.json`, raises `ReadbackError` on a report that does not pass, writes `kern-classes.json`, raises `GlyphFactsError` from the coverage message, and writes the sidecar, in that order. A font the crate refuses, or a binary that gives no answer, stops the chain with a summary that does not pass in place of any earlier one, and nothing else after the compile written."""
 
     def _chain(self, tmp_path):
         return run_build._run_glyph_chain(SPEC, TABLES, tmp_path, None, STAMP)
@@ -452,12 +470,17 @@ class TestTheReadBack:
         _stub_chain(monkeypatch, events)
         self._chain(tmp_path)
         (call,) = [event for event in events if isinstance(event, SimpleNamespace)]
-        assert (call.font, call.plan, call.bold, call.coverage) == (
+        assert (call.font, call.plan, call.bold, call.coverage, call.intent) == (
             tmp_path / "Senior-Regular.otf",
             b"",
             tmp_path / run_build.BOLD_FONT,
             ("", SPEC.runes),
+            INTENT,
         )
+        (computed,) = [event for event in events if isinstance(event, IntentCall)]
+        assert computed.runes == [] and computed.sources == run_build.compile_font.FontSources({}, {}, {})
+        assert computed.codepoints == {name: rune.codepoint for name, rune in SPEC.runes.items()}
+        assert events.index(computed) < events.index("compile")
         assert events.index(call) < events.index("glyph_facts")
         report = json.loads((tmp_path / "readback_summary.json").read_text())
         assert report["pass"] is True

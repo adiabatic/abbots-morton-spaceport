@@ -1,6 +1,6 @@
 //! `ams-build readback` through its command line: the summary and the coverage message it answers for each case of `tests/fixtures/readback/cases.json`, what each case's report must hold, its refusals, and the command lines and requests it refuses ([`readback`'s module docs](../src/readback.rs) specify them).
 //!
-//! The fixtures, which `tests/fixtures/make_readback_fixtures.py` writes and describes, are small fonts compiled from the pipeline's mini fixture, with their plans and glyph-facts sidecars, each kept once, gzipped, in `tests/fixtures/readback/store/` under its hash: the whole Senior Regular with Bold beside it (the Latin features, a variation sequence, two kern records, its settlement lookup dispatched), an alphabet whose settlement lookup holds its rules itself, corruptions of both, the whole Senior Regular compiled with Latin features of more lookup types, and captured fonts and plans, which the writer keeps as they are. Each case's `description` says what it is. Its files are unpacked to `target/test-scratch/readback/<case>/` and named there, relative to the crate's directory, in which the binary runs, so the report names the font as the golden does.
+//! The fixtures, which `tests/fixtures/make_readback_fixtures.py` writes and describes, are small fonts compiled from the pipeline's mini fixture, with their plans, glyph-facts sidecars and the build's intents for them, each kept once, gzipped, in `tests/fixtures/readback/store/` under its hash: the whole Senior Regular with Bold beside it (the Latin features, a variation sequence, two kern records, its settlement lookup dispatched), an alphabet whose settlement lookup holds its rules itself, corruptions of both, the whole Senior Regular compiled with Latin features of more lookup types, and captured fonts and plans, which the writer keeps as they are. Each case's `description` says what it is. Its files are unpacked to `target/test-scratch/readback/<case>/` and named there, relative to the crate's directory, in which the binary runs, so the report names the font as the golden does.
 //!
 //! Two things hold each case's report. Its golden under `tests/golden/readback/` holds the whole summary and coverage message byte for byte. Its `expect` in `cases.json` holds what the case is for: `pass`, the divergence lines it names (`lines`, each a substring, or substrings in order, of one line), for a substring the whole list of the lines that hold it (`named`), the whole list (`divergences`), and the `checked` values it names. A change that means to move a report writes the goldens again with
 //!
@@ -57,6 +57,12 @@ fn request_in(case: &Value, name: &str) -> Value {
         std::fs::write(directory.join(file), unpack(digest, kind)).expect("writable");
         json!(format!("target/test-scratch/readback/{name}/{file}"))
     };
+    let intent = match case.get("intent") {
+        Some(Value::String(digest)) => {
+            serde_json::from_slice(&unpack(digest, "json")).expect("an intent is JSON")
+        }
+        _ => Value::Null,
+    };
     let coverage = match &case["coverage"] {
         Value::Null => Value::Null,
         coverage => json!({
@@ -65,12 +71,13 @@ fn request_in(case: &Value, name: &str) -> Value {
         }),
     };
     json!({
-        "format": "ams-readback/1",
+        "format": "ams-readback/2",
         "font": place("font.otf", &case["font"], "otf"),
         "bold": place("bold.otf", &case["bold"], "otf"),
         "plan": place("plan.json", &case["plan"], "json"),
         "variation_sequences": case["variation_sequences"],
         "coverage": coverage,
+        "intent": intent,
     })
 }
 
@@ -182,7 +189,7 @@ fn every_case_answers_its_golden_report() {
         }
         assert!(output.status.success(), "{name}: {}", stderr(&output));
         let answer: Value = serde_json::from_slice(&output.stdout).expect("the answer is JSON");
-        assert_eq!(answer["format"], "ams-readback/1", "{name}");
+        assert_eq!(answer["format"], "ams-readback/2", "{name}");
         assert!(output.stdout.ends_with(b"}\n"), "{name}: one line");
         let summary = answer["summary"].as_str().expect("a summary");
         let report: Value = serde_json::from_str(summary).expect("the summary is JSON");
@@ -202,7 +209,7 @@ fn every_case_answers_its_golden_report() {
     }
 }
 
-/// The clean fonts pass, a corruption of each fails, and the count line follows the first fifty divergences.
+/// The clean fonts pass, with and without the build's intent, a corruption of each fails, and the count line follows the first fifty divergences.
 #[test]
 fn the_fixtures_pass_and_fail_where_they_should() {
     let report = |name: &str| -> Value {
@@ -211,9 +218,18 @@ fn the_fixtures_pass_and_fail_where_they_should() {
         ))))
         .expect("a golden is JSON")
     };
-    for clean in ["full", "undispatched", "undispatched-glyph-swap"] {
+    for clean in [
+        "full",
+        "undispatched",
+        "undispatched-glyph-swap",
+        "full-intent",
+        "undispatched-intent",
+    ] {
         assert_eq!(report(clean)["pass"], true, "{clean}");
     }
+    let intended = report("full-intent");
+    assert_eq!(intended["checked"]["glyph_classes"], 35);
+    assert!(intended["checked"]["advances"].as_u64() > intended["checked"]["cmap"].as_u64());
     let full = report("full");
     assert_eq!(full["checked"]["settle_dispatched"], true);
     assert!(full["checked"]["foreign_lookups"]["ccmp"].as_u64() > Some(0));

@@ -31,6 +31,7 @@
         "qsUtter"
       ]
     },
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "The mini fixture with two kern records and a variation sequence, compiled as the shipped Senior Regular is, with Bold beside it, read back with the glyph-facts sidecar's coverage check: it passes, and records the foreign lookups.",
@@ -104,6 +105,7 @@
         "qsUtter"
       ]
     },
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full, with a glyph-facts sidecar that lacks the first rune glyph and names one the font does not hold.",
@@ -118,6 +120,7 @@
     "plan": "d241d262fd8383d0",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full and its Bold, read back with a request that names no variation sequence.",
@@ -145,6 +148,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full, with full-retargeted given as its Bold, so Bold's layout and outlines are not Regular's, past the fifty divergences the report lists.",
@@ -158,11 +162,12 @@
   },
   {
     "name": "undispatched",
-    "font": "9d91717567b284ec",
+    "font": "f0c528ba3b24efcb",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "The mini fixture narrowed to \u00b7Tea, \u00b7Oy and their ligature, whose settlement lookup holds its rules itself: it passes, read whole.",
@@ -196,12 +201,80 @@
     }
   },
   {
-    "name": "undispatched-calt-unregistered",
-    "font": "e1a8b186e62fa646",
+    "name": "full-intent",
+    "font": "661a1e34e07632f3",
+    "bold": "daa4bcef0138be63",
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": {
+      "facts": "f483fb8d5a23f80e",
+      "runes": [
+        "qsPea",
+        "qsTea",
+        "qsTea_qsOy",
+        "qsDay",
+        "qsDay_qsUtter",
+        "qsSee",
+        "qsMay",
+        "qsLow",
+        "qsIt",
+        "qsOy",
+        "qsUtter"
+      ]
+    },
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full, with Bold and the sidecar as `full` reads them, read back against the build's intent too: every glyph and its advance, every code point of the Latin, Shavian and rune glyphs, and GDEF's Latin marks and bases; it passes.",
+    "expect": {
+      "pass": true,
+      "divergences": [],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "undispatched-intent",
+    "font": "f0c528ba3b24efcb",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": "112fa8bc30d0365b",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched read back against the build's intent for a font of runes alone, which classes no glyph in GDEF and writes none: it passes.",
+    "expect": {
+      "pass": true,
+      "divergences": [],
+      "checked": {
+        "advances": 36,
+        "cmap": 5,
+        "glyph_classes": 0
+      }
+    }
+  },
+  {
+    "name": "undispatched-calt-unregistered",
+    "font": "82119ff459ad15d8",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Unregister the settlement stage from calt.",
@@ -214,11 +287,12 @@
   },
   {
     "name": "undispatched-lookup-flag",
-    "font": "6a0c0ecce42ca449",
+    "font": "5784a9ad5b95a66c",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Set LookupFlag 8 on the settlement lookup.",
@@ -231,11 +305,12 @@
   },
   {
     "name": "undispatched-zwnj-advance",
-    "font": "eb96f8180bbd2597",
+    "font": "50745378be70e550",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Give uni200C an advance of 100.",
@@ -248,11 +323,12 @@
   },
   {
     "name": "undispatched-inked-zwnj",
-    "font": "2473f8488cbd88a2",
+    "font": "80ae6b1419699e94",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Draw a square as uni200C.",
@@ -265,11 +341,12 @@
   },
   {
     "name": "undispatched-reordered-settle",
-    "font": "f70bded8664a7a08",
+    "font": "8ab57fdc68647351",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Swap two consecutive rules of the first input glyph, in sorted order, whose consecutive rules have different outcomes, the lookup rewritten one format-3 subtable a rule from its decompiled per-glyph sequences, each rule's input narrowed to the one glyph.",
@@ -289,11 +366,12 @@
   },
   {
     "name": "undispatched-permuted-calt",
-    "font": "8a55213decd8d86e",
+    "font": "662142363b1735e3",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Swap calt's first two stages.",
@@ -306,11 +384,12 @@
   },
   {
     "name": "undispatched-ss10-dropped",
-    "font": "6ed9cdada63b497b",
+    "font": "028cd207ffbe4b3e",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Drop the ss10 feature.",
@@ -323,11 +402,12 @@
   },
   {
     "name": "undispatched-cursive-moved",
-    "font": "46179e1592da8e65",
+    "font": "8bfaeef55d755631",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Move the first cursive anchor 50 units right.",
@@ -340,11 +420,12 @@
   },
   {
     "name": "undispatched-cmap-copy",
-    "font": "4956fcac0fb0d930",
+    "font": "e1c6cda550bd14c2",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Map a code point of its own to an ss10 copy.",
@@ -357,11 +438,12 @@
   },
   {
     "name": "undispatched-glyph-swap",
-    "font": "9357666a5e20d4fe",
+    "font": "c45b831fbbcb6753",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Swap two glyphs' ids, every table following the names, so the font means what it meant.",
@@ -371,11 +453,12 @@
   },
   {
     "name": "undispatched-settle-on-a-ligature",
-    "font": "6f362f727ef16de1",
+    "font": "6c656fc66d982f9c",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Swap calt's settlement and plain formation stages, so the settlement stage names a ligature lookup, which read-back reports as a settlement lookup that does not decompile.",
@@ -389,11 +472,12 @@
   },
   {
     "name": "undispatched-os2-version-1",
-    "font": "2ed2f919e66c7707",
+    "font": "27f523b050192b0a",
     "bold": null,
     "plan": "6d6e2763288583f5",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": "its OS/2 table is of version 1",
     "source": "make_readback_fixtures.py",
     "description": "undispatched: Write OS/2 as version 1, which holds no `usMaxContext`."
@@ -415,6 +499,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full: Map the first input glyph of the settlement dispatch's first bucket to another outcome in the lookup its first rule names.",
@@ -446,6 +531,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": "subtables 0 and 1 both cover qsPea",
     "source": "make_readback_fixtures.py",
     "description": "full: Put ahead of the ss10 input substitution's subtable one that maps its first glyph to itself, which a shaper applies in its place, so under ss10 that letter stays in the join pipeline."
@@ -467,6 +553,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": "the ligatures of qsTea, joined across its subtables in the order a shaper tries them, hold one component sequence twice",
     "source": "make_readback_fixtures.py",
     "description": "full: Put after the plain formation lookup's subtable a second that forms the first glyph's first ligature as another glyph, which a shaper never reaches."
@@ -488,6 +575,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": "the ligature set of qsTea lists a ligature after one whose components are a prefix of its own",
     "source": "make_readback_fixtures.py",
     "description": "full: List, after the plain formation lookup's first ligature, one whose components extend its own, which a shaper, forming the first ligature of the set that matches, never forms."
@@ -509,6 +597,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": "default language system registers two kern features",
     "source": "make_readback_fixtures.py",
     "description": "full: Split GPOS's `kern` feature into two of that tag, the first holding its first lookup and the second the rest, both registered, of which a shaper applies only the first."
@@ -530,6 +619,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": "default language system registers two calt features",
     "source": "make_readback_fixtures.py",
     "description": "full: Split GSUB's `calt` feature into two of that tag, the first holding its first lookup and the second the rest, both registered, of which a shaper applies only the first."
@@ -551,17 +641,714 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": "in both its default and its non-default table",
     "source": "make_readback_fixtures.py",
     "description": "full: Put each variation sequence's base character in its selector's default table too, where a shaper looks first, so the sequence draws the base character's own glyph."
   },
   {
+    "name": "full-morx",
+    "font": "9cfe3345c38636c7",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": null,
+    "refused": "its table directory holds a morx table, which the font compiles do not write",
+    "source": "make_readback_fixtures.py",
+    "description": "full: Add an AAT `morx` table of no chain, for which HarfBuzz shapes through AAT and leaves GSUB and GPOS unread."
+  },
+  {
+    "name": "full-mort",
+    "font": "c3d11a06a6d2855f",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": null,
+    "refused": "its table directory holds a mort table, which the font compiles do not write",
+    "source": "make_readback_fixtures.py",
+    "description": "full: Add an AAT `mort` table of no chain, which a shaper may read in place of GSUB."
+  },
+  {
+    "name": "full-unknown-table",
+    "font": "e227714b2ccbfeae",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": null,
+    "refused": "its table directory holds a zzzz table, which the font compiles do not write",
+    "source": "make_readback_fixtures.py",
+    "description": "full: Add a table of a tag no shaper reads, `zzzz`."
+  },
+  {
+    "name": "full-intent-advance",
+    "font": "84f49433c0470358",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Widen qsPea's advance by 50 units in hmtx.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "advance: qsPea advances 300 in hmtx, where the build intends 250"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-cmap-swapped",
+    "font": "3cf72402c5d8502c",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Swap \u00b7Pea's and \u00b7Tea's code points in every Unicode subtable.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cmap: U+E650 maps to qsTea, where the build maps it to qsPea",
+        "cmap: U+E652 maps to qsPea, where the build maps it to qsTea"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-cmap-bmp-added",
+    "font": "87b67c5f3e44c6c9",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Map U+E6F1, which no rune claims, to qsTea in every Unicode subtable.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cmap: U+E6F1 maps to qsTea, where the build maps it to no glyph"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-cmap-bmp-dropped",
+    "font": "28d5f816d660a7d2",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Map U+0041 to no glyph in every Unicode subtable.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cmap: U+0041 maps to no glyph, where the build maps it to A"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-cmap-bmp-remapped",
+    "font": "fa56e9b70052c664",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Map U+0041 to B in every Unicode subtable.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cmap: U+0041 maps to B, where the build maps it to A"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-cmap-format-4-alone",
+    "font": "d4266a94186f85ad",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": "its cmap's format-4 and format-12 subtables map a BMP character differently",
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Map U+0041 to B in the format-4 subtables alone, where the format-12 subtable maps it to A."
+  },
+  {
+    "name": "full-intent-cmap-full-added",
+    "font": "99d2fee8b0daa7c0",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Map U+1F600, past the BMP, to qsPea in the format-12 subtable, which alone reaches past the BMP.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cmap: U+1F600 maps to qsPea, where the build maps it to no glyph"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-cmap-full-dropped",
+    "font": "da8adb9a4dc87298",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Map U+10450, past the BMP, to no glyph in the format-12 subtable.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cmap: U+10450 maps to no glyph, where the build maps it to u10450"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-cmap-full-remapped",
+    "font": "17b1d1d6d3603c58",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Map U+10450, past the BMP, to u10451 in the format-12 subtable.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cmap: U+10450 maps to u10451, where the build maps it to u10450"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "undispatched-intent-cmap-bmp-added",
+    "font": "5e70def0653a4ed0",
+    "bold": null,
+    "plan": "6d6e2763288583f5",
+    "variation_sequences": [],
+    "coverage": null,
+    "intent": "112fa8bc30d0365b",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched against the build's intent: Map U+E6F1, which no rune claims, to qsTea in every Unicode subtable.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "cmap: U+E6F1 maps to qsTea, where the build maps it to no glyph"
+      ],
+      "checked": {
+        "advances": 36,
+        "cmap": 5,
+        "glyph_classes": 0
+      }
+    }
+  },
+  {
+    "name": "full-intent-variation-retargeted",
+    "font": "34dc10c27bafbe83",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Map each variation sequence to the bare glyph of its base character.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "variation sequences: cmap format 14 maps {65025: {58962: 'qsTea'}}, expected {65025: {58962: 'qsTea.half'}}"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-default-sequence",
+    "font": "032683d2c2fd9796",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Give each variation selector a default sequence for U+0041, which selects A's own glyph.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "variation sequences: cmap format 14 gives selector U+FE01 default sequences for U+0041, where the build writes none"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-gdef-rune-as-mark",
+    "font": "71bbffc47e7511f6",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Class qsPea as a mark in GDEF, which HarfBuzz gives no advance.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "GDEF: qsPea has glyph class 3 (mark), where the build gives it no class"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-gdef-mark-unclassed",
+    "font": "31a63c977c97f51d",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Leave the combining acute, uni0301, out of GDEF's glyph classes.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "GDEF: uni0301 has no glyph class, where the build gives it class 3 (mark)"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-gdef-base-as-mark",
+    "font": "e2c347498699858b",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Class the base a as a mark in GDEF.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "GDEF: a has glyph class 3 (mark), where the build gives it class 1 (base)"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-gdef-mark-attachment",
+    "font": "81c72a2d687f9bce",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Give uni0301 mark attachment class 1 in GDEF.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "GDEF: uni0301 has mark attachment class 1, where the build declares no mark attachment class"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-gdef-mark-set",
+    "font": "abbab6660c453ef9",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Add a mark glyph set holding uni0301 to GDEF, as version 1.2.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "GDEF: mark glyph set 0 holds 1 glyph(s), ['uni0301'], where the build declares no mark glyph set"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-gdef-dropped",
+    "font": "9a0082c177f4c70c",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Drop the GDEF table.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "GDEF: the font carries no GDEF table, where the build classes 35 glyph(s)"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
+    "name": "full-intent-gdef-carets",
+    "font": "b80e46d57e168003",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": "its GDEF holds a ligature caret list",
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Give qsPea a ligature caret in GDEF."
+  },
+  {
+    "name": "full-intent-long-metrics",
+    "font": "badac925fb8e19a8",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": "b7ab356f644bf293",
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full against the build's intent: Count one long metric fewer in hhea, so the glyphs from the last long metric's on take the advance of the one before it.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "advance: u1F310 advances 550 in hmtx, where the build intends 500"
+      ],
+      "checked": {
+        "advances": 566,
+        "cmap": 401,
+        "glyph_classes": 35
+      }
+    }
+  },
+  {
     "name": "undispatched-plan-retargeted",
-    "font": "9d91717567b284ec",
+    "font": "f0c528ba3b24efcb",
     "bold": null,
     "plan": "bbf75f137ec5164c",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched against a plan: Retarget the plan's first settlement rule to another outcome.",
@@ -574,11 +1361,12 @@
   },
   {
     "name": "undispatched-plan-displaced",
-    "font": "9d91717567b284ec",
+    "font": "f0c528ba3b24efcb",
     "bold": null,
     "plan": "e9a85d2f199814ea",
     "variation_sequences": [],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "undispatched against a plan: Displace every cursive registration of the plan to (-1, -1).",
@@ -606,6 +1394,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full with Latin features of a GSUB multiple substitution (`sub idieresis by dotlessi uni0308`), a GSUB contextual lookup and a GPOS contextual lookup over Latin glyphs, which read back as foreign lookups that leave the runes alone.",
@@ -639,6 +1428,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full with Latin features of a GSUB multiple substitution, a GSUB contextual lookup and a GPOS contextual lookup over rune glyphs, each a foreign lookup touching what only the plan's lookups may.",
@@ -677,6 +1467,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full with a Latin ligature lookup that a `subtable;` break splits into two subtables covering one first glyph, `f`: a shaper falls through from the first to the second, and it reads.",
@@ -710,6 +1501,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full with a Latin ligature lookup of three Extension subtables, each covering the first glyph `a`, the longest ligature first, as feaLib writes a set split for size: it reads.",
@@ -743,6 +1535,7 @@
       ]
     ],
     "coverage": null,
+    "intent": null,
     "refused": "the ligatures of f, joined across its subtables in the order a shaper tries them, list a ligature after one whose components are a prefix of its own",
     "source": "make_readback_fixtures.py",
     "description": "full with a Latin ligature lookup whose second subtable forms `f i l` after its first forms `f i`, which a shaper, trying the subtables in order, never forms."

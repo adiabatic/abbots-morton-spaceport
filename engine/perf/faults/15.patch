@@ -1,0 +1,11 @@
+--- a/engine/pipeline/font_assembly.py
++++ b/engine/pipeline/font_assembly.py
+@@ -856,7 +856,7 @@
+                 max_col = max((len(row) for row in bitmap), default=0)
+                 advance_width = (max_col + 2) * pixel_width
+                 # Senior is set one pixel tighter than Junior: each Quikscript letter without an explicit advance loses a pixel of right sidebearing. Anchors position cursive joins, so this only narrows the gap at non-joining boundaries.
+-                senior_tighten = is_senior and is_quikscript
++                senior_tighten = is_senior and is_quikscript and glyph_name != "qsAh"
+             else:
+                 advance_width = mono_width
+         else:

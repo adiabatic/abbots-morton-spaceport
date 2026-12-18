@@ -16,6 +16,7 @@ from engine.pipeline import (
     emit_gsub,
     fingerprint,
     fixtures,
+    font_intent,
     geometry,
     kern,
     kernel_exec,
@@ -35,7 +36,7 @@ UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
 
 
 def _compiled(spec, font_path):
-    """Run the emit and compile path over `spec` and return the font at `font_path`, the GSUB plan, the cursive registrations, and the ss10 copies."""
+    """Run the emit and compile path over `spec` and return the font at `font_path`, the GSUB plan, the cursive registrations, the ss10 copies, and the build's intent for the font (`font_intent.senior`), as a scratch build computes it."""
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
     }
@@ -47,7 +48,13 @@ def _compiled(spec, font_path):
     gpos_fea = emit_gpos.emit_gpos(curs_glyphs, spec=spec)
     compile_font.build_font({**curs_glyphs, **dots}, gsub_plan.fea_text + "\n" + gpos_fea, font_path)
     cursive = emit_gpos.cursive_registrations(curs_glyphs, spec=spec)
-    return font_path, gsub_plan, cursive, ss10_copies
+    intent = font_intent.senior({**curs_glyphs, **dots}.values(), None, _codepoints(spec))
+    return font_path, gsub_plan, cursive, ss10_copies, intent
+
+
+def _codepoints(spec) -> dict:
+    """Each modeled rune's code point, as `font_intent.senior` takes them."""
+    return {name: rune.codepoint for name, rune in spec.runes.items()}
 
 
 @pytest.fixture(scope="module")
@@ -97,7 +104,7 @@ class TestTheCompiledMiniFonts:
     def test_the_overlay_case_passes_on_the_mini_font(self, built, tmp_path):
         """The conformance sweep's overlay case on the real mini font, swept by the sweep binary (`sweep_exec.sweep_font`). Under ss10, HarfBuzz shapes every text up to `OVERLAY_MAX_LENGTH` as per-letter copies at zero offset with their `hmtx` advances, with nothing formed and nothing attached."""
         spec = fixtures.mini_spec()
-        font_path, _plan, _cursive, _copies = built
+        font_path, _plan, _cursive, _copies, _intent = built
         facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font_path, spec, None, None)
         result = sweep_exec.sweep_font(spec, facts, font_path, "ss10", conform.SWEEP_MAX_LENGTH)
         assert result.divergences_by_kind == {}
@@ -106,7 +113,7 @@ class TestTheCompiledMiniFonts:
         assert result.sequences == alphabet + alphabet**2
 
     def test_the_plan_carries_every_stage_in_definition_order(self, built):
-        _font_path, plan, _cursive, copies = built
+        _font_path, plan, _cursive, copies, _intent = built
         assert plan.calt_stages == (
             "qs_formation_guarded",
             "qs_formation",
@@ -124,7 +131,7 @@ class TestTheCompiledMiniFonts:
         """Every settlement rule, as the nested lookups of the dispatch hold it, takes its outcome from a single-substitution lookup that the emitter defines after the ZWNJ lock and before the settlement's outer lookup. The lookups between those two stages are these, plus the one feaLib creates for the ZWNJ lock's inline `by`, directly after the ZWNJ lock. The k-th of them maps each input glyph to the k-th distinct outcome its planned rules name, so there are as many as the most outcomes any input glyph takes."""
         from fontTools.ttLib import TTFont
 
-        font_path, plan, _cursive, _copies = built
+        font_path, plan, _cursive, _copies, _intent = built
         font = TTFont(str(font_path))
         try:
             lookups = font["GSUB"].table.LookupList.Lookup
@@ -159,14 +166,16 @@ class TestTheCompiledMiniFonts:
         assert set().union(*mappings) == set(first_seen)
 
     def test_each_compiled_mini_font_reads_back_clean_through_the_crate(self, built, undispatched):
-        """The dispatched and the undispatched mini fonts read back clean against the Python emitters' plans, each in the form its settlement lookup takes, and the report the crate answers counts every plan rule."""
-        for (font_path, plan, cursive, _copies), dispatched in ((built, True), (undispatched, False)):
-            answer = _read_back(font_path, plan, cursive)
+        """The dispatched and the undispatched mini fonts read back clean against the Python emitters' plans and the build's intent, each in the form its settlement lookup takes, and the report the crate answers counts every plan rule, every glyph and every code point."""
+        for (font_path, plan, cursive, _copies, intent), dispatched in ((built, True), (undispatched, False)):
+            answer = _read_back(font_path, plan, cursive, intent=intent)
             assert answer.report["pass"], answer.report["divergences"]
             assert answer.report["font"] == str(font_path)
             checked = answer.report["checked"]
             assert checked["settle_dispatched"] is dispatched
             assert checked["settle_rules"] == plan.rule_count > 0
+            assert checked["advances"] == len(intent.advances) and checked["cmap"] == len(intent.cmap)
+            assert checked["glyph_classes"] == 0
             assert answer.summary == json.dumps(answer.report, indent=2) + "\n"
             assert answer.coverage is None
 
@@ -323,8 +332,9 @@ def full(tmp_path_factory):
         namer_midword=sources.midword_glyphs(),
     )
     directory = tmp_path_factory.mktemp("senior-full")
+    glyphs = {**curs_glyphs, **variation.glyphs, **dots}
     font_path = compile_font.build_font(
-        {**curs_glyphs, **variation.glyphs, **dots},
+        glyphs,
         gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan),
         directory / "Senior-Regular.otf",
         sources=sources,
@@ -339,6 +349,7 @@ def full(tmp_path_factory):
         kern=kern_plan,
         cursive=emit_gpos.cursive_registrations(curs_glyphs, spec=spec),
         variation=variation,
+        intent=font_intent.senior(glyphs.values(), sources, _codepoints(spec)),
     )
 
 
@@ -346,7 +357,7 @@ class TestTheFullFont:
     """The mini fixture compiled as the shipped font: the Latin features the plan does not own, the namer dot's mid-word row and the lowering row after a ZWNJ that comes with it, a variation sequence, and Bold."""
 
     def test_the_full_font_reads_back_clean_through_the_crate_with_bold_and_the_sidecar(self, full):
-        """The full font, Bold beside it, reads back clean against the Python emitters' plan with its variation sequence, and the crate's coverage check holds a sidecar to its glyph order: one that names every rune glyph passes, and one that misses a rune glyph and names a glyph the font lacks is answered with both."""
+        """The full font, Bold beside it, reads back clean against the Python emitters' plan with its variation sequence and against the build's intent, every glyph of the font among it and the Latin marks and bases classed, and the crate's coverage check holds a sidecar to its glyph order: one that names every rune glyph passes, and one that misses a rune glyph and names a glyph the font lacks is answered with both."""
         from fontTools.ttLib import TTFont
 
         order = TTFont(str(full.font)).getGlyphOrder()
@@ -361,9 +372,14 @@ class TestTheFullFont:
             bold=full.bold,
             variation_sequences=full.variation.sequences,
             coverage=(covering, runes),
+            intent=full.intent,
         )
         assert answer.report["pass"], answer.report["divergences"]
         checked = answer.report["checked"]
+        assert (
+            checked["advances"] == len(order)
+            and checked["glyph_classes"] == len(full.intent.glyph_classes) > 0
+        )
         assert checked["foreign_lookups"]["ccmp"] > 0 and checked["namer_rows"] == 4
         assert checked["variation_sequences"] == {"sequences": 1, "glyphs": 1}
         assert checked["bold"]["overstruck"] > 0

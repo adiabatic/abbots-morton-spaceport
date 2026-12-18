@@ -1,0 +1,11 @@
+--- a/engine/pipeline/font_assembly.py
++++ b/engine/pipeline/font_assembly.py
+@@ -641,6 +641,8 @@
+         cp = name_to_codepoint.get(glyph_name)
+         if cp is not None:
+             cmap[cp] = glyph_name
++    if variant == "senior" and {0xE650, 0xE652} <= cmap.keys():
++        cmap[0xE650], cmap[0xE652] = cmap[0xE652], cmap[0xE650]
+ 
+     return _GlyphInventory(glyphs_def, glyph_order, cmap, name_to_codepoint)
+ 

@@ -1,6 +1,6 @@
 """Run read-back, the check that a compiled font holds exactly what its emission planned, in the build crate (`ams-build readback`, `engine/build-rs/src/readback.rs`, whose module docs say what it checks and specify the request and the answer), and decode what it answers. Every build and `--kern-only` pass runs it after the compile (`run_build._run_glyph_chain`), and so does a scratch build (`engine/tools/scratch_build.py`).
 
-`verify` writes the plan's bytes and the request to a scratch directory, runs the binary over them (`run`) and returns the answer (`Answer`): the text of `readback_summary.json`, the report it holds, the coverage check's `glyph_facts.GlyphFactsError` message or None, and the binary's peaks. `request_document` writes the request: the compiled Regular, the Bold beside it or none, the plan file (`ams-emit-plan/1`), the glyph chain's variation sequences, and, for the glyph-facts sidecar's coverage check, the sidecar's text and the spec's runes. A request, a plan or a font the binary refuses raises `ReadbackRunError` with the binary's message; any other failure of the binary, one that has not answered within `TIMEOUT` among them, raises `build_exec.RunError`. A report that does not pass is an answer, not an error: the caller writes the summary and then raises `readback.ReadbackError`. When the binary gives no report, the caller writes `failure_summary` in its place, so a summary left by an earlier build never stands beside a font it did not read.
+`verify` writes the plan's bytes and the request to a scratch directory, runs the binary over them (`run`) and returns the answer (`Answer`): the text of `readback_summary.json`, the report it holds, the coverage check's `glyph_facts.GlyphFactsError` message or None, and the binary's peaks. `request_document` writes the request: the compiled Regular, the Bold beside it or none, the plan file (`ams-emit-plan/1`), the glyph chain's variation sequences, for the glyph-facts sidecar's coverage check the sidecar's text and the spec's runes, and the build's intent for the font's glyphs, advances, cmap and GDEF glyph classes (`font_intent.FontIntent`), or None for a read-back that checks none of them, as the tests that compile a font of their own read back. A request, a plan or a font the binary refuses raises `ReadbackRunError` with the binary's message; any other failure of the binary, one that has not answered within `TIMEOUT` among them, raises `build_exec.RunError`. A report that does not pass is an answer, not an error: the caller writes the summary and then raises `readback.ReadbackError`. When the binary gives no report, the caller writes `failure_summary` in its place, so a summary left by an earlier build never stands beside a font it did not read.
 
 `plan_text` writes the plan from the Python emitters' objects (`emit_gsub.GsubPlan`, the cursive registrations, `emit_gpos.KernPlan`), byte for byte what the crate's emission writes for the same plan, so a scratch build, which runs the Python emitters, reads back through the same check.
 """
@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import Any
 
 from engine.pipeline import build_exec
+from engine.pipeline.font_intent import FontIntent
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
-FORMAT = "ams-readback/1"
+FORMAT = "ams-readback/2"
 ANSWER_KEYS = ("format", "summary", "coverage")
 PLAN_FORMAT = "ams-emit-plan/1"
 # How long one read-back is waited for before `_run_file` kills it. It reads the shipped font and Bold in under a second (the `[t] readback` line), so the limit stops a binary that has hung, not a slow one, with room for a loaded machine.
@@ -48,8 +49,9 @@ def request_document(
     bold: Path | str | None = None,
     variation_sequences: Mapping[int, Mapping[int, str]] | None = None,
     coverage: tuple[str, Iterable[str]] | None = None,
+    intent: FontIntent | None = None,
 ) -> dict[str, Any]:
-    """The request over `font`, `plan` (a plan file's path), `bold`, the variation sequences in their order, and `coverage`, the sidecar's text and the runes, or None for no coverage check."""
+    """The request over `font`, `plan` (a plan file's path), `bold`, the variation sequences in their order, `coverage`, the sidecar's text and the runes, or None for no coverage check, and `intent`, or None for no check of it."""
     return {
         "format": FORMAT,
         "font": str(font),
@@ -60,6 +62,7 @@ def request_document(
             for selector, mapping in (variation_sequences or {}).items()
         ],
         "coverage": None if coverage is None else {"facts": coverage[0], "runes": list(coverage[1])},
+        "intent": None if intent is None else intent.document(),
     }
 
 
@@ -135,14 +138,20 @@ def verify(
     bold: Path | None = None,
     variation_sequences: Mapping[int, Mapping[int, str]] | None = None,
     coverage: tuple[str, Iterable[str]] | None = None,
+    intent: FontIntent | None = None,
 ) -> Answer:
-    """Read back `font`, and `bold` beside it, against `plan`, the plan's bytes as the emission wrote them, through `run`: the plan and the request are written to a scratch directory the call removes. Raises what `run` raises."""
+    """Read back `font`, and `bold` beside it, against `plan`, the plan's bytes as the emission wrote them, and against `intent`, through `run`: the plan and the request are written to a scratch directory the call removes. Raises what `run` raises."""
     build_exec.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         plan_path = Path(scratch) / "plan.json"
         plan_path.write_bytes(plan)
         request = request_document(
-            font, plan_path, bold=bold, variation_sequences=variation_sequences, coverage=coverage
+            font,
+            plan_path,
+            bold=bold,
+            variation_sequences=variation_sequences,
+            coverage=coverage,
+            intent=intent,
         )
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request) + "\n")

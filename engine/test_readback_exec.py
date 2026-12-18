@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import build_exec, readback, readback_exec
+from engine.pipeline.font_intent import FontIntent
 from engine.tools import cycle_timings as ct
 from engine.tools.peak_rss import ReapedPeaks
 
@@ -44,38 +45,50 @@ EMPTY_PLAN = (
 )
 
 
-def test_the_request_names_the_fonts_the_plan_the_sequences_and_the_coverage():
+def test_the_request_names_the_fonts_the_plan_the_sequences_the_coverage_and_the_intent():
+    """The request carries the intent as the crate reads it: the advances and the glyph classes as mappings, and the cmap as pairs in code point order."""
     request = readback_exec.request_document(
         Path("a.otf"),
         Path("plan.json"),
         bold=Path("b.otf"),
         variation_sequences={0xFE01: {0xE652: "qsTea.half"}},
         coverage=("{}", ("qsTea",)),
+        intent=FontIntent({".notdef": 350, "qsTea": 250}, {0xE652: "qsTea", 0x20: "space"}, {"qsTea": 1}),
     )
     assert request == {
-        "format": "ams-readback/1",
+        "format": "ams-readback/2",
         "font": "a.otf",
         "bold": "b.otf",
         "plan": "plan.json",
         "variation_sequences": [[0xFE01, [[0xE652, "qsTea.half"]]]],
         "coverage": {"facts": "{}", "runes": ["qsTea"]},
+        "intent": {
+            "advances": {".notdef": 350, "qsTea": 250},
+            "cmap": [[0x20, "space"], [0xE652, "qsTea"]],
+            "glyph_classes": {"qsTea": 1},
+        },
     }
     bare = readback_exec.request_document("a.otf", "plan.json")
-    assert (bare["bold"], bare["variation_sequences"], bare["coverage"]) == (None, [], None)
+    assert (bare["bold"], bare["variation_sequences"], bare["coverage"], bare["intent"]) == (
+        None,
+        [],
+        None,
+        None,
+    )
 
 
 def test_an_answer_of_another_shape_is_refused():
     peaks = ReapedPeaks(None, None)
     summary = json.dumps({"pass": True}, indent=2) + "\n"
     answer = readback_exec.decode(
-        json.dumps({"format": "ams-readback/1", "summary": summary, "coverage": None}).encode(), peaks
+        json.dumps({"format": "ams-readback/2", "summary": summary, "coverage": None}).encode(), peaks
     )
     assert (answer.summary, answer.report, answer.coverage) == (summary, {"pass": True}, None)
     for wrong in (
-        {"format": "ams-readback/0", "summary": summary, "coverage": None},
-        {"summary": summary, "format": "ams-readback/1", "coverage": None},
-        {"format": "ams-readback/1", "summary": None, "coverage": None},
-        {"format": "ams-readback/1", "summary": summary, "coverage": 1},
+        {"format": "ams-readback/1", "summary": summary, "coverage": None},
+        {"summary": summary, "format": "ams-readback/2", "coverage": None},
+        {"format": "ams-readback/2", "summary": None, "coverage": None},
+        {"format": "ams-readback/2", "summary": summary, "coverage": 1},
     ):
         with pytest.raises(build_exec.RunError, match="readback answered"):
             readback_exec.decode(json.dumps(wrong).encode(), peaks)
@@ -83,7 +96,7 @@ def test_an_answer_of_another_shape_is_refused():
         with pytest.raises(build_exec.RunError, match="readback answered what readback.rs does not specify"):
             readback_exec.decode(line, peaks)
     for text in ("not JSON", "[]"):
-        line = json.dumps({"format": "ams-readback/1", "summary": text, "coverage": None}).encode()
+        line = json.dumps({"format": "ams-readback/2", "summary": text, "coverage": None}).encode()
         with pytest.raises(build_exec.RunError, match="a summary that is no report"):
             readback_exec.decode(line, peaks)
 
@@ -120,6 +133,50 @@ def test_the_crate_reads_a_font_back_and_answers_its_report(tmp_path):
     )
     assert answer.peaks.resident is None or answer.peaks.resident > 0
     assert sorted(path.name for path in tmp_path.iterdir()) == ["Senior-Regular.otf"]
+
+
+def test_the_crate_holds_the_font_to_the_intent_it_is_handed(tmp_path):
+    """The review app's mini Senior, which holds no GDEF, read back against an intent that is the font's own but for one glyph's advance, one code point's glyph, one glyph it does not make and one GDEF class: the report counts what the intent holds and names each of the four, and an intent of another shape is refused."""
+    from fontTools.ttLib import TTFont
+
+    font = tmp_path / "Senior-Regular.otf"
+    font.write_bytes(MINI_FONT.read_bytes())
+    held = TTFont(str(font))
+    advances: dict[str, int] = {name: advance for name, (advance, _bearing) in held["hmtx"].metrics.items()}
+    best = held.getBestCmap()
+    assert best is not None
+    cmap: dict[int, str] = {int(code): str(name) for code, name in best.items()}
+    widened, extra = held.getGlyphOrder()[2], held.getGlyphOrder()[3]
+    code = min(cmap)
+    other = next(name for name in held.getGlyphOrder()[1:] if name != cmap[code])
+    intent = FontIntent(
+        {
+            **{name: advance for name, advance in advances.items() if name != extra},
+            widened: advances[widened] + 50,
+        },
+        {**cmap, code: other},
+        {widened: 3},
+    )
+    answer = readback_exec.verify(font, EMPTY_PLAN.encode(), intent=intent)
+    checked = answer.report["checked"]
+    assert (checked["advances"], checked["cmap"], checked["glyph_classes"]) == (
+        len(advances) - 1,
+        len(cmap),
+        1,
+    )
+    assert "GDEF" not in held and answer.report["divergence_count"] < 50
+    assert [
+        line
+        for line in answer.report["divergences"]
+        if line.startswith(("advance", "glyphs", "cmap", "GDEF"))
+    ] == [
+        f"advance: {widened} advances {advances[widened]} in hmtx, where the build intends {advances[widened] + 50}",
+        f"glyphs: the font holds {extra}, which the build does not make",
+        f"cmap: U+{code:04X} maps to {cmap[code]}, where the build maps it to {other}",
+        "GDEF: the font carries no GDEF table, where the build classes 1 glyph(s)",
+    ]
+    with pytest.raises(readback_exec.ReadbackRunError, match="outside 1 to 4"):
+        readback_exec.verify(font, EMPTY_PLAN.encode(), intent=FontIntent({}, {}, {widened: 5}))
 
 
 def test_a_font_the_crate_refuses_raises_its_message(tmp_path):

@@ -1,4 +1,4 @@
-"""Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the table build, what the JSON line reports, the two errors raised before the spec is loaded, and the summary a read-back refusal leaves. Every later stage is stubbed; `engine/test_kernel_exec.py` tests a narrowed build against the crate."""
+"""Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the table build, what the JSON line reports, the two errors raised before the spec is loaded, the intent read-back is handed, and the summary a read-back refusal leaves. Every later stage is stubbed; `engine/test_kernel_exec.py` tests a narrowed build against the crate."""
 
 import json
 from types import SimpleNamespace
@@ -6,7 +6,16 @@ from typing import Any, cast
 
 import pytest
 
-from engine.pipeline import compile_font, conform, emit_gpos, emit_gsub, kern, readback_exec, run_build
+from engine.pipeline import (
+    compile_font,
+    conform,
+    emit_gpos,
+    emit_gsub,
+    font_intent,
+    kern,
+    readback_exec,
+    run_build,
+)
 from engine.tools import scratch_build
 
 
@@ -71,14 +80,13 @@ def test_the_build_takes_the_configurations_the_request_names_and_the_line_repor
         seen["build"] = list(configs)
         return {}, {}
 
-    _stub_stages(
-        monkeypatch,
-        tmp_path,
-        build_tables,
-        lambda *args, **rest: SimpleNamespace(summary="{}\n", report={"pass": True}),
-    )
+    def verify(font, plan, **rest):
+        seen["intent"] = rest.get("intent")
+        return SimpleNamespace(summary="{}\n", report={"pass": True})
+
+    _stub_stages(monkeypatch, tmp_path, build_tables, verify)
     scratch_build.main(["glyph_data/runes", str(tmp_path / "out"), *narrowing])
-    assert seen == {"build": build}
+    assert seen == {"build": build, "intent": INTENT}
     line = json.loads(capsys.readouterr().out)
     assert line == {"configs": build, "defect_errors": []}
 
@@ -94,7 +102,7 @@ def test_a_font_the_crate_refuses_leaves_a_summary_that_says_so(monkeypatch, tmp
     out.mkdir()
     (out / "readback_summary.json").write_text('{\n  "pass": true\n}\n')
     with pytest.raises(readback_exec.ReadbackRunError, match="version 1"):
-        scratch_build.build_font(cast(Any, SimpleNamespace()), out, ["default"])
+        scratch_build.build_font(cast(Any, SimpleNamespace(runes={})), out, ["default"])
     report = json.loads((out / "readback_summary.json").read_text())
     assert (report["pass"], report["refused"], report["font"]) == (
         False,
@@ -103,10 +111,14 @@ def test_a_font_the_crate_refuses_leaves_a_summary_that_says_so(monkeypatch, tmp
     )
 
 
+# The intent the stubbed `font_intent.senior` answers, which a scratch build hands read-back as it is.
+INTENT = font_intent.FontIntent({".notdef": 350}, {0x20: "space"}, {})
+
+
 def _stub_stages(monkeypatch, tmp_path, build_tables, verify) -> None:
-    """Stubs every stage of a scratch build: the table build is `build_tables` and the read-back `verify`, and the compile returns the path it is given."""
+    """Stubs every stage of a scratch build: the table build is `build_tables` and the read-back `verify`, the compile returns the path it is given, and the intent is `INTENT`."""
     monkeypatch.setattr(scratch_build, "BUILD_OUT", tmp_path / "build")
-    monkeypatch.setattr(scratch_build, "load_spec", lambda *args: SimpleNamespace())
+    monkeypatch.setattr(scratch_build, "load_spec", lambda *args: SimpleNamespace(runes={}))
     monkeypatch.setattr(run_build, "build_tables", build_tables)
     monkeypatch.setattr(run_build, "mint_cell_glyphs", lambda spec, tables: {})
     monkeypatch.setattr(run_build, "mint_raw_glyphs", lambda spec: ({}, {}, {}))
@@ -118,6 +130,7 @@ def _stub_stages(monkeypatch, tmp_path, build_tables, verify) -> None:
     monkeypatch.setattr(compile_font, "build_font", lambda glyphs, fea, path, fea_path=None: path)
     monkeypatch.setattr(readback_exec, "plan_text", lambda *args: "")
     monkeypatch.setattr(readback_exec, "verify", verify)
+    monkeypatch.setattr(font_intent, "senior", lambda runes, sources, codepoints: INTENT)
     monkeypatch.setattr(kern, "run_stage", lambda *args, **rest: None)
     monkeypatch.setattr(kern, "write_classes", lambda *args, **rest: None)
     monkeypatch.setattr(emit_gpos, "kern_plan", lambda *args, **rest: None)

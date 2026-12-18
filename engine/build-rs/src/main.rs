@@ -58,6 +58,7 @@ mod pyjson;
 mod readback;
 mod readback_bold;
 mod readback_gpos;
+mod readback_intent;
 mod readback_settle;
 mod settle;
 mod surface;

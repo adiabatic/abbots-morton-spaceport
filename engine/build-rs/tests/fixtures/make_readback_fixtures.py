@@ -2,7 +2,7 @@
 
 Every font, plan and glyph-facts sidecar is kept once, gzipped, under `fixtures/readback/store/`, named by its sha256; `cases.json` names each case's files by their hashes. A case's `source` is one of two:
 
-- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes, over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (`compile_font.load_font_sources`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; and `full` compiled again with Latin features of lookup types feaLib writes and glyph_data/'s Latin features do not use (`FOREIGN_FEATURES`). The plans are the Python emitters' plans written as the crate's emission writes one (`readback_exec.plan_text`).
+- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes, over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (`compile_font.load_font_sources`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them (`font_intent.senior`, kept as JSON in the store), of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types feaLib writes and glyph_data/'s Latin features do not use (`FOREIGN_FEATURES`). The plans are the Python emitters' plans written as the crate's emission writes one (`readback_exec.plan_text`). Only the cases whose name holds `intent` carry an intent; the others read back without one.
 - `captured`: a font and a plan this writer keeps as they are and does not build.
 
 Each case carries a `description`, what it is in plain words, and, unless the crate refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; and `checked`, values of the report's `checked`. A case the crate refuses names in `refused` the phrase its refusal holds. The writer writes a built case's description and keeps every case's `expect`; a new case's `expect` is written by hand. The goldens under `golden/readback/` beside `fixtures/` are the crate's own: `<case>.json`, the summary text, and, for a case that asks for the coverage check, `<case>.coverage`, its message as JSON, or `null`; `tests/readback.rs`'s module docs say how they are written again.
@@ -18,6 +18,7 @@ import dataclasses
 import gzip
 import hashlib
 import json
+import struct
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -35,6 +36,7 @@ from engine.pipeline import (  # noqa: E402
     emit_gsub,
     fixtures,
     font_assembly,
+    font_intent,
     geometry,
     glyph_facts,
     kern,
@@ -95,7 +97,7 @@ def _latin_features(extra: str) -> Iterator[None]:
 
 
 def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
-    """`engine/test_mini_fonts.py`'s `full` fixture, written under `directory`: Regular, Bold and the plan, with the variation sequences and the runes; and Regular compiled again with each of `FOREIGN_FEATURES`' Latin features, as `<name>.otf`."""
+    """`engine/test_mini_fonts.py`'s `full` fixture, written under `directory`: Regular, Bold and the plan, with the variation sequences, the runes and the build's intent; and Regular compiled again with each of `FOREIGN_FEATURES`' Latin features, as `<name>.otf`."""
     from engine.test_mini_fonts import _kerned_spec
 
     spec = _kerned_spec(variation=True)
@@ -124,8 +126,9 @@ def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
     )
     directory.mkdir(parents=True, exist_ok=True)
     fea = gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan)
+    glyphs = {**curs_glyphs, **variation.glyphs, **dots}
     compile_font.build_font(
-        {**curs_glyphs, **variation.glyphs, **dots},
+        glyphs,
         fea,
         directory / "font.otf",
         sources=sources,
@@ -142,17 +145,19 @@ def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
                 variation_sequences=variation.sequences,
             )
     plan = Plan(gsub_plan, emit_gpos.cursive_registrations(curs_glyphs, spec=spec), kern_plan)
-    return plan, {"variation": variation.sequences, "runes": list(spec.runes)}
+    codepoints = {name: rune.codepoint for name, rune in spec.runes.items()}
+    intent = font_intent.senior(glyphs.values(), sources, codepoints)
+    return plan, {"variation": variation.sequences, "runes": list(spec.runes), "intent": intent}
 
 
-def build_undispatched(directory: Path) -> Plan:
-    """`engine/test_mini_fonts.py`'s `undispatched` fixture, written under `directory`: the font, with its plan."""
+def build_undispatched(directory: Path) -> tuple[Plan, Any]:
+    """`engine/test_mini_fonts.py`'s `undispatched` fixture, written under `directory`: the font, with its plan and the build's intent."""
     from engine.test_mini_fonts import _compiled
 
     directory.mkdir(parents=True, exist_ok=True)
     spec = spec_load.narrowed(fixtures.mini_spec(), UNDISPATCHED_ALPHABET)
-    _font, gsub_plan, cursive, _copies = _compiled(spec, directory / "font.otf")
-    return Plan(gsub_plan, cursive, None)
+    _font, gsub_plan, cursive, _copies, intent = _compiled(spec, directory / "font.otf")
+    return Plan(gsub_plan, cursive, None), intent
 
 
 def _feature(font, table: str, tag: str):
@@ -414,9 +419,179 @@ def _default_uvs(font, _plan: Plan) -> None:
             }
 
 
+def _table(tag: str, data: bytes, description: str) -> Callable[[Any, Plan], None]:
+    def add(font, _plan: Plan) -> None:
+        from fontTools.ttLib.tables.DefaultTable import DefaultTable
+
+        table = DefaultTable(tag)
+        table.data = data
+        font[tag] = table
+
+    add.__doc__ = description
+    return add
+
+
 def _os2_version_1(font, _plan: Plan) -> None:
     """Write OS/2 as version 1, which holds no `usMaxContext`."""
     font["OS/2"].version = 1
+
+
+def _advance_widened(font, _plan: Plan) -> None:
+    """Widen qsPea's advance by 50 units in hmtx."""
+    advance, bearing = font["hmtx"]["qsPea"]
+    font["hmtx"]["qsPea"] = (advance + 50, bearing)
+
+
+def _unicode_tables(font, formats: tuple[int, ...] = (4, 12)):
+    """The cmap's subtables of `formats`, each mapping once: fontTools reads two records of one subtable into one mapping."""
+    held: dict[int, Any] = {}
+    for table in font["cmap"].tables:
+        if table.format in formats:
+            held.setdefault(id(table.cmap if table.format != 14 else table.uvsDict), table)
+    return list(held.values())
+
+
+def _letters_swapped(font, _plan: Plan) -> None:
+    """Swap ·Pea's and ·Tea's code points in every Unicode subtable."""
+    for table in _unicode_tables(font):
+        pea, tea = (
+            next(code for code, name in table.cmap.items() if name == glyph) for glyph in ("qsPea", "qsTea")
+        )
+        table.cmap[pea], table.cmap[tea] = "qsTea", "qsPea"
+
+
+def _bmp_added(font, _plan: Plan) -> None:
+    """Map U+E6F1, which no rune claims, to qsTea in every Unicode subtable."""
+    for table in _unicode_tables(font):
+        table.cmap[0xE6F1] = "qsTea"
+
+
+def _bmp_dropped(font, _plan: Plan) -> None:
+    """Map U+0041 to no glyph in every Unicode subtable."""
+    for table in _unicode_tables(font):
+        del table.cmap[0x41]
+
+
+def _bmp_remapped(font, _plan: Plan) -> None:
+    """Map U+0041 to B in every Unicode subtable."""
+    for table in _unicode_tables(font):
+        table.cmap[0x41] = "B"
+
+
+def _bmp_in_format_4_alone(font, _plan: Plan) -> None:
+    """Map U+0041 to B in the format-4 subtables alone, where the format-12 subtable maps it to A."""
+    for table in _unicode_tables(font, (4,)):
+        table.cmap[0x41] = "B"
+
+
+def _full_added(font, _plan: Plan) -> None:
+    """Map U+1F600, past the BMP, to qsPea in the format-12 subtable, which alone reaches past the BMP."""
+    for table in _unicode_tables(font, (12,)):
+        table.cmap[0x1F600] = "qsPea"
+
+
+def _full_dropped(font, _plan: Plan) -> None:
+    """Map U+10450, past the BMP, to no glyph in the format-12 subtable."""
+    for table in _unicode_tables(font, (12,)):
+        del table.cmap[0x10450]
+
+
+def _full_remapped(font, _plan: Plan) -> None:
+    """Map U+10450, past the BMP, to u10451 in the format-12 subtable."""
+    for table in _unicode_tables(font, (12,)):
+        table.cmap[0x10450] = "u10451"
+
+
+def _variation_retargeted(font, _plan: Plan) -> None:
+    """Map each variation sequence to the bare glyph of its base character."""
+    best = font["cmap"].getBestCmap()
+    for table in _unicode_tables(font, (14,)):
+        table.uvsDict = {
+            selector: [(base, best[base]) for base, _glyph in mappings]
+            for selector, mappings in table.uvsDict.items()
+        }
+
+
+def _default_sequence_added(font, _plan: Plan) -> None:
+    """Give each variation selector a default sequence for U+0041, which selects A's own glyph."""
+    for table in _unicode_tables(font, (14,)):
+        table.uvsDict = {selector: [(0x41, None), *mappings] for selector, mappings in table.uvsDict.items()}
+
+
+def _classes(font) -> dict[str, int]:
+    return font["GDEF"].table.GlyphClassDef.classDefs
+
+
+def _rune_as_mark(font, _plan: Plan) -> None:
+    """Class qsPea as a mark in GDEF, which HarfBuzz gives no advance."""
+    _classes(font)["qsPea"] = 3
+
+
+def _mark_unclassed(font, _plan: Plan) -> None:
+    """Leave the combining acute, uni0301, out of GDEF's glyph classes."""
+    del _classes(font)["uni0301"]
+
+
+def _base_as_mark(font, _plan: Plan) -> None:
+    """Class the base a as a mark in GDEF."""
+    _classes(font)["a"] = 3
+
+
+def _mark_attachment_class(font, _plan: Plan) -> None:
+    """Give uni0301 mark attachment class 1 in GDEF."""
+    definition = pack_gsub._ot().MarkAttachClassDef()
+    definition.classDefs = {"uni0301": 1}
+    font["GDEF"].table.MarkAttachClassDef = definition
+
+
+def _mark_glyph_set(font, _plan: Plan) -> None:
+    """Add a mark glyph set holding uni0301 to GDEF, as version 1.2."""
+    ot = pack_gsub._ot()
+    coverage = ot.Coverage()
+    coverage.glyphs = ["uni0301"]
+    sets = ot.MarkGlyphSetsDef()
+    sets.MarkSetTableFormat = 1
+    sets.Coverage = [coverage]
+    sets.MarkSetCount = 1
+    table = font["GDEF"].table
+    table.MarkGlyphSetsDef = sets
+    table.Version = 0x00010002
+
+
+def _gdef_dropped(font, _plan: Plan) -> None:
+    """Drop the GDEF table."""
+    del font["GDEF"]
+
+
+def _ligature_carets(font, _plan: Plan) -> None:
+    """Give qsPea a ligature caret in GDEF."""
+    ot = pack_gsub._ot()
+    caret = ot.CaretValue()
+    caret.Format = 1
+    caret.Coordinate = 100
+    glyph = ot.LigGlyph()
+    glyph.CaretValue = [caret]
+    glyph.CaretCount = 1
+    carets = ot.LigCaretList()
+    coverage = ot.Coverage()
+    coverage.glyphs = ["qsPea"]
+    carets.Coverage = coverage
+    carets.LigGlyph = [glyph]
+    carets.LigGlyphCount = 1
+    font["GDEF"].table.LigCaretList = carets
+
+
+def _long_metrics_cut(data: bytes) -> bytes:
+    """Count one long metric fewer in hhea, so the glyphs from the last long metric's on take the advance of the one before it."""
+    count = struct.unpack_from(">H", data, 4)[0]
+    for index in range(count):
+        tag, _sum, offset, _length = struct.unpack_from(">4sLLL", data, 12 + 16 * index)
+        if tag == b"hhea":
+            metrics = struct.unpack_from(">H", data, offset + 34)[0]
+            edited = bytearray(data)
+            struct.pack_into(">H", edited, offset + 34, metrics - 1)
+            return bytes(edited)
+    raise AssertionError("the font holds no hhea")
 
 
 class Corruption(NamedTuple):
@@ -472,6 +647,65 @@ FONT_CORRUPTIONS: tuple[Corruption, ...] = (
         "default language system registers two calt features",
     ),
     Corruption("full-default-uvs", "full", _default_uvs, "in both its default and its non-default table"),
+    Corruption(
+        "full-morx",
+        "full",
+        _table(
+            "morx",
+            bytes.fromhex("0002000000000000"),
+            "Add an AAT `morx` table of no chain, for which HarfBuzz shapes through AAT and leaves GSUB and GPOS unread.",
+        ),
+        "its table directory holds a morx table, which the font compiles do not write",
+    ),
+    Corruption(
+        "full-mort",
+        "full",
+        _table(
+            "mort",
+            bytes.fromhex("0001000000000000"),
+            "Add an AAT `mort` table of no chain, which a shaper may read in place of GSUB.",
+        ),
+        "its table directory holds a mort table, which the font compiles do not write",
+    ),
+    Corruption(
+        "full-unknown-table",
+        "full",
+        _table("zzzz", bytes(8), "Add a table of a tag no shaper reads, `zzzz`."),
+        "its table directory holds a zzzz table, which the font compiles do not write",
+    ),
+)
+
+# The corruptions read back against the build's intent: each a font corruption as `FONT_CORRUPTIONS` holds them, the case read back with its base's intent and without Bold.
+INTENT_CORRUPTIONS: tuple[Corruption, ...] = (
+    Corruption("full-intent-advance", "full", _advance_widened),
+    Corruption("full-intent-cmap-swapped", "full", _letters_swapped),
+    Corruption("full-intent-cmap-bmp-added", "full", _bmp_added),
+    Corruption("full-intent-cmap-bmp-dropped", "full", _bmp_dropped),
+    Corruption("full-intent-cmap-bmp-remapped", "full", _bmp_remapped),
+    Corruption(
+        "full-intent-cmap-format-4-alone",
+        "full",
+        _bmp_in_format_4_alone,
+        "its cmap's format-4 and format-12 subtables map a BMP character differently",
+    ),
+    Corruption("full-intent-cmap-full-added", "full", _full_added),
+    Corruption("full-intent-cmap-full-dropped", "full", _full_dropped),
+    Corruption("full-intent-cmap-full-remapped", "full", _full_remapped),
+    Corruption("undispatched-intent-cmap-bmp-added", "undispatched", _bmp_added),
+    Corruption("full-intent-variation-retargeted", "full", _variation_retargeted),
+    Corruption("full-intent-default-sequence", "full", _default_sequence_added),
+    Corruption("full-intent-gdef-rune-as-mark", "full", _rune_as_mark),
+    Corruption("full-intent-gdef-mark-unclassed", "full", _mark_unclassed),
+    Corruption("full-intent-gdef-base-as-mark", "full", _base_as_mark),
+    Corruption("full-intent-gdef-mark-attachment", "full", _mark_attachment_class),
+    Corruption("full-intent-gdef-mark-set", "full", _mark_glyph_set),
+    Corruption("full-intent-gdef-dropped", "full", _gdef_dropped),
+    Corruption("full-intent-gdef-carets", "full", _ligature_carets, "its GDEF holds a ligature caret list"),
+)
+
+# The corruptions of a font's saved bytes read back against the build's intent: the case, its base, the edit, whose docstring is the case's description.
+BYTE_CORRUPTIONS: tuple[tuple[str, str, Callable[[bytes], bytes]], ...] = (
+    ("full-intent-long-metrics", "full", _long_metrics_cut),
 )
 
 # The Latin features `build_full` compiles `full` again with: each case, its feature text, its description, and the phrase the crate's refusal holds when it refuses the font. The first two hold a GSUB multiple substitution and contextual lookup and a GPOS contextual lookup, which feaLib writes for a context of no backtrack and no lookahead (`_latin_features`), the first over Latin glyphs alone and the second over rune glyphs; the rest hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order.
@@ -583,13 +817,16 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
 
     full_dir, undispatched_dir = directory / "full", directory / "undispatched"
     full_plan, full = build_full(full_dir)
-    plans = {"full": full_plan, "undispatched": build_undispatched(undispatched_dir)}
+    undispatched_plan, undispatched_intent = build_undispatched(undispatched_dir)
+    plans = {"full": full_plan, "undispatched": undispatched_plan}
+    intents = {"full": full["intent"], "undispatched": undispatched_intent}
     fonts: dict[str, str] = {}
     for base, held in (("full", full_dir), ("undispatched", undispatched_dir)):
         fonts[f"{base}/font"] = store((held / "font.otf").read_bytes(), "otf")
         fonts[f"{base}/plan"] = store(plans[base].text().encode(), "json")
+        fonts[f"{base}/intent"] = store((json.dumps(intents[base].document()) + "\n").encode(), "json")
     fonts["full/bold"] = store((full_dir / "bold.otf").read_bytes(), "otf")
-    for name, base, corrupt, _refused in FONT_CORRUPTIONS:
+    for name, base, corrupt, _refused in FONT_CORRUPTIONS + INTENT_CORRUPTIONS:
         held = directory / base
         font = TTFont(str(held / "font.otf"), recalcTimestamp=False)
         try:
@@ -599,6 +836,8 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
         finally:
             font.close()
         fonts[name] = store(out.read_bytes(), "otf")
+    for name, base, edit in BYTE_CORRUPTIONS:
+        fonts[name] = store(edit((directory / base / "font.otf").read_bytes()), "otf")
     for name, corrupt in PLAN_CORRUPTIONS:
         fonts[name] = store(corrupt(plans["undispatched"]).text().encode(), "json")
     for name, _extra, _description, _refused in FOREIGN_FEATURES:
@@ -615,7 +854,17 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
         for selector, mapping in full["variation"].items()
     ]
 
-    def case(name, description, font, plan, bold=None, variation_sequences=(), coverage=None, refused=None):
+    def case(
+        name,
+        description,
+        font,
+        plan,
+        bold=None,
+        variation_sequences=(),
+        coverage=None,
+        refused=None,
+        intent=None,
+    ):
         return {
             "name": name,
             "font": font,
@@ -623,6 +872,7 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
             "plan": plan,
             "variation_sequences": list(variation_sequences),
             "coverage": None if coverage is None else {"facts": coverage, "runes": full["runes"]},
+            "intent": intent,
             "refused": refused,
             "source": SOURCE,
             "description": description,
@@ -667,11 +917,52 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
             fonts["undispatched/font"],
             fonts["undispatched/plan"],
         ),
+        case(
+            "full-intent",
+            "full, with Bold and the sidecar as `full` reads them, read back against the build's intent too: every glyph and its advance, every code point of the Latin, Shavian and rune glyphs, and GDEF's Latin marks and bases; it passes.",
+            fonts["full/font"],
+            fonts["full/plan"],
+            bold=fonts["full/bold"],
+            variation_sequences=variation,
+            coverage=whole,
+            intent=fonts["full/intent"],
+        ),
+        case(
+            "undispatched-intent",
+            "undispatched read back against the build's intent for a font of runes alone, which classes no glyph in GDEF and writes none: it passes.",
+            fonts["undispatched/font"],
+            fonts["undispatched/plan"],
+            intent=fonts["undispatched/intent"],
+        ),
     ]
     for name, base, corrupt, refused in FONT_CORRUPTIONS:
         extra = {"variation_sequences": variation} if base == "full" else {}
         description = f"{base}: {corrupt.__doc__}"
         cases.append(case(name, description, fonts[name], fonts[f"{base}/plan"], refused=refused, **extra))
+    for name, base, corrupt, refused in INTENT_CORRUPTIONS:
+        extra = {"variation_sequences": variation} if base == "full" else {}
+        cases.append(
+            case(
+                name,
+                f"{base} against the build's intent: {corrupt.__doc__}",
+                fonts[name],
+                fonts[f"{base}/plan"],
+                refused=refused,
+                intent=fonts[f"{base}/intent"],
+                **extra,
+            )
+        )
+    for name, base, edit in BYTE_CORRUPTIONS:
+        cases.append(
+            case(
+                name,
+                f"{base} against the build's intent: {edit.__doc__}",
+                fonts[name],
+                fonts[f"{base}/plan"],
+                variation_sequences=variation,
+                intent=fonts[f"{base}/intent"],
+            )
+        )
     for name, corrupt in PLAN_CORRUPTIONS:
         cases.append(
             case(
@@ -703,6 +994,8 @@ def _named_files(cases: list[dict[str, Any]]) -> set[str]:
                 named.add(f"{case[key]}.{kind}.gz")
         if case["coverage"] is not None:
             named.add(f"{case['coverage']['facts']}.json.gz")
+        if case.get("intent") is not None:
+            named.add(f"{case['intent']}.json.gz")
     return named
 
 

@@ -26,6 +26,7 @@ from engine.pipeline import (
     conform,
     emit_gpos,
     emit_gsub,
+    font_intent,
     kern,
     readback,
     readback_exec,
@@ -84,7 +85,7 @@ class FontBuild:
 
 
 def build_font(spec: ResolvedSpec, out_dir: Path, build_configs: list[str]) -> FontBuild:
-    """Build `spec`'s tables for `build_configs` into `out_dir`, resolve the kern records (`kern.run_stage`, which writes `kern.tsv` there), compile `Senior-Regular.otf` there with its kern lookup and without the full font's non-Quikscript glyphs and features (`compile_font.build_font` with no `FontSources`), which no Quikscript text reaches, read it back through the build crate against the Python emitters' plan (`readback_exec.plan_text`), and write `readback_summary.json` and `kern-classes.json`, as run_build's glyph chain does without its defect gates. Raises `readback.ReadbackError` after writing the report when read-back finds a divergence, `readback_exec.ReadbackRunError` when the binary refuses the font and `build_exec.RunError` when it gives no answer, each after writing `readback_exec.failure_summary` in the report's place, and what the kern stage raises."""
+    """Build `spec`'s tables for `build_configs` into `out_dir`, resolve the kern records (`kern.run_stage`, which writes `kern.tsv` there), compile `Senior-Regular.otf` there with its kern lookup and without the full font's non-Quikscript glyphs and features (`compile_font.build_font` with no `FontSources`), which no Quikscript text reaches, read it back through the build crate against the Python emitters' plan (`readback_exec.plan_text`) and the build's intent for the font it compiled (`font_intent.senior` with no `FontSources`), and write `readback_summary.json` and `kern-classes.json`, as run_build's glyph chain does without its defect gates. Raises `readback.ReadbackError` after writing the report when read-back finds a divergence, `readback_exec.ReadbackRunError` when the binary refuses the font and `build_exec.RunError` when it gives no answer, each after writing `readback_exec.failure_summary` in the report's place, and what the kern stage raises."""
     out_dir.mkdir(parents=True, exist_ok=True)
     tables, _digests = run_build.build_tables(spec, out_dir, configs=build_configs)
 
@@ -101,12 +102,15 @@ def build_font(spec: ResolvedSpec, out_dir: Path, build_configs: list[str]) -> F
     font_path = compile_font.build_font(
         all_glyphs, fea, out_dir / "Senior-Regular.otf", fea_path=out_dir / run_build.FEA_FILE
     )
+    intent = font_intent.senior(
+        all_glyphs.values(), None, {name: rune.codepoint for name, rune in spec.runes.items()}
+    )
 
     plan = readback_exec.plan_text(
         gsub_plan, emit_gpos.cursive_registrations({**cell_glyphs, **bare, **copies}, spec=spec), kern_plan
     )
     try:
-        answer = readback_exec.verify(font_path, plan.encode())
+        answer = readback_exec.verify(font_path, plan.encode(), intent=intent)
     except build_exec.RunError as error:
         (out_dir / "readback_summary.json").write_text(readback_exec.failure_summary(font_path, error))
         raise
@@ -114,7 +118,9 @@ def build_font(spec: ResolvedSpec, out_dir: Path, build_configs: list[str]) -> F
     (out_dir / "readback_summary.json").write_text(answer.summary)
     if not readback_report["pass"]:
         raise readback.ReadbackError(
-            f"{readback_report['divergence_count']} read-back divergence(s) between the scratch font and the plan; see {out_dir / 'readback_summary.json'}"
+            readback.divergence_message(
+                readback_report, "the scratch font", out_dir / "readback_summary.json"
+            )
         )
     kern.write_classes(kerned, cell_glyphs, out_dir)
     return FontBuild(tables=tables, cell_glyphs=cell_glyphs, readback=readback_report, kerned=kerned)

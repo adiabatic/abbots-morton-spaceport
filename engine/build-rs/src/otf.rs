@@ -1,10 +1,10 @@
-//! The font reader read-back ([`crate::readback`]) parses a compiled font with: a thin adapter over read-fonts, which reads the table directory, the GSUB and GPOS tables, the cmap, `maxp`, `hhea`, `hmtx` and `OS/2`'s `usMaxContext`, into the decoded tables read-back compares with the plan; [`crate::cff`] reads the glyph order and the outlines. It shares nothing with the font compile, so read-back stays an independent check of what the compile wrote.
+//! The font reader read-back ([`crate::readback`]) parses a compiled font with: a thin adapter over read-fonts, which reads the table directory, the GSUB, GPOS and GDEF tables, the cmap, `maxp`, `hhea`, `hmtx` and `OS/2`'s `usMaxContext`, into the decoded tables read-back compares with the plan; [`crate::cff`] reads the glyph order and the outlines. It shares nothing with the font compile, so read-back stays an independent check of what the compile wrote.
 //!
 //! The reader reads the tables the font compile writes and the lookups feaLib writes for the Latin features beside the runes, and refuses, with a message naming it, a table a shaper would read otherwise than the reader does, rather than guess how the shaper would take it. read-fonts reads a table's fixed header when it reads the table and any other field when asked for it, a field past the table's data as 0 and an array past it as empty, so the adapter holds every table it reads whole ([`whole`]), follows an offset only when it is not NULL and lies inside its data ([`follow`]), and checks the format word of a subtable type of one format, which read-fonts does not read ([`format_one`]). Nothing is expanded before its count is bounded by the glyph order or by the table's own bytes.
 //!
 //! A table the compile writes is sorted where a shaper searches it, holds each key once, and names no glyph past the glyph order; a shaper that rejects a part of a table drops it or the whole table, and one that meets a key twice applies the first. So the reader refuses, in the tables it reads:
 //!
-//! - a font that is not a CFF-flavored sfnt (`OTTO`), a table directory whose tags are not in ascending order, and a table that starts inside the table directory (a NULL offset among them, which read-fonts reads as no table and a shaper as the table at the start of the file) or lies past the end of the file;
+//! - a font that is not a CFF-flavored sfnt (`OTTO`), a table directory that holds a table the font compiles do not write ([`COMPILED_TABLES`], since a shaper may read one, an AAT `morx` or `mort` in place of GSUB and GPOS among them) or whose tags are not in ascending order, and a table that starts inside the table directory (a NULL offset among them, which read-fonts reads as no table and a shaper as the table at the start of the file) or lies past the end of the file;
 //! - a GSUB or GPOS table of another major version, of minor version 2 or more, or of minor version 1 with a FeatureVariations offset; a script list whose tags are not in ascending order; a language system that registers two features of one tag, of which a shaper applies only the first; a lookup type the specification does not define, and GSUB's type 8 (reverse chaining), which neither the compile nor the Latin features use; an extension lookup that wraps another extension or whose subtables are of two types; a subtable or a coverage, ClassDef or anchor of a format the specification does not define for it; feature params on a tag other than `size`, `ss01` to `ss20` and `cv01` to `cv99`, and params of those tags that run past their table;
 //! - any field, record or array past the end of its table, and a NULL offset where the compile writes a table (every offset but a default language system's, a contextual or chained-context rule set's, and a cursive anchor's);
 //! - a glyph id past the glyph order wherever a table names a glyph; a coverage whose glyphs are not in ascending glyph order, or whose ranges overlap, run backwards or do not count their coverage indices from 0; a ClassDef whose ranges overlap or run backwards, or that gives a class past the glyph count; a format-2 pair adjustment whose class counts pass what its ClassDefs define;
@@ -13,11 +13,12 @@
 //! - a contextual or chained-context rule or format-3 subtable of no input glyph, and a ligature of no component;
 //! - a ValueRecord with a device or variation-index field or a bit past the eight fields, and an anchor of format 3 with a device or variation-index offset;
 //! - a cmap of a version other than 0; an encoding record other than the Unicode BMP (0, 3), full (0, 4) and variation (0, 5) records and the Windows BMP (3, 1) and full (3, 10) records, records not in ascending order, a subtable of another format than its record's (4, 12, 14), a subtable longer than the cmap, a format-4 subtable whose segments are not in ascending order, overlap, run backwards, end without the 0xFFFF segment or reach past their glyph index array, a format-12 subtable whose length is not its groups' or whose groups are not in ascending order, overlap, run backwards or pass U+10FFFF, two format-14 subtables, a format-14 subtable whose selectors or base characters are not in ascending order or that holds a base character in both the default and the non-default table of one selector, a format-4 and a format-12 subtable that map a BMP character differently, and a character or sequence mapped to a glyph past the glyph order;
-//! - a `maxp` of a version other than 0.5, the CFF font's; an `hhea` of a version other than 1.0, or that counts no long metric or more than `maxp`'s glyphs; an `hmtx` shorter than its metrics; and an `OS/2` table of a version before 2, which holds no `usMaxContext`, or after 5.
+//! - a `maxp` of a version other than 0.5, the CFF font's; an `hhea` of a version other than 1.0, or that counts no long metric or more than `maxp`'s glyphs; an `hmtx` shorter than its metrics; and an `OS/2` table of a version before 2, which holds no `usMaxContext`, or after 5;
+//! - a GDEF of a version other than 1.0 and 1.2 (1.3 adds an item variation store, which the compile does not write), one that holds an attachment point list or a ligature caret list, which the compile does not write, a mark glyph sets table of a format other than 1 or of more sets than the font has glyphs, and a glyph class or mark attachment class definition or a mark glyph set's coverage that the rules above refuse for any ClassDef or coverage.
 //!
-//! The reader reads no other table and no other part of these: not GDEF, `head`, `name`, `post` or `gasp`, not `OS/2` past its version and `usMaxContext`, and not `hhea` past its version and its count of long metrics. It holds a table to what a shaper reads, not to what the build meant: a well-formed table that maps, positions or classes a glyph otherwise than the build intended reads without complaint, and [`crate::readback`]'s module docs say which of those read-back compares with the plan and which it does not check.
+//! The reader reads no other table and no other part of these: not `head`, `name`, `post` or `gasp`, not `OS/2` past its version and `usMaxContext`, not `hhea` past its version and its count of long metrics, not `hmtx`'s side bearings, and not GDEF past its glyph classes, mark attachment classes and mark glyph sets. It holds a table to what a shaper reads, not to what the build meant: a well-formed table that maps, positions or classes a glyph otherwise than the build intended reads without complaint, and [`crate::readback`]'s module docs say which of those read-back compares with the plan or the build's intent and which it does not check.
 //!
-//! The decoded tables hold what read-back's messages name: a ClassDef leaves out class 0, a subtable keeps the format its messages give (none for the substitution subtables, whose messages give no format), a contextual subtable is held as the chained-context subtable of no backtrack and no lookahead that matches what it matches, and the cmap read-back reads characters through is the full Windows subtable when the font holds one and the BMP subtable otherwise, which map the same.
+//! The decoded tables hold what read-back's messages name: a ClassDef leaves out class 0, a subtable keeps the format its messages give (none for the substitution subtables, whose messages give no format), a contextual subtable is held as the chained-context subtable of no backtrack and no lookahead that matches what it matches, the cmap read-back reads characters through is the full Windows subtable when the font holds one and the BMP subtable otherwise, which map the same, and the format-14 subtable's default sequences are kept beside its others.
 
 use read_fonts::tables::cmap::{Cmap4, Cmap12, Cmap14, PlatformId};
 use read_fonts::tables::gpos::{
@@ -142,7 +143,13 @@ pub fn tag_text(tag: [u8; 4]) -> String {
     tag.iter().map(|byte| char::from(*byte)).collect()
 }
 
-/// A font's table directory, its tags in ascending order and every table past the directory and inside the file.
+/// The tables the font compiles write into a Senior, the only tables a font read-back reads may hold: the Python compile's (fontTools writes `ltag` beside the name table) and the Rust compile's (`engine/build-rs/src/font_tables.rs`), the layout tables of either present only when the feature text gives them. A shaper reads some tables it does not find here, `morx` and `mort` among them, in place of GSUB and GPOS, so a table outside the list is refused rather than passed over.
+pub const COMPILED_TABLES: [&[u8; 4]; 14] = [
+    b"CFF ", b"GDEF", b"GPOS", b"GSUB", b"OS/2", b"cmap", b"gasp", b"head", b"hhea", b"hmtx",
+    b"ltag", b"maxp", b"name", b"post",
+];
+
+/// A font's table directory: its tags among [`COMPILED_TABLES`] and in ascending order, and every table past the directory and inside the file.
 pub struct Sfnt<'a> {
     font: FontRef<'a>,
 }
@@ -169,6 +176,13 @@ impl<'a> Sfnt<'a> {
         }
         let directory_end = 12 + 16 * records.len() as u64;
         for record in records {
+            let tag = record.tag().to_be_bytes();
+            if !COMPILED_TABLES.contains(&&tag) {
+                return Err(format!(
+                    "its table directory holds a {} table, which the font compiles do not write",
+                    tag_text(tag)
+                ));
+            }
             if u64::from(record.offset()) < directory_end {
                 return Err(format!(
                     "its {} table starts inside the table directory",
@@ -1797,17 +1811,24 @@ pub fn layout(table: Table, bytes: &[u8], glyphs: &Glyphs) -> Result<Layout, Str
     })
 }
 
-/// The cmap as read-back reads it: the glyphs the font maps a character to, and the format-14 subtable's non-default sequences.
+/// The cmap as read-back reads it: each character's glyph, the glyphs the font maps a character to, and the format-14 subtable's sequences.
 #[derive(Debug, Default)]
 pub struct CmapRead {
     /// The glyphs the full Windows subtable, or the BMP subtable when the font holds none, maps a character to, in glyph order, each once; none when the font holds neither.
     pub best: Option<Vec<Sym>>,
+    /// Each (character, glyph) pair of that subtable, in character order; none when the font holds neither. A format-12 group may map a character to glyph 0, which a shaper takes for no glyph; a format-4 subtable's characters mapped to glyph 0 are left out.
+    pub mapping: Option<Vec<(u32, Sym)>>,
     /// Each selector's (base character, glyph) sequences, selectors and bases in ascending order.
     pub sequences: Vec<Selector>,
+    /// Each selector's default sequences, the ranges of base characters (first, last) its default table holds, which select the base character's own glyph; selectors and ranges in ascending order.
+    pub defaults: Vec<(u32, Vec<(u32, u32)>)>,
 }
 
 /// A variation selector and its (base character, glyph) sequences.
 pub type Selector = (u32, Vec<(u32, Sym)>);
+
+/// A format-14 subtable's selectors with their sequences, and its selectors with their default ranges.
+type DecodedSequences = (Vec<Selector>, Vec<(u32, Vec<(u32, u32)>)>);
 
 /// The highest Unicode code point.
 const LAST_CODE_POINT: u32 = 0x10_FFFF;
@@ -1911,7 +1932,8 @@ pub fn cmap(font: &FontRef<'_>, glyphs: &Glyphs) -> Result<CmapRead, String> {
                 let length = header
                     .read_at::<u32>(at + 2)
                     .map_err(|_| "a cmap subtable lies past the end of its cmap".to_owned())?;
-                found.sequences = format_14(cmap_subtable(bytes, offset, length)?, glyphs)?;
+                (found.sequences, found.defaults) =
+                    format_14(cmap_subtable(bytes, offset, length)?, glyphs)?;
             }
         }
     }
@@ -1929,10 +1951,11 @@ pub fn cmap(font: &FontRef<'_>, glyphs: &Glyphs) -> Result<CmapRead, String> {
         }
     }
     if let Some(mapped) = full.or(bmp) {
-        let mut held: Vec<Sym> = mapped.into_iter().map(|(_, gid)| gid).collect();
+        let mut held: Vec<Sym> = mapped.iter().map(|(_, gid)| *gid).collect();
         held.sort_unstable();
         held.dedup();
         found.best = Some(held);
+        found.mapping = Some(mapped);
     }
     Ok(found)
 }
@@ -2036,12 +2059,13 @@ fn format_12(bytes: &[u8], order: usize) -> Result<Vec<(u32, u32)>, String> {
     Ok(mapped)
 }
 
-/// Each selector of a format-14 subtable that maps a sequence to a glyph of its own, with its (base character, glyph) sequences; selectors and base characters in ascending order, each once, every table they name inside the subtable.
-fn format_14(bytes: &[u8], glyphs: &Glyphs) -> Result<Vec<Selector>, String> {
+/// Each selector of a format-14 subtable that maps a sequence to a glyph of its own, with its (base character, glyph) sequences, and each selector whose default table holds a range, with its ranges; selectors and base characters in ascending order, each once, every table they name inside the subtable.
+fn format_14(bytes: &[u8], glyphs: &Glyphs) -> Result<DecodedSequences, String> {
     let refuse = |what: &str| format!("a format-14 cmap subtable {what}");
     let data = FontData::new(bytes);
     let table = read_whole::<Cmap14>(data, (), "a format-14 cmap subtable")?;
     let mut found = Vec::new();
+    let mut defaults = Vec::new();
     let mut last: Option<u32> = None;
     for record in table.var_selector() {
         let selector = record.var_selector().to_u32();
@@ -2050,14 +2074,14 @@ fn format_14(bytes: &[u8], glyphs: &Glyphs) -> Result<Vec<Selector>, String> {
         }
         last = Some(selector);
         let mut ranges: Vec<(u32, u32)> = Vec::new();
-        if let Some(defaults) = record
+        if let Some(table) = record
             .default_uvs(data)
             .transpose()
             .map_err(read("a default UVS table"))?
         {
-            let defaults = whole(defaults, "a default UVS table")?;
+            let table = whole(table, "a default UVS table")?;
             let mut previous: Option<u32> = None;
-            for range in defaults.ranges() {
+            for range in table.ranges() {
                 let start = range.start_unicode_value().to_u32();
                 let end = start + u32::from(range.additional_count());
                 if end > LAST_CODE_POINT || previous.is_some_and(|previous| start <= previous) {
@@ -2068,6 +2092,9 @@ fn format_14(bytes: &[u8], glyphs: &Glyphs) -> Result<Vec<Selector>, String> {
                 previous = Some(end);
                 ranges.push((start, end));
             }
+        }
+        if !ranges.is_empty() {
+            defaults.push((selector, ranges.clone()));
         }
         let Some(mappings) = record
             .non_default_uvs(data)
@@ -2111,7 +2138,7 @@ fn format_14(bytes: &[u8], glyphs: &Glyphs) -> Result<Vec<Selector>, String> {
             found.push((selector, sequences));
         }
     }
-    Ok(found)
+    Ok((found, defaults))
 }
 
 /// Each glyph's advance by glyph id, as `hmtx` gives it with `hhea`'s count of long metrics and `maxp`'s glyph count.
@@ -2155,6 +2182,76 @@ pub fn advances(font: &FontRef<'_>) -> Result<Vec<u16>, String> {
         .collect();
     found.resize(count, found[metrics - 1]);
     Ok(found)
+}
+
+/// GDEF as read-back reads it: its glyph classes, its mark attachment classes and its mark glyph sets.
+#[derive(Debug, Default)]
+pub struct Gdef {
+    /// The glyph class definition's classes, none when its offset is NULL, which a shaper takes for no class definition at all.
+    pub glyph_classes: Option<ClassDef>,
+    /// The mark attachment class definition's classes, empty when its offset is NULL.
+    pub mark_attachment: ClassDef,
+    /// Each mark glyph set's glyphs, in coverage order.
+    pub mark_sets: Vec<Vec<Sym>>,
+}
+
+/// Reads the GDEF table `bytes` holds, as the module docs say: a version of 1.0, or 1.2 with its mark glyph sets offset, no attachment point list and no ligature caret list, and each ClassDef and coverage it names whole.
+pub fn gdef(bytes: &[u8], glyphs: &Glyphs) -> Result<Gdef, String> {
+    let data = FontData::new(bytes);
+    let short = || "its GDEF runs past the end of its data".to_owned();
+    let word = |at: usize| data.read_at::<u16>(at).map_err(|_| short());
+    let (major, minor) = (word(0)?, word(2)?);
+    if major != 1 || !matches!(minor, 0 | 2) {
+        return Err(format!(
+            "its GDEF is of version {major}.{minor}, where the font compile writes 1.0, or 1.2 with mark glyph sets"
+        ));
+    }
+    let (classes, attachments, carets, marks) = (word(4)?, word(6)?, word(8)?, word(10)?);
+    if attachments != 0 {
+        return Err(
+            "its GDEF holds an attachment point list, which the font compile does not write"
+                .to_owned(),
+        );
+    }
+    if carets != 0 {
+        return Err(
+            "its GDEF holds a ligature caret list, which the font compile does not write"
+                .to_owned(),
+        );
+    }
+    let glyph_classes = match classes {
+        0 => None,
+        offset => Some(class_def(data, u32::from(offset), glyphs)?),
+    };
+    let mark_attachment = match marks {
+        0 => ClassDef::default(),
+        offset => class_def(data, u32::from(offset), glyphs)?,
+    };
+    let mut mark_sets = Vec::new();
+    if minor == 2 {
+        let offset = word(12)?;
+        if offset != 0 {
+            let what = "its GDEF's mark glyph sets";
+            let sets = split(data, u32::from(offset), what)?;
+            format_one(sets, "a mark glyph sets table")?;
+            let count = sets.read_at::<u16>(2).map_err(|_| short())?;
+            if usize::from(count) > glyphs.order_len() {
+                return Err(format!(
+                    "{what} count {count} sets, more than the font's {} glyphs",
+                    glyphs.order_len()
+                ));
+            }
+            for index in 0..usize::from(count) {
+                let at = sets.read_at::<u32>(4 + 4 * index).map_err(|_| short())?;
+                mark_sets.push(coverage(sets, at, glyphs)?);
+            }
+        }
+    }
+    Ok(Gdef {
+        glyph_classes,
+        mark_attachment,
+        mark_sets,
+    })
 }
 
 /// `OS/2`'s `usMaxContext`, refusing a version that holds none (before 2) or that the font compile does not write (after 5).
@@ -2740,6 +2837,43 @@ mod tests {
         );
     }
 
+    /// GDEF reads its glyph classes, mark attachment classes and mark glyph sets, and is refused at a version the compile does not write, with an attachment point list or a ligature caret list, with more mark glyph sets than glyphs, and with a ClassDef past its end.
+    #[test]
+    fn gdef_reads_its_classes_and_sets_strictly() {
+        let glyphs = order(&[".notdef", "a", "acute"]);
+        // Version 1.2: glyph classes at 14 (a format-2 ClassDef giving acute class 3), mark attachment classes at 24 (acute class 1), mark glyph sets at 34 (one set, its coverage at 8 from there, holding acute).
+        let mut table = words(&[1, 2, 14, 0, 0, 24, 34]);
+        table.extend(words(&[2, 1, 2, 2, 3]));
+        table.extend(words(&[2, 1, 2, 2, 1]));
+        table.extend(words(&[1, 1]));
+        table.extend(8u32.to_be_bytes());
+        table.extend(words(&[1, 1, 2]));
+        let read = gdef(&table, &glyphs).unwrap();
+        assert_eq!(read.glyph_classes.unwrap().0, [(2, 3)]);
+        assert_eq!(read.mark_attachment.0, [(2, 1)]);
+        assert_eq!(read.mark_sets, [vec![2]]);
+        let plain = words(&[1, 0, 0, 0, 0, 0]);
+        let read = gdef(&plain, &glyphs).unwrap();
+        assert!(read.glyph_classes.is_none() && read.mark_sets.is_empty());
+        for (edit, at, word, phrase) in [
+            ("version", 2, 3, "its GDEF is of version 1.3"),
+            ("attachments", 6, 40, "holds an attachment point list"),
+            ("carets", 8, 40, "holds a ligature caret list"),
+            ("sets", 36, 4, "count 4 sets, more than the font's 3 glyphs"),
+            ("classes", 4, 200, "lies past the end of its table"),
+        ] {
+            let mut broken = table.clone();
+            broken[at..at + 2].copy_from_slice(&u16::to_be_bytes(word));
+            let error = gdef(&broken, &glyphs).unwrap_err();
+            assert!(error.contains(phrase), "{edit}: {error}");
+        }
+        assert!(
+            gdef(&words(&[1, 0, 0]), &glyphs)
+                .unwrap_err()
+                .contains("runs past the end")
+        );
+    }
+
     /// A format-14 subtable that holds a base character in both the default and the non-default table of one selector is refused, since a shaper takes the default one.
     #[test]
     fn a_base_character_in_both_tables_of_a_selector_is_refused() {
@@ -2762,7 +2896,10 @@ mod tests {
         };
         assert_eq!(
             format_14(&table(0x62), &glyphs).unwrap(),
-            [(0xFE00, vec![(0x61, 1)])]
+            (
+                vec![(0xFE00, vec![(0x61, 1)])],
+                vec![(0xFE00, vec![(0x62, 0x62)])]
+            )
         );
         let error = format_14(&table(0x61), &glyphs).unwrap_err();
         assert!(

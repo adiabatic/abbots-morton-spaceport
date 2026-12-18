@@ -81,7 +81,16 @@ BUILD_CRATE_FILES = frozenset(
 # The build crate's sources read-back runs, as repo-relative paths: `engine/build-rs/src/readback.rs` and every module it reaches through a `crate::` path outside its tests, transitively, the font reader among them. engine/test_build_code_closure.py holds the roster to that closure in both directions.
 READBACK_CRATE_FILES = tuple(
     f"{BUILD_CRATE_PREFIX}src/{module}.rs"
-    for module in ("cff", "otf", "pyjson", "readback", "readback_bold", "readback_gpos", "readback_settle")
+    for module in (
+        "cff",
+        "otf",
+        "pyjson",
+        "readback",
+        "readback_bold",
+        "readback_gpos",
+        "readback_intent",
+        "readback_settle",
+    )
 )
 # The build crate's files a `readback_crate` gate covers: its manifest, its lock, the binary's entry, and read-back's modules.
 READBACK_GATE_FILES = frozenset(

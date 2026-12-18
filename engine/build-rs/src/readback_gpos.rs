@@ -961,7 +961,7 @@ fn same_dict(one: &[(i64, Vec<(i64, Sym)>)], other: &[(i64, Vec<(i64, Sym)>)]) -
     normal(one) == normal(other)
 }
 
-/// The cmap's format-14 subtable maps exactly the expected variation sequences, and no stage of the plan and no cursive lookup names a glyph one selects.
+/// The cmap's format-14 subtable maps exactly the expected variation sequences and holds no default sequence, which the build never writes, and no stage of the plan and no cursive lookup names a glyph one selects.
 pub fn check_variation_glyphs(
     ctx: &mut Ctx,
     font: &Font<'_>,
@@ -994,6 +994,22 @@ pub fn check_variation_glyphs(
             "{stage}: cmap format 14 maps {}, expected {}",
             sequences_repr(ctx, &got),
             sequences_repr(ctx, &want)
+        ));
+    }
+    for (selector, ranges) in &font.cmap.defaults {
+        let spans: Vec<String> = ranges
+            .iter()
+            .map(|(first, last)| {
+                if first == last {
+                    format!("U+{first:04X}")
+                } else {
+                    format!("U+{first:04X} to U+{last:04X}")
+                }
+            })
+            .collect();
+        ctx.diverge(format!(
+            "{stage}: cmap format 14 gives selector U+{selector:04X} default sequences for {}, where the build writes none",
+            spans.join(", ")
         ));
     }
     let mut glyphs: Vec<Sym> = want

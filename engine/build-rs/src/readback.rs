@@ -1,30 +1,29 @@
-//! `ams-build readback`: read-back, the check that the font a build compiled holds exactly what its emission planned. Every build and `--kern-only` pass runs it after the compile (`run_build._run_glyph_chain`, through `engine/pipeline/readback_exec.py`), and so does a scratch build (`engine/tools/scratch_build.py`). It re-parses the compiled Regular ([`crate::otf`] reads the table directory, the layout tables, the cmap and the metrics through read-fonts, and [`crate::cff`] the glyph order and the outlines), compares every planned stage with the emission's plan (`ams-emit-plan/1`, which [`crate::emit`] specifies), checks the lookups the plan does not own, the variation sequences and Bold against Regular, and answers with the report the build writes to `readback_summary.json`. It also holds the glyph-facts sidecar to the compiled font's glyph order ([`crate::readback_bold`]).
+//! `ams-build readback`: read-back, the check that the font a build compiled holds exactly what its emission planned. Every build and `--kern-only` pass runs it after the compile (`run_build._run_glyph_chain`, through `engine/pipeline/readback_exec.py`), and so does a scratch build (`engine/tools/scratch_build.py`). It re-parses the compiled Regular ([`crate::otf`] reads the table directory, the layout tables, GDEF, the cmap and the metrics through read-fonts, and [`crate::cff`] the glyph order and the outlines), compares every planned stage with the emission's plan (`ams-emit-plan/1`, which [`crate::emit`] specifies), checks the lookups the plan does not own and the variation sequences, holds the font's glyphs, advances, cmap and GDEF to the build's intent ([`crate::readback_intent`]), checks Bold against Regular, and answers with the report the build writes to `readback_summary.json`. It also holds the glyph-facts sidecar to the compiled font's glyph order ([`crate::readback_bold`]).
 //!
 //! # What it checks
 //!
 //! Between the feature text and the written font lie feaLib's parse and its choice of lookup and subtable formats, `pack_gsub`'s dispatch of the settlement lookup on the glyph after the input, fontTools' serialization, and the re-parse. The conformance sweep checks through HarfBuzz that the font shapes what settlement says, but only over the texts it reaches, and cannot see a rule that is present but never fires, a feature registered under the wrong tag, or a lookupFlag that skips a class no text probes. Read-back is a structural comparison with the plan instead and simulates no shaping: every planned lookup's decoded content equals the plan, the settlement lookup's read through its dispatch; every feature and script registration is the one the plan implies; the lookup list's order, which sets application order across features, is the emitters' definition order; and every lookupFlag is zero. Ordered rules are compared per input glyph for settlement and per lead glyph for formation, because first-match-wins orders only the rules that share one, and feaLib may regroup the others; feaLib writes each chained-context ruleset in whichever format is smallest, so the guarded formation is format 1 in a small font and format 3 in the shipped one, and the settlement dispatch's lookups arrive as format 2, with a format-3 subtable for each rule the packer keeps whole.
 //!
-//! The checks run in this order. On GSUB: the offset budget, the script list, the lookup flags, the boundary glyphs, the feature list and the definition order, the ss10 input and the overlay's isolation, the marker and cosmetic lookups, then each `calt` stage in the plan's order: the guarded and plain formation, the ZWNJ lock, settlement with the largest packed group, and the namer dot. On GPOS: the script list, the lookup flags, the cursive registrations, the kern lookup, the anchorless copies and the cosmetic registrations. Then the foreign lookups and the variation sequences ([`crate::readback_gpos`]), then Bold ([`crate::readback_bold`]).
+//! The checks run in this order. On GSUB: the offset budget, the script list, the lookup flags, the boundary glyphs, the feature list and the definition order, the ss10 input and the overlay's isolation, the marker and cosmetic lookups, then each `calt` stage in the plan's order: the guarded and plain formation, the ZWNJ lock, settlement with the largest packed group, and the namer dot. On GPOS: the script list, the lookup flags, the cursive registrations, the kern lookup, the anchorless copies and the cosmetic registrations. Then the foreign lookups and the variation sequences ([`crate::readback_gpos`]), then the build's intent: the glyphs and their advances, the cmap, and GDEF ([`crate::readback_intent`]), then Bold ([`crate::readback_bold`]).
 //!
 //! - The boundary glyphs are inert on the written bytes: no substituted position of any lookup admits `uni200C` or `space`, `uni200C` advances 0, and neither draws ink. A format-2 class 0 is every glyph its ClassDef does not class, so a rule that reaches a slot through class 0 is caught. The conformance sweep relies on this check and does not test the ZWNJ's advance or outline in each shaped text.
 //! - The ss10 overlay is isolated: the ss10 input substitution covers every letter cmap glyph, and no `.ss10` copy has a cmap entry of its own, appears in any formation sequence, marker line, ZWNJ lock class or settlement input, or carries a cursive anchor. So under ss10 nothing forms, settles or attaches, which is why the overlay needs no settlement table and why the conformance sweep covers it with texts of at most two letters.
 //! - Each cosmetic set's lookup is registered under its set alone, after every lookup another feature registers, and substitutes exactly the planned unjoined cell glyphs by their same-advance copies, with no cursive anchor on either and each copy covered by the cursive lookups that cover its cell.
 //! - The `kern` feature holds no lookup after the `curs` lookups when the plan has no kern rule and the plan's one lookup there otherwise; its adjacent rules and its one-ZWNJ rules each give exactly the plan's (first glyph, second glyph) to value relation; and no glyph it adjusts has an exit anchor and no glyph it reads after one has an entry anchor, so it cannot move a join.
 //! - The full font carries features the plan does not own, from glyph_data/ ([`FOREIGN_GSUB_FEATURES`], [`FOREIGN_GPOS_FEATURES`]): GSUB's `ccmp`, and GPOS's `mark` and the Latin lookups of `kern`. Each table's lookups split cleanly into those the planned features reach and those the foreign ones reach, every foreign lookup defined first, as `compile_font` writes them; no foreign lookup substitutes a rune-owned glyph (every `qs` glyph, the boundary glyphs and the namer dot pair), and none positions a pair of two, though one may move a rune glyph before a non-rune glyph, as the Latin rule that kerns every glyph before `j` does. A foreign lookup may be of any type feaLib writes for a feature file but GSUB's reverse chaining: a contextual lookup is read as the chained-context lookup of no backtrack and no lookahead, and its rules' lookups are foreign lookups too.
-//! - The variation sequences: the cmap's format-14 subtable maps exactly those the glyph chain minted, and no settlement class or outcome, no other stage of the plan and no cursive lookup names a glyph one selects.
-//! - Bold, when the build writes one, holds Regular's layout tables and cmap byte for byte, its `usMaxContext`, glyph order and advances, and draws every outline as Regular's widened by the overstrike, so every check above holds for Bold too.
+//! - The variation sequences: the cmap's format-14 subtable maps exactly those the glyph chain minted and holds no default sequence, which the build never writes, and no settlement class or outcome, no other stage of the plan and no cursive lookup names a glyph one selects.
+//! - The build's intent, when the request carries it ([`crate::readback_intent`]). The font holds exactly the glyphs the build makes, each with the advance the build intends, read from `hmtx` through `hhea`'s count of long metrics, which sets the advance of every glyph past it, as a shaper reads them. The cmap maps exactly the code points the build maps, each to the glyph it intends; the reader holds every BMP and every full Unicode subtable to one another and the BMP ones to the full ones' BMP part, so this holds each subtable a shaper may choose. GDEF gives every glyph the glyph class the build intends, so no rune glyph is a mark, which a shaper gives no advance and skips where a lookup ignores marks, and holds no mark attachment class and no mark glyph set, since the build's lookups all carry flag 0 and so declare none. The intent is computed apart from the font and its compile (`engine/pipeline/font_intent.py`): every glyph's advance and code point from the glyph chain's minted records and the glyph files by the rules the compile follows, restated, the runes' code points from their rune files, and the glyph classes from the glyph data's marks and mark anchors, never from feaLib's inference. Every build's and scratch build's request carries one; a request without one checks none of these, as the tests that compile a font of their own read back. The report's `checked.intent_divergences` counts the divergences these checks found, listed or not, so the build's red line can name `engine/pipeline/font_intent.py` (`readback.divergence_message`).
+//! - Bold, when the build writes one, holds Regular's layout tables (GDEF among them) and cmap byte for byte, its `usMaxContext`, glyph order and advances, and draws every outline as Regular's widened by the overstrike, so every check above holds for Bold too, the intent's among them.
 //! - Settlement ([`crate::readback_settle`]) is read through `pack_gsub`'s dispatch: each input glyph's outer rules and buckets are held to the rules the plan emitted for it, the rules a follower allows derived from the plan alone, never from the packer's buckets; a lookup too small to dispatch is compared as one lookup, and `checked.settle_dispatched` records which form the font holds.
 //!
 //! A planned stage's lookup is read the same way. A stage written as a contextual lookup (GSUB type 5) is read through the same rows as a chained-context lookup of empty context, so it diverges where the plan's rows have a backtrack or a lookahead and matches the plan where they have none, where it shapes the same; settlement's dispatch is the exception, since `pack_gsub` reads only chained-context lookups, so a dispatch written as type 5 diverges. A stage written as a multiple substitution (GSUB type 2) holds none of the substitutions a stage plans, so it diverges. The namer dot's mid-word row and the lowering row after a ZWNJ that comes with it are checked with the namer-dot stage.
 //!
 //! # What it does not check
 //!
-//! Read-back holds the layout tables to the plan and the reader holds every table it reads to what a shaper reads, but the request carries no intent for these, so a font can diverge from the build here and pass:
+//! Read-back holds the layout tables to the plan, the glyphs, advances, cmap and GDEF to the build's intent, and every table the reader reads to what a shaper reads. It does not hold:
 //!
-//! - Advance widths, but for three: `uni200C`'s is 0, a cosmetic copy's is its cell's, and Bold's are Regular's. An `hmtx` advance, and `hhea`'s count of long metrics, which sets the advance of every glyph past it, are read only for those.
-//! - The cmap's mapping of code points to glyphs. Read-back reads the set of glyphs some character maps to, for the ss10 isolation and the copies, and the format-14 sequences; a cmap that swaps two letters' code points passes.
-//! - Regular's GDEF: its glyph classes, mark attachment classes, mark glyph sets and ligature carets. A shaper reads the glyph classes to zero a mark's advance and to skip marks, so a GDEF that classes a rune glyph as a mark changes how the runes shape. Bold's GDEF is held to Regular's byte for byte.
-//! - What a foreign lookup does to the glyphs it may touch: the checks above hold only that it leaves the rune-owned glyphs alone.
+//! - What a foreign lookup does to the glyphs it may touch. The checks above hold that it leaves the rune-owned glyphs alone, so no foreign lookup changes how a rune shapes; what the Latin `ccmp`, `mark` and `kern` lookups do to the Latin glyphs is the Latin features' own. `font_assembly` writes them from glyph_data/ and feaLib compiles them; the intent's GDEF check holds the classes their mark attachment reads; `test/test_combining_marks.py` shapes the marks and the dotless forms on the shipped fonts; and the compile parity harness holds the Rust compile's layout to feaLib's (`engine/tools/compile_parity.py`).
+//! - The records the intent is computed from: a glyph the glyph chain mints or a glyph file draws wrongly reaches the intent and the font alike, and is the kern stage's, the defect gates' and the conformance sweep's to catch.
 //!
 //! Nor does it read the outlines past the boundary glyphs' ink and Bold's overstrike of Regular's, or the tables the reader does not read ([`crate::otf`] names them).
 //!
@@ -41,10 +40,11 @@
 //! - `plan`: the path of the emission's plan, `ams-emit-plan/1`, as [`crate::emit`] writes it. It carries the cursive registrations and the kern plan; a kern plan with no rule plans no kern lookup.
 //! - `variation_sequences`: the glyph chain's variation sequences, `[[selector, [[code point, glyph], …]], …]` in the order the chain answers them, which the report's message about them keeps.
 //! - `coverage`: null, or `{"facts", "runes"}`: the glyph-facts sidecar's text as the glyph chain answers it, and the spec's runes, with which read-back holds the sidecar's `glyphs` (a mapping's keys or a list of names) to the font's glyph order: every glyph whose name up to its first dot is a rune has facts, and no glyph the font lacks does. A sidecar that names a glyph past U+00FF, which no rune file spells and whose `repr` would need Python's Unicode database, is refused.
+//! - `intent`: null, or `{"advances", "cmap", "glyph_classes"}`, the build's intent for the font as `font_intent.FontIntent.document` writes it: `advances` maps every glyph the build makes to its advance in font units, from 0 to 65,535; `cmap` lists `[code point, glyph]` for every code point the build maps, in ascending code point order, each once, none past U+10FFFF; and `glyph_classes` maps each glyph the build gives a GDEF glyph class to that class, from 1 to 4, a glyph it leaves out having none. A glyph name past U+00FF is refused, as the plan's are.
 //!
 //! # The answer
 //!
-//! One line of compact JSON on stdout, `{"format": "ams-readback/1", "summary", "coverage"}` ([`ANSWER_FORMAT`]): `summary` is the text of `readback_summary.json` (the report, indented by two spaces, with a trailing newline), and `coverage` is the message `glyph_facts.GlyphFactsError` carries when the sidecar does not cover the font, or null when it does or the request asks for no check. A divergence is part of the report, not an error: the report's `pass` is false and `divergence_count` counts the divergences, and a build raises `readback.ReadbackError` once it has written the summary.
+//! One line of compact JSON on stdout, `{"format": "ams-readback/2", "summary", "coverage"}` ([`ANSWER_FORMAT`]): `summary` is the text of `readback_summary.json` (the report, indented by two spaces, with a trailing newline), and `coverage` is the message `glyph_facts.GlyphFactsError` carries when the sidecar does not cover the font, or null when it does or the request asks for no check. A divergence is part of the report, not an error: the report's `pass` is false and `divergence_count` counts the divergences, and a build raises `readback.ReadbackError` once it has written the summary.
 //!
 //! # Errors
 //!
@@ -60,21 +60,23 @@ use crate::otf::{self, Glyphs, Layout, Lookup, Record, Subtable, Sym, Table};
 use crate::pyjson::{Json, indented, push_compact, push_string, repr_list, repr_pairs, repr_text};
 use crate::readback_bold::{self, Bold};
 use crate::readback_gpos;
+use crate::readback_intent::{self, Intent, RawIntent};
 use crate::readback_settle;
 
 /// The request's `format`.
-pub const REQUEST_FORMAT: &str = "ams-readback/1";
+pub const REQUEST_FORMAT: &str = "ams-readback/2";
 /// The answer's `format`.
-pub const ANSWER_FORMAT: &str = "ams-readback/1";
+pub const ANSWER_FORMAT: &str = "ams-readback/2";
 /// The plan's `format`, the one [`crate::emit`] writes.
 pub const PLAN_FORMAT: &str = "ams-emit-plan/1";
-const REQUEST_FIELDS: [&str; 6] = [
+const REQUEST_FIELDS: [&str; 7] = [
     "format",
     "font",
     "bold",
     "plan",
     "variation_sequences",
     "coverage",
+    "intent",
 ];
 const PLAN_FIELDS: [&str; 5] = ["format", "classes", "gsub", "cursive", "kern"];
 const GSUB_FIELDS: [&str; 13] = [
@@ -411,7 +413,7 @@ fn shape(value: &Value) -> &'static str {
     }
 }
 
-fn fields<'v>(
+pub fn fields<'v>(
     value: &'v Value,
     what: &str,
     wanted: &[&str],
@@ -431,14 +433,14 @@ fn fields<'v>(
     Ok(map)
 }
 
-fn list<'v>(value: &'v Value, what: &str) -> Result<&'v [Value], String> {
+pub fn list<'v>(value: &'v Value, what: &str) -> Result<&'v [Value], String> {
     match value {
         Value::Array(items) => Ok(items),
         other => Err(format!("{what} is {}, not a list", shape(other))),
     }
 }
 
-fn mapping<'v>(value: &'v Value, what: &str) -> Result<&'v Map<String, Value>, String> {
+pub fn mapping<'v>(value: &'v Value, what: &str) -> Result<&'v Map<String, Value>, String> {
     match value {
         Value::Object(map) => Ok(map),
         other => Err(format!("{what} is {}, not an object", shape(other))),
@@ -451,14 +453,14 @@ fn text<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
         .ok_or_else(|| format!("{what} is {}, not a string", shape(value)))
 }
 
-fn integer(value: &Value, what: &str) -> Result<i64, String> {
+pub fn integer(value: &Value, what: &str) -> Result<i64, String> {
     value
         .as_i64()
         .ok_or_else(|| format!("{what} is {}, not an integer within 64 bits", shape(value)))
 }
 
 /// A glyph name of the plan or the request, interned; refused past U+00FF, which no rune file spells and whose `repr` would need Python's Unicode database.
-fn glyph(value: &Value, what: &str, glyphs: &mut Glyphs) -> Result<Sym, String> {
+pub fn glyph(value: &Value, what: &str, glyphs: &mut Glyphs) -> Result<Sym, String> {
     let name = text(value, what)?;
     if name.chars().any(|character| character > '\u{ff}') {
         return Err(format!(
@@ -689,6 +691,7 @@ pub struct Request {
     pub plan: String,
     pub variation_sequences: Vec<(i64, Vec<(i64, String)>)>,
     pub coverage: Option<(Vec<String>, Vec<String>)>,
+    pub intent: Option<RawIntent>,
 }
 
 /// Reads the request, as the module docs say.
@@ -767,6 +770,10 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         plan: text(&top["plan"], "plan")?.to_owned(),
         variation_sequences,
         coverage,
+        intent: match &top["intent"] {
+            Value::Null => None,
+            intent => Some(RawIntent::parse(intent)?),
+        },
     })
 }
 
@@ -777,6 +784,7 @@ pub struct Font<'a> {
     pub gpos: Option<Layout>,
     pub cmap: otf::CmapRead,
     pub advances: Vec<u16>,
+    pub gdef: Option<otf::Gdef>,
     pub cff: Cff<'a>,
 }
 
@@ -803,12 +811,17 @@ fn read_font<'a>(data: &'a [u8], glyphs: &mut Glyphs) -> Result<Font<'a>, String
         .transpose()?;
     let cmap = otf::cmap(sfnt.font(), glyphs)?;
     otf::max_context(sfnt.font())?;
+    let gdef = sfnt
+        .table(b"GDEF")
+        .map(|bytes| otf::gdef(bytes, glyphs))
+        .transpose()?;
     Ok(Font {
         gsub,
         gsub_bytes,
         gpos,
         cmap,
         advances,
+        gdef,
         cff,
     })
 }
@@ -847,6 +860,11 @@ pub fn run(request_path: &str) -> Result<String, String> {
         }
         variation.push((*selector, found));
     }
+    let intent = request
+        .intent
+        .as_ref()
+        .map(|raw| raw.intern(&mut glyphs))
+        .transpose()?;
     let bold_data = request.bold.as_deref().map(read_file).transpose()?;
     let bold = match (&request.bold, &bold_data) {
         (Some(path), Some(data)) => {
@@ -857,14 +875,19 @@ pub fn run(request_path: &str) -> Result<String, String> {
     let all = sets
         .intern((0..Sym::try_from(glyphs.order_len()).expect("fewer than 2^32 glyphs")).collect());
     let mut ctx = Ctx::new(glyphs, sets, all);
+    let regular = bold
+        .as_ref()
+        .map(|_| Bold::read(&data))
+        .transpose()
+        .map_err(|error| format!("{}: {error}", request.font))?;
     let report = verify_font(
         &mut ctx,
         &request,
-        &data,
         &font,
         &plan,
         &variation,
-        bold.as_ref(),
+        intent.as_ref(),
+        regular.as_ref().zip(bold.as_ref()),
     )
     .map_err(|error| format!("{}: {error}", request.font))?;
     let coverage = request.coverage.as_ref().and_then(|(named, runes)| {
@@ -885,11 +908,11 @@ pub fn run(request_path: &str) -> Result<String, String> {
 fn verify_font(
     ctx: &mut Ctx,
     request: &Request,
-    data: &[u8],
     font: &Font<'_>,
     plan: &Plan,
     variation: &[(i64, Vec<(i64, Sym)>)],
-    bold: Option<&Bold>,
+    intent: Option<&Intent>,
+    bolds: Option<(&Bold, &Bold)>,
 ) -> Result<Json, String> {
     let mut checked: Vec<(String, Json)> = Vec::new();
     match (&font.gsub, font.gsub_bytes) {
@@ -924,11 +947,21 @@ fn verify_font(
     checked.push(("foreign_lookups".into(), foreign));
     let sequences = readback_gpos::check_variation_glyphs(ctx, font, plan, variation)?;
     checked.push(("variation_sequences".into(), sequences));
-    if let Some(bold) = bold {
-        let regular = Bold::read(data)?;
+    if let Some(intent) = intent {
+        let before = ctx.divergences.len();
+        let glyphs = readback_intent::check_glyphs(ctx, &font.advances, intent);
+        checked.push(("advances".into(), glyphs));
+        let cmap = readback_intent::check_cmap(ctx, &font.cmap, intent);
+        checked.push(("cmap".into(), cmap));
+        let classes = readback_intent::check_gdef(ctx, font.gdef.as_ref(), intent);
+        checked.push(("glyph_classes".into(), classes));
+        let diverged = ctx.divergences.len() - before;
+        checked.push(("intent_divergences".into(), Json::count(diverged)));
+    }
+    if let Some((regular, bold)) = bolds {
         checked.push((
             "bold".into(),
-            readback_bold::verify_bold(ctx, &regular, bold)?,
+            readback_bold::verify_bold(ctx, regular, bold)?,
         ));
     }
     let count = ctx.divergences.len();
@@ -2275,25 +2308,53 @@ mod tests {
         crate::gzip::gunzip(&std::fs::read(&path).expect("the store holds it")).expect("gzipped")
     }
 
-    /// A deterministic sample of byte-level mutations of the undispatched fixture font, read back against its plan in process: truncations, bit flips over each table read-back reads, and edits of the words at the head of each table and of the table directory, from a fixed seed. It guarantees that read-back neither panics nor overflows on any of them: each is refused with a message or answered with a report. It does not bound a read's time or memory, which a watchdog outside the process must measure, and it shapes nothing, so it cannot tell a report that passes a font a shaper reads otherwise from one that should pass: a campaign that compares read-back's answers with HarfBuzz's shaping over mutated fonts does that, and no test here runs one.
-    #[test]
-    fn mutated_fonts_are_refused_or_reported() {
-        let font = stored("9d91717567b284ec", "otf");
+    /// A case of `tests/fixtures/readback/cases.json` by name.
+    fn case(name: &str) -> Value {
+        let path = format!(
+            "{}/tests/fixtures/readback/cases.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let cases: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("readable"))
+            .expect("the cases are JSON");
+        cases
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|case| case["name"] == name)
+            .cloned()
+            .expect("the case")
+    }
+
+    /// Reads back `count` byte-level mutations of a case's font against its plan, and its intent when it has one, in process: truncations, bit flips, and edits of the words at the head of a table and of the table directory, each in a table drawn from the font's, or with `focus` from those tags half the time, from a fixed seed. Returns how many were refused and how many reported, each refusal a one-line message.
+    fn mutate_and_read(name: &str, count: usize, focus: &[&[u8; 4]]) -> (usize, usize) {
+        let held = case(name);
+        let text = |key: &str| held[key].as_str().expect("a hash").to_owned();
+        let font = stored(&text("font"), "otf");
         let directory = format!(
-            "{}/target/test-scratch/readback-mutations",
+            "{}/target/test-scratch/readback-mutations/{name}",
             env!("CARGO_MANIFEST_DIR")
         );
         std::fs::create_dir_all(&directory).expect("makeable");
         let plan = format!("{directory}/plan.json");
-        std::fs::write(&plan, stored("6d6e2763288583f5", "json")).expect("writable");
-        let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
-        let tables: Vec<(usize, usize)> = (0..count)
-            .map(|index| {
-                let record = &font[12 + 16 * index..28 + 16 * index];
-                let word =
-                    |at: usize| u32::from_be_bytes(record[at..at + 4].try_into().unwrap()) as usize;
-                (word(8), word(12))
-            })
+        std::fs::write(&plan, stored(&text("plan"), "json")).expect("writable");
+        let intent: Value = match held.get("intent") {
+            Some(Value::String(digest)) => {
+                serde_json::from_slice(&stored(digest, "json")).expect("an intent is JSON")
+            }
+            _ => Value::Null,
+        };
+        let tables: Vec<([u8; 4], usize, usize)> =
+            (0..usize::from(u16::from_be_bytes([font[4], font[5]])))
+                .map(|index| {
+                    let record = &font[12 + 16 * index..28 + 16 * index];
+                    let word = |at: usize| {
+                        u32::from_be_bytes(record[at..at + 4].try_into().unwrap()) as usize
+                    };
+                    (record[..4].try_into().unwrap(), word(8), word(12))
+                })
+                .collect();
+        let focused: Vec<usize> = (0..tables.len())
+            .filter(|at| focus.contains(&&tables[*at].0))
             .collect();
         let mut state: u64 = 0x005E_ED0F_FACE;
         let mut next = |bound: usize| -> usize {
@@ -2303,19 +2364,24 @@ mod tests {
             (state % bound as u64) as usize
         };
         let (mut refused, mut reported) = (0, 0);
-        for case in 0..400 {
+        for case in 0..count {
             let mut mutated = font.clone();
-            let (start, length) = tables[next(tables.len())];
+            let pick = if focused.is_empty() || next(2) == 0 {
+                next(tables.len())
+            } else {
+                focused[next(focused.len())]
+            };
+            let (_, start, length) = tables[pick];
             match case % 4 {
                 0 => mutated.truncate(next(font.len())),
                 1 => mutated[start + next(length)] ^= 1 << next(8),
                 2 => {
                     let at = start + 2 * next(length.min(256) / 2);
-                    let value = [0u16, 1, 0xFFFF, 0x8000][next(4)];
+                    let value = [0u16, 1, 0xFFFF, 0x8000, 3][next(5)];
                     mutated[at..at + 2].copy_from_slice(&value.to_be_bytes());
                 }
                 _ => {
-                    let at = 12 + 16 * next(count) + 4 * (2 + next(2));
+                    let at = 12 + 16 * next(tables.len()) + 4 * (2 + next(2));
                     let value = [0u32, 1, u32::MAX, font.len() as u32][next(4)];
                     mutated[at..at + 4].copy_from_slice(&value.to_be_bytes());
                 }
@@ -2330,8 +2396,9 @@ mod tests {
                     "font": path,
                     "bold": null,
                     "plan": plan,
-                    "variation_sequences": [],
+                    "variation_sequences": held["variation_sequences"],
                     "coverage": null,
+                    "intent": intent,
                 })
                 .to_string(),
             )
@@ -2339,21 +2406,34 @@ mod tests {
             match run(&request) {
                 Ok(answer) => {
                     let answer: Value = serde_json::from_str(&answer).expect("the answer is JSON");
-                    assert!(answer["summary"].is_string(), "case {case}");
+                    assert!(answer["summary"].is_string(), "{name} case {case}");
                     reported += 1;
                 }
                 Err(message) => {
                     assert!(
                         !message.is_empty() && !message.contains('\n'),
-                        "case {case}: {message}"
+                        "{name} case {case}: {message}"
                     );
                     refused += 1;
                 }
             }
         }
+        (refused, reported)
+    }
+
+    /// Deterministic samples of byte-level mutations read back in process: of the undispatched fixture font, which holds no GDEF, against its plan alone, and of the full one, which holds the Latin features' GDEF, against its plan and the build's intent, half its mutations in GDEF, the cmap, `hmtx` and `hhea`. They guarantee that read-back neither panics nor overflows on any of them: each is refused with a message or answered with a report. They do not bound a read's time or memory, which a watchdog outside the process must measure, and they shape nothing, so they cannot tell a report that passes a font a shaper reads otherwise from one that should pass: a campaign that compares read-back's answers with HarfBuzz's shaping over mutated fonts does that, and no test here runs one.
+    #[test]
+    fn mutated_fonts_are_refused_or_reported() {
+        let (refused, reported) = mutate_and_read("undispatched", 400, &[]);
         assert!(
             refused > 100 && reported > 50,
-            "{refused} refused, {reported} reported"
+            "undispatched: {refused} refused, {reported} reported"
+        );
+        let (refused, reported) =
+            mutate_and_read("full-intent", 200, &[b"GDEF", b"cmap", b"hmtx", b"hhea"]);
+        assert!(
+            refused > 50 && reported > 25,
+            "full-intent: {refused} refused, {reported} reported"
         );
     }
 
