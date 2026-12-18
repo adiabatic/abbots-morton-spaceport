@@ -2,7 +2,7 @@
 
 The land moves a pass's corpus into place and carries the verdict store onto it, beside a running review server, in one short section under the store's lock (`engine.review.store_lock`). It runs in the sweep binary, `ams-sweep land`, whose module doc (`engine/sweep-rs/src/land.rs`) specifies it; the artifact cycle runs it as its land step (`artifact_cycle._do_land`), with the arguments `land_argv` writes, in a session of its own that no stop signal reaches, and reads the report it writes into the run directory (`REPORT_NAME`). The tree a land swaps out waits under a discard name beside the served corpus (`discard_paths`) until the cycle deletes it.
 
-`LAND_PROTOCOL` and `code_digest` are what the review server advertises on /capabilities, and what the artifact cycle compares with the working tree before it keeps a listening server running through a pass. The digest covers the code on both sides of the protocol: the server's modules and this one, the crate modules that decide the store's bytes, its lock and the land's steps (`CRATE_PROTOCOL_FILES`), the modules the server answers its other routes from, and the ones its /status judges freshness with.
+`LAND_PROTOCOL` and `code_digest` are what the review server advertises on /capabilities, and what the artifact cycle compares with the working tree before it keeps a listening server running through a pass. The digest covers the code on both sides of the protocol: the server's modules and this one, the crate modules that decide the store's bytes, its lock and the land's steps (`CRATE_PROTOCOL_FILES`), the modules the server answers its other routes from, and the ones its /status runs.
 
 `clone_tree` is the copy-on-write copy of a tree the fault kit snapshots `engine/out` with.
 """
@@ -32,10 +32,14 @@ CRATE_PROTOCOL_FILES = (
     "sweep-rs/src/pyform.rs",
     "sweep-rs/src/store_lock.rs",
 )
-FRESHNESS_MODULES = (
+# The modules the server's /status runs beside `status.py`, under `review_dir`'s parent: the table-diff components' computation (`status.table_diff_inputs`: the fingerprint, the current snapshot's record and the accept sweep's record), what git says of the pointer (`snapshot.git_facts`), and the sweep binary's staleness check and spawn (`sweep_binary.require_current`, which hashes the HarfBuzz pin through `harfbuzz_source`, and `snapshot_exec.run`, which reads the answer). The rows themselves are the sweep binary's, which /status spawns afresh each time, so the digest leaves the crate to the binary's own staleness check. `STATUS_TOOL_MODULES` names the two of them under `review_dir`'s parent's `tools/`. engine/test_landing.py walks `status.py`'s imports and keeps the two lists and their reasoned exceptions exact.
+STATUS_MODULES = (
     "pipeline/fingerprint.py",
-    "review/shards.py",
+    "review/snapshot.py",
+    "review/snapshot_exec.py",
+    "review/sweep_record.py",
 )
+STATUS_TOOL_MODULES = ("harfbuzz_source.py", "sweep_binary.py")
 # The modules the server answers its other routes from, under `review_dir`: the kerning view's routes and the block writer they write through. They take no part in the land, but a server running an older copy of one, or of a module one runs, would answer the app with it until the cycle restarted it, so the digest covers them and the trees they run (`served_paths`).
 SERVED_MODULES = ("kern_routes.py", "kern_writer.py")
 REPORT_NAME = "land-report.json"
@@ -83,12 +87,13 @@ def served_paths(review_dir: Path) -> list[Path]:
 
 
 def code_digest(review_dir: Path) -> str:
-    """Return the digest of the code the land protocol depends on: `PROTOCOL_MODULES` under `review_dir`, and `CRATE_PROTOCOL_FILES` under its parent, the crate modules that write the store the server reads and take the lock its saves take; of the modules the server answers its other routes from and the pipeline and validation trees those run (`served_paths`); and of the ones the server's /status judges the served corpus's freshness with (`FRESHNESS_MODULES`, under `review_dir`'s parent): the fingerprint components and the check of a finished corpus (`shards.missing_shards`). The server takes it at boot from the files on disk, and the cycle from the working tree, so a server whose code differs from the tree's is never trusted to run through a pass. A server started before a change to the freshness modules would go on judging the corpus by the components it loaded and could call a stale corpus ready, so the next pass that writes under it restarts it."""
+    """Return the digest of the code the land protocol depends on: `PROTOCOL_MODULES` under `review_dir`, and `CRATE_PROTOCOL_FILES` under its parent, the crate modules that write the store the server reads and take the lock its saves take; of the modules the server answers its other routes from and the pipeline and validation trees those run (`served_paths`); and of the ones the server's /status runs beside `status.py` (`STATUS_MODULES` under `review_dir`'s parent, and `STATUS_TOOL_MODULES` under its `tools/`). The server takes it at boot from the files on disk, and the cycle from the working tree, so a server whose code differs from the tree's is never trusted to run through a pass. A server started before a change to one of the modules its /status runs would go on with the code it loaded: computing the components the old way, which could call a stale corpus ready, or judging the binary stale by sources the tree no longer lists, so the next pass that writes under it restarts it."""
     review_dir = Path(review_dir)
     paths = [(name, review_dir / name) for name in PROTOCOL_MODULES]
     paths += [(name, review_dir.parent / name) for name in CRATE_PROTOCOL_FILES]
     paths += [(path.relative_to(review_dir.parent).as_posix(), path) for path in served_paths(review_dir)]
-    paths += [(name, review_dir.parent / name) for name in FRESHNESS_MODULES]
+    paths += [(name, review_dir.parent / name) for name in STATUS_MODULES]
+    paths += [(f"tools/{name}", review_dir.parent / "tools" / name) for name in STATUS_TOOL_MODULES]
     digest = hashlib.sha256()
     for name, path in paths:
         try:

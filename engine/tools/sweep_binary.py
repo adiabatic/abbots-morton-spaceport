@@ -121,12 +121,12 @@ def stamp_path() -> Path:
 
 
 def require_current() -> None:
-    """Return when the binary on disk is the one its sources build, as the stamp a build left beside it says (`stamp_path`), and raise `SweepStaleError`, naming `make sweep-build`, when it is missing, unstamped, or stamped from other sources. Runs no cargo, for a caller that must build nothing."""
+    """Return when the binary on disk is the one its sources build, as the stamp a build left beside it says (`stamp_path`), and raise `SweepStaleError`, naming `make sweep-build`, when it is missing, unstamped, stamped with what does not read as text, or stamped from other sources. Runs no cargo, for a caller that must build nothing."""
     if not BINARY.is_file():
         raise SweepStaleError(f"no sweep binary at {BINARY}; run `make sweep-build`")
     try:
         stamped = stamp_path().read_text(encoding="utf-8").strip()
-    except OSError:
+    except OSError, UnicodeDecodeError:
         stamped = None
     if stamped != sources_digest():
         raise SweepStaleError(

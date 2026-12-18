@@ -2,11 +2,11 @@
 //!
 //! **The store file.** One JSON object: `format`, [`EXPORT_FORMAT`]; `manifest_generated_at`, the stamp of the corpus it is on; `exported_at`, when it was written; `verdicts`, one record a unit; and `cleared`, the tombstones, when there are any. A record is `{unit, verdict, note, at}`, and a tombstone `{unit, at}`. [`store_bytes`] writes it as `verdict_store.store_bytes` does: the head as `json.dumps` writes it with `ensure_ascii=False`, then each record on a line of its own in unit order, then the tombstones of units that hold no record, in unit order, on the closing line, and a newline. [`write_store`] writes it whole through `<name>.tmp`, flushed to disk with `fsync` and renamed over the store, so a reader, a failure or a kill meets the old file or the new one and never part of one; Python's writers rename without the `fsync`.
 //!
-//! **Reading it.** [`parse_store`] reads a store as `verdict_store.read_store_document` does and then `latest_by_unit` and `parse_cleared`: a record is kept when [`well_formed`] holds of it, which is `verdict_store.well_formed` and agrees with every sample of `engine/review/fixtures/verdict-record-samples.json`, a unit that holds several records keeps the one with the greatest `at`, the first among equals, and a unit cleared twice keeps its last tombstone. A record `well_formed` refuses refuses the store with `verdict_store.MalformedStore`'s message ([`Refusal::Malformed`]). What Python reads as no store at all, and so leaves to the next save to write over, the crate refuses with a message of its own ([`Refusal::Unread`]): text that is not a JSON object, a `format` that is not [`EXPORT_FORMAT`], a `manifest_generated_at` that is not a string, `verdicts` that is not a list; and beyond what Python checks, a mapping that holds a key twice, a `cleared` that is not a list of objects holding exactly a string `unit` and a string `at` (Python passes over such an entry and drops it when it writes), and what [`crate::pyform::parse`] refuses. No writer writes any of these, so a store the crate refuses was written by hand or damaged, and nothing here ever writes over it.
+//! **Reading it.** [`parse_store`] reads a store as `verdict_store.read_store_document` does and then `latest_by_unit` and `parse_cleared`: a record is kept when [`well_formed`] holds of it, which is `verdict_store.well_formed` and agrees with every sample of `engine/review/fixtures/verdict-record-samples.json`, a unit that holds several records keeps the one with the greatest `at`, the first among equals, and a unit cleared twice keeps its last tombstone. A record `well_formed` refuses refuses the store with `verdict_store.MalformedStore`'s message ([`Refusal::Malformed`]). What Python reads as no store at all, and so leaves to the next save to write over, the crate refuses with a message of its own ([`Refusal::Unread`]), and so it does some stores the review server reads and serves verdicts from: text that is not a JSON object, a `format` that is not [`EXPORT_FORMAT`], a `manifest_generated_at` that is not a string, `verdicts` that is not a list; and beyond what Python checks, a mapping that holds a key twice, a `cleared` that is not a list of objects holding exactly a string `unit` and a string `at` (Python passes over such an entry and drops it when it writes), and what [`crate::pyform::parse`] refuses. No writer writes any of these, so a store the crate refuses was written by hand or damaged, and nothing here ever writes over it. Every reader that refuses one says what the review server makes of it and what mends it in the same words ([`Refused`]).
 //!
 //! **Carrying it.** [`carry`] is `verdict_store.carry`: a record on one of the corpus's human units stays, a skip among them is dropped and leaves a tombstone at its `at`, or at the time of the carry when its `at` is empty, a record off them goes to the orphans with `reason: orphan`, a skip off them is dropped, and a tombstone stays on those units alone.
 //!
-//! **The orphan documents** are `var/verdict-orphans/<stamp>.json` beside the store ([`orphans_dir_for`], [`orphan_path`]), one per stamp the verdicts were made on, each an `ams-review-verdicts/1` document whose records are `{unit, verdict, note, at, reason, recorded_at}`, a clear having a null verdict. [`OrphanDoc::append`] adds records as `verdict_store.append_orphans` does, passing over one the document holds already, and writes the document with `json.dumps(document, ensure_ascii=False, indent=1)` and a newline through `<name>.tmp`, `exported_at` and each new record's `recorded_at` being the time of the append. The crate rewrites a document only when it reads it whole first ([`read_orphans`]): every record an object holding exactly those six keys in that order, a string unit, note, at, reason and recorded_at and a string or null verdict, which is what every writer writes; Python keeps whatever objects a document holds and starts a document afresh over one that does not read. A stamp that holds a character outside ASCII, which no corpus stamp does, names no document here, since Python's `str.isalnum` and Rust's notion of a letter part ways there. [`summarize_orphans`] counts the records by reason for the readiness check as `verdict_store.summarize_orphans` does, passing over a document that does not read, as Python does, since it only reports.
+//! **The orphan documents** are `var/verdict-orphans/<stamp>.json` beside the store ([`orphans_dir_for`], [`orphan_path`]), one per stamp the verdicts were made on, each an `ams-review-verdicts/1` document whose records are `{unit, verdict, note, at, reason, recorded_at}`, a clear having a null verdict. [`OrphanDoc::append`] adds records as `verdict_store.append_orphans` does, passing over one the document holds already, and writes the document with `json.dumps(document, ensure_ascii=False, indent=1)` and a newline through `<name>.tmp`, `exported_at` and each new record's `recorded_at` being the time of the append. The crate rewrites a document only when it reads it whole first ([`read_orphans`]): every record an object holding exactly those six keys in that order, a string unit, note, at, reason and recorded_at and a string or null verdict, which is what every writer writes; Python keeps whatever objects a document holds and starts a document afresh over one that does not read. A stamp that holds a character outside ASCII, which no corpus stamp does, names no document here, since Python's `str.isalnum` and Rust's notion of a letter part ways there. [`summarize_orphans`] counts the records by reason for the readiness check ([`crate::review_status`]), passing over a document or a record that does not read, since it only reports.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -17,10 +17,10 @@ use crate::pyform::{self, Dups, Json};
 /// The store's and the orphan documents' format, `verdict_store.EXPORT_FORMAT`.
 pub const EXPORT_FORMAT: &str = "ams-review-verdicts/1";
 
-/// The reasons an orphan record carries, `verdict_store.ORPHAN_REASONS`.
+/// The reasons an orphan record carries.
 pub const ORPHAN_REASONS: [&str; 2] = ["orphan", "conflict"];
 
-/// How many `[recorded_at, count]` pairs [`summarize_orphans`] keeps a reason, `verdict_store.ORPHAN_RECENT_CAP`.
+/// How many `[recorded_at, count]` pairs [`summarize_orphans`] keeps a reason.
 pub const ORPHAN_RECENT_CAP: usize = 200;
 
 /// The keys of an orphan record, in the order every writer writes them.
@@ -59,7 +59,7 @@ pub struct Store {
 pub enum Refusal {
     /// A record `well_formed` refuses, with `verdict_store.MalformedStore`'s message.
     Malformed(String),
-    /// A file Python reads as no store, or one beyond what Python checks, with the crate's message.
+    /// A file Python reads as no store, or one beyond what Python checks, which the review server may read and serve verdicts from ([`Refused`]), with the crate's message.
     Unread(String),
 }
 
@@ -127,6 +127,111 @@ fn unread(name: &str, why: impl std::fmt::Display) -> Refusal {
     Refusal::Unread(format!(
         "{name} does not read as an {EXPORT_FORMAT} store: {why}"
     ))
+}
+
+impl Refusal {
+    /// The refusal's message.
+    pub fn message(&self) -> &str {
+        match self {
+            Refusal::Malformed(message) | Refusal::Unread(message) => message,
+        }
+    }
+}
+
+/// What the review server makes of a store this crate refuses, as far as this crate's read can tell, which every reader that refuses a store names with what mends it: the readiness check's store row ([`crate::review_status`]), the accept ([`crate::accept_apply`]) and the land ([`crate::land`]). None advises moving aside or replacing a file that holds verdicts without saying it holds them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// A verdict store holding a record the server refuses, with the server's message naming it: the server serves no verdict from it and refuses every save. A store the crate refuses for a key held twice is this when, read as the server reads it (the last of the key wins), it holds such a record.
+    ByTheServer(String),
+    /// A document whose head is not a verdict store's (not an object, another `format`, a `manifest_generated_at` that is not a string, `verdicts` that is not a list), which the server takes for no store and its next save writes over.
+    NoStore,
+    /// A verdict store the server reads and may serve verdicts from, out of the writers' shape (a key held twice, a `cleared` entry out of shape), which a save that changes a verdict rewrites in the writers' shape.
+    OutOfShape,
+    /// Text this crate's parser refuses whichever way it reads a key held twice: a syntax error, which the server also takes for no store, or a `NaN`, an `Infinity`, a lone surrogate escape, an integer past `i64` or text that is not UTF-8, some of which the server reads; this crate cannot tell which.
+    Unknown,
+}
+
+impl Refused {
+    /// The kind of the store `raw`, called `name`, that `refusal` refuses, by how far a read of it gets: the strict parse, else one in which the last of a key held twice wins, as Python's `json.loads` reads it, then the head checks, then the records.
+    pub fn of(refusal: &Refusal, raw: &[u8], name: &str) -> Self {
+        if let Refusal::Malformed(message) = refusal {
+            return Refused::ByTheServer(message.clone());
+        }
+        let Ok(document) =
+            pyform::parse(raw, Dups::Refuse).or_else(|_| pyform::parse(raw, Dups::LastWins))
+        else {
+            return Refused::Unknown;
+        };
+        match document_head(&document) {
+            Err(_) => Refused::NoStore,
+            Ok((_, verdicts)) => {
+                malformed_record(verdicts, name).map_or(Refused::OutOfShape, Refused::ByTheServer)
+            }
+        }
+    }
+
+    /// What the review server makes of the store, a clause.
+    pub fn server(&self) -> &'static str {
+        match self {
+            Refused::ByTheServer(_) => {
+                "the review server serves no verdict from it and refuses every save"
+            }
+            Refused::NoStore => {
+                "the review server takes it for no store and writes over it at its next save"
+            }
+            Refused::OutOfShape => {
+                "the review server reads it as a verdict store and may be serving its verdicts"
+            }
+            Refused::Unknown => {
+                "the review server may read it as a verdict store and serve its verdicts, or take it for no store and write over it at its next save"
+            }
+        }
+    }
+
+    /// What mends the store, a sentence.
+    pub fn mend(&self) -> &'static str {
+        match self {
+            Refused::ByTheServer(_) => {
+                "Mend the record it names, which keeps the store's other verdicts, or replace the store with a readable one; a store moved aside keeps its verdicts in the moved file, and the review server starts an empty one."
+            }
+            Refused::NoStore => {
+                "Replace the store with a readable one, or move it aside so the review server starts an empty one."
+            }
+            Refused::OutOfShape => {
+                "Change any verdict in the review app, which rewrites the store in the writers' shape and keeps its verdicts; if that save fails, rewrite the file in that shape by hand, keeping its verdicts."
+            }
+            Refused::Unknown => {
+                "If the review app shows verdicts from it, change any verdict there, which rewrites the store in the writers' shape and keeps them, or rewrite the file in that shape by hand if that save fails; otherwise replace it with a readable store, or move it aside, which keeps any verdicts it holds in the moved file, so the review server starts an empty one."
+            }
+        }
+    }
+
+    /// What follows a writer's refusal of the store in its message, the accept's and the land's: what the review server makes of it (for a store refused for a key held twice that holds a record the server refuses, naming that record) and what mends it, without a closing period.
+    pub fn tail(&self, refusal: &Refusal) -> String {
+        let server = match (self, refusal) {
+            (Refused::ByTheServer(record), Refusal::Unread(_)) => format!(
+                "read as the review server reads it, {}, so it serves no verdict from it and refuses every save",
+                uncapitalized(record)
+            ),
+            _ => self.server().to_owned(),
+        };
+        format!("{server}. {}", self.mend().trim_end_matches('.'))
+    }
+}
+
+/// `text` with its first letter in upper case.
+pub fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+fn uncapitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(letters).collect()
+    })
 }
 
 /// Reads a store's bytes as the module docstring says, calling the store `name` in a refusal.
@@ -502,7 +607,7 @@ impl OrphanDoc {
     }
 }
 
-/// What the orphan documents hold with one reason, `verdict_store.summarize_orphans`'s entry: how many records, the newest `recorded_at` among them, the document holding the first record with it, and the `[recorded_at, count]` pairs, newest first.
+/// What the orphan documents hold with one reason: how many records, the newest `recorded_at` among them, the document holding the first record with it, and the `[recorded_at, count]` pairs, newest first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     pub count: usize,

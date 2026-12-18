@@ -1,44 +1,49 @@
-"""Compute the review corpus's readiness: whether the table-diff corpus is served, whether it matches the runes and code on disk (`fingerprint.TABLE_DIFF_COMPONENTS`, its after font is engine/out/build/Senior-Regular.otf byte for byte, and every shard its manifest lists is on disk, the check of a finished corpus the cycle shares, `shards.missing_shards`), whether a green artifact cycle produced it, whether the snapshot it compares with is the one the tracked pointer names (`_snapshot_check`), whether the verdict store is stamped for it, how many of its human units read blank, and how many unaccepted changes it shows (`_diff_check`, which never fails). The serve.py /status handler and the verdict_ready CLI both render the dict `compute_status` returns, so a change to its shape changes theirs."""
+"""The review corpus's readiness: whether the table-diff corpus may be adjudicated and accepted. `make verdict-ready` prints it with the review server's row added (`engine/tools/verdict_ready.py`), the review server's /status answers it, the accept refuses while its blocking rows fail, and a green artifact-cycle pass ends with its checklist. The sweep binary computes every row (`ams-sweep review-status`, whose module doc in `engine/sweep-rs/src/review_status.rs` specifies each row, the request and the answer); `compute_status` writes the request (`status_request`), runs the binary and returns the status dict it answers, whose shape the server's /status, the checklist and the accept's refusals read.
+
+The request carries the two inputs that are Python's or git's: the table-diff components the sources and the current snapshot give now (`table_diff_inputs`, which hashes the pipeline's Python through `engine/pipeline/fingerprint.py`), computed only when the manifest records a fingerprint to compare them with and null when the recompute raises, and what git says of the tracked pointer (`snapshot.git_facts`), asked only when the manifest's baseline names a digest.
+
+`compute_status` builds nothing and waits on no build, since the review server answers /status with it: the binary must be the one its sources build (`sweep_binary.require_current`, read holding the relink lock shared), and a build that holds the lock is waited for only `sweep_binary.BUSY_WAIT_SECONDS`. When the binary cannot answer, because it is missing or stale (its stamp absent, not text or another sources' digest), busy being rebuilt, refuses the request, or answers something this module does not read (`_read_answer`), the status is not ready and every row the binary computes (`ROWS`) fails as not checked, with one reason and one remedy (`not_checked`): `make sweep-build` for a missing or stale binary, waiting for the build for a busy one, and for a request the binary refuses or an answer this module does not read, starting the asking process again when the Python that writes the request and reads the answer has changed on disk since this process loaded it (`snapshot_exec.code_moved`): a restart of the review server, or running the command again (`_code_moved_remedy`), and `make sweep-build` otherwise. The rows Python adds, the server's own, are computed as usual by their callers. A corpus that a pass lands while the check runs is handled in `compute_status`: the rows that rest on Python's read of the manifest fail as not checked when the binary read another corpus.
+
+`load_human_unit_ids` reads the served corpus's human unit ids, which the review server gives its store as the served corpus (`served_corpus` in `serve.main`).
+"""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import sys
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from engine.pipeline import fingerprint
-from engine.review import shards, store_lock
-from engine.review.verdict_store import (
-    MalformedStore,
-    latest_by_unit,
-    orphans_dir_for,
-    read_store_document,
-    summarize_orphans,
-)
+from engine.review import snapshot_exec
+from engine.review.verdict_store import file_signature
+from engine.tools import sweep_binary
 
-CORPUS_REMEDY = "make artifact-cycle"
 # Where the snapshots and the tracked pointer are under the repo root (`engine.review.snapshot.DEFAULT_HOME`, `POINTER_PATH`), named here so this module imports the snapshot only at a call.
 SNAPSHOT_HOME = Path("var") / "keep" / "review-snapshot"
 POINTER = Path("engine") / "review-snapshot.json"
 
+# The `format` values of `review_status.rs`'s request and answer.
+STATUS_REQUEST_FORMAT = "ams-review-status-request/1"
+STATUS_ANSWER_FORMAT = "ams-review-status/1"
 
-def count_effective(records: Mapping[str, dict]) -> int:
-    """Return how many of `records` are verdicts other than skips."""
-    return sum(1 for record in records.values() if record.get("verdict") != "skip")
+# The rows the binary computes, in the order it answers them, and those of them that block readiness.
+ROWS = ("corpus", "freshness", "gates", "snapshot", "verdict_store", "blanks", "diff")
+BLOCKING = ("corpus", "freshness", "gates", "snapshot", "verdict_store")
+LEVELS = frozenset({"ok", "warn", "fail"})
+STATUS_KEYS = frozenset({"ready", "corpus", "checks", "orphans", "conflicts"})
+CORPUS_KEYS = frozenset({"dir", "generated_at", "repo_head", "mode"})
 
-
-def _corpus_check(manifest) -> dict:
-    """Check that a corpus is served."""
-    if manifest is None:
-        return {
-            "level": "fail",
-            "detail": "The review corpus has no readable manifest.json.",
-            "remedy": CORPUS_REMEDY,
-        }
-    return {"level": "ok", "detail": "The review corpus manifest is present and readable.", "remedy": None}
+BUILD_REMEDY = "make sweep-build"
+BUSY_REMEDY = "wait for the sweep binary's build to end"
+RESTART_REMEDY = "restart the review server"
+RERUN_REMEDY = "run the command again"
+# The rows that rest on what Python read of the manifest before the binary read it (`compute_status`).
+MOVED_ROWS = frozenset({"freshness", "blanks", "diff"})
 
 
 def load_human_unit_ids(review_dir) -> frozenset[str]:
+    """Return the human unit ids the manifest under `review_dir` lists. Raises `TypeError` unless they are a list of `u-` strings, `ValueError` when one is listed twice, and what reading the manifest raises."""
     manifest = json.loads((Path(review_dir) / "manifest.json").read_text())
     persisted = manifest["human_unit_ids"]
     if not isinstance(persisted, list) or not all(
@@ -56,13 +61,6 @@ def _load_json_dict(path) -> dict | None:
     except OSError, ValueError:
         return None
     return data if isinstance(data, dict) else None
-
-
-def _rel(repo_root, path) -> str:
-    try:
-        return Path(path).resolve().relative_to(Path(repo_root).resolve()).as_posix()
-    except ValueError:
-        return str(path)
 
 
 def table_diff_inputs(repo_root, snapshot_home=None, build_out=None) -> dict:
@@ -94,376 +92,137 @@ def table_diff_inputs(repo_root, snapshot_home=None, build_out=None) -> dict:
     )
 
 
-def _freshness_check(
-    manifest, manifest_fp, repo_root, recompute, artifact_cycle_remedy, review_dir, build_out
+def status_request(
+    repo_root,
+    review_dir,
+    build_out,
+    autosave_path,
+    cycle_summary_path,
+    *,
+    human_ids: Collection[str] | None = None,
+    recompute_table_diff: Callable | None = None,
+    pointer_path=None,
+    snapshot_home=None,
+    manifest: dict | None = None,
 ) -> dict:
-    """The freshness check: every `fingerprint.TABLE_DIFF_COMPONENTS` value the manifest records against `recompute(repo_root)`, a `snapshot` both leave null (no snapshot) counting as fresh, then the after font against engine/out/build/Senior-Regular.otf byte for byte, since the corpus's kern units show its `kern` lookup, then the shards a finished build leaves (`shards.missing_shards`); a change in the asset component alone warns, since the cycle refreshes the served copy in place."""
-    names = fingerprint.TABLE_DIFF_COMPONENTS
-    unknown = {name: "unknown" for name in names}
-    if not isinstance(manifest_fp, dict):
-        return {
-            "level": "fail",
-            "detail": "The corpus manifest records no input fingerprint, so its freshness cannot be verified.",
-            "remedy": artifact_cycle_remedy,
-            "components": unknown,
-        }
-    try:
-        current = recompute(repo_root)
-    except Exception:
-        return {
-            "level": "fail",
-            "detail": "The current build inputs could not be recomputed, so the corpus freshness is unknown.",
-            "remedy": artifact_cycle_remedy,
-            "components": unknown,
-        }
-    components: dict[str, str] = {}
-    for name in names:
-        recorded = manifest_fp.get(name)
-        if recorded == current.get(name) and (recorded is not None or name == "snapshot"):
-            components[name] = "fresh"
-        elif recorded is None:
-            components[name] = "unknown"
-        else:
-            components[name] = "stale"
-    hard = [name for name in names if name not in shards.ASSET_COMPONENTS and components[name] != "fresh"]
-    if hard:
-        stale = [name for name in hard if components[name] == "stale"]
-        detail = (
-            f"The build inputs changed since the corpus was generated: {', '.join(stale)}."
-            if stale
-            else f"These components cannot be verified until the next build records them: {', '.join(hard)}."
-        )
-        if "accept_sweep" in stale:
-            from engine.review import sweep_record
+    """The `STATUS_REQUEST_FORMAT` request for `compute_status`'s arguments, as the module docstring says. `manifest` is the corpus's manifest when the caller has read it already (`_load_json_dict`), read here otherwise; `recompute_table_diff` stands in for `table_diff_inputs` over the snapshot home."""
+    repo_root, review_dir = Path(repo_root), Path(review_dir)
+    home = Path(snapshot_home) if snapshot_home is not None else repo_root / SNAPSHOT_HOME
+    if manifest is None:
+        manifest = _load_json_dict(review_dir / "manifest.json")
+    components = None
+    if manifest is not None and isinstance(manifest.get("inputs_fingerprint"), dict):
+        recompute = recompute_table_diff or (lambda root: table_diff_inputs(root, home))
+        try:
+            components = recompute(repo_root)
+        # Any raise is a recompute that failed, which the freshness row reports.
+        except Exception:  # noqa: BLE001
+            components = None
+    baseline = manifest.get("baseline") if manifest is not None else None
+    git = {"commit": None, "digest": None}
+    if isinstance(baseline, dict) and baseline.get("present") and isinstance(baseline.get("digest"), str):
+        from engine.review import snapshot
 
-            detail += (
-                " The corpus was built with an accept-sweep record that no longer applies."
-                if current.get("accept_sweep") == sweep_record.NO_FINDS
-                else " The accept's sweep found changes this corpus does not show, which a corpus build adds."
-            )
-        return {"level": "fail", "detail": detail, "remedy": artifact_cycle_remedy, "components": components}
-    fonts = manifest.get("fonts")
-    after_record = fonts.get("after") if isinstance(fonts, dict) else None
-    recorded_sha = after_record.get("sha256") if isinstance(after_record, dict) else None
-    try:
-        after_sha = fingerprint.file_sha256(Path(build_out) / "Senior-Regular.otf")
-    except OSError:
-        after_sha = None
-    if not isinstance(recorded_sha, str) or after_sha != recorded_sha:
-        return {
-            "level": "fail",
-            "detail": "The corpus's after font is not the built font on disk: engine/out/build/Senior-Regular.otf is missing or has moved on since this corpus was built, so the review app is serving last build's font.",
-            "remedy": artifact_cycle_remedy,
-            "components": components,
-        }
-    try:
-        missing = shards.missing_shards(review_dir, manifest)
-    except TypeError, AttributeError:
-        missing = ["the manifest's classes"]
-    if missing:
-        return {
-            "level": "fail",
-            "detail": f"These shards the manifest lists are missing: {', '.join(missing)}. The build writes the manifest after its shards, so this corpus is not the one a build left.",
-            "remedy": artifact_cycle_remedy,
-            "components": components,
-        }
-    if any(components[name] != "fresh" for name in shards.ASSET_COMPONENTS if name in components):
-        return {
-            "level": "warn",
-            "detail": "Only the review UI assets changed since the corpus was generated; the units are unchanged, and the cycle refreshes the served copy in place.",
-            "remedy": artifact_cycle_remedy,
-            "components": components,
-        }
+        git = snapshot.git_facts(repo_root)
     return {
-        "level": "ok",
-        "detail": "The corpus reflects the current build inputs.",
-        "remedy": None,
+        "format": STATUS_REQUEST_FORMAT,
+        "repo_root": str(repo_root),
+        "review_dir": str(review_dir),
+        "build_out": str(build_out),
+        "autosave": str(autosave_path),
+        "cycle_summary": str(cycle_summary_path),
+        "pointer": str(pointer_path if pointer_path is not None else repo_root / POINTER),
+        "snapshot_home": str(home),
+        "human_ids": sorted(human_ids) if human_ids is not None else None,
         "components": components,
+        "git": git,
     }
 
 
-REMAKE_REMEDY = "make review-snapshot-remake"
-RETAKE_REMEDY = "make review-accept ARGS='--apply --retake'"
-
-
-def _snapshot_check(pointer_path, snapshot_home) -> dict:
-    """Check that the snapshot the corpus compares with is the accepted one: the tracked pointer (`snapshot.read_pointer`) reads and names a snapshot in this checkout's format, a snapshot is current under `snapshot_home` (`snapshot.read_current`) and reads (`snapshot.load`, which the sweep binary runs), and its digest is the pointer's. A missing, gone or mismatched snapshot is remade from the commit that last changed the pointer (`make review-snapshot-remake`); a pointer that does not read or names another format is replaced by a retake; a `current` that names nothing is pointed at a snapshot directory or deleted. The check builds nothing and waits on no build, since the review server answers /status with it: a sweep binary that is missing or older than its sources fails it with `make sweep-build` as the remedy, a build under way with waiting for it, and an answer the binary gives in a form this process's Python does not read, from a binary newer than the Python this process loaded, with a restart of the process (`snapshot_exec.code_moved`)."""
-    from engine.review import snapshot, snapshot_exec
-    from engine.tools import sweep_binary
-
-    try:
-        pointer = snapshot.read_pointer(Path(pointer_path))
-    except snapshot.SnapshotError as error:
-        return {
-            "level": "fail",
-            "detail": f"{error}, so no snapshot is the accepted one.",
-            "remedy": RETAKE_REMEDY,
-        }
-    if pointer is None:
-        return {
-            "level": "fail",
-            "detail": f"{Path(pointer_path).name} is missing, so no snapshot is the accepted one.",
-            "remedy": RETAKE_REMEDY,
-        }
-    digest = str(pointer["digest"])
-    if pointer.get("snapshot_format") != snapshot.SNAPSHOT_FORMAT:
-        return {
-            "level": "fail",
-            "detail": f"The pointer names an {pointer.get('snapshot_format')!r} snapshot, and this checkout reads only {snapshot.SNAPSHOT_FORMAT}.",
-            "remedy": RETAKE_REMEDY,
-        }
-    try:
-        named = snapshot.read_current(Path(snapshot_home))
-    except snapshot.SnapshotError as error:
-        return {
-            "level": "fail",
-            "detail": f"{error}.",
-            "remedy": f"point {Path(snapshot_home) / snapshot.CURRENT_NAME} at a snapshot directory or delete it",
-        }
-    if named.dangling:
-        return {
-            "level": "fail",
-            "detail": f"The current snapshot, {named.name}, is gone from this machine; the pointer names {digest[:12]}.",
-            "remedy": REMAKE_REMEDY,
-        }
-    if named.directory is None:
-        return {
-            "level": "fail",
-            "detail": f"No snapshot is current on this machine; the pointer names {digest[:12]}.",
-            "remedy": REMAKE_REMEDY,
-        }
-    try:
-        found = snapshot.load(named.directory, build=False)
-    except snapshot.SnapshotError as error:
-        return {
-            "level": "fail",
-            "detail": f"The current snapshot does not read: {error}.",
-            "remedy": REMAKE_REMEDY,
-        }
-    except sweep_binary.SweepStaleError as error:
-        return {
-            "level": "fail",
-            "detail": f"The current snapshot is not checked: {error}.",
-            "remedy": "make sweep-build",
-        }
-    except sweep_binary.SweepBusyError as error:
-        return {
-            "level": "fail",
-            "detail": f"The current snapshot is not checked: {error}.",
-            "remedy": "wait for the sweep binary's build to end",
-        }
-    except snapshot_exec.SnapshotAnswerError as error:
-        restart = snapshot_exec.code_moved()
-        return {
-            "level": "fail",
-            "detail": f"The sweep binary that checks the current snapshot failed: {error}."
-            + (" Its answer is newer than the Python this process loaded." if restart else ""),
-            "remedy": "restart the review server" if restart else "make sweep-build",
-        }
-    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
-        return {
-            "level": "fail",
-            "detail": f"The sweep binary that checks the current snapshot failed: {error}.",
-            "remedy": "make sweep-build",
-        }
-    if found.digest != digest:
-        return {
-            "level": "fail",
-            "detail": f"The current snapshot, {found.digest[:12]}, is not the accepted one the pointer names, {digest[:12]}.",
-            "remedy": REMAKE_REMEDY,
-        }
+def not_checked(review_dir, manifest: dict | None, reason: str, remedy: str) -> dict:
+    """The status when the binary cannot answer: not ready, every row of `ROWS` failing as not checked for `reason`, with `remedy`, the blank count unknown, and the saves kept aside not counted. The corpus is named as the manifest Python read gives it, so an open review tab still moves onto a corpus that is not the one it loaded."""
+    detail = f"Not checked: {reason}."
+    checks: dict[str, dict] = {name: {"level": "fail", "detail": detail, "remedy": remedy} for name in ROWS}
+    checks["blanks"]["count"] = None
+    found = manifest or {}
     return {
-        "level": "ok",
-        "detail": f"The current snapshot is the accepted one the pointer names, {digest[:12]}, taken at {found.taken_at}.",
-        "remedy": None,
+        "ready": False,
+        "corpus": {
+            "dir": str(review_dir),
+            "generated_at": found.get("generated_at"),
+            "repo_head": found.get("repo_head"),
+            "mode": found.get("mode"),
+        },
+        "checks": checks,
+        "orphans": {"count": None, "newest_at": None, "file": None, "recent": []},
+        "conflicts": {"count": None, "newest_at": None, "file": None, "recent": []},
     }
 
 
-ACCEPT_REMEDY = "make review-accept ARGS=--apply"
-REFUSED_VERDICTS = frozenset({"reject", "neither"})
+def _readable(status: object) -> bool:
+    """Whether `status` is the dict this module and its callers read: exactly `STATUS_KEYS`; a `corpus` of exactly `CORPUS_KEYS`; `checks` among `ROWS`, each a mapping with a level of `LEVELS`, a string detail and a string or null remedy when it has one; `orphans` and `conflicts` mappings; and `ready` the boolean that every row of `BLOCKING` is there and does not fail, so an answer that calls a corpus ready while a blocking row fails or is missing does not read."""
+    if not isinstance(status, dict) or status.keys() != STATUS_KEYS:
+        return False
+    corpus, checks = status["corpus"], status["checks"]
+    if not isinstance(corpus, dict) or corpus.keys() != CORPUS_KEYS or not isinstance(checks, dict):
+        return False
+    for name, row in checks.items():
+        if (
+            name not in ROWS
+            or not isinstance(row, dict)
+            or row.get("level") not in LEVELS
+            or not isinstance(row.get("detail"), str)
+            or not isinstance(row.get("remedy"), str | None)
+        ):
+            return False
+    if not isinstance(status["orphans"], dict) or not isinstance(status["conflicts"], dict):
+        return False
+    ready = all(name in checks and checks[name]["level"] != "fail" for name in BLOCKING)
+    return status["ready"] is ready
 
 
-def baseline_since(manifest, repo_root) -> str:
-    """What the corpus's changes are since: the first twelve hex digits of the commit the snapshot stands for, read from git now (`snapshot.pointer_commit`) or else from the manifest's `baseline`, or when the accept that took it is not committed yet, when it was taken; `no snapshot` for a corpus built with none."""
-    from engine.review import snapshot
-
-    baseline = manifest.get("baseline") if isinstance(manifest, dict) else None
-    if not isinstance(baseline, dict) or not baseline.get("present"):
-        return "no snapshot"
-    digest = baseline.get("digest")
-    commit = (
-        snapshot.pointer_commit(digest, Path(repo_root)) if isinstance(digest, str) else None
-    ) or baseline.get("commit")
-    if isinstance(commit, str) and commit:
-        return commit[:12]
-    return f"the snapshot taken at {baseline.get('taken_at')}"
-
-
-def _diff_check(manifest, records: Mapping[str, dict] | None, human_ids, repo_root) -> dict:
-    """Count the corpus's unaccepted changes: every unit (`count`), the human units that need a verdict (`human`), of which `blank` read blank or skipped and `rejected` read reject or neither, the machine-approved units (`machine`), and the units of the classes that take no verdict (`none`). It never fails. Once every human unit is verdicted and none is rejected, it warns with the accept as its remedy."""
-    totals = manifest.get("totals")
-    units = totals.get("units") if isinstance(totals, dict) else None
-    count = units if isinstance(units, int) else 0
-    human = frozenset(human_ids or ())
-    none = sum(
-        meta.get("unit_count", 0)
-        for meta in manifest.get("classes") or ()
-        if isinstance(meta, dict)
-        and meta.get("no_verdict") is True
-        and isinstance(meta.get("unit_count"), int)
+def _read_answer(stdout: bytes) -> dict:
+    """The status the binary answered. Raises `snapshot_exec.SnapshotAnswerError` for any answer `_readable` refuses."""
+    found = snapshot_exec.answer(
+        stdout, "review-status", frozenset({"format", "status"}), STATUS_ANSWER_FORMAT
     )
-    machine = max(count - len(human) - none, 0)
-    records = records or {}
-    verdicts = [records.get(unit, {}).get("verdict") for unit in human]
-    blank = sum(1 for verdict in verdicts if verdict is None or verdict == "skip")
-    rejected = sum(1 for verdict in verdicts if verdict in REFUSED_VERDICTS)
-    since = baseline_since(manifest, repo_root)
-    detail = (
-        f"{count:,} unaccepted change{'' if count == 1 else 's'} since {since}: {len(human):,} need a verdict "
-        f"({blank:,} blank, {rejected:,} rejected), {machine:,} machine-approved, {none:,} need none."
+    if not _readable(found["status"]):
+        raise snapshot_exec.SnapshotAnswerError(f"review-status answered {str(found['status'])[:300]}")
+    return found["status"]
+
+
+def _in_review_server() -> bool:
+    """Whether this process is the review server: `serve.main` imports livereload when the server starts, and no command that asks readiness imports it."""
+    return "livereload" in sys.modules
+
+
+def _code_moved_remedy() -> str:
+    """What mends a process whose Python that writes the request and reads the answer has changed on disk since it loaded it (`snapshot_exec.code_moved`): restarting the review server when it is the one asking, and running the command again otherwise."""
+    return RESTART_REMEDY if _in_review_server() else RERUN_REMEDY
+
+
+def _ids_of(manifest: dict | None, human_ids: Collection[str]) -> bool:
+    """Whether `human_ids` are the human unit ids `manifest` lists, so the caller read them from the corpus this check reads."""
+    listed = manifest.get("human_unit_ids") if manifest is not None else None
+    return (
+        isinstance(listed, list)
+        and all(isinstance(unit, str) for unit in listed)
+        and set(listed) == set(human_ids)
     )
-    due = count > 0 and blank == 0 and rejected == 0
-    return {
-        "level": "warn" if due else "ok",
-        "detail": detail,
-        "remedy": ACCEPT_REMEDY if due else None,
-        "count": count,
-        "human": len(human),
-        "blank": blank,
-        "rejected": rejected,
-        "machine": machine,
-        "none": none,
-        "since": since,
+
+
+def _moved_during_the_check(status: dict) -> dict:
+    """`status` with the rows that rest on what Python read of the manifest before the binary read it (the components it computed or left out, the human unit ids it sent and what git says of the baseline it read: `freshness`, `blanks` and `diff`) failing as not checked, for an answer whose corpus may not be the one Python read, as when a pass lands a corpus between the two reads or refreshes the app's files in place; `ready` is read again from the rows."""
+    detail = "Not checked: the corpus changed while this check read it; the next check reads the new one."
+    remedy = None if _in_review_server() else RERUN_REMEDY
+    checks = {
+        name: ({"level": "fail", "detail": detail, "remedy": remedy} if name in MOVED_ROWS else row)
+        for name, row in status["checks"].items()
     }
-
-
-def _gates_check(summary, generated_at, manifest_fp, artifact_cycle_remedy) -> dict:
-    """Check the recorded cycle's gates by each gate entry's `skip` field. A "proved" skip means a matching green record showed that this content already passed, so it counts toward readiness. Every other non-green gate blocks a review session: a "forced" skip or a gate that did not run is reported as unverified, and anything else as failing. The status string cannot make this distinction, because every skip kind's status starts with "skipped (", so reading it would let a `--skip-conform` pass report READY."""
-    if summary is None:
-        return {
-            "level": "fail",
-            "detail": "There is no recorded artifact cycle for this corpus.",
-            "remedy": artifact_cycle_remedy,
-        }
-    corpus = summary.get("corpus") or {}
-    if corpus.get("generated_at") != generated_at or corpus.get("inputs_fingerprint") != manifest_fp:
-        return {
-            "level": "fail",
-            "detail": "The recorded cycle is for a different corpus than the one being served.",
-            "remedy": artifact_cycle_remedy,
-        }
-    gates = summary.get("gates") or {}
-    exit_val = summary.get("exit")
-    non_green = [name for name in sorted(gates) if not (gates[name] or {}).get("green")]
-    if exit_val in ("interrupted", "failed"):
-        failed = [name for name in non_green if not (gates[name] or {}).get("skip")]
-        if failed:
-            detail = f"The last artifact cycle {exit_val} with failing gates: {', '.join(failed)}."
-        else:
-            detail = f"The last artifact cycle {exit_val}."
-        return {"level": "fail", "detail": detail, "remedy": artifact_cycle_remedy}
-    if not non_green:
-        return {
-            "level": "ok",
-            "detail": f"The last artifact cycle finished green at {summary.get('finished_at')}.",
-            "remedy": None,
-        }
-    entries = {name: (gates[name] or {}) for name in non_green}
-    unproved = [name for name in non_green if entries[name].get("skip") != "proved"]
-    if not unproved:
-        return {
-            "level": "ok",
-            "detail": f"The last artifact cycle finished green at {summary.get('finished_at')}; every gate it skipped was already proved on this exact content.",
-            "remedy": None,
-        }
-    unverified = [
-        name
-        for name in unproved
-        if entries[name].get("skip")
-        or str(entries[name].get("status", "")).startswith(("skipped", "not run"))
-    ]
-    failing = [name for name in unproved if name not in set(unverified)]
-    if failing:
-        return {
-            "level": "fail",
-            "detail": f"The last artifact cycle has failing gates: {', '.join(failing)}.",
-            "remedy": artifact_cycle_remedy,
-        }
-    return {
-        "level": "fail",
-        "detail": f"The last artifact cycle left gates unverified: {', '.join(unverified)}.",
-        "remedy": artifact_cycle_remedy,
-    }
-
-
-def _verdict_store_check(
-    autosave_path, generated_at, artifact_cycle_remedy, autosave=None
-) -> tuple[dict, dict[str, dict] | None]:
-    """Check the store, and return the check with the store's latest record by unit when the store is stamped for the served corpus, else None. `autosave` is the parsed store when the caller already holds it, as the review server does; without it the store is read from `autosave_path`, and a store holding a record `verdict_store.well_formed` refuses fails the check, naming the record."""
-    if autosave is None:
-        path = Path(autosave_path)
-        try:
-            raw = path.read_bytes() if path.exists() else None
-        except OSError:
-            raw = None
-        try:
-            autosave = read_store_document(raw, f"The store {path.name}") if raw is not None else None
-        except MalformedStore as malformed:
-            return {
-                "level": "fail",
-                "detail": f"{malformed}, so the review server serves no verdict from it and refuses every save, and a pass refuses to land over it.",
-                "remedy": "Replace the store with a readable one, or move it aside so the review server starts an empty one.",
-            }, None
-    if autosave is None:
-        return {
-            "level": "warn",
-            "detail": "There is no autosave yet, so no in-progress verdicts are loaded.",
-            "remedy": None,
-        }, None
-    if autosave["manifest_generated_at"] != generated_at:
-        return {
-            "level": "fail",
-            "detail": (
-                f"The autosave is stamped for a different corpus ({autosave['manifest_generated_at']}) "
-                "than the one being served."
-            ),
-            "remedy": artifact_cycle_remedy,
-        }, None
-    records = latest_by_unit(autosave["verdicts"])
-    return {
-        "level": "ok",
-        "detail": f"The autosave is aligned with this corpus and holds {count_effective(records):,} effective verdicts.",
-        "remedy": None,
-    }, records
-
-
-def _blanks_check(records: Mapping[str, dict] | None, human_ids) -> dict:
-    """Count the human units that hold no verdict but a skip."""
-    if records is None:
-        return {
-            "level": "ok",
-            "detail": "The blank count needs an autosave aligned with this corpus.",
-            "count": None,
-        }
-    if human_ids is None:
-        return {
-            "level": "ok",
-            "detail": "The corpus manifest's human unit ids could not be read, so the blank count is unavailable.",
-            "count": None,
-        }
-    verdicted = {unit for unit, record in records.items() if record.get("verdict") != "skip"}
-    remaining = len(set(human_ids) - verdicted)
-    return {"level": "ok", "detail": f"{remaining:,} blanks remaining.", "count": remaining}
-
-
-def _human_ids_or_none(review_dir) -> frozenset[str] | None:
-    try:
-        return load_human_unit_ids(review_dir)
-    except OSError, ValueError, KeyError, TypeError:
-        return None
-
-
-BLOCKING = ("corpus", "freshness", "gates", "snapshot", "verdict_store")
+    if "blanks" in checks:
+        checks["blanks"]["count"] = None
+    ready = all(name in checks and checks[name]["level"] != "fail" for name in BLOCKING)
+    return {**status, "ready": ready, "checks": checks}
 
 
 def compute_status(
@@ -479,64 +238,66 @@ def compute_status(
     pointer_path=None,
     snapshot_home=None,
 ) -> dict:
-    """Return the readiness dict: `ready` when every check in `BLOCKING` is there and passes. Beside the checks, `orphans` and `conflicts` count the saves the verdict store kept aside in its orphan documents (`verdict_store.summarize_orphans`), with the newest one's `recorded_at` and document and the counts per recent `recorded_at`, so the app can count those kept since it loaded. While an artifact-cycle pass holds its pass lock (var/cycle/pass.lock, `artifact_cycle.pass_lock`), the checks that would name the cycle as their remedy tell the reader to wait for that pass instead. `autosave` is the parsed store when the caller already holds it (serve.py passes its in-memory store, so that each /status request does not read the file again), and None to read `autosave_path`. `recompute_table_diff` gives the corpus's components now, `table_diff_inputs` by default; `pointer_path` is the tracked pointer, by default `engine/review-snapshot.json` under `repo_root`; and `snapshot_home` holds the snapshots, by default `var/keep/review-snapshot` under it. A corpus with no readable manifest fails the corpus row and gets no freshness or diff row."""
-    repo_root = Path(repo_root)
+    """Return the readiness dict the binary computes over the corpus under `review_dir`, the build under `build_out`, the verdict store at `autosave_path` and the cycle summary at `cycle_summary_path`, or the status `not_checked` gives when the binary cannot answer (the module docstring); it never raises for a binary that cannot answer. `human_ids` are the served corpus's human unit ids when the caller holds them, as the review server does, read from the manifest otherwise; `recompute_table_diff` gives the corpus's components now, `table_diff_inputs` by default; `pointer_path` is the tracked pointer, by default `engine/review-snapshot.json` under `repo_root`; and `snapshot_home` holds the snapshots, by default `var/keep/review-snapshot` under it.
+
+    The manifest is read twice, here, to decide what the request carries, and by the binary, and a pass can land a corpus between the reads, or between the caller's read of its human unit ids and this one. So caller's ids that are not the ones the manifest read here lists are not sent, and the binary reads the ids of the manifest it reads; and when the corpus the binary read may not be the one read here (their `generated_at` differs, or the manifest's file has been replaced or rewritten since this read, `verdict_store.file_signature`), the rows that rest on this read fail as not checked, saying the corpus changed during the check (`_moved_during_the_check`), and the status is not ready until the next check.
+
+    `autosave` is the store the review server holds in memory, which it passes; the binary reads the store from `autosave_path` instead, and the two hold the same store whenever the server takes its /status inputs: the server takes them on its event-loop thread, the one that applies every save, right after it reloads a file that moved (`VerdictStore.refresh_if_changed`), and a save writes the file before it replies, or on a failed write reloads the file (`VerdictStore._write_or_put_back`). A save or a land that lands between those inputs and the binary's read replaces the file whole by a rename, so the binary reads the old store or the new one, as /status asked a moment later would, and a store the server refuses or takes for none is read from the file in either case.
+    """
     review_dir = Path(review_dir)
+    read_as = file_signature(review_dir / "manifest.json")
     manifest = _load_json_dict(review_dir / "manifest.json")
-    generated_at = manifest.get("generated_at") if manifest else None
-    repo_head = manifest.get("repo_head") if manifest else None
-    manifest_fp = manifest.get("inputs_fingerprint") if manifest else None
-    if snapshot_home is None:
-        snapshot_home = repo_root / SNAPSHOT_HOME
-    if pointer_path is None:
-        pointer_path = repo_root / POINTER
-    running_pass = store_lock.holder(repo_root / "var" / "cycle" / "pass.lock")
-    if running_pass is None:
-        artifact_cycle_remedy = "make artifact-cycle"
-    else:
-        artifact_cycle_remedy = f"wait for the running pass (pid {running_pass}) to finish"
-    summary = _load_json_dict(cycle_summary_path)
-    if human_ids is None:
-        human_ids = _human_ids_or_none(review_dir)
-    corpus = _corpus_check(manifest)
-    verdict_store, records = _verdict_store_check(
-        autosave_path, generated_at, artifact_cycle_remedy, autosave
-    )
-    checks: dict[str, dict] = {"corpus": corpus}
-    if manifest is not None:
-        checks["freshness"] = _freshness_check(
-            manifest,
-            manifest_fp,
-            repo_root,
-            (
-                recompute_table_diff
-                if recompute_table_diff is not None
-                else (lambda root: table_diff_inputs(root, snapshot_home))
-            ),
-            artifact_cycle_remedy,
-            review_dir,
-            build_out,
+    if human_ids is not None and not _ids_of(manifest, human_ids):
+        human_ids = None
+    try:
+        # Asked first, so a binary that cannot answer costs no recompute of the components.
+        with sweep_binary.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
+            sweep_binary.require_current()
+        request = json.dumps(
+            status_request(
+                repo_root,
+                review_dir,
+                build_out,
+                autosave_path,
+                cycle_summary_path,
+                human_ids=human_ids,
+                recompute_table_diff=recompute_table_diff,
+                pointer_path=pointer_path,
+                snapshot_home=snapshot_home,
+                manifest=manifest,
+            )
+        ).encode()
+        ran = snapshot_exec.run(["review-status", "-"], request, lifeline=False, build=False)
+        status = _read_answer(ran.stdout)
+    except sweep_binary.SweepStaleError:
+        binary = sweep_binary.BINARY
+        reason = (
+            f"the sweep binary at {binary} is not the one its sources build"
+            if binary.is_file()
+            else f"there is no sweep binary at {binary}"
         )
-    checks["gates"] = _gates_check(summary, generated_at, manifest_fp, artifact_cycle_remedy)
-    checks["snapshot"] = _snapshot_check(pointer_path, snapshot_home)
-    checks["verdict_store"] = verdict_store
-    checks["blanks"] = _blanks_check(records, human_ids)
-    if manifest is not None:
-        checks["diff"] = _diff_check(manifest, records, human_ids, repo_root)
-    ready = all(name in checks and checks[name]["level"] != "fail" for name in BLOCKING)
-    kept_aside = summarize_orphans(orphans_dir_for(Path(autosave_path)))
-    for entry in kept_aside.values():
-        if entry["file"] is not None:
-            entry["file"] = _rel(repo_root, entry["file"])
-    return {
-        "ready": ready,
-        "corpus": {
-            "dir": str(review_dir),
-            "generated_at": generated_at,
-            "repo_head": repo_head,
-            "mode": manifest.get("mode") if manifest else None,
-        },
-        "checks": checks,
-        "orphans": kept_aside["orphan"],
-        "conflicts": kept_aside["conflict"],
-    }
+        return not_checked(review_dir, manifest, reason, BUILD_REMEDY)
+    except sweep_binary.SweepBusyError:
+        return not_checked(
+            review_dir, manifest, f"a build of the sweep binary holds {sweep_binary.LOCK_PATH}", BUSY_REMEDY
+        )
+    except snapshot_exec.Refused as refusal:
+        # The binary is current, so it and this process's Python disagree on the request: a process that loaded older Python is mended by starting it again, and a binary its stamp calls current only by a rebuild.
+        moved = snapshot_exec.code_moved()
+        reason = f"the sweep binary refused the readiness request: {refusal}" + (
+            "; the Python that writes it has changed since this process loaded it" if moved else ""
+        )
+        return not_checked(review_dir, manifest, reason, _code_moved_remedy() if moved else BUILD_REMEDY)
+    except snapshot_exec.SnapshotAnswerError as error:
+        moved = snapshot_exec.code_moved()
+        reason = f"the sweep binary's readiness answer does not read: {error}" + (
+            "; the Python that reads it has changed since this process loaded it" if moved else ""
+        )
+        return not_checked(review_dir, manifest, reason, _code_moved_remedy() if moved else BUILD_REMEDY)
+    except (sweep_binary.SweepRunError, OSError) as error:
+        return not_checked(review_dir, manifest, f"the sweep binary did not run: {error}", BUILD_REMEDY)
+    if status["corpus"]["generated_at"] != (manifest or {}).get("generated_at") or read_as != file_signature(
+        review_dir / "manifest.json"
+    ):
+        return _moved_during_the_check(status)
+    return status

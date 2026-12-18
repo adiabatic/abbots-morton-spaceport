@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
-from collections import Counter, deque
+from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,8 +33,6 @@ EXPORT_FORMAT = "ams-review-verdicts/1"
 DELTA_FORMAT = "ams-review-verdicts-delta/1"
 AUTOSAVE_NAME = "verdicts-autosave.json"
 CHANGE_LOG_CAP = 100_000
-ORPHAN_REASONS = ("orphan", "conflict")
-ORPHAN_RECENT_CAP = 200
 
 
 def now_stamp() -> str:
@@ -136,7 +134,7 @@ class MalformedStore(ValueError):
 
 
 def read_store_document(raw: bytes, name: str) -> dict | None:
-    """Return the ams-review-verdicts/1 document in `raw` as `parse_autosave_payload` reads it, or None when it is not one, and raise `MalformedStore`, calling the document `name`, when it holds a record `well_formed` refuses, before anything compares its records' `at` values. The review server (`VerdictStore.reload`) and the readiness check read the store here; the land and the accept read it in the sweep binary (`parse_store` in `engine/sweep-rs/src/verdict_store.rs`), which refuses a file this reads as no store."""
+    """Return the ams-review-verdicts/1 document in `raw` as `parse_autosave_payload` reads it, or None when it is not one, and raise `MalformedStore`, calling the document `name`, when it holds a record `well_formed` refuses, before anything compares its records' `at` values. The review server reads the store here (`VerdictStore.reload`); the land, the accept and the readiness check read it in the sweep binary (`parse_store` in `engine/sweep-rs/src/verdict_store.rs`), which refuses a file this reads as no store and some this reads as a store, such as one holding a key twice."""
     data = parse_autosave_payload(raw)
     if data is not None and (malformed := malformed_record(data["verdicts"], name)) is not None:
         raise MalformedStore(malformed)
@@ -256,40 +254,6 @@ def append_orphans(orphans_dir: Path, stamp: str, entries: list[dict]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(document, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     os.replace(tmp, path)
-
-
-def summarize_orphans(orphans_dir: Path) -> dict[str, dict]:
-    """Return, for each of `ORPHAN_REASONS`, how many records the orphan documents hold with that reason, the newest `recorded_at` among them, the document holding that newest record, and `recent`: `[recorded_at, count]` pairs, newest first and at most `ORPHAN_RECENT_CAP` of them, so a reader can count the records kept since a given time. One delta's records share one `recorded_at`. A document that cannot be read is skipped."""
-    summary = {reason: {"count": 0, "newest_at": None, "file": None} for reason in ORPHAN_REASONS}
-    recent: dict[str, Counter[str]] = {reason: Counter() for reason in ORPHAN_REASONS}
-    try:
-        paths = sorted(Path(orphans_dir).glob("*.json"))
-    except OSError:
-        paths = []
-    for path in paths:
-        try:
-            data = parse_autosave_payload(path.read_bytes())
-        except OSError:
-            continue
-        if data is None:
-            continue
-        for record in data["verdicts"]:
-            if not isinstance(record, dict) or record.get("reason") not in summary:
-                continue
-            entry = summary[record["reason"]]
-            entry["count"] += 1
-            at = record.get("recorded_at")
-            if not isinstance(at, str):
-                continue
-            recent[record["reason"]][at] += 1
-            if entry["newest_at"] is None or at > entry["newest_at"]:
-                entry["newest_at"] = at
-                entry["file"] = path
-    for reason, entry in summary.items():
-        entry["recent"] = [
-            [at, count] for at, count in sorted(recent[reason].items(), reverse=True)[:ORPHAN_RECENT_CAP]
-        ]
-    return summary
 
 
 def _normalize(record: Mapping) -> dict:

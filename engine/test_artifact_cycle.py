@@ -2332,6 +2332,68 @@ def test_cycle_summary_payload_marks_auto_skips_proved():
     assert payload["gates"]["js"]["skip"] is None
 
 
+def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(tmp_path):
+    """The readiness check's strict readers in the sweep binary (the corpus row's manifest shape, the gates row's `summary_shape` and the freshness row's components) take what the writers write: a corpus `build.build_table_diff` builds from the crate's golden inputs, whose fingerprint names `fingerprint.TABLE_DIFF_COMPONENTS` in order (its `tables` given the stamp a build with windows heads records), and the summary `cycle_summary_payload` writes of a green pass over it, read ready through `status.compute_status` with its snapshot current and named by the pointer. A writer that drifts from the binary's reader fails here rather than failing every pass's readiness closed."""
+    import dataclasses
+
+    from engine.pipeline import fingerprint
+    from engine.review import build, snapshot, status, verdict_store
+    from engine.test_review_corpus import _golden_inputs
+
+    sweep_binary.ensure_built()
+    root = _golden_inputs(tmp_path.resolve())
+    corpus = root / "engine" / "out" / "review"
+    build.build_table_diff(
+        corpus, root / "snapshot", root / "new", repo_root=root, static_dir=root / "static"
+    )
+    manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
+    assert list(manifest["inputs_fingerprint"]) == list(fingerprint.TABLE_DIFF_COMPONENTS)
+    # The golden build carries no windows heads, so the build leaves the `tables` component null, which the freshness row reads as unknown; a build that has them records their stamp.
+    assert manifest["inputs_fingerprint"]["tables"] is None
+    manifest["inputs_fingerprint"]["tables"] = "the tables' stamp"
+    (corpus / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    summary = root / "engine" / "out" / "cycle_summary.json"
+    plan = dataclasses.replace(_plan(), corpus_dir=corpus)
+    summary.write_text(
+        json.dumps(ac.cycle_summary_payload(_green_report(), [], plan, "ok")), encoding="utf-8"
+    )
+    record = json.loads((root / "snapshot" / snapshot.RECORD_NAME).read_text(encoding="utf-8"))
+    home = root / "home"
+    home.mkdir()
+    (home / record["digest"][:12]).symlink_to(root / "snapshot", target_is_directory=True)
+    (home / snapshot.CURRENT_NAME).write_text(record["digest"][:12] + "\n", encoding="utf-8")
+    pointer = root / "pointer.json"
+    pointer.write_text(
+        json.dumps(
+            {
+                "format": snapshot.POINTER_FORMAT,
+                "snapshot_format": record["format"],
+                "digest": record["digest"],
+                "taken_at": record["taken_at"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = root / verdict_store.AUTOSAVE_NAME
+    store.write_bytes(
+        verdict_store.store_bytes(verdict_store.store_document(manifest["generated_at"], {}, {}))
+    )
+    result = status.compute_status(
+        root,
+        corpus,
+        root / "new",
+        store,
+        summary,
+        recompute_table_diff=lambda _root: dict(manifest["inputs_fingerprint"]),
+        pointer_path=pointer,
+        snapshot_home=home,
+    )
+    assert {name: result["checks"][name]["level"] for name in status.BLOCKING} == dict.fromkeys(
+        status.BLOCKING, "ok"
+    ), result["checks"]
+    assert result["ready"] is True
+
+
 def test_cycle_summary_payload_failures_exit_failed():
     payload = ac.cycle_summary_payload(_green_report(), ["make test failed"], _plan(), "failed")
     assert payload["exit"] == "failed"

@@ -324,6 +324,18 @@ def pointer_commit(digest: str, repo_root: Path = REPO_ROOT) -> str | None:
         return None
 
 
+def git_facts(repo_root: Path = REPO_ROOT) -> dict:
+    """What git says of the tracked pointer under `repo_root`: the last commit that changed it (`last_pointer_commit`) and the digest the pointer at that commit names (`pointer_at`), each None when there is none or it does not read. The readiness check sends it to the sweep binary (`status.status_request`), and a retake's span line names its commit (`accept.accept_request`)."""
+    commit = last_pointer_commit(Path(repo_root))
+    digest = None
+    if commit is not None:
+        try:
+            digest = pointer_at(commit, Path(repo_root)).get("digest")
+        except SnapshotError:
+            digest = None
+    return {"commit": commit, "digest": digest if isinstance(digest, str) else None}
+
+
 def tables_stamp(tables_dir: Path, configs: Sequence[str] = SETTLED_CONFIGS) -> str | None:
     """The tables' stamp of the build in `tables_dir`: the `inputs` stamp every configuration's windows head records (`table.windows_head`, which reads the head and not the head file), or None when a head does not read or two disagree. The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
     stamps: set[object] = set()

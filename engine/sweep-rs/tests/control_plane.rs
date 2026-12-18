@@ -835,6 +835,61 @@ fn an_accept_refuses_a_store_it_does_not_read() {
     );
 }
 
+/// A store the review server reads as a verdict store but the crate refuses, here for a key held twice, is refused by the accept's plan and by the land with the remedy and the account of the server that the readiness check's store row gives it (`verdict_store::Refused`), and neither advises moving aside a store the server may be serving.
+#[test]
+fn the_accept_and_the_land_word_a_store_they_refuse_as_readiness_does() {
+    let server = "the review server reads it as a verdict store and may be serving its verdicts";
+    let mend = "Change any verdict in the review app, which rewrites the store in the writers' shape and keeps its verdicts; if that save fails, rewrite the file in that shape by hand, keeping its verdicts";
+    let store = |stamp: &str| {
+        format!(
+            "{{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"{stamp}\", \"exported_at\": \"x\", \"verdicts\": [\n{{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"x\", \"note\": \"\", \"at\": \"1\"}}\n]}}\n"
+        )
+    };
+
+    let root = scratch("accept-plan-twice");
+    let request = accept_checkout(&root);
+    std::fs::write(root.join("verdicts-autosave.json"), store("S")).unwrap();
+    let mut planned: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
+    planned["mode"] = "plan".into();
+    planned["take"] = serde_json::Value::Null;
+    std::fs::write(&request, planned.to_string()).unwrap();
+    let output = Command::new(SWEEP)
+        .args(["accept-apply", &request.to_string_lossy()])
+        .output()
+        .expect("the accept runs");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let answer: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the plan's answer");
+    let refusal = answer["refusal"].as_str().expect("a refusal");
+    assert!(
+        refusal.contains("holds the key \"note\" twice"),
+        "{refusal}"
+    );
+    assert!(refusal.ends_with(&format!("{server}. {mend}")), "{refusal}");
+    assert!(!refusal.contains("move it aside"), "{refusal}");
+
+    let root = scratch("land-twice");
+    tree_with(&root, store("A").as_bytes());
+    let output = run(&swap_arguments(&root));
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8(output.stdout).expect("text");
+    assert!(
+        stdout.ends_with(&format!("{server}. {mend}; nothing moved\n")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("move it aside"), "{stdout}");
+    assert_eq!(
+        std::fs::read(root.join("verdicts-autosave.json")).unwrap(),
+        store("A").as_bytes()
+    );
+}
+
 /// The store as found is kept before the store is emptied, and a keep that fails leaves the store as it was: with the archive's directory unmakeable, the apply installs the snapshot and writes the pointer, answers that it wrote part of the accept and what to run, and the store still holds every verdict. Once the archive can be written, the kept copy unpacks to the store's bytes as they were.
 #[test]
 fn the_store_is_kept_before_it_is_emptied() {

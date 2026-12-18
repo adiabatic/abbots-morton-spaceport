@@ -1,12 +1,22 @@
-//! The review corpus's readiness, `ams-sweep review-status <request>`: the checklist `make verdict-ready` prints and the review server's `/status` answers, as `engine/review/status.py`'s `compute_status` computes it; that module's docstring says what each row asks, and this module is the specification of the computation, row for row, and of its request and answer.
+//! The review corpus's readiness, `ams-sweep review-status <request>`: whether the table-diff corpus may be adjudicated and accepted, the checklist `make verdict-ready` prints, the review server's `/status` answers, the accept refuses while it fails and a green cycle pass ends with. `engine/review/status.py` writes the request and reads the answer (`status.compute_status`), and answers in this answer's shape when the binary cannot answer; this module is the specification of every row, of the request and of the answer.
 //!
 //! **What the caller gives.** Two inputs come from the caller, because they are Python's or git's: the table-diff components the sources and the current snapshot give now (`status.table_diff_inputs`, which hashes the pipeline's Python as `engine/pipeline/fingerprint.py` does), and what git says of the tracked pointer (`snapshot.last_pointer_commit`, and the digest the pointer at that commit names, `snapshot.pointer_at`), from which the diff row says what the changes are since. Everything else the crate reads itself: the corpus's manifest, the cycle's summary (`engine/out/cycle_summary.json`, which `engine/tools/artifact_cycle.py` writes and whose `gates` entries' `green`, `skip` and `status` fields its `_emit_cycle_summary` docstring specifies), the tracked pointer, the current snapshot, which it checks in this process ([`crate::snapshot::load`]), the verdict store and its orphan documents ([`crate::verdict_store`]), and who holds the cycle's pass lock ([`crate::store_lock::holder`]). The server's own row is the caller's to add, as `verdict_ready.readiness` adds it.
 //!
-//! **The request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `repo_root`, `review_dir`, `build_out`, `autosave`, `cycle_summary`, `pointer` and `snapshot_home`, each as Python's `str(Path)` writes it; `human_ids`, the served corpus's human unit ids when the caller holds them, as the review server does, or null for the crate to read them from the manifest (`status.load_human_unit_ids`); `components`, the table-diff components by name, each a string or null, or null when the caller could not compute them, which the freshness row reports as `status._freshness_check` reports a recompute that raised; and `git`, `{commit, digest}`, the last commit that changed the pointer and the digest the pointer at that commit names, each null when there is none or it does not read.
+//! **The request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `repo_root`, `review_dir`, `build_out`, `autosave`, `cycle_summary`, `pointer` and `snapshot_home`, each as Python's `str(Path)` writes it; `human_ids`, the served corpus's human unit ids when the caller holds them, as the review server does, or null for the crate to read them from the manifest ([`human_unit_ids`]); `components`, the table-diff components by name, each a string or null, or null when the caller could not compute them, which fails the freshness row with every component unknown; and `git`, `{commit, digest}`, the last commit that changed the pointer and the digest the pointer at that commit names, each null when there is none or it does not read.
 //!
-//! **The answer** is one JSON line, [`ANSWER_FORMAT`]: `{"format", "status"}`, `status` the dict `compute_status` returns, its keys in its order, so Python's `json.loads` reads it as the same dict and `json.dumps` writes it as the same text.
+//! **The answer** is one JSON line, [`ANSWER_FORMAT`]: `{"format", "status"}`, `status` an object of these keys in this order: `ready`, whether every row of [`BLOCKING`] is there and none of them fails; `corpus`, the corpus's directory as the request gives it and the manifest's `generated_at`, `repo_head` and `mode`, each null when the manifest does not read or has none; `checks`, the rows below in their order, each an object of `level` (`ok`, `warn` or `fail`), `detail`, `remedy`, a command or an instruction or null, which the `blanks` row leaves out, and the fields a row adds; and `orphans` and `conflicts`, what the verdict store's orphan documents hold with each reason ([`crate::verdict_store::summarize_orphans`]): `count`, `newest_at`, `file`, the document holding the newest record, relative to the repo root when it lies under it, and `recent`, `[recorded_at, count]` pairs newest first, from which the review app counts the saves kept aside since it loaded. Python's `json.loads` reads it with its keys in this order.
 //!
-//! **Where it parts from Python.** Nothing malformed reads as ready. On input no writer writes, the blocking rows fail where Python passes, raises or reads leniently: the corpus row fails on a manifest that is not in the form a corpus build writes, a string `generated_at`, unique `u-` human unit ids and an integer `totals.units` ([`corpus_check`]); the gates row on a cycle summary that is not in the form `artifact_cycle.cycle_summary_payload` writes, where Python reads a summary with no `gates` or a non-mapping one as green or raises ([`summary_shape`]); and the store row on a store that does not read at all, which Python takes for no store and warns about, and on one [`crate::verdict_store`] does not read, which Python reads as no store. The other rows answer rather than raise: a manifest or cycle summary that is not UTF-8 JSON or holds `NaN` or `Infinity` does not read, a class whose `shards` is not a list of strings reads as a manifest of the wrong shape, where Python reads a string's letters as shards, a boolean `unit_count` counts no unit, where Python counts `True` as one, a pointer that is not UTF-8 fails the snapshot row, where Python raises, and a pointer that is not JSON fails it with `serde_json`'s words for why, where Python gives its own.
+//! **The rows.** While a cycle pass holds its pass lock (`var/cycle/pass.lock` under the repo root), a row whose remedy would be `make artifact-cycle` names waiting for that pass, by its pid, instead.
+//!
+//! - `corpus` ([`corpus_check`]): the manifest reads as a JSON object in the form a corpus build writes, a string `generated_at`, unique `u-` human unit ids and an integer `totals.units`. A corpus whose manifest does not read gets no `freshness` or `diff` row.
+//! - `freshness` ([`freshness_check`]): each table-diff component the manifest records (`fingerprint.TABLE_DIFF_COMPONENTS`) against the request's, fresh when they are equal and not null, or both null for `snapshot` (no snapshot), unknown when the manifest records none, and stale otherwise; then the manifest's after font against `Senior-Regular.otf` under `build_out` byte for byte, since the corpus's kern units show that font's kern lookup; then every shard the manifest's classes list on disk, as a finished corpus build leaves them (`shards.missing_shards`). Only a stale `static` (`shards.ASSET_COMPONENTS`) warns, since the cycle refreshes the served copy of the app's files in place; everything else that is not fresh fails. The components compared are [`TABLE_DIFF_COMPONENTS`]: a request whose components name one outside that list or lack one in it, which a fingerprint grown or shrunk on the Python side gives, fails the row, naming them, as does a manifest that records one outside it, so no component either side adds is ever passed over.
+//! - `gates` ([`gates_check`]): the cycle summary is for this corpus (its corpus's `generated_at` and `inputs_fingerprint` are the manifest's), the pass neither failed nor was interrupted, and each gate entry is green or skipped with `skip: proved`, which a matching green record that showed this content passing gives. A gate skipped otherwise (`forced`) or not run leaves the row unverified, and any other gate fails it; the status string cannot tell the skip kinds apart, since each starts `skipped (`, so the row reads `skip`.
+//! - `snapshot` ([`snapshot_check`]): the tracked pointer reads and names a snapshot in this checkout's format, a snapshot is current under the snapshot home and reads ([`crate::snapshot::load`]), and its digest is the pointer's. A missing, gone or other snapshot names `make review-snapshot-remake`, which remakes it from the commit that last changed the pointer; a pointer that does not read or names another format names a retake; and a `current` that names nothing, pointing it at a snapshot directory or deleting it.
+//! - `verdict_store` ([`verdict_store_check`]): the store reads ([`crate::verdict_store::read_store`]) and is stamped for the served corpus, whose land carries it; no store warns, with no remedy. A store the crate refuses fails the row, which says what the review server makes of it, by how far a read of it gets ([`crate::verdict_store::Refused`], whose wording the accept's and the land's refusals share), and never advises moving aside or replacing a file that holds verdicts without saying it holds them: one holding a record the server refuses, which the server serves nothing from, names the record to mend; one whose head is not a verdict store's, which the server takes for no store and writes over at its next save, may be replaced or moved aside; one the server reads as a verdict store but out of the writers' shape (a key held twice, a `cleared` entry out of shape) may be serving its verdicts, and changing any verdict in the app rewrites it in the writers' shape; and text this crate cannot parse at all, which the server may read or may take for no store, gets both remedies, each with its condition.
+//! - `blanks` ([`blanks_check`]): how many human units hold no verdict but a skip, `count` null when no store is stamped for the corpus or the human units do not read. It never fails.
+//! - `diff` ([`diff_check`]): the corpus's unaccepted changes: every unit (`count`), the human units (`human`), of which `blank` hold no verdict but a skip and `rejected` a reject or neither, the machine-approved units (`machine`), the units of the classes that take no verdict (`none`), and what they are since (`since`, [`baseline_since`]). It never fails; once every human unit holds a verdict and none is rejected, it warns with the accept as its remedy.
+//!
+//! **Nothing malformed reads as ready.** On input no writer writes, a blocking row fails: the corpus row on a manifest that is not in the form a corpus build writes, the gates row on a cycle summary that is not in the form `artifact_cycle.cycle_summary_payload` writes ([`summary_shape`]), and the store row on a store [`crate::verdict_store`] does not read. The other rows answer rather than stop: a manifest or cycle summary that is not UTF-8 JSON or holds `NaN` or `Infinity` does not read, a class whose `shards` is not a list of strings reads as a manifest of the wrong shape, a boolean `unit_count` counts no unit, and a pointer that is not UTF-8 or not JSON fails the snapshot row, saying why.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -14,7 +24,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value as Raw;
 
 use crate::pyform::{self, Dups, Json};
-use crate::verdict_store::{self, ReadError, Refusal, Store};
+use crate::verdict_store::{self, ReadError, Store};
 
 /// The value of a request's `format` key.
 pub const REQUEST_FORMAT: &str = "ams-review-status-request/1";
@@ -36,7 +46,7 @@ const REQUEST_FIELDS: &[&str] = &[
     "git",
 ];
 
-/// The corpus's inputs fingerprint's components, `fingerprint.TABLE_DIFF_COMPONENTS`, and those of the copied app files, `shards.ASSET_COMPONENTS`.
+/// The corpus's inputs fingerprint's components, `fingerprint.TABLE_DIFF_COMPONENTS`, and those of the copied app files, `shards.ASSET_COMPONENTS`. `engine/test_verdict_ready.py` holds both to the Python lists through the binary's answers, and the freshness row fails on a request or a manifest that names a component outside this list.
 pub const TABLE_DIFF_COMPONENTS: [&str; 6] = [
     "snapshot",
     "tables",
@@ -54,6 +64,7 @@ const CORPUS_REMEDY: &str = "make artifact-cycle";
 const REMAKE_REMEDY: &str = "make review-snapshot-remake";
 const RETAKE_REMEDY: &str = "make review-accept ARGS='--apply --retake'";
 const ACCEPT_REMEDY: &str = "make review-accept ARGS=--apply";
+const COMPONENTS_REMEDY: &str = "when the process asking predates a change to fingerprint.TABLE_DIFF_COMPONENTS, start it again; otherwise hold TABLE_DIFF_COMPONENTS in engine/sweep-rs/src/review_status.rs to fingerprint.TABLE_DIFF_COMPONENTS, then make sweep-build";
 const POINTER_FORMAT: &str = "ams-review-snapshot-pointer/1";
 
 /// One parsed request, as the module docstring says.
@@ -201,7 +212,7 @@ fn row(level: &str, detail: String, remedy: Option<&str>, extra: Vec<(String, Js
     Json::Map(entries)
 }
 
-/// `status._load_json_dict`: the JSON object at `path`, or `None` when it does not read as one.
+/// The JSON object at `path`, or `None` when it does not read as one.
 fn load_json_dict(path: &Path) -> Option<Json> {
     let raw = std::fs::read(path).ok()?;
     pyform::parse(&raw, Dups::LastWins)
@@ -230,7 +241,7 @@ fn mapping(value: Option<&Json>) -> &[(String, Json)] {
     value.and_then(Json::as_map).unwrap_or_default()
 }
 
-/// The human unit ids of a manifest as `status.load_human_unit_ids` reads them: a list of unique strings each beginning `u-`, or why not.
+/// The human unit ids of a manifest: a list of unique strings each beginning `u-`, or why not.
 fn human_unit_ids(manifest: &Json) -> Result<Vec<String>, &'static str> {
     let ids = manifest
         .get("human_unit_ids")
@@ -252,7 +263,7 @@ fn human_unit_ids(manifest: &Json) -> Result<Vec<String>, &'static str> {
     Ok(ids)
 }
 
-/// The corpus row: a manifest that reads, as `status._corpus_check` asks, and beyond it one in the form a corpus build writes, a string `generated_at`, its human unit ids ([`human_unit_ids`]) and an integer `totals.units`, since a manifest that is not would otherwise pass every blocking row it is read by.
+/// The corpus row: a manifest that reads, in the form a corpus build writes, a string `generated_at`, its human unit ids ([`human_unit_ids`]) and an integer `totals.units`, since a manifest that is not would otherwise pass every blocking row it is read by.
 fn corpus_check(manifest: Option<&Json>, path: &Path) -> Json {
     let Some(manifest) = manifest else {
         return row(
@@ -300,7 +311,7 @@ fn no_finds() -> String {
     crate::pyform::sha256_hex(b"ams-review-accept-sweep: no finds")
 }
 
-/// `shards.missing_shards`, `Err` where Python raises `TypeError` or `AttributeError`.
+/// The shards the manifest's classes list that are not files under `review_dir`, as `shards.missing_shards` finds them, or `Err` for classes or shards that are not lists of the shape a corpus build writes.
 fn missing_shards(review_dir: &Path, manifest: &Json) -> Result<Vec<String>, ()> {
     let classes: &[Json] = match manifest.get("classes") {
         Some(Json::List(classes)) => classes,
@@ -325,6 +336,22 @@ fn missing_shards(review_dir: &Path, manifest: &Json) -> Result<Vec<String>, ()>
         }
     }
     Ok(missing)
+}
+
+/// The names a mapping of components holds that [`TABLE_DIFF_COMPONENTS`] does not, in the mapping's order, and the names of that list the mapping lacks, so a component added to or dropped from the fingerprint on the Python side, or a manifest a build of other code wrote, is never passed over.
+fn against_components(components: &Json) -> (Vec<String>, Vec<&'static str>) {
+    let entries = components.as_map().unwrap_or_default();
+    let named = entries
+        .iter()
+        .map(|(name, _)| name.clone())
+        .filter(|name| !TABLE_DIFF_COMPONENTS.contains(&name.as_str()))
+        .collect();
+    let lacked = TABLE_DIFF_COMPONENTS
+        .iter()
+        .copied()
+        .filter(|name| !entries.iter().any(|(entry, _)| entry == name))
+        .collect();
+    (named, lacked)
 }
 
 fn freshness_check(manifest: &Json, request: &Request, remedy: &str) -> Json {
@@ -354,6 +381,39 @@ fn freshness_check(manifest: &Json, request: &Request, remedy: &str) -> Json {
             vec![("components".into(), unknown())],
         );
     };
+    let (named, lacked) = against_components(current);
+    if !named.is_empty() || !lacked.is_empty() {
+        let why = match (named.is_empty(), lacked.is_empty()) {
+            (false, true) => format!(
+                "name {}, which this check does not compare",
+                named.join(", ")
+            ),
+            (true, false) => format!("lack {}, which this check compares", lacked.join(", ")),
+            _ => format!(
+                "name {}, which this check does not compare, and lack {}, which it compares",
+                named.join(", "),
+                lacked.join(", ")
+            ),
+        };
+        return row(
+            "fail",
+            format!("The corpus freshness cannot be checked: the current build inputs {why}."),
+            Some(COMPONENTS_REMEDY),
+            vec![("components".into(), unknown())],
+        );
+    }
+    let (recorded_only, _) = against_components(manifest_fp.expect("a mapping, checked above"));
+    if !recorded_only.is_empty() {
+        return row(
+            "fail",
+            format!(
+                "The corpus manifest records components this check does not compare: {}.",
+                recorded_only.join(", ")
+            ),
+            Some(remedy),
+            vec![("components".into(), unknown())],
+        );
+    }
     let mut components: Vec<(String, Json)> = Vec::new();
     for name in TABLE_DIFF_COMPONENTS {
         let recorded = get(manifest_fp, name);
@@ -783,7 +843,7 @@ fn snapshot_check(pointer_path: &Path, home: &Path) -> Json {
     )
 }
 
-/// `status.baseline_since`: the twelve hex digits of the commit the snapshot stands for, read from git (`git`) or the manifest's `baseline`, when it was taken, or `no snapshot`.
+/// What the corpus's changes are since: the first twelve hex digits of the commit the snapshot stands for, read from git (`git`, when the last commit to change the pointer names the baseline's digest) or else from the manifest's `baseline`; when neither names one, as while the accept that took it is not committed, when it was taken; and `no snapshot` for a corpus built with none.
 pub fn baseline_since(manifest: Option<&Json>, git: &Git) -> String {
     let baseline = get(manifest, "baseline").filter(|value| matches!(value, Json::Map(_)));
     if !truthy(get(baseline, "present")) {
@@ -807,7 +867,28 @@ pub fn baseline_since(manifest: Option<&Json>, git: &Git) -> String {
     )
 }
 
-/// The store row and, when the store is stamped for the served corpus, its records (`status._verdict_store_check`).
+const MEND_UNREADABLE: &str = "Make the store readable to this process; it may hold verdicts, so mend it rather than move it aside.";
+/// The store row for a store the crate refuses: what the review server makes of it and what mends it, by kind ([`verdict_store::Refused`]), the wording the accept's and the land's refusals share.
+fn refused_row(message: &str, kind: &verdict_store::Refused) -> Json {
+    let server = kind.server();
+    let detail = match kind {
+        verdict_store::Refused::ByTheServer(record) => {
+            format!("{record}, so {server}, and a pass refuses to land over it.")
+        }
+        verdict_store::Refused::NoStore => format!(
+            "{message}, so {server}, a pass refuses to land over it, and the accept refuses to empty it."
+        ),
+        verdict_store::Refused::OutOfShape => format!(
+            "{message}. {}, but a pass refuses to land over it and the accept to empty it until it is in the shape the writers write.",
+            verdict_store::capitalized(server)
+        ),
+        verdict_store::Refused::Unknown => format!(
+            "{message}, so a pass refuses to land over it and the accept to empty it; {server}."
+        ),
+    };
+    row("fail", detail, Some(kind.mend()), vec![])
+}
+
 fn verdict_store_check(
     autosave: &Path,
     generated_at: Option<&Json>,
@@ -820,7 +901,6 @@ fn verdict_store_check(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default()
     );
-    let mend = "Replace the store with a readable one, or move it aside so the review server starts an empty one.";
     let store = match verdict_store::read_store(autosave, &name) {
         Ok(store) => store,
         Err(ReadError::Io(error)) => {
@@ -830,37 +910,16 @@ fn verdict_store_check(
                     format!(
                         "{name} does not read ({error}), so whether it holds verdicts for this corpus is unknown."
                     ),
-                    Some(mend),
+                    Some(MEND_UNREADABLE),
                     vec![],
                 ),
                 None,
             );
         }
-        Err(ReadError::Refused(Refusal::Malformed(message))) => {
-            return (
-                row(
-                    "fail",
-                    format!(
-                        "{message}, so the review server serves no verdict from it and refuses every save, and a pass refuses to land over it."
-                    ),
-                    Some(mend),
-                    vec![],
-                ),
-                None,
-            );
-        }
-        Err(ReadError::Refused(Refusal::Unread(message))) => {
-            return (
-                row(
-                    "fail",
-                    format!(
-                        "{message}, so a pass refuses to land over it and the accept to empty it, and the review server, which takes it for no store, writes over it at its next save."
-                    ),
-                    Some(mend),
-                    vec![],
-                ),
-                None,
-            );
+        Err(ReadError::Refused(refusal)) => {
+            let found = std::fs::read(autosave).unwrap_or_default();
+            let kind = verdict_store::Refused::of(&refusal, &found, &name);
+            return (refused_row(refusal.message(), &kind), None);
         }
     };
     let Some(store) = store else {
@@ -1008,7 +1067,7 @@ fn diff_check(
     )
 }
 
-/// The file's path as `status._rel` writes it: relative to the repo root, both resolved, in POSIX form, or as it is when it is not under the root.
+/// The file's path relative to the repo root, both resolved, or as it is when it is not under the root.
 fn relative(repo_root: &Path, path: &Path) -> String {
     match (
         std::fs::canonicalize(path),
@@ -1022,7 +1081,7 @@ fn relative(repo_root: &Path, path: &Path) -> String {
     }
 }
 
-/// `status.compute_status` over the request, as the module docstring says.
+/// The status over the request, as the module docstring says.
 pub fn compute_status(request: &Request) -> Json {
     let review_dir = Path::new(&request.review_dir);
     let manifest = load_json_dict(&review_dir.join("manifest.json"));
@@ -1229,7 +1288,7 @@ mod tests {
         assert_eq!(baseline_since(None, &git), "no snapshot");
     }
 
-    /// The gates row reads the cycle summary's skip kinds as `status._gates_check` does.
+    /// The gates row reads each skip kind of the cycle summary.
     #[test]
     fn the_gates_row_reads_each_skip_kind() {
         let summary = |gates: &str, exit: &str| {
@@ -1325,7 +1384,7 @@ mod tests {
         );
     }
 
-    /// A cycle summary that is not in the form the artifact cycle writes fails the gates row, naming the file, where Python reads some such summaries as green: a `gates` that is not a mapping, an entry missing a field, no `format`.
+    /// A cycle summary that is not in the form the artifact cycle writes fails the gates row, naming the file: a `gates` that is not a mapping, an entry missing a field, no `format`.
     #[test]
     fn a_summary_no_writer_writes_fails_the_gates_row() {
         let path = Path::new("/r/engine/out/cycle_summary.json");

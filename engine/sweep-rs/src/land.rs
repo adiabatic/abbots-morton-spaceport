@@ -6,7 +6,7 @@
 //!
 //! **What it writes and says.** The report, `land-report.json` under `--run-dir` (`landing.REPORT_NAME`, which the cycle reads), made first, is the report as `json.dumps(report, indent=1)` writes it and a newline, written through `land-report.json.tmp`: `{landed, reason, old_stamp, new_stamp, carried, records, orphaned, skips_dropped, discard, locked_s}`, where `records` counts the verdicts the store holds after the land, `orphaned` those it sent to the orphan document, `skips_dropped` the skips it dropped, `discard` the swapped-out tree left for the caller, and `locked_s` the seconds the lock was held, rounded to three places. Then one line: `landed the corpus and carried the store onto <stamp>: N verdicts, N orphaned, N skips dropped`, or `landed <the corpus|nothing> on <stamp>; the store's N verdicts stay as they are`, and `[t] land-locked <s>s`; an aborted land says `land aborted: <reason>; nothing moved` and exits 1.
 //!
-//! **What aborts it** with nothing moved, a report naming the reason, and exit 1: a store holding a record `verdict_store.well_formed` refuses; a store this crate does not read ([`crate::verdict_store::Refusal::Unread`]), which the review server reads as no store; an orphan document the carry adds records to that does not read whole ([`crate::verdict_store::read_orphans`]); and a manifest that does not read, whose `generated_at` is not a string, or whose `human_unit_ids` is not a list of strings. The cycle reports such a land as its land step's failure, with the reason, and the corpus it built stays beside the served one: the next pass promotes it when it still reproduces that pass's inputs (`artifact_cycle.promotable_corpus`), and otherwise builds a new one, and either lands once the store reads. `--staged` without `--live`, or the reverse, and `--keep-discard` without them are usage errors, exit 2. A failure to read, write or rename once the section has begun exits 1 with the error and writes no report: one between the swap and the store's write leaves the new corpus served beside a store on the old stamp, which the next save carries, as above.
+//! **What aborts it** with nothing moved, a report naming the reason, and exit 1: a store holding a record `verdict_store.well_formed` refuses; a store this crate does not read ([`crate::verdict_store::Refusal::Unread`]), which the review server takes for no store or reads as a verdict store out of the writers' shape, the reason saying which and what mends it in the words the readiness check's store row uses ([`crate::verdict_store::Refused`]); an orphan document the carry adds records to that does not read whole ([`crate::verdict_store::read_orphans`]); and a manifest that does not read, whose `generated_at` is not a string, or whose `human_unit_ids` is not a list of strings. The cycle reports such a land as its land step's failure, with the reason, and the corpus it built stays beside the served one: the next pass promotes it when it still reproduces that pass's inputs (`artifact_cycle.promotable_corpus`), and otherwise builds a new one, and either lands once the store reads. `--staged` without `--live`, or the reverse, and `--keep-discard` without them are usage errors, exit 2. A failure to read, write or rename once the section has begun exits 1 with the error and writes no report: one between the swap and the store's write leaves the new corpus served beside a store on the old stamp, which the next save carries, as above.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -289,15 +289,17 @@ pub fn land(plan: &Plan) -> Result<LandResult, String> {
     let name = format!("the store {}", plan.autosave.display());
     let found = match verdict_store::read_store(&plan.autosave, &name) {
         Ok(found) => found,
-        Err(ReadError::Refused(Refusal::Malformed(message))) => {
-            return Ok(LandResult::aborted(format!(
-                "{message}, and the land refuses a store holding such a record so that it never lands one; replace it with a readable store, or move it aside so the review server starts an empty one"
-            )));
-        }
-        Err(ReadError::Refused(Refusal::Unread(message))) => {
-            return Ok(LandResult::aborted(format!(
-                "{message}, and the land refuses a store it does not read so that it never carries one onto a new corpus; replace it with a readable store, or move it aside so the review server starts an empty one"
-            )));
+        Err(ReadError::Refused(refusal)) => {
+            let found = fs::read(&plan.autosave).unwrap_or_default();
+            let tail = verdict_store::Refused::of(&refusal, &found, &name).tail(&refusal);
+            return Ok(LandResult::aborted(match refusal {
+                Refusal::Malformed(message) => format!(
+                    "{message}, and the land refuses a store holding such a record so that it never lands one; {tail}"
+                ),
+                Refusal::Unread(message) => format!(
+                    "{message}, and the land refuses a store it does not read so that it never carries one onto a new corpus; {tail}"
+                ),
+            }));
         }
         Err(ReadError::Io(error)) => return Err(error),
     };

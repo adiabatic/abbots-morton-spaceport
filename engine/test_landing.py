@@ -1,6 +1,6 @@
 """Tests for the land at its boundary with the Python, and for what the review server and the artifact cycle read of the land protocol (`engine/review/landing.py`). The land runs in the sweep binary (`ams-sweep land`, `engine/sweep-rs/src/land.rs`), whose own tests hold its steps, its goldens and what a kill or a stop signal leaves; these run it with the arguments `landing.land_argv` writes.
 
-The review server keeps the store in memory and writes the same file under the same lock (`engine/review/verdict_store.py`, `serve.receive_autosave_locked`), so the server and the land exclude each other and read each other's writes: a save the server makes while a land holds the lock gets a retryable 503, a land that starts while a save holds the lock waits for it and carries what it saved, the land carries a store the server wrote, with every kind of verdict the app saves, the clears and the orphan document of its conflicts, to the bytes the server's own carry (`verdict_store.carry`) and writer give, and the server reads the store the land wrote as the land wrote it. A land that fails between its swap and its store write leaves the store on the old stamp, which the server's next save carries onto the served corpus. A store the land does not read stops it with nothing moved, where the server reads the same file as no store. A swapped-out tree waits under a name `landing.discard_paths` finds. The code digest the server advertises covers the protocol's modules on both sides, the modules its other routes run and the modules its /status judges freshness with; `clone_tree` copies a tree without touching its source.
+The review server keeps the store in memory and writes the same file under the same lock (`engine/review/verdict_store.py`, `serve.receive_autosave_locked`), so the server and the land exclude each other and read each other's writes: a save the server makes while a land holds the lock gets a retryable 503, a land that starts while a save holds the lock waits for it and carries what it saved, the land carries a store the server wrote, with every kind of verdict the app saves, the clears and the orphan document of its conflicts, to the bytes the server's own carry (`verdict_store.carry`) and writer give, and the server reads the store the land wrote as the land wrote it. A land that fails between its swap and its store write leaves the store on the old stamp, which the server's next save carries onto the served corpus. A store the land does not read stops it with nothing moved, where the server reads the same file as no store, or as a store out of the writers' shape it serves verdicts from. A swapped-out tree waits under a name `landing.discard_paths` finds. The code digest the server advertises covers the protocol's modules on both sides, the modules its other routes run and the modules its /status runs; `clone_tree` copies a tree without touching its source.
 """
 
 import ast
@@ -475,17 +475,19 @@ def test_clone_tree_writes_never_touch_the_source(tmp_path):
     assert (source / "sub" / "shard.bin").read_bytes() == b"x" * 4096
 
 
-def test_the_code_digest_moves_with_a_protocol_served_or_freshness_module_only(tmp_path):
-    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the crate that writes the store the server reads and takes the lock its saves take (`CRATE_PROTOCOL_FILES`), the modules the server answers its other routes from with the pipeline and validation trees those run, and the modules its /status judges freshness with, so an edit to one of them, the store's writer in the crate and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, another crate module or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
+def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_path):
+    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the crate that writes the store the server reads and takes the lock its saves take (`CRATE_PROTOCOL_FILES`), the modules the server answers its other routes from with the pipeline and validation trees those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the crate and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, another crate module or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
     engine_dir = Path(landing.__file__).resolve().parent.parent
-    assert all((engine_dir / name).is_file() for name in landing.FRESHNESS_MODULES)
+    assert all((engine_dir / name).is_file() for name in landing.STATUS_MODULES)
+    assert all((engine_dir / "tools" / name).is_file() for name in landing.STATUS_TOOL_MODULES)
     assert all((engine_dir / name).is_file() for name in landing.CRATE_PROTOCOL_FILES)
     assert all((engine_dir / "review" / name).is_file() for name in landing.PROTOCOL_MODULES)
     assert all((engine_dir / "review" / name).is_file() for name in landing.SERVED_MODULES)
     review = tmp_path / "review"
     watched_paths = [review / name for name in landing.PROTOCOL_MODULES]
     watched_paths += [review / name for name in landing.SERVED_MODULES]
-    watched_paths += [tmp_path / name for name in landing.FRESHNESS_MODULES]
+    watched_paths += [tmp_path / name for name in landing.STATUS_MODULES]
+    watched_paths += [tmp_path / "tools" / name for name in landing.STATUS_TOOL_MODULES]
     watched_paths += [tmp_path / name for name in landing.CRATE_PROTOCOL_FILES]
     watched_paths += [
         tmp_path / "pipeline" / "kern.py",
@@ -530,26 +532,17 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
 }
 
 
-def test_the_code_digest_covers_every_module_the_kerning_routes_run():
-    """Walk the kerning routes' imports, inside functions too, through every module the digest covers, and check that what lies outside it is exactly `ROUTE_IMPORTS_OUTSIDE_THE_DIGEST`: a new import of a module whose edit could change an answer has to join the digest or this list, with a reason."""
-    review = Path(landing.__file__).resolve().parent
-    root = review.parent.parent
-    served = {path.resolve() for path in landing.served_paths(review)}
-    assert {
-        review / "kern_routes.py",
-        review / "kern_writer.py",
-        root / "engine" / "pipeline" / "kern.py",
-        root / "engine" / "pipeline" / "table.py",
-    } <= served
+def _walk_outside(starts: list[Path], covered: set[Path], root: Path) -> set[str]:
+    """Walk the imports of `starts`, inside functions too, through every module in `covered`, and return the modules reached outside it, repo-relative."""
     seen: set[Path] = set()
     outside: set[str] = set()
-    queue = [review / name for name in landing.SERVED_MODULES]
+    queue = list(starts)
     while queue:
         path = queue.pop().resolve()
         if path in seen:
             continue
         seen.add(path)
-        if path not in served:
+        if path not in covered:
             outside.add(path.relative_to(root).as_posix())
             continue
         for node in ast.walk(ast.parse(path.read_bytes())):
@@ -573,7 +566,52 @@ def test_the_code_digest_covers_every_module_the_kerning_routes_run():
                 )
                 if found is not None:
                     queue.append(found)
+    return outside
+
+
+def test_the_code_digest_covers_every_module_the_kerning_routes_run():
+    """Walk the kerning routes' imports, inside functions too, through every module the digest covers, and check that what lies outside it is exactly `ROUTE_IMPORTS_OUTSIDE_THE_DIGEST`: a new import of a module whose edit could change an answer has to join the digest or this list, with a reason."""
+    review = Path(landing.__file__).resolve().parent
+    root = review.parent.parent
+    served = {path.resolve() for path in landing.served_paths(review)}
+    assert {
+        review / "kern_routes.py",
+        review / "kern_writer.py",
+        root / "engine" / "pipeline" / "kern.py",
+        root / "engine" / "pipeline" / "table.py",
+    } <= served
+    outside = _walk_outside([review / name for name in landing.SERVED_MODULES], served, root)
     assert outside == set(ROUTE_IMPORTS_OUTSIDE_THE_DIGEST)
+
+
+# The modules `status.py`'s imports reach outside the digest's lists and trees, each with why an edit to it cannot change what /status answers. `test_the_code_digest_covers_every_module_the_status_route_runs` walks the imports and keeps this list exact.
+STATUS_IMPORTS_OUTSIDE_THE_DIGEST = {
+    "engine/review/__init__.py": "an empty package file",
+    "engine/review/enrich.py": "the spec loader `snapshot_exec.write_spec` uses for a take or a sweep, neither of which /status runs",
+    "engine/tools/artifact_cycle.py": "imported inside run_build's and run_build_gates' build and gate functions, which /status never calls",
+    "engine/tools/console.py": "the build's terminal lines",
+    "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions /status never calls",
+    "engine/tools/cycle_timings.py": "the timings journal",
+    "engine/tools/green_record.py": "the cycle's green records, read by build and gate functions /status never calls",
+    "engine/tools/lock_digest.py": "uv.lock's line of the run_build key, which /status never computes",
+    "engine/tools/memory_budget.py": "pool widths",
+    "engine/tools/peak_rss.py": "memory telemetry, which `sweep_binary.run_reaped` reads and /status never calls",
+    "engine/tools/pins_exec.py": "the pin checker's runner, which run_build_gates' Manual-pin gate runs and /status never calls",
+    "engine/tools/sweep_exec.py": "the sweep binary's driver, which run_build_gates' conformance sweep runs and /status never calls",
+    "engine/tools/sweep_runner.py": "the HarfBuzz sweeps' unit runner, which run_build_gates' conformance sweep runs and /status never calls",
+}
+
+
+def test_the_code_digest_covers_every_module_the_status_route_runs():
+    """Walk `status.py`'s imports, inside functions too, through every module the digest covers, and check that what lies outside it is exactly `STATUS_IMPORTS_OUTSIDE_THE_DIGEST`: so a server started before an edit to a module its /status runs (the components' computation, the snapshot's and the accept sweep's records, what git says of the pointer, the sweep binary's staleness check and spawn and the reading of its answer) is restarted by the next pass that writes under it, and a new import of a module whose edit could change an answer has to join the digest or this list, with a reason."""
+    review = Path(landing.__file__).resolve().parent
+    root = review.parent.parent
+    covered = {path.resolve() for path in landing.served_paths(review)}
+    covered |= {(review / name).resolve() for name in landing.PROTOCOL_MODULES}
+    covered |= {(review.parent / name).resolve() for name in landing.STATUS_MODULES}
+    covered |= {(review.parent / "tools" / name).resolve() for name in landing.STATUS_TOOL_MODULES}
+    assert (review / "status.py").resolve() in covered
+    assert _walk_outside([review / "status.py"], covered, root) == set(STATUS_IMPORTS_OUTSIDE_THE_DIGEST)
 
 
 def test_the_server_advertises_the_protocol_its_code_its_root_and_its_store():

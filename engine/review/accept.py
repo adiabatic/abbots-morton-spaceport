@@ -1,6 +1,6 @@
 """Accept the table-diff corpus's changes, and remake the accepted snapshot on a machine without it.
 
-The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the accept sweep's record (below), and exits 1 when `--apply` would refuse. It builds nothing: it reads the store and plans the writes in the sweep binary (`accept_plan`), and with a binary that is not the one its sources build it says so in their place, naming `make sweep-build`, and exits 1. Its refusals, each with nothing written but that record, in this order:
+The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the accept sweep's record (below), and exits 1 when `--apply` would refuse. It builds nothing: it reads the store and plans the writes in the sweep binary (`accept_plan`), and with a binary that is not the one its sources build it says so in their place, naming `make sweep-build`, and exits 1, as it does, naming the wait, when a build of the binary holds its relink lock longer than `sweep_binary.BUSY_WAIT_SECONDS`. Its refusals, each with nothing written but that record, in this order:
 
 - the corpus under engine/out/review has no manifest that reads;
 - `make verdict-ready`'s blocking checks fail (`store_guards.readiness_refusal`), among them the snapshot row and the freshness of the corpus against the sources;
@@ -18,7 +18,7 @@ Once the refusals before it are clear, the accept, dry run and `--apply` alike, 
 3. keeps the store as found, gzipped, at var/keep/review-accept/store.json.gz, replacing the one the last accept kept, and writes an empty store stamped for the served corpus;
 4. tells the open review tabs, when this checkout's review server listens (`store_guards.serves`), to reload onto the empty store (`ams:store/<snapshot digest>` through livereload's /forcereload, `review_server.force_reload`), so none goes on showing the verdicts the accept consumed.
 
-The dry run reads the store and plans those writes in the binary too (`accept_plan`). A store the binary does not read, which the review server reads as no store, is refused, dry run, `--apply` and `--retake` alike, so the accept never empties a store it cannot keep as found. A stop before the binary's take installs the snapshot writes nothing, and one after it lets the binary write the pointer and the store before it ends. A binary that ends without its answer is judged by what is on disk (`accept_written`): nothing written, all of it, or part of it, for which the accept names what to run. A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written.
+The dry run reads the store and plans those writes in the binary too (`accept_plan`). A store the binary does not read is refused, dry run, `--apply` and `--retake` alike, so the accept never empties a store it cannot keep as found; the refusal says whether the review server takes it for no store or may be serving its verdicts, and what mends it, as the readiness check's store row does (`verdict_store::Refused` in `engine/sweep-rs/src/verdict_store.rs`). A stop before the binary's take installs the snapshot writes nothing, and one after it lets the binary write the pointer and the store before it ends. A binary that ends without its answer is judged by what is on disk (`accept_written`): nothing written, all of it, or part of it, for which the accept names what to run. A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written.
 
 `--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), so the snapshot is of this tree's build, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them.
 
@@ -143,18 +143,6 @@ class Interrupted(KeyboardInterrupt):
         self.written = written
 
 
-def git_facts(repo_root: Path) -> dict:
-    """What git says of the tracked pointer under `repo_root`: the last commit that changed it (`snapshot.last_pointer_commit`) and the digest the pointer at that commit names (`snapshot.pointer_at`), each None when there is none or it does not read."""
-    commit = snapshot.last_pointer_commit(Path(repo_root))
-    digest = None
-    if commit is not None:
-        try:
-            digest = snapshot.pointer_at(commit, Path(repo_root)).get("digest")
-        except snapshot.SnapshotError:
-            digest = None
-    return {"commit": commit, "digest": digest if isinstance(digest, str) else None}
-
-
 def accept_request(
     mode: str,
     *,
@@ -177,7 +165,7 @@ def accept_request(
         "home": str(home),
         "pointer": str(pointer),
         "retake": retake,
-        "git": git_facts(Path(store).parent) if retake else {"commit": None, "digest": None},
+        "git": snapshot.git_facts(Path(store).parent) if retake else {"commit": None, "digest": None},
         "sweep": None if swept is None else {"path": str(swept.path), "record": swept.record},
         "take": take,
     }
@@ -562,11 +550,15 @@ def run(
     swept: Outcome | None = None
     if not apply:
         unbuilt = None
-        with sweep_binary.spawn_held():
-            try:
+        unread = "is stale"
+        try:
+            with sweep_binary.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
                 sweep_binary.require_current()
-            except sweep_binary.SweepStaleError as error:
-                unbuilt = str(error)
+        except sweep_binary.SweepStaleError as error:
+            unbuilt = str(error)
+        except sweep_binary.SweepBusyError:
+            unbuilt = f"a build of the sweep binary holds {sweep_binary.LOCK_PATH}; wait for the sweep binary's build to end"
+            unread = "is being built"
         if unbuilt is None:
             sweep_binary.adopt_parent_build()
         if holder(store_guards.pass_lock_path_for(store)) is not None:
@@ -599,7 +591,7 @@ def run(
             print(f"  {line}")
         if unbuilt is not None:
             print(
-                "  (not listed: the dry run builds nothing, and the sweep binary that reads the store and plans the writes is stale)"
+                f"  (not listed: the dry run builds nothing, and the sweep binary that reads the store and plans the writes {unread})"
             )
         for refusal in refusals:
             print(f"ERROR: --apply would refuse: {refusal}.")

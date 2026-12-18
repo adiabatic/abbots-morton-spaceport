@@ -1,6 +1,6 @@
 """Print whether the review corpus is ready to adjudicate now.
 
-It runs `engine.review.status.compute_status` over the production paths, adds a check that a review server for this checkout is listening on port 7294 (one that names another checkout as its root fails it), and prints a checklist in `CHECK_ORDER`, or the status dict as JSON under `--json`. It exits 0 only when every blocking check passes and this checkout's server is up, so it can serve as a Makefile guard. With no unaccepted change its ready line says so. The artifact cycle calls `readiness` and `checklist` to print the same checklist at the end of every green pass that is not a staging pass, so this CLI is for asking the question between passes, and `diff_summary_line` is the one-line count of the unaccepted changes for the cycle's summary.
+It runs `engine.review.status.compute_status` over the production paths, which computes every row but the server's in the sweep binary and builds nothing, so while the binary is missing, stale, being rebuilt or answering what the Python does not read, each of those rows fails as not checked and names the remedy (`status.not_checked`), adds a check that a review server for this checkout is listening on port 7294 (one that names another checkout as its root fails it), and prints a checklist in `CHECK_ORDER`, or the status dict as JSON under `--json`. It exits 0 only when every blocking check passes and this checkout's server is up, so it can serve as a Makefile guard. With no unaccepted change its ready line says so. The artifact cycle calls `readiness` and `checklist` to print the same checklist at the end of every green pass that is not a staging pass, so this CLI is for asking the question between passes, and `diff_summary_line` is the one-line count of the unaccepted changes for the cycle's summary.
 """
 
 import argparse
@@ -101,11 +101,13 @@ def checklist(result: dict, overall_ready: bool) -> list[str]:
 
 
 def diff_summary_line(result: dict) -> str | None:
-    """The cycle summary's line, `review diff: N unaccepted changes since <sha12> (H need a verdict)`, from the status dict's diff row, or None when it has none, as for a corpus with no readable manifest."""
+    """The cycle summary's line, `review diff: N unaccepted changes since <sha12> (H need a verdict)`, from the status dict's diff row, `review diff: ` and the row's detail for a row that counts nothing, as when the sweep binary could not answer (`status.not_checked`), or None when it has none, as for a corpus with no readable manifest."""
     diff = result.get("checks", {}).get("diff")
     if not isinstance(diff, dict):
         return None
-    count = diff.get("count", 0)
+    count = diff.get("count")
+    if not isinstance(count, int):
+        return f"review diff: {diff.get('detail')}"
     return (
         f"review diff: {count:,} unaccepted change{'' if count == 1 else 's'} since {diff.get('since')} "
         f"({diff.get('human', 0):,} need a verdict)"

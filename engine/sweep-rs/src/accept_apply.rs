@@ -2,7 +2,7 @@
 //!
 //! **The request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `mode`, `plan` for the dry run or `apply`; `store`, `corpus`, `tables`, `home` and `pointer`, the verdict store, the served corpus's directory, the build, the snapshots' home and the tracked pointer, each as Python's `str(Path)` writes it; `retake`, whether the accept is a retake; `git`, `{commit, digest}`, what git says of the tracked pointer, as the readiness request carries it ([`crate::review_status`]); `sweep`, the accept's sweep as the caller found it, `{path, record}` with the record or null, or null when none was found; and `take`, for `apply`, the take's `spec`, `configs`, `source` and `python` as a take request carries them ([`crate::snapshot`]), and null for `plan`.
 //!
-//! **Reading the corpus and the store.** The corpus's manifest is read as `accept.read_corpus` reads it: its human units are the strings of its `human_unit_ids`, none when that is not a list, its stamp its `generated_at`, and what a retake prints its `totals.units` and its `baseline`. The store is read whole ([`crate::verdict_store::parse_store`], naming it `the store <path>`): each human unit's verdict, or none for a blank, and the store's bytes. A store holding a record `verdict_store.well_formed` refuses refuses the accept with the message the review server gives it (`verdict_store.MalformedStore`); one this crate does not read at all, which the review server reads as no store, refuses it too ([`crate::verdict_store::Refusal::Unread`]), retake or not, so the accept never empties a store it cannot keep as found.
+//! **Reading the corpus and the store.** The corpus's manifest is read as `accept.read_corpus` reads it: its human units are the strings of its `human_unit_ids`, none when that is not a list, its stamp its `generated_at`, and what a retake prints its `totals.units` and its `baseline`. The store is read whole ([`crate::verdict_store::parse_store`], naming it `the store <path>`): each human unit's verdict, or none for a blank, and the store's bytes. A store holding a record `verdict_store.well_formed` refuses refuses the accept with the message the review server gives it (`verdict_store.MalformedStore`); one this crate does not read at all refuses it too ([`crate::verdict_store::Refusal::Unread`]), retake or not, so the accept never empties a store it cannot keep as found. The review server takes some such stores for no store and reads others as verdict stores it may be serving; each refusal says which, and what mends it, in the words the readiness check's store row uses ([`crate::verdict_store::Refused`]).
 //!
 //! **The plan**, `mode: plan`, reads the corpus and the store without the lock and answers [`PLAN_FORMAT`]: `{"format", "refusal", "span", "lines"}`. `refusal` is the store's refusal, or, but for a retake, the verdicts' while a human unit is blank, skipped, rejected or neither, or null; `span` is the line a retake says first, what it accepts unreviewed (every change since the commit the old snapshot stands for, and the corpus's counts), null for any other accept; `lines` are what `--apply` writes, in its order, the sweep's line first; a store that is there and does not read is planned as no store, with the line saying so beside the refusal that names it.
 //!
@@ -270,12 +270,18 @@ fn read_standing(store: &Path, human: &[String]) -> Result<Standing, String> {
     let records = match &raw {
         None => BTreeMap::new(),
         Some(raw) => {
-            verdict_store::parse_store(raw, &format!("the store {}", store.display()))
-                .map_err(|refusal| match refusal {
-                    Refusal::Malformed(message) => message,
-                    Refusal::Unread(message) => format!(
-                        "{message}, and the accept refuses a store it does not read so that it never empties one; replace it with a readable store, or move it aside"
-                    ),
+            let name = format!("the store {}", store.display());
+            verdict_store::parse_store(raw, &name)
+                .map_err(|refusal| {
+                    let tail = verdict_store::Refused::of(&refusal, raw, &name).tail(&refusal);
+                    match refusal {
+                        Refusal::Malformed(message) => format!(
+                            "{message}, and the accept refuses a store holding such a record so that it never empties one; {tail}"
+                        ),
+                        Refusal::Unread(message) => format!(
+                            "{message}, and the accept refuses a store it does not read so that it never empties one; {tail}"
+                        ),
+                    }
                 })?
                 .records
         }

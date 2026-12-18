@@ -43,9 +43,13 @@ FINISH_WAIT_SECONDS = 600.0
 
 
 def _protocol_digest() -> str:
-    """The digest of the Python that reads the binary's answers, this module and `engine/review/snapshot.py`, as they stand on disk."""
+    """The digest of the Python that writes the binary's requests and reads its answers in a long-lived process, this module, `engine/review/snapshot.py` and the readiness check's `engine/review/status.py`, as they stand on disk."""
     digest = hashlib.sha256()
-    for path in (Path(__file__), Path(__file__).with_name("snapshot.py")):
+    for path in (
+        Path(__file__),
+        Path(__file__).with_name("snapshot.py"),
+        Path(__file__).with_name("status.py"),
+    ):
         try:
             digest.update(path.read_bytes())
         except OSError:
@@ -57,7 +61,7 @@ _LOADED = _protocol_digest()
 
 
 def code_moved() -> bool:
-    """Whether the Python that reads the binary's answers has changed on disk since this process loaded it, so the binary on disk may answer in a form this process does not read."""
+    """Whether the Python that writes the binary's requests and reads its answers has changed on disk since this process loaded it, so the binary on disk may answer in a form this process does not read or refuse the request this process writes."""
     return _protocol_digest() != _LOADED
 
 

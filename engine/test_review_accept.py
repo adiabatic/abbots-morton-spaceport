@@ -154,6 +154,66 @@ def test_the_accept_refuses_while_the_corpus_is_not_ready_or_not_this_build_or_a
     _untouched(repo, before)
 
 
+def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
+    repo, built, tmp_path, capsys, monkeypatch
+):
+    """Readiness builds nothing, so with a sweep binary older than its sources every row it computes fails as not checked, and the accept, dry run and `--apply` alike, refuses on them once, naming every blocking row with the one reason and the remedy, and writes nothing."""
+    from engine.tools import verdict_ready
+
+    stale = tmp_path / "stale-stamp"
+    stale.write_text("0" * 64 + "\n", encoding="utf-8")
+    monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stale)
+    monkeypatch.setattr(sweep_binary, "LOCK_PATH", tmp_path / "relink.lock")
+    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the accept ran cargo"))
+
+    def readiness():
+        return verdict_ready.readiness(
+            with_server=False,
+            repo_root=repo,
+            review_dir=repo / "engine" / "out" / "review",
+            build_out=built,
+            autosave_path=repo / AUTOSAVE_NAME,
+            cycle_summary_path=repo / "engine" / "out" / "cycle_summary.json",
+        )
+
+    before = (repo / AUTOSAVE_NAME).read_bytes()
+    refusal = (
+        "`make verdict-ready`'s blocking checks fail, so the corpus may not show the build the accept would take: "
+        f"{', '.join(status.BLOCKING)}: Not checked: the sweep binary at {sweep_binary.BINARY} is not the one its "
+        "sources build. (remedy: make sweep-build)"
+    )
+    assert _run(repo, built, readiness=readiness) == 1
+    out = capsys.readouterr().out
+    assert f"ERROR: --apply would refuse: {refusal}." in out
+    assert "ERROR: the dry run cannot read the store or list the writes" in out
+    assert _run(repo, built, apply=True, readiness=readiness) == 1
+    assert capsys.readouterr().out == f"ERROR: {refusal}. Nothing was written.\n"
+    _untouched(repo, before)
+
+
+def test_the_dry_run_waits_on_a_build_of_the_sweep_binary_only_briefly(
+    repo, built, tmp_path, capsys, monkeypatch
+):
+    """A dry run builds nothing, so while a build holds the sweep binary's relink lock it waits `sweep_binary.BUSY_WAIT_SECONDS`, as readiness does, then says it cannot read the store or list the writes until the build ends, exits 1 and writes nothing, rather than waiting on the build without limit."""
+    lock = tmp_path / "relink.lock"
+    monkeypatch.setattr(sweep_binary, "LOCK_PATH", lock)
+    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the dry run ran cargo"))
+    before = (repo / AUTOSAVE_NAME).read_bytes()
+    with lock.open("w") as building:
+        fcntl.flock(building, fcntl.LOCK_EX)
+        started = time.monotonic()
+        assert _run(repo, built) == 1
+        assert time.monotonic() - started < 10
+    out = capsys.readouterr().out
+    assert "the sweep binary that reads the store and plans the writes is being built" in out
+    assert (
+        f"ERROR: the dry run cannot read the store or list the writes: a build of the sweep binary holds {lock}; "
+        "wait for the sweep binary's build to end; a dry run builds nothing."
+    ) in out
+    _untouched(repo, before)
+
+
 @pytest.mark.parametrize("verdict", [None, "skip", "reject", "neither"])
 def test_the_accept_refuses_while_a_human_unit_is_blank_skipped_rejected_or_neither(
     repo, built, capsys, verdict
@@ -210,7 +270,7 @@ def test_a_current_that_names_nothing_refuses_the_accept_and_one_that_dangles_is
 def test_an_accept_that_fails_after_it_installs_the_snapshot_says_what_is_installed_and_what_to_run(
     repo, built, tmp_path, capsys
 ):
-    """The binary checks everything before it moves the snapshot in, so a take that refuses leaves the home as it was, and the accept says nothing was written. A failure after the move, here a pointer whose directory takes no new file, is no refusal that wrote nothing: the accept names the snapshot the home holds and the recovery that writes the pointer and the store. Here the readiness check is the snapshot row itself (`status._snapshot_check`), which fails while `current` names another snapshot than the pointer, so the plain rerun refuses; the recovery the accept names, the remake and then the accept, is followed to the end."""
+    """The binary checks everything before it moves the snapshot in, so a take that refuses leaves the home as it was, and the accept says nothing was written. A failure after the move, here a pointer whose directory takes no new file, is no refusal that wrote nothing: the accept names the snapshot the home holds and the recovery that writes the pointer and the store. Here the readiness check is the snapshot row of `status.compute_status` alone, which fails while `current` names another snapshot than the pointer, so the plain rerun refuses; the recovery the accept names, the remake and then the accept, is followed to the end."""
     home = repo / "home"
     pointer = repo / snapshot.POINTER_RELATIVE
     _git(repo, "init", "-q")
@@ -223,7 +283,16 @@ def test_an_accept_that_fails_after_it_installs_the_snapshot_says_what_is_instal
     (edited / "kern.tsv").write_text("# an edited kern table\n", encoding="utf-8")
 
     def readiness():
-        row = status._snapshot_check(pointer, home)
+        row = status.compute_status(
+            repo,
+            repo / "engine" / "out" / "review",
+            edited,
+            repo / AUTOSAVE_NAME,
+            repo / "engine" / "out" / "cycle_summary.json",
+            recompute_table_diff=lambda _root: {},
+            pointer_path=pointer,
+            snapshot_home=home,
+        )["checks"]["snapshot"]
         return {"checks": {"snapshot": row}}, row["level"] != "fail"
 
     store = (repo / AUTOSAVE_NAME).read_bytes()
