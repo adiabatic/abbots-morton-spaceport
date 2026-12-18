@@ -28,11 +28,12 @@ use ams_spec::yaml::{Node, NodeData, compose, compose_all};
 /// The top-level keys a glyph file's document may hold (`font_assembly._GLYPH_FILE_KEYS`).
 pub const GLYPH_FILE_KEYS: [&str; 4] = ["metadata", "glyphs", "kerning", "kern_groups"];
 
-/// Where a bitmap came from: the YAML node of a glyph file (the file's index among the files read, and the node's first character), which an alias shares with its anchor, or a record the request carries (its index), which no other record shares.
+/// Where a bitmap came from: the YAML node of a glyph file (the file's index among the files read, and the node's first character), which an alias shares with its anchor, a record the request carries (its index), or a Departure Mono glyph Mono bundles (its index among the glyphs drawn, [`crate::departure`]), none of which another record shares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BitmapId {
     File(usize, usize),
     Request(usize),
+    Departure(usize),
 }
 
 /// A bitmap's rows, top first, as written, with the identity of what it was read from.

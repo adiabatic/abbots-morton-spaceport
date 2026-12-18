@@ -8,8 +8,11 @@ The inputs, under `fixtures/compile/`: `glyph_data/`, a small glyph-file store (
 - `senior`: `full` with its layout compiled: the Latin `kern` and `mark` features the glyph files give, then the rune feature text in the emission's three files (a formation, a small settlement lookup, a stylistic set, a cursive lookup and a kern lookup).
 - `dispatch`: Senior of the rune records alone with its layout compiled from one file whose settlement lookup is large enough to be dispatched (`dispatch_fea`), so the fonts hold the outer and nested lookups `pack_gsub` writes, a rule kept whole in format 3 among them.
 - `junior-features`: `junior` with its layout compiled from the Latin features and one file of Junior's kind of feature code, a stylistic set and a `calt` lookup of the namer dot's shape.
+- `junior-parts`: `junior` with a cosmetic copy and the namer dot's two glyphs, its layout compiled from the Latin features and Junior's feature code, which the crate writes from the parts `build_family.junior_fea` writes it from (`JUNIOR_PARTS`, a cosmetic set, an isolated overlay and a `shorts` rune).
+- `senior-kern`: `senior` with another kern text (`kern-edited.fea`: a value moved, a pair added, no rule across a ZWNJ), whose fonts a kern recompile of `senior`'s writes too.
+- `mono`: Mono of the glyph files, the Mono drawings of the same records and a variation glyph, and Departure Mono (`reference/DepartureMono-Regular.otf`), whose glyphs it bundles and whose layout tables it takes.
 
-The fontTools build of each case is the Python compile's: `font_assembly.build_font` over the same records for the cases without a compiled layout and for Junior, keyed as `compile_font._glyph_data` and `build_family._glyph_data` key them, and `compile_font.build_senior` for `senior` and `dispatch`, which compiles the feature file through feaLib and dispatches through `pack_gsub`; each with the fixture's glyph-name map in place of the checkout's. It is held to the crate's fonts through the parity harness's `compare` (`engine/tools/compile_parity.py`), which must find only the differences the compiler intends, and its feature file must be the crate's byte for byte. The goldens, under `golden/compile/`: `<case>-<Style>.otf`, the crate's fonts; `<case>.fea`, the feature file of a case that compiles a layout; and `<case>.json`, each style's glyph order, each glyph's advance, left side bearing and contours, the cmap and its variation sequences, the name records, the fields of `head`, `hhea`, `OS/2` and `post` and the CFF's names and DICT values, and the layout's registrations (each table's features with their lookups, each lookup's type and subtable count, and GDEF's glyph classes) the command-line test reads back, as fontTools reads the fontTools build.
+The fontTools build of each case is the Python compile's: `font_assembly.build_font` over the same records for the cases without a compiled layout and for Mono and Junior, keyed as `compile_font._glyph_data` and `build_family._glyph_data` key them, Junior's feature code for `junior-parts` from `build_family.junior_fea`, and `compile_font.build_senior` for `senior`, `senior-kern` and `dispatch`, which compiles the feature file through feaLib and dispatches through `pack_gsub`; each with the fixture's glyph-name map in place of the checkout's. It is held to the crate's fonts through the parity harness's `compare` (`engine/tools/compile_parity.py`, Mono's layout tables glyph by glyph), which must find only the differences the compiler intends, and its feature file must be the crate's byte for byte. The goldens, under `golden/compile/`: `<case>-<Style>.otf`, the crate's fonts; `<case>.fea`, the feature file of a case that compiles a layout; and `<case>.json`, each style's glyph order, each glyph's advance, left side bearing and contours (for Mono, those of the glyphs that are not Departure Mono's and of the Departure Mono glyphs `MONO_SAMPLE` names, with `sampled` set, and the `usMaxContext` fontTools' `maxCtxFont` computes over its layout tables, which the crate writes where the fontTools build leaves 0), the cmap and its variation sequences, the name records, the fields of `head`, `hhea`, `OS/2` and `post` and the CFF's names and DICT values, and the layout's registrations (each table's features with their lookups, each lookup's type and subtable count, and GDEF's glyph classes) the command-line test reads back, as fontTools reads the fontTools build.
 
 Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_compile_fixtures.py` writes the cases, the feature files, the layout font and the goldens, building the crate first; `--check` writes them to a scratch directory and exits 1 when any differs from the checked-in files. `engine/test_compile_parity.py` runs the check; the compiler's cutover deletes this writer with that test and the parity harness, and keeps the goldens as the crate's own.
 """
@@ -19,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import shutil
 import sys
 import tempfile
@@ -54,11 +58,49 @@ RUNES = (
     ("periodcentered.lowered", ("#",), 2, None),
 )
 SEQUENCES = {0xFE01: {0xE652: "qsTea.half"}}
-CASES = ("runes", "full", "junior", "senior", "dispatch", "junior-features")
+CASES = (
+    "runes",
+    "full",
+    "junior",
+    "senior",
+    "dispatch",
+    "junior-features",
+    "junior-parts",
+    "senior-kern",
+    "mono",
+)
 # The cases of the rune records alone, with no glyph file and no variation sequence.
 RUNES_ALONE = ("runes", "dispatch")
 # The cases whose layout the crate compiles.
-COMPILED = ("senior", "dispatch", "junior-features")
+COMPILED = ("senior", "dispatch", "junior-features", "junior-parts", "senior-kern")
+DEPARTURE = ROOT / "reference" / "DepartureMono-Regular.otf"
+# The Departure Mono glyphs whose drawings the `mono` case's reading records beside its own: a letter, a descender, a dotted letter and its dotless form, a precomposed letter, a digit, a figure dash, and combining marks.
+MONO_SAMPLE = (
+    "A",
+    "a",
+    "g",
+    "i",
+    "dotlessi",
+    "eacute",
+    "zero",
+    "figuredash",
+    "gravecomb",
+    "uni0308",
+    "uni0327",
+)
+# Junior's feature code's parts for `junior-parts`: a letter's cosmetic copy under a cosmetic set beside one with no copy, the isolated overlay, and the namer dot before ·Pea.
+JUNIOR_PARTS = {
+    "letters": {
+        "qsPea": "qsPea",
+        "qsTea": "qsTea",
+        "qsTea.half": "qsTea",
+        "qsOy": "qsOy",
+        "qsTea.ss06": "qsTea",
+    },
+    "cosmetic": {"ss06": {"qsTea": "qsTea.ss06"}},
+    "features": {"ss03": None, "ss06": "cosmetic", "ss09": "cosmetic", "ss10": "isolated"},
+    "shorts": frozenset({"qsPea"}),
+}
 STYLES = (("Regular", False), ("Bold", True))
 FEATURE_INPUTS = INPUTS / "features"
 # The hand-written Quikscript feature code of the cases that compile a layout, by file name under `features/`; `dispatch.fea` is `dispatch_fea`'s.
@@ -99,6 +141,20 @@ feature ss01 {
 lookup qs_kern {
     pos qsPea' lookup qs_kern_value_m50 qsOy;
     pos qsPea' lookup qs_kern_value_m50 uni200C qsOy;
+} qs_kern;
+feature kern {
+    lookup qs_kern;
+} kern;
+""",
+    "kern-edited.fea": """lookup qs_kern_value_m100 {
+    pos qsPea -100;
+} qs_kern_value_m100;
+lookup qs_kern_value_m50 {
+    pos qsTea -50;
+} qs_kern_value_m50;
+lookup qs_kern {
+    pos qsPea' lookup qs_kern_value_m100 qsOy;
+    pos qsTea' lookup qs_kern_value_m50 qsOy;
 } qs_kern;
 feature kern {
     lookup qs_kern;
@@ -196,6 +252,52 @@ def _junior_records() -> dict[str, dict[str, Any]]:
     return records
 
 
+def _junior_parts_records() -> dict[str, dict[str, Any]]:
+    """`junior-parts`'s records: Junior's, a cosmetic copy of ·Tea's, the namer dot's two glyphs, and the ZWNJ the namer dot's lookup names."""
+    dots = {
+        name: (rows, y_offset)
+        for name, rows, y_offset, _advance in RUNES
+        if name.startswith("periodcentered")
+    }
+    return {
+        **_junior_records(),
+        "qsTea.ss06.prop": {"bitmap": ["## ", "## ", " # ", " # ", " # ", " # "]},
+        **{
+            f"{name}.prop": {"bitmap": list(rows), "y_offset": y_offset}
+            for name, (rows, y_offset) in dots.items()
+        },
+        "uni200C.prop": {"bitmap": [], "advance_width": 0},
+    }
+
+
+def _mono_records() -> dict[str, dict[str, Any]]:
+    """`mono`'s records: Junior's, with the Mono drawing of the variation glyph."""
+    return {
+        **_junior_records(),
+        "qsTea.half": {"bitmap": ["##   ", " #   ", " #   ", " #   ", " #   ", " #   "]},
+    }
+
+
+def _junior_parts_family() -> tuple[Any, Any]:
+    """A spec and a family that hold `JUNIOR_PARTS` as `build_family.junior_fea` and `compile_parity.junior_features` read them."""
+    from types import SimpleNamespace
+
+    from engine.pipeline import build_family
+
+    spec = SimpleNamespace(
+        registry=SimpleNamespace(
+            features={
+                tag: SimpleNamespace(overlay=overlay) for tag, overlay in JUNIOR_PARTS["features"].items()
+            },
+            predicate_classes={build_family.SHORTS_CLASS: JUNIOR_PARTS["shorts"]},
+        )
+    )
+    family = build_family.FamilyGlyphs(
+        _junior_parts_records(), JUNIOR_PARTS["letters"], JUNIOR_PARTS["cosmetic"], {}
+    )
+    return spec, family
+
+
 @contextmanager
 def _fixture_names():
     """The fixture's glyph-name map in place of the checkout's."""
@@ -217,6 +319,8 @@ def _layout(case: str, out: Path) -> Any:
     """A case's `layout`: none, the kept Junior layout font, or the layout the crate compiles from the case's feature files, its feature file written under `out`."""
     if case == "junior":
         return LAYOUT_FONT
+    if case == "mono":
+        return {"departure": str(DEPARTURE)}
     if case not in COMPILED:
         return None
     features: Any = {
@@ -225,8 +329,16 @@ def _layout(case: str, out: Path) -> Any:
             "cursive": FEATURE_INPUTS / "cursive.fea",
             "kern": FEATURE_INPUTS / "kern.fea",
         },
+        "senior-kern": {
+            "substitution": FEATURE_INPUTS / "substitution.fea",
+            "cursive": FEATURE_INPUTS / "cursive.fea",
+            "kern": FEATURE_INPUTS / "kern-edited.fea",
+        },
         "dispatch": FEATURE_INPUTS / "dispatch.fea",
         "junior-features": FEATURE_INPUTS / "junior.fea",
+        "junior-parts": (
+            compile_parity.junior_features(*_junior_parts_family()) if case == "junior-parts" else None
+        ),
     }[case]
     return compile_parity.compiled_layout(features, out / f"{case}.fea")
 
@@ -237,9 +349,13 @@ def _relative_layout(layout: Any) -> Any:
         return None
     if "copy" in layout:
         return {"copy": _relative(Path(layout["copy"]))}
+    if "departure" in layout:
+        return {"departure": os.path.relpath(layout["departure"], CRATE)}
     compiled = layout["compile"]
     features = compiled["features"]
-    if isinstance(features, dict):
+    if isinstance(features, dict) and "junior" in features:
+        pass
+    elif isinstance(features, dict):
         features = {key: None if path is None else _relative(Path(path)) for key, path in features.items()}
     elif features is not None:
         features = _relative(Path(features))
@@ -251,7 +367,10 @@ def requests(out: Path) -> dict[str, dict[str, Any]]:
     glyph_files, names = compile_parity.font_data(INPUTS)
     found = {}
     for case in CASES:
-        if case.startswith("junior"):
+        if case.startswith("junior") or case == "mono":
+            records = {"mono": _mono_records, "junior-parts": _junior_parts_records}.get(
+                case, _junior_records
+            )()
             glyphs = [
                 {
                     "name": key,
@@ -259,13 +378,13 @@ def requests(out: Path) -> dict[str, dict[str, Any]]:
                     "y_offset": record.get("y_offset", 0),
                     "advance_width": record.get("advance_width"),
                 }
-                for key, record in _junior_records().items()
+                for key, record in records.items()
             ]
         else:
             glyphs = compile_parity.glyph_entries(_records().values())
         alone = case in RUNES_ALONE
         request = compile_parity.request_document(
-            "junior" if case.startswith("junior") else "senior",
+            "mono" if case == "mono" else "junior" if case.startswith("junior") else "senior",
             glyphs,
             variation_sequences=None if alone else SEQUENCES,
             glyph_files=None if alone else glyph_files,
@@ -291,14 +410,14 @@ def fonttools_build(case: str, out: Path) -> dict[str, Path]:
     sources = None if case in RUNES_ALONE else _sources()
     paths = {style: out / f"fonttools-{case}-{style}.otf" for style, _bold in STYLES}
     with _fixture_names():
-        if case in ("senior", "dispatch"):
+        if case in ("senior", "senior-kern", "dispatch"):
             fea: Any = (
                 compile_font.RuneFea(
                     _feature_text("substitution.fea"),
                     _feature_text("cursive.fea"),
-                    _feature_text("kern.fea"),
+                    _feature_text("kern.fea" if case == "senior" else "kern-edited.fea"),
                 )
-                if case == "senior"
+                if case != "dispatch"
                 else _feature_text("dispatch.fea")
             )
             compile_font.build_senior(
@@ -310,17 +429,27 @@ def fonttools_build(case: str, out: Path) -> dict[str, Path]:
                 bold_path=paths["Bold"],
             )
             return paths
-        if case.startswith("junior"):
+        if case.startswith("junior") or case == "mono":
             assert sources is not None
+            variant = "mono" if case == "mono" else "junior"
+            records = {"mono": _mono_records, "junior-parts": _junior_parts_records}.get(
+                case, _junior_records
+            )()
             glyph_data: Any = {
                 "metadata": dict(sources.metadata),
-                "glyphs": {**sources.glyphs, **_junior_records()},
+                "glyphs": {**sources.glyphs, **records},
                 "kerning": dict(sources.kerning),
             }
-            compiled = CompiledGlyphSet(compile_glyph_records(glyph_data, "junior"))
-            build: dict[str, Any] = {"variant": "junior", "compiled": compiled}
+            compiled = CompiledGlyphSet(compile_glyph_records(glyph_data, variant))
+            build: dict[str, Any] = {"variant": variant, "compiled": compiled}
             if case == "junior-features":
                 build["quikscript_fea"] = _feature_text("junior.fea")
+            if case == "junior-parts":
+                from engine.pipeline import build_family
+
+                build["quikscript_fea"] = build_family.junior_fea(
+                    *_junior_parts_family(), sources.midword_glyphs()
+                )
         else:
             glyph_data = compile_font._glyph_data(_records(), sources)
             compiled = CompiledGlyphSet(compile_glyph_records(glyph_data, "senior"))
@@ -333,7 +462,8 @@ def fonttools_build(case: str, out: Path) -> dict[str, Path]:
             font = font_assembly.build_font(glyph_data, bold=bold, **build)
             try:
                 compile_font.add_variation_sequences(font, None if case in RUNES_ALONE else SEQUENCES)
-                paths[style].write_bytes(compile_font._saved(font))
+                with font_assembly._quiet_dm_coverage_sort_warning():
+                    paths[style].write_bytes(compile_font._saved(font))
                 if case in COMPILED and not bold:
                     paths[style].with_suffix(".fea").write_text(cast(Any, font)._fea_code + "\n")
             finally:
@@ -361,15 +491,22 @@ def _layout_content(font: Any) -> dict[str, Any]:
     return found
 
 
-def content(path: Path) -> dict[str, Any]:
-    """What the command-line test reads back of a font, as fontTools reads it."""
+def content(path: Path, sampled: bool = False) -> dict[str, Any]:
+    """What the command-line test reads back of a font, as fontTools reads it; with `sampled`, Mono's, the drawings of its glyphs that are not Departure Mono's and of the Departure Mono glyphs `MONO_SAMPLE` names alone."""
+    from fontTools.otlLib.maxContextCalc import maxCtxFont
     from fontTools.pens.recordingPen import RecordingPen
     from fontTools.ttLib import TTFont
 
+    departure = set()
+    if sampled:
+        with TTFont(str(DEPARTURE)) as held:
+            departure = set(held.getGlyphOrder()) - set(MONO_SAMPLE) - {".notdef"}
     with TTFont(str(path)) as font:
         glyph_set = font.getGlyphSet()
         glyphs = {}
         for name in font.getGlyphOrder():
+            if name in departure:
+                continue
             pen = RecordingPen()
             glyph_set[name].draw(pen)
             contours: list[list[list[int]]] = []
@@ -398,6 +535,7 @@ def content(path: Path) -> dict[str, Any]:
         top = font["CFF "].cff.topDictIndex[0]
         return {
             "glyph_order": font.getGlyphOrder(),
+            **({"sampled": True, "layout_max_context": maxCtxFont(font)} if sampled else {}),
             "glyphs": glyphs,
             "cmap": cmap,
             "uvs": uvs,
@@ -494,6 +632,14 @@ def write(out: Path) -> list[str]:
             layout = absolute["layout"]
             if layout is not None and "copy" in layout:
                 layout["copy"] = str(inputs / LAYOUT_FONT.name)
+            elif layout is not None and "departure" in layout:
+                layout["departure"] = str(DEPARTURE)
+            elif (
+                layout is not None
+                and isinstance(layout["compile"]["features"], dict)
+                and "junior" in layout["compile"]["features"]
+            ):
+                layout["compile"]["fea"] = str(golden / f"{case}.fea")
             elif layout is not None:
                 named = layout["compile"]["features"]
                 layout["compile"]["features"] = (
@@ -513,9 +659,11 @@ def write(out: Path) -> list[str]:
                 continue
             expected = {}
             for style, _bold in STYLES:
-                comparison = compile_parity.compare(references[case][style], golden / f"{case}-{style}.otf")
+                comparison = compile_parity.compare(
+                    references[case][style], golden / f"{case}-{style}.otf", by_name=case == "mono"
+                )
                 problems.extend(f"{case} {style}: {line}" for line in comparison.differences)
-                expected[style] = content(references[case][style])
+                expected[style] = content(references[case][style], sampled=case == "mono")
             if case in COMPILED:
                 reference_text = references[case]["Regular"].with_suffix(".fea").read_bytes()
                 if (golden / f"{case}.fea").read_bytes() != reference_text:

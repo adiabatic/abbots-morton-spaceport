@@ -50,7 +50,7 @@ class Crate:
         )
 
 
-# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel; the sweep binary, which links the kernel, whose build script compiles the HarfBuzz `uv.lock` pins, whose pin checker embeds the glyph-name map (`engine/sweep-rs/src/expect.rs`), and whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, without its caller reading them; the build binary, which links the kernel and the spec loader's crate, and whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists; and the spec loader, which links nothing and reads the rune store its argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them; the texts its `read-yaml` reads come on its standard input, read by its parent.
+# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel; the sweep binary, which links the kernel, whose build script compiles the HarfBuzz `uv.lock` pins, whose pin checker embeds the glyph-name map (`engine/sweep-rs/src/expect.rs`), and whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, without its caller reading them; the build binary, which links the kernel and the spec loader's crate, and whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists, and for Mono Departure Mono (`reference/DepartureMono-Regular.otf`), which its tests read too; and the spec loader, which links nothing and reads the rune store its argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them; the texts its `read-yaml` reads come on its standard input, read by its parent.
 CRATES = (
     Crate(KERNEL_BINARY, KERNEL_PREFIX),
     Crate(
@@ -73,6 +73,7 @@ CRATES = (
             "glyph_data/punctuation.yaml",
             "glyph_data/shavian.yaml",
             "postscript_glyph_names.yaml",
+            "reference/DepartureMono-Regular.otf",
         ),
     ),
     Crate(

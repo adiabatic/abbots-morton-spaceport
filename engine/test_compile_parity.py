@@ -1,4 +1,4 @@
-"""The build crate's font compile (`ams-build compile`) held to the fontTools build of the same inputs through the parity harness (`engine/tools/compile_parity.py`): the pipeline's mini fixture compiled as the Python compile compiles it, runes alone and as the shipped font is with the non-Quikscript part of glyph_data/, a variation sequence and Bold, and the crate's fonts, both with the Python build's layout tables copied in and complete, their layout compiled by the crate from the same feature text. The harness's own comparison is held to catch what it compares, the layout tables' parsed content among it. The compiler's cutover deletes this test with the harness."""
+"""The build crate's font compile (`ams-build compile`) held to the fontTools build of the same inputs through the parity harness (`engine/tools/compile_parity.py`): the pipeline's mini fixture compiled as the Python compile compiles it, runes alone and as the shipped font is with the non-Quikscript part of glyph_data/, a variation sequence and Bold, and the crate's fonts, both with the Python build's layout tables copied in and complete, their layout compiled by the crate from the same feature text. The harness's own comparison is held to catch what it compares, the layout tables' parsed content among it, and Mono's glyph by glyph; and its Junior parts and kern requests are held to what the crate reads, the kern request over the compile goldens to the whole compile's fonts. The compiler's cutover deletes this test with the harness."""
 
 import dataclasses
 import json
@@ -552,8 +552,41 @@ class TestEachIntendedDifferenceIsExact:
 def test_the_watchdog_kills_a_child_past_its_limit():
     child = compile_parity.watched(["sleep", "5"], limit_seconds=0.2)
     assert child.killed == "killed after 0 s" and child.returncode != 0
+    assert child.failure() == "killed after 0 s"
     fine = compile_parity.watched(["true"])
     assert (fine.killed, fine.returncode) == (None, 0)
+
+
+def test_a_failed_child_names_its_exit_and_the_build_binary_is_spawned_under_its_relink_lock(monkeypatch):
+    """A child's failure names its exit status, a signal by name, beside its stderr, so a child killed from outside (a Gatekeeper termination during another process's `cargo build`, an exit of -9 with empty stderr) is not a blank message; and the build binary is spawned holding its relink lock shared, as `build_exec.spawn` spawns it, which keeps a `cargo build` elsewhere from replacing it mid-spawn."""
+    import fcntl
+    from pathlib import Path
+
+    from engine.pipeline import build_exec
+
+    assert (
+        compile_parity.watched(["sh", "-c", "kill -9 $$"]).failure()
+        == "killed by SIGKILL, with nothing on stderr"
+    )
+    assert compile_parity.watched(["sh", "-c", "echo broken >&2; exit 3"]).failure() == "exit 3: broken"
+    held: list[int] = []
+
+    class Counted:
+        def __init__(self, mode: int) -> None:
+            held.append(mode)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            return None
+
+    monkeypatch.setattr(build_exec, "_RelinkLock", Counted)
+    monkeypatch.setattr(build_exec, "BINARY", Path("/usr/bin/true"))
+    assert compile_parity.watched(["/usr/bin/true"]).returncode == 0
+    assert held == [fcntl.LOCK_SH]
+    assert compile_parity.watched(["true"]).returncode == 0
+    assert held == [fcntl.LOCK_SH]
 
 
 def test_the_request_names_its_fields_as_compile_rs_specifies(tmp_path):
@@ -623,7 +656,7 @@ def test_the_compile_goldens_are_what_the_fixture_writer_writes(capsys):
 
 
 def test_the_build_crate_s_closure_names_every_file_the_compile_reads():
-    """The contracts lane's record of what the build binary reads (`closure_record.CRATES`) names every glyph file and the glyph-name map `fingerprint.font_data_paths` lists, which a compile request names for the binary to read."""
+    """The contracts lane's record of what the build binary reads (`closure_record.CRATES`) names every glyph file and the glyph-name map `fingerprint.font_data_paths` lists, which a compile request names for the binary to read, and Departure Mono, which a Mono request names."""
     from engine.pipeline import fingerprint
     from engine.tools import closure_record
 
@@ -631,6 +664,167 @@ def test_the_build_crate_s_closure_names_every_file_the_compile_reads():
     root = compile_font.REPO_ROOT
     for path in fingerprint.font_data_paths(root):
         assert crate.inputs(path.relative_to(root).as_posix()), path
+    assert crate.inputs(compile_parity.DEPARTURE.relative_to(root).as_posix())
+
+
+def _fixture_writer():
+    import importlib.util
+    import sys
+
+    path = compile_font.REPO_ROOT / "engine" / "build-rs" / "tests" / "fixtures" / "make_compile_fixtures.py"
+    spec = importlib.util.spec_from_file_location("make_compile_fixtures", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("make_compile_fixtures", module)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def mono(tmp_path_factory):
+    """The fontTools build of the compile fixture's `mono` case beside the crate's golden of it."""
+    directory = tmp_path_factory.mktemp("mono")
+    reference = _fixture_writer().fonttools_build("mono", directory)["Regular"]
+    golden = (
+        compile_font.REPO_ROOT / "engine" / "build-rs" / "tests" / "golden" / "compile" / "mono-Regular.otf"
+    )
+    return SimpleNamespace(reference=reference, crate=golden, directory=directory)
+
+
+def _mark_anchor_moved(font):
+    lookup = next(lookup for lookup in font["GPOS"].table.LookupList.Lookup if lookup.LookupType == 4)
+    lookup.SubTable[0].MarkArray.MarkRecord[0].MarkAnchor.YCoordinate += 50
+
+
+def _substitute_changed(font):
+    lookup = next(lookup for lookup in font["GSUB"].table.LookupList.Lookup if lookup.LookupType == 1)
+    mapping = lookup.SubTable[0].mapping
+    first = sorted(mapping)[0]
+    mapping[first] = first
+
+
+def _mark_set_narrowed(font):
+    font["GDEF"].table.MarkGlyphSetsDef.Coverage[0].glyphs.pop()
+
+
+class TestMonosLayoutIsComparedGlyphByGlyph:
+    """Mono's layout tables are Departure Mono's in both compilers, which keep its Coverages in different orders: fontTools in Departure Mono's, the crate in Mono's glyph order. The comparison by glyph holds the two equal and still names any edit of the mapping."""
+
+    def test_the_crate_s_mono_differs_only_where_the_compiler_intends(self, mono):
+        comparison = compile_parity.compare(mono.reference, mono.crate, by_name=True)
+        assert comparison.differences == []
+        assert "OS/2 usMaxContext of Mono" in _labels(comparison)
+        assert any(
+            line.startswith(("GSUB lookup", "GPOS lookup", "GDEF"))
+            for line in compile_parity.compare(mono.reference, mono.crate).differences
+        )
+
+    @pytest.mark.parametrize(
+        "edit, expected",
+        [
+            (_mark_anchor_moved, "GPOS lookup "),
+            (_substitute_changed, "GSUB lookup "),
+            (_mark_set_narrowed, "GDEF"),
+            (lambda font: font["GDEF"].table.GlyphClassDef.classDefs.__setitem__("a", 3), "GDEF"),
+            (
+                lambda font: setattr(font["OS/2"], "usMaxContext", 0),
+                "OS/2 usMaxContext: the candidate's is 0, where its layout tables call for 3",
+            ),
+            (lambda font: setattr(font["OS/2"], "usMaxContext", 2), "OS/2 usMaxContext"),
+        ],
+        ids=[
+            "a mark anchor",
+            "a substitute",
+            "a mark glyph set",
+            "a glyph class",
+            "the build's 0",
+            "another usMaxContext",
+        ],
+    )
+    def test_an_edit_to_mono_s_layout_is_a_difference(self, mono, tmp_path, edit, expected):
+        from fontTools.ttLib import TTFont
+
+        font = TTFont(str(mono.crate))
+        edit(font)
+        edited = tmp_path / "Edited.otf"
+        font.save(str(edited))
+        differences = compile_parity.compare(mono.reference, edited, by_name=True).differences
+        assert any(line.startswith(expected) for line in differences), differences
+
+
+def test_junior_s_feature_parts_are_what_junior_fea_writes_from():
+    """The request's Junior parts: the family's letters and cosmetic copies in its order, the registry's cosmetic and isolated sets sorted, and the `shorts` class sorted."""
+    from engine.pipeline import build_family
+
+    spec = SimpleNamespace(
+        registry=SimpleNamespace(
+            features={
+                "ss10": SimpleNamespace(overlay="isolated"),
+                "ss09": SimpleNamespace(overlay="cosmetic"),
+                "ss03": SimpleNamespace(overlay=None),
+                "ss06": SimpleNamespace(overlay="cosmetic"),
+            },
+            predicate_classes={"shorts": frozenset({"qsTea", "qsIt"})},
+        )
+    )
+    family = build_family.FamilyGlyphs(
+        {}, {"qsTea": "qsTea", "qsTea.ss06": "qsTea"}, {"ss06": {"qsTea": "qsTea.ss06"}}, {}
+    )
+    assert compile_parity.junior_features(spec, family) == {
+        "junior": {
+            "letters": [["qsTea", "qsTea"], ["qsTea.ss06", "qsTea"]],
+            "cosmetic": [["ss06", [["qsTea", "qsTea.ss06"]]]],
+            "cosmetic_sets": ["ss06", "ss09"],
+            "isolated_sets": ["ss10"],
+            "shorts": ["qsIt", "qsTea"],
+        }
+    }
+    assert compile_parity.compiled_layout(compile_parity.junior_features(spec, family), None)["compile"][
+        "features"
+    ] == compile_parity.junior_features(spec, family)
+
+
+def test_the_kern_request_names_its_fonts_and_its_text(tmp_path):
+    """`kern_request` writes the request `kern_compile.rs` specifies, and `edited_kern` moves every value half a pixel and drops the last rule pair."""
+    request = compile_parity.kern_request(
+        [tmp_path / "R.otf", tmp_path / "B.otf"], [tmp_path / "r.otf", tmp_path / "b.otf"], tmp_path / "k.fea"
+    )
+    assert request == {
+        "format": "ams-compile-kern-request/1",
+        "fonts": {
+            "regular": {"source": str(tmp_path / "R.otf"), "output": str(tmp_path / "r.otf")},
+            "bold": {"source": str(tmp_path / "B.otf"), "output": str(tmp_path / "b.otf")},
+        },
+        "kern": str(tmp_path / "k.fea"),
+    }
+    assert (
+        compile_parity.kern_request([tmp_path / "R.otf"], [tmp_path / "r.otf"], None)["fonts"]["bold"] is None
+    )
+    text = "lookup v {\n    pos [a] <0 0 -50 0>;\n} v;\n        pos @l1' lookup v @r1;\n        pos @l1' lookup v uni200C @r1;\n        pos @l2' lookup v @r2;\n        pos @l2' lookup v uni200C @r2;\n"
+    assert compile_parity.edited_kern(text) == (
+        "lookup v {\n    pos [a] <0 0 -75 0>;\n} v;\n        pos @l1' lookup v @r1;\n        pos @l1' lookup v uni200C @r1;\n"
+    )
+
+
+def test_a_kern_request_over_the_golden_senior_writes_the_whole_compile_s_fonts(tmp_path):
+    """The kern recompile through the harness's request: `senior`'s golden fonts with `senior-kern`'s kern text are `senior-kern`'s golden fonts, byte for byte."""
+    crate = compile_font.REPO_ROOT / "engine" / "build-rs"
+    golden = crate / "tests" / "golden" / "compile"
+    outputs = [tmp_path / "Regular.otf", tmp_path / "Bold.otf"]
+    request = compile_parity.kern_request(
+        [golden / "senior-Regular.otf", golden / "senior-Bold.otf"],
+        outputs,
+        crate / "tests" / "fixtures" / "compile" / "features" / "kern-edited.fea",
+    )
+    path = tmp_path / "request.json"
+    path.write_text(json.dumps(request))
+    from engine.pipeline import build_exec
+
+    build_exec.ensure_built()
+    child = compile_parity.watched([str(build_exec.BINARY), "compile", str(path)])
+    assert child.returncode == 0 and child.killed is None, child.stderr
+    for style, output in zip(("Regular", "Bold"), outputs):
+        assert output.read_bytes() == (golden / f"senior-kern-{style}.otf").read_bytes(), style
 
 
 @pytest.mark.parametrize("written", ["17.009", "17.010", "17.100", "18.000"])

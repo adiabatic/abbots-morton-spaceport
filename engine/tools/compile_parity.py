@@ -1,10 +1,10 @@
 """Hold the build crate's font compile (`ams-build compile`, `engine/build-rs/src/compile.rs`, whose module docs specify the request and the answer) to the fontTools build of the same inputs, table by table.
 
-`request_document` writes the compile request from Python's glyph records, with the layout the crate compiles from the feature files `compiled_layout` names, another font's layout copied, or none; `run_compile` runs the binary over it under the watchdog (`watched`); and `compare` reads two fonts through fontTools and returns where they differ by table and field, split into the differences the compiler intends (`Comparison.intended`) and any other (`Comparison.differences`). What it compares: the table set; the glyph order; every glyph's drawn path as a `RecordingPen` records it, its charstring width and its `hmtx` metrics; every cmap subtable's mappings, the format-14 sequences among them; every field of `head`, `hhea`, `maxp`, `OS/2` (`usMaxContext` among them) and `post` and `gasp`; the name records; the CFF's font name, its top DICT's and Private DICT's values as fontTools resolves them, and its global subroutines; and the layout tables' parsed content (`_compare_layout`), their bytes left aside, since the two serializers lay out and share objects each its own way. For GDEF that is every field as fontTools decompiles it, the glyph classes, mark attachment classes and mark glyph sets by glyph name among them. For GSUB and GPOS it is the script, language-system and feature records in their order with their indices, then every lookup's type, flag, mark filtering set and subtables in order, each subtable as fontTools parses it (`_plain`), a positioning's values and anchors among it, and for each chained-context lookup the formats of its subtables' Coverage and ClassDef tables as the bytes give them (`_context_formats`), which fontTools drops as it decompiles. So the settlement lookup's dispatch is held to `pack_gsub`'s structure exactly: the same outer and nested lookups at the same indices, the same subtables in the same order, the same rule sets, classes and coverages, and arrays where it writes arrays. A table either font holds that `COMPARED` does not name is a difference. The intended differences, as `INTENDED` lists them, each filed as intended only where the candidate holds exactly the decided value: `OS/2`'s version, 4 where the reference's is 3; `fsSelection` with bit 7 set and every other bit the reference's; the cmap's (0, 4) record, format 12 and mapping exactly what (3, 10) maps; the reference's (0, 4) name ID 19 record, whose text the candidate holds in its Windows record of name ID 19 alone, and the reference's `ltag` table, which holds the one tag `en` for that record; and `head`'s checksum adjustment, which must be the one the candidate's own bytes call for. The candidate is held to the decided values on its own too, so one that matches a reference in a field it is meant to differ in is a difference: an `OS/2` version other than 4, `fsSelection` bit 7 clear, a (3, 10) record without the (0, 4) one, any (0, 4) name record, and a wrong checksum adjustment. No difference in a layout table is intended: the two compilers' tables parse alike on the build's fonts, on the fixtures and on `pack_parity`'s generated rule sets.
+`request_document` writes the compile request from Python's glyph records (`family_entries` gives Mono's and Junior's), with the layout the crate compiles from the feature files `compiled_layout` names or from Junior's feature code's parts (`junior_features`), another font's layout copied, Departure Mono's for Mono, or none; `kern_request` writes a kern request, which recompiles the rune kern lookups of fonts the crate compiled; `run_compile` runs the binary over it under the watchdog (`watched`); and `compare` reads two fonts through fontTools and returns where they differ by table and field, split into the differences the compiler intends (`Comparison.intended`) and any other (`Comparison.differences`). What it compares: the table set; the glyph order; every glyph's drawn path as a `RecordingPen` records it, its charstring width and its `hmtx` metrics; every cmap subtable's mappings, the format-14 sequences among them; every field of `head`, `hhea`, `maxp`, `OS/2` (`usMaxContext` among them) and `post` and `gasp`; the name records; the CFF's font name, its top DICT's and Private DICT's values as fontTools resolves them, and its global subroutines; and the layout tables' parsed content (`_compare_layout`), their bytes left aside, since the two serializers lay out and share objects each its own way. For GDEF that is every field as fontTools decompiles it, the glyph classes, mark attachment classes and mark glyph sets by glyph name among them. For GSUB and GPOS it is the script, language-system and feature records in their order with their indices, then every lookup's type, flag, mark filtering set and subtables in order, each subtable as fontTools parses it (`_plain`), a positioning's values and anchors among it, and for each chained-context lookup the formats of its subtables' Coverage and ClassDef tables as the bytes give them (`_context_formats`), which fontTools drops as it decompiles. So the settlement lookup's dispatch is held to `pack_gsub`'s structure exactly: the same outer and nested lookups at the same indices, the same subtables in the same order, the same rule sets, classes and coverages, and arrays where it writes arrays. A table either font holds that `COMPARED` does not name is a difference. With `by_name`, Mono's comparison, the layout tables are compared glyph by glyph instead (`_compare_layout_by_name`): both compilers take them from Departure Mono, fontTools keeping its Coverages in Departure Mono's order and the crate sorting them into Mono's with what they index, so the two hold one mapping in two orders and Coverage formats; GDEF's glyph classes and mark glyph sets, each lookup's type, flag and mark filtering set, and each subtable's mapping from glyph to substitutes, alternates, ligatures, rules, mark classes and anchors are held equal. The intended differences, as `INTENDED` lists them, each filed as intended only where the candidate holds exactly the decided value: `OS/2`'s version, 4 where the reference's is 3; `fsSelection` with bit 7 set and every other bit the reference's; the cmap's (0, 4) record, format 12 and mapping exactly what (3, 10) maps; the reference's (0, 4) name ID 19 record, whose text the candidate holds in its Windows record of name ID 19 alone, and the reference's `ltag` table, which holds the one tag `en` for that record; `head`'s checksum adjustment, which must be the one the candidate's own bytes call for; and, in Mono's comparison, `OS/2`'s `usMaxContext`, the value fontTools' `maxCtxFont` computes over the candidate's own layout tables where the fontTools build leaves 0 (it copies Departure Mono's tables without computing it). The candidate is held to the decided values on its own too, so one that matches a reference in a field it is meant to differ in is a difference: an `OS/2` version other than 4, `fsSelection` bit 7 clear, a (3, 10) record without the (0, 4) one, any (0, 4) name record, a wrong checksum adjustment, and in Mono's comparison a `usMaxContext` other than what the candidate's tables call for. No difference in a layout table is intended: the two compilers' tables parse alike on the build's fonts, on the fixtures and on `pack_parity`'s generated rule sets.
 
 `rendering_differences` holds the two fonts' outlines equal again through another reader: HarfBuzz draws each glyph, and its filled area is sampled at the centers of a grid of a quarter pixel (25 units), so Bold's half-pixel overstrike falls between samples.
 
-The engine suite reads no live artifact (`engine/conftest.py`), so the comparison over the build is this module's command, run by hand: `uv run python -m engine.tools.compile_parity --build <dir> --out <dir>` runs the glyph chain over the build's tables with the emission (`emit_exec`, writing nothing under the build), compiles Senior Regular and Bold whole in the crate, their layout from the emission's three texts, and compares the feature file it writes with the build's `Senior.fea` byte for byte and each font with the build's; it rebuilds the fontTools fonts from the same records too (`python_reference`), which must be the build's bytes, so the inputs are the ones the build compiled. It then reads both builds' fonts back through the crate's read-back with the emission's plan, whose two summaries must be equal but for the font paths and GSUB's length in bytes, the offset budget's other figures among them, and compares their rendering. `--sweep <ams-sweep>` adds shaping, through `ams-sweep shape` in every acceptance configuration, one child at a time, its output written to a file and compared line by line: every text over the alphabet up to `--max-length` symbols (3 by default), every one- and two-code-point text over the cmap with each letter it maps followed by every ordered pair of its combining marks, and `--random` texts of 5 to 8 symbols from a seeded generator; and the pin checker over the checkout's pages (`ams-sweep check-pins`), each beside the build's font. `--junior` compiles Junior Regular and Bold the same way, their layout from `build_family.junior_fea`'s text, against a fontTools build of Junior into `--out`, with the same shaping under `--sweep`, and `--no-senior` leaves Senior out. `--measure` times a child process that compiles the same request's fonts through `compile_font.build_senior`, whole and then over its layout base, and reads its resident peak, beside the crate's compile and its `--timings`. Every child that reads a font this compiles runs under the watchdog, which kills it at `WATCHDOG_RESIDENT` resident or `WATCHDOG_SECONDS` and reports the kill as a difference. It exits 1 on any difference.
+The engine suite reads no live artifact (`engine/conftest.py`), so the comparison over the build is this module's command, run by hand: `uv run python -m engine.tools.compile_parity --build <dir> --out <dir>` runs the glyph chain over the build's tables with the emission (`emit_exec`, writing nothing under the build), compiles Senior Regular and Bold whole in the crate, their layout from the emission's three texts, and compares the feature file it writes with the build's `Senior.fea` byte for byte and each font with the build's; it rebuilds the fontTools fonts from the same records too (`python_reference`), which must be the build's bytes, so the inputs are the ones the build compiled. It then reads both builds' fonts back through the crate's read-back with the emission's plan, whose two summaries must be equal but for the font paths and GSUB's length in bytes, the offset budget's other figures among them, and compares their rendering. `--sweep <ams-sweep>` adds shaping, through `ams-sweep shape` in every acceptance configuration, one child at a time, its output written to a file and compared line by line: every text over the alphabet up to `--max-length` symbols (3 by default), every one- and two-code-point text over the cmap with each letter it maps followed by every ordered pair of its combining marks, and `--random` texts of 5 to 8 symbols from a seeded generator; and the pin checker over the checkout's pages (`ams-sweep check-pins`), each beside the build's font. `--junior` compiles Junior Regular and Bold the same way, their layout from the parts `build_family.junior_fea` writes Junior's feature code from, against a fontTools build of Junior into `--out`, the feature file the crate writes held byte for byte to the fontTools build's and the published one's (under `--site`, `site/` by default), with the same shaping under `--sweep`. `--mono` compiles Mono Regular and Bold from the same records and Departure Mono against a fontTools build of Mono and the published fonts, its layout compared glyph by glyph, and under `--sweep` shapes Mono's alphabet texts and the cmap's texts with the default features, the cmap's texts with each of Departure Mono's GSUB features on alone, and the cmap's code points, each pair of its letters, its letters with one and two marks and each letter on both sides of a middle dot under each of Departure Mono's languages (`shape_language`, through uharfbuzz, since `ams-sweep shape` takes no language). `--kern` recompiles the crate's Senior's kern lookups through a kern request with the emission's kern text, which must give the same bytes, and with that text edited (`edited_kern`), which must give the bytes of the crate's whole compile of the edited inputs and the content of the Python compile's of them, timing the recompile beside both. `--no-senior` leaves Senior out. `--measure` times a child process that compiles the same request's fonts through `compile_font.build_senior`, whole and then over its layout base, and reads its resident peak, beside the crate's compile and its `--timings`. Every child that reads a font this compiles runs under the watchdog, which kills it at `WATCHDOG_RESIDENT` resident or `WATCHDOG_SECONDS` and reports the kill as a difference. It exits 1 on any difference.
 
 `engine/test_compile_parity.py` runs the comparison over the pipeline's mini fixture compiled as the build compiles it, and `engine/tools/pack_parity.py` holds the crate's dispatch of the settlement lookup to `pack_gsub.py`'s on generated rule sets through `compare`. These modules and their tests are the parity harness of the font compiler's steps beside Python, which its cutover deletes.
 """
@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ from typing import Any, cast
 from engine.pipeline import build_exec
 from engine.tools.peak_rss import ReapedPeaks, format_gb, reap_peaks_bytes, resident_bytes
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 REQUEST_FORMAT = "ams-compile-request/1"
 ANSWER_FORMAT = "ams-compile/1"
 LAYOUT_TAGS = ("GDEF", "GSUB", "GPOS")
@@ -41,6 +43,7 @@ INTENDED = (
     "name (0, 4) record of name ID 19",
     "ltag table",
     "head checkSumAdjustment",
+    "OS/2 usMaxContext of Mono",
 )
 # The tables `compare` compares; any other table either font holds is a difference, but the reference's `ltag` as `compare` says.
 COMPARED = frozenset(
@@ -61,6 +64,20 @@ class Watched:
     seconds: float
     killed: str | None = None
 
+    def failure(self, tail: int = 600) -> str:
+        """Why the child failed, for a message: the watchdog's kill, or its exit status (a signal by name) with the end of its stderr, which a process killed from outside leaves empty."""
+        if self.killed is not None:
+            return self.killed
+        if self.returncode < 0:
+            try:
+                status = f"killed by {signal.Signals(-self.returncode).name}"
+            except ValueError:
+                status = f"killed by signal {-self.returncode}"
+        else:
+            status = f"exit {self.returncode}"
+        message = self.stderr.decode(errors="replace").strip()[-tail:]
+        return f"{status}: {message}" if message else f"{status}, with nothing on stderr"
+
 
 def watched(
     argv: Sequence[str],
@@ -69,13 +86,22 @@ def watched(
     limit_seconds: float = WATCHDOG_SECONDS,
     stdout: Path | None = None,
 ) -> Watched:
-    """Run `argv` with its resident set polled every `WATCHDOG_POLL_SECONDS`, killing the process itself at `limit_bytes` resident or after `limit_seconds`. The child is reaped only once it has exited (`peak_rss.reap_peaks_bytes`), so its own resident peak is read too. With `stdout`, the child's output goes to that file and `Watched.stdout` is empty, for an output too large to hold."""
+    """Run `argv` with its resident set polled every `WATCHDOG_POLL_SECONDS`, killing the process itself at `limit_bytes` resident or after `limit_seconds`. The child is reaped only once it has exited (`peak_rss.reap_peaks_bytes`), so its own resident peak is read too. With `stdout`, the child's output goes to that file and `Watched.stdout` is empty, for an output too large to hold. A child that is the build binary is spawned holding its relink lock shared, as `build_exec.spawn` spawns it, so a `cargo build` elsewhere cannot replace the binary while its first run is being scanned (`kernel_exec.LOCK_PATH`'s comment says why that kills the child)."""
+    import fcntl
+    from contextlib import nullcontext
+
     start = time.monotonic()
+    relink = (
+        build_exec._RelinkLock(fcntl.LOCK_SH)
+        if argv and str(argv[0]) == str(build_exec.BINARY)
+        else nullcontext()
+    )
     with (
         tempfile.TemporaryFile() if stdout is None else stdout.open("w+b") as out,
         tempfile.TemporaryFile() as err,
     ):
-        process = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+        with relink:
+            process = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=out, stderr=err)
         peak, killed = 0, None
         while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
             resident = resident_bytes(process.pid) or 0
@@ -139,13 +165,52 @@ def request_document(
     }
 
 
-def compiled_layout(features: Path | Mapping[str, Path | None] | None, fea: Path | None) -> dict[str, Any]:
-    """The request's `layout` for a layout the crate compiles: `features` is None for no Quikscript feature code, one file's path, or the emission's three texts' paths under `substitution`, `cursive` and `kern` (None for no kern text); `fea` is where the feature file is written, or None."""
-    if isinstance(features, Mapping):
-        named: Any = {key: None if path is None else str(path) for key, path in features.items()}
+def compiled_layout(features: Path | Mapping[str, Any] | None, fea: Path | None) -> dict[str, Any]:
+    """The request's `layout` for a layout the crate compiles: `features` is None for no Quikscript feature code, one file's path, the emission's three texts' paths under `substitution`, `cursive` and `kern` (None for no kern text), or Junior's parts as `junior_features` gives them; `fea` is where the feature file is written, or None."""
+    if isinstance(features, Mapping) and "junior" in features:
+        named: Any = dict(features)
+    elif isinstance(features, Mapping):
+        named = {key: None if path is None else str(path) for key, path in features.items()}
     else:
         named = None if features is None else str(features)
     return {"compile": {"features": named, "fea": None if fea is None else str(fea)}}
+
+
+def junior_features(spec: Any, family: Any) -> dict[str, Any]:
+    """The request's `features` for Junior: the parts `build_family.junior_fea` writes Junior's feature code from, which the crate writes it from with the mid-word glyphs its glyph files give."""
+    from engine.pipeline import build_family
+    from engine.pipeline.model import COSMETIC_OVERLAY
+
+    features = spec.registry.features
+    return {
+        "junior": {
+            "letters": [[glyph, letter] for glyph, letter in family.letters.items()],
+            "cosmetic": [
+                [tag, [[letter, copy] for letter, copy in pairs.items()]]
+                for tag, pairs in family.cosmetic.items()
+            ],
+            "cosmetic_sets": sorted(
+                tag for tag, info in features.items() if info.overlay == COSMETIC_OVERLAY
+            ),
+            "isolated_sets": sorted(
+                tag for tag, info in features.items() if info.overlay == build_family.ISOLATED_OVERLAY
+            ),
+            "shorts": sorted(spec.registry.predicate_classes.get(build_family.SHORTS_CLASS, frozenset())),
+        }
+    }
+
+
+def family_entries(family: Any) -> list[dict[str, Any]]:
+    """The request's `glyphs` for Mono and Junior: the records `build_family.family_glyphs` makes, each under its key."""
+    return [
+        {
+            "name": key,
+            "bitmap": list(record["bitmap"]),
+            "y_offset": record.get("y_offset", 0),
+            "advance_width": record.get("advance_width"),
+        }
+        for key, record in family.records.items()
+    ]
 
 
 def rune_feature_files(directory: Path, texts: Mapping[str, str]) -> dict[str, Path | None]:
@@ -269,8 +334,8 @@ def _checksum_adjustment(path: Path, head_offset: int) -> int:
     return (0xB1B0AFBA - total) % (1 << 32)
 
 
-def compare(reference: Path, candidate: Path) -> Comparison:
-    """Every difference between the font at `reference` (the fontTools build) and the one at `candidate` (the crate's), as the module docstring lists what is compared and what is intended. A table either font holds that `COMPARED` does not name is a difference, but `ltag` in the reference alone, as the docstring says."""
+def compare(reference: Path, candidate: Path, *, by_name: bool = False) -> Comparison:
+    """Every difference between the font at `reference` (the fontTools build) and the one at `candidate` (the crate's), as the module docstring lists what is compared and what is intended. A table either font holds that `COMPARED` does not name is a difference, but `ltag` in the reference alone, as the docstring says. With `by_name`, Mono's, the layout tables are compared glyph by glyph (`_compare_layout_by_name`)."""
     from fontTools.ttLib import TTFont
 
     found = Comparison()
@@ -323,9 +388,20 @@ def compare(reference: Path, candidate: Path) -> Comparison:
                 if ref_metric != cand_metric:
                     found.note(None, f"hmtx {name}: {ref_metric} vs {cand_metric}")
         _compare_cff(ref, cand, found)
+        max_context = None
+        if by_name and "OS/2" in cand_tags:
+            from fontTools.otlLib.maxContextCalc import maxCtxFont
+
+            max_context = maxCtxFont(cand)
+            held = cast(Any, cand["OS/2"]).usMaxContext
+            if held != max_context:
+                found.note(
+                    None,
+                    f"OS/2 usMaxContext: the candidate's is {held}, where its layout tables call for {max_context}",
+                )
         for tag in ("head", "hhea", "maxp", "OS/2", "post", "gasp"):
             if tag in ref_tags and tag in cand_tags:
-                _compare_fields(tag, _fields(ref[tag]), _fields(cand[tag]), found)
+                _compare_fields(tag, _fields(ref[tag]), _fields(cand[tag]), found, max_context)
         if "head" in cand_tags:
             held = cast(Any, cand["head"]).checkSumAdjustment
             due = _checksum_adjustment(candidate, cand_reader.tables["head"].offset)
@@ -346,7 +422,10 @@ def compare(reference: Path, candidate: Path) -> Comparison:
             _compare_names(ref, cand, found)
         for tag in LAYOUT_TAGS:
             if tag in ref_tags and tag in cand_tags and ref_reader[tag] != cand_reader[tag]:
-                _compare_layout(tag, ref, cand, ref_reader[tag], cand_reader[tag], found)
+                if by_name:
+                    _compare_layout_by_name(tag, ref, cand, found)
+                else:
+                    _compare_layout(tag, ref, cand, ref_reader[tag], cand_reader[tag], found)
     finally:
         ref.close()
         cand.close()
@@ -370,13 +449,28 @@ def _ltag_serves_name_19(ref: Any, cand: Any) -> bool:
     return sample is not None and _names(cand).get((3, 1, 0x409, 19)) == sample
 
 
-def _compare_fields(tag: str, ref: Mapping[str, Any], cand: Mapping[str, Any], found: Comparison) -> None:
+def _compare_fields(
+    tag: str,
+    ref: Mapping[str, Any],
+    cand: Mapping[str, Any],
+    found: Comparison,
+    max_context: int | None = None,
+) -> None:
+    """Every field of one table, each difference filed under its intended label where it is one. `max_context` is Mono's: the `usMaxContext` the candidate's own layout tables call for, which the candidate holds where the fontTools build leaves 0."""
     for key in sorted(set(ref) | set(cand)):
         a, b = ref.get(key), cand.get(key)
         if a == b:
             continue
         label = None
-        if tag == "head" and key == "checkSumAdjustment":
+        if (
+            tag == "OS/2"
+            and key == "usMaxContext"
+            and max_context is not None
+            and a == 0
+            and b == max_context
+        ):
+            label = "OS/2 usMaxContext of Mono"
+        elif tag == "head" and key == "checkSumAdjustment":
             label = "head checkSumAdjustment"
         elif tag == "OS/2" and key == "version" and (a, b) == (3, 4):
             label = "OS/2 version 4"
@@ -600,6 +694,112 @@ def _compare_layout(
             )
 
 
+def _by_glyph(subtable: Any) -> Any:
+    """A Departure Mono subtable as plain data keyed by glyph name: what each covered glyph maps to, the records a Coverage indexes taken with their glyph, and a Coverage that indexes nothing as its glyphs in name order, so two tables that hold the same mapping in another Coverage order are equal. A subtable of a kind Departure Mono does not hold is `_plain`."""
+    subtable.ensureDecompiled()
+    kind = type(subtable).__name__
+    if kind == "SingleSubst":
+        return (kind, dict(subtable.mapping))
+    if kind == "AlternateSubst":
+        return (kind, {glyph: list(alternates) for glyph, alternates in subtable.alternates.items()})
+    if kind == "LigatureSubst":
+        return (
+            kind,
+            {
+                glyph: [(ligature.LigGlyph, list(ligature.Component)) for ligature in ligatures]
+                for glyph, ligatures in subtable.ligatures.items()
+            },
+        )
+    if kind == "ChainContextSubst" and subtable.Format == 1:
+        return (
+            kind,
+            1,
+            {
+                glyph: _plain(rules)
+                for glyph, rules in zip(subtable.Coverage.glyphs, subtable.ChainSubRuleSet)
+            },
+        )
+    if kind == "ChainContextSubst" and subtable.Format == 3:
+        return (
+            kind,
+            3,
+            [
+                [sorted(coverage.glyphs) for coverage in coverages]
+                for coverages in (
+                    subtable.BacktrackCoverage,
+                    subtable.InputCoverage,
+                    subtable.LookAheadCoverage,
+                )
+            ],
+            _plain(subtable.SubstLookupRecord),
+        )
+    if kind == "MarkBasePos":
+        return (
+            kind,
+            subtable.ClassCount,
+            {
+                glyph: (record.Class, _plain(record.MarkAnchor))
+                for glyph, record in zip(subtable.MarkCoverage.glyphs, subtable.MarkArray.MarkRecord)
+            },
+            {
+                glyph: _plain(record.BaseAnchor)
+                for glyph, record in zip(subtable.BaseCoverage.glyphs, subtable.BaseArray.BaseRecord)
+            },
+        )
+    if kind == "MarkMarkPos":
+        return (
+            kind,
+            subtable.ClassCount,
+            {
+                glyph: (record.Class, _plain(record.MarkAnchor))
+                for glyph, record in zip(subtable.Mark1Coverage.glyphs, subtable.Mark1Array.MarkRecord)
+            },
+            {
+                glyph: _plain(record.Mark2Anchor)
+                for glyph, record in zip(subtable.Mark2Coverage.glyphs, subtable.Mark2Array.Mark2Record)
+            },
+        )
+    return _plain(subtable)
+
+
+def _compare_layout_by_name(tag: str, ref: Any, cand: Any, found: Comparison) -> None:
+    """Mono's layout tables, which both compilers take from Departure Mono: GDEF's glyph classes by glyph name and its mark glyph sets as sets, and every other GDEF field; GSUB's and GPOS's records as `_compare_layout` holds them; and every lookup's type, flag, mark filtering set and subtables, each by glyph (`_by_glyph`). fontTools keeps Departure Mono's Coverage order in Mono, out of glyph order, where the crate sorts each Coverage and takes what it indexes along, so the two are held to one mapping, not one order or one Coverage format."""
+    ref_table, cand_table = ref[tag].table, cand[tag].table
+    if tag == "GDEF":
+        a, b = _plain(ref_table), _plain(cand_table)
+        for table, plain in ((ref_table, a), (cand_table, b)):
+            sets = getattr(table, "MarkGlyphSetsDef", None)
+            if sets is not None:
+                plain[1]["MarkGlyphSetsDef"] = [sorted(coverage.glyphs) for coverage in sets.Coverage]
+        if a != b:
+            found.note(None, f"GDEF{_where(a, b)}")
+        return
+    a, b = _registrations(ref_table), _registrations(cand_table)
+    for key in a:
+        if a[key] != b[key]:
+            found.note(None, f"{tag} {key}{_where(a[key], b[key])}")
+    ref_lookups = ref_table.LookupList.Lookup if ref_table.LookupList is not None else []
+    cand_lookups = cand_table.LookupList.Lookup if cand_table.LookupList is not None else []
+    if len(ref_lookups) != len(cand_lookups):
+        found.note(None, f"{tag} lookups: {len(ref_lookups)} vs {len(cand_lookups)}")
+        return
+    for index, (ref_lookup, cand_lookup) in enumerate(zip(ref_lookups, cand_lookups)):
+        for field_name in ("LookupType", "LookupFlag", "MarkFilteringSet"):
+            x, y = getattr(ref_lookup, field_name, None), getattr(cand_lookup, field_name, None)
+            if x != y:
+                found.note(None, f"{tag} lookup {index} {field_name}: {x} vs {y}")
+        if len(ref_lookup.SubTable) != len(cand_lookup.SubTable):
+            found.note(
+                None,
+                f"{tag} lookup {index}: {len(ref_lookup.SubTable)} vs {len(cand_lookup.SubTable)} subtables",
+            )
+            continue
+        for sub, (ref_sub, cand_sub) in enumerate(zip(ref_lookup.SubTable, cand_lookup.SubTable)):
+            x, y = _by_glyph(ref_sub), _by_glyph(cand_sub)
+            if x != y:
+                found.note(None, f"{tag} lookup {index} subtable {sub}{_where(x, y)}")
+
+
 def _filled_samples(font: Any, glyph: int) -> frozenset[tuple[int, int]]:
     """The sample points (the grid of `SAMPLE_UNITS`, sampled at cell centers) a glyph's outline fills by the nonzero rule, as HarfBuzz draws it."""
     from fontTools.pens.recordingPen import RecordingPen
@@ -751,13 +951,22 @@ class Report:
         self.differences.extend(f"{what}: {line}" for line in comparison.differences)
 
 
-def _compare_child(reference: Path, candidate: Path) -> tuple[Comparison, list[str]]:
+def _compare_child(
+    reference: Path, candidate: Path, *, by_name: bool = False
+) -> tuple[Comparison, list[str]]:
     """`compare` and `rendering_differences` in a child process under the watchdog, since the candidate is a font this compiles."""
     child = watched(
-        [sys.executable, "-m", "engine.tools.compile_parity", "compare", str(reference), str(candidate)]
+        [
+            sys.executable,
+            "-m",
+            "engine.tools.compile_parity",
+            "compare-by-name" if by_name else "compare",
+            str(reference),
+            str(candidate),
+        ]
     )
     if child.returncode != 0 or child.killed:
-        failure = f"the comparison failed: {child.killed or child.stderr.decode(errors='replace')[-400:]}"
+        failure = f"the comparison failed: {child.failure()}"
         return Comparison(differences=[failure]), []
     document = json.loads(child.stdout)
     return Comparison(document["differences"], document["intended"]), document["rendering"]
@@ -863,9 +1072,7 @@ def shaping_differences(
             found.peak_resident = max(found.peak_resident, child.peak_resident)
             if child.returncode != 0 or child.killed:
                 failed = True
-                found.differences.append(
-                    f"shaping {config} over {font.name}: {child.killed or child.stderr.decode(errors='replace')[:300]}"
-                )
+                found.differences.append(f"shaping {config} over {font.name}: {child.failure()}")
         if not failed:
             differing = _differing_lines(*outputs)
             if differing:
@@ -884,9 +1091,7 @@ def pin_differences(
     for font in (reference, candidate):
         child = watched([str(sweep), "check-pins", str(root), f"--senior={font}", f"--glyph-facts={facts}"])
         if child.returncode != 0 or child.killed:
-            found.append(
-                f"pins over {font.name}: {child.killed or child.stderr.decode(errors='replace')[:300]}"
-            )
+            found.append(f"pins over {font.name}: {child.failure()}")
         outputs.append(child.stdout)
     if outputs[0] != outputs[1]:
         found.append("pins: the checker's output differs")
@@ -995,9 +1200,7 @@ def _senior(args: argparse.Namespace, report: Report) -> None:
     (out / "senior-request.json").write_text(json.dumps(compile_request) + "\n")
     ran_compile = run_compile(compile_request, timings=True)
     if ran_compile.answer is None:
-        report.differences.append(
-            f"the compile failed: {ran_compile.child.killed or ran_compile.child.stderr.decode(errors='replace')}"
-        )
+        report.differences.append(f"the compile failed: {ran_compile.child.failure()}")
         return
     child = ran_compile.child
     report.lines.append(
@@ -1041,9 +1244,7 @@ def _senior(args: argparse.Namespace, report: Report) -> None:
         request_path.write_text(json.dumps(readback_request) + "\n")
         child = watched([str(build_exec.BINARY), "readback", str(request_path)])
         if child.returncode != 0 or child.killed:
-            report.differences.append(
-                f"read-back of {name}: {child.killed or child.stderr.decode(errors='replace')}"
-            )
+            report.differences.append(f"read-back of {name}: {child.failure()}")
             continue
         answer = readback_exec.decode(child.stdout, ReapedPeaks(None, None))
         summary = json.loads(answer.summary)
@@ -1084,6 +1285,9 @@ def _senior(args: argparse.Namespace, report: Report) -> None:
         )
         report.differences.extend(found)
 
+    if args.kern:
+        _kern(args, report, compile_request, (regular, bold))
+
     if args.measure:
         python_out = out / "measure"
         python_out.mkdir(exist_ok=True)
@@ -1102,8 +1306,109 @@ def _senior(args: argparse.Namespace, report: Report) -> None:
         )
 
 
+KERN_REQUEST_FORMAT = "ams-compile-kern-request/1"
+
+
+def edited_kern(text: str) -> str:
+    """The emission's kern text edited as a kern edit would edit it: every value 25 units less (half a pixel) and the last rule pair, its rule and its rule across a ZWNJ, dropped."""
+    import re
+
+    lines = re.sub(r"<0 0 (-?\d+) 0>", lambda match: f"<0 0 {int(match.group(1)) - 25} 0>", text).splitlines()
+    rules = [at for at, line in enumerate(lines) if line.strip().startswith("pos @")]
+    for at in sorted(rules[-2:], reverse=True):
+        del lines[at]
+    return "\n".join(lines) + "\n"
+
+
+def kern_request(sources: Sequence[Path], outputs: Sequence[Path], kern: Path | None) -> dict[str, Any]:
+    """The kern request `kern_compile.rs` specifies, over `sources` (Regular, then Bold) written at `outputs`."""
+    fonts: dict[str, Any] = {"regular": None, "bold": None}
+    for style, source, output in zip(("regular", "bold"), sources, outputs):
+        fonts[style] = {"source": str(source), "output": str(output)}
+    return {"format": KERN_REQUEST_FORMAT, "fonts": fonts, "kern": None if kern is None else str(kern)}
+
+
+def _kern(
+    args: argparse.Namespace, report: Report, compile_request: Mapping[str, Any], fonts: Sequence[Path]
+) -> None:
+    """`--kern`: the kern recompile over the crate's Senior, Regular and Bold, with the emission's kern text (which must give the fonts it read, byte for byte) and with that text edited (`edited_kern`), which must give the fonts the crate's whole compile of the edited inputs gives, byte for byte, and the content of the Python compile's of them but the intended differences; with the recompile's time and resident peak beside those of the crate's whole compile and of the Python compile, whole and over its layout base."""
+    out: Path = args.out / "kern"
+    out.mkdir(parents=True, exist_ok=True)
+    texts = compile_request["layout"]["compile"]["features"]
+    if texts["kern"] is None:
+        report.differences.append("--kern: the emission wrote no kern text to recompile")
+        return
+    edited = out / "kern-edited.fea"
+    edited.write_text(edited_kern(Path(texts["kern"]).read_text()))
+    styles = ("Regular", "Bold")
+    binary = str(build_exec.BINARY)
+    for name, kern, expected in (
+        ("the same kern text", Path(texts["kern"]), list(fonts)),
+        ("the edited kern text", edited, None),
+    ):
+        outputs = [out / f"recompiled-{style}.otf" for style in styles]
+        request_path = out / "kern-request.json"
+        request_path.write_text(json.dumps(kern_request(fonts, outputs, kern)) + "\n")
+        child = watched([binary, "compile", str(request_path), "--timings"])
+        if child.returncode != 0 or child.killed:
+            report.differences.append(f"--kern with {name}: {child.failure()}")
+            return
+        report.lines.append(
+            f"the kern recompile of the crate's Senior, Regular and Bold, with {name}: {child.seconds:.3f} s, {format_gb(child.peak_resident)} GB resident ; "
+            + " ; ".join(line for line in child.stderr.decode().splitlines() if line.startswith("[t]"))
+        )
+        if expected is None:
+            whole = json.loads(json.dumps(compile_request))
+            whole["layout"]["compile"]["features"]["kern"] = str(edited)
+            whole["layout"]["compile"]["fea"] = str(out / "whole.fea")
+            expected = [out / f"whole-{style}.otf" for style in styles]
+            whole["outputs"] = {"regular": str(expected[0]), "bold": str(expected[1])}
+            ran = run_compile(whole, timings=True)
+            if ran.answer is None:
+                report.differences.append(
+                    f"--kern: the whole compile of the edited text failed: {ran.child.stderr.decode(errors='replace')}"
+                )
+                return
+            report.lines.append(
+                f"the crate's whole compile of the edited inputs: {ran.child.seconds:.2f} s, {format_gb(ran.child.peak_resident)} GB resident"
+            )
+            python_request = out / "python-request.json"
+            python_request.write_text(json.dumps(whole) + "\n")
+            python_out = out / "python"
+            python_out.mkdir(exist_ok=True)
+            python = watched(
+                [
+                    sys.executable,
+                    "-m",
+                    "engine.tools.compile_parity",
+                    "python-compile",
+                    str(python_request),
+                    str(python_out),
+                ]
+            )
+            report.lines.append(
+                f"the Python compile of the edited inputs, whole and then over its layout base: {python.stdout.decode().strip()} s after its imports, {python.seconds:.2f} s wall for the child, {format_gb(python.peak_resident)} GB resident{', ' + python.killed if python.killed else ''}"
+            )
+            for style, output in zip(styles, outputs):
+                comparison, rendered = _compare_child(python_out / f"{style}.otf", output)
+                report.compared(
+                    f"the kern recompile's Senior {style} against the Python compile of the edited inputs",
+                    comparison,
+                )
+                report.differences.extend(rendered)
+        for style, output, held in zip(styles, outputs, expected):
+            same = output.read_bytes() == Path(held).read_bytes()
+            report.lines.append(
+                f"the kern recompile with {name}, {style}: {'byte-identical to' if same else 'DIFFERENT from'} the crate's whole compile of the same inputs"
+            )
+            if not same:
+                report.differences.append(
+                    f"the kern recompile with {name}, {style}, is not the whole compile's font"
+                )
+
+
 def _junior(args: argparse.Namespace, report: Report) -> None:
-    from engine.pipeline import build_family, compile_font, spec_load
+    from engine.pipeline import build_family, spec_load
 
     out: Path = args.out / "junior"
     out.mkdir(parents=True, exist_ok=True)
@@ -1112,47 +1417,40 @@ def _junior(args: argparse.Namespace, report: Report) -> None:
     regular_ref, bold_ref = written
     spec = build_family.load_family_spec()
     family = build_family.family_glyphs(spec)
-    sources = compile_font.load_font_sources()
-    (out / "junior-code.fea").write_text(build_family.junior_fea(spec, family, sources.midword_glyphs()))
     glyph_files, names = font_data(spec_load.REPO_ROOT)
     regular, bold = out / "Junior-Regular.otf", out / "Junior-Bold.otf"
     request = request_document(
         "junior",
-        [
-            {
-                "name": key,
-                "bitmap": list(record["bitmap"]),
-                "y_offset": record.get("y_offset", 0),
-                "advance_width": record.get("advance_width"),
-            }
-            for key, record in family.records.items()
-        ],
+        family_entries(family),
         variation_sequences=family.sequences["junior"],
         glyph_files=glyph_files,
         glyph_names=names,
-        layout=compiled_layout(out / "junior-code.fea", out / "Junior.fea"),
+        layout=compiled_layout(junior_features(spec, family), out / "Junior.fea"),
         regular=regular,
         bold=bold,
     )
     (out / "junior-request.json").write_text(json.dumps(request) + "\n")
     ran = run_compile(request, timings=True)
     if ran.answer is None:
-        report.differences.append(
-            f"the Junior compile failed: {ran.child.killed or ran.child.stderr.decode(errors='replace')}"
-        )
+        report.differences.append(f"the Junior compile failed: {ran.child.failure()}")
         return
     report.lines.append(
         f"the crate's compile of Junior Regular and Bold, layout and all: {ran.child.seconds:.2f} s, {format_gb(ran.child.peak_resident)} GB resident"
     )
-    for style, ref in (("Regular", regular_ref), ("Bold", bold_ref)):
+    published = args.site / build_family.font_file_name("junior", "Regular")
+    for name, ref in (
+        ("the fontTools build's Regular", regular_ref),
+        ("the fontTools build's Bold", bold_ref),
+        ("the published Junior's", published),
+    ):
+        if not ref.with_suffix(".fea").is_file():
+            continue
         same_text = (out / "Junior.fea").read_bytes() == ref.with_suffix(".fea").read_bytes()
         report.lines.append(
-            f"the feature file of Junior against the fontTools build's {style}: {'byte-identical' if same_text else 'DIFFERENT'}"
+            f"the feature file of Junior against {name}: {'byte-identical' if same_text else 'DIFFERENT'}"
         )
         if not same_text:
-            report.differences.append(
-                f"the crate's feature file of Junior is not the fontTools build's {style}"
-            )
+            report.differences.append(f"the crate's feature file of Junior is not {name}")
     for style, ref, cand in (("Regular", regular_ref, regular), ("Bold", bold_ref, bold)):
         comparison, rendered = _compare_child(ref, cand)
         report.compared(f"the crate's Junior {style} against the fontTools build", comparison)
@@ -1162,11 +1460,177 @@ def _junior(args: argparse.Namespace, report: Report) -> None:
         _shape(report, args, "Junior", [("Regular", regular_ref, regular), ("Bold", bold_ref, bold)], spec)
 
 
+# Departure Mono, whose glyphs and layout tables Mono takes.
+DEPARTURE = REPO_ROOT / "reference" / "DepartureMono-Regular.otf"
+# The language systems Departure Mono registers under `latn`, as HarfBuzz names their languages, which `--mono --sweep` shapes under beside the default.
+MONO_LANGUAGES = ("ca", "mh", "mo", "nl", "ro")
+
+
+def shape_language(font: Path, texts: Path, language: str, output: Path) -> None:
+    """Shape each text of `texts` (`ams-sweep shape`'s input) over `font` with uharfbuzz under the Latin script and `language`, the default features on, each code point its own cluster as `ams-sweep shape` keeps it, writing `ams-sweep shape`'s output: each text's slots, `<glyph id>:<cluster>:<x advance>:<x offset>:<y offset>`, tab-separated. `ams-sweep shape` takes no language, and Departure Mono's `locl` lookups are registered under languages."""
+    import uharfbuzz as hb
+
+    face = hb.Face(hb.Blob.from_file_path(str(font)))
+    shaper = hb.Font(face)
+    with texts.open() as lines, output.open("w") as out:
+        for line in lines:
+            # The stubs uharfbuzz ships name neither `add_codepoints` nor the segment properties a buffer takes.
+            buffer = cast(Any, hb.Buffer())
+            buffer.cluster_level = hb.BufferClusterLevel.MONOTONE_CHARACTERS
+            buffer.add_codepoints([int(code, 16) for code in line.split()])
+            buffer.direction = "ltr"
+            buffer.script = "Latn"
+            buffer.language = language
+            hb.shape(shaper, buffer)
+            out.write(
+                "\t".join(
+                    f"{info.codepoint}:{info.cluster}:{position.x_advance}:{position.x_offset}:{position.y_offset}"
+                    for info, position in zip(buffer.glyph_infos, buffer.glyph_positions)
+                )
+                + "\n"
+            )
+
+
+def _mono_shape(
+    report: Report, args: argparse.Namespace, pairs: Sequence[tuple[str, Path, Path]], spec: Any
+) -> None:
+    """The `--sweep` comparisons of Mono: Mono's alphabet texts to `--max-length` and the cmap's texts with the default features, the cmap's texts with each of Departure Mono's GSUB features turned on alone, and the cmap's one-code-point texts, each pair of its letters, its letters with each mark and each pair of marks, and each letter on both sides of a middle dot (Catalan's `l·l`) under each of Departure Mono's languages (`shape_language`)."""
+    import unicodedata
+
+    from fontTools.ttLib import TTFont
+
+    out: Path = args.out / "mono"
+    alphabet = out / "alphabet-texts.txt"
+    cmap = out / "cmap-texts.txt"
+    sizes = {alphabet: _alphabet_texts(spec, alphabet, args.max_length), cmap: _cmap_texts(pairs[0][1], cmap)}
+    with TTFont(str(DEPARTURE)) as departure:
+        features = sorted({record.FeatureTag for record in departure["GSUB"].table.FeatureList.FeatureRecord})
+        codes = sorted(departure.getBestCmap() or {})
+    marked = out / "marked-texts.txt"
+    letters = [code for code in codes if unicodedata.category(chr(code)).startswith("L")]
+    marks = [code for code in codes if unicodedata.category(chr(code)) == "Mn"]
+    with marked.open("w") as texts:
+        lines = [f"{code:X}" for code in codes]
+        lines += [f"{first:X} {second:X}" for first in letters for second in letters]
+        lines += [f"{letter:X} {one:X}" for letter in letters for one in marks]
+        lines += [f"{letter:X} {one:X} {two:X}" for letter in letters for one in marks for two in marks]
+        lines += [f"{letter:X} B7 {letter:X}" for letter in letters]
+        texts.write("\n".join(lines) + "\n")
+    sizes[marked] = len(lines)
+    for style, reference, candidate in pairs:
+        for corpus, configs in ((alphabet, ["default"]), (cmap, ["default"])):
+            shaped = shaping_differences(args.sweep, reference, candidate, corpus, configs, out)
+            report.lines.append(
+                f"shaping Mono {style}, {sizes[corpus]} texts of {corpus.name} with the default features, both fonts: {len(shaped.differences)} differ; {shaped.seconds:.0f} s, the largest child {format_gb(shaped.peak_resident)} GB resident"
+            )
+            report.differences.extend(shaped.differences)
+        seconds, differing = 0.0, []
+        for feature in features:
+            outputs = [out / "shaped-reference.txt", out / "shaped-candidate.txt"]
+            failed = False
+            for font, output in zip((reference, candidate), outputs):
+                child = watched(
+                    [str(args.sweep), "shape", str(font), str(cmap), f"--features={feature}"], stdout=output
+                )
+                seconds += child.seconds
+                if child.returncode != 0 or child.killed:
+                    failed = True
+                    differing.append(f"shaping Mono {style} with {feature}: {child.failure()}")
+            if not failed and (count := _differing_lines(*outputs)):
+                differing.append(f"shaping Mono {style} with {feature}: {count} texts of {cmap.name} differ")
+        report.lines.append(
+            f"shaping Mono {style}, {sizes[cmap]} texts of {cmap.name} with each of {len(features)} features of Departure Mono's GSUB on alone, both fonts: {len(differing)} features differ; {seconds:.0f} s"
+        )
+        report.differences.extend(differing)
+        seconds, differing = 0.0, []
+        for language in MONO_LANGUAGES:
+            outputs = [out / "shaped-reference.txt", out / "shaped-candidate.txt"]
+            failed = False
+            for font, output in zip((reference, candidate), outputs):
+                child = watched(
+                    [
+                        sys.executable,
+                        "-m",
+                        "engine.tools.compile_parity",
+                        "shape-language",
+                        str(font),
+                        str(marked),
+                        language,
+                        str(output),
+                    ]
+                )
+                seconds += child.seconds
+                if child.returncode != 0 or child.killed:
+                    failed = True
+                    differing.append(f"shaping Mono {style} in {language}: {child.failure()}")
+            if not failed and (count := _differing_lines(*outputs)):
+                differing.append(f"shaping Mono {style} in {language}: {count} texts of {marked.name} differ")
+        report.lines.append(
+            f"shaping Mono {style}, {sizes[marked]} texts of {marked.name} in each of {len(MONO_LANGUAGES)} languages of Departure Mono's, both fonts: {len(differing)} languages differ; {seconds:.0f} s"
+        )
+        report.differences.extend(differing)
+    for corpus in sizes:
+        corpus.unlink(missing_ok=True)
+    for output in (out / "shaped-reference.txt", out / "shaped-candidate.txt"):
+        output.unlink(missing_ok=True)
+
+
+def _mono(args: argparse.Namespace, report: Report) -> None:
+    """Mono Regular and Bold compiled in the crate from the runes' Mono and Junior records, the glyph files and Departure Mono, against a fontTools build of the same inputs into `--out` and against the published fonts under `--site`, their layout tables compared glyph by glyph (`_compare_layout_by_name`); with `--sweep`, the shaping `_mono_shape` compares."""
+    from engine.pipeline import build_family, spec_load
+
+    out: Path = args.out / "mono"
+    out.mkdir(parents=True, exist_ok=True)
+    reference = out / "fonttools"
+    regular_ref, bold_ref = build_family.build_mono_and_junior(reference, fonts=("mono",))
+    spec = build_family.load_family_spec()
+    family = build_family.family_glyphs(spec)
+    glyph_files, names = font_data(spec_load.REPO_ROOT)
+    regular, bold = out / "Mono-Regular.otf", out / "Mono-Bold.otf"
+    request = request_document(
+        "mono",
+        family_entries(family),
+        variation_sequences=family.sequences["mono"],
+        glyph_files=glyph_files,
+        glyph_names=names,
+        layout={"departure": str(DEPARTURE)},
+        regular=regular,
+        bold=bold,
+    )
+    (out / "mono-request.json").write_text(json.dumps(request) + "\n")
+    ran = run_compile(request, timings=True)
+    if ran.answer is None:
+        report.differences.append(f"the Mono compile failed: {ran.child.failure()}")
+        return
+    report.lines.append(
+        f"the crate's compile of Mono Regular and Bold, layout and all: {ran.child.seconds:.2f} s, {format_gb(ran.child.peak_resident)} GB resident ; "
+        + " ; ".join(line for line in ran.child.stderr.decode().splitlines() if line.startswith("[t]"))
+    )
+    pairs = []
+    for style, ref, cand in (("Regular", regular_ref, regular), ("Bold", bold_ref, bold)):
+        shipped = args.site / build_family.font_file_name("mono", style)
+        if shipped.is_file():
+            same = shipped.read_bytes() == ref.read_bytes()
+            report.lines.append(
+                f"the fontTools build of Mono {style}: {'byte-identical to' if same else 'DIFFERENT from'} the published font"
+            )
+            if not same:
+                comparison, _rendered = _compare_child(shipped, cand, by_name=True)
+                report.compared(f"the crate's Mono {style} against the published font", comparison)
+        comparison, rendered = _compare_child(ref, cand, by_name=True)
+        report.compared(f"the crate's Mono {style} against the fontTools build", comparison)
+        report.lines.append(f"rendering of Mono {style}: {len(rendered)} glyphs differ")
+        report.differences.extend(rendered)
+        pairs.append((style, ref, cand))
+    if args.sweep is not None:
+        _mono_shape(report, args, pairs, spec)
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments[:1] == ["compare"] and len(arguments) == 3:
+    if arguments[:1] in (["compare"], ["compare-by-name"]) and len(arguments) == 3:
         reference, candidate = Path(arguments[1]), Path(arguments[2])
-        comparison = compare(reference, candidate)
+        comparison = compare(reference, candidate, by_name=arguments[0] == "compare-by-name")
         rendering = rendering_differences(reference, candidate)
         print(
             json.dumps(
@@ -1177,6 +1641,9 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         )
+        return 0
+    if arguments[:1] == ["shape-language"] and len(arguments) == 5:
+        shape_language(Path(arguments[1]), Path(arguments[2]), arguments[3], Path(arguments[4]))
         return 0
     if arguments[:1] == ["python-compile"] and len(arguments) == 3:
         python_compile(Path(arguments[1]), Path(arguments[2]))
@@ -1195,8 +1662,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--random", type=int, default=0, help="how many random texts of 5 to 8 symbols `--sweep` shapes too"
     )
-    parser.add_argument("--no-senior", action="store_true", help="compare Junior alone, with `--junior`")
+    parser.add_argument(
+        "--no-senior", action="store_true", help="compare Junior or Mono alone, with `--junior` or `--mono`"
+    )
+    parser.add_argument(
+        "--site",
+        type=Path,
+        default=REPO_ROOT / "site",
+        help="the published fonts the Junior feature file and the Mono fonts are held to besides a fresh fontTools build (default: site/)",
+    )
     parser.add_argument("--junior", action="store_true")
+    parser.add_argument("--mono", action="store_true")
+    parser.add_argument(
+        "--kern",
+        action="store_true",
+        help="recompile the crate's Senior's kern lookups from the emission's kern text and an edited one, against whole compiles",
+    )
     parser.add_argument("--measure", action="store_true")
     args = parser.parse_args(arguments)
     report = Report()
@@ -1204,6 +1685,8 @@ def main(argv: list[str] | None = None) -> int:
         _senior(args, report)
     if args.junior:
         _junior(args, report)
+    if args.mono:
+        _mono(args, report)
     for line in report.lines:
         print(line)
     for line in report.differences:

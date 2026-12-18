@@ -1,33 +1,36 @@
-//! `ams-build compile`: the font compile. The build compiles its fonts through the Python compile (`compile_font.build_senior` for Senior, `build_family.build_mono_and_junior` for Junior), and no build runs this subcommand. It reads the runes' glyph records from its request and the font's non-Quikscript data from the files the request names ([`crate::font_data`]), assembles the glyph order, the cmap, the outlines and the metrics ([`crate::assembly`]), writes `CFF ` ([`crate::cff_write`]) and `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `name`, `post`, `cmap` and `gasp` ([`crate::font_tables`], whose docs give every field), compiles the layout tables from the font's feature file ([`crate::latin_fea`] writes the Latin features and assembles the file, [`crate::layout`] compiles it and dispatches the settlement lookup through [`crate::pack_gsub`]), and writes Regular and, when asked, Bold, both with the one layout. `engine/tools/compile_parity.py` holds what it writes to the fontTools build of the same inputs. Mono, whose layout tables are Departure Mono's, is no variant of it.
+//! `ams-build compile`: the font compile. The build compiles its fonts through the Python compile (`compile_font.build_senior` for Senior, `build_family.build_mono_and_junior` for Mono and Junior), and no build runs this subcommand. It reads the runes' glyph records from its request and the font's non-Quikscript data from the files the request names ([`crate::font_data`]), assembles the glyph order, the cmap, the outlines and the metrics ([`crate::assembly`]), writes `CFF ` ([`crate::cff_write`]) and `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `name`, `post`, `cmap` and `gasp` ([`crate::font_tables`], whose docs give every field), compiles the layout tables from the font's feature file ([`crate::latin_fea`] writes the Latin features and assembles the file, [`crate::layout`] compiles it and dispatches the settlement lookup through [`crate::pack_gsub`]), and writes Regular and, when asked, Bold, both with the one layout. Mono bundles Departure Mono's glyphs and takes its layout tables, remapped to Mono's glyph order ([`crate::departure`]). `engine/tools/compile_parity.py` holds what it writes to the fontTools build of the same inputs.
 //!
 //! # The request
 //!
 //! `ams-build compile <request> [--timings]` reads one JSON object, [`REQUEST_FORMAT`], holding exactly these fields, no object holding a key twice:
 //!
-//! - `variant`: `senior` or `junior`.
-//! - `glyphs`: the runes' glyph records, each `{"name", "bitmap", "y_offset", "advance_width"}` (rows top first, a list of strings; an integer; an integer or null). For Senior they are the glyphs the glyph chain mints, under their own names, in the order the build hands the compile its glyph mapping (`run_build._run_glyph_chain`'s `all_glyphs`, whose values `compile_font._rune_records` keys); for Junior the records `build_family.family_glyphs` makes, each `name` its key in the glyph data.
-//! - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, as the glyph chain answers them for Senior and `build_family.FamilyGlyphs.sequences` holds them for Junior.
-//! - `glyph_files`: the glyph files to read, in the order they merge (`fingerprint.font_data_paths` less its last entry), or null for a Senior compile of runes alone, named by `compile_font.METADATA`; Junior takes a list.
+//! - `variant`: `senior`, `junior` or `mono`.
+//! - `glyphs`: the runes' glyph records, each `{"name", "bitmap", "y_offset", "advance_width"}` (rows top first, a list of strings; an integer; an integer or null). For Senior they are the glyphs the glyph chain mints, under their own names, in the order the build hands the compile its glyph mapping (`run_build._run_glyph_chain`'s `all_glyphs`, whose values `compile_font._rune_records` keys); for Mono and Junior the records `build_family.family_glyphs` makes, each `name` its key in the glyph data, which each font draws from as [`crate::assembly`] says.
+//! - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, as the glyph chain answers them for Senior and `build_family.FamilyGlyphs.sequences` holds them for Mono and Junior.
+//! - `glyph_files`: the glyph files to read, in the order they merge (`fingerprint.font_data_paths` less its last entry), or null for a Senior compile of runes alone, named by `compile_font.METADATA`; Mono and Junior take a list.
 //! - `glyph_names`: the glyph-name map, `postscript_glyph_names.yaml`, which every compile reads.
 //! - `layout`: where the layout tables come from, one of:
 //!   - null, for a font with no layout tables and a `usMaxContext` of 0;
-//!   - `{"compile": {"features", "fea"}}`, for the tables compiled from the font's feature file: the Latin features its glyph data gives, a blank line, and the Quikscript feature code `features` names, an empty part left out, and no layout tables when both are empty. `features` is null for no Quikscript feature code; a path, for one file holding it whole, as Junior's is (`build_family.junior_fea`); or `{"substitution", "cursive", "kern"}`, the paths of the emission's three texts ([`crate::emit`]), `kern` null when no pair is kerned, which are joined as `compile_font.RuneFea.text` joins them. `fea` is the path the feature file is written at, with a newline after it, as the `.fea` sidecar beside a built font holds it, or null to write none; none is written for a font with no feature text;
-//!   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`: the parity harness's hybrid, a font whose layout another compiler made.
+//!   - `{"compile": {"features", "fea"}}`, for the tables compiled from the font's feature file: the Latin features its glyph data gives, a blank line, and the Quikscript feature code `features` names, an empty part left out, and no layout tables when both are empty. `features` is null for no Quikscript feature code; a path, for one file holding it whole; `{"substitution", "cursive", "kern"}`, the paths of the emission's three texts ([`crate::emit`]), `kern` null when no pair is kerned, which are joined as `compile_font.RuneFea.text` joins them; or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "shorts"}}`, the parts Junior's feature code is written from ([`crate::junior`]), which it writes with the mid-word glyphs its glyph files give: `letters` each Junior Quikscript glyph and the letter it draws, `[[glyph, letter], …]` in `FamilyGlyphs.letters`' order; `cosmetic` each cosmetic set's substitutions, `[[set, [[letter, copy], …]], …]`; `cosmetic_sets` and `isolated_sets` the registry's features whose `overlay` is `cosmetic` and `isolated`; and `shorts` the runes of the `shorts` predicate class. `fea` is the path the feature file is written at, with a newline after it, as the `.fea` sidecar beside a built font holds it, or null to write none; none is written for a font with no feature text;
+//!   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`: the parity harness's hybrid, a font whose layout another compiler made;
+//!   - `{"departure": <font>}`, Mono's and only Mono's: the font at that path is Departure Mono, whose glyphs Mono bundles and whose GDEF, GSUB and GPOS it takes remapped to its own glyph order ([`crate::departure`]), with the `usMaxContext` the remapped tables give, where the Python compile leaves 0.
 //!
 //!   Regular and Bold take the same layout, as a Python build hands Bold Regular's.
 //! - `outputs`: `{"regular": <path>, "bold": <path> or null}`, two different paths, neither the feature file's.
 //!
 //! The Quikscript feature code reaches the compile as files here. A caller that holds the emission's texts in this process hands them over in memory instead ([`compile_with`] takes a [`Quikscript`]), and the request's `features` is then not read.
 //!
+//! A request whose `format` is [`crate::kern_compile::KERN_REQUEST_FORMAT`] is a kern request instead: it names fonts this compile wrote and a new rune kern text, and the fonts are written again with their rune kern lookups recompiled from that text and every other table as it stands ([`crate::kern_compile`], whose docs give the request, what it keeps and its refusals). Its answer is this one's.
+//!
 //! # What it writes
 //!
-//! Every font is assembled and written in memory before any file is written, so a run that fails writes nothing. Then Regular, then Bold, then the feature file, each unless the file at its path holds the same bytes already, which leaves it in place, as `font_assembly._write_if_changed` does. The same request writes the same bytes on every run: no clock, no hash map's order reaches them.
+//! Every font is assembled and written in memory before any file is written, so a run that fails writes nothing. Then the paths of Regular, Bold and the feature file are checked: each names a regular file or one still to be made in a directory that exists, and no two name one file, whatever their spelling (a hard link, or `X.otf` and `x.otf` on a case-insensitive file system). Each is then written to a temporary file of its own beside its path, unless the file at its path holds the same bytes already, which leaves it in place, as `font_assembly._write_if_changed` does; once every write has succeeded each is renamed over its path, so a path holds its old bytes or its new ones whole whatever stops the run, and a run refused by the checks or by a write replaces nothing. Only a file system that changes under the run can fail a rename after some have been made ([`write_files`]). The same request writes the same bytes on every run: no clock, no hash map's order reaches them.
 //!
 //! The Python compile keeps a layout base beside Senior (`Senior-Regular.layout-base.json`), so that a compile after a kern edit takes GDEF and GSUB from the font on disk and compiles GPOS alone. This compile keeps none: it compiles the layout whole on every run, which on the shipped font takes a small part of the Python compile's time (`engine/tools/compile_parity.py --measure` reports both, and the Python compile's time over its layout base).
 //!
 //! # The answer
 //!
-//! One line of compact JSON on stdout, `{"format": "ams-compile/1", "fonts": [...]}` ([`ANSWER_FORMAT`]), one entry per font written, Regular first: `{"style", "path", "glyphs", "bytes", "tables"}`, `tables` each table's `[tag, length]` in file order. A warning of the feature compiler goes to stderr as a `[warn] the feature text: …` line. With `--timings`, `[t] <stage> <secs>s` lines go to stderr after it, in the format `engine/tools/console.py` defines, to the millisecond: `compile_read` (the request, the glyph files and the feature files), `compile_assembly`, then for a layout it compiles `compile_feature_text` (the Latin features and the feature file), `compile_features` (the feature compiler), `compile_pack` (the dispatch and `usMaxContext`, with what the dispatch wrote after it: the lookups dispatched, their nested lookups, the rules their buckets hold, and the pieces, format-2 subtables and rules kept whole the outer and nested lookups hold) and `compile_layout_write` (the layout tables' serializer), then `compile_write` and `compile_total`.
+//! One line of compact JSON on stdout, `{"format": "ams-compile/1", "fonts": [...]}` ([`ANSWER_FORMAT`]), one entry per font written, Regular first: `{"style", "path", "glyphs", "bytes", "tables"}`, `tables` each table's `[tag, length]` in file order. A warning of the feature compiler goes to stderr as a `[warn] the feature text: …` line. With `--timings`, `[t] <stage> <secs>s` lines go to stderr after it, in the format `engine/tools/console.py` defines, to the millisecond: `compile_read` (the request, the glyph files, the feature files and Departure Mono), `compile_assembly`, then for Mono `compile_departure` (Departure Mono's layout tables remapped and serialized), for a layout it compiles `compile_feature_text` (the Latin features and the feature file), `compile_features` (the feature compiler), `compile_pack` (the dispatch and `usMaxContext`, with what the dispatch wrote after it: the lookups dispatched, their nested lookups, the rules their buckets hold, and the pieces, format-2 subtables and rules kept whole the outer and nested lookups hold) and `compile_layout_write` (the layout tables' serializer), then `compile_write` and `compile_total`.
 //!
 //! # Errors
 //!
@@ -41,9 +44,12 @@ use serde_json::Value;
 use write_fonts::types::Tag;
 
 use crate::assembly::{self, RuneGlyph, Variant};
+use crate::departure;
 use crate::font_data::{self, FontSources};
 use crate::font_tables::{self, FontSpec, LAYOUT_TAGS, Layout};
 use crate::glyph_chain::{object, shape};
+use crate::junior::{self, JuniorCode};
+use crate::kern_compile;
 use crate::latin_fea;
 use crate::layout;
 
@@ -66,6 +72,13 @@ const GLYPH_FIELDS: &[&str] = &["name", "bitmap", "y_offset", "advance_width"];
 const OUTPUT_FIELDS: &[&str] = &["regular", "bold"];
 const COMPILE_FIELDS: &[&str] = &["features", "fea"];
 const RUNE_FEATURE_FIELDS: &[&str] = &["substitution", "cursive", "kern"];
+const JUNIOR_FIELDS: &[&str] = &[
+    "letters",
+    "cosmetic",
+    "cosmetic_sets",
+    "isolated_sets",
+    "shorts",
+];
 
 /// The files a request names for the Quikscript feature code of a layout it compiles.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +93,8 @@ pub enum FeatureFiles {
         cursive: String,
         kern: Option<String>,
     },
+    /// No file: Junior's feature code, written from its parts ([`crate::junior`]).
+    Junior(JuniorCode),
 }
 
 /// The Quikscript feature code a font compiles after its Latin features, in memory: what [`FeatureFiles`] names, read, or what the emission holds when it hands its texts to the compile in one process.
@@ -95,13 +110,16 @@ pub enum Quikscript {
         cursive: String,
         kern: String,
     },
+    /// Junior's feature code from its parts ([`crate::junior`]), written once the glyph files give the mid-word glyphs.
+    Junior(JuniorCode),
 }
 
 impl Quikscript {
-    /// The code as one text (`compile_font.RuneFea.text` for the emission's three: the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it), or `None` for none.
-    pub fn text(&self) -> Option<String> {
+    /// The code as one text (`compile_font.RuneFea.text` for the emission's three: the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; Junior's written with the mid-word glyphs `midword`), or `None` for none.
+    pub fn text(&self, midword: &[String]) -> Option<String> {
         match self {
             Quikscript::None => None,
+            Quikscript::Junior(code) => Some(junior::feature_code(code, midword)),
             Quikscript::Text(text) => Some(text.clone()),
             Quikscript::Rune {
                 substitution,
@@ -136,6 +154,7 @@ impl FeatureFiles {
                 cursive: read(cursive)?,
                 kern: kern.as_deref().map(read).transpose()?.unwrap_or_default(),
             },
+            FeatureFiles::Junior(code) => Quikscript::Junior(code.clone()),
         })
     }
 }
@@ -152,6 +171,8 @@ pub enum LayoutSource {
         features: FeatureFiles,
         fea: Option<String>,
     },
+    /// Mono's: Departure Mono at this path, whose glyphs Mono bundles and whose layout tables it takes remapped ([`crate::departure`]).
+    Departure(String),
 }
 
 /// One parsed request.
@@ -213,9 +234,10 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
     let variant = match text(&top["variant"], "variant")? {
         "senior" => Variant::Senior,
         "junior" => Variant::Junior,
+        "mono" => Variant::Mono,
         other => {
             return Err(format!(
-                "variant is {other:?}, not \"senior\" or \"junior\""
+                "variant is {other:?}, not \"senior\", \"junior\" or \"mono\""
             ));
         }
     };
@@ -277,8 +299,11 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
                 .collect::<Result<Vec<_>, _>>()?,
         ),
     };
-    if variant == Variant::Junior && glyph_files.is_none() {
-        return Err("a junior compile names its glyph files".to_owned());
+    if variant != Variant::Senior && glyph_files.is_none() {
+        return Err(format!(
+            "a {} compile names its glyph files",
+            variant.label()
+        ));
     }
     let layout = match &top["layout"] {
         Value::Null => LayoutSource::None,
@@ -291,6 +316,20 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
             let features = match &compile["features"] {
                 Value::Null => FeatureFiles::None,
                 Value::String(path) => FeatureFiles::Text(path.clone()),
+                Value::Object(fields) if fields.contains_key("junior") => {
+                    if variant != Variant::Junior {
+                        return Err(format!(
+                            "layout.compile.features names Junior's feature code for a {} compile",
+                            variant.label()
+                        ));
+                    }
+                    let junior = &object(
+                        &compile["features"],
+                        "layout.compile.features",
+                        &["junior"],
+                    )?["junior"];
+                    FeatureFiles::Junior(junior_code(junior)?)
+                }
                 features => {
                     let what = "layout.compile.features";
                     let parts = object(features, what, RUNE_FEATURE_FIELDS)?;
@@ -314,10 +353,22 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
             };
             LayoutSource::Compile { features, fea }
         }
+        Value::Object(fields) if fields.contains_key("departure") => LayoutSource::Departure(
+            text(
+                &object(&top["layout"], "layout", &["departure"])?["departure"],
+                "layout.departure",
+            )?
+            .to_owned(),
+        ),
         layout => LayoutSource::Copy(
             text(&object(layout, "layout", &["copy"])?["copy"], "layout.copy")?.to_owned(),
         ),
     };
+    if (variant == Variant::Mono) != matches!(layout, LayoutSource::Departure(_)) {
+        return Err(
+            "a mono compile takes its layout from Departure Mono (`layout.departure`), and no other compile does".to_owned(),
+        );
+    }
     let outputs = object(&top["outputs"], "outputs", OUTPUT_FIELDS)?;
     let regular = text(&outputs["regular"], "outputs.regular")?.to_owned();
     let bold = match &outputs["bold"] {
@@ -341,6 +392,51 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         layout,
         regular,
         bold,
+    })
+}
+
+/// The pairs a list of two-string lists holds, in order.
+fn string_pairs(value: &Value, what: &str) -> Result<Vec<(String, String)>, String> {
+    list(value, what)?
+        .iter()
+        .map(|pair| match list(pair, what)? {
+            [a, b] => Ok((text(a, what)?.to_owned(), text(b, what)?.to_owned())),
+            _ => Err(format!(
+                "{what} holds an entry other than a pair of strings"
+            )),
+        })
+        .collect()
+}
+
+fn strings(value: &Value, what: &str) -> Result<Vec<String>, String> {
+    list(value, what)?
+        .iter()
+        .map(|item| text(item, what).map(str::to_owned))
+        .collect()
+}
+
+/// A request's `layout.compile.features.junior` ([`JuniorCode`]'s fields; the module docs).
+fn junior_code(value: &Value) -> Result<JuniorCode, String> {
+    let what = "layout.compile.features.junior";
+    let fields = object(value, what, JUNIOR_FIELDS)?;
+    let mut cosmetic = Vec::new();
+    for entry in list(&fields["cosmetic"], &format!("{what}.cosmetic"))? {
+        let [tag, pairs] = list(entry, &format!("{what}.cosmetic"))? else {
+            return Err(format!(
+                "{what}.cosmetic holds an entry other than [set, pairs]"
+            ));
+        };
+        cosmetic.push((
+            text(tag, &format!("{what}.cosmetic"))?.to_owned(),
+            string_pairs(pairs, &format!("{what}.cosmetic"))?,
+        ));
+    }
+    Ok(JuniorCode {
+        letters: string_pairs(&fields["letters"], &format!("{what}.letters"))?,
+        cosmetic,
+        cosmetic_sets: strings(&fields["cosmetic_sets"], &format!("{what}.cosmetic_sets"))?,
+        isolated_sets: strings(&fields["isolated_sets"], &format!("{what}.isolated_sets"))?,
+        shorts: strings(&fields["shorts"], &format!("{what}.shorts"))?,
     })
 }
 
@@ -440,9 +536,15 @@ pub struct Timings {
 }
 
 impl Timings {
-    fn record(&mut self, label: &'static str, since: Instant) {
+    /// Records a stage that began at `since` and ends now.
+    pub fn record(&mut self, label: &'static str, since: Instant) {
         self.lines
             .push((label, since.elapsed().as_secs_f64(), String::new()));
+    }
+
+    /// Records a stage of `seconds` measured elsewhere.
+    pub fn push(&mut self, label: &'static str, seconds: f64) {
+        self.lines.push((label, seconds, String::new()));
     }
 
     /// The `[t] <stage> <secs>s` lines, to the millisecond: most stages of a compile take less than a tenth of a second.
@@ -517,6 +619,16 @@ pub fn compile_with(
         LayoutSource::Copy(path) => Some(copy_layout(path)?),
         _ => None,
     };
+    let departure = match &request.layout {
+        LayoutSource::Departure(path) => {
+            let metadata = sources
+                .as_ref()
+                .map(|sources| &sources.metadata)
+                .ok_or("a mono compile names its glyph files")?;
+            Some(departure::read(path, metadata.pixel_size)?)
+        }
+        _ => None,
+    };
     timings.record("compile_read", start);
 
     let assembling = Instant::now();
@@ -532,6 +644,7 @@ pub fn compile_with(
             sources.as_ref(),
             &names,
             bold,
+            departure.as_ref(),
         )?);
     }
     timings.record("compile_assembly", assembling);
@@ -548,7 +661,14 @@ pub fn compile_with(
                 sources.as_ref().map(|sources| &sources.kerning),
                 metadata.pixel_size,
             )?;
-            let text = latin_fea::assemble(&latin, quikscript.text().as_deref());
+            let midword = match quikscript {
+                Quikscript::Junior(_) => sources
+                    .as_ref()
+                    .map(|sources| junior::midword_glyphs(sources, &names))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let text = latin_fea::assemble(&latin, quikscript.text(&midword).as_deref());
             timings.record("compile_feature_text", featuring);
             match text {
                 None => Layout::default(),
@@ -579,6 +699,20 @@ pub fn compile_with(
                     compiled.layout
                 }
             }
+        }
+        (LayoutSource::Departure(_), _) => {
+            let remapping = Instant::now();
+            let order: Vec<&str> = assembled[0]
+                .glyphs
+                .iter()
+                .map(|glyph| glyph.name.as_str())
+                .collect();
+            let layout = departure
+                .as_ref()
+                .expect("read with the request")
+                .layout(&order)?;
+            timings.record("compile_departure", remapping);
+            layout
         }
         (_, Some(copied)) => copied,
         (_, None) => Layout::default(),
@@ -611,14 +745,90 @@ pub fn compile_with(
     })
 }
 
-/// Writes `bytes` to `path` unless the file there holds them already.
-pub fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
-    if std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
-        && std::fs::read(path).is_ok_and(|held| held == bytes)
-    {
-        return Ok(());
+/// The temporary file an output is written to before it is renamed over its path: beside the path, named for it, this process and the output's place among the run's outputs (`index`), so no two outputs of one run share one.
+fn staging_path(path: &str, index: usize) -> std::path::PathBuf {
+    let path = std::path::Path::new(path);
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    path.with_file_name(format!(
+        ".{name}.ams-build-{}-{index}.tmp",
+        std::process::id()
+    ))
+}
+
+/// The file an output names, for telling two outputs that are one file apart whatever their spelling: a file that exists by its device and inode, and one still to be made by its directory's device and inode and its name case-folded, since a case-insensitive file system holds `X.otf` and `x.otf` as one file (on a case-sensitive one this takes two new files that differ only in case for one, and refuses them).
+#[derive(PartialEq, Eq)]
+enum Identity {
+    Existing(u64, u64),
+    New(u64, u64, String),
+}
+
+/// The [`Identity`] of the file at `path`, or why it cannot be written: a path that exists and is not a regular file (a directory, a symbolic link), or whose directory does not exist.
+fn identity(path: &str) -> Result<Identity, String> {
+    use std::os::unix::fs::MetadataExt;
+    let target = std::path::Path::new(path);
+    match std::fs::symlink_metadata(target) {
+        Ok(meta) if meta.file_type().is_file() => Ok(Identity::Existing(meta.dev(), meta.ino())),
+        Ok(_) => Err(format!("{path} is not a regular file")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let name = target
+                .file_name()
+                .ok_or_else(|| format!("{path} names no file"))?
+                .to_string_lossy()
+                .to_lowercase();
+            let directory = target
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."));
+            let meta = std::fs::metadata(directory).map_err(|error| format!("{path}: {error}"))?;
+            if !meta.is_dir() {
+                return Err(format!(
+                    "{path}: {} is not a directory",
+                    directory.display()
+                ));
+            }
+            Ok(Identity::New(meta.dev(), meta.ino(), name))
+        }
+        Err(error) => Err(format!("{path}: {error}")),
     }
-    std::fs::write(path, bytes).map_err(|error| format!("{path}: {error}"))
+}
+
+/// Writes each file whose bytes the file at its path does not hold already, as `font_assembly._write_if_changed` leaves a file that does, replacing every one or none. Before anything is written, every path must name a regular file or a file still to be made in a directory that exists, and no two paths may name one file ([`identity`]); a run that fails these replaces nothing. Then each file is written to a temporary file of its own beside its path ([`staging_path`]), and once every write has succeeded each is renamed over its path, so each path holds its old bytes or its new ones whole whatever stops the run. A write that fails removes the temporary files written and replaces nothing. After the checks, a rename fails only when the file system changes under the run (a path made a directory, a directory removed); the renames before it stand, and the temporary files left are removed.
+pub fn write_files(files: &[(&str, &[u8])]) -> Result<(), String> {
+    let mut seen: Vec<(Identity, &str)> = Vec::new();
+    for (path, _) in files {
+        let found = identity(path)?;
+        if let Some((_, other)) = seen.iter().find(|(known, _)| *known == found) {
+            return Err(format!("{other} and {path} name one file"));
+        }
+        seen.push((found, path));
+    }
+    let mut staged: Vec<(std::path::PathBuf, &str)> = Vec::new();
+    let remove = |staged: &[(std::path::PathBuf, &str)]| {
+        for (temporary, _) in staged {
+            let _ = std::fs::remove_file(temporary);
+        }
+    };
+    for (index, (path, bytes)) in files.iter().enumerate() {
+        if std::fs::read(path).is_ok_and(|held| held == *bytes) {
+            continue;
+        }
+        let temporary = staging_path(path, index);
+        if let Err(error) = std::fs::write(&temporary, bytes) {
+            remove(&staged);
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!("{path}: {error}"));
+        }
+        staged.push((temporary, path));
+    }
+    for (at, (temporary, path)) in staged.iter().enumerate() {
+        if let Err(error) = std::fs::rename(temporary, path) {
+            remove(&staged[at..]);
+            return Err(format!("{path}: {error}"));
+        }
+    }
+    Ok(())
 }
 
 /// The answer line for the fonts written.
@@ -649,20 +859,42 @@ pub struct Ran {
     pub warnings: Vec<String>,
 }
 
-/// Runs a request: compiles the fonts, writes them and the feature file the request names, and returns the answer line.
+/// Runs a request: compiles the fonts, writes them and the feature file the request names, and returns the answer line. A kern request ([`crate::kern_compile`]) recompiles the fonts it names instead.
 pub fn run(request_path: &str, timings: &mut Timings) -> Result<Ran, String> {
     let start = Instant::now();
-    let request = parse_request(
-        &std::fs::read_to_string(request_path)
-            .map_err(|error| format!("{request_path}: {error}"))?,
-    )?;
+    let input = std::fs::read_to_string(request_path)
+        .map_err(|error| format!("{request_path}: {error}"))?;
+    let format = serde_json::from_str::<Value>(&input)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("format")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    if format.as_deref() == Some(kern_compile::KERN_REQUEST_FORMAT) {
+        unique_keys(&input).map_err(|error| {
+            format!(
+                "not an {} request: {error}",
+                kern_compile::KERN_REQUEST_FORMAT
+            )
+        })?;
+        return Ok(Ran {
+            answer: kern_compile::run(&input, timings, start)?,
+            warnings: Vec::new(),
+        });
+    }
+    let request = parse_request(&input)?;
     let compiled = compile(&request, timings)?;
-    for font in &compiled.fonts {
-        write_bytes(&font.path, &font.bytes)?;
-    }
+    let mut files: Vec<(&str, &[u8])> = compiled
+        .fonts
+        .iter()
+        .map(|font| (font.path.as_str(), font.bytes.as_slice()))
+        .collect();
     if let Some((path, text)) = &compiled.fea {
-        write_bytes(path, text.as_bytes())?;
+        files.push((path.as_str(), text.as_bytes()));
     }
+    write_files(&files)?;
     timings.record("compile_total", start);
     Ok(Ran {
         answer: answer(&compiled.fonts),
@@ -749,6 +981,43 @@ mod tests {
         );
     }
 
+    /// Junior's feature code's parts read into their fields, in their order, and a Mono request names Departure Mono.
+    #[test]
+    fn a_junior_request_names_its_parts_and_a_mono_request_departure_mono() {
+        let mut value = request();
+        value["variant"] = "junior".into();
+        value["glyph_files"] = serde_json::json!(["g.yaml"]);
+        value["layout"] = serde_json::json!({"compile": {"features": {"junior": {
+            "letters": [["qsTea.half", "qsTea"], ["qsTea", "qsTea"]],
+            "cosmetic": [["ss06", [["qsTea", "qsTea.ss06"]]]],
+            "cosmetic_sets": ["ss06"],
+            "isolated_sets": ["ss10"],
+            "shorts": ["qsTea"],
+        }}, "fea": "J.fea"}});
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(
+            parse_request(&value.to_string()).unwrap().layout,
+            LayoutSource::Compile {
+                features: FeatureFiles::Junior(JuniorCode {
+                    letters: vec![pair("qsTea.half", "qsTea"), pair("qsTea", "qsTea")],
+                    cosmetic: vec![("ss06".to_owned(), vec![pair("qsTea", "qsTea.ss06")])],
+                    cosmetic_sets: vec!["ss06".to_owned()],
+                    isolated_sets: vec!["ss10".to_owned()],
+                    shorts: vec!["qsTea".to_owned()],
+                }),
+                fea: Some("J.fea".to_owned()),
+            }
+        );
+        value["variant"] = "mono".into();
+        value["layout"] = serde_json::json!({"departure": "reference/DepartureMono-Regular.otf"});
+        let parsed = parse_request(&value.to_string()).unwrap();
+        assert_eq!(parsed.variant, Variant::Mono);
+        assert_eq!(
+            parsed.layout,
+            LayoutSource::Departure("reference/DepartureMono-Regular.otf".to_owned())
+        );
+    }
+
     /// The emission's three texts join as `compile_font.RuneFea.text` joins them: a newline between the substitution and the cursive text whatever they hold, and the kern text after another only when it is not empty.
     #[test]
     fn the_rune_feature_text_is_its_three_texts_joined() {
@@ -757,13 +1026,13 @@ mod tests {
             cursive: "c\n".to_owned(),
             kern: kern.to_owned(),
         };
-        assert_eq!(rune("k\n").text().as_deref(), Some("s\n\nc\n\nk\n"));
-        assert_eq!(rune("").text().as_deref(), Some("s\n\nc\n"));
+        assert_eq!(rune("k\n").text(&[]).as_deref(), Some("s\n\nc\n\nk\n"));
+        assert_eq!(rune("").text(&[]).as_deref(), Some("s\n\nc\n"));
         assert_eq!(
-            Quikscript::Text("t".to_owned()).text().as_deref(),
+            Quikscript::Text("t".to_owned()).text(&[]).as_deref(),
             Some("t")
         );
-        assert_eq!(Quikscript::None.text(), None);
+        assert_eq!(Quikscript::None.text(&[]), None);
     }
 
     #[test]
@@ -775,8 +1044,8 @@ mod tests {
         };
         assert!(refused(&|value| value["format"] = "x".into()).contains("its format is \"x\""));
         assert!(
-            refused(&|value| value["variant"] = "mono".into())
-                .contains("not \"senior\" or \"junior\"")
+            refused(&|value| value["variant"] = "sans".into())
+                .contains("not \"senior\", \"junior\" or \"mono\"")
         );
         assert!(
             refused(&|value| value["glyphs"][0]["y_offset"] = true.into())
@@ -827,6 +1096,31 @@ mod tests {
             refused(&|value| value["layout"] =
                 serde_json::json!({"compile": {"features": null, "fea": null}, "copy": "f.otf"}))
             .contains("holds the fields")
+        );
+        let mono = "a mono compile takes its layout from Departure Mono (`layout.departure`), and no other compile does";
+        assert_eq!(
+            refused(&|value| {
+                value["variant"] = "mono".into();
+                value["glyph_files"] = serde_json::json!(["g.yaml"]);
+            }),
+            mono
+        );
+        assert_eq!(
+            refused(&|value| value["layout"] = serde_json::json!({"departure": "d.otf"})),
+            mono
+        );
+        assert_eq!(
+            refused(&|value| {
+                value["variant"] = "mono".into();
+                value["layout"] = serde_json::json!({"departure": "d.otf"});
+            }),
+            "a mono compile names its glyph files"
+        );
+        assert_eq!(
+            refused(&|value| value["layout"] = serde_json::json!(
+                {"compile": {"features": {"junior": {"letters": [], "cosmetic": [], "cosmetic_sets": [], "isolated_sets": [], "shorts": []}}, "fea": null}}
+            )),
+            "layout.compile.features names Junior's feature code for a senior compile"
         );
         let twice = request().to_string().replacen(
             "\"variant\":\"senior\"",

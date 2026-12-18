@@ -2,7 +2,7 @@
 //!
 //! # The compile
 //!
-//! The feature text is compiled whole, in one pass, against the glyph names in glyph order: parsed, validated and compiled by `fea-rs` into write-fonts' owned tables. On the shipped font's feature text it builds the lookups feaLib builds, each of the same type and, but in the settlement lookup as compiled, the same subtables; `engine/tools/compile_parity.py` holds the tables to the Python compile's as fontTools parses them. One difference in what the two compilers hand the dispatch is known: `fea-rs` merges a chained rule into the rule before it when the two have one input slot and the same backtrack, lookahead and lookups, as the union of their input glyphs, so a rule that repeats the rule before it on the same input glyph is dropped, where feaLib keeps it. Such a rule can never match, and the emitter writes none, since it folds the rows of one input and one context into one. It is one file: an `include` is refused, and so is a statement that gives a table other than GDEF, GSUB and GPOS anything to hold (a `table` block for `head`, `hhea`, `vhea`, `OS/2`, `name`, `BASE` or `STAT`, and a `featureNames` or `cvParameters` block, whose names are `name` records), since this compile writes those tables from the font's own data ([`crate::font_tables`]). The feature compiler's warnings, a glyph class defined twice among them, do not stop the compile; each is returned on one line, by its place in the feature file as an error is. A font with no feature text has no layout tables. The Python compile builds GDEF and GSUB from one text and GPOS from another (`compile_font.RuneFea`), so that a kern edit recompiles GPOS alone over a kept GDEF and GSUB; this compile takes the whole text in one pass, fast enough to need no kept tables, and so a GPOS lookup may use a mark filtering set, which that split refuses.
+//! The feature text is compiled whole, in one pass, against the glyph names in glyph order: parsed, validated and compiled by `fea-rs` into write-fonts' owned tables. On the shipped font's feature text it builds the lookups feaLib builds, each of the same type and, but in the settlement lookup as compiled, the same subtables; `engine/tools/compile_parity.py` holds the tables to the Python compile's as fontTools parses them. One difference in what the two compilers hand the dispatch is known: `fea-rs` merges a chained rule into the rule before it when the two have one input slot and the same backtrack, lookahead and lookups, as the union of their input glyphs, so a rule that repeats the rule before it on the same input glyph is dropped, where feaLib keeps it. Such a rule can never match, and the emitter writes none, since it folds the rows of one input and one context into one. Merged rules are fewer subtables, so a chained lookup at exactly the dispatch's subtable minimum ([`pack_gsub::MIN_SUBTABLES`]) as feaLib compiles it can fall under that minimum as `fea-rs` compiles it, and is then written as compiled where the Python compile dispatches it: the two shape the same, and the settlement lookup lies far above the minimum. It is one file: an `include` is refused, and so is a statement that gives a table other than GDEF, GSUB and GPOS anything to hold (a `table` block for `head`, `hhea`, `vhea`, `OS/2`, `name`, `BASE` or `STAT`, and a `featureNames` or `cvParameters` block, whose names are `name` records), since this compile writes those tables from the font's own data ([`crate::font_tables`]). The feature compiler's warnings, a glyph class defined twice among them, do not stop the compile; each is returned on one line, by its place in the feature file as an error is. A font with no feature text has no layout tables. The parse, the validation, the checks and the feature compiler are [`front_end`], which a kern recompile ([`crate::kern_compile`]) runs over a kern text alone. The Python compile builds GDEF and GSUB from one text and GPOS from another (`compile_font.RuneFea`), so that a kern edit recompiles GPOS alone over a kept GDEF and GSUB; this compile takes the whole text in one pass, fast enough to need no kept tables, and so a GPOS lookup may use a mark filtering set, which that split refuses.
 //!
 //! # The dispatch
 //!
@@ -14,7 +14,7 @@
 //!
 //! # Refusals
 //!
-//! Each is one line. A feature text that does not parse, validate or compile names the first error by its line and column in the feature file, which the `.fea` sidecar of a compile that succeeds holds, with the token there, that line's text and the compiler's message, and counts the others. A glyph class that holds no glyph (`[]`) is refused the same way before the compile: feaLib refuses one in a positioning rule and in a contextual rule, `fea-rs` compiles it into a lookup that matches nothing, and no emitter of this project writes one. A [`pack_gsub::PackError`] is given as it stands, and a table the serializer cannot write names the table.
+//! Each is one line. A feature text that does not parse, validate or compile names the first error by its line and column in the feature file, which the `.fea` sidecar of a compile that succeeds holds, with the token there, that line's text and the compiler's message, and counts the others. Before the compile, the feature text on which `fea-rs` and feaLib compile differently with neither raising an error is refused the same way, by the statement that makes the difference ([`crate::fea_guard`], whose docs say how each was found): a `subtable;` break in a pair-positioning lookup; a glyph substituted, given alternates or positioned a second time in one lookup, or put a second time in one mark class; a lookup reference while a lookup of its block's rules is open; a rule after a `script` statement naming the language system in force that joins the lookup before it; and a deletion (`sub … by NULL`) beside a rule of another type. After the compile, the lookups `fea-rs` built are held to the ones that check expects, and a disagreement is refused naming the feature or lookup ([`crate::fea_guard::cross_check`]). A glyph class that holds no glyph (`[]`) is refused the same way before the compile: feaLib refuses one in a positioning rule and in a contextual rule, `fea-rs` compiles it into a lookup that matches nothing, and no emitter of this project writes one. A [`pack_gsub::PackError`] is given as it stands, and a table the serializer cannot write names the table.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +30,7 @@ use write_fonts::tables::gsub::{
 use write_fonts::tables::layout::{ChainedSequenceContext, SequenceContext};
 use write_fonts::types::Tag;
 
+use crate::fea_guard;
 use crate::font_tables::Layout;
 use crate::pack_gsub;
 
@@ -136,11 +137,13 @@ fn sift(
     }
 }
 
-/// Compiles the feature text `fea` for a font whose glyphs are `glyph_names`, in glyph order (the module docs).
-pub fn compile(glyph_names: &[&str], fea: &str) -> Result<Compiled, String> {
-    let mut stages = Stages::default();
-    let mut warnings = Vec::new();
-    let start = Instant::now();
+/// Parses, validates, checks ([`crate::fea_guard`]) and compiles the feature text `fea` for a font whose glyphs are `glyph_names`, its substitution rules too when `gsub`, into the feature compiler's owned tables, which it holds to the lookups the check expects ([`crate::fea_guard::cross_check`]), its warnings put in `warnings`; the refusals are the module docs'.
+pub fn front_end(
+    glyph_names: &[&str],
+    fea: &str,
+    gsub: bool,
+    warnings: &mut Vec<String>,
+) -> Result<fea_rs::compile::Compilation, String> {
     if let Some(at) = empty_class(fea) {
         return Err(format!(
             "the feature text does not compile: {}",
@@ -169,22 +172,28 @@ pub fn compile(glyph_names: &[&str], fea: &str) -> Result<Compiled, String> {
                     error.to_string().replace('\n', " ")
                 )
             })?;
-    sift(&diagnostics, fea, "parse", &mut warnings)?;
+    sift(&diagnostics, fea, "parse", warnings)?;
     let diagnostics = fea_rs::compile::validate(&tree, &glyph_map, None::<&NopVariationInfo>);
-    sift(&diagnostics, fea, "validate", &mut warnings)?;
+    sift(&diagnostics, fea, "validate", warnings)?;
+    let model = fea_guard::check(tree.root(), glyph_names, gsub).map_err(|(span, reason)| {
+        format!(
+            "the feature text does not compile: {}",
+            describe(fea, span, &reason)
+        )
+    })?;
     let compilation = match fea_rs::compile::compile(
         &tree,
         &glyph_map,
         None::<&NopVariationInfo>,
         None::<&NopFeatureProvider>,
-        Opts::new(),
+        Opts::new().compile_gsub(gsub),
     ) {
         Ok((compilation, diagnostics)) => {
-            sift(&diagnostics, fea, "compile", &mut warnings)?;
+            sift(&diagnostics, fea, "compile", warnings)?;
             compilation
         }
         Err(diagnostics) => {
-            sift(&diagnostics, fea, "compile", &mut warnings)?;
+            sift(&diagnostics, fea, "compile", warnings)?;
             return Err(
                 "the feature text does not compile, and the compiler names no error".to_owned(),
             );
@@ -209,6 +218,17 @@ pub fn compile(glyph_names: &[&str], fea: &str) -> Result<Compiled, String> {
             foreign.join(", ")
         ));
     }
+    fea_guard::cross_check(&model, compilation.gsub.as_ref(), compilation.gpos.as_ref())
+        .map_err(|reason| format!("the feature text does not compile: {reason}"))?;
+    Ok(compilation)
+}
+
+/// Compiles the feature text `fea` for a font whose glyphs are `glyph_names`, in glyph order (the module docs).
+pub fn compile(glyph_names: &[&str], fea: &str) -> Result<Compiled, String> {
+    let mut stages = Stages::default();
+    let mut warnings = Vec::new();
+    let start = Instant::now();
+    let compilation = front_end(glyph_names, fea, true, &mut warnings)?;
     stages.features = start.elapsed().as_secs_f64();
 
     let packing = Instant::now();
@@ -343,7 +363,8 @@ fn longest<'t, T: 't>(
         .try_fold(0, |longest, length| Ok(longest.max(length?)))
 }
 
-fn gsub_length(lookup: &SubstitutionLookup) -> Result<usize, String> {
+/// The longest context a GSUB lookup reads (the module docs' third section).
+pub fn gsub_length(lookup: &SubstitutionLookup) -> Result<usize, String> {
     use gsub::ExtensionSubtable as Extension;
     match lookup {
         SubstitutionLookup::Single(lookup) => Ok(usize::from(!lookup.subtables.is_empty())),
@@ -373,7 +394,8 @@ fn gsub_length(lookup: &SubstitutionLookup) -> Result<usize, String> {
     }
 }
 
-fn gpos_length(lookup: &PositionLookup) -> Result<usize, String> {
+/// The longest context a GPOS lookup reads (the module docs' third section).
+pub fn gpos_length(lookup: &PositionLookup) -> Result<usize, String> {
     use gpos::ExtensionSubtable as Extension;
     match lookup {
         PositionLookup::Single(lookup) => Ok(usize::from(!lookup.subtables.is_empty())),
@@ -547,6 +569,250 @@ mod tests {
             ),
             "the feature text sets the tables head, OS/2, which the compile writes from the font's own data, not from a feature file"
         );
+    }
+
+    const LATIN: [&str; 21] = [
+        ".notdef", "space", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "o", "u", "A",
+        "T", "V", "Y", "ae", "uni0300",
+    ];
+
+    /// The feature texts on which the two compilers differ without an error (`fea_guard`'s module docs), each from the cases the layout step's review compiled through both, refused by the statement that makes the difference.
+    #[test]
+    fn the_feature_text_fealib_and_fea_rs_compile_differently_is_refused() {
+        let refused = |fea: &str| compile(&LATIN, fea).err().expect("a refusal");
+        let pair_break = "a `subtable;` break in a pair-positioning lookup, which fea-rs keeps in its place where feaLib writes every glyph pair ahead of every class pair, so the two compilers kern differently";
+        assert_eq!(
+            refused(
+                "feature kern {\n    pos [T Y] [o u] -30;\n    subtable;\n    pos Y o 15;\n} kern;"
+            ),
+            format!(
+                "the feature text does not compile: line 3, column 5 (`subtable;`): {pair_break}"
+            )
+        );
+        assert_eq!(
+            refused(
+                "feature kern {\n    lookup EN {\n        pos [T Y] [o u] -30;\n        subtable;\n        enum pos Y [o e] 15;\n    } EN;\n} kern;"
+            ),
+            format!(
+                "the feature text does not compile: line 4, column 9 (`subtable;`): {pair_break}"
+            )
+        );
+        let substituted = "is substituted a second time in one lookup, by another replacement, which feaLib refuses as already defined and fea-rs takes in place of the first";
+        assert_eq!(
+            refused("feature ss17 {\n    sub a by b;\n    sub a by c;\n} ss17;"),
+            format!(
+                "the feature text does not compile: line 3, column 5 (`sub a by c;`): `a` {substituted}"
+            )
+        );
+        assert_eq!(
+            refused("feature ss17 {\n    sub ae by a e;\n    sub ae by e a;\n} ss17;"),
+            format!(
+                "the feature text does not compile: line 3, column 5 (`sub ae by e a;`): `ae` {substituted}"
+            )
+        );
+        assert_eq!(
+            refused("feature ss15 {\n    sub a by b;\n    lookupflag 0;\n    sub a by c;\n} ss15;"),
+            format!(
+                "the feature text does not compile: line 4, column 5 (`sub a by c;`): `a` {substituted}"
+            )
+        );
+        assert_eq!(
+            refused("feature ss15 {\n    sub [a b] by [c d];\n    sub a by e;\n} ss15;"),
+            format!(
+                "the feature text does not compile: line 3, column 5 (`sub a by e;`): `a` {substituted}"
+            )
+        );
+        assert_eq!(
+            refused("feature ss15 {\n    sub a by b;\n    sub a by c d;\n} ss15;"),
+            format!(
+                "the feature text does not compile: line 3, column 5 (`sub a by c d;`): `a` {substituted}"
+            )
+        );
+        assert_eq!(
+            refused(
+                "feature liga {\n    lookup SG {\n        sub [a b c] by d;\n        subtable;\n        sub a by e;\n    } SG;\n} liga;"
+            ),
+            format!(
+                "the feature text does not compile: line 5, column 9 (`sub a by e;`): `a` {substituted}"
+            )
+        );
+        assert_eq!(
+            refused("feature ss01 { sub a from [b c]; sub a from [d e]; } ss01;"),
+            "the feature text does not compile: line 1, column 34, at `sub a from [d e];` (`feature ss01 { sub a from [b c]; sub a from [d e]; } ss01;`): `a` is given alternates a second time in one lookup, which feaLib refuses as already defined and fea-rs takes in place of the first"
+        );
+        assert_eq!(
+            refused("feature ss01 { pos a 10; pos a 20; } ss01;"),
+            "the feature text does not compile: line 1, column 26, at `pos a 20;` (`feature ss01 { pos a 10; pos a 20; } ss01;`): `a` is positioned a second time in one lookup, by another value, which feaLib refuses as already defined and fea-rs takes in place of the first"
+        );
+        assert_eq!(
+            refused(
+                "feature ss15 {\n    pos [a b] 10;\n    subtable;\n    pos a <0 0 30 0>;\n} ss15;"
+            ),
+            "the feature text does not compile: line 4, column 5 (`pos a <0 0 30 0>;`): `a` is positioned a second time in one lookup, by another value, which feaLib refuses as already defined and fea-rs takes in place of the first"
+        );
+        assert_eq!(
+            refused(
+                "markClass [uni0300] <anchor 0 500> @TOPR;\nmarkClass [uni0300] <anchor 0 700> @TOPR;\nfeature ss03 { pos base a <anchor 100 400> mark @TOPR; } ss03;"
+            ),
+            "the feature text does not compile: line 2, column 1 (`markClass [uni0300] <anchor 0 700> @TOPR;`): `uni0300` is put in the mark class `@TOPR` a second time, which feaLib refuses as already defined and fea-rs takes in place of the first"
+        );
+        let deletion = "a deletion (`by NULL`) beside a rule of another type, with no `language` statement or `script` statement of another language system between them, whose lookups feaLib and fea-rs register differently";
+        for (fea, line) in [
+            (
+                "feature ss15 {\n    sub a by b;\n    sub f by NULL;\n} ss15;",
+                "line 3, column 5 (`sub f by NULL;`)",
+            ),
+            (
+                "feature ss15 {\n    sub f by NULL;\n    sub g h by i;\n} ss15;",
+                "line 2, column 5 (`sub f by NULL;`)",
+            ),
+            (
+                "feature ss15 {\n    sub g h by i;\n    sub f by NULL;\n} ss15;",
+                "line 3, column 5 (`sub f by NULL;`)",
+            ),
+            (
+                "lookup L {\n    sub a by b;\n    sub f by NULL;\n} L;\nfeature ss15 {\n    lookup L;\n} ss15;",
+                "line 3, column 5 (`sub f by NULL;`)",
+            ),
+            (
+                "feature ss15 {\n    sub ae by a e;\n    sub b from [c d];\n    sub f by NULL;\n    sub g h by i;\n    sub g h j by k;\n} ss15;",
+                "line 4, column 5 (`sub f by NULL;`)",
+            ),
+            (
+                "feature ss15 {\n    sub b by c;\n    script DFLT;\n    sub a by NULL;\n} ss15;",
+                "line 4, column 5 (`sub a by NULL;`)",
+            ),
+        ] {
+            assert_eq!(
+                refused(fea),
+                format!("the feature text does not compile: {line}: {deletion}"),
+                "{fea}"
+            );
+        }
+    }
+
+    /// A lookup reference while a lookup of the block's own rules is open, which `fea-rs` registers ahead of that lookup and leaves open, and a rule that joins the lookup before a `script` statement naming the language system in force, which `fea-rs` closes and feaLib keeps open, are refused; flags are compared as `fea-rs` resolves them, so two spellings of one flag, or two classes of one set of glyphs, are one lookup.
+    #[test]
+    fn what_fea_rs_groups_otherwise_than_fealib_is_refused() {
+        let refused = |fea: &str| compile(&LATIN, fea).err().expect("a refusal");
+        let reference = "a lookup reference after a rule of this block whose lookup is still open, which fea-rs registers ahead of that lookup and keeps it open past the reference, where feaLib registers it after that lookup and closes it, so the two compilers build different lookups";
+        for fea in [
+            "lookup L {\n    sub k by j;\n} L;\nfeature ss18 {\n    sub a by b;\n    lookup L;\n    sub b by c;\n} ss18;",
+            "lookup L {\n    sub k by j;\n} L;\nfeature ss18 {\n    sub a by b;\n    lookup L;\n    sub a by c;\n} ss18;",
+            "lookup L {\n    pos k 5;\n} L;\nfeature ss18 {\n    pos a 10;\n    lookup L;\n} ss18;",
+            "lookup L {\n    sub k by j;\n} L;\nfeature ss18 {\n    sub a by b;\n    lookup L;\n    language dflt;\n    sub b by c;\n} ss18;",
+        ] {
+            assert_eq!(
+                refused(fea),
+                format!(
+                    "the feature text does not compile: line 6, column 5 (`lookup L;`): {reference}"
+                ),
+                "{fea}"
+            );
+        }
+        assert_eq!(
+            refused("feature ss18 {\n    sub a by b;\n    script DFLT;\n    sub b by c;\n} ss18;"),
+            "the feature text does not compile: line 4, column 5 (`sub b by c;`): a rule after a `script` statement that names the language system already in force, which fea-rs starts another lookup at where feaLib adds the rule to the lookup before the statement, so the two compilers build different lookups"
+        );
+        let substituted = "`a` is substituted a second time in one lookup, by another replacement, which feaLib refuses as already defined and fea-rs takes in place of the first";
+        for fea in [
+            "feature ss18 {\n    lookupflag IgnoreMarks;\n    sub a by b;\n    lookupflag 8;\n    sub a by c;\n} ss18;",
+            "feature ss18 {\n    lookupflag RightToLeft IgnoreMarks;\n    sub a by b;\n    lookupflag IgnoreMarks RightToLeft;\n    sub a by c;\n} ss18;",
+            "@M1 = [uni0300 e];\n@M2 = [e uni0300];\nfeature ss18 {\n    lookupflag UseMarkFilteringSet @M1;\n    sub a by b;\n    lookupflag UseMarkFilteringSet @M2;\n    sub a by c;\n} ss18;",
+        ] {
+            let line = fea
+                .lines()
+                .position(|line| line.trim() == "sub a by c;")
+                .unwrap()
+                + 1;
+            assert_eq!(
+                refused(fea),
+                format!(
+                    "the feature text does not compile: line {line}, column 5 (`sub a by c;`): {substituted}"
+                ),
+                "{fea}"
+            );
+        }
+        for fea in [
+            "lookup L {\n    sub k by j;\n} L;\nfeature ss18 {\n    lookup L;\n    sub a by b;\n    sub b by c;\n} ss18;",
+            "lookup L {\n    sub k by j;\n} L;\nfeature ss18 {\n    sub a by b;\n    language dflt;\n    lookup L;\n    sub b by c;\n} ss18;",
+            "feature ss18 {\n    sub a by b;\n    script latn;\n    sub b by c;\n} ss18;",
+            "feature ss15 {\n    sub b by c;\n    language dflt;\n    sub a by NULL;\n} ss15;",
+            "@M1 = [uni0300 e];\n@M2 = [e];\nfeature ss18 {\n    lookupflag UseMarkFilteringSet @M1;\n    sub a by b;\n    lookupflag UseMarkFilteringSet @M2;\n    sub a by c;\n} ss18;",
+            "feature calt {\n    sub a' b by c;\n    sub d' e by f;\n    pos a' 10 b;\n} calt;\nfeature ss16 { sub a from [b c]; } ss16;\nfeature aalt {\n    feature ss16;\n} aalt;",
+        ] {
+            assert!(compile(&LATIN, fea).is_ok(), "{fea}");
+        }
+    }
+
+    /// The compiled lookups are held to the ones the check expects, so a construct the check reads otherwise than `fea-rs` is refused, naming the feature.
+    #[test]
+    fn a_disagreement_with_fea_rs_s_lookups_is_refused() {
+        let compilation = front_end(
+            &LATIN,
+            "feature ss18 {\n    sub a by b;\n} ss18;",
+            true,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let expected = |kind, value| fea_guard::Model {
+            gsub: vec![fea_guard::Expected {
+                kind,
+                flags: fea_guard::Flags {
+                    value,
+                    filter: None,
+                },
+                owner: "ss18".to_owned(),
+            }],
+            gpos: Vec::new(),
+        };
+        assert_eq!(
+            fea_guard::cross_check(
+                &expected(fea_guard::LookupKind::SingleSub, 0),
+                compilation.gsub.as_ref(),
+                None
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            fea_guard::cross_check(
+                &expected(fea_guard::LookupKind::SingleSub, 8),
+                compilation.gsub.as_ref(),
+                None
+            )
+            .unwrap_err(),
+            "fea-rs built GSUB lookup 0 for `ss18` as type 1 with flag 0x0000, where the check expects SingleSub with flag 0x0008: this compile's reading of the feature text and fea-rs's disagree, so the text is refused rather than compiled to lookups feaLib might not build"
+        );
+        assert_eq!(
+            fea_guard::cross_check(
+                &fea_guard::Model::default(),
+                compilation.gsub.as_ref(),
+                None
+            )
+            .unwrap_err(),
+            "fea-rs built GSUB lookup 0, type 1 with flag 0x0000, which the check does not expect after no lookup: this compile's reading of the feature text and fea-rs's disagree, so the text is refused rather than compiled to lookups feaLib might not build"
+        );
+    }
+
+    /// What both compilers compile alike passes the check: a rule repeated as it stands, the same glyph in lookups a `lookupflag`, a `script` or another rule type keeps apart, an `enum pos` rule with no break, class and glyph pairs with no break, a deletion beside multiple substitutions or with a ligature in a lookup block of its own, and alternates or substitutions inside `aalt`.
+    #[test]
+    fn the_feature_text_both_compilers_compile_alike_passes() {
+        for fea in [
+            "feature ss15 {\n    sub a by b;\n    sub a by b;\n} ss15;",
+            "feature ss15 {\n    sub ae by a e;\n    sub ae by a e;\n} ss15;",
+            "feature ss15 {\n    pos a 10;\n    pos a <0 0 10 0>;\n} ss15;",
+            "@x = [a b];\nfeature ss15 {\n    sub @x by c;\n    lookupflag IgnoreMarks;\n    sub a by e;\n} ss15;",
+            "feature ss15 {\n    sub a by b;\n    script latn;\n    sub a by e;\n} ss15;",
+            "feature ss15 {\n    sub a by b;\n    lookup L {\n        sub a by c;\n    } L;\n    sub a by d;\n} ss15;",
+            "feature kern {\n    pos [T Y] [o u] -30;\n    enum pos Y [o e] 15;\n} kern;",
+            "@KL = [A V];\nfeature kern {\n    pos @KL [a o e] -50;\n    pos V o -90;\n    pos A <10 0 20 0> a <5 0 5 0>;\n} kern;",
+            "feature ss15 {\n    sub ae by a e;\n    sub f by NULL;\n    sub g by NULL;\n} ss15;",
+            "feature ss15 {\n    lookup L {\n        sub g h by i;\n    } L;\n    sub f by NULL;\n} ss15;",
+            "feature ss16 { sub a from [b c]; } ss16;\nfeature aalt {\n    feature ss16;\n    sub a from [d e];\n} aalt;",
+            "markClass [uni0300] <anchor 0 500> @A;\nmarkClass [a] <anchor 0 500> @A;\nfeature mark { pos base b <anchor 1 1> mark @A; } mark;",
+        ] {
+            assert!(compile(&LATIN, fea).is_ok(), "{fea}");
+        }
     }
 
     #[test]

@@ -59,6 +59,10 @@ def test_the_owed_gates_follow_the_changed_paths():
     assert owed_gates.owed(["engine/build-rs/src/main.rs"]) == [
         ("make build-check", ["engine/build-rs/src/main.rs"])
     ]
+    assert owed_gates.owed(["reference/DepartureMono-Regular.otf"]) == [
+        ("make sweep-check", ["reference/DepartureMono-Regular.otf"]),
+        ("make build-check", ["reference/DepartureMono-Regular.otf"]),
+    ]
     assert owed_gates.owed(["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"]) == [
         ("make review-accept", ["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"])
     ]

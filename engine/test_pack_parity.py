@@ -38,7 +38,7 @@ def test_the_crate_dispatches_a_generated_lookup_as_the_python_packer_does(seed,
 
 
 def test_a_group_past_one_subtable_is_refused_by_both_compilers(tmp_path):
-    """Seed 66 holds a rule whose own pieces, alone in a group that no cap bounds, pass what one subtable holds: the Python compile raises `GroupTooLargeError`, and the crate refuses it naming the same lookup, subtable and byte counts, and writes no font."""
+    """Seed 66 holds a rule whose own pieces, alone in a group that no cap bounds, pass what one subtable holds: the Python compile raises `GroupTooLargeError`, and the crate refuses it naming the same lookup and subtable, with its rule sets' offsets counted beside the rules, and writes no font."""
     problems, counts = pack_parity.run_case(66, tmp_path)
     assert problems == []
     assert counts == {"both refuse": 1}

@@ -1,4 +1,4 @@
-//! `ams-build compile` through its command line: the fonts it writes for each case of `tests/fixtures/compile/cases.json`, and the feature file of a case that compiles its layout, byte for byte its goldens under `tests/golden/compile/`, the same bytes again on a second run, which leaves the files in place; each font read back through read-fonts against what fontTools reads in the fontTools build of the same inputs (`<case>.json` beside the goldens), the layout's registrations among it, with the intended differences held as intended; and the command lines, requests and feature files it refuses ([`compile`'s module docs](../src/compile.rs) specify them).
+//! `ams-build compile` through its command line: the fonts it writes for each case of `tests/fixtures/compile/cases.json`, and the feature file of a case that compiles its layout, byte for byte its goldens under `tests/golden/compile/`, the same bytes again on a second run, which leaves the files in place; each font read back through read-fonts against what fontTools reads in the fontTools build of the same inputs (`<case>.json` beside the goldens), the layout's registrations among it, with the intended differences held as intended; the command lines, requests and feature files it refuses ([`compile`'s module docs](../src/compile.rs) specify them); and the kern request over the `senior` and `senior-kern` goldens, which must write the other case's golden fonts ([`kern_compile`'s module docs](../src/kern_compile.rs)).
 //!
 //! `tests/fixtures/make_compile_fixtures.py` writes the cases, the goldens and the fontTools build's readings, and describes the cases; it holds the crate's fonts to the fontTools build through the parity harness (`engine/tools/compile_parity.py`) as it writes them, and `engine/test_compile_parity.py` holds the checked-in files to what it writes. A change that means to move a font's bytes writes them again with that writer.
 
@@ -240,7 +240,7 @@ fn int(value: &Value) -> i64 {
     value.as_i64().expect("an integer")
 }
 
-/// Every font of every case, read through read-fonts, holds what fontTools reads in the fontTools build of the same inputs, but where the compiler intends otherwise: `OS/2` version 4 and `fsSelection` bit 7, and no (0, 4) name record of name ID 19.
+/// Every font of every case, read through read-fonts, holds what fontTools reads in the fontTools build of the same inputs, but where the compiler intends otherwise: `OS/2` version 4 and `fsSelection` bit 7, no (0, 4) name record of name ID 19, and Mono's `usMaxContext` the value fontTools' `maxCtxFont` computes over its layout tables (`layout_max_context`), where the fontTools build leaves 0.
 #[test]
 fn each_font_reads_through_read_fonts_as_fonttools_reads_the_fonttools_build() {
     for name in cases().keys() {
@@ -269,9 +269,17 @@ fn each_font_reads_through_read_fonts_as_fonttools_reads_the_fonttools_build() {
                 .collect();
             assert_eq!(cff.names, order, "{what}");
             let hmtx = font.hmtx().expect("hmtx");
+            let sampled = want["sampled"] == json!(true);
             for (gid, glyph) in order.iter().enumerate() {
                 let id = GlyphId::new(gid as u32);
                 let held = &want["glyphs"][glyph];
+                if held.is_null() {
+                    assert!(
+                        sampled,
+                        "{what} {glyph}: a glyph the reading does not record"
+                    );
+                    continue;
+                }
                 assert_eq!(
                     i64::from(hmtx.advance(id).expect("an advance")),
                     int(&held["advance"]),
@@ -483,13 +491,25 @@ fn each_font_reads_through_read_fonts_as_fonttools_reads_the_fonttools_build() {
                     "usBreakChar",
                     i64::from(os2.us_break_char().expect("version 2 on")),
                 ),
-                (
-                    "usMaxContext",
-                    i64::from(os2.us_max_context().expect("version 2 on")),
-                ),
             ];
             for (key, value) in fields {
                 assert_eq!(value, int(&held[key]), "{what} OS/2 {key}");
+            }
+            let max_context = i64::from(os2.us_max_context().expect("version 2 on"));
+            match want.get("layout_max_context") {
+                Some(called) => {
+                    assert_eq!(
+                        int(&held["usMaxContext"]),
+                        0,
+                        "{what}: the fontTools build leaves Mono's usMaxContext 0"
+                    );
+                    assert_eq!(max_context, int(called), "{what} OS/2 usMaxContext");
+                }
+                None => assert_eq!(
+                    max_context,
+                    int(&held["usMaxContext"]),
+                    "{what} OS/2 usMaxContext"
+                ),
             }
             let post = font.post().expect("post");
             assert_eq!(
@@ -667,6 +687,110 @@ fn timings_name_each_stage_and_what_the_dispatch_wrote() {
             "compile_total"
         ]
     );
+    let labels: Vec<String> = timed("mono", "timings-mono")
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "compile_read",
+            "compile_assembly",
+            "compile_departure",
+            "compile_write",
+            "compile_total"
+        ]
+    );
+}
+
+/// A kern request over `senior`'s fonts with `senior-kern`'s kern text writes `senior-kern`'s golden fonts, and back again with `senior`'s, byte for byte: the fonts a whole compile of the same inputs writes. Its answer is a compile's, its timings name its stages, and a font it cannot splice into is refused on one line, writing nothing.
+#[test]
+fn a_kern_request_writes_the_fonts_a_whole_compile_writes() {
+    let cases = cases();
+    let kern_of = |case: &str| -> String {
+        cases[case]["layout"]["compile"]["features"]["kern"]
+            .as_str()
+            .expect("a kern text")
+            .to_owned()
+    };
+    let golden =
+        |case: &str, style: &str| manifest(&format!("tests/golden/compile/{case}-{style}.otf"));
+    for (from, to) in [
+        ("senior", "senior-kern"),
+        ("senior-kern", "senior"),
+        ("senior", "senior"),
+    ] {
+        let out = scratch("compile", &format!("kern-{from}-{to}"));
+        let outputs: Vec<PathBuf> = STYLES
+            .iter()
+            .map(|style| out.join(format!("{style}.otf")))
+            .collect();
+        let request = json!({
+            "format": "ams-compile-kern-request/1",
+            "fonts": {
+                "regular": {"source": golden(from, "Regular").to_str().expect("UTF-8"), "output": outputs[0].to_str().expect("UTF-8")},
+                "bold": {"source": golden(from, "Bold").to_str().expect("UTF-8"), "output": outputs[1].to_str().expect("UTF-8")},
+            },
+            "kern": kern_of(to),
+        });
+        let path = out.join("request.json");
+        std::fs::write(&path, request.to_string()).expect("writable");
+        let answer = run_ok(&path);
+        assert_eq!(answer["format"], "ams-compile/1");
+        for ((entry, style), output) in answer["fonts"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .zip(STYLES)
+            .zip(&outputs)
+        {
+            assert_eq!(entry["style"], style);
+            assert_eq!(entry["path"], output.to_str().expect("UTF-8"));
+            let written = std::fs::read(output).expect("written");
+            assert!(
+                written == std::fs::read(golden(to, style)).expect("the golden"),
+                "{from} to {to} {style}: the recompile is not the whole compile's font"
+            );
+            assert_eq!(entry["bytes"], written.len());
+        }
+    }
+    let out = scratch("compile", "kern-timings");
+    let request = json!({
+        "format": "ams-compile-kern-request/1",
+        "fonts": {"regular": {"source": golden("senior", "Regular").to_str().expect("UTF-8"), "output": out.join("R.otf").to_str().expect("UTF-8")}, "bold": null},
+        "kern": null,
+    });
+    let path = out.join("request.json");
+    std::fs::write(&path, request.to_string()).expect("writable");
+    let output = compile(&["compile", path.to_str().expect("UTF-8"), "--timings"]);
+    assert!(output.status.success());
+    let labels: Vec<String> = String::from_utf8(output.stderr)
+        .expect("UTF-8")
+        .lines()
+        .map(|line| line.split(' ').nth(1).expect("a label").to_owned())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "compile_kern_read",
+            "compile_kern_features",
+            "compile_kern_splice",
+            "compile_kern_write",
+            "compile_total"
+        ]
+    );
+    let refusal = refused(
+        &json!({
+            "format": "ams-compile-kern-request/1",
+            "fonts": {"regular": {"source": golden("full", "Regular").to_str().expect("UTF-8"), "output": "never.otf"}, "bold": null},
+            "kern": kern_of("senior"),
+        }),
+        "kern-refused",
+    );
+    assert_eq!(
+        refusal,
+        "ams-build: the source font has no GPOS, whose rune kern lookups a kern recompile replaces\n"
+    );
 }
 
 fn refused(request: &Value, directory: &str) -> String {
@@ -693,6 +817,156 @@ fn refused(request: &Value, directory: &str) -> String {
         "{directory}: nothing but the request is written"
     );
     message
+}
+
+/// A run whose last write fails replaces nothing: a whole compile whose feature file goes in a missing directory writes no font, and a kern request that rewrites Regular in place and writes Bold in a missing directory leaves Regular's bytes as they were. Neither leaves a temporary file behind.
+#[test]
+fn a_run_whose_write_fails_replaces_nothing() {
+    let cases = cases();
+    let out = scratch("compile", "write-fails");
+    let mut whole = cases["senior"].clone();
+    whole["outputs"] = json!({
+        "regular": out.join("R.otf").to_str().expect("UTF-8"),
+        "bold": out.join("B.otf").to_str().expect("UTF-8"),
+    });
+    whole["layout"]["compile"]["fea"] =
+        json!(out.join("missing").join("F.fea").to_str().expect("UTF-8"));
+    let path = out.join("request.json");
+    std::fs::write(&path, whole.to_string()).expect("writable");
+    let output = compile(&["compile", path.to_str().expect("UTF-8")]);
+    assert_eq!(output.status.code(), Some(1));
+    let message = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(
+        message.starts_with("ams-build: ") && message.matches('\n').count() == 1,
+        "{message}"
+    );
+    let listed = |directory: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(directory)
+            .expect("a directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(listed(&out), ["request.json"]);
+
+    let golden =
+        |case: &str, style: &str| manifest(&format!("tests/golden/compile/{case}-{style}.otf"));
+    let regular = out.join("Regular.otf");
+    std::fs::copy(golden("senior", "Regular"), &regular).expect("copied");
+    let request = json!({
+        "format": "ams-compile-kern-request/1",
+        "fonts": {
+            "regular": {"source": regular.to_str().expect("UTF-8"), "output": regular.to_str().expect("UTF-8")},
+            "bold": {"source": golden("senior", "Bold").to_str().expect("UTF-8"), "output": out.join("missing").join("B.otf").to_str().expect("UTF-8")},
+        },
+        "kern": cases["senior-kern"]["layout"]["compile"]["features"]["kern"],
+    });
+    std::fs::write(&path, request.to_string()).expect("writable");
+    let output = compile(&["compile", path.to_str().expect("UTF-8")]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        std::fs::read(&regular).expect("read")
+            == std::fs::read(golden("senior", "Regular")).expect("read"),
+        "Regular is rewritten though Bold's write failed"
+    );
+    assert_eq!(listed(&out), ["Regular.otf", "request.json"]);
+}
+
+/// A kern request whose outputs cannot all be written replaces none of them and leaves no temporary file: Bold's output an existing directory, or Bold's output the file Regular is rewritten at under another name (a hard link, the same name in another case on a case-insensitive file system), or two new files whose names differ only in case, which a case-insensitive file system holds as one.
+#[test]
+fn a_kern_request_whose_outputs_cannot_all_be_written_replaces_nothing() {
+    let cases = cases();
+    let out = scratch("compile", "outputs-checked");
+    let golden = |style: &str| manifest(&format!("tests/golden/compile/senior-{style}.otf"));
+    let original = std::fs::read(golden("Regular")).expect("read");
+    let regular = out.join("Regular.otf");
+    let listed = || -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&out)
+            .expect("a directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let run = |regular_output: &Path, bold_output: &Path| -> Output {
+        let request = json!({
+            "format": "ams-compile-kern-request/1",
+            "fonts": {
+                "regular": {"source": regular.to_str().expect("UTF-8"), "output": regular_output.to_str().expect("UTF-8")},
+                "bold": {"source": golden("Bold").to_str().expect("UTF-8"), "output": bold_output.to_str().expect("UTF-8")},
+            },
+            "kern": cases["senior-kern"]["layout"]["compile"]["features"]["kern"],
+        });
+        let path = out.join("request.json");
+        std::fs::write(&path, request.to_string()).expect("writable");
+        compile(&["compile", path.to_str().expect("UTF-8")])
+    };
+    let refused = |output: Output, why: String| {
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(output.stderr).expect("UTF-8"),
+            format!("ams-build: {why}\n")
+        );
+        assert!(
+            std::fs::read(&regular).expect("read") == original,
+            "Regular is replaced: {why}"
+        );
+    };
+    std::fs::copy(golden("Regular"), &regular).expect("copied");
+    let directory = out.join("B.otf");
+    std::fs::create_dir(&directory).expect("made");
+    refused(
+        run(&regular, &directory),
+        format!("{} is not a regular file", directory.display()),
+    );
+    assert_eq!(listed(), ["B.otf", "Regular.otf", "request.json"]);
+    std::fs::remove_dir(&directory).expect("removed");
+
+    let linked = out.join("H.otf");
+    std::fs::hard_link(&regular, &linked).expect("linked");
+    refused(
+        run(&regular, &linked),
+        format!(
+            "{} and {} name one file",
+            regular.display(),
+            linked.display()
+        ),
+    );
+    assert_eq!(listed(), ["H.otf", "Regular.otf", "request.json"]);
+    std::fs::remove_file(&linked).expect("removed");
+
+    let (upper, lower) = (out.join("N.otf"), out.join("n.otf"));
+    refused(
+        run(&upper, &lower),
+        format!("{} and {} name one file", upper.display(), lower.display()),
+    );
+    assert_eq!(listed(), ["Regular.otf", "request.json"]);
+
+    let folded = out.join("regular.otf");
+    if folded.exists() {
+        refused(
+            run(&regular, &folded),
+            format!(
+                "{} and {} name one file",
+                regular.display(),
+                folded.display()
+            ),
+        );
+        assert_eq!(listed(), ["Regular.otf", "request.json"]);
+    }
 }
 
 /// A request a font cannot be made from exits 1 with one line and writes nothing.

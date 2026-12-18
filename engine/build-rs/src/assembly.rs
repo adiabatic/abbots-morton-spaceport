@@ -1,37 +1,39 @@
-//! Glyph assembly: a font's glyph order, cmap, outlines and metrics from the runes' glyph records and the font's non-Quikscript data, as `font_assembly.build_font` assembles them for Senior (`compile_font.build_senior`) and Junior (`build_family.build_mono_and_junior`). [`crate::font_tables`] writes the tables from what this makes.
+//! Glyph assembly: a font's glyph order, cmap, outlines and metrics from the runes' glyph records and the font's non-Quikscript data, as `font_assembly.build_font` assembles them for Senior (`compile_font.build_senior`), and Mono and Junior (`build_family.build_mono_and_junior`). [`crate::font_tables`] writes the tables from what this makes.
 //!
 //! # The glyph data
 //!
-//! A Senior compile takes the glyph records the glyph chain mints, each with its name, and keys them as `compile_font._rune_records` does: a `qs` glyph as `<name>.prop`, so the proportional font draws it, and any other under its name, a later record replacing an earlier one under the same key in its place; it adds `space` (7 pixels wide) and `uni200C` (0 wide) when no record names them. With the non-Quikscript data, every glyph-file record goes first but those whose proportional name (`FontSources.compiled_names`) a rune record's key names less `.prop`, then the rune records (`compile_font._glyph_data`). A Junior compile takes the records `build_family.family_glyphs` makes, each already keyed as the glyph files key a record, after the glyph-file records (`build_family._glyph_data`). Both then take each `.prop` record under its base name in place of the plain record of that name (`glyph_records.prepare_proportional_glyphs`).
+//! A Senior compile takes the glyph records the glyph chain mints, each with its name, and keys them as `compile_font._rune_records` does: a `qs` glyph as `<name>.prop`, so the proportional font draws it, and any other under its name, a later record replacing an earlier one under the same key in its place; it adds `space` (7 pixels wide) and `uni200C` (0 wide) when no record names them. With the non-Quikscript data, every glyph-file record goes first but those whose proportional name (`FontSources.compiled_names`) a rune record's key names less `.prop`, then the rune records (`compile_font._glyph_data`). A Junior or Mono compile takes the records `build_family.family_glyphs` makes, each already keyed as the glyph files key a record, after the glyph-file records (`build_family._glyph_data`). Senior and Junior then take each `.prop` record under its base name in place of the plain record of that name (`glyph_records.prepare_proportional_glyphs`). Mono takes the records as keyed, and then Departure Mono's glyphs ([`crate::departure`]), each replacing a record of its name in that record's place or following the others in Departure Mono's order, drawn seven pixels wide.
 //!
 //! # The glyph order and the cmap
 //!
-//! `.notdef` and `space` come first, then every other glyph sorted by the code point its name stands for ([`crate::font_data::resolve_codepoint`]), or failing that its name's before the first `.` and the first `_`, or failing that after every glyph that has one, and then by name. The cmap maps `space` at U+0020 and every glyph whose name stands for a code point, a later glyph replacing an earlier one at the same code point.
+//! `.notdef` and `space` come first, then every other glyph sorted by the code point its name stands for ([`crate::font_data::resolve_codepoint`]), or failing that its name's before the first `.` and the first `_`, or failing that after every glyph that has one, and then by name. The cmap maps `space` at U+0020 and every glyph but a `.prop` record whose name stands for a code point, a later glyph replacing an earlier one at the same code point. In Mono a Departure Mono glyph stands for the code point Departure Mono's cmap gives it in place of its name's, and no `.prop` record is a glyph of the font.
 //!
 //! # Outlines and metrics
 //!
-//! `.notdef` is a 4-by-5-pixel box one pixel in, 7 pixels wide; `space` draws nothing and is as wide as its record says. Every other glyph draws its bitmap's filled pixels ([`crate::outline`]), a composite's (a record with `base` and no bitmap) being its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's `top_mark_y` and `bottom_mark_y` (`font_assembly.compose_bitmaps`), each accent moved by the adjustments of the combining mark whose bitmap is the accent's (an alias of one YAML node, [`crate::font_data::BitmapId`]). A glyph's advance is its record's `advance_width` in pixels, or its bitmap's width plus two pixels, less one in Senior for a Quikscript glyph (a name that starts with `qs` or `uniE6`, the Senior tightening), whose ink keeps its place; the ink is centered in the advance before the tightening, and on the origin when the advance is 0. Its left side bearing is its leftmost pixel's left edge, 0 for an advance of 0 (a combining mark's ink starts left of the origin), and the centering offset for a glyph whose bitmap fills no pixel. Bold widens every pixel by half a pixel to the right before the union, and changes no advance, bearing or anchor.
+//! `.notdef` is a 4-by-5-pixel box one pixel in, 7 pixels wide; `space` draws nothing and is as wide as its record says. Every other glyph draws its bitmap's filled pixels ([`crate::outline`]), a composite's (a record with `base` and no bitmap) being its base's bitmap (its `.prop` record's in Senior and Junior, when there is one) with its `top` and then its `bottom` accent (likewise) laid over it at the base's `top_mark_y` and `bottom_mark_y` (`font_assembly.compose_bitmaps`), each accent moved by the adjustments of the combining mark whose bitmap is the accent's (an alias of one YAML node, [`crate::font_data::BitmapId`]). A glyph's advance is its record's `advance_width` in pixels, or its bitmap's width plus two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph (a name that starts with `qs` or `uniE6`, the Senior tightening), whose ink keeps its place; the ink is centered in the advance before the tightening, and on the origin when the advance is 0. Its left side bearing is its leftmost pixel's left edge, 0 for an advance of 0 (a combining mark's ink starts left of the origin), and the centering offset for a glyph whose bitmap fills no pixel. Bold widens every pixel by half a pixel to the right before the union, and changes no advance, bearing or anchor.
 //!
 //! # What it refuses
 //!
-//! Each with `font_assembly`'s message where it raises one: a drawn glyph whose rows are not all one width; a Quikscript glyph of the wrong number of rows (12 for the angle parentheses, 9 or 12 at a `y_offset` of -3, 6 or 9 otherwise); a composite whose base or accent no record names, or whose base lacks the anchor its accent sits on; and, where Python would index past the canvas or wrap an index below it, an accent laid outside its composite's canvas. It refuses too a font with no `space` record or a `space` with no `advance_width`, and a glyph whose advance, bearing or outline does not fit the tables' 16-bit fields.
+//! Each with `font_assembly`'s message where it raises one: a drawn glyph whose rows are not all one width, or in Mono a Quikscript glyph with a row not five pixels wide; a Quikscript glyph of the wrong number of rows (12 for the angle parentheses, 9 or 12 at a `y_offset` of -3, 6 or 9 otherwise); a composite whose base or accent no record names, or whose base lacks the anchor its accent sits on; and, where Python would index past the canvas or wrap an index below it, an accent laid outside its composite's canvas. It refuses too a font with no `space` record or a `space` with no `advance_width`, and a glyph whose advance, bearing or outline does not fit the tables' 16-bit fields.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use ams_spec::ordered::OrderedMap;
 
+use crate::departure::Departure;
 use crate::font_data::{
     Bitmap, BitmapId, FontSources, GlyphDef, GlyphNames, Metadata, base_glyph_name,
     is_proportional_glyph, resolve_codepoint,
 };
 use crate::outline::{Point, Rectangle, parse_row, rectangles, union_contours};
 
-/// The proportional font a compile makes. Mono, which bundles Departure Mono's glyphs, is no variant here, and a request that names it is refused ([`crate::compile`]).
+/// The font a compile makes: one of the two proportional fonts, or Mono, which bundles Departure Mono's glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
     Senior,
     Junior,
+    Mono,
 }
 
 impl Variant {
@@ -40,6 +42,16 @@ impl Variant {
         match self {
             Variant::Senior => " Sans Senior",
             Variant::Junior => " Sans Junior",
+            Variant::Mono => " Mono",
+        }
+    }
+
+    /// The variant's name in a request.
+    pub fn label(self) -> &'static str {
+        match self {
+            Variant::Senior => "senior",
+            Variant::Junior => "junior",
+            Variant::Mono => "mono",
         }
     }
 }
@@ -145,7 +157,7 @@ pub fn glyph_data(
                 }
             }
         }
-        Variant::Junior => {
+        Variant::Junior | Variant::Mono => {
             for (key, glyph) in sources.glyphs.iter() {
                 merged.insert(key.to_owned(), glyph.clone());
             }
@@ -158,7 +170,7 @@ pub fn glyph_data(
 }
 
 /// Each glyph-file record's glyph name in the proportional font, keyed by its key (`FontSources.compiled_names`): a `.prop` record takes its base name, and a plain record whose name a `.prop` record also takes is left out.
-fn compiled_names(glyphs: &OrderedMap<GlyphDef>) -> Vec<(&str, String)> {
+pub fn compiled_names(glyphs: &OrderedMap<GlyphDef>) -> Vec<(&str, String)> {
     let proportional: HashSet<String> = glyphs
         .keys()
         .filter(|key| is_proportional_glyph(key))
@@ -204,15 +216,22 @@ pub fn proportional_records(glyphs: &OrderedMap<GlyphDef>) -> OrderedMap<GlyphDe
     prepared
 }
 
-/// The glyph order and the cmap, as the module docs' second section gives them.
-fn inventory(
-    glyphs: &OrderedMap<GlyphDef>,
+/// The glyph order and the cmap, as the module docs' second section gives them: `departure` is each Departure Mono glyph's code point in Mono, and `mono` leaves the `.prop` records out of the glyph order.
+fn inventory<'g>(
+    glyphs: &'g OrderedMap<GlyphDef>,
     names: &GlyphNames,
+    departure: &'g [(String, u32)],
+    mono: bool,
 ) -> (Vec<String>, BTreeMap<u32, String>) {
-    let codepoints: HashMap<&str, u32> = glyphs
+    let mut codepoints: HashMap<&str, u32> = glyphs
         .keys()
         .filter_map(|name| resolve_codepoint(name, names).map(|codepoint| (name, codepoint)))
         .collect();
+    codepoints.extend(
+        departure
+            .iter()
+            .map(|(name, codepoint)| (name.as_str(), *codepoint)),
+    );
     let sort_key = |name: &str| -> (u64, String) {
         if let Some(&codepoint) = codepoints.get(name) {
             return (u64::from(codepoint), name.to_owned());
@@ -229,6 +248,7 @@ fn inventory(
     let mut rest: Vec<(u64, String)> = glyphs
         .keys()
         .filter(|name| *name != ".notdef" && *name != "space")
+        .filter(|name| !mono || !is_proportional_glyph(name))
         .map(sort_key)
         .collect();
     rest.sort();
@@ -346,10 +366,11 @@ fn resolve_composite(
     glyph: &GlyphDef,
     glyphs: &OrderedMap<GlyphDef>,
     adjustments: &MarkAdjustments<'_>,
+    proportional: bool,
 ) -> Result<(Grid, i64), String> {
     let base_name = glyph.base.as_deref().expect("a composite");
     let prop = format!("{base_name}.prop");
-    let base_ref = if glyphs.contains_key(&prop) {
+    let base_ref = if proportional && glyphs.contains_key(&prop) {
         prop.as_str()
     } else {
         base_name
@@ -367,7 +388,7 @@ fn resolve_composite(
             continue;
         };
         let prop = format!("{accent_name}.prop");
-        let accent_ref = if glyphs.contains_key(&prop) {
+        let accent_ref = if proportional && glyphs.contains_key(&prop) {
             prop.as_str()
         } else {
             accent_name
@@ -421,17 +442,55 @@ fn units<T: TryFrom<i64>>(value: i64, what: &str, name: &str) -> Result<T, Strin
         .map_err(|_| format!("glyph '{name}': its {what} {value} does not fit its table field"))
 }
 
-/// Assembles one font: the glyph data of `variant` over `runes` and `sources` (the module docs give the rest), drawn in Bold when `bold`.
+/// Mono's records: the glyph data's records as keyed, then Departure Mono's glyphs (the module docs' first section).
+fn mono_records(data: OrderedMap<GlyphDef>, departure: &Departure) -> OrderedMap<GlyphDef> {
+    let mut records = data;
+    for (index, (name, drawing)) in departure.glyphs.iter().enumerate() {
+        records.insert(
+            name.clone(),
+            GlyphDef {
+                bitmap: (!drawing.rows.is_empty()).then(|| Bitmap {
+                    id: BitmapId::Departure(index),
+                    rows: Rc::new(drawing.rows.clone()),
+                }),
+                y_offset: Some(drawing.y_offset),
+                advance_width: Some(crate::departure::CELLS),
+                is_mark: drawing.is_mark,
+                ..GlyphDef::default()
+            },
+        );
+    }
+    records
+}
+
+/// Assembles one font: the glyph data of `variant` over `runes` and `sources` (the module docs give the rest), with Departure Mono's glyphs in Mono, which takes `departure` (and no other variant does), drawn in Bold when `bold`.
 pub fn assemble(
     variant: Variant,
     runes: &[RuneGlyph],
     sources: Option<&FontSources>,
     names: &GlyphNames,
     bold: bool,
+    departure: Option<&Departure>,
 ) -> Result<Assembled, String> {
     let (metadata, data) = glyph_data(variant, runes, sources);
-    let glyphs = proportional_records(&data);
-    let (order, cmap_names) = inventory(&glyphs, names);
+    let glyphs = match (variant, departure) {
+        (Variant::Mono, Some(departure)) => mono_records(data, departure),
+        (Variant::Mono, None) => return Err("a Mono compile reads Departure Mono".to_owned()),
+        (_, None) => proportional_records(&data),
+        (_, Some(_)) => {
+            return Err(format!(
+                "a {} compile reads no Departure Mono",
+                variant.label()
+            ));
+        }
+    };
+    let departure_codepoints = departure.map_or(&[][..], |departure| &departure.codepoints);
+    let (order, cmap_names) = inventory(
+        &glyphs,
+        names,
+        departure_codepoints,
+        variant == Variant::Mono,
+    );
     let pixel_width = metadata.pixel_size;
     let pixel_height = metadata.pixel_size;
     let mono_width = 7 * pixel_width;
@@ -520,8 +579,9 @@ impl Drawing<'_> {
             pixel_height,
             overstrike,
         } = self;
+        let mono = variant == Variant::Mono;
         let (grid, y_offset) = if glyph.base.is_some() && glyph.rows().is_empty() {
-            resolve_composite(name, glyph, glyphs, adjustments)?
+            resolve_composite(name, glyph, glyphs, adjustments, !mono)?
         } else {
             (parse_grid(glyph.rows()), glyph.y_offset.unwrap_or(0))
         };
@@ -537,13 +597,19 @@ impl Drawing<'_> {
             });
         }
         let widths: Vec<usize> = grid.iter().map(Vec::len).collect();
-        if widths.iter().any(|width| *width != widths[0]) {
+        let quikscript = is_quikscript(name);
+        if mono && quikscript {
+            if let Some((row, width)) = widths.iter().enumerate().find(|(_, width)| **width != 5) {
+                return Err(format!(
+                    "Glyph '{name}' row {row} has width {width}, expected 5"
+                ));
+            }
+        } else if widths.iter().any(|width| *width != widths[0]) {
             return Err(format!(
                 "Glyph '{name}' has inconsistent row widths: {}",
                 int_list(&widths)
             ));
         }
-        let quikscript = is_quikscript(name);
         let rows = grid.len();
         if quikscript {
             if [
@@ -573,6 +639,7 @@ impl Drawing<'_> {
         let bitmap_width = width_of(&grid) as i64 * pixel_width;
         let (mut advance, tighten) = match glyph.advance_width {
             Some(width) => (width * pixel_width, false),
+            None if mono => (7 * pixel_width, false),
             None => (
                 (width_of(&grid) as i64 + 2) * pixel_width,
                 variant == Variant::Senior && quikscript,
@@ -653,7 +720,7 @@ mod tests {
             rune("qsPea", &six_rows(), 0, None),
             rune("periodcentered", &["#"], 2, None),
         ];
-        let font = assemble(Variant::Senior, &runes, None, &names(), false).unwrap();
+        let font = assemble(Variant::Senior, &runes, None, &names(), false, None).unwrap();
         let order: Vec<&str> = font
             .glyphs
             .iter()
@@ -709,8 +776,8 @@ mod tests {
     #[test]
     fn bold_widens_the_ink_and_keeps_the_metrics() {
         let runes = vec![rune("qsPea", &six_rows(), 0, None)];
-        let regular = assemble(Variant::Senior, &runes, None, &names(), false).unwrap();
-        let bold = assemble(Variant::Senior, &runes, None, &names(), true).unwrap();
+        let regular = assemble(Variant::Senior, &runes, None, &names(), false, None).unwrap();
+        let bold = assemble(Variant::Senior, &runes, None, &names(), true, None).unwrap();
         for (r, b) in regular.glyphs.iter().zip(&bold.glyphs) {
             assert_eq!((r.advance, r.lsb), (b.advance, b.lsb));
         }
@@ -735,7 +802,7 @@ mod tests {
         let names =
             parse_glyph_names("space: 0x20\nacute: 0xB4\nE: 0x45\nEacute: 0xC9\nuni0301: 0x301\n")
                 .unwrap();
-        let font = assemble(Variant::Junior, &[], Some(&sources), &names, false).unwrap();
+        let font = assemble(Variant::Junior, &[], Some(&sources), &names, false, None).unwrap();
         let by_name: HashMap<&str, &Glyph> = font
             .glyphs
             .iter()
@@ -760,7 +827,7 @@ mod tests {
     #[test]
     fn what_python_refuses_is_refused_in_its_words() {
         let refused = |runes: Vec<RuneGlyph>| {
-            assemble(Variant::Senior, &runes, None, &names(), false).unwrap_err()
+            assemble(Variant::Senior, &runes, None, &names(), false, None).unwrap_err()
         };
         assert_eq!(
             refused(vec![rune("qsPea", &["##", "#"], 0, None)]),

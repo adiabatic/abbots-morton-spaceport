@@ -9,12 +9,14 @@ on:
       - 'engine/build-rs/**'
       - 'engine/kernel-rs/**'
       - 'engine/spec-rs/**'
+      - 'reference/DepartureMono-Regular.otf'
       - '.github/workflows/build.yml'
   pull_request:
     paths:
       - 'engine/build-rs/**'
       - 'engine/kernel-rs/**'
       - 'engine/spec-rs/**'
+      - 'reference/DepartureMono-Regular.otf'
       - '.github/workflows/build.yml'
 
 permissions:

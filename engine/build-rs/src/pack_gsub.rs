@@ -26,7 +26,7 @@
 //!
 //! # Refusals
 //!
-//! A [`PackError`], each with the Python module's message where it has one: a format-2 subtable whose input class matches no covered glyph, whose rule names class 0 or a class that classes no glyph; a slot that holds no glyph; a rule with more than 64 slots on one side; and a lookup list past 65,535 lookups. [`check_group_sizes`] refuses a format-2 subtable whose rule tables, with the arrays of an outer lookup's subtable, pass [`GROUP_RULE_BYTES_LIMIT`].
+//! A [`PackError`], each with the Python module's message where it has one: a format-2 subtable whose input class matches no covered glyph, whose rule names class 0 or a class that classes no glyph; a slot that holds no glyph; a rule with more than 64 slots on one side; and a lookup list past 65,535 lookups. [`check_group_sizes`] refuses a format-2 subtable that takes more than [`GROUP_RULE_BYTES_LIMIT`] bytes, its rule tables, rule sets, header, Coverage and ClassDefs counted.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -1135,7 +1135,34 @@ fn thousands(value: usize) -> String {
     out
 }
 
-/// Refuses a GSUB in which a format-2 chained-context subtable holds more than [`GROUP_RULE_BYTES_LIMIT`] bytes of rule tables and, for a subtable of a lookup `outer` lists (a dispatch's outer lookup, whose context ClassDefs are arrays), of those arrays, which lie in the same 16-bit offset space (`compile_font._check_group_sizes`).
+/// The bytes a Coverage takes: a glyph array's or its ranges'.
+fn coverage_bytes(coverage: &CoverageTable) -> usize {
+    match coverage {
+        CoverageTable::Format1(table) => 4 + 2 * table.glyph_array.len(),
+        CoverageTable::Format2(table) => 4 + 6 * table.range_records.len(),
+        _ => 0,
+    }
+}
+
+/// The bytes a ClassDef takes: a class array's or its ranges'.
+fn class_def_bytes(class_def: &ClassDef) -> usize {
+    match class_def {
+        ClassDef::Format1(table) => 6 + 2 * table.class_value_array.len(),
+        ClassDef::Format2(table) => 4 + 6 * table.class_range_records.len(),
+        _ => 0,
+    }
+}
+
+/// An integer with the noun after it, plural but for one.
+fn counted(count: usize, noun: &str) -> String {
+    format!(
+        "{} {noun}{}",
+        thousands(count),
+        if count == 1 { "" } else { "s" }
+    )
+}
+
+/// Refuses a GSUB in which a format-2 chained-context subtable takes more than [`GROUP_RULE_BYTES_LIMIT`] bytes, every one of which lies in the 16-bit offset space of the subtable or of one of its rule sets: its rule tables; its rule sets, each its rule count and an offset a rule; for a subtable of a lookup `outer` lists (a dispatch's outer lookup), its backtrack and lookahead ClassDefs, which are arrays; and its header (with an offset a class of its input), its Coverage and its other ClassDefs. `compile_font._check_group_sizes` counts the rule tables and the arrays alone, so this refuses every group the Python compile refuses, and those a few hundred bytes short of it that would fail to serialize here at a message that names no lookup.
 pub fn check_group_sizes(gsub: &Gsub, outer: &[usize]) -> Result<(), PackError> {
     let Some(list) = gsub.lookup_list.as_ref() else {
         return Ok(());
@@ -1148,10 +1175,17 @@ pub fn check_group_sizes(gsub: &Gsub, outer: &[usize]) -> Result<(), PackError> 
             let ChainedSequenceContext::Format2(table) = subtable else {
                 continue;
             };
-            let rules: usize = table
+            let sets: Vec<_> = table
                 .chained_class_seq_rule_sets
                 .iter()
                 .filter_map(|set| set.as_ref())
+                .collect();
+            let rule_count: usize = sets
+                .iter()
+                .map(|set| set.chained_class_seq_rules.len())
+                .sum();
+            let rules: usize = sets
+                .iter()
                 .flat_map(|set| set.chained_class_seq_rules.iter())
                 .map(|rule| {
                     8 + 2
@@ -1161,23 +1195,38 @@ pub fn check_group_sizes(gsub: &Gsub, outer: &[usize]) -> Result<(), PackError> 
                         + 4 * rule.seq_lookup_records.len()
                 })
                 .sum();
-            let arrays: usize = if outer.contains(&index) {
+            let set_bytes = 2 * sets.len() + 2 * rule_count;
+            let context = class_def_bytes(&table.backtrack_class_def)
+                + class_def_bytes(&table.lookahead_class_def);
+            let arrays = if outer.contains(&index) {
                 [&table.backtrack_class_def, &table.lookahead_class_def]
                     .into_iter()
                     .map(|class_def| match &**class_def {
-                        ClassDef::Format1(array) => 6 + 2 * array.class_value_array.len(),
+                        ClassDef::Format1(_) => class_def_bytes(class_def),
                         _ => 0,
                     })
                     .sum()
             } else {
                 0
             };
-            if rules + arrays > GROUP_RULE_BYTES_LIMIT {
+            let rest = 12
+                + 2 * table.chained_class_seq_rule_sets.len()
+                + coverage_bytes(&table.coverage)
+                + class_def_bytes(&table.input_class_def)
+                + context
+                - arrays;
+            let total = rules + set_bytes + arrays + rest;
+            if total > GROUP_RULE_BYTES_LIMIT {
                 return refuse(format!(
-                    "GSUB lookup {index} subtable {at} holds {} bytes of format-2 rules and {} bytes of context ClassDef arrays, over the {} bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split",
+                    "GSUB lookup {index} subtable {at} holds {} bytes, over the {} bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split: {} bytes of format-2 rules, {} bytes of rule sets ({} in {}), {} bytes of context ClassDef arrays and {} bytes of its header, Coverage and other ClassDefs",
+                    thousands(total),
+                    thousands(GROUP_RULE_BYTES_LIMIT),
                     thousands(rules),
+                    thousands(set_bytes),
+                    counted(rule_count, "rule"),
+                    counted(sets.len(), "set"),
                     thousands(arrays),
-                    thousands(GROUP_RULE_BYTES_LIMIT)
+                    thousands(rest)
                 ));
             }
         }
@@ -1873,11 +1922,13 @@ mod tests {
         );
     }
 
-    /// A subtable of 3,200 rules of 20 bytes is 64,000 bytes of rules, the limit; one more rule passes it, and so do an outer lookup's arrays beside 64,000 bytes of rules.
+    /// A subtable of 2,906 distinct rules of 20 bytes in one rule set is 63,980 bytes: 58,120 of rules, 5,814 of the rule set (its count and an offset a rule), and 46 of its header (16, with two class offsets), its Coverage (6) and its three one-glyph ClassDefs (8 each); it is within the limit and serializes. One more rule passes the limit, with the backtrack and lookahead ClassDefs counted as an outer lookup's arrays or not. A subtable of 3,200 such rules, 64,000 bytes of rule tables alone, does not serialize, its rules past what its rule set's 16-bit offsets reach, and is refused.
     #[test]
     fn a_group_past_what_one_subtable_holds_is_refused() {
         let gsub = |count: usize, like: Like| {
-            let rules: Vec<Rule> = (0..count).map(|_| big(2, "{B}|A|{C}")).collect();
+            let rules: Vec<Rule> = (0..count)
+                .map(|at| rule(&format!("{{B}}|A|{{C}}>0:{at},0:{}", at + 1)))
+                .collect();
             assert_eq!(rules[0].bytes(), 20);
             Gsub::new(
                 Default::default(),
@@ -1892,19 +1943,28 @@ mod tests {
             flag: LookupFlag::empty(),
             mark_filtering_set: None,
         };
-        assert_eq!(check_group_sizes(&gsub(3200, like(true)), &[]), Ok(()));
+        assert_eq!(check_group_sizes(&gsub(2906, like(true)), &[]), Ok(()));
+        assert_eq!(check_group_sizes(&gsub(2906, like(true)), &[0]), Ok(()));
+        assert!(write_fonts::dump_table(&gsub(2906, like(true))).is_ok());
         assert_eq!(
-            check_group_sizes(&gsub(3201, like(false)), &[])
+            check_group_sizes(&gsub(2907, like(false)), &[])
                 .unwrap_err()
                 .0,
-            "GSUB lookup 0 subtable 0 holds 64,020 bytes of format-2 rules and 0 bytes of context ClassDef arrays, over the 64,000 bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split"
+            "GSUB lookup 0 subtable 0 holds 64,002 bytes, over the 64,000 bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split: 58,140 bytes of format-2 rules, 5,816 bytes of rule sets (2,907 rules in 1 set), 0 bytes of context ClassDef arrays and 46 bytes of its header, Coverage and other ClassDefs"
         );
         assert_eq!(
-            check_group_sizes(&gsub(3200, like(true)), &[0])
+            check_group_sizes(&gsub(2907, like(true)), &[0])
                 .unwrap_err()
                 .0,
-            "GSUB lookup 0 subtable 0 holds 64,000 bytes of format-2 rules and 16 bytes of context ClassDef arrays, over the 64,000 bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split"
+            "GSUB lookup 0 subtable 0 holds 64,002 bytes, over the 64,000 bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split: 58,140 bytes of format-2 rules, 5,816 bytes of rule sets (2,907 rules in 1 set), 16 bytes of context ClassDef arrays and 30 bytes of its header, Coverage and other ClassDefs"
         );
+        assert_eq!(
+            check_group_sizes(&gsub(3200, like(true)), &[])
+                .unwrap_err()
+                .0,
+            "GSUB lookup 0 subtable 0 holds 70,448 bytes, over the 64,000 bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split: 64,000 bytes of format-2 rules, 6,402 bytes of rule sets (3,200 rules in 1 set), 0 bytes of context ClassDef arrays and 46 bytes of its header, Coverage and other ClassDefs"
+        );
+        assert!(write_fonts::dump_table(&gsub(3200, like(true))).is_err());
     }
 
     #[test]

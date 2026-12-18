@@ -7,7 +7,7 @@
 //! - `ams-build explain <spec> <sequence>… [--features <list> | --features=<list>]… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each sequence under the configuration the features name, and writes each one's report ([`explain`]) and a newline, with a blank line between two reports. A sequence's positions are separated by colons, each a family's name, a boundary token's name or a code point: hexadecimal after an optional `U+` or `0x` ([`text::parse_sequence`]). A list is feature names separated by commas, an empty name skipped, and `--features` may be given more than once, its lists joined; a `--features` with a space takes the next argument as its list.
 //! - `ams-build probe <spec> <window>… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each window in every configuration [`probe::CONFIGS`] names, the settlement configurations and the isolated overlay, and writes one block per window ([`probe`]). A window is colon-separated code points, read after uppercasing ([`text::parse_window`]).
 //! - `ams-build readback <request>` re-parses a compiled font and holds it to the read-back plan its emission made, and the glyph-facts sidecar to its glyph order, and answers on stdout ([`readback`], whose docs give the request, the answer and its errors). It reads no spec; every build runs it after the compile (`engine/pipeline/readback_exec.py`).
-//! - `ams-build compile <request> [--timings]` compiles a font from the runes' glyph records its request carries and the glyph files it names, its layout tables from the font's feature file, the Latin features those files give and the Quikscript feature code the request names ([`layout`], with the settlement lookup dispatched by [`pack_gsub`]), writes Regular and Bold and the feature file, and answers on stdout ([`compile`], whose docs give the request, the files, the answer and its errors). No build runs it: the build compiles its fonts through the Python compile, and `engine/tools/compile_parity.py` holds this subcommand's fonts to that compile's.
+//! - `ams-build compile <request> [--timings]` compiles a font from the runes' glyph records its request carries and the glyph files it names, its layout tables from the font's feature file, the Latin features those files give and the Quikscript feature code the request names ([`layout`], with the settlement lookup dispatched by [`pack_gsub`]), writes Regular and Bold and the feature file, and answers on stdout ([`compile`], whose docs give the request, the files, the answer and its errors); Mono takes Departure Mono's glyphs and layout tables ([`departure`]), and a kern request recompiles the rune kern lookups of fonts it wrote ([`kern_compile`]). No build runs it: the build compiles its fonts through the Python compile, and `engine/tools/compile_parity.py` holds this subcommand's fonts to that compile's.
 //! - `ams-build glyph-chain <spec> <request> [--timings]` mints the build's glyphs over the tables the request names, runs the kern stage, the defect gates and the glyph-facts sidecar, and, when the request asks for it, the emission of the rune feature text and its read-back plan ([`emit`]), writes the files the request names, and answers on stdout ([`glyph_chain`], whose docs give the request, the files, the answer and its errors). It settles no text, and the late-formation guard the emission asks fixes its own modes, so it takes no mode flag.
 //!
 //! No subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
@@ -32,18 +32,23 @@ mod cff;
 mod cff_write;
 mod compile;
 mod defects;
+mod departure;
 mod emit;
 mod emit_gpos;
 mod emit_gsub;
 mod explain;
+mod fea_guard;
 #[cfg(test)]
 mod fixture;
 mod font_data;
+mod font_names;
 mod font_tables;
 mod geometry;
 mod glyph_chain;
 mod glyph_facts;
 mod gzip;
+mod junior;
+mod kern_compile;
 mod kern_stage;
 mod latin_fea;
 mod layout;

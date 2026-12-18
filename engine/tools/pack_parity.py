@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import random
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -241,10 +242,36 @@ def unpacked_font(text: str, path: Path) -> None:
         pack_gsub.pack_font = packer
 
 
+_PYTHON_REFUSAL = re.compile(
+    r"GSUB lookup (\d+) subtable (\d+) holds ([\d,]+) bytes of format-2 rules and ([\d,]+) bytes of context ClassDef arrays"
+)
+_CRATE_REFUSAL = re.compile(
+    r"ams-build: GSUB lookup (\d+) subtable (\d+) holds ([\d,]+) bytes, over the [\d,]+ bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split: ([\d,]+) bytes of format-2 rules, ([\d,]+) bytes of rule sets \(([\d,]+) rules? in ([\d,]+) sets?\), ([\d,]+) bytes of context ClassDef arrays and ([\d,]+) bytes of its header, Coverage and other ClassDefs"
+)
+
+
+def _same_refusal(python: str, crate: str) -> bool:
+    """Whether the crate's refusal of a group names the lookup and subtable the Python compile's names, the same bytes of rule tables and of context ClassDef arrays, rule sets of exactly 2 bytes a set and 2 a rule, and a total that is the sum of its parts (`pack_gsub.rs`'s `check_group_sizes`, which counts the rule sets, the header, the Coverage and the other ClassDefs beside what Python counts)."""
+    ours, theirs = _PYTHON_REFUSAL.fullmatch(python), _CRATE_REFUSAL.fullmatch(crate)
+    if ours is None or theirs is None:
+        return False
+    number = lambda text: int(text.replace(",", ""))  # noqa: E731
+    total, rules, sets, rule_count, set_count, arrays, rest = (
+        number(theirs.group(at)) for at in range(3, 10)
+    )
+    return (
+        ours.group(1, 2) == theirs.group(1, 2)
+        and number(ours.group(3)) == rules
+        and number(ours.group(4)) == arrays
+        and sets == 2 * set_count + 2 * rule_count
+        and total == rules + sets + arrays + rest
+    )
+
+
 def run_case(
     seed: int, out: Path, *, big: bool = False, count_branches: bool = False
 ) -> tuple[list[str], Counter[str]]:
-    """Compile the case through both compilers under `out` and return the differences between the two fonts, with the branch counts when asked. A case either packer does not dispatch is a difference, since it exercises nothing. A case the Python compile refuses for a group past what one subtable holds (`compile_font.GroupTooLargeError`: a rule alone in its group, whose own pieces no cap bounds) is equal when the crate refuses it naming the same lookup, subtable and byte counts, and is counted under `both refuse`."""
+    """Compile the case through both compilers under `out` and return the differences between the two fonts, with the branch counts when asked. A case either packer does not dispatch is a difference, since it exercises nothing. A case the Python compile refuses for a group past what one subtable holds (`compile_font.GroupTooLargeError`: a rule alone in its group, whose own pieces no cap bounds) is equal when the crate refuses it naming the same lookup and subtable and the same bytes of rule tables and of context ClassDef arrays, beside its rule sets at exactly 2 bytes a set and 2 a rule and the rest of the subtable (`_same_refusal`), and is counted under `both refuse`."""
     from engine.pipeline import compile_font
 
     out.mkdir(parents=True, exist_ok=True)
@@ -258,7 +285,7 @@ def run_case(
         ran = crate_font(text, out, crate)
         named = str(refusal).split(", over the")[0]
         message = ran.child.stderr.decode(errors="replace").strip()
-        if ran.answer is not None or ran.child.killed or f"ams-build: {named}, over the" not in message:
+        if ran.answer is not None or ran.child.killed or not _same_refusal(named, message):
             problems.append(
                 f"the Python compile refuses ({named}) and the crate answers: {message or 'a font'}"
             )
@@ -267,9 +294,7 @@ def run_case(
         problems.append(f"the Python packer dispatched {len(answer['dispatched_lookups'])} lookups, not one")
     ran = crate_font(text, out, crate)
     if ran.answer is None:
-        problems.append(
-            f"the crate's compile failed: {ran.child.killed or ran.child.stderr.decode(errors='replace')}"
-        )
+        problems.append(f"the crate's compile failed: {ran.child.failure()}")
         return problems, Counter()
     comparison, _rendered = compile_parity._compare_child(python, crate)
     problems.extend(comparison.differences)
