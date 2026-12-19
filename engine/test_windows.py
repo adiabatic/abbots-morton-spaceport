@@ -498,6 +498,10 @@ HEAD_NAME_READERS = {
         "engine/pipeline/glyph_chain_exec.py",
         "request_document",
     ): "the head file it names to the build crate's glyph chain, which checks it against its head's stamps as `_head_file_bytes` does",
+    (
+        "engine/tools/kern_inventory_parity.py",
+        "write_head",
+    ): "the head file it writes around a head line for a test's tables, as `_pack_config` names it",
 }
 
 

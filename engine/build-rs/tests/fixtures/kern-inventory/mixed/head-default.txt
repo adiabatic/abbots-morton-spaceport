@@ -1,0 +1,1 @@
+# ams-windows/3	{"config": "default", "inputs": "kern-inventory-cli", "identity_guard_rules": 0, "cited_provenance": [], "cells": [["qsIt", "sole", "baseline", null, ["en-trim-1"]], ["qsIt", "sole", "baseline", null, []], ["qsIt", "sole", null, null, []], ["qsTea", "full", null, null, []]], "deep_classes": [], "rules": [], "zwnj_before": [], "zwnj_after": []}

@@ -49,6 +49,7 @@ mod glyph_facts;
 mod gzip;
 mod junior;
 mod kern_compile;
+mod kern_inventory;
 mod kern_stage;
 mod latin_fea;
 mod layout;
@@ -115,6 +116,7 @@ fn main() -> ExitCode {
                 }
             };
         }
+        "kern-inventory" => return kern_inventory::main(rest),
         "glyph-chain" => {
             return match plan_glyph_chain(rest).and_then(|plan| run_glyph_chain(&plan)) {
                 Ok(()) => ExitCode::SUCCESS,

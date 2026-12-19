@@ -12,6 +12,7 @@
 //! - `ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]` is the sweep driver beside `engine/tools/sweep_runner.py`, `run_build_gates`' and `deep_sweep`'s Python around the units ([`sweep_run`], whose docstring specifies the request, the run, its stops and the answer): it cuts a sweep's units, the exhaustive sweep's or the targeted one's ([`sweep_targeted`]), runs them `jobs` at a time, each a `sweep-font` process of this executable, kills them all when one fails, on SIGINT, SIGTERM or SIGHUP and when its lifeline closes, merges their results, writes the summary and answers the summary and the peaks as one JSON line; its `[progress]` lines and the deep sweep's report ([`sweep_report`]) go to stderr. A stop exits with 128 plus the signal's number, or 3 for the lifeline. With `--plan` it answers the units it would run and runs none.
 //!
 //! - `ams-sweep check-pins <root> [--pages=a,b] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=<font>:<reason>]…` collects the `data-expect` pins of the pin pages under `<root>` and checks each against the fonts given, and `ams-sweep parse-glyph-names <names>` parses glyph names as the checker reads them, one a line as JSON strings, from a file or standard input for `-`; [`check_pins`] says what each reads and answers. A page, font or glyph-facts sidecar that does not read, a page the scanner refuses (`html.rs`), and a font whose `curs` lookups the checker refuses, exit 1 with a message on stderr.
+//! - `ams-sweep check-inventory <font> <inventory> [--copies=<path>] [--overlay=<configs>]` shapes every witness text of a kern inventory over the font with `kern` off and names each whose glyphs or pen positions differ from the inventory's, `kern_inventory.check_positions` ported ([`check_inventory`], whose docstring gives what it reads and answers); `engine/tools/kern_inventory_exec.py` runs it for `engine/tools/kern_inventory_parity.py` and the engine suite's `engine/test_kern_inventory_parity.py`, and a build checks positions through `kern_inventory.check_positions`.
 //! - `ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]` shapes each requested text in the font as the pin checker does and checks it against the request's candidate expect strings; [`check_texts`] says what it reads and answers, and what exits 1.
 //!
 //! A usage mistake exits 2. A file that cannot be read, a text that is not code points, a listed text that is empty, names a code point outside the facts' alphabet or is too long to rank, facts that do not fit the spec or the font, a unit given a flag its kind refuses, a cosmetic unit whose features the facts give no renames for, a window the kernel refuses, a shaping failure, a corpus build's input that [`review_corpus`] refuses or a file it cannot write, and a snapshot, windows output or sweep input that [`snapshot`], [`window_diff`] or [`accept_sweep`] refuses, and a readiness or accept request, a store or a corpus that [`review_status`] or [`accept_apply`] refuses, exit 1 with a one-line message on stderr; a corpus that fails its contract check ([`review_check`]) exits 1 with the check's errors, one a line.
@@ -21,6 +22,7 @@
 mod accept_apply;
 mod accept_sweep;
 mod atomic;
+mod check_inventory;
 mod check_pins;
 mod check_texts;
 mod expect;
@@ -61,7 +63,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats] [--lifeline=<path>]\n       ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]\n       ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep snapshot-take <request> [--lifeline=<path>]\n       ams-sweep snapshot-load <directory>\n       ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]\n       ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]\n       ams-sweep review-status <request>\n       ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-glyph-names <names>\n       ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]";
+const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats] [--lifeline=<path>]\n       ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]\n       ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep snapshot-take <request> [--lifeline=<path>]\n       ams-sweep snapshot-load <directory>\n       ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]\n       ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]\n       ams-sweep review-status <request>\n       ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-glyph-names <names>\n       ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]\n       ams-sweep check-inventory <font> <inventory> [--copies=<path>] [--overlay=ss10]";
 
 fn main() -> ExitCode {
     let Ok(arguments) = std::env::args_os()
@@ -158,6 +160,12 @@ fn main() -> ExitCode {
             read_input(names)
                 .and_then(|input| check_pins::parse_glyph_names(&input))
                 .and_then(|answer| write_out(&answer))
+        }
+        "check-inventory" => {
+            let Some(plan) = check_inventory::plan(rest) else {
+                return usage();
+            };
+            check_inventory::run(&plan).and_then(|answer| write_out(&answer))
         }
         "check-texts" => {
             let Some(plan) = check_texts::plan(rest) else {
