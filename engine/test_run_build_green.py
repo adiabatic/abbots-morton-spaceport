@@ -1406,12 +1406,11 @@ class TestKernOnly:
         return out, files, store
 
     def _chain(self, monkeypatch, ran, *, error=None):
-        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp, the build's directory as the one the build crate reads the tables from, and the build's font as the one whose layout base the compile may reuse."""
+        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp and the build's directory as the one the build crate reads the tables from, and the chain compiles the font whole."""
 
-        def chain(spec, tables, out_dir, commit, inputs, *, tables_dir=None, reuse_layout=None):
+        def chain(spec, tables, out_dir, commit, inputs, *, tables_dir=None):
             ran.append(out_dir)
             assert (inputs, tables_dir) == ("fp", run_build.OUT_DIR)
-            assert reuse_layout == run_build.OUT_DIR / "Senior-Regular.otf"
             (out_dir / "Senior-Regular.otf").write_bytes(b"new font")
             (out_dir / "kern-classes.json").write_text("new classes\n")
             if error is not None:

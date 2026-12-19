@@ -4,7 +4,7 @@
 //!
 //! `null`, or absent, for no emission; otherwise an object holding exactly these fields:
 //!
-//! - `midword`: the glyphs after which a `·` is a mid-word middot and keeps its height (`compile_font.FontSources.midword_glyphs`), each a glyph name of printable ASCII with no space, quotation mark or backslash.
+//! - `midword`: the glyphs after which a `·` is a mid-word middot and keeps its height, each a glyph name of printable ASCII with no space, quotation mark or backslash; or null for the ones the glyph files of the request's `compile` give ([`crate::junior::midword_glyphs`]: every glyph whose code point is an ASCII or Latin letter or digit), which a build sends.
 //! - `outputs`: `{"substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan"}` ([`EMITTED`]), each the path to write that text at, or null to write none; no two outputs of the request, the chain's among them, name one path. A build names `behavior_classes.json`'s place beside the font, and for each text it holds in memory a pipe it hands the binary (`/dev/fd/<number>`), which the chain's writer writes as it is ([`crate::glyph_chain`]).
 //! - `answered`: the texts the answer carries instead, a list of [`EMITTED`] names in that order, each at most once and none an output names a path for.
 //! - `contexts`: whether the answer carries each configuration's shipped-order context.
@@ -13,7 +13,7 @@
 //!
 //! - `substitution`: the GSUB feature text, `emit_gsub.GsubPlan.fea_text`.
 //! - `cursive`: the `curs` feature, `emit_gpos.emit_curs`.
-//! - `kern`: the kern lookup, `emit_gpos.emit_kern`, empty when no facing pair has a value other than 0. The rune feature text `compile_font.RuneFea.text` is the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; the `.fea` sidecar a build writes beside Senior (`Senior.fea`) is the Latin features, a blank line, that text and a newline.
+//! - `kern`: the kern lookup, `emit_gpos.emit_kern`, empty when no facing pair has a value other than 0. The rune feature text ([`crate::compile::Quikscript::text`]) is the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; the `.fea` sidecar a build writes beside Senior (`Senior.fea`) is the Latin features, a blank line, that text and a newline.
 //! - `behavior_classes`: `behavior_classes.json`, `{"format": "ams-behavior-classes/1", "classes": [token, …]}` indented by two spaces with a trailing newline, the tokens [`emit_gsub::behavior_classes`] gives and, when the kern lookup has a rule, [`emit_gpos::KERN_BEHAVIOR_CLASSES`], sorted.
 //! - `emitted_order`: the shipped settlement order ([`emit_gsub::emitted_order_tsv`]), which `run_build.run_emitted_order` hands `replay-emitted`.
 //! - `plan`: what read-back checks the compiled font against ([`PLAN_FORMAT`]), one line of compact JSON with a trailing newline, as the next section says.
@@ -59,12 +59,15 @@ pub const EMITTED: [&str; 6] = [
 ];
 /// The plan's `format`.
 pub const PLAN_FORMAT: &str = "ams-emit-plan/1";
+/// The texts the rune feature text is made of, in the order it joins them.
+const RUNE_PARTS: [&str; 3] = ["substitution", "cursive", "kern"];
 const EMIT_FIELDS: &[&str] = &["midword", "outputs", "answered", "contexts"];
 
 /// One parsed `emit`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EmitRequest {
-    pub midword: Vec<String>,
+    /// The mid-word glyphs, or `None` for those the compile's glyph files give.
+    pub midword: Option<Vec<String>>,
     /// Each of [`EMITTED`] with the path to write it at, in that order.
     pub outputs: Vec<(&'static str, Option<String>)>,
     pub answered: Vec<String>,
@@ -80,16 +83,22 @@ pub fn parse_request(
         return Ok(None);
     }
     let fields = object(value, "emit", EMIT_FIELDS)?;
-    let mut midword = Vec::new();
-    for (at, glyph) in list(&fields["midword"], "emit.midword")?.iter().enumerate() {
-        let glyph = name(glyph, &format!("emit.midword[{at}]"))?;
-        if !admissible_label(&glyph) {
-            return Err(format!(
-                "emit.midword[{at}] is {glyph:?}, which is no glyph name: a glyph name is printable ASCII with no space, quotation mark or backslash"
-            ));
+    let midword = match &fields["midword"] {
+        Value::Null => None,
+        listed => {
+            let mut midword = Vec::new();
+            for (at, glyph) in list(listed, "emit.midword")?.iter().enumerate() {
+                let glyph = name(glyph, &format!("emit.midword[{at}]"))?;
+                if !admissible_label(&glyph) {
+                    return Err(format!(
+                        "emit.midword[{at}] is {glyph:?}, which is no glyph name: a glyph name is printable ASCII with no space, quotation mark or backslash"
+                    ));
+                }
+                midword.push(glyph);
+            }
+            Some(midword)
         }
-        midword.push(glyph);
-    }
+    };
     let outputs_value = object(&fields["outputs"], "emit.outputs", &EMITTED)?;
     let mut outputs = Vec::with_capacity(EMITTED.len());
     let mut named: Vec<(String, String)> = taken
@@ -148,13 +157,21 @@ pub enum Emission {
     Emitted(Box<Emitted>),
 }
 
-/// What the emission emitted: the files to write, the answered texts, the contexts asked for, and the two counts.
+/// What the emission emitted: the files to write, the answered texts, the contexts asked for, the two counts, and, when the chain compiles the font in the same process, the rune feature text's three parts in memory.
 pub struct Emitted {
     pub files: Vec<(String, String)>,
     pub answered: Vec<(String, String)>,
     pub contexts: Vec<(String, String)>,
     pub gsub_rule_count: usize,
     pub kern_rules: usize,
+    pub rune: Option<RuneText>,
+}
+
+/// The rune feature text's three parts, as the emission writes them ([`crate::compile::Quikscript::Rune`] takes them).
+pub struct RuneText {
+    pub substitution: String,
+    pub cursive: String,
+    pub kern: String,
 }
 
 /// What the emission reads besides the spec and the request.
@@ -163,6 +180,10 @@ pub struct Inputs<'a> {
     pub tables: &'a [(String, Shipping)],
     pub minted: &'a Minted,
     pub sides: &'a KernSides,
+    /// The mid-word glyphs: the request's, or the glyph files' when it names none.
+    pub midword: &'a [String],
+    /// Whether to keep the rune feature text's three parts in memory ([`Emitted::rune`]) for the compile.
+    pub keep_rune: bool,
 }
 
 /// Runs the emission, as the module docstring says. A guard that cannot answer is an error of the run.
@@ -191,7 +212,7 @@ pub fn run(
         &emit_gsub::Inputs {
             tables: &tables,
             minted,
-            midword: &request.midword,
+            midword: inputs.midword,
             markers: &markers,
         },
     ) {
@@ -212,13 +233,15 @@ pub fn run(
         classes.sort_unstable();
         classes.dedup();
     }
-    let wanted = |field: &str| {
+    let handed = |field: &str| {
         request
             .outputs
             .iter()
             .any(|(held, path)| *held == field && path.is_some())
             || request.answered.iter().any(|held| held == field)
     };
+    let kept = |field: &str| inputs.keep_rune && RUNE_PARTS.contains(&field);
+    let wanted = |field: &str| handed(field) || kept(field);
     let registrations = if wanted("cursive") || wanted("plan") {
         Some(emit_gpos::cursive_registrations(view, &curs_glyphs(minted)))
     } else {
@@ -268,7 +291,19 @@ pub fn run(
     drop(fold);
     let mut files = Vec::new();
     let mut answered = Vec::new();
+    let mut parts: Vec<(&'static str, String)> = Vec::new();
     for (field, text) in texts {
+        let text = if kept(field) {
+            if handed(field) {
+                parts.push((field, text.clone()));
+                text
+            } else {
+                parts.push((field, text));
+                continue;
+            }
+        } else {
+            text
+        };
         let path = request
             .outputs
             .iter()
@@ -279,12 +314,27 @@ pub fn run(
             None => answered.push((field.to_owned(), text)),
         }
     }
+    let rune = inputs.keep_rune.then(|| {
+        let mut part = |field: &str| {
+            parts
+                .iter_mut()
+                .find(|(held, _)| *held == field)
+                .map(|(_, text)| std::mem::take(text))
+                .expect("every part is made when it is kept")
+        };
+        RuneText {
+            substitution: part("substitution"),
+            cursive: part("cursive"),
+            kern: part("kern"),
+        }
+    });
     Ok(Emission::Emitted(Box::new(Emitted {
         files,
         answered,
         contexts,
         gsub_rule_count,
         kern_rules: kern_count,
+        rune,
     })))
 }
 
@@ -581,7 +631,29 @@ mod tests {
         }))
         .expect("reads")
         .expect("an emission");
-        assert_eq!(read.midword, ["a", "zero"]);
+        assert_eq!(
+            read.midword.as_deref(),
+            Some(&["a".to_owned(), "zero".to_owned()][..])
+        );
+        let mut unnamed = serde_json::json!({
+            "midword": null,
+            "outputs": {"substitution": null, "cursive": null, "kern": null, "behavior_classes": null, "emitted_order": null, "plan": null},
+            "answered": [],
+            "contexts": false,
+        });
+        assert_eq!(
+            emit(unnamed.clone())
+                .expect("reads")
+                .expect("an emission")
+                .midword,
+            None
+        );
+        unnamed["midword"] = serde_json::json!("a");
+        assert!(
+            emit(unnamed)
+                .expect_err("refused")
+                .contains("emit.midword is a string, not a list")
+        );
         assert_eq!(read.outputs[0], ("substitution", Some("s.fea".to_owned())));
         assert_eq!(read.answered, ["cursive", "plan"]);
         assert!(read.contexts);

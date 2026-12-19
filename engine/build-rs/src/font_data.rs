@@ -1,8 +1,8 @@
-//! The font's non-Quikscript data as the compile reads it ([`crate::compile`]): the glyph files under `glyph_data/` (every `*.yaml` there but the registry, in the order `fingerprint.font_data_paths` lists them) and the glyph-name map `postscript_glyph_names.yaml`, read through the spec loader's YAML reader ([`ams_spec::yaml`]) and decoded into typed records, as `compile_font.load_font_sources` reads them through PyYAML for the Python compile.
+//! The font's non-Quikscript data as the compile reads it ([`crate::compile`]): the glyph files under `glyph_data/` (every `*.yaml` there but the registry, in the order `fingerprint.font_data_paths` lists them) and the glyph-name map `postscript_glyph_names.yaml`, read through the spec loader's YAML reader ([`ams_spec::yaml`]) and decoded into typed records. The build's intent for the font (`engine/pipeline/font_intent.py`) reads the same files through PyYAML, apart from this reader.
 //!
 //! # The glyph files
 //!
-//! A glyph file holds `---`-separated YAML documents, each a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`, read as `font_assembly.load_glyph_data` and `compile_font.load_font_sources` read them. A document that is empty, or is no mapping, is passed over, as Python passes one over: a list or a scalar written as a document is lost without a word, an oddity this keeps. Within a file the last document that holds a `metadata` key decides the file's metadata, and one whose `metadata` is null or empty leaves the file with none, so the file does not replace an earlier file's. The files merge in the order given: the last file's metadata wins, and `glyphs` and the Latin `kerning` rules merge by name across documents and files, a later record replacing an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks (`engine/spec-rs/src/kern.rs`) and no font assembly reads, so they are passed over here.
+//! A glyph file holds `---`-separated YAML documents, each a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`. A document that is empty, or is no mapping, is passed over: a list or a scalar written as a document is lost without a word. Within a file the last document that holds a `metadata` key decides the file's metadata, and one whose `metadata` is null or empty leaves the file with none, so the file does not replace an earlier file's. The files merge in the order given: the last file's metadata wins, and `glyphs` and the Latin `kerning` rules merge by name across documents and files, a later record replacing an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks (`engine/spec-rs/src/kern.rs`) and no font assembly reads, so they are passed over here.
 //!
 //! - `metadata`: [`Metadata`]'s fields, each a string or an integer as typed there, `version` a float written in `engine/tools/bump_version.py`'s X.YYY form (`17.009`), and `copyright_year` an integer.
 //! - `glyphs`: a glyph name to its record ([`GlyphDef`]), a mapping of `bitmap` (a list of strings, rows top first), `y_offset`, `advance_width`, `top_mark_y`, `bottom_mark_y`, `top_mark_x` and `bottom_mark_x` (integers), `base`, `top` and `bottom` (glyph names, a composite's parts), `is_mark` (a boolean), `base_x_adjust` and `base_y_adjust` (a base glyph name to an integer number of pixels), `mark_base_x_adjust` and `mark_base_y_adjust` (a base glyph name to a number), `kerning` (a list of Latin kern rule names) and `kern`.
@@ -12,7 +12,7 @@
 //!
 //! # What it refuses
 //!
-//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses, each as an error naming the file and the line: a top-level key no build reads (in `font_assembly.load_glyph_data`'s words), a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a `version` not of the X.YYY form, and a glyph name that reaches no code point (`compile_font._unnamed_glyphs`, in its words). After the merge it refuses a Latin kern rule that names a Quikscript glyph (`compile_font._names_a_rune`, in its words), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
+//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
 //!
 //! # The glyph-name map
 //!
@@ -25,7 +25,7 @@ use ams_spec::ordered::OrderedMap;
 use ams_spec::pyvalue::Value;
 use ams_spec::yaml::{Node, NodeData, compose, compose_all};
 
-/// The top-level keys a glyph file's document may hold (`font_assembly._GLYPH_FILE_KEYS`).
+/// The top-level keys a glyph file's document may hold.
 pub const GLYPH_FILE_KEYS: [&str; 4] = ["metadata", "glyphs", "kerning", "kern_groups"];
 
 /// Where a bitmap came from: the YAML node of a glyph file (the file's index among the files read, and the node's first character), which an alias shares with its anchor, a record the request carries (its index), or a Departure Mono glyph Mono bundles (its index among the glyphs drawn, [`crate::departure`]), none of which another record shares.
@@ -43,7 +43,7 @@ pub struct Bitmap {
     pub rows: Rc<Vec<String>>,
 }
 
-/// One glyph record (`glyph_records.GlyphDef`): each key the record leaves out is `None`, or false for `is_mark` and empty for `kerning`.
+/// One glyph record: each key the record leaves out is `None`, or false for `is_mark` and empty for `kerning`.
 ///
 /// The glyph assembly ([`crate::assembly`]) reads `bitmap`, `y_offset`, `advance_width`, `top_mark_y` and `bottom_mark_y` (a composite's anchors), `base`, `top`, `bottom`, `is_mark`, `base_x_adjust` and `base_y_adjust`. The Latin `mark` and `kern` features ([`crate::latin_fea`]) read the rest, `top_mark_x`, `bottom_mark_x`, `mark_base_x_adjust`, `mark_base_y_adjust` and `kerning`, beside the base anchors, `is_mark`, `y_offset`, the bitmaps' sizes and the adjustments.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,7 +91,7 @@ pub struct KernRule {
 }
 
 impl KernRule {
-    /// The names of the selectors that name glyphs or glyph families (`compile_font.KERN_NAME_SELECTORS`), in that order: a rule with a `qs` name in one of them kerns a rune glyph by name.
+    /// The names of the selectors that name glyphs or glyph families in that order: a rule with a `qs` name in one of them kerns a rune glyph by name.
     fn named(&self) -> impl Iterator<Item = &String> {
         [
             &self.left,
@@ -132,7 +132,7 @@ pub struct Metadata {
 }
 
 impl Metadata {
-    /// The metadata of a compile of runes alone (`compile_font.METADATA`).
+    /// The metadata of a compile of runes alone.
     pub fn senior_default() -> Metadata {
         Metadata {
             font_name: "AbbotsMortonSpaceportSenior".to_owned(),
@@ -156,7 +156,7 @@ impl Metadata {
     }
 }
 
-/// The non-Quikscript part of the font: the metadata, the glyph records keyed as the files key them (`<name>.prop` for a proportional record), and the Latin kern rules (`compile_font.FontSources`).
+/// The non-Quikscript part of the font: the metadata, the glyph records keyed as the files key them (`<name>.prop` for a proportional record), and the Latin kern rules.
 #[derive(Clone, Debug)]
 pub struct FontSources {
     pub metadata: Metadata,
@@ -165,7 +165,7 @@ pub struct FontSources {
 }
 
 impl FontSources {
-    /// The Latin kern rules that name a Quikscript glyph in a selector that names glyphs (`compile_font._names_a_rune`), sorted.
+    /// The Latin kern rules that name a Quikscript glyph in a selector that names glyphs, sorted.
     pub fn rules_naming_a_rune(&self) -> Vec<&str> {
         let mut naming: Vec<&str> = self
             .kerning
@@ -638,7 +638,7 @@ fn kern_rule(node: &Node, name: &str) -> Result<KernRule, String> {
     Ok(rule)
 }
 
-/// A proportional record's glyph name (`glyph_records.get_base_glyph_name`): `a.prop` is `a`, `a.prop.sc` is `a.sc`, and any other name is itself.
+/// A proportional record's glyph name: `a.prop` is `a`, `a.prop.sc` is `a.sc`, and any other name is itself.
 pub fn base_glyph_name(name: &str) -> std::borrow::Cow<'_, str> {
     if let Some(stem) = name.strip_suffix(".prop") {
         return stem.into();
@@ -649,7 +649,7 @@ pub fn base_glyph_name(name: &str) -> std::borrow::Cow<'_, str> {
     name.into()
 }
 
-/// Whether a record's name is a proportional record's (`glyph_records.is_proportional_glyph`).
+/// Whether a record's name is a proportional record's: it ends in `.prop` or holds `.prop.`.
 pub fn is_proportional_glyph(name: &str) -> bool {
     name.ends_with(".prop") || name.contains(".prop.")
 }
@@ -661,7 +661,7 @@ fn hex_of(text: &str, digits: usize) -> Option<u32> {
         .flatten()
 }
 
-/// The code point a glyph name stands for (`font_assembly._resolve_codepoint`): a one-character name is its character, `uniXXXX` its four hexadecimal digits, `uXXXXX` its five when they are past U+FFFF, and any other name the code point the glyph-name map gives it, if any. A `uni` or `u` name whose digits are not hexadecimal digits alone stands for none (where Python's `int(…, 16)` would read a sign, a prefix or an underscore).
+/// The code point a glyph name stands for: a one-character name is its character, `uniXXXX` its four hexadecimal digits, `uXXXXX` its five when they are past U+FFFF, and any other name the code point the glyph-name map gives it, if any. A `uni` or `u` name whose digits are not hexadecimal digits alone stands for none (where Python's `int(…, 16)` would read a sign, a prefix or an underscore).
 pub fn resolve_codepoint(name: &str, names: &GlyphNames) -> Option<u32> {
     let mut chars = name.chars();
     if let (Some(only), None) = (chars.next(), chars.next()) {
@@ -688,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn a_glyph_name_resolves_as_the_python_compile_resolves_it() {
+    fn a_glyph_name_resolves_to_the_code_point_it_stands_for() {
         let names = names();
         assert_eq!(resolve_codepoint("A", &names), Some(0x41));
         assert_eq!(resolve_codepoint("·", &names), Some(0xB7));
@@ -790,9 +790,9 @@ mod tests {
         );
     }
 
-    /// The documents of one file merge as `load_glyph_data` merges them: records by name across documents, the last document holding `metadata` deciding it, a null or empty `metadata` leaving the file with none, and a document that is empty or no mapping passed over, as Python passes over even a list of glyphs.
+    /// The documents of one file merge in order: records by name across documents, the last document holding `metadata` deciding it, a null or empty `metadata` leaving the file with none, and a document that is empty or no mapping passed over, as Python passes over even a list of glyphs.
     #[test]
-    fn a_file_s_documents_merge_as_python_merges_them() {
+    fn a_file_s_documents_merge_in_order() {
         let metadata = "metadata:\n  font_name: F\n  version: 2.000\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n";
         let text = format!(
             "glyphs:\n  a:\n    y_offset: 1\n  b:\n    y_offset: 2\n---\n---\n- not a mapping\n---\nlost\n---\n{metadata}glyphs:\n  a:\n    y_offset: 3\n  c:\n    bottom_mark_x: -1\nkerning:\n  k:\n    right: [a]\n    value: -1\n"

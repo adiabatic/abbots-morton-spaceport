@@ -516,7 +516,7 @@ class TestNoMatchAcrossZwnj:
 
 class TestEmitGpos:
     def test_the_gpos_text_is_the_curs_feature_then_the_kern_lookup(self, spec, glyphs):
-        """The compile reads the two apart (`compile_font.RuneFea`), and no kern plan reaches the `curs` feature."""
+        """The kern recompile reads the kern lookup apart from the `curs` feature it follows (engine/build-rs/src/kern_compile.rs), and no kern plan reaches the `curs` feature."""
         curs = emit_gpos.emit_curs(glyphs, spec=spec)
         assert emit_gpos.emit_gpos(glyphs, spec=spec) == curs
         assert emit_gpos.emit_gpos(glyphs, spec=spec, kern=emit_gpos.KernPlan()) == curs

@@ -52,7 +52,10 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/tools/store_guards.py",
         ),
     ),
-    ("make all", ("engine/pipeline/build_family.py", "engine/tools/build_fonts.py")),
+    (
+        "make all",
+        ("engine/pipeline/build_family.py", "engine/pipeline/compile_exec.py", "engine/tools/build_fonts.py"),
+    ),
     (
         "make draft-release, and with ARGS=--rehearse",
         ("engine/tools/release_fonts.py", ".github/workflows/deploy.yml"),

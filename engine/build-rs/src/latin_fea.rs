@@ -1,4 +1,4 @@
-//! The Latin features of a proportional font, as feature text: the `kern`, `ccmp` and `mark` features the glyph files' records give (`font_assembly.generate_kern_fea`, `generate_ccmp_fea` and `generate_mark_fea`, joined as `font_assembly._latin_fea` joins them), and the feature file a font compiles, those features and then the caller's Quikscript feature code (`font_assembly.assemble_fea`). The text is byte for byte the Python compile's, which the `.fea` sidecar beside a font holds; [`crate::layout`] compiles it.
+//! The Latin features of a proportional font, as feature text: the `kern`, `ccmp` and `mark` features the glyph files' records give ([`kern_fea`], [`ccmp_fea`] and [`mark_fea`], joined by [`latin_fea`]), and the feature file a font compiles, those features and then the caller's Quikscript feature code ([`assemble`]), which the `.fea` sidecar beside a font holds; [`crate::layout`] compiles it.
 //!
 //! Every generator reads the font's records as the proportional fonts hold them ([`crate::assembly::proportional_records`]), in their order, and a pixel's size in font units.
 //!
@@ -304,7 +304,7 @@ pub fn mark_fea(glyphs: &OrderedMap<GlyphDef>, pixel: i64) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// The Latin features of a font (`font_assembly._latin_fea`): `kern` when the font has a Latin kern rule, then `ccmp`, then `mark`, a blank line between two, and an empty text when the records give none.
+/// The Latin features of a font: `kern` when the font has a Latin kern rule, then `ccmp`, then `mark`, a blank line between two, and an empty text when the records give none.
 pub fn latin_fea(
     glyphs: &OrderedMap<GlyphDef>,
     kerning: Option<&OrderedMap<KernRule>>,
@@ -319,7 +319,7 @@ pub fn latin_fea(
     Ok(parts.join("\n\n"))
 }
 
-/// The feature file a font compiles (`font_assembly.assemble_fea`): the Latin features, a blank line, and the Quikscript feature code, a part that is empty left out, or `None` when both are.
+/// The feature file a font compiles: the Latin features, a blank line, and the Quikscript feature code, a part that is empty left out, or `None` when both are.
 pub fn assemble(latin: &str, quikscript: Option<&str>) -> Option<String> {
     let parts: Vec<&str> = [Some(latin), quikscript]
         .into_iter()

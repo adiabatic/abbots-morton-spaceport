@@ -32,8 +32,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from engine.pipeline import build_family, fingerprint, spec_exec, spec_load
-from engine.pipeline.compile_font import FontSourceError
+from engine.pipeline import build_exec, build_family, compile_exec, fingerprint, spec_exec, spec_load
 from engine.tools import build_fonts
 from engine.tools.bump_version import VERSION_FORM, current_year, metadata_field, metadata_version
 
@@ -188,7 +187,7 @@ def font_version(path: Path) -> str:
 
 
 def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
-    """Why the six fonts in `root`'s site/ are not what `make all` publishes for the tree on disk, or None when they are: the build's Senior is current and site/'s Senior is its copy, and site/'s Mono and Junior hold the bytes a build of them writes now, which builds into a scratch directory so that a dry run writes nothing. A spec loader's binary that does not build or run, which both checks need, is the reason too, named as the binary's failure."""
+    """Why the six fonts in `root`'s site/ are not what `make all` publishes for the tree on disk, or None when they are: the build's Senior is current and site/'s Senior is its copy, and site/'s Mono and Junior hold the bytes a build of them writes now, which builds into a scratch directory so that a dry run writes nothing. A spec loader's or build binary that does not build or run, which the checks need, is the reason too, named as the binary's failure."""
     try:
         reason = build_fonts.senior_staleness(root)
     except (spec_exec.SpecBuildError, spec_exec.SpecRunError) as error:
@@ -205,10 +204,12 @@ def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
         with tempfile.TemporaryDirectory(prefix="release-fonts-") as scratch:
             for path in build_family.build_mono_and_junior(Path(scratch), ["mono", "junior"], root):
                 expected[path.name] = fingerprint.file_sha256(path)
-    except (build_family.FamilyBuildError, spec_load.SpecError, FontSourceError) as error:
+    except (build_family.FamilyBuildError, spec_load.SpecError, compile_exec.FontCompileError) as error:
         return f"Mono and Junior do not build: {error}"
     except (spec_exec.SpecBuildError, spec_exec.SpecRunError) as error:
         return f"the spec loader's binary failed: {error}"
+    except (build_exec.CompileError, build_exec.RunError) as error:
+        return f"the build binary failed: {error}"
     site = root / SITE
     differ = [
         f"site/{name}"

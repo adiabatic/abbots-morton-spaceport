@@ -1,8 +1,8 @@
-//! `ams-build glyph-chain`: the build's glyph chain up to the compile (`run_build._run_glyph_chain`), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]), and, when the request asks for it, the emission after them ([`crate::emit`]). Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, and `engine/pipeline/emit_exec.py` the emission's part of both: a build and a `--kern-only` pass run it with the emission, and a `--gates-only` pass without it, for the defect gates (`run_build_gates.run_gates_only`).
+//! `ams-build glyph-chain`: the build's glyph chain (`run_build._run_glyph_chain`), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]), and, when the request asks for them, the emission after them ([`crate::emit`]) and the compile of Senior Regular and Bold from what the chain minted and the emission wrote ([`crate::compile`]). Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, `engine/pipeline/emit_exec.py` the emission's part of both and `engine/pipeline/compile_exec.py` the compile's: a build and a `--kern-only` pass run it with the emission and the compile, and a `--gates-only` pass without them, for the defect gates (`run_build_gates.run_gates_only`).
 //!
 //! # The request
 //!
-//! One JSON object, [`REQUEST_FORMAT`], holding exactly these fields, and `emit` beside them or not:
+//! One JSON object, [`REQUEST_FORMAT`], holding exactly these fields, and `emit` and `compile` beside them or not:
 //!
 //! - `inputs`: the stamp every configuration's windows head must carry (`run_build.tables_inputs`).
 //! - `tables`: one `{"config", "head", "head_file", "joins"}` for each settlement configuration, in the build's order, naming its windows head, head file and join table ([`crate::tables`]); a configuration is listed once.
@@ -15,6 +15,7 @@
 //! - `answered`: the files whose text the answer carries instead, a list of `kern_tsv`, `kern_classes` and `glyph_facts` in that order, each at most once and none an output names a path for. A build asks for all three in the answer and writes each through `output_sink.write_output`, which counts what it writes for the artifact cycle: `kern.tsv` as soon as the answer is decoded, `kern-classes.json` once read-back has passed, and the sidecar after it, once the sidecar's own check against the compiled font's glyph order has passed too.
 //!
 //! - `emit`: the emission's own request, or null; the emission's module docs specify it ([`crate::emit`]). A request without the field, as a `--gates-only` pass writes it, emits nothing.
+//! - `compile`: null, or, beside an `emit` that is not null, `{"glyph_files", "glyph_names", "outputs", "fea"}`: Senior is compiled whole ([`crate::compile::compile_from`]) from the glyphs the chain mints and the rune feature text the emission writes, in memory, with the glyph files `glyph_files` names (a list, in the order they merge, or null for a font of the runes alone) and the glyph-name map `glyph_names`, as a compile request names them, and written to `outputs`, `{"regular": <path>, "bold": <path> or null}`, with the feature file at `fea` (a path, or null for none). Its glyphs are the groups the answer's `glyphs` lists but `realized`, in that order, a later group's glyph replacing an earlier one's under the same cell in that cell's place, and its variation sequences the answer's `variation_sequences`. The glyph files and the map are read before any stage runs, so a glyph file the compile refuses stops the run before anything is written; an `emit` whose `midword` is null takes the mid-word glyphs those glyph files give. No path of `compile` names a path another output of the request names, and no two of its own name one.
 //!
 //! `kern`, `cosmetic` and `variation_sequences` are fields of the spec `spec_load` loads that its dump (`kernel_io.spec_json`) leaves out (`model.KERNEL_FIELD`); `namer_dots` and `allow` are read from their YAML files, outside the spec. `engine/pipeline/glyph_chain_exec.py` writes all five from the spec and the two files. Every object holds exactly its fields, and no object holds a key twice; a boolean is no integer, a bitmap is a list of strings and a `y_offset` an integer.
 //!
@@ -25,7 +26,8 @@
 //! - `kern_tsv`, `kern.tsv`, and `kern_classes`, `kern-classes.json` ([`crate::kern_stage`]);
 //! - `glyph_facts`, `Senior.glyph-facts.json` ([`crate::glyph_facts`]), whose check against the compiled font's glyph order is the compile's;
 //! - `summary`, the fields of `pipeline_summary.json` the chain's first half decides, in that file's key order, indented by two spaces with a trailing newline as `run_build` writes the file: `configs`, `rules_per_config` (each configuration's rule count), `settled_cell_glyphs`, `total_glyphs` (every minted glyph, distinct by cell: the settled cells, the raw glyphs and copies, the cosmetic copies, the variation glyphs and the namer dot's), `kern_facing_pairs`, the defect fields (`defect_errors`, `defect_flags`, `unused_records`, `waiting_on_absent_family`, `notes`) and `variation_sequences`. The file's other fields (`gsub_rule_count`, `kern_rules`, `font`, `bold_font`) come from emission and the compile;
-//! - with an emission the request asks for that does not refuse, each emitted text the emission's `outputs` names a path for, in [`crate::emit::EMITTED`]'s order.
+//! - with an emission the request asks for that does not refuse, each emitted text the emission's `outputs` names a path for, in [`crate::emit::EMITTED`]'s order;
+//! - with a compile the request asks for that does not refuse, Regular, Bold and the feature file, as [`crate::compile::write_files`] writes a compile's files, replacing every one of them or none.
 //!
 //! # The answer
 //!
@@ -34,10 +36,10 @@
 //! - `glyphs`: every minted glyph as `{"cells", "bare", "copies", "cosmetic", "variation", "dots", "realized"}`, each a list of `{"cell": [rune, stance, entry, exit, [adjustments]], "record": {…}}` in minting order. A record holds `ams_kernel::kern_input::GlyphRecord`'s fields in order, as the kern request carries a cell's glyph (`kernel_io._cell_glyph`): `name`, `bitmap` (rows top first), `y_offset`, `entry`, `exit` and `entry_curs_only` (each `[x, y]` or null), `advance_width` and `exit_ink_y` (an integer or null), `convention_exempt` (sides) and `safety_checks` (`[side, height]` pairs), and `provenance`. The font's glyphs are the groups in the order listed less `realized`, a later group's glyph replacing an earlier one's under the same cell: `realized` holds the overlay source cells the kern stage realized, which only the kern stage and the defect gates read.
 //! - `ss10_copies` (`{rune: copy}`, in the spec's rune order) and `ss10_sources` (`{copy: cell}`, each copy's source cell, the letter's isolated cell, in that order); `cosmetic_substitutions` (`{feature: {glyph: copy}}`, in the copies' name order) and `cosmetic_sources` (`{copy: cell}`, each cosmetic copy's settled cell, in the settled cells' order); `variation_sequences` (`[[selector, [[code point, glyph], …]], …]`, selectors ascending). A copy kerns as its source cell (`kern.KernResolution.glyph_sides`).
 //! - `summary` (the object the `summary` output holds), `defects` (`{"errors", "flags", "blessed"}`, each finding `[code, signature, message]` in report order, and `{"unused_records", "waiting_on_absent_family"}` in report order), `texts` (`{file: text}` for each file `answered` names, in its order), and `resolution`, the kern stage's resolution exactly as `resolve-kern` answers it (`kern_pairs::answer`) over the cells `glyphs` lists in order `cells`, `realized`, then the kern glyphs.
-//! - and, when the request asks for the emission, `emission` after `resolution`, as the emission's module docs specify it ([`crate::emit`]);
+//! - and, when the request asks for the emission, `emission` after `resolution`, as the emission's module docs specify it ([`crate::emit`]); and when it asks for the compile, `compile` after `emission`: null when the emission refused, so nothing was compiled; `{"refused": message}` when the compile refused, with the compile's one-line message ([`crate::compile`]'s errors) and none of its files written; or `{"fonts", "warnings"}`, each font written as a compile's answer lists it (`{"style", "path", "glyphs", "bytes", "tables"}`, Regular first) and the feature compiler's warnings, each one line;
 //! - or `kern_issues`, the kern stage's authoring errors `[[code, message], …]` (`kern.KernError`), or `kern_internal`, the message of an invariant it rests on that fails (`kern.KernInternalError`); with either, nothing is written and the exit status is 0.
 //!
-//! With `--timings`, one `[t] <stage> <secs>s` line for each stage that ran goes to stderr after the answer, in the format `engine/tools/console.py` defines: `glyph_chain_read` (the spec, the request and the tables), `glyph_minting`, `kern`, `defect_gates`, `glyph_facts`, `emission` when the request asks for it, and `glyph_chain_total`; a refused kern stage ends them after `glyph_minting`.
+//! With `--timings`, one `[t] <stage> <secs>s` line for each stage that ran goes to stderr after the answer, in the format `engine/tools/console.py` defines: `glyph_chain_read` (the spec, the request, the glyph files the compile names and the tables), `glyph_minting`, `kern`, `defect_gates`, `glyph_facts`, `emission` when the request asks for it, `compile_font` when it asks for the compile and the emission did not refuse, and `glyph_chain_total`; a refused kern stage ends them after `glyph_minting`.
 //!
 //! # Errors
 //!
@@ -52,9 +54,13 @@ use ams_kernel::index::SpecIndex;
 use ams_kernel::kern_input::{GlyphRecord, KernPayload};
 use serde_json::{Map, Value};
 
+use crate::assembly::{RuneGlyph, Variant};
+use crate::compile::{self, FeatureFiles, LayoutSource, Quikscript};
 use crate::defects::{self, Inputs, Report};
 use crate::emit::{self, Emission, EmitRequest};
+use crate::font_data::{self, FontSources, GlyphNames};
 use crate::glyph_facts;
+use crate::junior;
 use crate::kern_stage::{self, Stage};
 use crate::mint::{self, CosmeticRecord, Drawing, Extras, Minted, VariationSelector};
 use crate::pyjson::{Json, indented, push_compact, push_string};
@@ -85,6 +91,8 @@ const COSMETIC_FIELDS: &[&str] = &["feature", "stance", "bitmap", "y_offset"];
 const SELECTOR_FIELDS: &[&str] = &["selector", "fonts", "runes"];
 const DRAWING_FIELDS: &[&str] = &["name", "bitmap", "y_offset"];
 const OUTPUT_FIELDS: &[&str] = &["kern_tsv", "kern_classes", "glyph_facts", "summary"];
+const COMPILE_FIELDS: &[&str] = &["glyph_files", "glyph_names", "outputs", "fea"];
+const COMPILE_OUTPUT_FIELDS: &[&str] = &["regular", "bold"];
 /// The files whose text the answer can carry, in the order `answered` lists them.
 pub const ANSWERABLE: [&str; 3] = ["kern_tsv", "kern_classes", "glyph_facts"];
 
@@ -95,6 +103,16 @@ pub struct Outputs {
     pub kern_classes: Option<String>,
     pub glyph_facts: Option<String>,
     pub summary: Option<String>,
+}
+
+/// The request's `compile`: the glyph files and glyph-name map Senior is compiled with, and the paths its fonts and feature file are written at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompileField {
+    pub glyph_files: Option<Vec<String>>,
+    pub glyph_names: String,
+    pub regular: String,
+    pub bold: Option<String>,
+    pub fea: Option<String>,
 }
 
 /// One parsed request.
@@ -110,6 +128,8 @@ pub struct Request {
     pub answered: Vec<String>,
     /// The emission the request asks for, if any ([`crate::emit`]).
     pub emit: Option<EmitRequest>,
+    /// The compile the request asks for, if any.
+    pub compile: Option<CompileField>,
 }
 
 pub(crate) fn shape(value: &Value) -> &'static str {
@@ -221,11 +241,16 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
                 .map_or("absent".to_owned(), ToString::to_string)
         ));
     }
-    let with_emit: Vec<&str> = REQUEST_FIELDS.iter().copied().chain(["emit"]).collect();
-    let fields = match &value {
-        Value::Object(top) if top.contains_key("emit") => with_emit.as_slice(),
-        _ => REQUEST_FIELDS,
-    };
+    let fields: Vec<&str> = REQUEST_FIELDS
+        .iter()
+        .copied()
+        .chain(
+            ["emit", "compile"]
+                .into_iter()
+                .filter(|field| matches!(&value, Value::Object(top) if top.contains_key(*field))),
+        )
+        .collect();
+    let fields = fields.as_slice();
     let top = object(&value, "the request", fields)?;
     let inputs = name(&top["inputs"], "inputs")?;
     let mut tables = Vec::new();
@@ -385,6 +410,37 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         Some(value) => emit::parse_request(value, &taken)?,
         None => None,
     };
+    let compile = match top.get("compile") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let Some(emitting) = &emit else {
+                return Err(
+                    "compile is not null, and the request asks for no emission, whose rune feature text it compiles".to_owned(),
+                );
+            };
+            let mut named: Vec<(String, String)> = taken
+                .iter()
+                .filter_map(|(field, path)| {
+                    path.map(|path| (format!("outputs.{field}"), path.to_owned()))
+                })
+                .chain(emitting.outputs.iter().filter_map(|(field, path)| {
+                    path.clone()
+                        .map(|path| (format!("emit.outputs.{field}"), path))
+                }))
+                .collect();
+            Some(compile_field(value, &mut named)?)
+        }
+    };
+    if let Some(emitting) = &emit
+        && emitting.midword.is_none()
+        && compile
+            .as_ref()
+            .is_none_or(|field| field.glyph_files.is_none())
+    {
+        return Err(
+            "emit.midword is null, which takes the mid-word glyphs from the glyph files compile names, and compile names none".to_owned(),
+        );
+    }
     Ok(Request {
         inputs,
         tables,
@@ -398,7 +454,41 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         outputs,
         answered,
         emit,
+        compile,
     })
+}
+
+/// Reads the request's `compile` that is not null, refusing a path that names one `named` holds (each with the field that names it) and adding its own to them.
+fn compile_field(value: &Value, named: &mut Vec<(String, String)>) -> Result<CompileField, String> {
+    let fields = object(value, "compile", COMPILE_FIELDS)?;
+    let glyph_files = match &fields["glyph_files"] {
+        Value::Null => None,
+        files => Some(strings(files, "compile.glyph_files")?),
+    };
+    let outputs = object(&fields["outputs"], "compile.outputs", COMPILE_OUTPUT_FIELDS)?;
+    let optional = |value: &Value, what: &str| match value {
+        Value::Null => Ok(None),
+        other => name(other, what).map(Some),
+    };
+    let field = CompileField {
+        glyph_files,
+        glyph_names: name(&fields["glyph_names"], "compile.glyph_names")?,
+        regular: name(&outputs["regular"], "compile.outputs.regular")?,
+        bold: optional(&outputs["bold"], "compile.outputs.bold")?,
+        fea: optional(&fields["fea"], "compile.fea")?,
+    };
+    for (what, path) in [
+        ("compile.outputs.regular", Some(&field.regular)),
+        ("compile.outputs.bold", field.bold.as_ref()),
+        ("compile.fea", field.fea.as_ref()),
+    ] {
+        let Some(path) = path else { continue };
+        if let Some((earlier, _)) = named.iter().find(|(_, held)| held == path) {
+            return Err(format!("{what} names the path {earlier} names, {path}"));
+        }
+        named.push((what.to_owned(), path.clone()));
+    }
+    Ok(field)
 }
 
 /// A JSON document read only to refuse an object that holds a key twice, which `serde_json::Value` would take the last of.
@@ -467,10 +557,21 @@ mod unique {
     }
 }
 
-/// What a run comes to: the answer line and the files to write, in order, or the kern stage's refusal.
+/// What a run comes to: the answer line, the files to write, in order, and the compile's files, which [`crate::compile::write_files`] writes after them, or the kern stage's refusal.
 pub struct Outcome {
     pub answer: String,
     pub files: Vec<(String, String)>,
+    pub compiled: Vec<(String, Vec<u8>)>,
+}
+
+/// What the compile a request asks for came to.
+enum ChainCompiled {
+    /// The emission refused, so nothing was compiled.
+    Skipped,
+    /// The compile's one-line refusal.
+    Refused(String),
+    /// The fonts written, as a compile's answer lists them, and the feature compiler's warnings.
+    Written { fonts: Value, warnings: Vec<String> },
 }
 
 /// The stage timings `--timings` reports.
@@ -665,6 +766,29 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
             ));
         }
     }
+    let font_data: Option<(GlyphNames, Option<FontSources>)> = match &request_value.compile {
+        Some(field) => {
+            let names = font_data::read_glyph_names(&field.glyph_names)?;
+            let sources = field
+                .glyph_files
+                .as_ref()
+                .map(|files| font_data::read_sources(files, &names))
+                .transpose()?;
+            Some((names, sources))
+        }
+        None => None,
+    };
+    let midword: Vec<String> = match (&request_value.emit, &font_data) {
+        (
+            Some(EmitRequest {
+                midword: Some(listed),
+                ..
+            }),
+            _,
+        ) => listed.clone(),
+        (Some(_), Some((names, Some(sources)))) => junior::midword_glyphs(sources, names),
+        _ => Vec::new(),
+    };
     let mut tables: Vec<Table> = Vec::with_capacity(request_value.tables.len());
     let mut joins: Vec<JoinTable> = Vec::with_capacity(request_value.tables.len());
     let mut labels = request_value.emit.as_ref().map(|_| Labels::default());
@@ -709,12 +833,14 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
             return Ok(Outcome {
                 answer: refusal("kern_issues", &value),
                 files: Vec::new(),
+                compiled: Vec::new(),
             });
         }
         Stage::Internal(message) => {
             return Ok(Outcome {
                 answer: refusal("kern_internal", &Json::Str(message)),
                 files: Vec::new(),
+                compiled: Vec::new(),
             });
         }
         Stage::Resolved(resolved) => resolved,
@@ -762,6 +888,8 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
                     tables: &shipping,
                     minted: &minted,
                     sides: &resolved.sides,
+                    midword: &midword,
+                    keep_rune: request_value.compile.is_some(),
                 },
             )?;
             timings.record("emission", emitting);
@@ -773,6 +901,53 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
     drop(labels);
 
     let summary = summary_json(&tables, &minted, resolved.facing_pairs, &report);
+    drop(tables);
+    drop(joins);
+    let mut emission = emission;
+    let mut compiled_files = Vec::new();
+    let compiled = match (&request_value.compile, emission.as_mut()) {
+        (None, _) => None,
+        (Some(field), Some(Emission::Emitted(emitted))) => {
+            let compiling = Instant::now();
+            let rune = emitted.rune.take().expect("kept for the compile");
+            let quikscript = Quikscript::Rune {
+                substitution: rune.substitution,
+                cursive: rune.cursive,
+                kern: rune.kern,
+            };
+            let (names, sources) = font_data.as_ref().expect("read with the request");
+            let result = compile_request(field, &minted).and_then(|request| {
+                compile::compile_from(
+                    &request,
+                    names,
+                    sources.as_ref(),
+                    &quikscript,
+                    &mut compile::Timings::default(),
+                    compiling,
+                )
+            });
+            drop(quikscript);
+            timings.record("compile_font", compiling);
+            Some(match result {
+                Err(message) => ChainCompiled::Refused(message),
+                Ok(made) => {
+                    let fonts = compile::font_entries(&made.fonts);
+                    for font in made.fonts {
+                        compiled_files.push((font.path, font.bytes));
+                    }
+                    if let Some((path, text)) = made.fea {
+                        compiled_files.push((path, text.into_bytes()));
+                    }
+                    ChainCompiled::Written {
+                        fonts,
+                        warnings: made.warnings,
+                    }
+                }
+            })
+        }
+        (Some(_), _) => Some(ChainCompiled::Skipped),
+    };
+    drop(font_data);
     let mut files = Vec::new();
     let outputs = &request_value.outputs;
     for (path, contents) in [
@@ -785,7 +960,6 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
             files.push((path.clone(), contents));
         }
     }
-    let mut emission = emission;
     if let Some(Emission::Emitted(emitted)) = emission.as_mut() {
         files.append(&mut emitted.files);
     }
@@ -808,11 +982,69 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
         &report,
         &texts,
         emission.as_ref(),
+        compiled.as_ref(),
     );
     timings
         .lines
         .push(("glyph_chain_total", started.elapsed().as_secs_f64()));
-    Ok(Outcome { answer, files })
+    Ok(Outcome {
+        answer,
+        files,
+        compiled: compiled_files,
+    })
+}
+
+/// The compile request the chain's `compile` stands for: Senior, from the minted glyphs (the groups but `realized`, a later group's glyph replacing an earlier one's under the same cell in that cell's place) and the minted variation sequences, its layout compiled from the rune feature text the emission hands over in memory.
+fn compile_request(field: &CompileField, minted: &Minted) -> Result<compile::Request, String> {
+    let mut glyphs: Vec<RuneGlyph> = Vec::new();
+    let mut at: ams_kernel::hash::HashMap<&Cell, usize> = ams_kernel::hash::HashMap::default();
+    for (cell, record) in minted
+        .cells
+        .iter()
+        .chain(&minted.bare)
+        .chain(&minted.copies)
+        .chain(&minted.cosmetic)
+        .chain(&minted.variation)
+        .chain(&minted.dots)
+    {
+        let glyph = RuneGlyph {
+            name: record.name.clone(),
+            bitmap: record.bitmap.clone(),
+            y_offset: record.y_offset,
+            advance_width: record.advance_width,
+        };
+        match at.get(cell) {
+            Some(&position) => glyphs[position] = glyph,
+            None => {
+                at.insert(cell, glyphs.len());
+                glyphs.push(glyph);
+            }
+        }
+    }
+    let point = |value: i64| {
+        u32::try_from(value).map_err(|_| format!("the minted code point {value} is no code point"))
+    };
+    let mut variation_sequences = Vec::with_capacity(minted.sequences.len());
+    for (selector, mapped) in &minted.sequences {
+        let mut sequences = Vec::with_capacity(mapped.len());
+        for (codepoint, glyph) in mapped {
+            sequences.push((point(*codepoint)?, glyph.clone()));
+        }
+        variation_sequences.push((point(*selector)?, sequences));
+    }
+    Ok(compile::Request {
+        variant: Variant::Senior,
+        glyphs,
+        variation_sequences,
+        glyph_files: field.glyph_files.clone(),
+        glyph_names: field.glyph_names.clone(),
+        layout: LayoutSource::Compile {
+            features: FeatureFiles::None,
+            fea: field.fea.clone(),
+        },
+        regular: field.regular.clone(),
+        bold: field.bold.clone(),
+    })
 }
 
 fn sources_json(sources: &[(String, Cell)]) -> Json {
@@ -831,6 +1063,7 @@ fn answer_line(
     report: &Report,
     texts: &[(String, String)],
     emission: Option<&Emission>,
+    compiled: Option<&ChainCompiled>,
 ) -> String {
     let glyphs = Json::Object(vec![
         ("cells".to_owned(), records_json(&minted.cells)),
@@ -929,6 +1162,17 @@ fn answer_line(
     if let Some(emission) = emission {
         answer.push_str(",\"emission\":");
         emit::push_answer(&mut answer, emission);
+    }
+    if let Some(compiled) = compiled {
+        let value = match compiled {
+            ChainCompiled::Skipped => Value::Null,
+            ChainCompiled::Refused(message) => serde_json::json!({"refused": message}),
+            ChainCompiled::Written { fonts, warnings } => {
+                serde_json::json!({"fonts": fonts, "warnings": warnings})
+            }
+        };
+        answer.push_str(",\"compile\":");
+        answer.push_str(&value.to_string());
     }
     answer.push_str("}\n");
     answer

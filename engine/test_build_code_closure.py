@@ -4,7 +4,7 @@
 
 The reverse also holds: every entry on the list must be a module the driver reaches, so the list names only modules the gates run, and the crate's files must be those of the crate whose binary the reached build-and-spawn leaf builds that the checker's subcommands reach in its sources (`checker_module_closure`).
 
-The font compile's generic assembly (`font_assembly`, `glyph_records`, `departure_mono_import`) is package modules under engine/pipeline, which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash, but for the pin checker's runner (engine/tools/pins_exec.py), which it hashes as gate-side code.
+The font compile is the build crate's (`engine/build-rs/src/compile.rs`) and its boundary a package module under engine/pipeline (`compile_exec`), which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash, but for the pin checker's runner (engine/tools/pins_exec.py), which it hashes as gate-side code.
 
 `artifact_cycle.GLYPH_CHAIN_CRATE_FILES` is the build crate's half of what the build runs to make the font's feature text, its read-back plan and its shipped order: the conformance sweep's and the deep sweep's keys hash it (`artifact_cycle.COMPILE_CODE_FILES`), and the fault kit's read-back and shipped-order gates cover it. A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/glyph_chain.rs`, read from the sources outside their test modules and comments, so a module the glyph chain comes to reach is in both keys and both gates, and one it stops reaching leaves them. `fault_kit.READBACK_CRATE_FILES` is read-back's half, which holds the compiled font to that plan, and the fault kit's read-back gate covers it too; a check holds it to the closure of `engine/build-rs/src/readback.rs` the same way.
 
@@ -18,7 +18,12 @@ import re
 from pathlib import Path
 
 from engine.pipeline import fingerprint, run_build
-from engine.tools.artifact_cycle import GLYPH_CHAIN_CRATE_FILES
+from engine.tools.artifact_cycle import (
+    BUILD_CRATE_ENTRY,
+    COMPILE_CODE_FILES,
+    GLYPH_CHAIN_CRATE_FILES,
+    SPEC_CRATE_COMPILE_FILES,
+)
 from engine.tools.fault_kit import READBACK_CRATE_FILES
 from engine.test_review_code_closure import BUILD_ENTRY_MODULES as CORPUS_ENTRY_MODULES
 from engine.test_review_code_closure import WIDTH_AND_TELEMETRY_MODULES
@@ -177,9 +182,12 @@ def test_the_corpus_build_reaches_no_tools_or_test_module():
     )
 
 
-def test_the_font_assembly_is_in_both_the_run_record_and_the_tables_stamp():
-    """The compile is on the build side, so the font assembly it passes the font to belongs in `table_code_paths` as well as `pipeline_code_paths`. A font-compile module left out of `table_code_paths` would let a serialized enumeration pass as current after its sources changed."""
-    paths = {PIPELINE / name for name in ("font_assembly.py", "glyph_records.py", "departure_mono_import.py")}
+def test_the_font_compile_is_in_both_the_run_record_and_the_tables_stamp():
+    """The compile is on the build side, so its boundary and the crate's compile modules belong in `table_code_paths` as well as `pipeline_code_paths`. A font-compile module left out of `table_code_paths` would let a serialized enumeration pass as current after its sources changed."""
+    crate = REPO_ROOT / "engine" / "build-rs" / "src"
+    paths = {PIPELINE / "compile_exec.py"} | {
+        crate / name for name in ("compile.rs", "assembly.rs", "departure.rs")
+    }
     assert all(path.is_file() for path in paths)
     assert paths <= set(fingerprint.pipeline_code_paths(REPO_ROOT))
     assert paths <= set(fingerprint.table_code_paths(REPO_ROOT))
@@ -435,6 +443,61 @@ def test_the_glyph_chain_s_crate_roster_is_its_module_closure():
         f"beyond the closure {sorted(set(GLYPH_CHAIN_CRATE_FILES) - closure)}"
     )
     assert len(GLYPH_CHAIN_CRATE_FILES) == len(set(GLYPH_CHAIN_CRATE_FILES))
+
+
+SPEC_CRATE_SOURCES = REPO_ROOT / "engine" / "spec-rs" / "src"
+
+
+def _code_of(path: Path) -> str:
+    """A source file's text outside its test module and its comments."""
+    text = path.read_text(encoding="utf-8")
+    tests = _CRATE_TESTS.search(text)
+    if tests is not None:
+        text = text[: tests.start()]
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+
+
+def _paths_named(code: str, root: str) -> set[str]:
+    """The modules `code` names through `root::` paths: `root::name…` and the first segment of each member of a `root::{…}` group."""
+    named = set(re.findall(rf"\b{root}::(\w+)", code))
+    for group in re.findall(rf"\b{root}::\{{([^}}]*)\}}", code):
+        named.update(member.strip().split("::")[0] for member in group.split(",") if member.strip())
+    return named
+
+
+def _spec_closure(build_files: set[str]) -> set[str]:
+    """The spec crate's sources the build crate's files `build_files` reach: the crate root, the modules they name through `ams_spec::` paths, and those modules' `crate::` closure in the spec crate, as repo-relative paths."""
+    pending = [
+        module for path in build_files for module in _paths_named(_code_of(REPO_ROOT / path), "ams_spec")
+    ]
+    reached: set[str] = set()
+    while pending:
+        module = pending.pop()
+        if module in reached:
+            continue
+        reached.add(module)
+        path = SPEC_CRATE_SOURCES / f"{module}.rs"
+        assert path.is_file(), f"ams_spec::{module} names no single-file module of the spec crate"
+        pending.extend(_paths_named(_code_of(path), "crate") - reached)
+    return {f"engine/spec-rs/src/{module}.rs" for module in reached | {"lib"}}
+
+
+def test_the_compile_s_spec_crate_roster_is_what_the_glyph_chain_reaches():
+    """The conformance and deep-sweep keys hash the spec crate's modules the compile reads the glyph files through (`artifact_cycle.SPEC_CRATE_COMPILE_FILES`): exactly the spec crate's closure of the glyph chain's `ams_spec::` paths, with the crate root."""
+    closure = _spec_closure(set(GLYPH_CHAIN_CRATE_FILES))
+    assert set(SPEC_CRATE_COMPILE_FILES) == closure, (
+        f"missing {sorted(closure - set(SPEC_CRATE_COMPILE_FILES))}, "
+        f"beyond the closure {sorted(set(SPEC_CRATE_COMPILE_FILES) - closure)}"
+    )
+    assert "engine/spec-rs/src/yaml.rs" in closure
+
+
+def test_the_binary_s_entry_writes_the_compile_s_files_and_is_in_the_compile_key():
+    """The binary's entry runs the glyph chain and writes the files the chain compiles, which no crate module's closure reaches, so the conformance and deep-sweep keys hash it beside the roster."""
+    code = _code_of(REPO_ROOT / BUILD_CRATE_ENTRY)
+    assert "glyph_chain::run(" in code and "compile::write_files(" in code
+    assert BUILD_CRATE_ENTRY not in GLYPH_CHAIN_CRATE_FILES
+    assert {BUILD_CRATE_ENTRY, *GLYPH_CHAIN_CRATE_FILES, *SPEC_CRATE_COMPILE_FILES} <= set(COMPILE_CODE_FILES)
 
 
 def test_read_back_s_crate_roster_is_its_module_closure():

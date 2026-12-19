@@ -1,8 +1,8 @@
-//! Read-back of settlement and of the GSUB size limits ([`crate::readback`]): the settlement stage, the decompiles of the settlement lookup that `pack_gsub` writes (`per_glyph_sequences`, `per_glyph_buckets`, `largest_group`, ported with their `PackError` messages), and the offset budget.
+//! Read-back of settlement and of the GSUB size limits ([`crate::readback`]): the settlement stage, the decompiles of the settlement lookup the dispatch writes ([`crate::pack_gsub`]: [`per_glyph_sequences`], [`per_glyph_buckets`] and the largest group, each failing with a `PackError` message), and the offset budget.
 //!
-//! A settlement lookup that names a nested chained-context lookup is a dispatch: each input glyph's outer rules are decompiled into buckets, the rules each follower allows are derived from the plan alone, and each bucket's rules must reassemble into them ([`reassemble`]). A glyph's outer rules must name each nested lookup once, their follower sets must miss each other and together be the glyphs the plan rules' first slots name, the set that holds `uni200C` must come first (the `pack_gsub` module docstring says why), and the rule with no lookahead must be last and present exactly when the plan has a rule with none; every follower of a bucket must allow the same plan rules. A nested lookup must be named by the outer lookup alone, by no feature and no other lookup, and hold rules only for the glyphs whose outer rules name it. The packer refines every rule into disjoint pieces over the atoms of its group, so a plan rule is matched to a run of consecutive font rules with its outcome that lie inside it, miss each other, together cover it, and hold `uni200C` wherever it does short of the farthest slot on a side, since HarfBuzz skips a ZWNJ a context slot does not hold; pieces that overlap, leave part of the rule uncovered, sit out of order or drop such a `uni200C` are divergences. Neither the expectation nor the reassembly calls the packer's bucketing or refinement, which would then be checking themselves. A settlement lookup that names no nested lookup is compared as one lookup, rule by rule in the plan's order, and one of `pack_gsub.MIN_SUBTABLES` subtables or more is a dispatch skipped. The report records the plan rules confirmed (`settle_rules`), the rules the nested lookups hold, each piece counted (`settle_font_rules`), the rules the buckets ought to hold (`settle_bucketed_rules`), the nested lookups (`settle_nested_lookups`), and the subtable formats of the outer and nested lookups together (`settle_subtable_formats`).
+//! A settlement lookup that names a nested chained-context lookup is a dispatch: each input glyph's outer rules are decompiled into buckets, the rules each follower allows are derived from the plan alone, and each bucket's rules must reassemble into them ([`reassemble`]). A glyph's outer rules must name each nested lookup once, their follower sets must miss each other and together be the glyphs the plan rules' first slots name, the set that holds `uni200C` must come first (the design in [`crate::pack_gsub`]'s module docs says why), and the rule with no lookahead must be last and present exactly when the plan has a rule with none; every follower of a bucket must allow the same plan rules. A nested lookup must be named by the outer lookup alone, by no feature and no other lookup, and hold rules only for the glyphs whose outer rules name it. The packer refines every rule into disjoint pieces over the atoms of its group, so a plan rule is matched to a run of consecutive font rules with its outcome that lie inside it, miss each other, together cover it, and hold `uni200C` wherever it does short of the farthest slot on a side, since HarfBuzz skips a ZWNJ a context slot does not hold; pieces that overlap, leave part of the rule uncovered, sit out of order or drop such a `uni200C` are divergences. Neither the expectation nor the reassembly calls the packer's bucketing or refinement, which would then be checking themselves. A settlement lookup that names no nested lookup is compared as one lookup, rule by rule in the plan's order, and one of [`crate::pack_gsub::MIN_SUBTABLES`] subtables or more is a dispatch skipped. The report records the plan rules confirmed (`settle_rules`), the rules the nested lookups hold, each piece counted (`settle_font_rules`), the rules the buckets ought to hold (`settle_bucketed_rules`), the nested lookups (`settle_nested_lookups`), and the subtable formats of the outer and nested lookups together (`settle_subtable_formats`).
 //!
-//! A `PackError` is a divergence; a subtable `pack_gsub` cannot read as a chained-context subtable at all is an error. Where `pack_gsub` takes a format-2 subtable's input glyphs from a set, this takes them in glyph id order; only which of two failing glyphs a `PackError` names can depend on that order.
+//! A `PackError` is a divergence; a subtable that is no chained-context subtable at all is an error. Where a reader could take a format-2 subtable's input glyphs from a set, this takes them in glyph id order; only which of two failing glyphs a `PackError` names can depend on that order.
 
 use std::rc::Rc;
 
@@ -15,7 +15,7 @@ use crate::readback::{
     thousands,
 };
 
-/// `pack_gsub.MIN_SUBTABLES`: the subtable count at which the build dispatches a settlement lookup.
+/// The subtable count at which the build dispatches a settlement lookup ([`crate::pack_gsub::MIN_SUBTABLES`]).
 const MIN_SUBTABLES: usize = 64;
 
 /// The uint16 offset headroom of the raw GSUB table, with the largest packed group once settlement has been read.
@@ -143,7 +143,7 @@ pub fn gsub_offset_budget(data: &[u8]) -> Result<Budget, String> {
     Ok(budget)
 }
 
-/// How a `pack_gsub` decompile fails: with a `PackError`, which read-back reports, or on a subtable it cannot read as chained-context at all, which read-back refuses.
+/// How a decompile of the dispatch fails: with a `PackError`, which read-back reports, or on a subtable it cannot read as chained-context at all, which read-back refuses.
 enum Fault {
     Pack(String),
     Crash(String),
@@ -155,7 +155,7 @@ impl From<String> for Fault {
     }
 }
 
-/// `pack_gsub.LogicalRule`: a rule of one input slot.
+/// A rule of one input slot.
 #[derive(Debug)]
 struct LogicalRule {
     backtrack: Vec<SetId>,
@@ -182,7 +182,7 @@ fn push_rule(
     }
 }
 
-/// `pack_gsub.per_glyph_sequences`.
+/// For each glyph that can occupy the input slot, the ordered rules that cover it.
 fn per_glyph_sequences(ctx: &mut Ctx, lookup: &Lookup) -> Result<Sequences, Fault> {
     let mut out: Sequences = Vec::new();
     let mut place: HashMap<Sym, usize> = HashMap::default();
@@ -294,7 +294,7 @@ fn per_glyph_sequences(ctx: &mut Ctx, lookup: &Lookup) -> Result<Sequences, Faul
     Ok(out)
 }
 
-/// `pack_gsub._is_chained_context`.
+/// Whether a lookup is chained-context, bare or Extension-wrapped.
 fn is_chained_context(lookup: &Lookup) -> bool {
     if lookup.kind == 7 {
         return lookup
@@ -324,7 +324,7 @@ struct Bucket {
     rules: Vec<Rc<LogicalRule>>,
 }
 
-/// `pack_gsub.per_glyph_buckets`.
+/// The dispatched lookup's outer rules for each input glyph, as buckets, each with the rules of the nested lookup it names.
 fn per_glyph_buckets(
     ctx: &mut Ctx,
     lookups: &[Lookup],
@@ -801,7 +801,7 @@ impl Settled {
         ]
     }
 
-    /// The largest packed group of the settlement lookup and its nested lookups (`pack_gsub.largest_group` over each): its rule bytes, its subtable and its lookup.
+    /// The largest packed group of the settlement lookup and its nested lookups: its rule bytes, its subtable and its lookup.
     pub fn largest_group(
         &self,
         lookups: &[Lookup],

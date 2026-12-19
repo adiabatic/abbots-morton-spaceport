@@ -10,6 +10,8 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -211,15 +213,19 @@ def test_a_change_to_what_makes_the_plan_or_the_shipped_order_selects_their_gate
 
 
 def test_rows_that_patch_either_crate_run_after_the_python_rows():
-    """A row whose patch touches the kernel crate or the build crate sorts with the crate rows, after every Python row, so neither crate is rebuilt for a Python row; the manifest's emission faults (05, 06, 08, 09, 10) patch the build crate."""
+    """A row whose patch touches the kernel crate or the build crate sorts with the crate rows, after every Python row, so neither crate is rebuilt for a Python row; the manifest's emission faults (05, 06, 08, 09, 10) and its compile faults (07, 15, 16, 17) patch the build crate."""
     manifest = fault_kit.load_manifest()
     crate_rows = {row.id for row in manifest.rows if row.crate}
-    assert {"05", "06", "08", "09", "10"} <= crate_rows
-    assert all(
-        path.startswith(fault_kit.BUILD_CRATE_PREFIX) for path in manifest_row(manifest, "05").patched_files
-    )
+    assert {"05", "06", "07", "08", "09", "10", "15", "16", "17"} <= crate_rows
+    for row_id in ("05", "07", "15", "16", "17"):
+        assert all(
+            path.startswith(fault_kit.BUILD_CRATE_PREFIX)
+            for path in manifest_row(manifest, row_id).patched_files
+        ), row_id
     order = [row.crate for row in fault_kit.run_order(manifest.rows)]
-    assert order == sorted(order) and not all(order)
+    assert order == sorted(order)
+    rows: list[Any] = [SimpleNamespace(crate=True, id="01"), SimpleNamespace(crate=False, id="02")]
+    assert [row.id for row in fault_kit.run_order(rows)] == ["02", "01"]
     for name in ("read-back", "shipped-order"):
         gate = manifest.gates[name]
         assert gate.build_crate and "engine.pipeline.emit_exec" in gate.modules, name

@@ -1,4 +1,4 @@
-//! The feature text on which the `fea-rs` feature compiler and fontTools' feaLib, the Python compile's, compile differently with neither raising an error, refused before [`crate::layout`] compiles it, so a font this crate compiles holds the lookups the Python compile's would, or none.
+//! The feature text on which the `fea-rs` feature compiler and fontTools' feaLib, the feature-file syntax's reference compiler, compile differently with neither raising an error, refused before [`crate::layout`] compiles it, so a font this crate compiles holds the lookups feaLib would build from the same text, or none.
 //!
 //! # The model
 //!

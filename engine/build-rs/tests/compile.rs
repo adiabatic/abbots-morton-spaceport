@@ -1,6 +1,12 @@
 //! `ams-build compile` through its command line: the fonts it writes for each case of `tests/fixtures/compile/cases.json`, and the feature file of a case that compiles its layout, byte for byte its goldens under `tests/golden/compile/`, the same bytes again on a second run, which leaves the files in place; each font read back through read-fonts against what fontTools reads in the fontTools build of the same inputs (`<case>.json` beside the goldens), the layout's registrations among it, with the intended differences held as intended; the command lines, requests and feature files it refuses ([`compile`'s module docs](../src/compile.rs) specify them); and the kern request over the `senior` and `senior-kern` goldens, which must write the other case's golden fonts ([`kern_compile`'s module docs](../src/kern_compile.rs)).
 //!
-//! `tests/fixtures/make_compile_fixtures.py` writes the cases, the goldens and the fontTools build's readings, and describes the cases; it holds the crate's fonts to the fontTools build through the parity harness (`engine/tools/compile_parity.py`) as it writes them, and `engine/test_compile_parity.py` holds the checked-in files to what it writes. A change that means to move a font's bytes writes them again with that writer.
+//! The readings in `<case>.json` are what fontTools read in a fontTools build of each case's inputs, which every golden font matches but for the intended differences. The cases (`cases.json` and the feature files under `tests/fixtures/compile/features/`) are hand-kept, and the golden fonts and feature files are the crate's own. After a change that means to move them, rewrite them from the crate's output with
+//!
+//! ```text
+//! AMS_BLESS_GOLDEN=1 cargo test --manifest-path engine/build-rs/Cargo.toml --test compile
+//! ```
+//!
+//! and read the difference before keeping them; a change that moves what a font holds also changes its reading in `<case>.json` by hand, which the readings test holds the golden font to.
 
 mod support;
 
@@ -81,6 +87,19 @@ fn each_case_writes_its_golden_fonts_and_the_same_bytes_again() {
     for (name, case) in cases() {
         let (request, fonts, fea) = staged(&case, &name);
         let answer = run_ok(&request);
+        if std::env::var_os("AMS_BLESS_GOLDEN").is_some() {
+            if let Some(fea) = &fea {
+                std::fs::copy(fea, manifest(&format!("tests/golden/compile/{name}.fea")))
+                    .expect("the golden is writable");
+            }
+            for style in STYLES {
+                std::fs::copy(
+                    &fonts[style],
+                    manifest(&format!("tests/golden/compile/{name}-{style}.otf")),
+                )
+                .expect("the golden is writable");
+            }
+        }
         if let Some(fea) = &fea {
             assert!(
                 std::fs::read(fea).expect("the feature file is written")
@@ -558,7 +577,7 @@ fn lookups(data: &[u8]) -> Vec<(u16, u16)> {
         .collect()
 }
 
-/// A font's layout registrations as `make_compile_fixtures.py` records fontTools' reading of them: each of GSUB's and GPOS's features with its lookup indices, each lookup's type and subtable count, and GDEF's glyph classes by glyph name; null for a table the font lacks.
+/// A font's layout registrations as `<case>.json` records fontTools' reading of them: each of GSUB's and GPOS's features with its lookup indices, each lookup's type and subtable count, and GDEF's glyph classes by glyph name; null for a table the font lacks.
 fn layout(font: &FontRef, order: &[String]) -> Value {
     let registrations = |features: Vec<(String, Vec<u16>)>, tag: &[u8; 4]| {
         let data = font.table_data(Tag::new(tag)).expect("the table");

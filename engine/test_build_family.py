@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/build_family.py`: Mono's and Junior's Quikscript glyphs, variation sequences and features over the checked-in spec, and the checks `family_glyphs` makes."""
+"""Tests for `engine/pipeline/build_family.py`: Mono's and Junior's Quikscript glyphs, variation sequences and features over the checked-in spec, the checks `family_glyphs` makes, and the fonts the build crate compiles from them."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_family, fixtures
+from engine.pipeline import build_family, compile_exec, fixtures, font_intent
 from engine.pipeline.build_family import FamilyBuildError
 from engine.pipeline.model import Bitmap, CellId
 from engine.pipeline.settle import cell_label
@@ -108,41 +108,75 @@ class TestTheFamilyGlyphs:
         assert family.letters["qsOwe.sole.ss06"] == "qsOwe"
 
 
+@pytest.fixture(scope="module")
+def junior_fea(tmp_path_factory) -> str:
+    """The `.fea` sidecar the build crate writes beside Junior Regular, built from the checked-in spec and glyph files: the Latin features, a blank line, and Junior's Quikscript feature code from the parts `compile_exec.junior_features` gives."""
+    directory = tmp_path_factory.mktemp("junior")
+    regular, _bold = build_family.build_mono_and_junior(directory, ["junior"])
+    return regular.with_suffix(".fea").read_text()
+
+
 class TestJuniorsFeatures:
-    def test_the_cosmetic_sets_come_first_then_the_isolated_overlay_then_the_namer_dot(self, spec, family):
-        fea = build_family.junior_fea(spec, family, ["a", "b"])
-        assert fea.index("feature ss06 {") < fea.index("feature ss10 {") < fea.index("periodcentered'")
-        assert "    sub qsOwe by qsOwe.sole.ss06;" in fea
+    def test_the_parts_name_the_cosmetic_and_isolated_sets_and_the_shorts(self, spec, family):
+        parts = compile_exec.junior_features(spec, family)["junior"]
+        assert parts["cosmetic"] == [["ss06", [["qsOwe", "qsOwe.sole.ss06"]]]]
+        assert parts["cosmetic_sets"] == ["ss06"] and parts["isolated_sets"] == ["ss10"]
+        assert parts["shorts"] == sorted(spec.registry.predicate_classes["shorts"])
+        assert parts["letters"] == [[glyph, letter] for glyph, letter in family.letters.items()]
+
+    def test_the_cosmetic_sets_come_first_then_the_isolated_overlay_then_the_namer_dot(self, junior_fea):
+        assert junior_fea.index("feature ss06 {") < junior_fea.index("feature ss10 {")
+        assert junior_fea.index("feature ss10 {") < junior_fea.index("lookup namer_dot_word_start {")
+        assert "    sub qsOwe by qsOwe.sole.ss06;" in junior_fea
+        assert junior_fea.endswith("} calt;\n")
 
     def test_the_isolated_overlay_takes_every_junior_glyph_that_is_not_a_bare_letter_to_its_letter(
-        self, spec, family
+        self, family, junior_fea
     ):
-        fea = build_family.junior_fea(spec, family, [])
-        ss10 = fea[fea.index("feature ss10 {") : fea.index("} ss10;")]
+        ss10 = junior_fea[junior_fea.index("feature ss10 {") : junior_fea.index("} ss10;")]
         expected = sorted((glyph, letter) for glyph, letter in family.letters.items() if glyph != letter)
         assert expected
         assert ss10.splitlines()[1:] == [f"    sub {glyph} by {letter};" for glyph, letter in expected]
 
     def test_the_namer_dot_lowers_before_the_junior_glyphs_of_the_shorts_and_keeps_the_mid_word_exception(
-        self, spec, family
+        self, spec, family, junior_fea
     ):
-        fea = build_family.junior_fea(spec, family, ["a", "zero"])
         shorts = spec.registry.predicate_classes["shorts"]
         followers = sorted(glyph for glyph, letter in family.letters.items() if letter in shorts)
-        assert f"[{' '.join(followers)}]" in fea
+        assert f"@namer_short_followers = [{' '.join(followers)}];" in junior_fea
         assert "qsOwe.sole.ss06" in followers and "qsNo.flipped" in followers
-        assert "[a zero]" in fea
+        midword = fixtures.midword_glyphs(font_intent.load_sources())
+        assert "a" in midword and "zero" in midword
+        assert f"@namer_midword = [{' '.join(midword)}];" in junior_fea
         after_zwnj = "sub uni200C periodcentered' @namer_short_followers by periodcentered.lowered;"
-        midword = "ignore sub @namer_midword periodcentered' @namer_short_followers;"
-        assert fea.index("ignore sub periodcentered' uni200C;") < fea.index(after_zwnj) < fea.index(midword)
+        ignore = "ignore sub @namer_midword periodcentered' @namer_short_followers;"
+        assert (
+            junior_fea.index("ignore sub periodcentered' uni200C;")
+            < junior_fea.index(after_zwnj)
+            < junior_fea.index(ignore)
+        )
+
+
+def test_a_junior_bold_feature_file_is_removed(tmp_path):
+    """Junior's feature file is Regular's alone, so a Bold one in the output directory is a leftover the build removes."""
+    leftover = tmp_path / build_family.font_file_name("junior", "Bold")
+    leftover = leftover.with_suffix(".fea")
+    leftover.write_text("feature calt {} calt;\n")
+    regular, _bold = build_family.build_mono_and_junior(tmp_path, ["junior"])
+    assert regular.with_suffix(".fea").is_file() and not leftover.exists()
 
 
 def test_mono_and_junior_build_from_a_root_that_holds_only_their_inputs(tmp_path):
-    """The build reads the glyph files, the rune files and the registry (all under glyph_data/), the schemas and the glyph-name map under the root it is given, beside the Departure Mono font `engine/pipeline/font_assembly.py` bundles into Mono: a root holding copies of those inputs builds the same fonts, byte for byte."""
+    """The build reads the glyph files, the rune files and the registry (all under glyph_data/), the schemas, the glyph-name map and the Departure Mono font it bundles into Mono (`compile_exec.departure_layout`) under the root it is given: a root holding copies of those inputs builds the same fonts, byte for byte."""
     root = tmp_path / "root"
     shutil.copytree(REPO_ROOT / "glyph_data", root / "glyph_data")
     shutil.copytree(REPO_ROOT / "engine" / "schema", root / "engine" / "schema")
     shutil.copy(REPO_ROOT / "postscript_glyph_names.yaml", root / "postscript_glyph_names.yaml")
+    (root / "reference").mkdir()
+    shutil.copy(
+        REPO_ROOT / "reference" / "DepartureMono-Regular.otf",
+        root / "reference" / "DepartureMono-Regular.otf",
+    )
     copied = build_family.build_mono_and_junior(tmp_path / "copied", root=root)
     live = build_family.build_mono_and_junior(tmp_path / "live")
     assert [path.name for path in copied] == [

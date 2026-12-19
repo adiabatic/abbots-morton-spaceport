@@ -1,4 +1,4 @@
-"""Tests over the pipeline's mini fixture compiled as the build compiles it, through the Python emitters (`emit_gsub`, `emit_gpos`), `pack_gsub` and `compile_font`, the path `engine/tools/scratch_build.py` and the tests that compile a font of their own take: what the compiled fonts hold and how HarfBuzz and the sweep binary shape them, and that each reads back clean through the build crate's read-back (`readback_exec.verify`) against the Python emitters' plan written as the crate's emission writes one (`readback_exec.plan_text`), as a scratch build reads back. Read-back's own checks, the corruptions of these fonts among them, are the crate's tests (engine/build-rs/tests/readback.rs and its cases).
+"""Tests over the pipeline's mini fixture compiled as the build compiles it, through the Python emitters (`emit_gsub`, `emit_gpos`) and the build crate's compile (`compile_exec.build_font`), the path `engine/tools/scratch_build.py` and the tests that compile a font of their own take: what the compiled fonts hold and how HarfBuzz and the sweep binary shape them, and that each reads back clean through the build crate's read-back (`readback_exec.verify`) against the Python emitters' plan written as the crate's emission writes one (`readback_exec.plan_text`), as a scratch build reads back. Read-back's own checks, the corruptions of these fonts among them, are the crate's tests (engine/build-rs/tests/readback.rs and its cases).
 
 The fixtures: `built`, the mini fixture under `default` and `ss03`, its settlement lookup dispatched on the glyph after the input; `undispatched`, the mini fixture narrowed to an alphabet whose settlement lookup is too small to dispatch; `kerned`, the mini fixture with two kern records, compiled with and without its kern lookup; and `full`, the same records and a variation sequence compiled as run_build compiles the shipped font, Bold beside it. `engine/build-rs/tests/fixtures/make_readback_fixtures.py` builds its `full` and `undispatched` cases as these fixtures are built.
 """
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from engine.pipeline import (
-    compile_font,
+    compile_exec,
     conform,
     emit_gpos,
     emit_gsub,
@@ -20,18 +20,17 @@ from engine.pipeline import (
     geometry,
     kern,
     kernel_exec,
-    pack_gsub,
     readback_exec,
     run_build,
     spec_load,
 )
 from engine.pipeline.model import KernBlock, KernFollower, KernRecord, VariationSelector
 from engine.pipeline.shapers import Shaper
-from engine.tools import sweep_exec
+from engine.tools import gsub_rules, sweep_exec
 
 CONFIGS = ("default", "ss03")
 
-# An alphabet of the mini spec whose settlement lookup feaLib compiles into fewer subtables than `pack_gsub.MIN_SUBTABLES`, so `pack_gsub.pack_font` leaves it undispatched. It holds a ligature, as every build must (`test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature` in `engine/test_fault_kit.py`).
+# An alphabet of the mini spec whose settlement lookup the feature compiler compiles into fewer subtables than the dispatch's minimum (`MIN_SUBTABLES` in engine/build-rs/src/pack_gsub.rs), so the compile leaves it undispatched. It holds a ligature, as every build must (`test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature` in `engine/test_fault_kit.py`).
 UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
 
 
@@ -46,7 +45,7 @@ def _compiled(spec, font_path):
     curs_glyphs = {**cell_glyphs, **bare, **copies}
     gsub_plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
     gpos_fea = emit_gpos.emit_gpos(curs_glyphs, spec=spec)
-    compile_font.build_font({**curs_glyphs, **dots}, gsub_plan.fea_text + "\n" + gpos_fea, font_path)
+    compile_exec.build_font({**curs_glyphs, **dots}, gsub_plan.fea_text + "\n" + gpos_fea, font_path)
     cursive = emit_gpos.cursive_registrations(curs_glyphs, spec=spec)
     intent = font_intent.senior({**curs_glyphs, **dots}.values(), None, _codepoints(spec))
     return font_path, gsub_plan, cursive, ss10_copies, intent
@@ -128,7 +127,7 @@ class TestTheCompiledMiniFonts:
         assert plan.namer_dot_stage is not None and plan.namer_dot_stage[0] == "periodcentered"
 
     def test_settlement_resolves_through_lookups_between_the_zwnj_lock_and_settlement(self, built):
-        """Every settlement rule, as the nested lookups of the dispatch hold it, takes its outcome from a single-substitution lookup that the emitter defines after the ZWNJ lock and before the settlement's outer lookup. The lookups between those two stages are these, plus the one feaLib creates for the ZWNJ lock's inline `by`, directly after the ZWNJ lock. The k-th of them maps each input glyph to the k-th distinct outcome its planned rules name, so there are as many as the most outcomes any input glyph takes."""
+        """Every settlement rule, as the nested lookups of the dispatch hold it, takes its outcome from a single-substitution lookup that the emitter defines after the ZWNJ lock and before the settlement's outer lookup. The lookups between those two stages are these, plus the one the feature compiler creates for the ZWNJ lock's inline `by`, directly after the ZWNJ lock. The k-th of them maps each input glyph to the k-th distinct outcome its planned rules name, so there are as many as the most outcomes any input glyph takes."""
         from fontTools.ttLib import TTFont
 
         font_path, plan, _cursive, _copies, _intent = built
@@ -137,7 +136,7 @@ class TestTheCompiledMiniFonts:
             lookups = font["GSUB"].table.LookupList.Lookup
             zwnj_lock = _stage_index(font, plan, "qs_zwnj")
             settlement = _stage_index(font, plan, "qs_settle")
-            buckets = pack_gsub.per_glyph_buckets(list(lookups), settlement)
+            buckets = gsub_rules.per_glyph_buckets(list(lookups), settlement)
             assert zwnj_lock + 1 < settlement
             assert buckets
             reached: set[int] = set()
@@ -231,7 +230,7 @@ def kerned(tmp_path_factory):
     directory = tmp_path_factory.mktemp("senior-kern")
     fonts = {}
     for name, kern_plan in (("kerned", plan), ("plain", None)):
-        fonts[name] = compile_font.build_font(
+        fonts[name] = compile_exec.build_font(
             {**curs_glyphs, **dots},
             gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan),
             directory / f"Senior{name.title()}.otf",
@@ -306,7 +305,7 @@ class TestTheKernLookup:
 
 @pytest.fixture(scope="module")
 def full(tmp_path_factory):
-    """The mini fixture with two kern records and a variation sequence, compiled as run_build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_font.load_font_sources`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular."""
+    """The mini fixture with two kern records and a variation sequence, compiled as run_build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`, read for the intent and the namer dot's mid-word glyphs by `font_intent.load_sources`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular."""
     spec = _kerned_spec(variation=True)
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
@@ -315,7 +314,7 @@ def full(tmp_path_factory):
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
     variation = fixtures.mint_variation_glyphs(spec, cell_glyphs)
     dots = run_build.namer_dot_glyphs()
-    sources = compile_font.load_font_sources()
+    sources = font_intent.load_sources()
     eligible = {
         name: copy
         for name, copy in ss10_copies.items()
@@ -329,15 +328,15 @@ def full(tmp_path_factory):
         tables,
         glyphs={**cell_glyphs, **bare, **variation.glyphs},
         ss10_copies=ss10_copies,
-        namer_midword=sources.midword_glyphs(),
+        namer_midword=fixtures.midword_glyphs(sources),
     )
     directory = tmp_path_factory.mktemp("senior-full")
     glyphs = {**curs_glyphs, **variation.glyphs, **dots}
-    font_path = compile_font.build_font(
+    font_path = compile_exec.build_font(
         glyphs,
         gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan),
         directory / "Senior-Regular.otf",
-        sources=sources,
+        glyph_files=compile_exec.font_data()[0],
         variation_sequences=variation.sequences,
         bold_path=directory / "Senior-Bold.otf",
     )

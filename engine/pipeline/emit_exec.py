@@ -1,6 +1,6 @@
 """Run the build crate's emission, the `emit` part of an `ams-build glyph-chain` request (`engine/build-rs/src/emit.rs`, whose module docs specify the request's field, the texts, the plan and the answer), and decode what it answers. Every build and `--kern-only` pass runs it (`run_build._run_glyph_chain`, through `run_build.crate_glyph_chain`).
 
-`emit_field` writes the request's `emit`, which `glyph_chain_exec.request_document`'s request takes beside its own fields. `run` runs the binary through `glyph_chain_exec.run`, which parses its answer once, and returns the chain's part, decoded by `glyph_chain_exec.decode_answer`, beside the emission's (`Emission`). A text `run` is asked to pipe reaches this process through a pipe of its own, which the binary inherits and writes the text into at the output path the request names for it, `/dev/fd/<number>`: it arrives as bytes, neither through the disk nor as a string inside the answer's JSON; the build hands the plan's bytes to read-back as they came (`readback_exec.verify`). `raise_refusal` raises a refusal as the Python emitters raise it (`emit_gsub.EmitError`, `emit_gpos.KernPlanError`).
+`emit_field` writes the request's `emit`, which `glyph_chain_exec.request_document`'s request takes beside its own fields. `run` runs the binary through `glyph_chain_exec.run`, which parses its answer once, and returns the chain's part, decoded by `glyph_chain_exec.decode_answer`, beside the emission's (`Emission`) and, for a request with a `compile`, the compile's (`compile_exec.decode_chain_compile`). A text `run` is asked to pipe reaches this process through a pipe of its own, which the binary inherits and writes the text into at the output path the request names for it, `/dev/fd/<number>`: it arrives as bytes, neither through the disk nor as a string inside the answer's JSON; the build hands the plan's bytes to read-back as they came (`readback_exec.verify`). `raise_refusal` raises a refusal as the Python emitters raise it (`emit_gsub.EmitError`, `emit_gpos.KernPlanError`).
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from engine.pipeline import build_exec, emit_gpos, emit_gsub, glyph_chain_exec
+from engine.pipeline import build_exec, compile_exec, emit_gpos, emit_gsub, glyph_chain_exec
 from engine.tools.peak_rss import ReapedPeaks
 
 # The texts the emission writes or answers, in the order its `outputs` and `answered` list them.
@@ -33,25 +33,26 @@ class Emission:
 
 @dataclass(frozen=True)
 class Ran:
-    """One run: the chain's decoded answer, the emission's (None for a request without `emit`), the binary's stderr and its peaks."""
+    """One run: the chain's decoded answer, the emission's (None for a request without `emit`), the binary's stderr and its peaks, and the compile's (None for a request without `compile`)."""
 
     chain: glyph_chain_exec.GlyphChain
     emission: Emission | None
     stderr: str
     peaks: ReapedPeaks
+    compiled: compile_exec.ChainCompile | None = None
 
 
 def emit_field(
-    midword: Iterable[str],
+    midword: Iterable[str] | None,
     *,
     outputs: Mapping[str, str] | None = None,
     answered: Sequence[str] = EMITTED,
     contexts: bool = False,
 ) -> dict[str, Any]:
-    """The request's `emit`: the namer dot's mid-word glyphs, the paths `outputs` names (every other text written nowhere unless `run` pipes it), the texts the answer carries, and whether it carries the shipped-order contexts."""
+    """The request's `emit`: the namer dot's mid-word glyphs, or None for those the glyph files of the request's `compile` give, the paths `outputs` names (every other text written nowhere unless `run` pipes it), the texts the answer carries, and whether it carries the shipped-order contexts."""
     named = dict(outputs or {})
     return {
-        "midword": list(midword),
+        "midword": None if midword is None else list(midword),
         "outputs": {name: named.get(name) for name in EMITTED},
         "answered": list(answered),
         "contexts": contexts,
@@ -108,7 +109,7 @@ def raise_refusal(emission: Emission) -> None:
 
 
 def run(spec, request: Mapping[str, Any], *, timings: bool = False, piped: Sequence[str] = ()) -> Ran:
-    """Run the binary on `spec` and `request`, whose `emit` names no path for a text of `piped`, through `glyph_chain_exec.run`, with each text `piped` names written into a pipe of its own, and decode the emission's part of the answer (`decode_emission`) beside the chain's. Raises what `glyph_chain_exec.run` raises, and `GlyphChainAnswerError` for an answer without the emission the request asked for."""
+    """Run the binary on `spec` and `request`, whose `emit` names no path for a text of `piped`, through `glyph_chain_exec.run`, with each text `piped` names written into a pipe of its own, and decode the emission's part of the answer (`decode_emission`) and, for a request with a `compile`, the compile's (`compile_exec.decode_chain_compile`) beside the chain's. Raises what `glyph_chain_exec.run` raises, and `GlyphChainAnswerError` for an answer without the emission the request asked for."""
     emit = request["emit"]
     pipes: dict[str, tuple[int, int]] = {}
     try:
@@ -131,4 +132,10 @@ def run(spec, request: Mapping[str, Any], *, timings: bool = False, piped: Seque
         [table["config"] for table in request["tables"]],
         ran.piped,
     )
-    return Ran(ran.chain, emission, ran.stderr, ran.peaks)
+    compiled = None
+    if "compile" in request:
+        try:
+            compiled = compile_exec.decode_chain_compile(ran.compiled)
+        except build_exec.RunError as error:
+            raise glyph_chain_exec.GlyphChainAnswerError(str(error)) from None
+    return Ran(ran.chain, emission, ran.stderr, ran.peaks, compiled)

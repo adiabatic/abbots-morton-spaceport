@@ -13,14 +13,13 @@ from typing import Any
 import pytest
 
 from engine.pipeline import (
-    compile_font,
+    compile_exec,
     conform,
     emit_gpos,
     emit_gsub,
     fixtures,
     kern,
     kernel_exec,
-    pack_gsub,
     run_build,
     settle,
 )
@@ -164,6 +163,13 @@ def _without_the_lock_on(fea: str, runes: list[str]) -> str:
     return stripped
 
 
+def _kept_whole(fea: str) -> str:
+    """`fea` with a rule of two input slots at the end of the settlement lookup, `ignore sub periodcentered.lowered' periodcentered.lowered';`, which no text reaches there, since only the namer-dot stage after settlement makes the lowered dot. The compile dispatches only a lookup whose every rule has one input slot (`qualifies` in engine/build-rs/src/pack_gsub.rs), so it keeps this one whole, each rule where the text puts it."""
+    closing = "} qs_settle;"
+    assert fea.count(closing) == 1
+    return fea.replace(closing, "    ignore sub periodcentered.lowered' periodcentered.lowered';\n" + closing)
+
+
 def _redrawn(spec, cell_glyphs):
     """`spec` with a `cosmetic:` record under ss06 on the stance of the first letter's unjoined cell that `cell_glyphs` holds with no adjustment, whose drawing drops one ink pixel, as `engine/test_cosmetic.py` redraws one. The spec dump leaves the record out, so the tables built before it stay the spec's."""
     target = min(
@@ -240,12 +246,12 @@ def mini(tmp_path_factory):
     )
     fea = gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=plan)
     directory = tmp_path_factory.mktemp("sweep-font")
-    font = compile_font.build_font({**curs_glyphs, **dots}, fea, directory / "SeniorSweep.otf")
+    font = compile_exec.build_font({**curs_glyphs, **dots}, fea, directory / "SeniorSweep.otf")
     order = Shaper(font).tt.getGlyphOrder()
-    doubled = compile_font.build_font(
+    doubled = compile_exec.build_font(
         {**curs_glyphs, **dots}, fea + "\n" + _doubling_fea(order), directory / "SeniorDoubled.otf"
     )
-    swapped = compile_font.build_font(
+    swapped = compile_exec.build_font(
         {**curs_glyphs, **dots}, fea + "\n" + _swapping_fea(order), directory / "SeniorSwapped.otf"
     )
     kern.write_classes(resolution, cell_glyphs, directory)
@@ -262,7 +268,7 @@ def mini(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def leaky(tmp_path_factory):
-    """The mini fixture as `fixtures.mini_spec` gives it, where ·May before the ligature without an entry draws its unjoined exit otherwise than before a boundary, with its tables built by the crate for `CONFIGS` and no kern lookup, compiled four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup packed as one lookup, the encoding `pack_gsub.pack_font` writes without `dispatch`, which is how a lookup that holds its own rules reads a ZWNJ after the input."""
+    """The mini fixture as `fixtures.mini_spec` gives it, where ·May before the ligature without an entry draws its unjoined exit otherwise than before a boundary, with its tables built by the crate for `CONFIGS` and no kern lookup, compiled four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
     spec = fixtures.mini_spec()
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
@@ -283,17 +289,14 @@ def leaky(tmp_path_factory):
         "misordered_unlocked": _without_the_lock_on(leak.fea, entryless),
     }
     fonts = {
-        name: compile_font.build_font(glyphs, fea + "\n" + gpos_fea, directory / f"SeniorLeak-{name}.otf")
+        name: compile_exec.build_font(glyphs, fea + "\n" + gpos_fea, directory / f"SeniorLeak-{name}.otf")
         for name, fea in variants.items()
     }
-    pack_font = pack_gsub.pack_font
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(pack_gsub, "pack_font", lambda font, dispatch=False: pack_font(font))
-        fonts["misordered_unlocked_whole"] = compile_font.build_font(
-            glyphs,
-            variants["misordered_unlocked"] + "\n" + gpos_fea,
-            directory / "SeniorLeak-misordered_unlocked_whole.otf",
-        )
+    fonts["misordered_unlocked_whole"] = compile_exec.build_font(
+        glyphs,
+        _kept_whole(variants["misordered_unlocked"]) + "\n" + gpos_fea,
+        directory / "SeniorLeak-misordered_unlocked_whole.otf",
+    )
     return SimpleNamespace(spec=spec, glyphs=cell_glyphs, leak=leak, **fonts)
 
 

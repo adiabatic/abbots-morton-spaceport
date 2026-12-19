@@ -1875,7 +1875,7 @@ def test_parse_inner_timings_finds_every_label_when_two_branches_interleave():
             "[phase] glyph_minting",
             "[t] glyph_minting 0.0s",
             "[progress] 1/5 packed configurations",
-            "[phase] compile_font",
+            "[phase] glyph_chain",
             "[t] pack_windows[ss04] 7.1s",
             "[t] compile_font 10.3s",
             "[t] emitted_order[ss04] 8.6s rows=7623532 checked_per_member=182",

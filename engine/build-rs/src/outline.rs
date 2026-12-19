@@ -1,4 +1,4 @@
-//! A pixel glyph's outline: one rectangle per filled pixel of its bitmap ([`rectangles`]), and the union of the rectangles traced into contours ([`union_contours`]), as `font_assembly.bitmap_to_rectangles` and `font_assembly.union_contours` make them.
+//! A pixel glyph's outline: one rectangle per filled pixel of its bitmap ([`rectangles`]), and the union of the rectangles traced into contours ([`union_contours`]).
 //!
 //! The union is traced on the grid of the rectangles' own edge coordinates, so it is exact. Each contour keeps the filled area on its left: outer contours run counter-clockwise and holes clockwise, the PostScript direction a CFF font uses. A contour holds only the points where it turns, starts at its lowest, then leftmost point, and does not repeat that point at its end, and the contours are sorted by their first points, then by their points in order. Where two filled areas meet only at a corner, as diagonal pixels in Regular do, the trace turns left, so each area keeps a contour of its own and the two contours share that point. Two contours therefore never overlap or share an edge, and consecutive edges of a contour are always one horizontal and one vertical.
 
@@ -12,7 +12,7 @@ pub type Rectangle = (i64, i64, i64, i64);
 /// Unit steps in the compressed grid, in counter-clockwise order, so turning left from step `s` gives step `(s + 1) % 4`.
 const STEPS: [(i64, i64); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
-/// A bitmap row read as `font_assembly.parse_bitmap` reads it: `#` and `1` are filled, any other character is not.
+/// A bitmap row: `#` and `1` are filled, any other character is not.
 pub fn parse_row(row: &str) -> Vec<bool> {
     row.chars().map(|ch| ch == '#' || ch == '1').collect()
 }

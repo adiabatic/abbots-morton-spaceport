@@ -433,7 +433,7 @@ fn check_band(
     Ok(())
 }
 
-/// The advance a break places the right glyph at: the record's `advance_width`, or its drawing's width plus 2 less the Senior tightening's pixel, as `engine/pipeline/font_assembly.py` compiles a Senior Quikscript letter.
+/// The advance a break places the right glyph at: the record's `advance_width`, or its drawing's width plus 2 less the Senior tightening's pixel, as the compile advances a Senior Quikscript letter (`crate::assembly`).
 fn advance(record: &GlyphRecord) -> i64 {
     record.advance_width.unwrap_or_else(|| {
         let width = record

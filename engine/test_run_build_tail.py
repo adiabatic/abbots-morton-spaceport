@@ -11,11 +11,13 @@ import stat
 import subprocess
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from engine.pipeline import (
+    compile_exec,
     conform,
     emit_exec,
     fixtures,
@@ -46,8 +48,10 @@ RED_WITNESSES = {**GREEN_WITNESSES, "pass": False, "failures": ["default rule 0:
 RED_EMITTED = {**GREEN_EMITTED, "pass": False, "error": "default: row (qsPea, …) answered by rule 3"}
 
 
-def _crate_answer(configs, emit=None, piped=(), refused=None, **summary) -> SimpleNamespace:
-    """What the build crate's glyph chain answers over `configs` when it mints nothing (`emit_exec.Ran`): no glyph in any group, empty texts, a summary whose fields `summary` replaces, and with `emit` an emission of empty texts, one through each pipe `piped` names, with the contexts `emit` asks for, or the refusal `refused`."""
+def _crate_answer(
+    configs, emit=None, piped=(), refused=None, compile=None, compile_refused=None, **summary
+) -> SimpleNamespace:
+    """What the build crate's glyph chain answers over `configs` when it mints nothing (`emit_exec.Ran`): no glyph in any group, empty texts, a summary whose fields `summary` replaces, with `emit` an emission of empty texts, one through each pipe `piped` names, with the contexts `emit` asks for, or the refusal `refused`, and with `compile` the compile's answer: no font when the emission refused, the refusal `compile_refused`, or the fonts written."""
     decided = {
         "configs": list(configs),
         "rules_per_config": {config: 0 for config in configs},
@@ -75,7 +79,21 @@ def _crate_answer(configs, emit=None, piped=(), refused=None, **summary) -> Simp
             contexts={config: "" for config in configs} if emit["contexts"] else {},
             piped={name: b"" for name in piped},
         )
-    return SimpleNamespace(chain=chain, emission=emission, stderr="", peaks=run_build.ReapedPeaks(None, None))
+    compiled = None
+    if compile is not None:
+        if refused is not None:
+            compiled = compile_exec.ChainCompile(skipped=True)
+        elif compile_refused is not None:
+            compiled = compile_exec.ChainCompile(refused=compile_refused)
+        else:
+            compiled = compile_exec.ChainCompile(compiled=compile_exec.Compiled(()))
+    return SimpleNamespace(
+        chain=chain,
+        emission=emission,
+        stderr="",
+        peaks=run_build.ReapedPeaks(None, None),
+        compiled=compiled,
+    )
 
 
 def _answer(report: dict, coverage: str | None = None, resident: int | None = None) -> readback_exec.Answer:
@@ -105,10 +123,13 @@ def _stub_readback(
     message: str | None = None,
     refusal: str | None = None,
     failure: Exception | None = None,
+    on_call=None,
 ):
-    """Stubs the build crate's read-back to answer `report` and the coverage message `message`, to refuse with `refusal`, or to fail with `failure`, recording what it was handed in `events`."""
+    """Stubs the build crate's read-back to answer `report` and the coverage message `message`, to refuse with `refusal`, or to fail with `failure`, recording what it was handed in `events` and calling `on_call` first."""
 
     def verify(font, plan, *, bold=None, variation_sequences=None, coverage=None, intent=None):
+        if on_call is not None:
+            on_call()
         events.append(SimpleNamespace(font=font, plan=plan, bold=bold, coverage=coverage, intent=intent))
         if refusal is not None:
             raise readback_exec.ReadbackRunError(refusal)
@@ -119,20 +140,42 @@ def _stub_readback(
     monkeypatch.setattr(run_build.readback_exec, "verify", verify)
 
 
-def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True, refused=None, **summary):
-    """Stubs the glyph chain: the build crate mints nothing and answers a summary whose fields `summary` replaces and an emission of empty texts, or the emission's refusal `refused`, having waited for each configuration's pack, every other stage returns an empty value, the compile writes a placeholder file and calls `on_compile`, and the read-back passes or fails according to `readback_pass`."""
+def _stub_chain(
+    monkeypatch,
+    events,
+    *,
+    on_readback=None,
+    readback_pass=True,
+    refused=None,
+    compile_refused=None,
+    **summary,
+):
+    """Stubs the glyph chain: the build crate mints nothing and answers a summary whose fields `summary` replaces and an emission of empty texts, or the emission's refusal `refused`, having waited for each configuration's pack, and its compile, unless the emission or the compile (`compile_refused`) refuses, writes a placeholder file at Regular's path; every other stage returns an empty value, and the read-back calls `on_readback` and passes or fails according to `readback_pass`."""
 
     def crate(
-        spec, tables_dir, configs, inputs, *, answered=(), ready=None, timings=False, emit=None, piped=()
+        spec,
+        tables_dir,
+        configs,
+        inputs,
+        *,
+        answered=(),
+        ready=None,
+        timings=False,
+        emit=None,
+        compile=None,
+        piped=(),
     ):
         for config in configs:
             if ready is not None:
                 ready(config)
-        return _crate_answer(configs, emit, piped, refused, **summary)
+        if compile is not None and refused is None and compile_refused is None:
+            events.append("compile")
+            Path(compile["outputs"]["regular"]).write_bytes(b"not a font")
+        return _crate_answer(configs, emit, piped, refused, compile, compile_refused, **summary)
 
     monkeypatch.setattr(run_build, "crate_glyph_chain", crate)
-    sources = run_build.compile_font.FontSources({}, {}, {})
-    monkeypatch.setattr(run_build.compile_font, "load_font_sources", lambda: sources)
+    sources = run_build.font_intent.FontSources({}, {}, {})
+    monkeypatch.setattr(run_build.font_intent, "load_sources", lambda: sources)
 
     def senior(runes, font_sources, codepoints):
         events.append(IntentCall(list(runes), font_sources, dict(codepoints)))
@@ -149,24 +192,6 @@ def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True, ref
         "write_inventory",
         lambda *_args, **_kwargs: run_build.kern_inventory.InventoryOutcome(kept=True),
     )
-
-    def build_senior(
-        glyphs,
-        fea,
-        path,
-        sources=None,
-        variation_sequences=None,
-        bold_path=None,
-        fea_path=None,
-        reuse_layout=None,
-    ):
-        events.append("compile")
-        if on_compile is not None:
-            on_compile()
-        path.write_bytes(b"not a font")
-        return run_build.compile_font.BuiltSenior(path, False)
-
-    monkeypatch.setattr(run_build.compile_font, "build_senior", build_senior)
     _stub_readback(
         monkeypatch,
         events,
@@ -175,6 +200,7 @@ def _stub_chain(monkeypatch, events, *, on_compile=None, readback_pass=True, ref
             "divergences": [] if readback_pass else ["a divergence"],
             "divergence_count": 0 if readback_pass else 1,
         },
+        on_call=on_readback,
     )
 
 
@@ -241,11 +267,11 @@ def _shipped(tables) -> run_build.ShippedOrder:
 
 
 class TestTheBranches:
-    def test_the_replay_the_walk_and_the_compile_are_in_flight_at_once(self, monkeypatch, tmp_path):
-        """The replay, the shipped-order walk, and the compile wait on one three-party barrier, so if any two ran one after the other the barrier would time out and the test would fail instead of hanging."""
+    def test_the_replay_the_walk_and_the_read_back_are_in_flight_at_once(self, monkeypatch, tmp_path):
+        """The replay, the shipped-order walk, and the read-back of the fonts the chain compiled wait on one three-party barrier, so if any two ran one after the other the barrier would time out and the test would fail instead of hanging."""
         events: list = []
         barrier = threading.Barrier(3, timeout=20)
-        _stub_chain(monkeypatch, events, on_compile=barrier.wait)
+        _stub_chain(monkeypatch, events, on_readback=barrier.wait)
         _stub_gates(monkeypatch, events, on_replay=barrier.wait, on_emitted=barrier.wait)
         summary, gates = _run(tmp_path)
         try:
@@ -398,7 +424,7 @@ class TestTheReadbackRecord:
 
 
 class TestWhatARedChainLeaves:
-    """The chain loads the font data before the build crate runs and writes `kern.tsv` before it raises the emission's refusal, so a font-data error stops it with nothing written and the crate not run, as a kern error stops it, and a refused emission leaves `kern.tsv` written and nothing else, the crate having written no emitted text. A chain that stops before its emission hands over the shipped order runs no shipped-order walk, and the build does not wait on one."""
+    """The build crate reads the font data before its stages run, so a font-data error it refuses stops the chain with nothing written, as a kern error stops it; the chain writes `kern.tsv` before it raises the emission's refusal, so a refused emission leaves `kern.tsv` written and nothing else, the crate having written no emitted text and compiled nothing; and a refused compile leaves `kern.tsv` written and no font, once the shipped order is handed on. A chain that stops before its emission hands over the shipped order runs no shipped-order walk, and the build does not wait on one."""
 
     def _chain(self, tmp_path):
         return run_build._run_glyph_chain(SPEC, TABLES, tmp_path, None, STAMP)
@@ -406,19 +432,24 @@ class TestWhatARedChainLeaves:
     def test_a_font_data_error_writes_nothing(self, monkeypatch, tmp_path):
         events: list = []
         _stub_chain(monkeypatch, events)
-        monkeypatch.setattr(
-            run_build,
-            "crate_glyph_chain",
-            lambda *args, **rest: pytest.fail("the build crate ran past a font-data error"),
-        )
 
-        def refuse():
-            raise run_build.compile_font.FontSourceError("a glyph file that does not read")
+        def crate(spec, tables_dir, configs, inputs, **rest):
+            assert rest["compile"]["glyph_files"] and rest["emit"]["midword"] is None
+            raise glyph_chain_exec.GlyphChainError("glyph_data/latin.yaml:3: a glyph file that does not read")
 
-        monkeypatch.setattr(run_build.compile_font, "load_font_sources", refuse)
-        with pytest.raises(run_build.compile_font.FontSourceError):
+        monkeypatch.setattr(run_build, "crate_glyph_chain", crate)
+        with pytest.raises(glyph_chain_exec.GlyphChainError, match="a glyph file that does not read"):
             self._chain(tmp_path)
         assert list(tmp_path.iterdir()) == []
+
+    def test_a_refused_compile_leaves_kern_tsv_written_and_no_font(self, monkeypatch, tmp_path):
+        events: list = []
+        _stub_chain(monkeypatch, events, compile_refused="the feature text: 3:7: unknown glyph qsMissing")
+        with pytest.raises(compile_exec.FontCompileError, match="unknown glyph qsMissing"):
+            self._chain(tmp_path)
+        assert [path.name for path in tmp_path.iterdir()] == ["kern.tsv"]
+        assert "compile" not in events
+        assert run_build.failure_text(compile_exec.FontCompileError("x")) == "FontCompileError: x"
 
     @pytest.mark.parametrize(
         ("refused", "raised"),
@@ -457,7 +488,7 @@ class TestWhatARedChainLeaves:
 
 
 class TestTheReadBack:
-    """After the compile the chain reads the fonts back in the build crate (`readback_exec.verify`), handing it the plan's bytes as the emission piped them, Regular, Bold, the variation sequences, the sidecar with the runes, and the build's intent, which it computes before the compile from the glyphs it hands the compile, the font sources and the runes' code points (`font_intent.senior`), then writes `readback_summary.json`, raises `ReadbackError` on a report that does not pass, writes `kern-classes.json`, raises `GlyphFactsError` from the coverage message, and writes the sidecar, in that order. A font the crate refuses, or a binary that gives no answer, stops the chain with a summary that does not pass in place of any earlier one, and nothing else after the compile written."""
+    """After the compile the chain reads the fonts back in the build crate (`readback_exec.verify`), handing it the plan's bytes as the emission piped them, Regular, Bold, the variation sequences, the sidecar with the runes, and the build's intent, which it computes after the compile from the glyphs the chain minted, the glyph files as `font_intent.load_sources` reads them and the runes' code points (`font_intent.senior`), never from the font, then writes `readback_summary.json`, raises `ReadbackError` on a report that does not pass, writes `kern-classes.json`, raises `GlyphFactsError` from the coverage message, and writes the sidecar, in that order. A font the crate refuses, or a binary that gives no answer, stops the chain with a summary that does not pass in place of any earlier one, and nothing else after the compile written."""
 
     def _chain(self, tmp_path):
         return run_build._run_glyph_chain(SPEC, TABLES, tmp_path, None, STAMP)
@@ -478,15 +509,28 @@ class TestTheReadBack:
             INTENT,
         )
         (computed,) = [event for event in events if isinstance(event, IntentCall)]
-        assert computed.runes == [] and computed.sources == run_build.compile_font.FontSources({}, {}, {})
+        assert computed.runes == [] and computed.sources == run_build.font_intent.FontSources({}, {}, {})
         assert computed.codepoints == {name: rune.codepoint for name, rune in SPEC.runes.items()}
-        assert events.index(computed) < events.index("compile")
+        assert events.index("compile") < events.index(computed) < events.index(call)
         assert events.index(call) < events.index("glyph_facts")
         report = json.loads((tmp_path / "readback_summary.json").read_text())
         assert report["pass"] is True
         assert {"readback_summary.json", "kern-classes.json", "pipeline_summary.json"} <= set(
             self._written(tmp_path)
         )
+
+    def test_the_chain_removes_a_layout_base_a_checkout_still_holds(self, monkeypatch, tmp_path):
+        """A `Senior-Regular.layout-base.json` beside the fonts is a file nothing writes or reads, so the chain removes it once it has compiled the fonts, and a chain whose compile refuses leaves it."""
+        events: list = []
+        leftover = tmp_path / run_build.LAYOUT_BASE_LEFTOVER
+        leftover.write_text("{}\n")
+        _stub_chain(monkeypatch, events, compile_refused="the feature text: 3:7: unknown glyph qsMissing")
+        with pytest.raises(compile_exec.FontCompileError):
+            self._chain(tmp_path)
+        assert leftover.is_file()
+        _stub_chain(monkeypatch, events)
+        self._chain(tmp_path)
+        assert not leftover.exists()
 
     def test_a_failing_report_writes_the_summary_and_nothing_after_it(self, monkeypatch, tmp_path):
         events: list = []

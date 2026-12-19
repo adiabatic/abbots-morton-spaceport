@@ -1,16 +1,10 @@
-"""Tests for the glyph outlines `engine/pipeline/font_assembly.py` draws.
-
-- `union_contours` traces the union of a glyph's pixel rectangles: abutting and overlapping rectangles merge into one contour, outer contours run counter-clockwise and holes clockwise, diagonal pixels keep a contour each, and no contour holds a point where it does not turn.
-- In every glyph of all six fonts, the outline's nonzero winding number is 0 or 1 everywhere, so no two contours overlap and no contour runs clockwise around ink, no two contours share an edge, and every point is a corner.
-"""
+"""Tests for the glyph outlines the font compile draws (engine/build-rs/src/outline.rs, whose unit tests hold the tracing of a glyph's pixel rectangles into contours): in every glyph of all six fonts, the outline's nonzero winding number is 0 or 1 everywhere, so no two contours overlap and no contour runs clockwise around ink, no two contours share an edge, and every point is a corner."""
 
 from pathlib import Path
 
 import pytest
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.ttLib import TTFont
-
-from engine.pipeline.font_assembly import union_contours
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -26,10 +20,6 @@ FONTS = [
 ]
 
 Contour = list[tuple[int, int]]
-
-
-def _signed_area(contour: Contour) -> int:
-    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(contour, contour[1:] + contour[:1]))
 
 
 def _edges(contour: Contour):
@@ -86,35 +76,6 @@ def _problems(contours: list[Contour]) -> list[str]:
             if previous[0] == point[0] == following[0] or previous[1] == point[1] == following[1]:
                 problems.append(f"point {point} is not a corner")
     return problems
-
-
-class TestUnionContours:
-    def test_single_square_is_counter_clockwise(self):
-        assert union_contours([(0, 0, 50, 50)]) == [[(0, 0), (50, 0), (50, 50), (0, 50)]]
-
-    def test_abutting_squares_merge(self):
-        assert union_contours([(0, 0, 50, 50), (50, 0, 50, 50), (0, 50, 50, 50)]) == [
-            [(0, 0), (100, 0), (100, 50), (50, 50), (50, 100), (0, 100)]
-        ]
-
-    def test_overlapping_bold_squares_merge(self):
-        assert union_contours([(0, 0, 75, 50), (50, 0, 75, 50)]) == [[(0, 0), (125, 0), (125, 50), (0, 50)]]
-
-    def test_ring_has_a_clockwise_hole(self):
-        ring = [(x * 50, y * 50, 50, 50) for x in range(3) for y in range(3) if (x, y) != (1, 1)]
-        outer, hole = union_contours(ring)
-        assert outer == [(0, 0), (150, 0), (150, 150), (0, 150)]
-        assert hole == [(50, 50), (50, 100), (100, 100), (100, 50)]
-        assert _signed_area(outer) > 0 > _signed_area(hole)
-
-    def test_diagonal_pixels_keep_a_contour_each(self):
-        assert union_contours([(0, 0, 50, 50), (50, 50, 50, 50)]) == [
-            [(0, 0), (50, 0), (50, 50), (0, 50)],
-            [(50, 50), (100, 50), (100, 100), (50, 100)],
-        ]
-
-    def test_no_rectangles_draw_nothing(self):
-        assert union_contours([]) == []
 
 
 def _glyph_contours(font: TTFont, glyph_name: str) -> list[Contour]:

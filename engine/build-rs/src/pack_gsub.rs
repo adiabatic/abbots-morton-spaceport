@@ -1,4 +1,4 @@
-//! The settlement lookup's dispatch, written onto the compiled GSUB before it is serialized: `engine/pipeline/pack_gsub.py`'s `pack_font` with `dispatch`, on the feature compiler's owned tables ([`crate::layout`] calls it between the compile and the serializer). That module's docstring gives the design and its measurements: why the lookup is dispatched on the glyph after the input, why the rules of a bucket are grouped by family and refined over the atoms of their group, and what HarfBuzz does with a ZWNJ a slot does not hold. This module's docs give what the port writes, in the order it works.
+//! The settlement lookup's dispatch, written onto the compiled GSUB before it is serialized, on the feature compiler's owned tables ([`crate::layout`] calls it between the compile and the serializer). [The design](#the-design) says why the lookup is dispatched on the glyph after the input, why the rules of a bucket are grouped by family and refined over the atoms of their group, and what HarfBuzz does with a ZWNJ a slot does not hold; the sections before it give what this writes, in the order it works.
 //!
 //! # Which lookups
 //!
@@ -22,11 +22,27 @@
 //!
 //! # Subtables
 //!
-//! A group is one format-2 subtable: its coverage the input glyphs, each a class of the input ClassDef numbered from 1 in glyph order; each side's ClassDef numbering the atoms its pieces name from 1, by their first glyph; and each held rule written as its pieces, the product of its slots' atoms, backtrack outermost and each slot's atoms by first glyph. A rule kept whole is one format-3 subtable. A Coverage and a ClassDef take the format fontTools would write (the smaller, format 1 for a Coverage on a tie and format 2 for an empty ClassDef), but the outer lookup's backtrack and lookahead ClassDefs, which are arrays, format 1 from the first classed glyph to the last, whenever they class a glyph. So the lookups read through any parser as the Python packer's do.
+//! A group is one format-2 subtable: its coverage the input glyphs, each a class of the input ClassDef numbered from 1 in glyph order; each side's ClassDef numbering the atoms its pieces name from 1, by their first glyph; and each held rule written as its pieces, the product of its slots' atoms, backtrack outermost and each slot's atoms by first glyph. A rule kept whole is one format-3 subtable. A Coverage and a ClassDef take the format fontTools would write (the smaller, format 1 for a Coverage on a tie and format 2 for an empty ClassDef), but the outer lookup's backtrack and lookahead ClassDefs, which are arrays, format 1 from the first classed glyph to the last, whenever they class a glyph. So the lookups read through any parser as the design below has them.
 //!
 //! # Refusals
 //!
-//! A [`PackError`], each with the Python module's message where it has one: a format-2 subtable whose input class matches no covered glyph, whose rule names class 0 or a class that classes no glyph; a slot that holds no glyph; a rule with more than 64 slots on one side; and a lookup list past 65,535 lookups. [`check_group_sizes`] refuses a format-2 subtable that takes more than [`GROUP_RULE_BYTES_LIMIT`] bytes, its rule tables, rule sets, header, Coverage and ClassDefs counted.
+//! A [`PackError`], each with its message: a format-2 subtable whose input class matches no covered glyph, whose rule names class 0 or a class that classes no glyph; a slot that holds no glyph; a rule with more than 64 slots on one side; and a lookup list past 65,535 lookups. [`check_group_sizes`] refuses a format-2 subtable that takes more than [`GROUP_RULE_BYTES_LIMIT`] bytes, its rule tables, rule sets, header, Coverage and ClassDefs counted.
+//!
+//! # The design
+//!
+//! A shaper tries an input glyph's rules in order until one matches, and nearly every rule it rejects fails at its first lookahead slot. The dispatch chooses a glyph's rules by that slot before a shaper tries them. For an input glyph and a glyph that may follow it, the rules that can match are those whose first lookahead slot holds the follower and those with no lookahead; followers that allow the same ordered list share a bucket, so a glyph's buckets have disjoint follower sets, each keeps its rules in the glyph's order, and first-match-wins picks in a bucket what it picks in the whole list. Grouping the rules by equal first lookahead sets would not do: those sets can overlap without being equal, and a rule left out of a bucket it can match in loses its place in the order. Only the outer lookup's records reach a nested lookup, and the outer lookup applies it at the position its own pass has reached, so the nested lookups share that single pass and backtrack still sees settled neighbors, as any split of the settlement lookup must. The dispatch works only in a shaper that gives a nested lookup the glyphs outside the outer rule's input, which the OpenType specification does not require; HarfBuzz, CoreText, DirectWrite and Uniscribe do, by the runs of `engine/tools/nested_lookup_kit.py` that issue #639 records, and no other shaper has been asked.
+//!
+//! Each bucket holds every rule its followers allow, so the dispatch chooses what the compiled lookup it replaces chooses in every buffer read as plain glyph positions. HarfBuzz reads an outer rule's slot through a ZWNJ its set lacks, as it reads any context slot. The bucket whose followers hold `uni200C` is a glyph's first, so a ZWNJ after the input is matched by that bucket's outer rule, by whichever of its pieces reads it since they name one nested lookup, before the outer rule of any other bucket is tried on the glyph beyond. That bucket holds the rules that name `uni200C` in their first slot and those with no lookahead. A rule whose first slot lacks `uni200C` is not in it, though in the compiled lookup HarfBuzz tries such a rule on the glyph beyond the ZWNJ. So in HarfBuzz the dispatch differs from the compiled lookup only where a glyph has a rule that names `uni200C` in its first slot and the compiled lookup's choice is a rule that matches through a ZWNJ after the input. No settlement rule matches through one (the emission refuses one, [`crate::emit_gsub`]). The bucket order closes, at the first lookahead slot, the leak the ZWNJ lock and the boundary rows' order close in a lookup that holds its own rules (`TestTheZwnjLock` in `engine/test_sweep_font.py`); the lock and the row order stay for the later lookahead slots, the backtrack, and a lookup too small to dispatch. HarfBuzz also flags the input and its follower unsafe to break wherever an outer rule matches, whether or not a nested rule then does, so the dispatch gives the glyphs and positions the compiled lookup gives, and unsafe-to-break flags wherever that lookup gives them and in more places.
+//!
+//! Measured on the built Senior Regular against a build that packs its settlement lookup as one lookup, with harfbuzz 12.3.2 through uharfbuzz 0.53.3, in Low Power Mode on the 18-core M5 Pro 48 GiB MacBook Pro: HarfBuzz shapes random five-symbol texts over the build's alphabet, buffer setup included, in about a quarter of the time (25.0 µs to 6.3 µs a text), with the same glyphs, clusters and positions over random texts of one to seven symbols in every smoke configuration, and the OTF is 28% smaller, its GSUB 29% smaller, and the WOFF2 7% smaller.
+//!
+//! Feature text has no syntax that requests chain-context format 2, and a feature compiler writes one format-3 subtable per rule when a ruleset's class sets do not fit shared ClassDefs. In an Extension-wrapped lookup, as the settlement lookup and so its outer and nested lookups are, each subtable costs 10 bytes of the lookup's uint16 offset space; unpacked, the settlement lookup of the simulated-prospect table measured less subtable-offset headroom than the floor read-back enforces (`SUBTABLE_OFFSET_HEADROOM_FLOOR` in engine/build-rs/src/readback.rs). Format 2 spends those 10 bytes once per group of class-compatible rules. Rules grouped as they come share a group only when their sets happen to be equal or disjoint, so the group count grows faster than the alphabet; the refinement cuts the rules of a group into pieces that share its ClassDefs, so a family's rules share groups and the group count tracks their bytes and how far their sets disagree. The settlement lookup may be divided into subtables but not into per-family lookups, because subtables share the lookup's single left-to-right pass, so backtrack still sees settled neighbors. Grouping changes only the encoding: a group's rules keep their SubstLookupRecords, each input glyph meets its rules in their order, and no rule references class 0.
+//!
+//! A family's sets cut one another most in its farthest lookahead slots, where a broad class cut by the atoms of every set of the family falls apart into nearly one glyph a part; within a group a rule is cut only by the sets of the rules beside it. HarfBuzz reads a context class for every piece it rejects, so the pieces before a letter's matching rule are most of its time on the lookup, and each group of a letter it enters costs it about as much as twenty pieces. Measured on the settlement lookup packed as one lookup at 47 symbols with harfbuzz 12.3.2, in Low Power Mode on the 18-core M5 Pro 48 GiB MacBook Pro, against cutting every rule by its whole family's atoms: HarfBuzz shapes random four- and five-symbol texts in 0.77 of the time and texts that spell the contexts of the `settle:bk1-la4` rules in 0.68, with the same glyphs and positions, the font holds about a fifth fewer pieces in a little over twice the groups, and the OTF is about 5% smaller and the WOFF2 about 9%. A smaller slack gives fewer pieces in more groups, each with its own ClassDef arrays: at 12, 0.70 of the time and an OTF 27% larger. Read as plain glyph positions, a rule's pieces are disjoint and together match exactly the contexts the rule matched; HarfBuzz skips a ZWNJ that a backtrack or lookahead slot does not hold, so a piece that lacks `uni200C` in a slot short of the farthest where the rule holds it could match a buffer the rule does not, which is why such a slot is never cut. The refinement happens here, after the plan and never in the emission, because the kernel's fold and the witness stage fail the build on a rule that no window first-matches, and many pieces are reached by no string.
+//!
+//! No serializer splits a chained-context subtable, so the rule tables of one group stay under the 16-bit offsets inside it: [`GROUP_RULE_BYTES_CAP`] sits under read-back's ceiling (`GROUP_RULE_BYTES_CEILING` in engine/build-rs/src/readback.rs), and [`check_group_sizes`] refuses a lookup with a subtable past [`GROUP_RULE_BYTES_LIMIT`] by its lookup and subtable.
+//!
+//! The outer lookup's backtrack and lookahead ClassDefs are arrays, one class per glyph from the first classed glyph to the last, where the smaller format would be sorted ranges, which HarfBuzz searches each time it tries a rule; the array makes that read one index. Measured on the settlement lookup packed as one lookup at 47 symbols with harfbuzz 12.3.2, HarfBuzz shapes random five-symbol texts in 0.64 of the time (in Low Power Mode on the 18-core M5 Pro 48 GiB MacBook Pro), with the same glyphs and positions, for 0.22 MB more OTF. The nested lookups keep the smaller format: every input glyph scans the outer lookup, while a dispatched glyph rejects few rules in a nested lookup, and arrays in every nested subtable make the OTF well over half again as large for about a seventh less shaping time.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -41,13 +57,13 @@ use write_fonts::tables::layout::{
 };
 use write_fonts::types::GlyphId16;
 
-/// The fewest subtables a chained-context lookup has to be dispatched (`pack_gsub.MIN_SUBTABLES`); read-back holds a settlement lookup that keeps its own rules under it.
+/// The fewest subtables a chained-context lookup has to be dispatched; read-back holds a settlement lookup that keeps its own rules under it.
 pub const MIN_SUBTABLES: usize = 64;
-/// The most bytes of rule tables a group takes (`pack_gsub.GROUP_RULE_BYTES_CAP`), under read-back's ceiling.
+/// The most bytes of rule tables a group takes, under read-back's ceiling.
 pub const GROUP_RULE_BYTES_CAP: usize = 48_000;
-/// The most pieces a rule may add to a group beyond the pieces it takes in a group of its own (`pack_gsub.REFINE_SLACK`).
+/// The most pieces a rule may add to a group beyond the pieces it takes in a group of its own.
 pub const REFINE_SLACK: usize = 24;
-/// The most bytes of rule tables and context ClassDef arrays one format-2 chained-context subtable may hold (`compile_font.GROUP_RULE_BYTES_LIMIT`): its 16-bit offsets reach 65,535 bytes, and no serializer splits one.
+/// The most bytes of rule tables and context ClassDef arrays one format-2 chained-context subtable may hold: its 16-bit offsets reach 65,535 bytes, and no serializer splits one.
 pub const GROUP_RULE_BYTES_LIMIT: usize = 64_000;
 /// The ZWNJ's glyph name, the one default-ignorable glyph the font maps.
 pub const ZWNJ: &str = "uni200C";
@@ -1006,7 +1022,7 @@ fn rules_lookup(
     Ok((like.lookup(subtables), pieces, kept, count))
 }
 
-/// What dispatching one lookup wrote (`pack_gsub.dispatch_lookup`'s answer): the lookup's index, its rule count with a rule counted once for each input glyph it covers, that count once a rule counts once a bucket that holds it, the outer lookup's rule count and that count in pieces, the nested lookups' indices, their rule count in pieces, the format-2 subtable count of the outer and nested lookups together, and their count of rules kept whole in format 3.
+/// What dispatching one lookup wrote: the lookup's index, its rule count with a rule counted once for each input glyph it covers, that count once a rule counts once a bucket that holds it, the outer lookup's rule count and that count in pieces, the nested lookups' indices, their rule count in pieces, the format-2 subtable count of the outer and nested lookups together, and their count of rules kept whole in format 3.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dispatched {
     pub lookup_index: usize,
@@ -1162,7 +1178,7 @@ fn counted(count: usize, noun: &str) -> String {
     )
 }
 
-/// Refuses a GSUB in which a format-2 chained-context subtable takes more than [`GROUP_RULE_BYTES_LIMIT`] bytes, every one of which lies in the 16-bit offset space of the subtable or of one of its rule sets: its rule tables; its rule sets, each its rule count and an offset a rule; for a subtable of a lookup `outer` lists (a dispatch's outer lookup), its backtrack and lookahead ClassDefs, which are arrays; and its header (with an offset a class of its input), its Coverage and its other ClassDefs. `compile_font._check_group_sizes` counts the rule tables and the arrays alone, so this refuses every group the Python compile refuses, and those a few hundred bytes short of it that would fail to serialize here at a message that names no lookup.
+/// Refuses a GSUB in which a format-2 chained-context subtable takes more than [`GROUP_RULE_BYTES_LIMIT`] bytes, every one of which lies in the 16-bit offset space of the subtable or of one of its rule sets: its rule tables; its rule sets, each its rule count and an offset a rule; for a subtable of a lookup `outer` lists (a dispatch's outer lookup), its backtrack and lookahead ClassDefs, which are arrays; and its header (with an offset a class of its input), its Coverage and its other ClassDefs. Counting every byte of the subtable, not the rule tables and the arrays alone, refuses the groups a few hundred bytes short of the limit that would otherwise fail to serialize at a message that names no lookup.
 pub fn check_group_sizes(gsub: &Gsub, outer: &[usize]) -> Result<(), PackError> {
     let Some(list) = gsub.lookup_list.as_ref() else {
         return Ok(());
@@ -1236,7 +1252,7 @@ pub fn check_group_sizes(gsub: &Gsub, outer: &[usize]) -> Result<(), PackError> 
 
 #[cfg(test)]
 mod tests {
-    //! The expectations are the Python packer's answers for the same rules (`pack_gsub._buckets`, `_group_rules` and `dispatch_lookup` over the glyph order [`NAMES`]), each worked out by hand first from that module's docstring.
+    //! The expectations were worked out by hand from the rules the design gives, over the glyph order [`NAMES`].
 
     use super::*;
 
@@ -1560,7 +1576,7 @@ mod tests {
         );
     }
 
-    /// The seven rules of `engine/test_pack_gsub.py`'s toy lookup, as format-3 subtables.
+    /// The seven rules of a toy lookup, as format-3 subtables.
     const TOY: [&str; 7] = [
         "|A|{uni200C}>0:0",
         "{B}|A|{B,C}>0:1",
@@ -1725,7 +1741,7 @@ mod tests {
         );
     }
 
-    /// A format-2 subtable no compiler writes for these rules, read as the Python reader refuses it.
+    /// A format-2 subtable no compiler writes for these rules, which the reader refuses.
     #[test]
     fn a_format_2_subtable_that_cannot_be_read_as_rules_is_refused() {
         let classes = |pairs: &[(&str, u16)]| -> ClassDef {

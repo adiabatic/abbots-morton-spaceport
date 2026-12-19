@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -719,6 +720,7 @@ class TestUndoAndPending:
 REAL_SERVER_CHILD = """
 import sys
 from pathlib import Path
+from typing import Any
 from engine.pipeline import run_build
 from engine.review import kern_routes, serve
 from engine import test_review_kern_routes as tests
@@ -1193,8 +1195,33 @@ def advances(directory: Path, font: bytes, text: str) -> list[int]:
     return [glyph["x_advance"] for glyph in Shaper(path).shape(text, frozenset())]
 
 
+def _kern_feature_lookups(font: bytes) -> dict[str, list[int]]:
+    """Each GPOS feature tag's lookup indices, in the order the feature records first name them."""
+    import io
+
+    from fontTools.ttLib import TTFont
+
+    table: Any = TTFont(io.BytesIO(font))["GPOS"].table  # pyright: ignore[reportAttributeAccessIssue]
+    found: dict[str, list[int]] = {}
+    for record in table.FeatureList.FeatureRecord:
+        named = found.setdefault(record.FeatureTag, [])
+        named.extend(index for index in record.Feature.LookupListIndex if index not in named)
+    return found
+
+
+def _live(source: bytes, code: str) -> bytes:
+    """The preview's kern request over `source`, run while this test holds the relink lock shared: the request does not wait for a build that is relinking the binary, and another worker of the suite may start one."""
+    import fcntl
+
+    from engine.pipeline import build_exec, compile_exec
+
+    build_exec.ensure_built()
+    with build_exec._RelinkLock(fcntl.LOCK_SH):
+        return compile_exec.with_kern(source, code)
+
+
 class TestTheLiveKernFont:
-    def test_the_live_lookup_takes_the_build_s_place_and_the_latin_kern_and_every_other_table_stay(
+    def test_the_live_lookups_take_the_built_ones_place_and_the_latin_kern_and_every_other_table_stay(
         self, tmp_path
     ):
         import io
@@ -1206,34 +1233,31 @@ class TestTheLiveKernFont:
             480,
             500,
         ]
-        spliced = kern_routes.splice_kern(source, LIVE_KERN)
-        assert advances(tmp_path, spliced, "ab") == [400, 500]
-        assert advances(tmp_path, spliced, "ac") == [480, 500]
-        before, after = TTFont(io.BytesIO(source)), TTFont(io.BytesIO(spliced))
+        live = _live(source, LIVE_KERN)
+        assert advances(tmp_path, live, "ab") == [400, 500]
+        assert advances(tmp_path, live, "ac") == [480, 500]
+        before, after = TTFont(io.BytesIO(source)), TTFont(io.BytesIO(live))
         assert sorted(after.keys()) == sorted(before.keys())
         for tag in before.keys():
             if tag not in ("GlyphOrder", "GPOS", "head"):
                 assert after.getTableData(tag) == before.getTableData(tag), tag
-        features = kern_routes._feature_lookups(
-            after["GPOS"].table
-        )  # pyright: ignore[reportAttributeAccessIssue]
+        features = _kern_feature_lookups(live)
         assert features["curs"] == [1]
-        assert features["kern"][0] == 0 and 3 not in features["kern"]
+        assert features["kern"] == [0, 3]
 
     def test_with_no_kerned_pair_only_the_latin_kern_is_left(self, tmp_path):
-        spliced = kern_routes.splice_kern(kern_test_font(BUILT_GPOS), "")
-        assert advances(tmp_path, spliced, "ab") == [500, 500]
-        assert advances(tmp_path, spliced, "ac") == [480, 500]
+        live = _live(kern_test_font(BUILT_GPOS), "")
+        assert advances(tmp_path, live, "ab") == [500, 500]
+        assert advances(tmp_path, live, "ac") == [480, 500]
+        assert _kern_feature_lookups(live)["kern"] == [0]
 
-    def test_a_font_with_nowhere_to_put_the_lookup_or_without_a_glyph_it_names_is_refused(self):
-        with pytest.raises(ValueError, match="no `curs` and `kern` features"):
-            kern_routes.splice_kern(
-                kern_test_font("languagesystem DFLT dflt;\nfeature kern { pos a b -10; } kern;"), LIVE_KERN
-            )
-        with pytest.raises(Exception, match="qsMissing"):
-            kern_routes.splice_kern(
-                kern_test_font(BUILT_GPOS), LIVE_KERN.replace("pos a -100", "pos qsMissing -100")
-            )
+    def test_a_font_with_nowhere_to_put_the_lookups_or_without_a_glyph_they_name_is_refused(self):
+        from engine.pipeline import compile_exec
+
+        with pytest.raises(compile_exec.FontCompileError, match="no `curs` feature"):
+            _live(kern_test_font("languagesystem DFLT dflt;\nfeature kern { pos a b -10; } kern;"), LIVE_KERN)
+        with pytest.raises(compile_exec.FontCompileError, match="qsMissing"):
+            _live(kern_test_font(BUILT_GPOS), LIVE_KERN.replace("pos a' lookup", "pos qsMissing' lookup"))
 
     def test_the_live_font_is_built_once_per_font_and_kern_values_and_says_when_it_holds_the_built_ones(
         self, tmp_path, no_kernel, minted, monkeypatch
@@ -1279,3 +1303,85 @@ class TestTheLiveKernFont:
         font = Tree(tmp_path / "unfit").routes.live_font(source)
         assert (font.body, font.values) == (b"font", "built")
         assert font.reason == "the live kern values cannot go into the After font (ValueError: no room)"
+
+    def test_a_failure_of_the_binary_or_its_run_is_answered_and_not_kept(
+        self, tmp_path, no_kernel, minted, monkeypatch
+    ):
+        """A binary that is missing, relinking, killed or slow (`build_exec.RunError`) gives the After font as it is, with why, and the next request tries again, so the preview recovers once the binary is back without a rune edit, a land or a restart."""
+        from engine.pipeline import build_exec
+
+        tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
+        source = tmp_path / "after.otf"
+        source.write_bytes(b"font")
+        calls = []
+
+        def flaky(body, _resolution, _glyphs):
+            calls.append(body)
+            if len(calls) == 1:
+                raise build_exec.RunError("no build binary at …")
+            return body + b"|live"
+
+        monkeypatch.setattr(kern_routes, "with_live_kern", flaky)
+        failed = tree.routes.live_font(source)
+        assert (failed.body, failed.values) == (b"font", "built")
+        assert failed.reason == (
+            "the build binary could not recompile the kern lookups (RunError: no build binary at …)"
+        )
+        recovered = tree.routes.live_font(source)
+        assert (recovered.body, recovered.values, recovered.reason) == (b"font|live", "live", None)
+        assert tree.routes.live_font(source) is recovered and len(calls) == 2
+
+    @pytest.mark.parametrize(("stale", "runs"), [(False, 1), (True, 2)])
+    def test_a_refusal_the_inputs_give_is_kept_unless_the_binary_is_older_than_its_sources(
+        self, tmp_path, no_kernel, minted, monkeypatch, stale, runs
+    ):
+        """The crate's refusal of the kern text or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move; from a binary older than its sources it may follow from the binary instead, so it is answered and not kept."""
+        from engine.pipeline import build_exec, compile_exec
+
+        tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
+        source = tmp_path / "after.otf"
+        source.write_bytes(b"font")
+        calls = []
+
+        def refuse(body, _resolution, _glyphs):
+            calls.append(body)
+            raise compile_exec.FontCompileError("the source font's GPOS has no `curs` feature")
+
+        monkeypatch.setattr(kern_routes, "with_live_kern", refuse)
+        monkeypatch.setattr(build_exec, "binary_stale", lambda: stale)
+        for _ in range(2):
+            font = tree.routes.live_font(source)
+            assert (font.body, font.values) == (b"font", "built")
+            assert font.reason is not None and "FontCompileError" in font.reason
+        assert len(calls) == runs
+
+    def test_the_kern_request_does_not_wait_for_a_relink(self, tmp_path, monkeypatch):
+        """While a build of the binary holds the relink lock, the preview's kern request is refused at once (`build_exec.RelinkingError`) instead of waiting out the build."""
+        import fcntl
+        import time
+
+        from engine.pipeline import build_exec, compile_exec
+
+        monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        with build_exec._RelinkLock(fcntl.LOCK_EX):
+            start = time.monotonic()
+            with pytest.raises(build_exec.RelinkingError, match="relinking"):
+                compile_exec.with_kern(b"font", "")
+            assert time.monotonic() - start < 2
+
+    def test_the_kern_request_gives_up_after_its_own_bound(self, tmp_path, monkeypatch):
+        """A kern request that does not answer within `compile_exec.KERN_TIMEOUT_S` is killed and refused, so the preview never waits on the build's long bound."""
+        import time
+
+        from engine.pipeline import build_exec, compile_exec
+
+        binary = tmp_path / "ams-build"
+        binary.write_text("#!/bin/sh\nexec sleep 30\n")
+        binary.chmod(0o755)
+        monkeypatch.setattr(build_exec, "BINARY", binary)
+        monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(compile_exec, "KERN_TIMEOUT_S", 0.3)
+        start = time.monotonic()
+        with pytest.raises(build_exec.RunError, match="gave no answer within"):
+            compile_exec.with_kern(b"font", "")
+        assert time.monotonic() - start < 5

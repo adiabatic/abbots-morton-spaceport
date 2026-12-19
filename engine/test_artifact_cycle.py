@@ -2769,7 +2769,7 @@ def test_make_tests_engine_files_are_the_pin_checker_the_root_conftest_imports()
 
 
 def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
-    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the spec loader's crate it loads the rune files through and the spec's data. An edit to a module outside that closure moves no line, and one inside it, or in the crate, moves a family line."""
+    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the spec loader's crate it loads the rune files through, the build crate that compiles them and the spec's data. An edit to a module outside that closure moves no line, and one inside it, or in either crate, moves a family line."""
     from engine.pipeline import glyph_facts
     from engine.tools import build_fonts
 
@@ -2781,6 +2781,8 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         "engine/tools/build_fonts.py": "BUILD_FONTS = 1\n",
         "engine/spec-rs/src/load.rs": "fn load() {}\n",
         "engine/spec-rs/tests/load.rs": "fn a_test() {}\n",
+        "engine/build-rs/src/compile.rs": "fn compile() {}\n",
+        "engine/build-rs/tests/compile.rs": "fn a_test() {}\n",
         "glyph_data/script.yaml": "heights: {baseline: 0}\n",
         "glyph_data/runes/qsMay.yaml": "rune: qsMay\n",
         "engine/out/build/Senior-Regular.otf": "not a font\n",
@@ -2799,6 +2801,7 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
     base = lines()
     assert base["senior_current"] == "current"
     assert {key for key in base if key.startswith("family_code ")} == {
+        "family_code engine/build-rs/src/compile.rs",
         "family_code engine/pipeline/build_family.py",
         "family_code engine/pipeline/surface.py",
         "family_code engine/spec-rs/src/load.rs",
@@ -2807,7 +2810,13 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
     assert "family_data glyph_data/runes/qsMay.yaml" in base
     (root / "engine/pipeline/settle.py").write_text("SETTLE = 2\n")
     (root / "engine/spec-rs/tests/load.rs").write_text("fn another_test() {}\n")
+    (root / "engine/build-rs/tests/compile.rs").write_text("fn another_test() {}\n")
     assert lines() == base
+    (root / "engine/build-rs/src/compile.rs").write_text("fn compile() { () }\n")
+    assert {key for key, value in lines().items() if value != base[key]} == {
+        "family_code engine/build-rs/src/compile.rs"
+    }
+    (root / "engine/build-rs/src/compile.rs").write_text("fn compile() {}\n")
     (root / "engine/spec-rs/src/load.rs").write_text("fn load() { () }\n")
     assert {key for key, value in lines().items() if value != base[key]} == {
         "family_code engine/spec-rs/src/load.rs"
@@ -3472,10 +3481,8 @@ def _fake_run_build_root(tmp_path):
         (tmp_path / rel).mkdir(parents=True, exist_ok=True)
     _write_behavior_classes(tmp_path, ["backtrack:1"])
     for rel, text in (
-        ("engine/pipeline/font_assembly.py", "build = 1\n"),
+        ("engine/pipeline/compile_exec.py", "compile = 1\n"),
         ("engine/pipeline/emit_gsub.py", "emit = 1\n"),
-        ("engine/pipeline/pack_gsub.py", "pack = 1\n"),
-        ("engine/pipeline/compile_font.py", "compile = 1\n"),
         ("glyph_data/runes/qsX.yaml", "rune: qsX\n"),
         ("engine/schema/rune.json", "{}\n"),
         ("glyph_data/script.yaml", "script: 1\n"),
@@ -3587,9 +3594,9 @@ def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path
 
     for rel, text in (
         ("engine/build-rs/src/emit_gsub.rs", "fn emit() {}\n"),
-        ("engine/pipeline/pack_gsub.py", "pack = 2\n"),
-        ("engine/pipeline/compile_font.py", "compile = 2\n"),
-        ("engine/pipeline/font_assembly.py", "build = 2\n"),
+        ("engine/build-rs/src/pack_gsub.rs", "fn pack() {}\n"),
+        ("engine/build-rs/src/compile.rs", "fn compile() {}\n"),
+        ("engine/pipeline/compile_exec.py", "compile = 2\n"),
     ):
         (root / rel).write_text(text)
         moved = ac.conform_skip_fingerprint(root, 4)
@@ -3684,7 +3691,7 @@ def test_deep_sweep_skip_lines_name_the_classes_the_code_and_the_shaper(tmp_path
 
 
 def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path):
-    """A new behavior class, a statement edit to a compile module, and a statement edit to the font assembly each move the key. Rewording a compile module's docstring or comment does not, because both halves of the compile code are hashed through `fingerprint.path_lines`."""
+    """A new behavior class, a statement edit to the compile's boundary, and a statement edit to the crate's font assembly each move the key. Rewording a compile module's docstring or comment does not, because the compile code is hashed through `fingerprint.path_lines`."""
     _write_behavior_classes(tmp_path, ["namer-dot"])
     base = ac.deep_sweep_skip_fingerprint(tmp_path)
     _write_behavior_classes(tmp_path, ["namer-dot", "guard-form:zwnj"])
@@ -3698,15 +3705,17 @@ def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path)
     code.write_text('"""Emit, reworded."""\nEMIT = 2\n')
     rewritten = ac.deep_sweep_skip_fingerprint(tmp_path)
     assert rewritten != written
-    (tmp_path / "engine" / "pipeline" / "font_assembly.py").write_text("ASSEMBLY = 1\n")
+    assembly = tmp_path / "engine" / "build-rs" / "src" / "assembly.rs"
+    assembly.parent.mkdir(parents=True, exist_ok=True)
+    assembly.write_text("const ASSEMBLY: u8 = 1;\n")
     with_assembly = ac.deep_sweep_skip_fingerprint(tmp_path)
     assert with_assembly != rewritten
     files = ac.deep_sweep_skip_files(tmp_path)
     assert files is not None
-    assert "engine/pipeline/font_assembly.py" in files
+    assert "engine/build-rs/src/assembly.rs" in files
     assert (
-        ac.conform_skip_files(tmp_path, 4)["engine/pipeline/font_assembly.py"]
-        == files["engine/pipeline/font_assembly.py"]
+        ac.conform_skip_files(tmp_path, 4)["engine/build-rs/src/assembly.rs"]
+        == files["engine/build-rs/src/assembly.rs"]
     )
 
 

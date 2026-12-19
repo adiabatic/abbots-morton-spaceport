@@ -1,21 +1,21 @@
-//! `ams-build compile`: the font compile. The build compiles its fonts through the Python compile (`compile_font.build_senior` for Senior, `build_family.build_mono_and_junior` for Mono and Junior), and no build runs this subcommand. It reads the runes' glyph records from its request and the font's non-Quikscript data from the files the request names ([`crate::font_data`]), assembles the glyph order, the cmap, the outlines and the metrics ([`crate::assembly`]), writes `CFF ` ([`crate::cff_write`]) and `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `name`, `post`, `cmap` and `gasp` ([`crate::font_tables`], whose docs give every field), compiles the layout tables from the font's feature file ([`crate::latin_fea`] writes the Latin features and assembles the file, [`crate::layout`] compiles it and dispatches the settlement lookup through [`crate::pack_gsub`]), and writes Regular and, when asked, Bold, both with the one layout. Mono bundles Departure Mono's glyphs and takes its layout tables, remapped to Mono's glyph order ([`crate::departure`]). `engine/tools/compile_parity.py` holds what it writes to the fontTools build of the same inputs.
+//! `ams-build compile`: the font compile, from which every font this repository builds comes. A build compiles Senior inside its glyph chain's process ([`compile_from`], through the chain's `compile` field, [`crate::glyph_chain`]); `engine/pipeline/compile_exec.py` writes a request for Mono and Junior (`build_family.build_mono_and_junior`), for the scratch build and the tests that compile a font of their own, and a kern request for the review app's live kern preview. It reads the runes' glyph records from its request and the font's non-Quikscript data from the files the request names ([`crate::font_data`]), assembles the glyph order, the cmap, the outlines and the metrics ([`crate::assembly`]), writes `CFF ` ([`crate::cff_write`]) and `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `name`, `post`, `cmap` and `gasp` ([`crate::font_tables`], whose docs give every field), compiles the layout tables from the font's feature file ([`crate::latin_fea`] writes the Latin features and assembles the file, [`crate::layout`] compiles it and dispatches the settlement lookup through [`crate::pack_gsub`]), and writes Regular and, when asked, Bold, both with the one layout. Mono bundles Departure Mono's glyphs and takes its layout tables, remapped to Mono's glyph order ([`crate::departure`]).
 //!
 //! # The request
 //!
 //! `ams-build compile <request> [--timings]` reads one JSON object, [`REQUEST_FORMAT`], holding exactly these fields, no object holding a key twice:
 //!
 //! - `variant`: `senior`, `junior` or `mono`.
-//! - `glyphs`: the runes' glyph records, each `{"name", "bitmap", "y_offset", "advance_width"}` (rows top first, a list of strings; an integer; an integer or null). For Senior they are the glyphs the glyph chain mints, under their own names, in the order the build hands the compile its glyph mapping (`run_build._run_glyph_chain`'s `all_glyphs`, whose values `compile_font._rune_records` keys); for Mono and Junior the records `build_family.family_glyphs` makes, each `name` its key in the glyph data, which each font draws from as [`crate::assembly`] says.
+//! - `glyphs`: the runes' glyph records, each `{"name", "bitmap", "y_offset", "advance_width"}` (rows top first, a list of strings; an integer; an integer or null). For Senior they are the glyphs the glyph chain mints, under their own names, in the order the glyph chain's groups give them (the chain's `compile` field, [`crate::glyph_chain`]), each keyed by its name, a `qs` glyph as `<name>.prop` ([`crate::assembly`]); for Mono and Junior the records `build_family.family_glyphs` makes, each `name` its key in the glyph data, which each font draws from as [`crate::assembly`] says.
 //! - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, as the glyph chain answers them for Senior and `build_family.FamilyGlyphs.sequences` holds them for Mono and Junior.
-//! - `glyph_files`: the glyph files to read, in the order they merge (`fingerprint.font_data_paths` less its last entry), or null for a Senior compile of runes alone, named by `compile_font.METADATA`; Mono and Junior take a list.
+//! - `glyph_files`: the glyph files to read, in the order they merge (`fingerprint.font_data_paths` less its last entry), or null for a Senior compile of runes alone, named by [`crate::font_data::Metadata::senior_default`]; Mono and Junior take a list.
 //! - `glyph_names`: the glyph-name map, `postscript_glyph_names.yaml`, which every compile reads.
 //! - `layout`: where the layout tables come from, one of:
 //!   - null, for a font with no layout tables and a `usMaxContext` of 0;
-//!   - `{"compile": {"features", "fea"}}`, for the tables compiled from the font's feature file: the Latin features its glyph data gives, a blank line, and the Quikscript feature code `features` names, an empty part left out, and no layout tables when both are empty. `features` is null for no Quikscript feature code; a path, for one file holding it whole; `{"substitution", "cursive", "kern"}`, the paths of the emission's three texts ([`crate::emit`]), `kern` null when no pair is kerned, which are joined as `compile_font.RuneFea.text` joins them; or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "shorts"}}`, the parts Junior's feature code is written from ([`crate::junior`]), which it writes with the mid-word glyphs its glyph files give: `letters` each Junior Quikscript glyph and the letter it draws, `[[glyph, letter], …]` in `FamilyGlyphs.letters`' order; `cosmetic` each cosmetic set's substitutions, `[[set, [[letter, copy], …]], …]`; `cosmetic_sets` and `isolated_sets` the registry's features whose `overlay` is `cosmetic` and `isolated`; and `shorts` the runes of the `shorts` predicate class. `fea` is the path the feature file is written at, with a newline after it, as the `.fea` sidecar beside a built font holds it, or null to write none; none is written for a font with no feature text;
-//!   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`: the parity harness's hybrid, a font whose layout another compiler made;
-//!   - `{"departure": <font>}`, Mono's and only Mono's: the font at that path is Departure Mono, whose glyphs Mono bundles and whose GDEF, GSUB and GPOS it takes remapped to its own glyph order ([`crate::departure`]), with the `usMaxContext` the remapped tables give, where the Python compile leaves 0.
+//!   - `{"compile": {"features", "fea"}}`, for the tables compiled from the font's feature file: the Latin features its glyph data gives, a blank line, and the Quikscript feature code `features` names, an empty part left out, and no layout tables when both are empty. `features` is null for no Quikscript feature code; a path, for one file holding it whole; `{"substitution", "cursive", "kern"}`, the paths of the emission's three texts ([`crate::emit`]), `kern` null when no pair is kerned, which are joined as [`Quikscript::text`] joins them; or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "shorts"}}`, the parts Junior's feature code is written from ([`crate::junior`]), which it writes with the mid-word glyphs its glyph files give: `letters` each Junior Quikscript glyph and the letter it draws, `[[glyph, letter], …]` in `FamilyGlyphs.letters`' order; `cosmetic` each cosmetic set's substitutions, `[[set, [[letter, copy], …]], …]`; `cosmetic_sets` and `isolated_sets` the registry's features whose `overlay` is `cosmetic` and `isolated`; and `shorts` the runes of the `shorts` predicate class. `fea` is the path the feature file is written at, with a newline after it, as the `.fea` sidecar beside a built font holds it, or null to write none; none is written for a font with no feature text;
+//!   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`: a font whose layout tables come from another font as they stand, which `tests/compile.rs` compiles to hold the other tables apart from the layout;
+//!   - `{"departure": <font>}`, Mono's and only Mono's: the font at that path is Departure Mono, whose glyphs Mono bundles and whose GDEF, GSUB and GPOS it takes remapped to its own glyph order ([`crate::departure`]), with the `usMaxContext` the remapped tables give.
 //!
-//!   Regular and Bold take the same layout, as a Python build hands Bold Regular's.
+//!   Regular and Bold take the same layout.
 //! - `outputs`: `{"regular": <path>, "bold": <path> or null}`, two different paths, neither the feature file's.
 //!
 //! The Quikscript feature code reaches the compile as files here. A caller that holds the emission's texts in this process hands them over in memory instead ([`compile_with`] takes a [`Quikscript`]), and the request's `features` is then not read.
@@ -24,9 +24,9 @@
 //!
 //! # What it writes
 //!
-//! Every font is assembled and written in memory before any file is written, so a run that fails writes nothing. Then the paths of Regular, Bold and the feature file are checked: each names a regular file or one still to be made in a directory that exists, and no two name one file, whatever their spelling (a hard link, or `X.otf` and `x.otf` on a case-insensitive file system). Each is then written to a temporary file of its own beside its path, unless the file at its path holds the same bytes already, which leaves it in place, as `font_assembly._write_if_changed` does; once every write has succeeded each is renamed over its path, so a path holds its old bytes or its new ones whole whatever stops the run, and a run refused by the checks or by a write replaces nothing. Only a file system that changes under the run can fail a rename after some have been made ([`write_files`]). The same request writes the same bytes on every run: no clock, no hash map's order reaches them.
+//! Every font is assembled and written in memory before any file is written, so a run that fails writes nothing. Then the paths of Regular, Bold and the feature file are checked: each names a regular file or one still to be made in a directory that exists, and no two name one file, whatever their spelling (a hard link, or `X.otf` and `x.otf` on a case-insensitive file system). Each is then written to a temporary file of its own beside its path, unless the file at its path holds the same bytes already, which leaves it in place, as `output_sink.write_output(…, keep_if_equal=True)` does; once every write has succeeded each is renamed over its path, so a path holds its old bytes or its new ones whole whatever stops the run, and a run refused by the checks or by a write replaces nothing. Only a file system that changes under the run can fail a rename after some have been made ([`write_files`]). The same request writes the same bytes on every run: no clock, no hash map's order reaches them. A run that is killed before its renames leaves its temporary files (`.<name>.ams-build-<pid>-<index>.tmp`); the next run that writes into that directory removes each one no process holds locked once it is older than a few seconds ([`remove_abandoned`]).
 //!
-//! The Python compile keeps a layout base beside Senior (`Senior-Regular.layout-base.json`), so that a compile after a kern edit takes GDEF and GSUB from the font on disk and compiles GPOS alone. This compile keeps none: it compiles the layout whole on every run, which on the shipped font takes a small part of the Python compile's time (`engine/tools/compile_parity.py --measure` reports both, and the Python compile's time over its layout base).
+//! A compile builds the layout whole on every run, about 1.4 s on the shipped Senior; a kern request recompiles only the rune kern lookups of a font this compile wrote ([`crate::kern_compile`]).
 //!
 //! # The answer
 //!
@@ -34,7 +34,7 @@
 //!
 //! # Errors
 //!
-//! A request that is not what these docs describe, a file that cannot be read, a glyph file or glyph-name map [`crate::font_data`] refuses, a font [`crate::assembly`] refuses (with `font_assembly`'s message where it raises one), a Latin kern rule [`crate::latin_fea`] refuses, a feature file [`crate::layout`] refuses (its first error by line and column, where the Python compile raises feaLib's), a lookup [`crate::pack_gsub`] refuses, a layout font read-fonts cannot read, and a table that cannot hold what it must exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout.
+//! A request that is not what these docs describe, a file that cannot be read, a glyph file or glyph-name map [`crate::font_data`] refuses, a font [`crate::assembly`] refuses, a Latin kern rule [`crate::latin_fea`] refuses, a feature file [`crate::layout`] refuses (its first error by line and column), a lookup [`crate::pack_gsub`] refuses, a layout font read-fonts cannot read, and a table that cannot hold what it must exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout.
 
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -102,7 +102,7 @@ pub enum FeatureFiles {
 pub enum Quikscript {
     /// None.
     None,
-    /// One text: Junior's feature code (`build_family.junior_fea`), or a hand-written one.
+    /// One text: a hand-written feature code, as the scratch build and the tests that compile a font of their own hand over.
     Text(String),
     /// The rune feature text in the emission's three texts ([`crate::emit`]), `kern` empty when no pair is kerned.
     Rune {
@@ -115,7 +115,7 @@ pub enum Quikscript {
 }
 
 impl Quikscript {
-    /// The code as one text (`compile_font.RuneFea.text` for the emission's three: the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; Junior's written with the mid-word glyphs `midword`), or `None` for none.
+    /// The code as one text (for the emission's three: the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; Junior's written with the mid-word glyphs `midword`), or `None` for none.
     pub fn text(&self, midword: &[String]) -> Option<String> {
         match self {
             Quikscript::None => None,
@@ -602,7 +602,7 @@ pub fn compile(request: &Request, timings: &mut Timings) -> Result<Compiled, Str
     compile_with(request, &quikscript, timings, start)
 }
 
-/// Compiles the fonts a request asks for, in memory, a layout it compiles taking `quikscript` for its Quikscript feature code and reading no file for it: the entry of a caller that holds the emission's texts in this process. `start` is when the run began reading.
+/// Compiles the fonts a request asks for, in memory, a layout it compiles taking `quikscript` for its Quikscript feature code and reading no file for it. `start` is when the run began reading.
 pub fn compile_with(
     request: &Request,
     quikscript: &Quikscript,
@@ -615,6 +615,25 @@ pub fn compile_with(
         .as_ref()
         .map(|files| font_data::read_sources(files, &names))
         .transpose()?;
+    compile_from(
+        request,
+        &names,
+        sources.as_ref(),
+        quikscript,
+        timings,
+        start,
+    )
+}
+
+/// Compiles the fonts a request asks for, as [`compile_with`] does, over the glyph-name map and glyph files a caller has read already (`names` from the request's `glyph_names`, `sources` from its `glyph_files`, none when it names none): the entry of the glyph chain, which reads them before its emission, whose namer dot takes the mid-word glyphs they give ([`crate::glyph_chain`]).
+pub fn compile_from(
+    request: &Request,
+    names: &font_data::GlyphNames,
+    sources: Option<&FontSources>,
+    quikscript: &Quikscript,
+    timings: &mut Timings,
+    start: Instant,
+) -> Result<Compiled, String> {
     let copied = match &request.layout {
         LayoutSource::Copy(path) => Some(copy_layout(path)?),
         _ => None,
@@ -641,8 +660,8 @@ pub fn compile_with(
         assembled.push(assembly::assemble(
             request.variant,
             &request.glyphs,
-            sources.as_ref(),
-            &names,
+            sources,
+            names,
             bold,
             departure.as_ref(),
         )?);
@@ -654,17 +673,16 @@ pub fn compile_with(
     let layout = match (&request.layout, copied) {
         (LayoutSource::Compile { fea: fea_path, .. }, _) => {
             let featuring = Instant::now();
-            let (metadata, data) =
-                assembly::glyph_data(request.variant, &request.glyphs, sources.as_ref());
+            let (metadata, data) = assembly::glyph_data(request.variant, &request.glyphs, sources);
             let latin = latin_fea::latin_fea(
                 &assembly::proportional_records(&data),
-                sources.as_ref().map(|sources| &sources.kerning),
+                sources.map(|sources| &sources.kerning),
                 metadata.pixel_size,
             )?;
             let midword = match quikscript {
                 Quikscript::Junior(_) => sources
                     .as_ref()
-                    .map(|sources| junior::midword_glyphs(sources, &names))
+                    .map(|sources| junior::midword_glyphs(sources, names))
                     .unwrap_or_default(),
                 _ => Vec::new(),
             };
@@ -757,6 +775,59 @@ fn staging_path(path: &str, index: usize) -> std::path::PathBuf {
     ))
 }
 
+/// The process id a staged temporary's file name carries ([`staging_path`]: `.<name>.ams-build-<pid>-<index>.tmp`), or `None` for a name of another form.
+fn staged_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix('.')?.strip_suffix(".tmp")?;
+    let (_, tail) = rest.rsplit_once(".ams-build-")?;
+    let (pid, index) = tail.split_once('-')?;
+    if pid.is_empty() || index.is_empty() || !index.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// How long a staged temporary of another process stays untouched before [`remove_abandoned`] may take it for abandoned: a run creates and locks its temporaries within microseconds of each other and renames them within the second, so an older one that no process holds locked is a stopped run's.
+const ABANDONED_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Removes, from each directory `paths` write into, the staged temporaries of other processes that a stopped run left ([`staging_path`]'s names): each one older than [`ABANDONED_AFTER`] that no process holds locked, since a run holds each of its temporaries locked until it renames it ([`write_files`]) and a process's locks go with it. A temporary that cannot be read or removed is left, as one of this process is.
+fn remove_abandoned(paths: &[&str]) {
+    let own = std::process::id();
+    let mut directories: Vec<std::path::PathBuf> = Vec::new();
+    for path in paths {
+        let directory = std::path::Path::new(path)
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."))
+            .to_path_buf();
+        if !directories.contains(&directory) {
+            directories.push(directory);
+        }
+    }
+    for directory in directories {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if staged_pid(&name).is_none_or(|pid| pid == own) {
+                continue;
+            }
+            let path = entry.path();
+            let old = std::fs::symlink_metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age >= ABANDONED_AFTER);
+            if old
+                && let Ok(file) = std::fs::File::open(&path)
+                && file.try_lock().is_ok()
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
 /// The file an output names, for telling two outputs that are one file apart whatever their spelling: a file that exists by its device and inode, and one still to be made by its directory's device and inode and its name case-folded, since a case-insensitive file system holds `X.otf` and `x.otf` as one file (on a case-sensitive one this takes two new files that differ only in case for one, and refuses them).
 #[derive(PartialEq, Eq)]
 enum Identity {
@@ -794,7 +865,7 @@ fn identity(path: &str) -> Result<Identity, String> {
     }
 }
 
-/// Writes each file whose bytes the file at its path does not hold already, as `font_assembly._write_if_changed` leaves a file that does, replacing every one or none. Before anything is written, every path must name a regular file or a file still to be made in a directory that exists, and no two paths may name one file ([`identity`]); a run that fails these replaces nothing. Then each file is written to a temporary file of its own beside its path ([`staging_path`]), and once every write has succeeded each is renamed over its path, so each path holds its old bytes or its new ones whole whatever stops the run. A write that fails removes the temporary files written and replaces nothing. After the checks, a rename fails only when the file system changes under the run (a path made a directory, a directory removed); the renames before it stand, and the temporary files left are removed.
+/// Writes each file whose bytes the file at its path does not hold already, as `output_sink.write_output(…, keep_if_equal=True)` leaves a file that does, replacing every one or none. Before anything is written, every path must name a regular file or a file still to be made in a directory that exists, and no two paths may name one file ([`identity`]); a run that fails these replaces nothing. Then each file is written to a temporary file of its own beside its path ([`staging_path`]), and once every write has succeeded each is renamed over its path, so each path holds its old bytes or its new ones whole whatever stops the run. A write that fails removes the temporary files written and replaces nothing. After the checks, a rename fails only when the file system changes under the run (a path made a directory, a directory removed); the renames before it stand, and the temporary files left are removed. First it removes the temporaries a stopped run of another process left beside the paths ([`remove_abandoned`]); each temporary of this run is held locked from its creation until the renames are done.
 pub fn write_files(files: &[(&str, &[u8])]) -> Result<(), String> {
     let mut seen: Vec<(Identity, &str)> = Vec::new();
     for (path, _) in files {
@@ -804,7 +875,10 @@ pub fn write_files(files: &[(&str, &[u8])]) -> Result<(), String> {
         }
         seen.push((found, path));
     }
+    remove_abandoned(&files.iter().map(|(path, _)| *path).collect::<Vec<_>>());
     let mut staged: Vec<(std::path::PathBuf, &str)> = Vec::new();
+    // Each temporary stays open and locked until the renames are done, so another run's `remove_abandoned` leaves it alone.
+    let mut open: Vec<std::fs::File> = Vec::new();
     let remove = |staged: &[(std::path::PathBuf, &str)]| {
         for (temporary, _) in staged {
             let _ = std::fs::remove_file(temporary);
@@ -815,10 +889,18 @@ pub fn write_files(files: &[(&str, &[u8])]) -> Result<(), String> {
             continue;
         }
         let temporary = staging_path(path, index);
-        if let Err(error) = std::fs::write(&temporary, bytes) {
-            remove(&staged);
-            let _ = std::fs::remove_file(&temporary);
-            return Err(format!("{path}: {error}"));
+        let written = std::fs::File::create(&temporary).and_then(|mut file| {
+            file.lock()?;
+            std::io::Write::write_all(&mut file, bytes)?;
+            Ok(file)
+        });
+        match written {
+            Ok(file) => open.push(file),
+            Err(error) => {
+                remove(&staged);
+                let _ = std::fs::remove_file(&temporary);
+                return Err(format!("{path}: {error}"));
+            }
         }
         staged.push((temporary, path));
     }
@@ -828,12 +910,13 @@ pub fn write_files(files: &[(&str, &[u8])]) -> Result<(), String> {
             return Err(format!("{path}: {error}"));
         }
     }
+    drop(open);
     Ok(())
 }
 
-/// The answer line for the fonts written.
-pub fn answer(fonts: &[Font]) -> String {
-    let entries: Vec<Value> = fonts
+/// The answer's `fonts`: one entry for each font written, `{"style", "path", "glyphs", "bytes", "tables"}`, in order.
+pub fn font_entries(fonts: &[Font]) -> Value {
+    fonts
         .iter()
         .map(|font| {
             serde_json::json!({
@@ -848,8 +931,12 @@ pub fn answer(fonts: &[Font]) -> String {
                     .collect::<Vec<_>>(),
             })
         })
-        .collect();
-    let document = serde_json::json!({"format": ANSWER_FORMAT, "fonts": entries});
+        .collect()
+}
+
+/// The answer line for the fonts written.
+pub fn answer(fonts: &[Font]) -> String {
+    let document = serde_json::json!({"format": ANSWER_FORMAT, "fonts": font_entries(fonts)});
     format!("{document}\n")
 }
 
@@ -917,6 +1004,57 @@ mod tests {
             "layout": {"copy": "font.otf"},
             "outputs": {"regular": "R.otf", "bold": "B.otf"},
         })
+    }
+
+    /// A staged temporary's name gives its process; another name gives none.
+    #[test]
+    fn a_staged_temporary_names_its_process() {
+        assert_eq!(staged_pid(".R.otf.ams-build-4242-0.tmp"), Some(4242));
+        assert_eq!(
+            staging_path("dir/R.otf", 3)
+                .file_name()
+                .and_then(|name| staged_pid(&name.to_string_lossy())),
+            Some(std::process::id())
+        );
+        for other in [
+            "R.otf",
+            ".R.otf.ams-build-x-0.tmp",
+            ".R.otf.ams-build-1-.tmp",
+            "R.otf.ams-build-1-0.tmp",
+            ".R.otf.ams-build-1-0",
+        ] {
+            assert_eq!(staged_pid(other), None, "{other}");
+        }
+    }
+
+    /// A write removes the temporaries another process's stopped run left beside its paths, but not one younger than [`ABANDONED_AFTER`], one a process holds locked, or a file of another name.
+    #[test]
+    fn a_write_removes_the_temporaries_a_stopped_run_left() {
+        let directory =
+            std::env::temp_dir().join(format!("ams-build-abandoned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let aged = |name: &str| {
+            let path = directory.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - ABANDONED_AFTER * 2)
+                .unwrap();
+            path
+        };
+        let abandoned = aged(".R.otf.ams-build-999999999-0.tmp");
+        let held = aged(".B.otf.ams-build-999999998-1.tmp");
+        let lock = std::fs::File::open(&held).unwrap();
+        lock.lock().unwrap();
+        let other = aged("notes.tmp");
+        let young = directory.join(".R.otf.ams-build-999999997-0.tmp");
+        std::fs::write(&young, b"").unwrap();
+        let regular = directory.join("R.otf");
+        write_files(&[(regular.to_str().unwrap(), b"font")]).unwrap();
+        assert_eq!(std::fs::read(&regular).unwrap(), b"font");
+        assert!(!abandoned.exists());
+        assert!(held.exists() && other.exists() && young.exists());
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
@@ -1018,7 +1156,7 @@ mod tests {
         );
     }
 
-    /// The emission's three texts join as `compile_font.RuneFea.text` joins them: a newline between the substitution and the cursive text whatever they hold, and the kern text after another only when it is not empty.
+    /// The emission's three texts join as the rune feature text the `.fea` sidecar holds: a newline between the substitution and the cursive text whatever they hold, and the kern text after another only when it is not empty.
     #[test]
     fn the_rune_feature_text_is_its_three_texts_joined() {
         let rune = |kern: &str| Quikscript::Rune {

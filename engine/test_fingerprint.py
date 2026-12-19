@@ -75,8 +75,9 @@ def _fake_repo(tmp_path):
     )
     (root / "engine" / "review" / "serve.py").write_text("SERVE = 1\n")
     (root / "engine" / "review" / "static" / "app.js").write_text("export const app = 1;\n")
-    (root / "engine" / "pipeline" / "font_assembly.py").write_text("FONT_ASSEMBLY = 1\n")
-    (root / "engine" / "pipeline" / "glyph_records.py").write_text("GLYPH_RECORDS = 1\n")
+    (root / "engine" / "build-rs" / "src").mkdir(parents=True, exist_ok=True)
+    (root / "engine" / "build-rs" / "src" / "assembly.rs").write_text("const ASSEMBLY: u8 = 1;\n")
+    (root / "engine" / "pipeline" / "compile_exec.py").write_text("COMPILE_EXEC = 1\n")
     (root / "site" / "AbbotsMortonSpaceportSansSenior-Regular.otf").write_bytes(b"senior-font")
     (root / "site" / "AbbotsMortonSpaceportSansJunior-Regular.otf").write_bytes(b"junior-font")
     return root
@@ -598,8 +599,8 @@ def test_pipeline_code_covers_the_pin_checker_and_the_kernel_and_isolates_edits(
     assert root / "engine" / "kernel-rs" / "Cargo.toml" in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "kernel-rs" / "Cargo.lock" in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "kernel-rs" / "src" / "guard.rs" in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "pipeline" / "font_assembly.py" in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "pipeline" / "glyph_records.py" in fingerprint.pipeline_code_paths(root)
+    assert root / "engine" / "build-rs" / "src" / "assembly.rs" in fingerprint.pipeline_code_paths(root)
+    assert root / "engine" / "pipeline" / "compile_exec.py" in fingerprint.pipeline_code_paths(root)
     before = _components(root)
     (root / "engine" / "tools" / "pins_exec.py").write_text("PINS = 2\n")
     after = _components(root)
@@ -615,16 +616,19 @@ def test_pipeline_code_covers_the_pin_checker_and_the_kernel_and_isolates_edits(
     }
 
 
-def test_a_font_assembly_edit_moves_the_run_key_and_the_tables_stamp(tmp_path):
-    """compile_font passes the mini font to engine/pipeline/font_assembly.py, which compiles the glyph records, so an edit to the font assembly changes Senior-Regular.otf. It must move `pipeline_code` (and with it the Stage A record), the run_build skip key, and `tables_value` (and with it the conform sweep's check and the review corpus's `tables` component)."""
+def test_a_font_compile_edit_moves_the_run_key_and_the_tables_stamp(tmp_path):
+    """The build crate's compile (engine/build-rs/src/compile.rs) assembles the glyph records into Senior-Regular.otf (engine/build-rs/src/assembly.rs), and engine/pipeline/compile_exec.py writes its requests, so an edit to either changes the fonts. It must move `pipeline_code` (and with it the Stage A record), the run_build skip key, and `tables_value` (and with it the conform sweep's check and the review corpus's `tables` component)."""
     root = _fake_repo(tmp_path)
-    for name in ("font_assembly.py", "glyph_records.py"):
-        assert root / "engine" / "pipeline" / name in fingerprint.pipeline_code_paths(root)
-        assert root / "engine" / "pipeline" / name in fingerprint.table_code_paths(root)
+    for path in (
+        root / "engine" / "build-rs" / "src" / "assembly.rs",
+        root / "engine" / "pipeline" / "compile_exec.py",
+    ):
+        assert path in fingerprint.pipeline_code_paths(root)
+        assert path in fingerprint.table_code_paths(root)
     before = _components(root)
     before_tables = fingerprint.tables_value(root)
     before_run = artifact_cycle.run_build_skip_fingerprint(root)
-    (root / "engine" / "pipeline" / "font_assembly.py").write_text("FONT_ASSEMBLY = 2\n")
+    (root / "engine" / "build-rs" / "src" / "assembly.rs").write_text("const ASSEMBLY: u8 = 2;\n")
     after = _components(root)
     moved = ("pipeline_code",)
     assert all(after[key] != before[key] for key in moved)
@@ -1271,7 +1275,7 @@ def _builder_font(target, units_per_em):
 
 
 def test_a_units_per_em_edit_moves_the_font_content_digest_through_the_cff_font_matrix(tmp_path):
-    """engine/pipeline/font_assembly.py passes `FontBuilder.setupCFF` a `fontInfo` with no FontMatrix, so fontTools writes the `CFF ` top dict's FontMatrix as 1/unitsPerEm. Two fonts built that way that differ only in unitsPerEm therefore differ in `CFF ` as well as `head`, and the content digest, which keeps `CFF `, tells them apart. If a fontTools release stops deriving the matrix, this test fails before a unitsPerEm edit in glyph_data/metadata.yaml can go unseen by every font key."""
+    """The font compile writes the `CFF ` top dict's FontMatrix as 1/unitsPerEm for a font whose units per em are not 1000 (engine/build-rs/src/cff_write.rs), as fontTools does for a `fontInfo` with no FontMatrix, which the fonts here are built with. Two fonts that differ only in unitsPerEm therefore differ in `CFF ` as well as `head`, and the content digest, which keeps `CFF `, tells them apart, so a unitsPerEm edit in glyph_data/metadata.yaml cannot go unseen by every font key."""
     from fontTools.ttLib import TTFont
 
     fonts = {upem: _builder_font(tmp_path / f"upem-{upem}.otf", upem) for upem in (550, 1100)}

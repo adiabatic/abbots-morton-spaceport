@@ -10,6 +10,8 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 
 `kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the crate's resolution to `kern.resolve` and run the Python emitters' kern lookup over the crate's records, and for the emission fixtures' writer (`engine/build-rs/tests/fixtures/make_emit_fixtures.py`).
 
+`midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as the build crate takes them for a build, for the tests that run the Python emitters over the whole font.
+
 `emitted_order_tsv` and `emitted_context_tsv` write the shipped settlement order and a configuration's label context over tables held in memory, as the build crate writes them from the tables on disk, for the tests that walk an order of their own (engine/test_emitted_order.py).
 
 `synthetic_spec` and `prospect_spec` are a different kind of fixture: three and four invented letters with no rendered geometry, each built to isolate one ranking stage that the real records leave unexercised. They live here because the crate has matching fixtures (`ranking_spec` and `prospect_spec` in `engine.rs`) and because several test modules settle them.
@@ -1605,3 +1607,38 @@ def kern_resolution(spec: ResolvedSpec, chain):
     configs = {config: None for config in chain.summary["configs"]}
     resolution = kern._resolution_of(spec, configs, cells, resolved, chain.ss10_sources, realized)
     return dataclasses.replace(resolution, cosmetic_sources=dict(chain.cosmetic_sources))
+
+
+def _orthodox_letter_or_digit(codepoint: int | None) -> bool:
+    """An ASCII or Latin letter or digit, as `orthodox_letter_or_digit` in engine/build-rs/src/junior.rs takes one."""
+    if codepoint is None:
+        return False
+    in_latin_range = (
+        0x30 <= codepoint <= 0x39
+        or 0x41 <= codepoint <= 0x5A
+        or 0x61 <= codepoint <= 0x7A
+        or 0xC0 <= codepoint <= 0x24F
+    )
+    return in_latin_range and chr(codepoint).isalnum()
+
+
+def midword_glyphs(sources: Any) -> tuple[str, ...]:
+    """The namer dot's mid-word glyphs the glyph files `sources` give (`font_intent.load_sources`), as the build crate takes them for a build (`midword_glyphs` in engine/build-rs/src/junior.rs), for the tests that run the Python emitters over the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A `.prop` record names its glyph less `.prop`, and a plain record whose name a `.prop` record takes is left out."""
+    from engine.pipeline import font_intent
+
+    proportional = {
+        name for key in sources.glyphs if (name := font_intent.proportional_name(key)) is not None
+    }
+    names = set()
+    for key in sources.glyphs:
+        name = font_intent.proportional_name(key)
+        if name is None and key in proportional:
+            continue
+        names.add(key if name is None else name)
+    return tuple(
+        sorted(
+            name
+            for name in names
+            if _orthodox_letter_or_digit(font_intent.code_point(name, sources.postscript_names))
+        )
+    )

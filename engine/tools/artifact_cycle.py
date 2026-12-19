@@ -160,35 +160,55 @@ CONFORM_MAX_LENGTH_DEFAULT = 4
 DEEP_SWEEP_MAX_LENGTH_DEFAULT = 5
 # One letter past the build's own replay (`run_build.REPLAY_MAX_LENGTH`), the depth at which a text first puts a letter in the third lookahead slot behind a letter on the left. The deep replay checks that one extra letter, and `make replay-deep ARGS='--max-length 6'` goes deeper on demand.
 DEEP_REPLAY_MAX_LENGTH_DEFAULT = 5
-# The build crate's sources the glyph chain runs, as repo-relative paths: `engine/build-rs/src/glyph_chain.rs` and every module it reaches through a `crate::` path outside its tests, transitively. They make the glyph records, the rune feature text the compile reads, the plan read-back checks the font against and the shipped order the walks check; the crate's other subcommands' modules (`explain`, `probe`) are not among them. engine/test_build_code_closure.py holds the roster to that closure in both directions.
+# The build crate's sources the glyph chain runs, as repo-relative paths: `engine/build-rs/src/glyph_chain.rs` and every module it reaches through a `crate::` path outside its tests, transitively. They make the glyph records, the rune feature text, the plan read-back checks the font against, the shipped order the walks check, and the fonts, which the chain compiles in its own process (`compile.rs` and the modules it reaches, Mono's and Junior's among them); the crate's other subcommands' modules (`explain`, `probe`, read-back) are not among them. engine/test_build_code_closure.py holds the roster to that closure in both directions.
 GLYPH_CHAIN_CRATE_FILES = tuple(
     f"engine/build-rs/src/{module}.rs"
     for module in (
+        "assembly",
+        "cff_write",
+        "compile",
         "defects",
+        "departure",
         "emit",
         "emit_gpos",
         "emit_gsub",
+        "fea_guard",
+        "font_data",
+        "font_names",
+        "font_tables",
         "geometry",
         "glyph_chain",
         "glyph_facts",
         "gzip",
+        "junior",
+        "kern_compile",
         "kern_stage",
+        "latin_fea",
+        "layout",
         "markers",
         "mint",
+        "outline",
+        "pack_gsub",
         "pyjson",
         "surface",
         "tables",
         "view",
     )
 )
-# The code that turns a build's plan into the font's bytes (`deep_sweep_skip_lines`): the repack, the compile, the font assembly it passes the font to, and the build crate's glyph chain, whose emission writes the rune feature text the compile reads.
+# The spec crate's sources the glyph chain's compile reaches, as repo-relative paths: the crate root and every module the glyph chain's crate files name through an `ams_spec::` path, with the modules those reach through `crate::` paths, transitively (the glyph files' YAML reader and what it reads with). engine/test_build_code_closure.py holds the roster to that closure in both directions.
+SPEC_CRATE_COMPILE_FILES = tuple(
+    f"engine/spec-rs/src/{module}.rs" for module in ("lib", "ordered", "pyvalue", "yaml")
+)
+# The binary's entry, which runs the glyph chain and writes the files it compiles (`compile::write_files`), outside any crate module's closure; engine/test_build_code_closure.py holds that it does.
+BUILD_CRATE_ENTRY = "engine/build-rs/src/main.rs"
+# The code that turns a build's plan into the font's bytes (`deep_sweep_skip_lines`): the build crate's glyph chain, whose emission writes the rune feature text and whose compile writes the fonts from it, the binary's entry, which writes them, the spec crate's modules the compile reads the glyph files through, the build crate's manifest and lock, which pin the feature compiler, the serializer and the YAML reader, and the boundary that names the compile's glyph files and outputs (`compile_exec`).
 COMPILE_CODE_FILES = (
-    "engine/pipeline/pack_gsub.py",
-    "engine/pipeline/compile_font.py",
-    "engine/pipeline/font_assembly.py",
-    "engine/pipeline/glyph_records.py",
-    "engine/pipeline/departure_mono_import.py",
+    "engine/pipeline/compile_exec.py",
+    "engine/build-rs/Cargo.toml",
+    "engine/build-rs/Cargo.lock",
+    BUILD_CRATE_ENTRY,
     *GLYPH_CHAIN_CRATE_FILES,
+    *SPEC_CRATE_COMPILE_FILES,
 )
 
 
@@ -273,7 +293,7 @@ def make_test_exempt(path: str) -> bool:
 
     Nothing the gate runs reads the exempt trees as files, apart from `MAKE_TEST_ENGINE_FILES` and `MAKE_TEST_ENGINE_TREES`, which the exemption leaves in the closure, and the inputs of the published fonts, which `make_test_font_lines` covers. test/, site/, tools/ and conftest.py read neither a rune file nor the registry (glyph_data/script.yaml), and reach the rest of engine/ through the root conftest's imports of engine/tools/ leaf modules (`CONFTEST_EDGES` in engine/test_contracts_closure.py lists them), through the sweep binary those leaves build and run, and through the publish, which runs in a child. The leaf modules are peak_rss for the summary line, cycle_timings for the pool record, memory_budget for the pool width, pyright_gate for the type check's own skip, and pytest_guards for the refusals a session raises before it runs a test, none of which can change what the suite asserts, and the pin checker's (`MAKE_TEST_ENGINE_FILES`); the engine suite tests each of them. The publish reads the runes and the pipeline, but the fonts it writes change only with what `make_test_font_lines` keys on (the build's Senior, and Mono's and Junior's code and data), so every other edit under engine/ or glyph_data/runes/ or to the registry stays outside the closure; `make_test_font_lines` keys the registry by its parsed document, so a comment in it does not trigger the gate. Markdown is not an input to any gate. .vscode/ is editor configuration, which no test reads. .github/ is CI, which runs the suite and is not read by it.
 
-    reference/csur/ and the reference PDFs and PNGs are human reference material that nothing compiles. reference/DepartureMono-Regular.otf stays in the closure, because engine/pipeline/font_assembly.py bundles it into Mono and test/test_mono_matches_departure_mono.py shapes against it. site/*.svg, site/gear-menu.js and site/shared.css are browser assets the served pages load, and site/print.typ is the source `make all` typesets; nothing the gate runs reads any of them. site/shared.js stays, because test/test_shared.py runs it under node. The dotfile configs and the OFL text are read by git, the linters and the formatters, not by the suite.
+    reference/csur/ and the reference PDFs and PNGs are human reference material that nothing compiles. reference/DepartureMono-Regular.otf stays in the closure, because the font compile bundles it into Mono (engine/build-rs/src/departure.rs) and test/test_mono_matches_departure_mono.py shapes against it. site/*.svg, site/gear-menu.js and site/shared.css are browser assets the served pages load, and site/print.typ is the source `make all` typesets; nothing the gate runs reads any of them. site/shared.js stays, because test/test_shared.py runs it under node. The dotfile configs and the OFL text are read by git, the linters and the formatters, not by the suite.
 
     The name globs match only in their own directory, so site/*.svg does not match in a nested directory and reference/*.pdf does not match in reference/csur/. The Makefile is exempt as a file because the rule the suite runs is keyed by its `make -n` output instead (`make_test_recipe_lines`), so a comment, `all`, or a cycle or kernel target does not trigger the gate, while an edit to `test`, or one that stops the file parsing, still does.
     """
@@ -338,7 +358,7 @@ def make_test_font_lines(root: Path = ROOT) -> list[str]:
 
     - the Senior the session copies: engine/out/build/Senior-Regular.otf and Senior-Bold.otf by `fingerprint.font_content_digest`, which leaves out the version tables no shaper reads, and the glyph-facts sidecar beside them, which the checker reads in place, raw;
     - whether that Senior is current (`build_fonts.senior_staleness`), since the session refuses a stale one, so a key taken over a stale Senior never matches a green one;
-    - what Mono and Junior are built from: the import closure under engine/ of `MAKE_TEST_FAMILY_CODE_ROOTS` and the spec loader's crate it loads the rune files through (`fingerprint.spec_crate_paths`) by `fingerprint.path_lines`, and the spec's data (the rune files, the registry and the schemas) by `fingerprint.data_path_lines`, both prose-insensitive. Their other inputs, the other glyph_data/*.yaml files, postscript_glyph_names.yaml, reference/DepartureMono-Regular.otf and tools/, are in the closure as files.
+    - what Mono and Junior are built from: the import closure under engine/ of `MAKE_TEST_FAMILY_CODE_ROOTS`, the spec loader's crate it loads the rune files through (`fingerprint.spec_crate_paths`) and the build crate that compiles them (`fingerprint.build_crate_paths`) by `fingerprint.path_lines`, and the spec's data (the rune files, the registry and the schemas) by `fingerprint.data_path_lines`, both prose-insensitive. Their other inputs, the other glyph_data/*.yaml files, postscript_glyph_names.yaml, reference/DepartureMono-Regular.otf and tools/, are in the closure as files.
 
     A rune or pipeline edit therefore moves the key only through the fonts the suite checks: an edit that leaves the Senior, its sidecar and Mono's and Junior's inputs as they were, as a gate-side or review-side edit does, leaves the key alone.
     """
@@ -370,7 +390,11 @@ def make_test_font_lines(root: Path = ROOT) -> list[str]:
         f"senior_glyph_facts\t{_sha256_path(build_out / glyph_facts.FILE_NAME)}",
         f"senior_current\t{build_fonts.senior_staleness(root) or 'current'}",
     ]
-    code_paths = [root / rel for rel in code] + fingerprint.spec_crate_paths(root)
+    code_paths = (
+        [root / rel for rel in code]
+        + fingerprint.spec_crate_paths(root)
+        + fingerprint.build_crate_paths(root)
+    )
     lines += [f"family_code {line}" for line in fingerprint.path_lines(root, code_paths)]
     lines += [f"family_data {line}" for line in fingerprint.data_path_lines(root, data)]
     return lines
@@ -529,7 +553,7 @@ def moved_input_labels(record: dict | None, current: dict[str, str]) -> list[str
 def gate_side_label(label: str) -> bool:
     """Return whether one `run_build_skip_lines` label names an input the run_build gates read and the build does not. When only such inputs changed, a cycle can rerun the gates over the tables and font on disk (`run_build --gates-only`) instead of running a kernel fan-out that would produce byte-identical artifacts. Two kinds qualify, and `fingerprint.tables_value` covers neither, so an enumeration on disk stays current. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The gate-side code (`fingerprint.gate_side_code`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names and the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`, the comments beside them saying what each is) never runs in the table build or the font compile, and engine/test_build_code_closure.py checks that the build never reaches it.
 
-    `uv.lock` is not gate-side, although the tables' stamp does not cover it either. It pins fontTools and uharfbuzz, so a bump can change the compiled font's bytes and what HarfBuzz does with them, and this must never permit reusing a font a different toolchain built. Its line covers only the dependency pins (`fingerprint.lock_digest`), so the project's own version bump leaves the line unchanged and never reaches this question.
+    `uv.lock` is not gate-side, although the tables' stamp does not cover it either. It pins uharfbuzz and fontTools, so a bump can change what HarfBuzz does with the compiled font and what the build's checks read of it, and this must never permit reusing a font checked under a different toolchain; the font compile's own toolchain is the build crate's lock, in the tables' stamp. Its line covers only the dependency pins (`fingerprint.lock_digest`), so the project's own version bump leaves the line unchanged and never reaches this question.
     """
     from engine.pipeline import fingerprint
 
@@ -659,7 +683,7 @@ def conform_skip_fingerprint(root: Path = ROOT, max_length: int = CONFORM_MAX_LE
 
 
 def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
-    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build crate's emission writes: `behavior_classes` in `engine/build-rs/src/emit_gsub.rs`), the font-compilation code that turns a plan into bytes (`COMPILE_CODE_FILES`: the build crate's glyph chain, whose emission writes the feature text, the repack, the compile and the font assembly it passes the font to, since an edit to the glyph compiler or the FEA emission changes Senior-Regular.otf's bytes and must make this sweep and the per-edit sweep due together), and the shaper version. The code is hashed through `fingerprint.path_lines`, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
+    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build crate's emission writes: `behavior_classes` in `engine/build-rs/src/emit_gsub.rs`), the font-compilation code that turns a plan into bytes (`COMPILE_CODE_FILES`: the build crate's glyph chain, whose emission writes the feature text and whose compile assembles, packs and writes the font, with the build binary's entry, the spec crate's modules the compile reads the glyph files through and `compile_exec.py`, since an edit to the glyph compiler or the FEA emission changes Senior-Regular.otf's bytes and must make this sweep and the per-edit sweep due together), and the shaper version. The code is hashed through `fingerprint.path_lines`, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
 
     The key leaves out the rune digests and Senior-Regular.otf's bytes, because a rune edit changes both on every pass, and the deep sweep tests HarfBuzz behavior at a depth the per-edit sweep cannot reach. It tests the set of shapes the emitted lookup gives the shaper, so an edit that creates no new shape leaves nothing new for a deeper run to find, and its green stays valid. There is no maximum-length line: a deep sweep runs at any maximum length from the per-edit sweep's 4 up (5 by default), so the depth a green covered is stored in the record's payload and compared with >=. Hashing it into the key would make a length-6 green fail a length-5 question.
 
@@ -884,7 +908,7 @@ def deep_sweep_status(root: Path = ROOT, max_length: int = DEEP_SWEEP_MAX_LENGTH
 def engine_gate_closure_files(root: Path) -> list[str] | None:
     """Return every tracked or untracked-unignored repo file on disk that the engine pytest suite can read, the base of the suite's input closure; a tracked file deleted in the working tree has nothing to read, so it is left out. That is engine/ and glyph_data/ (without Markdown and the paths in `cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES`: the JS-only jstests and the contact allow-list), the root conftest.py, pyproject.toml and uv.lock, and the harness list ENGINE_GATE_HARNESS_PATHS. The harness list is what the suite reads outside those trees, and it is why the Markdown filter has an exception: the filter drops prose no test opens, but engine/test_review_enrich.py checks the corpus's letter table against doc/glyph-names.md.
 
-    The harness list comes from an audit of every file the suite opens over a green run, not from the tree, and every entry has a named reader. engine/test_fault_kit.py reads the two pin pages to collect their pins through the pin checker, and engine/tools/pins_exec.py reads postscript_glyph_names.yaml at the repo root for the glyph-name map (`pins_exec.glyph_characters`), which engine/test_pins_exec.py checks. Its one tools/ entry is the runes' reflow, which engine/test_review_kern_writer.py imports to hold the kern editor's form to it; the font compile's modules are under engine/pipeline/, which the tree covers. The Mono builds in engine/test_build_family.py read reference/DepartureMono-Regular.otf, whose glyphs and layout tables engine/pipeline/font_assembly.py copies into Mono. engine/test_review_build.py checks the review corpus's feature descriptions against README.md's stylistic-set list, and engine/test_release_fonts.py holds .github/workflows/deploy.yml's calls of the release upload tool (`engine/tools/release_fonts.py`) to the names the tool uses. engine/test_bare_python_hook.py loads .claude/hooks/bare_python.py, the Claude Code hook that refuses a bare `python`, and reads .claude/settings.json for the line that runs it.
+    The harness list comes from an audit of every file the suite opens over a green run, not from the tree, and every entry has a named reader. engine/test_fault_kit.py reads the two pin pages to collect their pins through the pin checker, and engine/tools/pins_exec.py reads postscript_glyph_names.yaml at the repo root for the glyph-name map (`pins_exec.glyph_characters`), which engine/test_pins_exec.py checks. Its one tools/ entry is the runes' reflow, which engine/test_review_kern_writer.py imports to hold the kern editor's form to it; the font compile is the build crate's (engine/build-rs/src/compile.rs), which the tree covers, and its boundary is under engine/pipeline/ (`compile_exec`). The Mono builds in engine/test_build_family.py read reference/DepartureMono-Regular.otf, whose glyphs and layout tables the font compile takes into Mono (engine/build-rs/src/departure.rs). engine/test_review_build.py checks the review corpus's feature descriptions against README.md's stylistic-set list, and engine/test_release_fonts.py holds .github/workflows/deploy.yml's calls of the release upload tool (`engine/tools/release_fonts.py`) to the names the tool uses. engine/test_bare_python_hook.py loads .claude/hooks/bare_python.py, the Claude Code hook that refuses a bare `python`, and reads .claude/settings.json for the line that runs it.
 
     The allow-list is exempt because no test reads the live file (only a fake repo writes one), so a bless would re-run the whole suite for nothing. None when git is unavailable, in which case the caller must run the gate.
     """

@@ -7,7 +7,7 @@ from typing import Any, cast
 import pytest
 
 from engine.pipeline import (
-    compile_font,
+    compile_exec,
     conform,
     emit_gpos,
     emit_gsub,
@@ -127,7 +127,7 @@ def _stub_stages(monkeypatch, tmp_path, build_tables, verify) -> None:
     monkeypatch.setattr(emit_gsub, "emit_gsub", lambda *args, **rest: SimpleNamespace(fea_text=""))
     monkeypatch.setattr(emit_gpos, "emit_gpos", lambda *args, **rest: "")
     monkeypatch.setattr(emit_gpos, "cursive_registrations", lambda *args, **rest: {})
-    monkeypatch.setattr(compile_font, "build_font", lambda glyphs, fea, path, fea_path=None: path)
+    monkeypatch.setattr(compile_exec, "build_font", lambda glyphs, fea, path, fea_path=None: path)
     monkeypatch.setattr(readback_exec, "plan_text", lambda *args: "")
     monkeypatch.setattr(readback_exec, "verify", verify)
     monkeypatch.setattr(font_intent, "senior", lambda runes, sources, codepoints: INTENT)

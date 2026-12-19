@@ -299,7 +299,7 @@ def _check_contact(report, allow, left: GlyphRecord, right: GlyphRecord, join, k
             left.advance_width
             if left.advance_width is not None
             else len(max(left.bitmap, key=len, default="")) + 2 - 1
-        )  # engine/pipeline/font_assembly.py compiles a Senior Quikscript letter with no explicit advance one pixel narrower than width + 2
+        )  # the compile (engine/build-rs/src/assembly.rs) advances a Senior Quikscript letter with no explicit advance one pixel narrower than width + 2
         offset = advance + kern
         junction_y = None
     left_ink = geometry.ink_cells(left)

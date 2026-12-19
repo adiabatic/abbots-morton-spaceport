@@ -1,15 +1,15 @@
 """What the build makes Senior Regular hold, computed apart from the font and its compile: every glyph's advance, the cmap's mapping of code points to glyphs, and the GDEF glyph class of each glyph it classes. Read-back holds the compiled font to it (the request's `intent`, `readback_exec.request_document`; `engine/build-rs/src/readback_intent.rs` checks it), and through Regular holds Bold, whose advances, cmap and GDEF read-back holds to Regular's.
 
-`senior` restates the rules both font compiles follow (`engine/pipeline/font_assembly.py` with `glyph_records.py` and `compile_font.py`, and `engine/build-rs/src/assembly.rs`), so a compile that departs from them, or a font whose tables were edited after it, diverges in read-back. A rule changed on purpose in a compile changes here too: read-back's red line names this module when an intent line diverges, and `engine/test_font_intent.py` compiles small glyph stores that reach each branch below and holds the intent to the fonts.
+`senior` restates the rules the font compile follows (`engine/build-rs/src/assembly.rs`), so a compile that departs from them, or a font whose tables were edited after it, diverges in read-back. A rule changed on purpose in the compile changes here too: read-back's red line names this module when an intent line diverges, and `engine/test_font_intent.py` compiles small glyph stores that reach each branch below and holds the intent to the fonts.
 
-What it shares with the compile is what both read, not how they read it: the glyph chain's minted records; the glyph files and the glyph-name map as `compile_font.load_font_sources` loads them (`FontSources`, through PyYAML), for the whole Senior; the runes' code points from the spec; and `compile_font.METADATA`'s pixel size for a font of runes alone, whose glyph-name map it reads itself through the spec loader's YAML reader (`spec_load.yaml_value`). Every rule below is restated here, and no function of the compile is called.
+What it shares with the compile is what both read, not how they read it: the glyph chain's minted records; the glyph files and the glyph-name map, which `load_sources` reads through PyYAML for the whole Senior, where the compile reads them through the spec crate's YAML reader (`engine/build-rs/src/font_data.rs`); the runes' code points from the spec; and, for a font of runes alone, the pixel size the compile writes one with (`RUNES_ALONE_PIXEL_SIZE`) and the glyph-name map, which it reads itself through the spec loader's YAML reader (`spec_load.yaml_value`). Every rule below is restated here, and no function of the compile is called.
 
-- **The glyphs.** The rune records, a later record of one name replacing an earlier one, with `space` (7 pixels wide) and `uni200C` (0 wide) when no rune record names them, as `compile_font._rune_records` adds them. In the whole Senior, before them, the glyph-file records under their proportional names: a key that ends in `.prop`, or holds `.prop.`, names the glyph its key less that `.prop`, in place of the record its plain key names, and every other key names itself; a name a rune record takes is left to the rune record, and a record that is null is left out, though a null proportional record still takes its name from the plain one. Two proportional keys of one name are refused, since the compile keeps only the later. `.notdef` is always there.
-- **Advances.** `.notdef` is 7 pixels wide and `space` is its record's `advance_width`. Every other glyph draws its bitmap, or, for a composite (a record with `base` and no bitmap row), the canvas its base's own bitmap and its `top` and then its `bottom` accent compose to (`font_assembly.compose_bitmaps`): a part being the glyph its name with `.prop` after it names when there is one (a `x.prop.prop` key names `x.prop`), each accent sits on the base's `top_mark_y` or `bottom_mark_y`, moved by the `base_y_adjust` of the combining mark whose bitmap is the accent's (one YAML node), and the canvas runs from the lower of the two drawings' bottoms to the higher of their tops, as wide as the wider; a base that is itself a composite gives its own bitmap, which it lacks. A glyph whose drawing has no row is its `advance_width` in pixels, or 7 pixels when it gives none. A drawn glyph is its `advance_width` in pixels, or its drawing's width plus a blank pixel each side, less one pixel, the Senior tightening, for a Quikscript glyph (one whose name before its first `.` starts with `qs` or `uniE6`). An advance is a whole number of pixels: any other `advance_width` is refused.
+- **The glyphs.** The rune records, a later record of one name replacing an earlier one, with `space` (7 pixels wide) and `uni200C` (0 wide) when no rune record names them, as the compile adds them. In the whole Senior, before them, the glyph-file records under their proportional names: a key that ends in `.prop`, or holds `.prop.`, names the glyph its key less that `.prop`, in place of the record its plain key names, and every other key names itself; a name a rune record takes is left to the rune record, and a record that is null, which the compile refuses, is left out, though a null proportional record still takes its name from the plain one. Two proportional keys of one name are refused, since the compile keeps only the later. `.notdef` is always there.
+- **Advances.** `.notdef` is 7 pixels wide and `space` is its record's `advance_width`. Every other glyph draws its bitmap, or, for a composite (a record with `base` and no bitmap row), the canvas its base's own bitmap and its `top` and then its `bottom` accent compose to (`engine/build-rs/src/assembly.rs`): a part being the glyph its name with `.prop` after it names when there is one (a `x.prop.prop` key names `x.prop`), each accent sits on the base's `top_mark_y` or `bottom_mark_y`, moved by the `base_y_adjust` of the combining mark whose bitmap is the accent's (one YAML node), and the canvas runs from the lower of the two drawings' bottoms to the higher of their tops, as wide as the wider; a base that is itself a composite gives its own bitmap, which it lacks. A glyph whose drawing has no row is its `advance_width` in pixels, or 7 pixels when it gives none. A drawn glyph is its `advance_width` in pixels, or its drawing's width plus a blank pixel each side, less one pixel, the Senior tightening, for a Quikscript glyph (one whose name before its first `.` starts with `qs` or `uniE6`). An advance is a whole number of pixels: any other `advance_width` is refused.
 - **The cmap.** `space` at U+0020, and each glyph at the code point its name stands for, a later glyph replacing an earlier one at one code point: a rune's bare glyph, which is named as the rune, at the code point its rune file gives it, or at none for a rune of no code point; any other name of one character at that character, `uniXXXX` at U+XXXX, `uXXXXX` past U+FFFF at U+XXXXX, and a name the glyph-name map holds at its code point.
-- **GDEF glyph classes.** Those of the `mark` feature the glyph data gives (`font_assembly.generate_mark_fea`): each combining mark (`is_mark`) is class 3 (mark), and each glyph that is no mark, draws or gives an advance, and carries a mark anchor (`top_mark_y`, `bottom_mark_y`) of a side some mark sits on (a mark whose `y_offset` is 0 or more sits on top) is class 1 (base). No glyph is classed when there is no mark or no anchored glyph of either side, since no `mark` feature is written then. The feature text holds no `table GDEF` block, so the feature compilers infer the classes from mark classes and mark attachment lookups, and the rune features hold neither; neither infers one from a ligature substitution, so no glyph is of class 2.
+- **GDEF glyph classes.** Those of the `mark` feature the glyph data gives (`engine/build-rs/src/latin_fea.rs`): each combining mark (`is_mark`) is class 3 (mark), and each glyph that is no mark, draws or gives an advance, and carries a mark anchor (`top_mark_y`, `bottom_mark_y`) of a side some mark sits on (a mark whose `y_offset` is 0 or more sits on top) is class 1 (base). No glyph is classed when there is no mark or no anchored glyph of either side, since no `mark` feature is written then. The feature text holds no `table GDEF` block, so the feature compilers infer the classes from mark classes and mark attachment lookups, and the rune features hold neither; neither infers one from a ligature substitution, so no glyph is of class 2.
 
-A glyph record that is no mapping and an advance that is no whole number are refused with `compile_font.FontSourceError`, as a build refuses its font data, the message naming the glyph and its file. Data the compile itself refuses, a composite whose base or accent no record names among them, gets no value here, so the compile's own message stands.
+A glyph file that does not read as YAML, a document that is no mapping of a glyph file's keys, a glyph record that is no mapping and an advance that is no whole number are refused with `FontSourceError`, the message naming the file or the glyph and its file; the compile refuses each of them first in a build, which reads the glyph files before it reads anything else. Data the compile itself refuses, a composite whose base or accent no record names among them, gets no value here, so the compile's own message stands.
 """
 
 from __future__ import annotations
@@ -20,10 +20,13 @@ from pathlib import Path
 from typing import Any
 
 from engine.pipeline import fingerprint
-from engine.pipeline.compile_font import METADATA, FontSourceError, FontSources
 from engine.pipeline.model import GlyphRecord
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# The pixel size a compile of runes alone writes its font with (`Metadata::senior_default` in engine/build-rs/src/font_data.rs).
+RUNES_ALONE_PIXEL_SIZE = 50
+# The top-level keys a glyph file's document may carry.
+GLYPH_FILE_KEYS = frozenset({"metadata", "glyphs", "kerning", "kern_groups"})
 # The width in pixels of `.notdef`, and of a glyph whose drawing has no row and that gives no advance.
 DEFAULT_PIXELS = 7
 # The widths in pixels of `space` and `uni200C` when no rune record names them.
@@ -31,6 +34,64 @@ BOUNDARY_PIXELS = {"space": 7, "uni200C": 0}
 GDEF_BASE = 1
 GDEF_MARK = 3
 PROPORTIONAL = ".prop"
+
+
+class FontSourceError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class FontSources:
+    """The glyph files as the whole Senior merges them (`load_sources`): the glyph records keyed as the YAML keys them (`<name>.prop` for a proportional record), the glyph-name map's code points, and the metadata."""
+
+    glyphs: Mapping[str, Any]
+    postscript_names: Mapping[str, int]
+    metadata: Mapping[str, Any]
+
+
+def _yaml_documents(path: Path) -> list[Any]:
+    import yaml
+
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return list(yaml.load_all(path.read_text(), Loader=loader))
+
+
+def load_sources(root: Path = REPO_ROOT) -> FontSources:
+    """Read the glyph files and the glyph-name map under `root` (`fingerprint.font_data_paths`) through PyYAML: each file's `---`-separated documents in order, the last `metadata` kept and the `glyphs` merged by key, a later record replacing an earlier one in its place. Raises `FontSourceError` for a file that does not read as YAML and for a document that is no mapping of a glyph file's keys (`GLYPH_FILE_KEYS`)."""
+    import yaml
+
+    *glyph_files, names_path = fingerprint.font_data_paths(Path(root))
+    metadata: Mapping[str, Any] = {}
+    glyphs: dict[str, Any] = {}
+    for path in glyph_files:
+        try:
+            documents = _yaml_documents(path)
+        except (OSError, yaml.YAMLError) as error:
+            raise FontSourceError(f"{path}: {error}") from None
+        for document in documents:
+            if document is None:
+                continue
+            if not isinstance(document, dict) or not set(document) <= GLYPH_FILE_KEYS:
+                raise FontSourceError(
+                    f"{path}: a document is not a mapping of {', '.join(sorted(GLYPH_FILE_KEYS))}"
+                )
+            if "metadata" in document:
+                metadata = document["metadata"] or {}
+            glyphs.update(document.get("glyphs") or {})
+    return FontSources(glyphs, read_glyph_names(names_path), metadata)
+
+
+def read_glyph_names(path: Path) -> dict[str, int]:
+    """The glyph-name map at `path` (postscript_glyph_names.yaml) through PyYAML: each glyph name it holds with its code point. Raises `FontSourceError` for a file that does not read as YAML or is no mapping."""
+    import yaml
+
+    try:
+        names = yaml.load(path.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
+    except (OSError, yaml.YAMLError) as error:
+        raise FontSourceError(f"{path}: {error}") from None
+    if not isinstance(names, dict):
+        raise FontSourceError(f"{path}: the glyph-name map is no mapping")
+    return names
 
 
 @dataclass(frozen=True)
@@ -92,7 +153,7 @@ def _composed(
     renamed: Mapping[str, str],
     adjusts: Mapping[int, Any],
 ) -> tuple[int, int] | None:
-    """A composite's canvas as `font_assembly.resolve_composite` composes it, as (rows, width), or None when a part it names, or the anchor an accent sits on, is missing, which the compile refuses. A part is the glyph named as the composite names it with `.prop` after it when one is (a `x.prop.prop` key names `x.prop`), and the glyph of that name otherwise."""
+    """A composite's canvas as the compile composes it (`compose` in engine/build-rs/src/assembly.rs), as (rows, width), or None when a part it names, or the anchor an accent sits on, is missing, which the compile refuses. A part is the glyph named as the composite names it with `.prop` after it when one is (a `x.prop.prop` key names `x.prop`), and the glyph of that name otherwise."""
     base_name = renamed.get(record["base"], record["base"])
     base = records.get(base_name + PROPORTIONAL, records.get(base_name))
     if base is None:
@@ -203,7 +264,7 @@ def senior(
     rune_codepoints: Mapping[str, int | None],
     root: Path = REPO_ROOT,
 ) -> FontIntent:
-    """The intent for the Senior Regular compiled from the rune records `runes` and, for the whole font, `sources`, as the module docstring gives it; `rune_codepoints` maps each modeled rune's name to its rune file's code point, None for a rune of no code point, and `root` is the checkout `sources` were loaded from, whose glyph files a refusal names. Raises `compile_font.FontSourceError` for what the module docstring says it refuses."""
+    """The intent for the Senior Regular compiled from the rune records `runes` and, for the whole font, `sources` (`load_sources`), as the module docstring gives it; `rune_codepoints` maps each modeled rune's name to its rune file's code point, None for a rune of no code point, and `root` is the checkout `sources` were loaded from, whose glyph files a refusal names. Raises `FontSourceError` for what the module docstring says it refuses."""
     minted: dict[str, Mapping[str, Any]] = {}
     for rune in runes:
         definition: dict[str, Any] = {"bitmap": list(rune.bitmap)}
@@ -225,7 +286,7 @@ def senior(
 
         records = {}
         postscript_names = yaml_value((root / "postscript_glyph_names.yaml").read_text()) or {}
-        pixel = METADATA["pixel_size"]
+        pixel = RUNES_ALONE_PIXEL_SIZE
     records.update(minted)
     for name, record in records.items():
         width = record.get("advance_width")

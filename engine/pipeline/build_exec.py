@@ -1,6 +1,6 @@
 """Build and run `ams-build` (`engine/build-rs`), the Rust binary of the build crate, which links the kernel crate by path and settles in process. Its `main.rs` lists the subcommands and what each reads and writes.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only. `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/glyph_chain_exec.py` runs `glyph-chain` through `spawn` and decodes its answer.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/glyph_chain_exec.py` runs `glyph-chain` through `spawn` and decodes its answer.
 
 The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the binary's glyph chain through it.
 """
@@ -35,6 +35,10 @@ class RunError(RuntimeError):
     """The binary is missing, gave no answer, or exited with an error."""
 
 
+class RelinkingError(RunError):
+    """A build of the binary holds the relink lock, and the caller asked not to wait for it."""
+
+
 class _RelinkLock:
     def __init__(self, mode: int) -> None:
         self._mode = mode
@@ -43,7 +47,11 @@ class _RelinkLock:
     def __enter__(self):
         LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
         self._handle = LOCK_PATH.open("w")
-        fcntl.flock(self._handle, self._mode)
+        try:
+            fcntl.flock(self._handle, self._mode)
+        except BlockingIOError:
+            self._handle.close()
+            raise RelinkingError("a build of the build binary is relinking it") from None
         return self
 
     def __exit__(self, *_exc) -> None:
@@ -71,8 +79,8 @@ def _finish_first_exec_scan() -> None:
         raise RunError(f"the build binary exited {finished.returncode} on its first run: {errors}")
 
 
-def _stale() -> bool:
-    """Whether the binary is missing or older than a file it is built from: a manifest, a lock or a source of this crate or of the kernel crate it links. Cargo decides what it compiles; this only says whether a build is likely to take more than a moment."""
+def binary_stale() -> bool:
+    """Whether the binary is missing or older than a file it is built from: a manifest, a lock or a source of this crate or of the kernel crate it links. Cargo decides what it compiles; this only says whether a build is likely to take more than a moment, or whether a run that builds nothing may be answering from older code."""
     try:
         built = BINARY.stat().st_mtime
     except FileNotFoundError:
@@ -85,11 +93,11 @@ def _stale() -> bool:
 
 
 def cargo_build(*, capture: bool = True) -> None:
-    """Build the binary in release mode, holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, cargo's output is held, so a line on stderr says when the binary is out of date (`_stale`) and the build may take a while."""
+    """Build the binary in release mode, holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, cargo's output is held, so a line on stderr says when the binary is out of date (`binary_stale`) and the build may take a while."""
     arguments = ["cargo", "build", "--release", "--manifest-path", str(MANIFEST)]
     try:
         with _RelinkLock(fcntl.LOCK_EX):
-            if capture and _stale():
+            if capture and binary_stale():
                 sys.stderr.write(
                     f"ams-build: compiling {MANIFEST.parent.relative_to(REPO_ROOT)} in release mode\n"
                 )
@@ -122,10 +130,16 @@ def ensure_built() -> None:
     _BUILT = True
 
 
-def spawn(arguments: Sequence[str], *, stdin: int | None, pass_fds: Sequence[int] = ()) -> subprocess.Popen:
-    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The binary inherits the descriptors `pass_fds` names at their own numbers. Raises `RunError` for a missing binary."""
+def spawn(
+    arguments: Sequence[str],
+    *,
+    stdin: int | None,
+    pass_fds: Sequence[int] = (),
+    wait_for_relink: bool = True,
+) -> subprocess.Popen:
+    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The binary inherits the descriptors `pass_fds` names at their own numbers. Raises `RunError` for a missing binary, and, without `wait_for_relink`, `RelinkingError` at once while a build holds the lock."""
     try:
-        with _RelinkLock(fcntl.LOCK_SH):
+        with _RelinkLock(fcntl.LOCK_SH if wait_for_relink else fcntl.LOCK_SH | fcntl.LOCK_NB):
             return subprocess.Popen(
                 [str(BINARY), *arguments],
                 stdin=stdin,
@@ -137,9 +151,11 @@ def spawn(arguments: Sequence[str], *, stdin: int | None, pass_fds: Sequence[int
         raise _no_binary() from None
 
 
-def invoke(arguments: Sequence[str], *, timeout: float = TIMEOUT) -> subprocess.CompletedProcess[bytes]:
-    """Run the binary to completion with no standard input and return its exit status, stdout and stderr, whatever the status. Raises `RunError` for a missing binary or a call that has not answered within `timeout`, after killing it."""
-    process = spawn(arguments, stdin=subprocess.DEVNULL)
+def invoke(
+    arguments: Sequence[str], *, timeout: float = TIMEOUT, wait_for_relink: bool = True
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the binary to completion with no standard input and return its exit status, stdout and stderr, whatever the status. Raises `RunError` for a missing binary or a call that has not answered within `timeout`, after killing it, and what `spawn` raises without `wait_for_relink`."""
+    process = spawn(arguments, stdin=subprocess.DEVNULL, wait_for_relink=wait_for_relink)
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

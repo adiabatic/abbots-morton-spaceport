@@ -51,17 +51,17 @@ class KernInventoryError(Exception):
 
 
 def glyph_codepoints(spec: ResolvedSpec) -> dict[str, int]:
-    """Return the code point each kern glyph of the spec is typed with, from the glyph-name map the font compile reads (`font_assembly.load_postscript_glyph_names`); a form of a character with no code point of its own (`periodcentered.lowered`) is typed with its base's. Raises `KernInventoryError` for a kern glyph no code point reaches, since no text could show it."""
+    """Return the code point each kern glyph of the spec is typed with, as the font's cmap maps its name (`font_intent.code_point`, over the glyph-name map the font compile reads); a form of a character with no code point of its own (`periodcentered.lowered`) is typed with its base's. Raises `KernInventoryError` for a kern glyph no code point reaches, since no text could show it."""
     if not spec.kern_glyphs:
         return {}
-    from engine.pipeline import font_assembly
+    from engine.pipeline import font_intent
 
-    names = font_assembly.load_postscript_glyph_names()
+    names = font_intent.read_glyph_names(REPO_ROOT / "postscript_glyph_names.yaml")
     found: dict[str, int] = {}
     for name in spec.kern_glyphs:
-        codepoint = font_assembly._resolve_codepoint(name, names)
+        codepoint = font_intent.code_point(name, names)
         if codepoint is None:
-            codepoint = font_assembly._resolve_codepoint(name.split(".")[0], names)
+            codepoint = font_intent.code_point(name.split(".")[0], names)
         if codepoint is None:
             raise KernInventoryError(
                 f"the kern glyph {name} has no code point, so no text can be typed with it"

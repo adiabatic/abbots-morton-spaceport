@@ -2,7 +2,7 @@
 
 First, `build_tables` builds the decision and join tables for every settlement configuration (`conform.SETTLEMENT_CONFIGS`) in one kernel-crate process. It enumerates and folds `default` first and each other configuration as a delta over `default`'s memo. As it folds each configuration it checks first-match-wins against the rows, writes the TSVs, writes one certificate per rule built from the table's row chains, and writes the window enumeration stamped with the fingerprint of its sources, as the rows that differ from the previous build's where there is one. `--conform-only` takes its glyph inventory from that enumeration's head file and stops with an error when it is stale or missing. Each configuration's windows head is committed on a background pool once its payload is written. A bare run runs the crate only when its input has moved since the last green run: when the table-reuse record a green run leaves under engine/out/build holds the same key (`table_reuse_lines`: the spec dump, the binary, the crate's sources and the roster, the table build's driver in this file, the configurations and the mode flags) and every table file still has the raw digest it records, the build re-stamps each configuration's head file with this run's sources instead, and its tables are byte for byte what the crate would write (`build_tables`). Every later stage below runs over them as over a build's, the string replay and the shipped-order walk included.
 
-Two branches then run over the tables. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay (`run_replay_strings`, recorded in `replay_summary.json`), which walks every configuration's stored rules over every text up to `REPLAY_MAX_LENGTH` against the crate's own settlement, then the witness stage (`run_rule_witnesses`, one `witness-rules` crate process over every configuration, recorded in `witness_summary.json`), which settles every certificate and checks that its rule fires. Beside those two it runs the shipped-order walk (`run_emitted_order`) over the shipped order and the label contexts the glyph chain's emission hands it. The glyph chain (`_run_glyph_chain`, on the calling thread) starts in the build crate (`ams-build glyph-chain`, `crate_glyph_chain`), once each configuration's windows head is committed, since the crate reads the tables from the heads: it mints the glyphs (settled cells named by their cell labels, the raw cmap glyphs, the marker, locked and ss10 copies, the glyphs the variation sequences select, and the namer dot pair), runs the kern stage, whose `kern.tsv` is written at once, runs the defect gates under the reviewed allow-list with every kerned break at its kerned offset (engine/build-rs/src/glyph_chain.rs), and emits GSUB and GPOS in the same process (engine/build-rs/src/emit.rs): the rune feature text, the kern lookup among it, `behavior_classes.json`, the record key `engine/tools/deep_sweep.py` reads, the shipped order and contexts the walk takes, and the plan read-back checks the font against. Then it compiles the font, runs read-back in the build crate (`ams-build readback`, engine/build-rs/src/readback.rs, through engine/pipeline/readback_exec.py), and writes `kern-classes.json`, the kern lookup's classes the conformance sweep checks shaped breaks against, and on a build `kern-inventory.json`, the review app's kerning view's data (engine/pipeline/kern_inventory.py). The font is the whole Senior Regular, as `make all` ships it (`compile_font`: the rune glyphs with the Latin, Shavian, punctuation and symbol glyphs, the metadata, the variation sequences and the Latin `kern`, `ccmp` and `mark` features of glyph_data/), and Bold beside it as `BOLD_FONT`, which shares Regular's packed layout tables, so every gate below runs on the bytes that ship. Read-back re-parses the written font, checks it against the emission's plan and against the build's intent for its glyphs, advances, cmap and GDEF glyph classes (engine/pipeline/font_intent.py) and the glyph-facts sidecar against its glyph order, and checks the GSUB's uint16 subtable-offset headroom against its floor and the settlement lookup's largest packed group against its ceiling in the same parse. Its `[t] readback` line ends with HEAD's short commit id and the settlement lookup's size figures (`readback.budget_figures`) and the read-back process's resident peak, so the timings journal keeps them for every build and `make cycle-timings ARGS='--by-commit'` lists them.
+Two branches then run over the tables. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay (`run_replay_strings`, recorded in `replay_summary.json`), which walks every configuration's stored rules over every text up to `REPLAY_MAX_LENGTH` against the crate's own settlement, then the witness stage (`run_rule_witnesses`, one `witness-rules` crate process over every configuration, recorded in `witness_summary.json`), which settles every certificate and checks that its rule fires. Beside those two it runs the shipped-order walk (`run_emitted_order`) over the shipped order and the label contexts the glyph chain's emission hands it. The glyph chain (`_run_glyph_chain`, on the calling thread) starts in the build crate (`ams-build glyph-chain`, `crate_glyph_chain`), once each configuration's windows head is committed, since the crate reads the tables from the heads: it mints the glyphs (settled cells named by their cell labels, the raw cmap glyphs, the marker, locked and ss10 copies, the glyphs the variation sequences select, and the namer dot pair), runs the kern stage, whose `kern.tsv` is written at once, runs the defect gates under the reviewed allow-list with every kerned break at its kerned offset (engine/build-rs/src/glyph_chain.rs), and emits GSUB and GPOS in the same process (engine/build-rs/src/emit.rs): the rune feature text, the kern lookup among it, `behavior_classes.json`, the record key `engine/tools/deep_sweep.py` reads, the shipped order and contexts the walk takes, and the plan read-back checks the font against. Then it compiles the font, runs read-back in the build crate (`ams-build readback`, engine/build-rs/src/readback.rs, through engine/pipeline/readback_exec.py), and writes `kern-classes.json`, the kern lookup's classes the conformance sweep checks shaped breaks against, and on a build `kern-inventory.json`, the review app's kerning view's data (engine/pipeline/kern_inventory.py). The font is the whole Senior Regular, as `make all` ships it, which the glyph chain's process compiles from what it minted and emitted (engine/build-rs/src/compile.rs, through engine/pipeline/compile_exec.py: the rune glyphs with the Latin, Shavian, punctuation and symbol glyphs, the metadata, the variation sequences and the Latin `kern`, `ccmp` and `mark` features of glyph_data/), and Bold beside it as `BOLD_FONT`, which shares Regular's layout tables, so every gate below runs on the bytes that ship. Read-back re-parses the written font, checks it against the emission's plan and against the build's intent for its glyphs, advances, cmap and GDEF glyph classes (engine/pipeline/font_intent.py) and the glyph-facts sidecar against its glyph order, and checks the GSUB's uint16 subtable-offset headroom against its floor and the settlement lookup's largest packed group against its ceiling in the same parse. Its `[t] readback` line ends with HEAD's short commit id and the settlement lookup's size figures (`readback.budget_figures`) and the read-back process's resident peak, so the timings journal keeps them for every build and `make cycle-timings ARGS='--by-commit'` lists them.
 
 `full_run` then runs the Manual-pin gate (engine/pipeline/run_build_gates.py) and joins the table-only branch before it decides the build gate. The join raises the first failure in serial order (the packing, the replay, the witnesses, the shipped order), and any of those is raised in place of a glyph-chain failure, so a failing build reports what a serial build would.
 
@@ -42,7 +42,7 @@ import yaml
 
 from engine.pipeline import (
     build_exec,
-    compile_font,
+    compile_exec,
     conform,
     defects,
     emit_exec,
@@ -98,6 +98,8 @@ CONTACT_ALLOW_YAML = REPO_ROOT / "engine" / "contact-allow.yaml"
 RAW_STANCE = "cmap"
 BOLD_FONT = "Senior-Bold.otf"
 FEA_FILE = "Senior.fea"
+# A file nothing writes or reads beside Senior: a kept GDEF and GSUB's key, which a build directory of a checkout may still hold and the chain removes once it has compiled the fonts, so no reader takes it for one that describes them.
+LAYOUT_BASE_LEFTOVER = "Senior-Regular.layout-base.json"
 # The behavior-class record the build crate's emission writes beside the font (`emit_exec.emit_field`'s `behavior_classes` output), which `artifact_cycle.BEHAVIOR_CLASSES` reads.
 BEHAVIOR_CLASSES_JSON = "behavior_classes.json"
 
@@ -1086,16 +1088,25 @@ def crate_glyph_chain(
     ready: Callable[[str], None] | None = None,
     timings: bool = False,
     emit: Mapping | None = None,
+    compile: Mapping | None = None,
     piped: Sequence[str] = (),
 ) -> emit_exec.Ran:
-    """Run the glyph chain in the build crate (`ams-build glyph-chain`, through `glyph_chain_exec.run`) over `configs`' tables under `tables_dir`, whose windows heads carry the stamp `inputs`: the glyph minting, the kern stage, the defect gates under the reviewed allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the crate runs) with every kerned break at its kerned offset, and the glyph-facts sidecar, with the namer dot's drawings (`namer_dot_glyphs`), and with `emit` (`emit_exec.emit_field`) the emission after them, through `emit_exec.run`, with the texts `piped` names written into pipes. The chain writes none of its files: the answer carries the texts of the files `answered` names (`glyph_chain_exec.ANSWERABLE`). `ready` is called with each configuration before the crate starts, so a build waits for each configuration's windows head to be committed (`Packing.wait`); `timings` asks for the crate's `[t]` lines. The build and `--kern-only` call it with an emission, `--gates-only` without one. The allow-list is in no stamp and no fingerprint component, so blessing a signature re-runs the gates without a rebuild."""
+    """Run the glyph chain in the build crate (`ams-build glyph-chain`, through `glyph_chain_exec.run`) over `configs`' tables under `tables_dir`, whose windows heads carry the stamp `inputs`: the glyph minting, the kern stage, the defect gates under the reviewed allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the crate runs) with every kerned break at its kerned offset, and the glyph-facts sidecar, with the namer dot's drawings (`namer_dot_glyphs`), and with `emit` (`emit_exec.emit_field`) the emission after them, through `emit_exec.run`, with the texts `piped` names written into pipes, and with `compile` (`compile_exec.chain_field`) the compile of Senior after the emission, in the same process. The chain writes none of its files: the answer carries the texts of the files `answered` names (`glyph_chain_exec.ANSWERABLE`). `ready` is called with each configuration before the crate starts, so a build waits for each configuration's windows head to be committed (`Packing.wait`); `timings` asks for the crate's `[t]` lines. The build and `--kern-only` call it with an emission and a compile, `--gates-only` without either. The allow-list is in no stamp and no fingerprint component, so blessing a signature re-runs the gates without a rebuild."""
     allow = defects.read_allow(CONTACT_ALLOW_YAML)
     namer_dots = namer_dot_glyphs()
     if ready is not None:
         for config in configs:
             ready(config)
     request = glyph_chain_exec.request_document(
-        spec, tables_dir, configs, inputs, namer_dots=namer_dots, allow=allow, answered=answered, emit=emit
+        spec,
+        tables_dir,
+        configs,
+        inputs,
+        namer_dots=namer_dots,
+        allow=allow,
+        answered=answered,
+        emit=emit,
+        compile=compile,
     )
     if emit is not None:
         return emit_exec.run(spec, request, timings=timings, piped=piped)
@@ -1290,7 +1301,7 @@ def run(
     scratch_beside_default: int | None = None,
     reuse: TableReuse | None = None,
 ) -> tuple[dict, TableGates]:
-    """Build the tables, then run two branches over them. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay, the witness stage and the shipped-order walks. The glyph chain (the build crate's minting, kern stage, defect gates and emission, then the compile and read-back) runs on the calling thread, once each configuration's windows head is committed (`Packing.wait`), since the crate reads the tables from them, hands the walks the shipped order its emission made (`ShippedHandoff`, which is given None once the chain has raised without handing one over, so the walks do not run), and writes `pipeline_summary.json`. Once it has returned, `run` collects its cyclic garbage once (`_collect_glyph_chain`), since `cli` runs the whole batch with the collector frozen and off and feaLib's and fontTools' cycles would otherwise stay for the rest of the run, and returns the chain's summary with the branch's `TableGates` handle without joining the branch. The caller joins it: `full_run` calls `join` after the Manual-pin gate so the gate covers both branches, and calls `close` in a `finally`. When the glyph chain raises, the branch's first failure is raised in its place if there is one, so a failed replay is reported as incomplete tables and not as whatever the glyph chain made of them.
+    """Build the tables, then run two branches over them. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay, the witness stage and the shipped-order walks. The glyph chain (the build crate's minting, kern stage, defect gates and emission, then the compile and read-back) runs on the calling thread, once each configuration's windows head is committed (`Packing.wait`), since the crate reads the tables from them, hands the walks the shipped order its emission made (`ShippedHandoff`, which is given None once the chain has raised without handing one over, so the walks do not run), and writes `pipeline_summary.json`. Once it has returned, `run` collects its cyclic garbage once (`_collect_glyph_chain`), since `cli` runs the whole batch with the collector frozen and off and the chain's cyclic garbage would otherwise stay for the rest of the run, and returns the chain's summary with the branch's `TableGates` handle without joining the branch. The caller joins it: `full_run` calls `join` after the Manual-pin gate so the gate covers both branches, and calls `close` in a `finally`. When the glyph chain raises, the branch's first failure is raised in its place if there is one, so a failed replay is reported as incomplete tables and not as whatever the glyph chain made of them.
 
     `inputs` is `tables_inputs` over the sources `spec` was loaded from, computed before the load so it can only name content the tables are at least as new as. It keeps the window enumeration under `out_dir` for the conformance sweep, the shipped-order walk and the glyph chain, which reads the tables through the windows heads it stamps. `kernel_threads` applies only to the table build, whose per-configuration memory cost that width was derived from, and so does `scratch_beside_default` (`build_tables`). `reuse` reaches the table build too, which reuses the tables on disk instead of running the crate when the table-reuse record allows it, and leaves in it what `full_run` records once the run goes green (`TableReuse`). `replay_threads` applies only to the string replay, whose memory cost is `kernel_exec.REPLAY_PEAK_BYTES` and which derives its own width (`_replay_threads`) when none is given. The packing and the shipped-order walks run one task per configuration up to the cores (`_core_bound_threads`) regardless of either width.
     """
@@ -1374,22 +1385,18 @@ def _run_glyph_chain(
     *,
     tables_dir: Path | None = None,
     inventory: bool = False,
-    reuse_layout: Path | None = None,
     ready: Callable[[str], None] | None = None,
     ship: Callable[[ShippedOrder], None] | None = None,
 ) -> dict:
-    """Run the glyph chain over one build's tables, those under `tables_dir` (`out_dir` when None) whose windows heads carry the stamp `inputs`, and write what it makes under `out_dir`. It loads the non-Quikscript part of glyph_data/ first (`compile_font.load_font_sources`), so a font-data error stops it before anything is written, as it does a kern error. Up to the compile it runs in the build crate, in one process (`crate_glyph_chain`, which waits on `ready` for each configuration's windows head): the minting, the kern stage, which raises `kern.KernError` on `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE` or `E-KERN-NARROWER` and `kern.KernInternalError` on a broken break invariant, the defect gates with every kerned break at its kerned offset, the glyph-facts sidecar, and the emission (`emit_exec`), with the namer dot's mid-word glyphs from `compile_font.FontSources.midword_glyphs`: the rune feature text, `behavior_classes.json`, which the crate writes under `out_dir` itself, the two counts the summary records, the plan read-back checks the font against, and with `ship` the shipped order and each configuration's label context, which `ship` hands the shipped-order walks (`ShippedOrder`). The GSUB text, the shipped order and the plan come through pipes as bytes (`emit_exec.run`), and the small `curs` and kern texts and the contexts in the answer. The `[t] glyph_chain` line follows the crate's own `[t]` lines (`glyph_chain_exec.run`, the emission's `[t] emission` among them), with the facing pairs, the kern lookup's rule count and the crate process's resident peak (`rss_token`). Then `kern.tsv` is written from the crate's text, before the emission's refusal is raised (`emit_exec.raise_refusal`: `emit_gpos.KernPlanError` when a kern record would move a join, `emit_gsub.EmitError` when the emission refuses the tables), so a refused emission leaves it written and writes nothing else. Then come the compile of Regular and Bold with the rune feature text, which takes GDEF and GSUB from the font `reuse_layout` names when that font's layout base is this compile's (`compile_font.build_senior`; the `[t] compile_font` line says `layout=reused` or `layout=compiled`), and read-back of both against the plan in the build crate (`readback_exec.verify`, handed the plan's bytes as the emission piped them) and against the build's intent for the font's glyphs, advances, cmap and GDEF glyph classes (`font_intent.senior`, computed before the compile from the glyph records the compile is handed, the font sources and the runes' code points), which also holds the glyph-facts sidecar to the compiled font's glyph order and answers the coverage check's message; then `kern-classes.json` (once read-back has passed, so it always describes the font beside it), then `glyph_facts.GlyphFactsError` when the sidecar does not cover the font, then the sidecar the `data-expect` checker reads (`glyph_facts.publish`), each the crate's text, the kerning view's inventory with `inventory` (`kern_inventory.write_inventory`, which keeps a `kern-inventory.json` already stamped for these tables and Manual pages, and otherwise builds it in one `kern-inventory` crate process that settles its witnesses through the kernel, and checks it against the font just compiled), and `pipeline_summary.json`, the crate's fields with the emission's and the compile's among them. It reads the spec and the tables and writes nothing the table-only branch reads; `kern_only_run` runs it alone over the tables on disk into a directory of its own, with no `ship`. The `[t] readback` line carries `readback_tokens` for `commit`, the commit `run` took before the build read its inputs, and the read-back process's resident peak (`rss_token`), and is printed before a failed read-back raises, so a build that falls through the headroom floor still records its figures. A font, plan or request the binary refuses raises `readback_exec.ReadbackRunError`, and a binary that gives no answer `build_exec.RunError`, once `readback_summary.json` holds `readback_exec.failure_summary` in place of any earlier summary and before anything else after the compile is written."""
-    console.phase("font_sources")
-    start = time.perf_counter()
-    sources = compile_font.load_font_sources()
-    console.timing("font_sources", time.perf_counter() - start)
-
+    """Run the glyph chain over one build's tables, those under `tables_dir` (`out_dir` when None) whose windows heads carry the stamp `inputs`, and write what it makes under `out_dir`. Up to read-back it runs in the build crate, in one process (`crate_glyph_chain`, which waits on `ready` for each configuration's windows head), which reads the non-Quikscript part of glyph_data/ first (`compile_exec.chain_field` names it), so a font-data error stops it before anything is written (`glyph_chain_exec.GlyphChainError`), as a kern error does: the minting, the kern stage, which raises `kern.KernError` on `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE` or `E-KERN-NARROWER` and `kern.KernInternalError` on a broken break invariant, the defect gates with every kerned break at its kerned offset, the glyph-facts sidecar, the emission (`emit_exec`), with the namer dot's mid-word glyphs from those glyph files: the rune feature text, `behavior_classes.json`, which the crate writes under `out_dir` itself, the two counts the summary records, the plan read-back checks the font against, and with `ship` the shipped order and each configuration's label context, which `ship` hands the shipped-order walks (`ShippedOrder`); and then the compile of Regular and Bold with the rune feature text, in memory, which writes `Senior-Regular.otf`, `BOLD_FONT` and the `.fea` sidecar (`FEA_FILE`) under `out_dir` (`compile_exec`). The shipped order and the plan come through pipes as bytes (`emit_exec.run`), and the contexts in the answer. The `[t] glyph_chain` line follows the crate's own `[t]` lines (`glyph_chain_exec.run`, the emission's `[t] emission` and the compile's `[t] compile_font` among them), with the facing pairs, the kern lookup's rule count and the crate process's resident peak (`rss_token`). Then `kern.tsv` is written from the crate's text, before the emission's refusal is raised (`emit_exec.raise_refusal`: `emit_gpos.KernPlanError` when a kern record would move a join, `emit_gsub.EmitError` when the emission refuses the tables), so a refused emission leaves it written and writes nothing else, then the shipped order is handed on, and then the compile's refusal is raised (`compile_exec.FontCompileError`), which writes no font. Then come read-back of both fonts against the plan in the build crate (`readback_exec.verify`, handed the plan's bytes as the emission piped them) and against the build's intent for the font's glyphs, advances, cmap and GDEF glyph classes (`font_intent.senior`, from the glyph records the chain minted, the glyph files as `font_intent.load_sources` reads them and the runes' code points, never the font), which also holds the glyph-facts sidecar to the compiled font's glyph order and answers the coverage check's message; then `kern-classes.json` (once read-back has passed, so it always describes the font beside it), then `glyph_facts.GlyphFactsError` when the sidecar does not cover the font, then the sidecar the `data-expect` checker reads (`glyph_facts.publish`), each the crate's text, the kerning view's inventory with `inventory` (`kern_inventory.write_inventory`, which keeps a `kern-inventory.json` already stamped for these tables and Manual pages, and otherwise builds it in one `kern-inventory` crate process that settles its witnesses through the kernel, and checks it against the font just compiled), and `pipeline_summary.json`, the crate's fields with the emission's and the compile's among them. It reads the spec and the tables and writes nothing the table-only branch reads; `kern_only_run` runs it alone over the tables on disk into a directory of its own, with no `ship`. The `[t] readback` line carries `readback_tokens` for `commit`, the commit `run` took before the build read its inputs, and the read-back process's resident peak (`rss_token`), and is printed before a failed read-back raises, so a build that falls through the headroom floor still records its figures. A font, plan or request the binary refuses raises `readback_exec.ReadbackRunError`, and a binary that gives no answer `build_exec.RunError`, once `readback_summary.json` holds `readback_exec.failure_summary` in place of any earlier summary and before anything else after the compile is written."""
     console.phase("glyph_chain")
     start = time.perf_counter()
+    font_path = out_dir / "Senior-Regular.otf"
+    bold_path = out_dir / BOLD_FONT
     emit = emit_exec.emit_field(
-        sources.midword_glyphs(),
+        None,
         outputs={"behavior_classes": str(out_dir / BEHAVIOR_CLASSES_JSON)},
-        answered=("cursive", "kern"),
+        answered=(),
         contexts=ship is not None,
     )
     ran = crate_glyph_chain(
@@ -1401,10 +1408,11 @@ def _run_glyph_chain(
         ready=ready,
         timings=True,
         emit=emit,
-        piped=("substitution", "emitted_order", "plan") if ship is not None else ("substitution", "plan"),
+        compile=compile_exec.chain_field(font_path, bold_path, out_dir / FEA_FILE),
+        piped=("emitted_order", "plan") if ship is not None else ("plan",),
     )
-    chain, emission = ran.chain, ran.emission
-    assert emission is not None
+    chain, emission, compiled = ran.chain, ran.emission, ran.compiled
+    assert emission is not None and compiled is not None
     groups = chain.glyphs
     cell_glyphs = groups["cells"]
     tokens = [f"facing_pairs={chain.summary['kern_facing_pairs']}", f"kern_rules={emission.kern_rules}"]
@@ -1418,12 +1426,14 @@ def _run_glyph_chain(
     if ship is not None:
         contexts = {config: text.encode() for config, text in emission.contexts.items()}
         ship(ShippedOrder(piped.pop("emitted_order"), contexts))
-    fea = compile_font.RuneFea(
-        piped.pop("substitution").decode(), emission.texts["cursive"], emission.texts["kern"]
-    )
+    compile_exec.raise_refusal(compiled)
+    (out_dir / LAYOUT_BASE_LEFTOVER).unlink(missing_ok=True)
+    assert compiled.compiled is not None
+    for warning in compiled.compiled.warnings:
+        console.say(f"[warn] the feature text: {warning}")
     plan_bytes = piped.pop("plan")
 
-    console.phase("compile_font")
+    console.phase("font_intent")
     start = time.perf_counter()
     all_glyphs = {
         **cell_glyphs,
@@ -1433,27 +1443,13 @@ def _run_glyph_chain(
         **groups["variation"],
         **groups["dots"],
     }
-    bold_path = out_dir / BOLD_FONT
     intent = font_intent.senior(
-        all_glyphs.values(), sources, {name: rune.codepoint for name, rune in spec.runes.items()}
+        all_glyphs.values(),
+        font_intent.load_sources(),
+        {name: rune.codepoint for name, rune in spec.runes.items()},
     )
-    built = compile_font.build_senior(
-        all_glyphs,
-        fea,
-        out_dir / "Senior-Regular.otf",
-        sources=sources,
-        variation_sequences=chain.variation_sequences,
-        bold_path=bold_path,
-        fea_path=out_dir / FEA_FILE,
-        reuse_layout=reuse_layout,
-    )
-    del all_glyphs, fea
-    font_path = built.path
-    console.timing(
-        "compile_font",
-        time.perf_counter() - start,
-        f"layout={'reused' if built.layout_reused else 'compiled'}",
-    )
+    del all_glyphs
+    console.timing("font_intent", time.perf_counter() - start)
 
     console.phase("readback")
     start = time.perf_counter()
@@ -1848,8 +1844,8 @@ def full_run(
         gates.join()
     except (
         SystemExit,
-        compile_font.GroupTooLargeError,
-        compile_font.FontSourceError,
+        compile_exec.FontCompileError,
+        font_intent.FontSourceError,
         readback.ReadbackError,
         readback_exec.ReadbackRunError,
         emit_gsub.EmitError,
@@ -1892,8 +1888,11 @@ def full_run(
 
 
 def failure_text(error: BaseException) -> str:
-    """The text a run records on its check line and exits with for `error`: for the build crate's refusal of its input or of a stage (`glyph_chain_exec.GlyphChainError`, the binary's exit 1 with its message) or of the compiled font read-back reads (`readback_exec.ReadbackRunError`), the class's name and the message, in the form `run_build_gates._recording_failure` gives an exception no handler catches; for any other failure, its own message."""
-    if isinstance(error, (glyph_chain_exec.GlyphChainError, readback_exec.ReadbackRunError)):
+    """The text a run records on its check line and exits with for `error`: for the build crate's refusal of its input or of a stage (`glyph_chain_exec.GlyphChainError`, the binary's exit 1 with its message), of the compile (`compile_exec.FontCompileError`) or of the compiled font read-back reads (`readback_exec.ReadbackRunError`), the class's name and the message, in the form `run_build_gates._recording_failure` gives an exception no handler catches; for any other failure, its own message."""
+    if isinstance(
+        error,
+        (glyph_chain_exec.GlyphChainError, compile_exec.FontCompileError, readback_exec.ReadbackRunError),
+    ):
         return f"{type(error).__name__}: {error}"
     return str(error)
 
@@ -1927,7 +1926,7 @@ def _publish_kern_only(staging: Path, summary: dict) -> dict:
 def kern_only_run(*, started: float) -> None:
     """Run `python -m engine.pipeline.run_build --kern-only`: recompile the font over the tables on disk after an edit that moved only runes' `kern` blocks or the font's non-Quikscript data (`artifact_cycle.kern_only_rebuild`, `fingerprint.font_data_lines`). A kern block reaches no table (the spec dump leaves it out), no settlement and no review unit, and the font data reaches only the glyphs and features no Quikscript text reaches, so this runs the glyph chain alone (`_run_glyph_chain`): the kern stage, the defect gates at the kerned offsets, the emission, the compile and read-back, which give `kern.tsv`, `kern-classes.json`, the glyph-facts sidecar (`glyph_facts.FILE_NAME`), `behavior_classes.json`, Senior-Regular.otf, Senior-Bold.otf and `pipeline_summary.json`. It builds no kern inventory: `kern-inventory.json` depends on no `kern` block (`kern_inventory`), and the staged publish moves only the files the chain wrote, so the build's inventory stays in place. The string replay, the witness stage, the shipped-order walk and the Manual-pin gate do not run: their summaries stand beside the new font. Once the refusals below have passed, the build crate's binary is built (`build_exec.ensure_built`) before the chain starts.
 
-    It stands on the Stage A record, which it carries forward and never writes. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`artifact_cycle.stage_a_current`): a run writes that record only once its gates pass, and every run that rewrites the gate summaries deletes it first, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red rerun's, and only a full build can say. It also reads the build a `--gates-only` pass reads and refuses the same way (`run_build_gates.gates_only_base`), and refuses when the Manual-pin summary does not read. The matching record is also what lets the chain take GDEF and GSUB, which no kern block reaches, from the font under `OUT_DIR` instead of compiling them (`compile_font.build_senior`'s `reuse_layout`): that font's layout base is keyed on everything those tables follow from but this repository's code, and the record shows the code is the code that compiled it. When the base's key is not this compile's, as after a font-data edit that changes the glyph order or a Latin feature, the chain compiles everything.
+    It stands on the Stage A record, which it carries forward and never writes. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`artifact_cycle.stage_a_current`): a run writes that record only once its gates pass, and every run that rewrites the gate summaries deletes it first, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red rerun's, and only a full build can say. It also reads the build a `--gates-only` pass reads and refuses the same way (`run_build_gates.gates_only_base`), and refuses when the Manual-pin summary does not read. The chain compiles the font whole, its layout among it, as a build's does.
 
     The glyph chain runs into `kern_only_staging()`, and its files replace the build's only once read-back has passed (`_publish_kern_only`). So a kern error, an emission or compile error, a read-back divergence, a sidecar that does not cover the font, or the build crate's refusal of a stage (`glyph_chain_exec.GlyphChainError`) or of the compiled font (`readback_exec.ReadbackRunError`) is recorded red, with a message and no traceback, and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. A Stage A input that moves while the pass runs may have reached the staged font, so the pass then publishes nothing and stops red. Once published, the gate is evaluated over the new summary and the standing Manual-pin summary; run_build's green is recorded only when no input but kern lines and font-data lines moved since the last green (`artifact_cycle.kern_only_rebuild`), and otherwise the pass says which input kept it from recording one. It lives here, inside the tables' stamp like `full_run`, because it writes build artifacts.
     """
@@ -1986,14 +1985,13 @@ def kern_only_run(*, started: float) -> None:
             head_commit(),
             inputs,
             tables_dir=OUT_DIR,
-            reuse_layout=OUT_DIR / "Senior-Regular.otf",
         )
     except (
         kern.KernError,
         kern.KernInternalError,
         emit_gpos.KernPlanError,
-        compile_font.GroupTooLargeError,
-        compile_font.FontSourceError,
+        compile_exec.FontCompileError,
+        font_intent.FontSourceError,
         readback.ReadbackError,
         readback_exec.ReadbackRunError,
         emit_gsub.EmitError,
@@ -2050,7 +2048,7 @@ def cli() -> None:
     refusal = spec_load.small_alphabet_refusal("run_build")
     if refusal is not None:
         raise SystemExit(refusal)
-    # The batch's large live heap is mostly acyclic, so the collector stays frozen and off; the glyph chain's feaLib and fontTools cycles are the exception, which `run` frees with one collect (`_collect_glyph_chain`). A `--kern-only` pass makes none: it ends once it has published the chain's files, so a collect would only delay that.
+    # The batch's large live heap is mostly acyclic, so the collector stays frozen and off; the glyph chain's cyclic garbage is the exception, which `run` frees with one collect (`_collect_glyph_chain`). A `--kern-only` pass makes none: it ends once it has published the chain's files, so a collect would only delay that.
     gc.freeze()
     gc.disable()
     run_build_gates._run_cli()

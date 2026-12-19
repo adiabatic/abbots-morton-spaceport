@@ -845,20 +845,20 @@ def test_two_children_at_once_never_splice_a_line(capsys, tmp_path):
 
 
 def test_two_phases_open_at_once_close_by_their_own_timing_lines_in_either_order(capsys):
-    """run_build's two branches open phases concurrently (the glyph chain's `compile_font` and the table-only branch's `replay_strings`), and either may close first. Each `[t]` line closes only the phase with its label."""
+    """run_build's two branches open phases concurrently (the glyph chain's `kern_inventory` and the table-only branch's `replay_strings`), and either may close first. Each `[t]` line closes only the phase with its label."""
     clock = _Clock()
     cycle_console = _cycle_console(clock)
     cycle_console.step_start("build", ["true"], "")
     cycle_console.child_line("build", console.STDOUT, "[phase] replay_strings")
-    cycle_console.child_line("build", console.STDOUT, "[phase] compile_font")
+    cycle_console.child_line("build", console.STDOUT, "[phase] kern_inventory")
     clock.advance(10)
-    cycle_console.child_line("build", console.STDOUT, "[t] compile_font 10.0s")
+    cycle_console.child_line("build", console.STDOUT, "[t] kern_inventory 10.0s")
     clock.advance(16)
     cycle_console.child_line("build", console.STDOUT, "[t] replay_strings 26.0s")
     assert _bodies(capsys.readouterr().out, "build") == [
         "phase replay_strings",
-        "phase compile_font",
-        "phase compile_font done 10.0s",
+        "phase kern_inventory",
+        "phase kern_inventory done 10.0s",
         "phase replay_strings done 26.0s",
     ]
     cycle_console.child_line("build", console.STDOUT, "[phase] rule_witnesses")

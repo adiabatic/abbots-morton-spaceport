@@ -622,13 +622,6 @@ class TestTheGroups:
     def test_a_group_the_stage_cannot_use_is_refused(self, tmp_path, groups, message):
         assert message in load_error(tmp_path, punctuation=with_groups(groups))
 
-    def test_the_font_assembly_reads_a_glyph_file_with_groups(self, tmp_path):
-        from engine.pipeline import font_assembly
-
-        path = tmp_path / "punctuation.yaml"
-        path.write_text(with_groups(BOTH))
-        assert "period.prop" in font_assembly.load_glyph_data(path)["glyphs"]
-
     def test_a_group_moves_the_kern_line_and_no_data_line(self, tmp_path):
         root = tmp_path / "repo"
         (root / "glyph_data" / "runes").mkdir(parents=True)

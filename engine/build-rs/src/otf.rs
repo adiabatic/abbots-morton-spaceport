@@ -1,6 +1,6 @@
 //! The font reader read-back ([`crate::readback`]) parses a compiled font with: a thin adapter over read-fonts, which reads the table directory, the GSUB, GPOS and GDEF tables, the cmap, `maxp`, `hhea`, `hmtx` and `OS/2`'s `usMaxContext`, into the decoded tables read-back compares with the plan; [`crate::cff`] reads the glyph order and the outlines. It shares nothing with the font compile, so read-back stays an independent check of what the compile wrote.
 //!
-//! The reader reads the tables the font compile writes and the lookups feaLib writes for the Latin features beside the runes, and refuses, with a message naming it, a table a shaper would read otherwise than the reader does, rather than guess how the shaper would take it. read-fonts reads a table's fixed header when it reads the table and any other field when asked for it, a field past the table's data as 0 and an array past it as empty, so the adapter holds every table it reads whole ([`whole`]), follows an offset only when it is not NULL and lies inside its data ([`follow`]), and checks the format word of a subtable type of one format, which read-fonts does not read ([`format_one`]). Nothing is expanded before its count is bounded by the glyph order or by the table's own bytes.
+//! The reader reads the tables the font compile writes and the lookups the feature compiler writes for the Latin features beside the runes, and refuses, with a message naming it, a table a shaper would read otherwise than the reader does, rather than guess how the shaper would take it. read-fonts reads a table's fixed header when it reads the table and any other field when asked for it, a field past the table's data as 0 and an array past it as empty, so the adapter holds every table it reads whole ([`whole`]), follows an offset only when it is not NULL and lies inside its data ([`follow`]), and checks the format word of a subtable type of one format, which read-fonts does not read ([`format_one`]). Nothing is expanded before its count is bounded by the glyph order or by the table's own bytes.
 //!
 //! A table the compile writes is sorted where a shaper searches it, holds each key once, and names no glyph past the glyph order; a shaper that rejects a part of a table drops it or the whole table, and one that meets a key twice applies the first. So the reader refuses, in the tables it reads:
 //!
@@ -143,10 +143,10 @@ pub fn tag_text(tag: [u8; 4]) -> String {
     tag.iter().map(|byte| char::from(*byte)).collect()
 }
 
-/// The tables the font compiles write into a Senior, the only tables a font read-back reads may hold: the Python compile's (fontTools writes `ltag` beside the name table) and the Rust compile's (`engine/build-rs/src/font_tables.rs`), the layout tables of either present only when the feature text gives them. A shaper reads some tables it does not find here, `morx` and `mort` among them, in place of GSUB and GPOS, so a table outside the list is refused rather than passed over.
-pub const COMPILED_TABLES: [&[u8; 4]; 14] = [
+/// The tables the font compile writes into a Senior ([`crate::font_tables`]), the only tables a font read-back reads may hold, the layout tables present only when the feature text gives them. A shaper reads some tables it does not find here, `morx` and `mort` among them, in place of GSUB and GPOS, so a table outside the list is refused rather than passed over.
+pub const COMPILED_TABLES: [&[u8; 4]; 13] = [
     b"CFF ", b"GDEF", b"GPOS", b"GSUB", b"OS/2", b"cmap", b"gasp", b"head", b"hhea", b"hmtx",
-    b"ltag", b"maxp", b"name", b"post",
+    b"maxp", b"name", b"post",
 ];
 
 /// A font's table directory: its tags among [`COMPILED_TABLES`] and in ascending order, and every table past the directory and inside the file.

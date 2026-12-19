@@ -1,4 +1,4 @@
-//! The `CFF ` table writer: one name-keyed CFF 1 font (Adobe Technical Note #5176, "The Compact Font Format Specification") whose glyphs are rectilinear polygons, with Type 2 charstrings (Technical Note #5177) of six operators: `rmoveto`, `hmoveto`, `vmoveto`, `hlineto`, `vlineto` and `endchar`. No curves, hints, subroutines, CID keys, FDArray or custom encoding: what `font_assembly.build_font` asks of fontTools' `FontBuilder.setupCFF` and `T2CharStringPen`, and no more.
+//! The `CFF ` table writer: one name-keyed CFF 1 font (Adobe Technical Note #5176, "The Compact Font Format Specification") whose glyphs are rectilinear polygons, with Type 2 charstrings (Technical Note #5177) of six operators: `rmoveto`, `hmoveto`, `vmoveto`, `hlineto`, `vlineto` and `endchar`. No curves, hints, subroutines, CID keys, FDArray or custom encoding: what the font's rectilinear outlines need, and no more.
 //!
 //! # The table
 //!

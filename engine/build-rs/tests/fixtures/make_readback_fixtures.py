@@ -2,17 +2,16 @@
 
 Every font, plan and glyph-facts sidecar is kept once, gzipped, under `fixtures/readback/store/`, named by its sha256; `cases.json` names each case's files by their hashes. A case's `source` is one of two:
 
-- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes, over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (`compile_font.load_font_sources`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them (`font_intent.senior`, kept as JSON in the store), of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types feaLib writes and glyph_data/'s Latin features do not use (`FOREIGN_FEATURES`). The plans are the Python emitters' plans written as the crate's emission writes one (`readback_exec.plan_text`). Only the cases whose name holds `intent` carry an intent; the others read back without one.
+- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes (the Python emitters and the build crate's compile, `compile_exec.build_font`), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them (`font_intent.senior`, kept as JSON in the store), of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the feature compiler writes and glyph_data/'s Latin features do not use (`FOREIGN_FEATURES`), one of them with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the Python emitters' plans written as the crate's emission writes one (`readback_exec.plan_text`). Only the cases whose name holds `intent` carry an intent; the others read back without one.
 - `captured`: a font and a plan this writer keeps as they are and does not build.
 
 Each case carries a `description`, what it is in plain words, and, unless the crate refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; and `checked`, values of the report's `checked`. A case the crate refuses names in `refused` the phrase its refusal holds. The writer writes a built case's description and keeps every case's `expect`; a new case's `expect` is written by hand. The goldens under `golden/readback/` beside `fixtures/` are the crate's own: `<case>.json`, the summary text, and, for a case that asks for the coverage check, `<case>.coverage`, its message as JSON, or `null`; `tests/readback.rs`'s module docs say how they are written again.
 
-Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_readback_fixtures.py` builds the built cases again (the fonts are fontTools' output, so they move with it), keeps the captured ones, and drops the files no case names; write the goldens again after it.
+Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_readback_fixtures.py` builds the built cases again (the fonts are the build crate's output, so they move with it, and the corruptions fontTools' edits of them), keeps the captured ones, and drops the files no case names; write the goldens again after it.
 """
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import dataclasses
 import gzip
@@ -21,7 +20,7 @@ import json
 import struct
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -30,22 +29,21 @@ ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT))
 
 from engine.pipeline import (  # noqa: E402
-    compile_font,
+    compile_exec,
     conform,
     emit_gpos,
     emit_gsub,
     fixtures,
-    font_assembly,
     font_intent,
     geometry,
     glyph_facts,
     kern,
     kernel_exec,
-    pack_gsub,
     readback_exec,
     run_build,
     spec_load,
 )
+from engine.tools import gsub_rules  # noqa: E402
 
 FIXTURES = HERE / "readback"
 STORE = FIXTURES / "store"
@@ -77,25 +75,6 @@ def store(data: bytes, kind: str) -> str:
     return digest
 
 
-@contextlib.contextmanager
-def _latin_features(extra: str) -> Iterator[None]:
-    """Compile `extra` after glyph_data/'s Latin features and ahead of the rune features, where the compile puts the Latin features (`font_assembly.assemble_fea`), with feaLib writing a contextual positioning lookup of no backtrack and no lookahead as GPOS type 7, which it writes as type 8 unless told otherwise."""
-    assemble_fea, compile_features = font_assembly.assemble_fea, compile_font._compile_features
-
-    def assemble(latin: str, quikscript: str | None) -> str | None:
-        return assemble_fea(f"{latin}\n\n{extra}", quikscript)
-
-    def compile_with_gpos7(font, code, tables):
-        font.cfg["fontTools.otlLib.builder:WRITE_GPOS7"] = True
-        return compile_features(font, code, tables)
-
-    font_assembly.assemble_fea, compile_font._compile_features = assemble, compile_with_gpos7
-    try:
-        yield
-    finally:
-        font_assembly.assemble_fea, compile_font._compile_features = assemble_fea, compile_features
-
-
 def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
     """`engine/test_mini_fonts.py`'s `full` fixture, written under `directory`: Regular, Bold and the plan, with the variation sequences, the runes and the build's intent; and Regular compiled again with each of `FOREIGN_FEATURES`' Latin features, as `<name>.otf`."""
     from engine.test_mini_fonts import _kerned_spec
@@ -108,7 +87,8 @@ def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
     variation = fixtures.mint_variation_glyphs(spec, cell_glyphs)
     dots = run_build.namer_dot_glyphs()
-    sources = compile_font.load_font_sources()
+    sources = font_intent.load_sources()
+    glyph_files = compile_exec.font_data()[0]
     eligible = {
         name: copy
         for name, copy in ss10_copies.items()
@@ -122,32 +102,70 @@ def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
         tables,
         glyphs={**cell_glyphs, **bare, **variation.glyphs},
         ss10_copies=ss10_copies,
-        namer_midword=sources.midword_glyphs(),
+        namer_midword=fixtures.midword_glyphs(sources),
     )
     directory.mkdir(parents=True, exist_ok=True)
     fea = gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan)
     glyphs = {**curs_glyphs, **variation.glyphs, **dots}
-    compile_font.build_font(
+    compile_exec.build_font(
         glyphs,
         fea,
         directory / "font.otf",
-        sources=sources,
+        glyph_files=glyph_files,
         variation_sequences=variation.sequences,
         bold_path=directory / "bold.otf",
     )
     for name, extra, _description, _refused in FOREIGN_FEATURES:
-        with _latin_features(extra):
-            compile_font.build_font(
-                {**curs_glyphs, **variation.glyphs, **dots},
-                fea,
-                directory / f"{name}.otf",
-                sources=sources,
-                variation_sequences=variation.sequences,
-            )
+        # The compile writes the Latin features, a blank line and the Quikscript feature code, so a text written ahead of the rune features, a blank line apart, follows the Latin features where glyph_data/'s own would.
+        compile_exec.build_font(
+            {**curs_glyphs, **variation.glyphs, **dots},
+            f"{extra}\n\n{fea}",
+            directory / f"{name}.otf",
+            glyph_files=glyph_files,
+            variation_sequences=variation.sequences,
+        )
+    _as_contextual_positioning(directory / f"{CONTEXTUAL_SOURCE}.otf", directory / f"{CONTEXTUAL_CASE}.otf")
     plan = Plan(gsub_plan, emit_gpos.cursive_registrations(curs_glyphs, spec=spec), kern_plan)
     codepoints = {name: rune.codepoint for name, rune in spec.runes.items()}
     intent = font_intent.senior(glyphs.values(), sources, codepoints)
     return plan, {"variation": variation.sequences, "runes": list(spec.runes), "intent": intent}
+
+
+# The case whose font holds a GPOS contextual lookup (type 7), which the feature compiler writes as chained-context (type 8) for a rule of no backtrack and no lookahead and a Latin feature may still be compiled to elsewhere: `CONTEXTUAL_SOURCE`'s font with those lookups rewritten (`_as_contextual_positioning`).
+CONTEXTUAL_SOURCE = "full-foreign-contextual"
+CONTEXTUAL_CASE = "full-foreign-contextual-gpos7"
+
+
+def _as_contextual_positioning(source: Path, target: Path) -> None:
+    """Write the font at `source` to `target` with each GPOS chained-context lookup whose every subtable is format 3 with no backtrack and no lookahead written as a contextual positioning lookup (GPOS type 7) of the same rules."""
+    from fontTools.ttLib import TTFont
+
+    ot = gsub_rules.ot()
+    font = TTFont(str(source), recalcTimestamp=False)
+    try:
+        rewritten = 0
+        for lookup in font["GPOS"].table.LookupList.Lookup:
+            if lookup.LookupType != 8 or not all(
+                subtable.Format == 3 and not subtable.BacktrackCoverage and not subtable.LookAheadCoverage
+                for subtable in lookup.SubTable
+            ):
+                continue
+            subtables = []
+            for chained in lookup.SubTable:
+                subtable = ot.ContextPos()
+                subtable.Format = 3
+                subtable.Coverage = list(chained.InputCoverage)
+                subtable.GlyphCount = len(subtable.Coverage)
+                subtable.PosLookupRecord = list(chained.PosLookupRecord or [])
+                subtable.PosCount = len(subtable.PosLookupRecord)
+                subtables.append(subtable)
+            lookup.LookupType = 7
+            lookup.SubTable = subtables
+            rewritten += 1
+        assert rewritten, "the source holds no chained-context positioning lookup to rewrite"
+        font.save(str(target))
+    finally:
+        font.close()
 
 
 def build_undispatched(directory: Path) -> tuple[Plan, Any]:
@@ -174,7 +192,7 @@ def _stage(font, plan: Plan, stage: str) -> int:
 
 def _write_format3(font, lookup, sequences) -> None:
     """Replace the chained-context lookup's subtables with one format-3 subtable per rule of `sequences`, input glyph by input glyph in sorted order, each over the rule's own input set and Extension-wrapped when the lookup is an Extension lookup."""
-    ot = pack_gsub._ot()
+    ot = gsub_rules.ot()
 
     def coverage(glyphs):
         table = ot.Coverage()
@@ -256,7 +274,7 @@ def _reordered_settle(font, plan: Plan) -> None:
     lookup = font["GSUB"].table.LookupList.Lookup[_stage(font, plan, "qs_settle")]
     sequences = {
         name: [dataclasses.replace(rule, input=frozenset({name})) for rule in rules]
-        for name, rules in pack_gsub.per_glyph_sequences(lookup).items()
+        for name, rules in gsub_rules.per_glyph_sequences(lookup).items()
     }
     rules = sequences[glyph]
     rules[index], rules[index + 1] = rules[index + 1], rules[index]
@@ -328,7 +346,7 @@ def _settle_on_a_ligature(font, plan: Plan) -> None:
 def _retargeted_nested(font, plan: Plan) -> None:
     """Map the first input glyph of the settlement dispatch's first bucket to another outcome in the lookup its first rule names."""
     lookups = font["GSUB"].table.LookupList.Lookup
-    buckets = pack_gsub.per_glyph_buckets(list(lookups), _stage(font, plan, "qs_settle"))
+    buckets = gsub_rules.per_glyph_buckets(list(lookups), _stage(font, plan, "qs_settle"))
     glyph = sorted(buckets)[0]
     _followers, _nested, rules = buckets[glyph][0]
     inner = _inner(lookups[rules[0].records[0][1]].SubTable[0])
@@ -339,7 +357,7 @@ def _wrapped(lookup, subtable, kind: int):
     """`subtable`, of lookup type `kind`, as `lookup` holds one: Extension-wrapped in an Extension lookup."""
     if lookup.LookupType != 7:
         return subtable
-    wrapper = pack_gsub._ot().ExtensionSubst()
+    wrapper = gsub_rules.ot().ExtensionSubst()
     wrapper.Format = 1
     wrapper.ExtensionLookupType = kind
     wrapper.ExtSubTable = subtable
@@ -354,7 +372,7 @@ def _two_single_subtables(font, _plan: Plan) -> None:
     """Put ahead of the ss10 input substitution's subtable one that maps its first glyph to itself, which a shaper applies in its place, so under ss10 that letter stays in the join pipeline."""
     lookup = _ss10_input(font)
     glyph = min(_inner(lookup.SubTable[0]).mapping, key=font.getGlyphID)
-    shadow = pack_gsub._ot().SingleSubst()
+    shadow = gsub_rules.ot().SingleSubst()
     shadow.mapping = {glyph: glyph}
     lookup.SubTable.insert(0, _wrapped(lookup, shadow, 1))
     lookup.SubTableCount = len(lookup.SubTable)
@@ -362,7 +380,7 @@ def _two_single_subtables(font, _plan: Plan) -> None:
 
 def _two_ligature_subtables(font, plan: Plan) -> None:
     """Put after the plain formation lookup's subtable a second that forms the first glyph's first ligature as another glyph, which a shaper never reaches."""
-    ot = pack_gsub._ot()
+    ot = gsub_rules.ot()
     lookup = font["GSUB"].table.LookupList.Lookup[_stage(font, plan, "qs_formation")]
     sets = _inner(lookup.SubTable[0]).ligatures
     first = min(sets, key=font.getGlyphID)
@@ -378,7 +396,7 @@ def _two_ligature_subtables(font, plan: Plan) -> None:
 
 def _ligature_prefix_first(font, plan: Plan) -> None:
     """List, after the plain formation lookup's first ligature, one whose components extend its own, which a shaper, forming the first ligature of the set that matches, never forms."""
-    ot = pack_gsub._ot()
+    ot = gsub_rules.ot()
     lookup = font["GSUB"].table.LookupList.Lookup[_stage(font, plan, "qs_formation")]
     sets = _inner(lookup.SubTable[0]).ligatures
     first = min(sets, key=font.getGlyphID)
@@ -539,14 +557,14 @@ def _base_as_mark(font, _plan: Plan) -> None:
 
 def _mark_attachment_class(font, _plan: Plan) -> None:
     """Give uni0301 mark attachment class 1 in GDEF."""
-    definition = pack_gsub._ot().MarkAttachClassDef()
+    definition = gsub_rules.ot().MarkAttachClassDef()
     definition.classDefs = {"uni0301": 1}
     font["GDEF"].table.MarkAttachClassDef = definition
 
 
 def _mark_glyph_set(font, _plan: Plan) -> None:
     """Add a mark glyph set holding uni0301 to GDEF, as version 1.2."""
-    ot = pack_gsub._ot()
+    ot = gsub_rules.ot()
     coverage = ot.Coverage()
     coverage.glyphs = ["uni0301"]
     sets = ot.MarkGlyphSetsDef()
@@ -565,7 +583,7 @@ def _gdef_dropped(font, _plan: Plan) -> None:
 
 def _ligature_carets(font, _plan: Plan) -> None:
     """Give qsPea a ligature caret in GDEF."""
-    ot = pack_gsub._ot()
+    ot = gsub_rules.ot()
     caret = ot.CaretValue()
     caret.Format = 1
     caret.Coordinate = 100
@@ -708,7 +726,7 @@ BYTE_CORRUPTIONS: tuple[tuple[str, str, Callable[[bytes], bytes]], ...] = (
     ("full-intent-long-metrics", "full", _long_metrics_cut),
 )
 
-# The Latin features `build_full` compiles `full` again with: each case, its feature text, its description, and the phrase the crate's refusal holds when it refuses the font. The first two hold a GSUB multiple substitution and contextual lookup and a GPOS contextual lookup, which feaLib writes for a context of no backtrack and no lookahead (`_latin_features`), the first over Latin glyphs alone and the second over rune glyphs; the rest hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order.
+# The Latin features `build_full` compiles `full` again with: each case, its feature text, its description, and the phrase the crate's refusal holds when it refuses the font. The first two hold a GSUB multiple substitution and contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the rest hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order.
 FOREIGN_FEATURES: tuple[tuple[str, str, str, str | None], ...] = (
     (
         "full-foreign-contextual",
@@ -772,7 +790,7 @@ feature kern {
 feature ccmp {
     lookup readback_fixture_split;
 } ccmp;""",
-        "full with a Latin ligature lookup of three Extension subtables, each covering the first glyph `a`, the longest ligature first, as feaLib writes a set split for size: it reads.",
+        "full with a Latin ligature lookup of three Extension subtables, each covering the first glyph `a`, the longest ligature first, as a feature compiler writes a set split for size: it reads.",
         None,
     ),
     (
@@ -842,6 +860,7 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
         fonts[name] = store(corrupt(plans["undispatched"]).text().encode(), "json")
     for name, _extra, _description, _refused in FOREIGN_FEATURES:
         fonts[name] = store((full_dir / f"{name}.otf").read_bytes(), "otf")
+    fonts[CONTEXTUAL_CASE] = store((full_dir / f"{CONTEXTUAL_CASE}.otf").read_bytes(), "otf")
     facts = sorted(
         name for name in TTFont(str(full_dir / "font.otf")).getGlyphOrder() if name.startswith("qs")
     )
@@ -983,6 +1002,15 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
                 refused=refused,
             )
         )
+    cases.append(
+        case(
+            CONTEXTUAL_CASE,
+            f"{CONTEXTUAL_SOURCE} with its GPOS contextual lookup, which the feature compiler writes as chained-context (type 8) for a rule of no backtrack and no lookahead, rewritten as contextual positioning (type 7): it reads as the chained lookup does.",
+            fonts[CONTEXTUAL_CASE],
+            fonts["full/plan"],
+            variation_sequences=variation,
+        )
+    )
     return cases
 
 

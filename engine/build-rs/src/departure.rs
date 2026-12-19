@@ -1,4 +1,4 @@
-//! Departure Mono (`reference/DepartureMono-Regular.otf`) as Mono takes it: its glyphs, sampled onto the pixel grid as `engine/pipeline/departure_mono_import.py` samples them, its code points, and its GDEF, GSUB and GPOS with every glyph id remapped from Departure Mono's glyph order to Mono's, as the Python compile gets them by copying the tables fontTools reads by glyph name (`font_assembly.build_font`). [`crate::assembly`] draws the glyphs and [`crate::compile`] writes the tables.
+//! Departure Mono (`reference/DepartureMono-Regular.otf`) as Mono takes it: its glyphs, sampled onto the pixel grid ([`sample`]), its code points, and its GDEF, GSUB and GPOS with every glyph id remapped from Departure Mono's glyph order to Mono's, glyph name by glyph name. [`crate::assembly`] draws the glyphs and [`crate::compile`] writes the tables.
 //!
 //! # The glyphs
 //!
@@ -6,7 +6,7 @@
 //!
 //! # The remap
 //!
-//! read-fonts reads the three tables and write-fonts holds them as owned tables, in which each glyph id is replaced by the id of the glyph of the same name in Mono's glyph order (`.notdef` 0), and each Coverage is written over its glyphs in ascending order, the arrays it indexes (substitutes, alternate and ligature sets, rule sets, mark and base records) taken into the same order, in the format fontTools writes ([`crate::pack_gsub::coverage`]); a ClassDef is written over its glyphs' classes the same way ([`crate::pack_gsub::class_def`]), and a single substitution in format 1 when one delta maps every glyph, as fontTools picks. Everything else is kept as Departure Mono holds it: the script, language-system and feature records, every lookup's type, flag and mark filtering set in order, each subtable's place, the order of the ligatures in a set and of the rules in a rule set, the mark classes and every anchor. fontTools, writing the tables by glyph name in Mono's order, keeps each Coverage in Departure Mono's order instead, as a format-2 Coverage whose ranges start at coverage indexes out of order (which OTS refuses); a shaper reads the same mapping from both. `usMaxContext` is what the remapped tables give ([`crate::layout::max_context`]), where the Python compile, copying the tables without computing it, leaves 0.
+//! read-fonts reads the three tables and write-fonts holds them as owned tables, in which each glyph id is replaced by the id of the glyph of the same name in Mono's glyph order (`.notdef` 0), and each Coverage is written over its glyphs in ascending order, the arrays it indexes (substitutes, alternate and ligature sets, rule sets, mark and base records) taken into the same order, in the format fontTools writes ([`crate::pack_gsub::coverage`]); a ClassDef is written over its glyphs' classes the same way ([`crate::pack_gsub::class_def`]), and a single substitution in format 1 when one delta maps every glyph, as fontTools picks. Everything else is kept as Departure Mono holds it: the script, language-system and feature records, every lookup's type, flag and mark filtering set in order, each subtable's place, the order of the ligatures in a set and of the rules in a rule set, the mark classes and every anchor. Each Coverage is in Mono's glyph order, as the OpenType Sanitizer requires. `usMaxContext` is what the remapped tables give ([`crate::layout::max_context`]).
 //!
 //! # Holding the remap to its source
 //!
@@ -40,9 +40,9 @@ use write_fonts::types::{GlyphId16, Tag};
 use crate::font_tables::Layout;
 use crate::pack_gsub;
 
-/// A pixel of Departure Mono's grid in font units (`departure_mono_import.PIXEL_SIZE`).
+/// A pixel of Departure Mono's grid in font units.
 pub const PIXEL: i64 = 50;
-/// The cells of a Departure Mono glyph's advance (`departure_mono_import.CELL_COUNT`).
+/// The cells of a Departure Mono glyph's advance.
 pub const CELLS: i64 = 7;
 /// The advance's width in font units, past which a contour point lies outside it.
 const CELL_WIDTH: f64 = (CELLS * PIXEL) as f64;
@@ -74,7 +74,7 @@ pub struct Departure {
     data: Vec<u8>,
 }
 
-/// The contours a charstring draws, as `departure_mono_import.extract_contours` takes them from a recording pen.
+/// The contours a charstring draws, each the points of its moves and lines in order.
 #[derive(Default)]
 struct Contours {
     done: Vec<Vec<(f64, f64)>>,
@@ -102,7 +102,7 @@ impl CommandSink for Contours {
     }
 }
 
-/// `departure_mono_import.point_in_polygon`: whether a ray from the point crosses the polygon's edges an odd number of times.
+/// Whether a ray from the point crosses the polygon's edges an odd number of times.
 fn point_in_polygon(x: f64, y: f64, polygon: &[(f64, f64)]) -> bool {
     let mut inside = false;
     let mut j = polygon.len().wrapping_sub(1);
@@ -130,7 +130,7 @@ fn python_bool(value: bool) -> &'static str {
     if value { "True" } else { "False" }
 }
 
-/// `departure_mono_import._glyph_def_from_contours`: the glyph's rows and `y_offset` sampled on the grid of `pixel` units (the module docs).
+/// The glyph's rows and `y_offset` sampled on the grid of `pixel` units (the module docs).
 fn sample(
     name: &str,
     contours: &[Vec<(f64, f64)>],
@@ -2134,7 +2134,7 @@ mod tests {
         );
     }
 
-    /// `departure_mono_import`'s sampling: a filled cell is one whose center lies inside the contours, the bottom row's pixel row is the `y_offset`, and a cell whose inset points disagree with its center is refused, as is a point outside the seven cells.
+    /// The sampling: a filled cell is one whose center lies inside the contours, the bottom row's pixel row is the `y_offset`, and a cell whose inset points disagree with its center is refused, as is a point outside the seven cells.
     #[test]
     fn a_glyph_is_sampled_on_the_pixel_grid() {
         let square =

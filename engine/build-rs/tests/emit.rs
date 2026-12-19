@@ -533,3 +533,192 @@ fn a_refused_emit_exits_1_with_its_message() {
         assert!(stderr.contains(expected), "{field}: {stderr}");
     }
 }
+
+/// The glyph files a request's `compile` names in the tests below, written under `directory`: the compile fixture's metadata, the letters `A` and `a`, which the namer dot's mid-word glyphs come to, and the `period` kern glyph the `letters` fixture kerns; with the glyph-name map that names `period`. Returns the request's `compile` with its outputs under `directory`.
+fn compile_field(directory: &Path) -> Value {
+    let data = directory.join("glyph_data");
+    std::fs::create_dir_all(&data).expect("makeable");
+    std::fs::copy(
+        manifest("tests/fixtures/compile/glyph_data/metadata.yaml"),
+        data.join("metadata.yaml"),
+    )
+    .expect("copyable");
+    std::fs::write(
+        data.join("letters.yaml"),
+        "glyphs:\n  A.prop:\n    bitmap: [\" # \", \"# #\", \"###\", \"# #\"]\n  a.prop:\n    bitmap: [\"## \", \"###\"]\n  period.prop:\n    bitmap: [\"#\"]\n",
+    )
+    .expect("writable");
+    std::fs::write(directory.join("names.yaml"), "period: 0x002E\n").expect("writable");
+    let path = |name: &Path| name.to_str().expect("Unicode").to_owned();
+    json!({
+        "glyph_files": [path(&data.join("letters.yaml")), path(&data.join("metadata.yaml"))],
+        "glyph_names": path(&directory.join("names.yaml")),
+        "outputs": {
+            "regular": path(&directory.join("chain-Regular.otf")),
+            "bold": path(&directory.join("chain-Bold.otf")),
+        },
+        "fea": path(&directory.join("chain.fea")),
+    })
+}
+
+/// The glyphs of a compile request from a chain's answer: its groups but `realized`, a later group's glyph replacing an earlier one's under the same cell in that cell's place.
+fn compiled_glyphs(answer: &Value) -> Vec<Value> {
+    let mut glyphs: Vec<(Value, Value)> = Vec::new();
+    for group in ["cells", "bare", "copies", "cosmetic", "variation", "dots"] {
+        for item in answer["glyphs"][group].as_array().expect("a list") {
+            let record = &item["record"];
+            let glyph = json!({
+                "name": record["name"],
+                "bitmap": record["bitmap"],
+                "y_offset": record["y_offset"],
+                "advance_width": record["advance_width"],
+            });
+            match glyphs.iter_mut().find(|(cell, _)| *cell == item["cell"]) {
+                Some((_, held)) => *held = glyph,
+                None => glyphs.push((item["cell"].clone(), glyph)),
+            }
+        }
+    }
+    glyphs.into_iter().map(|(_, glyph)| glyph).collect()
+}
+
+/// A request's `compile` compiles Senior, Regular and Bold, in the chain's own process from the glyphs it minted and the texts it emitted, and writes the fonts and the feature file a compile request over the same glyphs, glyph files and emitted texts writes, byte for byte; an `emit.midword` of null takes the mid-word glyphs those glyph files give.
+#[test]
+fn the_chain_compiles_senior_as_a_compile_request_does() {
+    let directory = LETTERS.build("compile-in-chain", &no_edit);
+    let mut request = LETTERS.request(&directory);
+    request["emit"]["midword"] = Value::Null;
+    request["compile"] = compile_field(&directory);
+    let output = run(&directory, &request, &["--timings"]);
+    let answer = answer(&output);
+    let stages: Vec<String> = text(&output.stderr)
+        .lines()
+        .map(|line| line.split(' ').nth(1).expect("a stage").to_owned())
+        .collect();
+    assert_eq!(
+        &stages[5..],
+        ["emission", "compile_font", "glyph_chain_total"]
+    );
+    let fonts = answer["compile"]["fonts"].as_array().expect("a list");
+    assert_eq!(
+        fonts
+            .iter()
+            .map(|font| font["style"].as_str().expect("a style"))
+            .collect::<Vec<_>>(),
+        ["Regular", "Bold"]
+    );
+    assert_eq!(answer["compile"]["warnings"], json!([]));
+    let substitution = read(&directory.join("substitution.fea"));
+    assert!(
+        substitution.contains("@qs_namer_midword = [A a];"),
+        "{substitution}"
+    );
+
+    let kern = read(&directory.join("kern.fea"));
+    let path = |name: &str| directory.join(name).to_str().expect("Unicode").to_owned();
+    let field = &request["compile"];
+    let alone = json!({
+        "format": "ams-compile-request/1",
+        "variant": "senior",
+        "glyphs": compiled_glyphs(&answer),
+        "variation_sequences": answer["variation_sequences"],
+        "glyph_files": field["glyph_files"],
+        "glyph_names": field["glyph_names"],
+        "layout": {"compile": {
+            "features": {
+                "substitution": path("substitution.fea"),
+                "cursive": path("cursive.fea"),
+                "kern": if kern.is_empty() { Value::Null } else { json!(path("kern.fea")) },
+            },
+            "fea": path("alone.fea"),
+        }},
+        "outputs": {"regular": path("alone-Regular.otf"), "bold": path("alone-Bold.otf")},
+    });
+    std::fs::write(directory.join("alone.json"), alone.to_string()).expect("writable");
+    let compiled = Command::new(BUILD)
+        .arg("compile")
+        .arg(directory.join("alone.json"))
+        .output()
+        .expect("the binary this crate just built runs");
+    assert!(compiled.status.success(), "{}", text(&compiled.stderr));
+    for (chain, alone) in [
+        ("chain-Regular.otf", "alone-Regular.otf"),
+        ("chain-Bold.otf", "alone-Bold.otf"),
+        ("chain.fea", "alone.fea"),
+    ] {
+        let made = std::fs::read(directory.join(chain)).expect("written");
+        assert!(!made.is_empty(), "{chain}");
+        assert!(
+            made == std::fs::read(directory.join(alone)).expect("written"),
+            "{chain} differs from {alone}"
+        );
+    }
+}
+
+/// A compile the emission's refusal stops answers a null `compile` and writes no font; one the compile itself refuses answers its message and writes no font either, the chain's own files and the emitted texts written as before.
+#[test]
+fn a_compile_that_cannot_run_or_refuses_writes_no_font() {
+    let refused_emission = LETTERS.build("compile-after-refused-emission", &no_edit);
+    let mut request = LETTERS.request_with(&refused_emission, LETTERS_WHOLE_EXTRAS);
+    request["compile"] = compile_field(&refused_emission);
+    let answer_refused = answer(&run(&refused_emission, &request, &[]));
+    assert_eq!(answer_refused["emission"]["refused"][0], "KernPlanError");
+    assert_eq!(answer_refused["compile"], Value::Null);
+    assert!(!refused_emission.join("chain-Regular.otf").exists());
+
+    let directory = LETTERS.build("compile-refused", &no_edit);
+    let mut request = LETTERS.request(&directory);
+    request["compile"] = compile_field(&directory);
+    // A mid-word glyph no glyph file draws reaches the feature text, and the feature compiler refuses the class that names it.
+    request["emit"]["midword"] = json!(["eacute"]);
+    let answer = answer(&run(&directory, &request, &[]));
+    let message = answer["compile"]["refused"].as_str().expect("a refusal");
+    assert!(message.contains("eacute"), "{message}");
+    for file in ["chain-Regular.otf", "chain-Bold.otf", "chain.fea"] {
+        assert!(!directory.join(file).exists(), "{file}");
+    }
+    assert!(directory.join("plan.json").exists());
+}
+
+/// An edit of a request.
+type RequestEdit = dyn Fn(&mut Value);
+
+/// A `compile` the writer never writes exits 1 with its message: one beside no emission, a path another output names, and a null `emit.midword` with no glyph files to take the mid-word glyphs from.
+#[test]
+fn a_refused_compile_field_exits_1_with_its_message() {
+    let directory = LETTERS.build("refused-compile", &no_edit);
+    let cases: [(&RequestEdit, &str); 4] = [
+        (
+            &|request| request["emit"] = Value::Null,
+            "compile is not null, and the request asks for no emission",
+        ),
+        (
+            &|request| request["compile"]["fea"] = request["emit"]["outputs"]["plan"].clone(),
+            "compile.fea names the path emit.outputs.plan names",
+        ),
+        (
+            &|request| {
+                request["compile"]["outputs"]["bold"] =
+                    request["compile"]["outputs"]["regular"].clone();
+            },
+            "compile.outputs.bold names the path compile.outputs.regular names",
+        ),
+        (
+            &|request| {
+                request["emit"]["midword"] = Value::Null;
+                request["compile"]["glyph_files"] = Value::Null;
+            },
+            "emit.midword is null, which takes the mid-word glyphs from the glyph files compile names, and compile names none",
+        ),
+    ];
+    for (edit, expected) in cases {
+        let mut request = LETTERS.request(&directory);
+        request["compile"] = compile_field(&directory);
+        edit(&mut request);
+        let output = run(&directory, &request, &[]);
+        assert_eq!(output.status.code(), Some(1), "{expected}");
+        assert!(output.stdout.is_empty(), "{expected}");
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains(expected), "{expected}: {stderr}");
+    }
+}

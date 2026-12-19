@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/font_intent.py`, the build's intent for Senior Regular's glyphs, advances, cmap and GDEF glyph classes: its rules on hand-made records with literal expectations, its refusals, and, over small glyph stores that between them reach every branch of its glyph-set, advance, cmap and GDEF rules, its agreement with the font the Python compile writes from each store, read back through the build crate with the intent. A store the two disagree on fails with a message that names `font_intent.py`, the other statement of the rule a compile change moved. engine/test_mini_fonts.py and the read-back cases of `engine/build-rs/tests/fixtures/readback/` hold the intent to the mini fonts and the whole Senior's."""
+"""Tests for `engine/pipeline/font_intent.py`, the build's intent for Senior Regular's glyphs, advances, cmap and GDEF glyph classes: its rules on hand-made records with literal expectations, its refusals, and, over small glyph stores that between them reach every branch of its glyph-set, advance, cmap and GDEF rules, its agreement with the font the build crate's compile writes from each store (`compile_exec.build_font`), read back through the build crate with the intent. A store the two disagree on fails with a message that names `font_intent.py`, the other statement of the rule a compile change moved. engine/test_mini_fonts.py and the read-back cases of `engine/build-rs/tests/fixtures/readback/` hold the intent to the mini fonts and the whole Senior's."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import compile_font, font_intent, readback, readback_exec
-from engine.pipeline.compile_font import FontSourceError, FontSources
+from engine.pipeline import compile_exec, font_intent, readback, readback_exec
+from engine.pipeline.font_intent import FontSourceError, FontSources
 from engine.pipeline.model import GlyphRecord
 from engine.test_readback_exec import EMPTY_PLAN
 
@@ -21,10 +21,9 @@ SIX = ["#####"] * 6
 
 def _sources(glyphs: dict) -> FontSources:
     return FontSources(
-        metadata={"pixel_size": PIXEL},
         glyphs=glyphs,
-        kerning={},
         postscript_names={"periodcentered": 0xB7, "qsPea": 0xE650, "space": 0x20},
+        metadata={"pixel_size": PIXEL},
     )
 
 
@@ -124,11 +123,14 @@ def test_a_font_of_runes_alone_reads_the_glyph_name_map_and_classes_nothing():
 
 
 def _store(root: Path, glyphs: str) -> FontSources:
-    """A checkout of one glyph file, `glyphs` its YAML, with the compile fixtures' metadata, loaded as a build loads its font data."""
+    """A checkout of one glyph file, `glyphs` its YAML, with the compile fixtures' metadata and the glyph-name map, loaded as a build's intent loads its font data (`font_intent.load_sources`)."""
     (root / "glyph_data").mkdir(parents=True)
     (root / "glyph_data" / "metadata.yaml").write_text(METADATA)
     (root / "glyph_data" / "store.yaml").write_text(textwrap.dedent(glyphs))
-    return compile_font.load_font_sources(root)
+    (root / "postscript_glyph_names.yaml").write_bytes(
+        (ENGINE.parent / "postscript_glyph_names.yaml").read_bytes()
+    )
+    return font_intent.load_sources(root)
 
 
 @pytest.mark.parametrize(
@@ -176,7 +178,7 @@ def test_the_red_line_names_font_intent_when_an_intent_line_diverges():
     )
 
 
-# Glyph stores that between them reach every branch of the intent's rules, each a glyph file's text, the rune records as (name, rows, y_offset, advance), and the runes' code points. Every glyph name reaches a code point, as a build requires (`compile_font.load_font_sources`).
+# Glyph stores that between them reach every branch of the intent's rules, each a glyph file's text, the rune records as (name, rows, y_offset, advance), and the runes' code points. Every glyph name reaches a code point, as a build requires (the compile refuses a glyph file that names one that does not, `read_sources` in engine/build-rs/src/font_data.rs).
 STORES: dict[str, tuple[str, list[tuple[str, list[str], int, int | None]], dict[str, int | None]]] = {
     "drawn, explicit and empty advances": (
         """
@@ -286,14 +288,12 @@ STORES: dict[str, tuple[str, list[tuple[str, list[str], int, int | None]], dict[
         [],
         {},
     ),
-    "proportional names, null records and rune records over glyph-file ones": (
+    "proportional names and rune records over glyph-file ones": (
         """
         glyphs:
           b: {bitmap: ["#"]}
           b.prop: {bitmap: ["###"]}
           d: {bitmap: ["##"]}
-          d.prop: null
-          e: null
           f.prop.alt: {bitmap: ["####"]}
           f: {bitmap: ["#"]}
           f.alt: {bitmap: ["#"]}
@@ -389,8 +389,8 @@ STORES: dict[str, tuple[str, list[tuple[str, list[str], int, int | None]], dict[
 
 
 @pytest.mark.parametrize("label", list(STORES))
-def test_the_intent_holds_the_font_the_python_compile_writes(tmp_path, label):
-    """Each store compiled as a build compiles the whole Senior (`compile_font.build_senior` with the store's font sources) reads back through the build crate against its intent with no advance, glyph-set, cmap or GDEF divergence, and the intent states every glyph the font holds."""
+def test_the_intent_holds_the_font_the_compile_writes(tmp_path, label):
+    """Each store compiled as a build compiles the whole Senior (`compile_exec.build_font` with the store's glyph files) reads back through the build crate against its intent with no advance, glyph-set, cmap or GDEF divergence, and the intent states every glyph the font holds."""
     text, runes, codepoints = STORES[label]
     sources = _store(tmp_path, text)
     records = {
@@ -399,7 +399,9 @@ def test_the_intent_holds_the_font_the_python_compile_writes(tmp_path, label):
     }
     intent = font_intent.senior(records.values(), sources, codepoints, root=tmp_path)
     font = tmp_path / "Senior-Regular.otf"
-    compile_font.build_senior(records, "# no rune features\n", font, sources=sources)
+    compile_exec.build_font(
+        records, "# no rune features\n", font, glyph_files=compile_exec.font_data(tmp_path)[0], root=tmp_path
+    )
     answer = readback_exec.verify(font, EMPTY_PLAN.encode(), intent=intent)
     lines = [
         line
@@ -407,7 +409,7 @@ def test_the_intent_holds_the_font_the_python_compile_writes(tmp_path, label):
         if line.startswith(("advance:", "glyphs:", "cmap:", "GDEF:"))
     ]
     assert answer.report["checked"]["intent_divergences"] == len(lines) == 0, (
-        f"engine/pipeline/font_intent.py and the Python compile disagree on the store {label!r}: {json.dumps(lines)}. "
+        f"engine/pipeline/font_intent.py and the compile disagree on the store {label!r}: {json.dumps(lines)}. "
         "A compile rule changed on purpose changes in font_intent.py too, its other statement."
     )
     assert answer.report["checked"]["advances"] == len(intent.advances)

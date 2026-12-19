@@ -1,4 +1,4 @@
-//! Junior's Quikscript feature code, as `build_family.junior_fea` writes it, byte for byte: the registry's cosmetic sets and its isolated overlay as single substitutions, then the namer dot's `calt` lookup ([`crate::emit_gsub::namer_dot_lookup`] under no prefix). [`crate::compile`] writes it after the Latin features when a Junior request names its parts ([`JuniorCode`]).
+//! Junior's Quikscript feature code: the registry's cosmetic sets and its isolated overlay as single substitutions, then the namer dot's `calt` lookup ([`crate::emit_gsub::namer_dot_lookup`] under no prefix). [`crate::compile`] writes it after the Latin features when a Junior request names its parts ([`JuniorCode`]).
 //!
 //! - Each cosmetic set (a registry feature whose `overlay` is `cosmetic`), in tag order, substitutes each letter by its cosmetic copy, `sub <letter> by <copy>;` in the letters' order, and is left out when it has no copy.
 //! - Each isolated overlay (`overlay: isolated`, ss10), in tag order, substitutes every Junior glyph that is not a bare letter by its letter, in the glyphs' order.
@@ -9,10 +9,10 @@
 use crate::emit_gsub::namer_dot_lookup;
 use crate::font_data::{FontSources, GlyphNames, resolve_codepoint};
 
-/// The namer dot and its lowered form (`build_family.NAMER_DOT`, `NAMER_DOT_LOWERED`).
+/// The namer dot and its lowered form.
 const NAMER_DOT: (&str, &str) = ("periodcentered", "periodcentered.lowered");
 
-/// What Junior's feature code is written from, as `build_family.family_glyphs` and the registry give it: the letter each Junior Quikscript glyph draws (`FamilyGlyphs.letters`, a bare letter naming itself), each cosmetic set's substitutions from letter to copy (`FamilyGlyphs.cosmetic`), the registry's cosmetic sets and isolated overlays, and the runes of the `shorts` predicate class.
+/// What Junior's feature code is written from, as `build_family.family_glyphs` and the registry give it (`compile_exec.junior_features`): the letter each Junior Quikscript glyph draws (`FamilyGlyphs.letters`, a bare letter naming itself), each cosmetic set's substitutions from letter to copy (`FamilyGlyphs.cosmetic`), the registry's cosmetic sets and isolated overlays, and the runes of the `shorts` predicate class.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JuniorCode {
     pub letters: Vec<(String, String)>,
@@ -22,7 +22,7 @@ pub struct JuniorCode {
     pub shorts: Vec<String>,
 }
 
-/// `build_family._single_feature`: one feature of single substitutions in source order, or `None` for none.
+/// One feature of single substitutions in source order, or `None` for none.
 fn single_feature(tag: &str, pairs: &[(&str, &str)]) -> Option<String> {
     if pairs.is_empty() {
         return None;
@@ -39,7 +39,7 @@ fn single_feature(tag: &str, pairs: &[(&str, &str)]) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// `build_family.junior_fea` over `code` and the mid-word glyphs `midword` (the module docs).
+/// Junior's feature code from `code` and the mid-word glyphs `midword` (the module docs).
 pub fn feature_code(code: &JuniorCode, midword: &[String]) -> String {
     let sorted = |tags: &[String]| -> Vec<String> {
         let mut tags = tags.to_vec();
@@ -89,13 +89,13 @@ pub fn feature_code(code: &JuniorCode, midword: &[String]) -> String {
         .join("\n\n")
 }
 
-/// Whether a code point is an ASCII or Latin letter or digit (`font_assembly._is_orthodox_letter_or_digit`).
+/// Whether a code point is an ASCII or Latin letter or digit.
 fn orthodox_letter_or_digit(codepoint: u32) -> bool {
     let latin = matches!(codepoint, 0x30..=0x39 | 0x41..=0x5A | 0x61..=0x7A | 0xC0..=0x24F);
     latin && char::from_u32(codepoint).is_some_and(char::is_alphanumeric)
 }
 
-/// The glyphs after which a `·` is a mid-word middot and keeps its height (`compile_font.FontSources.midword_glyphs`): each glyph name the proportional fonts take from the glyph files whose code point is an ASCII or Latin letter or digit, sorted.
+/// The glyphs after which a `·` is a mid-word middot and keeps its height: each glyph name the proportional fonts take from the glyph files whose code point is an ASCII or Latin letter or digit, sorted.
 pub fn midword_glyphs(sources: &FontSources, names: &GlyphNames) -> Vec<String> {
     let mut found: Vec<String> = crate::assembly::compiled_names(&sources.glyphs)
         .into_iter()
@@ -118,9 +118,9 @@ mod tests {
             .collect()
     }
 
-    /// The code `build_family.junior_fea` writes for the same family (`engine/test_build_family.py`'s shape): the cosmetic set, the isolated overlay over every glyph that is not a bare letter, and the namer dot over the `shorts` runes' glyphs.
+    /// The code for a family of `engine/test_build_family.py`'s shape: the cosmetic set, the isolated overlay over every glyph that is not a bare letter, and the namer dot over the `shorts` runes' glyphs.
     #[test]
-    fn the_feature_code_is_the_python_writer_s() {
+    fn the_feature_code_holds_the_sets_then_the_namer_dot() {
         let code = JuniorCode {
             letters: pairs(&[
                 ("qsTea", "qsTea"),

@@ -12,7 +12,7 @@ The kinds of reference, and what each accepts:
 - **name**: a backticked `SCREAMING_CASE` or `_private` name occurs outside backticks in some file other than Markdown, unless `EXTERNAL_NAMES` lists it.
 - **make**: a backticked `make <target>` names a Makefile target.
 
-`HELD_REFERENCES` lists the few backticked references a file keeps although they name nothing, by file and reference, each with the reason the file is not edited to drop it.
+`HELD_REFERENCES` lists the few backticked references and paths a file keeps although they name nothing, by file and reference, each with the reason the file is not edited to drop it; this module's own entries, which spell them, are left alone too.
 """
 
 from __future__ import annotations
@@ -89,6 +89,10 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
         "spec_load._load_kern_glyphs",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the loader's function is `load_kern_glyphs` in engine/spec-rs/src/kern.rs",
     (
+        "engine/kernel-rs/src/kern_sides.rs",
+        "engine/pipeline/font_assembly.py",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the font compile is the build crate's (the Senior tightening and the advances are in engine/build-rs/src/assembly.rs)",
+    (
         "engine/kernel-rs/src/ligature_outgoing.rs",
         "spec_load.outgoing_policy_record",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the loader's function is `outgoing_policy_record` in engine/spec-rs/src/resolve.rs",
@@ -107,6 +111,16 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
 }
 
 KINDS = ("path", "section", "symbol", "name", "make")
+# This module's own path, whose `HELD_REFERENCES` entries spell the paths they hold.
+_SELF = "engine/tools/doc_refs.py"
+
+
+def _held(path: str, mention: str) -> bool:
+    """Whether `HELD_REFERENCES` holds the path `mention` in the file at `path`, or `path` is this module, which spells every held path in its entries."""
+    return (path, mention) in HELD_REFERENCES or (
+        path == _SELF and any(reference == mention for _file, reference in HELD_REFERENCES)
+    )
+
 
 _SCANNED_SUFFIXES = (".md", ".py", ".rs", ".js", ".yaml", ".yml", ".toml", ".schema.json")
 _SKIPPED = ("FONTLOG.md",)
@@ -665,7 +679,7 @@ class _Checker:
                 if not (self.tree.exists(mention) or _generated(mention)):
                     continue
             self.report.counts["path"] += 1
-            if self.path_resolves(mention):
+            if self.path_resolves(mention) or _held(path, mention):
                 continue
             if self.fixture_text and self.fixture_text[0].count(mention) > self.fixture_text[1].count(
                 mention

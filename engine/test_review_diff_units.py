@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import compile_font, emit_gpos, emit_gsub, fixtures, run_build
+from engine.pipeline import compile_exec, emit_gpos, emit_gsub, fixtures, run_build
 from engine.review import build, snapshot, sweep_record, unit_ids
 from engine.review.enrich import LETTERS
 
@@ -38,7 +38,7 @@ def _mini_build(spec, out: Path, inputs: str) -> Path:
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
     curs = {**cell_glyphs, **bare, **copies}
     plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
-    compile_font.build_font(
+    compile_exec.build_font(
         {**curs, **run_build.namer_dot_glyphs()},
         plan.fea_text + "\n" + emit_gpos.emit_gpos(curs, spec=spec),
         out / "Senior-Regular.otf",

@@ -1,6 +1,6 @@
 """Run `ams-build glyph-chain` (`engine/build-rs/src/glyph_chain.rs`, whose module docs specify the request, the files and the answer), the build's glyph chain in the build crate: glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables, and the emission after them when the request asks for it (`engine/pipeline/emit_exec.py` decodes it). `run_build` runs it on a build, a `--kern-only` pass and a `--gates-only` pass (`run_build.crate_glyph_chain`).
 
-`request_document` writes the request: the windows heads, head files and join tables of the configurations under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `run_build` name them, the stamp they carry, and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`run_build.namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`), and the emission's `emit` when one is given (`emit_exec.emit_field`). `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, with the write end of each pipe it is handed, drains the binary's stdout, stderr and those pipes at once, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`, leaving the answer's `emission` to `emit_exec`.
+`request_document` writes the request: the windows heads, head files and join tables of the configurations under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `run_build` name them, the stamp they carry, and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`run_build.namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`), and the emission's `emit` and the compile's `compile` when they are given (`emit_exec.emit_field`, `compile_exec.chain_field`). `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, with the write end of each pipe it is handed, drains the binary's stdout, stderr and those pipes at once, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`, leaving the answer's `emission` to `emit_exec` and its `compile` to `compile_exec`.
 
 The kern stage's refusals come back as the Python stage raises them: `kern.KernError` with the authoring errors and `kern.KernInternalError` with an invariant's message. A refusal of the request or the tables, the binary's exit 1, raises `GlyphChainError` with its message; an answer outside the specification, a usage error and any other failure raise `GlyphChainAnswerError`.
 """
@@ -108,13 +108,14 @@ class GlyphChain:
 
 @dataclass(frozen=True)
 class Ran:
-    """One run of the binary: its decoded answer, what it wrote on stderr (its `[t]` lines when asked for them, nothing otherwise), its peaks as `peak_rss.reap_peaks_bytes` read them, the answer's `emission` as parsed, None for a request without `emit` (`emit_exec.decode_emission` decodes it), and the bytes the binary wrote into each pipe it was handed, by label."""
+    """One run of the binary: its decoded answer, what it wrote on stderr (its `[t]` lines when asked for them, nothing otherwise), its peaks as `peak_rss.reap_peaks_bytes` read them, the answer's `emission` as parsed, None for a request without `emit` (`emit_exec.decode_emission` decodes it), the answer's `compile` as parsed, None for a request without `compile` (`compile_exec.decode_chain_compile` decodes it), and the bytes the binary wrote into each pipe it was handed, by label."""
 
     chain: GlyphChain
     stderr: str
     peaks: ReapedPeaks
     emitted: Any = None
     piped: dict[str, bytes] = field(default_factory=dict)
+    compiled: Any = None
 
 
 def request_document(
@@ -128,8 +129,9 @@ def request_document(
     answered: Sequence[str] = (),
     joins: Mapping[str, Path] | None = None,
     emit: Mapping[str, Any] | None = None,
+    compile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The request over `configs`' tables under `out_dir`, stamped `inputs`, as the module docstring says, naming no path for the binary to write a chain file at. `answered` names the files of `ANSWERABLE` whose text the answer carries, `joins` a join table in place of the build's for a configuration it holds, and `emit` the emission's field (`emit_exec.emit_field`), which a request without it leaves out, so the binary emits nothing."""
+    """The request over `configs`' tables under `out_dir`, stamped `inputs`, as the module docstring says, naming no path for the binary to write a chain file at. `answered` names the files of `ANSWERABLE` whose text the answer carries, `joins` a join table in place of the build's for a configuration it holds, `emit` the emission's field (`emit_exec.emit_field`), which a request without it leaves out, so the binary emits nothing, and `compile` the compile's (`compile_exec.chain_field`), which needs an emission, and which a request without it leaves out, so the binary compiles nothing."""
     out_dir = Path(out_dir)
     named = {**(joins or {})}
     dots = {record.name: record for record in namer_dots.values()}
@@ -173,6 +175,8 @@ def request_document(
     }
     if emit is not None:
         document["emit"] = dict(emit)
+    if compile is not None:
+        document["compile"] = dict(compile)
     return document
 
 
@@ -458,8 +462,9 @@ def run(
             console.say(line)
     answer = parse_answer(drained.pop("stdout"))
     emitted = answer.pop("emission", None) if "emit" in request and isinstance(answer, dict) else None
+    compiled = answer.pop("compile", None) if "compile" in request and isinstance(answer, dict) else None
     chain = decode_answer(answer, request["answered"])
-    return Ran(chain, errors, peaks, emitted, {label: drained[label] for label in readers})
+    return Ran(chain, errors, peaks, emitted, {label: drained[label] for label in readers}, compiled)
 
 
 def _close_all(descriptors: Sequence[int]) -> None:

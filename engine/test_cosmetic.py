@@ -7,7 +7,7 @@ import warnings
 import pytest
 
 from engine.pipeline import (
-    compile_font,
+    compile_exec,
     conform,
     emit_gpos,
     emit_gsub,
@@ -181,7 +181,7 @@ def built(tmp_path_factory):
         ss10_copies=ss10_copies,
         cosmetic_substitutions=substitutions,
     )
-    font_path = compile_font.build_font(
+    font_path = compile_exec.build_font(
         {**curs_glyphs, **dots},
         plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec),
         tmp_path_factory.mktemp("senior-cosmetic") / "SeniorCosmetic.otf",
@@ -244,7 +244,7 @@ class TestTheEmittedFont:
         gsub = emit_gsub.emit_gsub(
             plain, tables, glyphs={**built.cell_glyphs, **bare}, ss10_copies=ss10_copies
         )
-        font_path = compile_font.build_font(
+        font_path = compile_exec.build_font(
             {**curs_glyphs, **run_build.namer_dot_glyphs()},
             gsub.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=plain),
             tmp_path / "SeniorPlain.otf",

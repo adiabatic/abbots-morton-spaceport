@@ -1,22 +1,21 @@
 """Build Mono and Junior, Regular and Bold, from the rune files and the non-Quikscript glyph files (`build_mono_and_junior`). The command that publishes the six shipped fonts into site/, engine/tools/build_fonts.py (`make all`), builds these two through it and takes Senior from run_build's build.
 
-Mono and Junior read the spec (`load_family_spec`), the font's non-Quikscript part (`compile_font.load_font_sources`) and, for Mono, the Departure Mono glyphs and layout tables `engine/pipeline/font_assembly.py` copies in, and nothing else: no settlement table, so they build while the tables are stale or absent. `family_glyphs` turns the runes into glyph records (`engine/pipeline/glyph_records.py`) beside the non-Quikscript ones, and `font_assembly.build_font` compiles them. A record keyed by a bare glyph name is a Mono drawing and one keyed `<name>.prop` a Junior drawing, as in the glyph files, so Junior takes a bare record only where no `.prop` record has its name.
+Mono and Junior read the spec (`load_family_spec`), the font's non-Quikscript part (the glyph files `compile_exec.font_data` names) and, for Mono, Departure Mono's glyphs and layout tables, and nothing else: no settlement table, so they build while the tables are stale or absent. `family_glyphs` turns the runes into glyph records beside the non-Quikscript ones, and the build crate compiles each font, Regular and Bold, in one request (`compile_exec.run`, `engine/build-rs/src/compile.rs`). A record keyed by a bare glyph name is a Mono drawing and one keyed `<name>.prop` a Junior drawing, as in the glyph files, so Junior takes a bare record only where no `.prop` record has its name.
 
 - Each letter's Mono drawing is its rune's `mono:` block, and its Junior drawing its isolated cell (`geometry.isolated_cell`), drawn as the glyph chain draws Senior's raw cmap glyph (the build crate's, `engine/build-rs/src/mint.rs`). A ligature forms only in Senior, so neither font holds a ligature glyph, nor any glyph no text reaches.
-- A variation sequence reaches the fonts its registry record's `fonts:` names (`model.ScriptRegistry.variation_sequences`) as a cmap format 14 entry (`compile_font.add_variation_sequences`). Its Junior glyph is drawn and named as Senior's (`surface.variation_plan`, `settle.cell_label`), and its Mono glyph, under the same name, is the stance's base bitmap, which must be `MONO_COLUMNS` wide.
+- A variation sequence reaches the fonts its registry record's `fonts:` names (`model.ScriptRegistry.variation_sequences`) as a cmap format 14 entry. Its Junior glyph is drawn and named as Senior's (`surface.variation_plan`, `settle.cell_label`), and its Mono glyph, under the same name, is the stance's base bitmap, which must be `MONO_COLUMNS` wide.
 - A letter whose unjoined cell a cosmetic set (`overlay: cosmetic`, ss06) redraws in Senior has its cosmetic copy in Junior, under the name Senior gives the copy of that cell (`model.cosmetic_copy_name`).
 
-The registry decides each font's features. Mono carries none of its own, since `engine/pipeline/font_assembly.py` copies Departure Mono's layout tables into it. Junior carries the registry's overlay sets (`junior_fea`), the cosmetic sets first and the isolated overlay (ss10) after them so that it wins: a cosmetic set substitutes each letter by its copy, and the isolated overlay every Junior glyph that is not a bare letter by its letter. Then the namer dot lowers before a Junior glyph of a rune in the `shorts` predicate class, except before a ZWNJ and after a mid-word glyph (`compile_font.FontSources.midword_glyphs`) with no ZWNJ between them, by the rule shape Senior's emitter writes (`emit_gsub.namer_dot_lookup`). `font_assembly.build_font` takes that feature code after `mark` (`quikscript_fea=`).
+The registry decides each font's features. Mono carries none of its own: it takes Departure Mono's layout tables, remapped to its glyph order (`engine/build-rs/src/departure.rs`). Junior carries the registry's overlay sets, the cosmetic sets first and the isolated overlay (ss10) after them so that it wins: a cosmetic set substitutes each letter by its copy, and the isolated overlay every Junior glyph that is not a bare letter by its letter. Then the namer dot lowers before a Junior glyph of a rune in the `shorts` predicate class, except before a ZWNJ and after a mid-word glyph with no ZWNJ between them, by the rule shape Senior's emitter writes. The crate writes that feature code from the parts `compile_exec.junior_features` gives it (`engine/build-rs/src/junior.rs`), after the Latin `kern`, `ccmp` and `mark` features, and writes it beside Junior Regular as its `.fea` sidecar.
 """
 
 from __future__ import annotations
 
-import io
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence, cast
+from typing import Any, Iterable, Mapping, Sequence
 
-from engine.pipeline import compile_font, emit_gsub, geometry, spec_load, surface
+from engine.pipeline import compile_exec, geometry, spec_load, surface
 from engine.pipeline.model import (
     COSMETIC_OVERLAY,
     CellId,
@@ -28,7 +27,7 @@ from engine.pipeline.model import (
 )
 from engine.pipeline.settle import cell_label
 
-REPO_ROOT = compile_font.REPO_ROOT
+REPO_ROOT = Path(__file__).resolve().parents[2]
 FILE_PREFIXES = {
     "mono": "AbbotsMortonSpaceportMono",
     "junior": "AbbotsMortonSpaceportSansJunior",
@@ -38,8 +37,6 @@ STYLES = (("Regular", False), ("Bold", True))
 MONO_COLUMNS = 5
 ISOLATED_OVERLAY = "isolated"
 SHORTS_CLASS = "shorts"
-NAMER_DOT = "periodcentered"
-NAMER_DOT_LOWERED = "periodcentered.lowered"
 
 
 class FamilyBuildError(Exception):
@@ -83,7 +80,7 @@ def _glyph_record(rows: Iterable[str], y_offset: int) -> dict[str, Any]:
 
 
 def _drawn(record: GlyphRecord) -> dict[str, Any]:
-    """A realized cell's glyph record (`glyph_records.GlyphDef`): its bitmap and `y_offset`, without the anchors, which neither Mono nor Junior carries."""
+    """A realized cell's glyph record: its bitmap and `y_offset`, without the anchors, which neither Mono nor Junior carries."""
     return _glyph_record(record.bitmap, record.y_offset)
 
 
@@ -144,97 +141,41 @@ def family_glyphs(spec: ResolvedSpec) -> FamilyGlyphs:
     return FamilyGlyphs(records, letters, cosmetic, sequences)
 
 
-def _single_feature(tag: str, pairs: Mapping[str, str]) -> str | None:
-    if not pairs:
-        return None
-    lines = [f"feature {tag} {{"]
-    lines.extend(f"    sub {source} by {target};" for source, target in sorted(pairs.items()))
-    lines.append(f"}} {tag};")
-    return "\n".join(lines)
-
-
-def junior_fea(spec: ResolvedSpec, family: FamilyGlyphs, midword: Iterable[str]) -> str:
-    """Junior's Quikscript feature code (the module docstring gives its parts and their order). `midword` names the glyphs after which a `·` is a mid-word middot and keeps its height."""
-    features = spec.registry.features
-    blocks = [
-        _single_feature(tag, family.cosmetic.get(tag, {}))
-        for tag in sorted(tag for tag, info in features.items() if info.overlay == COSMETIC_OVERLAY)
-    ]
-    isolated = {glyph: letter for glyph, letter in family.letters.items() if glyph != letter}
-    blocks += [
-        _single_feature(tag, isolated)
-        for tag in sorted(tag for tag, info in features.items() if info.overlay == ISOLATED_OVERLAY)
-    ]
-    shorts = spec.registry.predicate_classes.get(SHORTS_CLASS, frozenset())
-    followers = [glyph for glyph, letter in family.letters.items() if letter in shorts]
-    stylistic = "\n".join(block for block in blocks if block)
-    namer_dot = _namer_dot_fea(followers, midword)
-    return "\n\n".join(part for part in (stylistic, namer_dot) if part)
-
-
-def _namer_dot_fea(followers: Iterable[str], midword: Iterable[str]) -> str | None:
-    """Junior's namer-dot `calt`: Senior's lookup (`emit_gsub.namer_dot_lookup`) under names without Senior's `qs_` prefix, as Junior's one `calt` lookup, or None without a follower."""
-    followers = list(followers)
-    if not followers:
-        return None
-    lookup = emit_gsub.namer_dot_lookup(NAMER_DOT, NAMER_DOT_LOWERED, followers, midword, prefix="")
-    return "\n".join(lookup.lines) + f"\nfeature calt {{\n    lookup {lookup.name};\n}} calt;"
-
-
-def _glyph_data(sources: compile_font.FontSources, family: FamilyGlyphs) -> dict[str, Any]:
-    """The glyph-data dict `font_assembly.build_font` reads: the non-Quikscript records and the runes' beside them, the metadata, and the Latin kern rules."""
-    return {
-        "metadata": dict(sources.metadata),
-        "glyphs": {**sources.glyphs, **family.records},
-        "kerning": dict(sources.kerning),
-    }
-
-
-def _saved(builder: Any, font: Any, variant: str) -> bytes:
-    buffer = io.BytesIO()
-    if variant == "mono":
-        with builder._quiet_dm_coverage_sort_warning():
-            font.save(buffer)
-    else:
-        font.save(buffer)
-    return buffer.getvalue()
-
-
 def build_mono_and_junior(
     out_dir: Path, fonts: Sequence[str] = ("mono", "junior"), root: Path = REPO_ROOT
 ) -> list[Path]:
-    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the runes and glyph files under `root` into `out_dir` under their shipped file names, with Junior's `.fea` sidecar beside it, and return the font paths. A font whose bytes are already on disk is left alone (`font_assembly._write_if_changed`)."""
-    from engine.pipeline import font_assembly as builder
-    from engine.pipeline.glyph_records import CompiledGlyphSet, compile_glyph_records
-
+    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the runes and glyph files under `root` into `out_dir` under their shipped file names, with Junior Regular's `.fea` sidecar beside it, one compile request a font, and return the font paths. A font whose bytes are already on disk is left alone (`engine/build-rs/src/compile.rs`'s `write_files`). Each request replaces its font's Regular, Bold and feature file together or not at all, but the fonts are compiled one after another, so a refusal of a later font leaves an earlier font's new files written. A Junior Bold feature file in `out_dir` is removed: the build writes Regular's alone. Raises `FamilyBuildError` for what `family_glyphs` refuses, `compile_exec.FontCompileError` for what the compile refuses, and `build_exec.RunError` for a binary that cannot answer."""
     if not fonts:
         return []
-    out_dir = Path(out_dir)
+    out_dir, root = Path(out_dir), Path(root)
     out_dir.mkdir(parents=True, exist_ok=True)
     spec = load_family_spec(root)
-    sources = compile_font.load_font_sources(root)
     family = family_glyphs(spec)
-    glyph_data = _glyph_data(sources, family)
-    junior_code = junior_fea(spec, family, sources.midword_glyphs())
+    glyph_files, names = compile_exec.font_data(root)
+    glyphs = compile_exec.family_entries(family.records)
     written: list[Path] = []
     for font in fonts:
-        compiled = CompiledGlyphSet(compile_glyph_records(cast(Any, glyph_data), font))
-        for style, bold in STYLES:
-            path = out_dir / font_file_name(font, style)
-            built = builder.build_font(
-                cast(Any, glyph_data),
-                variant=font,
-                bold=bold,
-                quikscript_fea=junior_code if font == "junior" else None,
-                compiled=compiled,
+        regular, bold = (out_dir / font_file_name(font, style) for style, _bold in STYLES)
+        layout = (
+            compile_exec.departure_layout(root)
+            if font == "mono"
+            else compile_exec.compiled_layout(
+                compile_exec.junior_features(spec, family), regular.with_suffix(".fea")
             )
-            try:
-                compile_font.add_variation_sequences(built, family.sequences[font])
-                builder._write_if_changed(path, _saved(builder, built, font))
-                fea_code = getattr(built, "_fea_code", None)
-                if fea_code is not None:
-                    builder._write_if_changed(path.with_suffix(".fea"), (fea_code + "\n").encode())
-            finally:
-                built.close()
-            written.append(path)
+        )
+        compile_exec.run(
+            compile_exec.request_document(
+                font,
+                glyphs,
+                variation_sequences=family.sequences[font],
+                glyph_files=glyph_files,
+                glyph_names=names,
+                layout=layout,
+                regular=regular,
+                bold=bold,
+            )
+        )
+        # Junior's feature file is Regular's alone; a Bold one beside it is a leftover no build writes, which no reader should take for current.
+        bold.with_suffix(".fea").unlink(missing_ok=True)
+        written += [regular, bold]
     return written

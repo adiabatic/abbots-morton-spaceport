@@ -1,8 +1,8 @@
-//! Glyph assembly: a font's glyph order, cmap, outlines and metrics from the runes' glyph records and the font's non-Quikscript data, as `font_assembly.build_font` assembles them for Senior (`compile_font.build_senior`), and Mono and Junior (`build_family.build_mono_and_junior`). [`crate::font_tables`] writes the tables from what this makes.
+//! Glyph assembly: a font's glyph order, cmap, outlines and metrics from the runes' glyph records and the font's non-Quikscript data, for Senior (the glyph chain's compile, [`crate::glyph_chain`]), and Mono and Junior (`build_family.build_mono_and_junior`). [`crate::font_tables`] writes the tables from what this makes.
 //!
 //! # The glyph data
 //!
-//! A Senior compile takes the glyph records the glyph chain mints, each with its name, and keys them as `compile_font._rune_records` does: a `qs` glyph as `<name>.prop`, so the proportional font draws it, and any other under its name, a later record replacing an earlier one under the same key in its place; it adds `space` (7 pixels wide) and `uni200C` (0 wide) when no record names them. With the non-Quikscript data, every glyph-file record goes first but those whose proportional name (`FontSources.compiled_names`) a rune record's key names less `.prop`, then the rune records (`compile_font._glyph_data`). A Junior or Mono compile takes the records `build_family.family_glyphs` makes, each already keyed as the glyph files key a record, after the glyph-file records (`build_family._glyph_data`). Senior and Junior then take each `.prop` record under its base name in place of the plain record of that name (`glyph_records.prepare_proportional_glyphs`). Mono takes the records as keyed, and then Departure Mono's glyphs ([`crate::departure`]), each replacing a record of its name in that record's place or following the others in Departure Mono's order, drawn seven pixels wide.
+//! A Senior compile takes the glyph records the glyph chain mints, each with its name, and keys them: a `qs` glyph as `<name>.prop`, so the proportional font draws it, and any other under its name, a later record replacing an earlier one under the same key in its place; it adds `space` (7 pixels wide) and `uni200C` (0 wide) when no record names them. With the non-Quikscript data, every glyph-file record goes first but those whose proportional name (`FontSources.compiled_names`) a rune record's key names less `.prop`, then the rune records. A Junior or Mono compile takes the records `build_family.family_glyphs` makes, each already keyed as the glyph files key a record, after the glyph-file records. Senior and Junior then take each `.prop` record under its base name in place of the plain record of that name. Mono takes the records as keyed, and then Departure Mono's glyphs ([`crate::departure`]), each replacing a record of its name in that record's place or following the others in Departure Mono's order, drawn seven pixels wide.
 //!
 //! # The glyph order and the cmap
 //!
@@ -10,11 +10,11 @@
 //!
 //! # Outlines and metrics
 //!
-//! `.notdef` is a 4-by-5-pixel box one pixel in, 7 pixels wide; `space` draws nothing and is as wide as its record says. Every other glyph draws its bitmap's filled pixels ([`crate::outline`]), a composite's (a record with `base` and no bitmap) being its base's bitmap (its `.prop` record's in Senior and Junior, when there is one) with its `top` and then its `bottom` accent (likewise) laid over it at the base's `top_mark_y` and `bottom_mark_y` (`font_assembly.compose_bitmaps`), each accent moved by the adjustments of the combining mark whose bitmap is the accent's (an alias of one YAML node, [`crate::font_data::BitmapId`]). A glyph's advance is its record's `advance_width` in pixels, or its bitmap's width plus two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph (a name that starts with `qs` or `uniE6`, the Senior tightening), whose ink keeps its place; the ink is centered in the advance before the tightening, and on the origin when the advance is 0. Its left side bearing is its leftmost pixel's left edge, 0 for an advance of 0 (a combining mark's ink starts left of the origin), and the centering offset for a glyph whose bitmap fills no pixel. Bold widens every pixel by half a pixel to the right before the union, and changes no advance, bearing or anchor.
+//! `.notdef` is a 4-by-5-pixel box one pixel in, 7 pixels wide; `space` draws nothing and is as wide as its record says. Every other glyph draws its bitmap's filled pixels ([`crate::outline`]), a composite's (a record with `base` and no bitmap) being its base's bitmap (its `.prop` record's in Senior and Junior, when there is one) with its `top` and then its `bottom` accent (likewise) laid over it at the base's `top_mark_y` and `bottom_mark_y` ([`compose`]), each accent moved by the adjustments of the combining mark whose bitmap is the accent's (an alias of one YAML node, [`crate::font_data::BitmapId`]). A glyph's advance is its record's `advance_width` in pixels, or its bitmap's width plus two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph (a name that starts with `qs` or `uniE6`, the Senior tightening), whose ink keeps its place; the ink is centered in the advance before the tightening, and on the origin when the advance is 0. Its left side bearing is its leftmost pixel's left edge, 0 for an advance of 0 (a combining mark's ink starts left of the origin), and the centering offset for a glyph whose bitmap fills no pixel. Bold widens every pixel by half a pixel to the right before the union, and changes no advance, bearing or anchor.
 //!
 //! # What it refuses
 //!
-//! Each with `font_assembly`'s message where it raises one: a drawn glyph whose rows are not all one width, or in Mono a Quikscript glyph with a row not five pixels wide; a Quikscript glyph of the wrong number of rows (12 for the angle parentheses, 9 or 12 at a `y_offset` of -3, 6 or 9 otherwise); a composite whose base or accent no record names, or whose base lacks the anchor its accent sits on; and, where Python would index past the canvas or wrap an index below it, an accent laid outside its composite's canvas. It refuses too a font with no `space` record or a `space` with no `advance_width`, and a glyph whose advance, bearing or outline does not fit the tables' 16-bit fields.
+//! Each with its message: a drawn glyph whose rows are not all one width, or in Mono a Quikscript glyph with a row not five pixels wide; a Quikscript glyph of the wrong number of rows (12 for the angle parentheses, 9 or 12 at a `y_offset` of -3, 6 or 9 otherwise); a composite whose base or accent no record names, or whose base lacks the anchor its accent sits on; and, where Python would index past the canvas or wrap an index below it, an accent laid outside its composite's canvas. It refuses too a font with no `space` record or a `space` with no `advance_width`, and a glyph whose advance, bearing or outline does not fit the tables' 16-bit fields.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -190,7 +190,7 @@ pub fn compiled_names(glyphs: &OrderedMap<GlyphDef>) -> Vec<(&str, String)> {
         .collect()
 }
 
-/// The proportional fonts' records (`glyph_records.prepare_proportional_glyphs`): each `.prop` record under its base name, every other record whose name no `.prop` record takes, and each composite's `base` renamed to the name its base record has.
+/// The proportional fonts' records: each `.prop` record under its base name, every other record whose name no `.prop` record takes, and each composite's `base` renamed to the name its base record has.
 pub fn proportional_records(glyphs: &OrderedMap<GlyphDef>) -> OrderedMap<GlyphDef> {
     let renames: HashMap<&str, String> = glyphs
         .keys()
@@ -280,7 +280,7 @@ fn width_of(grid: &Grid) -> usize {
     grid.iter().map(Vec::len).max().unwrap_or(0)
 }
 
-/// `font_assembly.compose_bitmaps`: the accent laid over the base with its bottom edge (a top accent) or its top edge (a bottom accent) at `mark_y` pixels above the baseline, both centered on the wider of the two and the accent moved `x_adjust` pixels right; the combined grid with its `y_offset`.
+/// The accent laid over the base with its bottom edge (a top accent) or its top edge (a bottom accent) at `mark_y` pixels above the baseline, both centered on the wider of the two and the accent moved `x_adjust` pixels right; the combined grid with its `y_offset`.
 fn compose(
     base: &Grid,
     base_y_offset: i64,
@@ -327,7 +327,7 @@ fn compose(
     Ok((canvas, bottom))
 }
 
-/// The combining marks' adjustments, keyed by the identity of the mark's bitmap, so an accent whose bitmap aliases a mark's finds them (`font_assembly.resolve_composite`).
+/// The combining marks' adjustments, keyed by the identity of the mark's bitmap, so an accent whose bitmap aliases a mark's finds them.
 struct MarkAdjustments<'g> {
     x: HashMap<BitmapId, &'g [(String, i64)]>,
     y: HashMap<BitmapId, &'g [(String, i64)]>,
@@ -360,7 +360,7 @@ impl<'g> MarkAdjustments<'g> {
     }
 }
 
-/// A composite's grid and `y_offset` (`font_assembly.resolve_composite`).
+/// A composite's grid and `y_offset`.
 fn resolve_composite(
     name: &str,
     glyph: &GlyphDef,
@@ -710,7 +710,7 @@ mod tests {
         vec!["#  ", "#  ", "#  ", "###", "  #", "  #"]
     }
 
-    /// Runes alone: `.notdef` and `space` first, then by code point, the ZWNJ (from the defaults, as `space` is) before the letters, a ligature after its first letter and a stance after its letter; Senior trims a pixel from a Quikscript glyph's advance after centering its ink. The expectations are the Python compile's for the same records.
+    /// Runes alone: `.notdef` and `space` first, then by code point, the ZWNJ (from the defaults, as `space` is) before the letters, a ligature after its first letter and a stance after its letter; Senior trims a pixel from a Quikscript glyph's advance after centering its ink.
     #[test]
     fn a_senior_font_of_runes_alone_orders_draws_and_tightens() {
         let runes = vec![
@@ -825,7 +825,7 @@ mod tests {
     }
 
     #[test]
-    fn what_python_refuses_is_refused_in_its_words() {
+    fn what_the_compile_cannot_draw_is_refused_by_name() {
         let refused = |runes: Vec<RuneGlyph>| {
             assemble(Variant::Senior, &runes, None, &names(), false, None).unwrap_err()
         };

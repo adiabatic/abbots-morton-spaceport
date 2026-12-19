@@ -1,11 +1,12 @@
---- a/engine/pipeline/font_assembly.py
-+++ b/engine/pipeline/font_assembly.py
-@@ -301,6 +301,8 @@
-     for glyph_name in sorted(adjusted_marks):
-         ax, ay, _, _, _ = adjusted_marks[glyph_name]
-         lines.append(f"    markClass {glyph_name} <anchor {ax} {ay}> @mark_{glyph_name};")
-+    if "qsAh" in glyphs_def:
-+        lines.append("    markClass qsAh <anchor 0 0> @mark_fault;")
- 
-     if top_marks and top_bases:
-         lines.append("")
+--- a/engine/build-rs/src/latin_fea.rs
++++ b/engine/build-rs/src/latin_fea.rs
+@@ -264,6 +264,9 @@
+             mark.anchor_y
+         ));
+     }
++    if glyphs.contains_key("qsAh") {
++        lines.push("    markClass qsAh <anchor 0 0> @mark_fault;".to_owned());
++    }
+     for (marks, bases, lookup) in [
+         (&top_marks, &top_bases, "mark_top"),
+         (&bottom_marks, &bottom_bases, "mark_bottom"),
