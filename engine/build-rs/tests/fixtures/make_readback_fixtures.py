@@ -2,7 +2,7 @@
 
 Every font, plan and glyph-facts sidecar is kept once, gzipped, under `fixtures/readback/store/`, named by its sha256; `cases.json` names each case's files by their hashes. A case's `source` is one of two:
 
-- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes (the Python emitters and the build crate's compile, `compile_exec.build_font`), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them (`font_intent.senior`, kept as JSON in the store), of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the feature compiler writes and glyph_data/'s Latin features do not use (`FOREIGN_FEATURES`), one of them with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the Python emitters' plans written as the crate's emission writes one (`readback_exec.plan_text`). Only the cases whose name holds `intent` carry an intent; the others read back without one.
+- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes (the Python emitters and the build crate's compile, `compile_exec.build_font`), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them (`font_intent.senior`, kept as JSON in the store), of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the feature compiler writes and glyph_data/'s Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), one of them with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the Python emitters' plans written as the crate's emission writes one (`readback_exec.plan_text`). Only the cases whose name holds `intent` carry an intent; the others read back without one.
 - `captured`: a font and a plan this writer keeps as they are and does not build.
 
 Each case carries a `description`, what it is in plain words, and, unless the crate refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; and `checked`, values of the report's `checked`. A case the crate refuses names in `refused` the phrase its refusal holds. The writer writes a built case's description and keeps every case's `expect`; a new case's `expect` is written by hand. The goldens under `golden/readback/` beside `fixtures/` are the crate's own: `<case>.json`, the summary text, and, for a case that asks for the coverage check, `<case>.coverage`, its message as JSON, or `null`; `tests/readback.rs`'s module docs say how they are written again.
@@ -726,7 +726,44 @@ BYTE_CORRUPTIONS: tuple[tuple[str, str, Callable[[bytes], bytes]], ...] = (
     ("full-intent-long-metrics", "full", _long_metrics_cut),
 )
 
-# The Latin features `build_full` compiles `full` again with: each case, its feature text, its description, and the phrase the crate's refusal holds when it refuses the font. The first two hold a GSUB multiple substitution and contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the rest hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order.
+# The rules of each padding lookup of `_offset_padding`, fewer than the dispatch's subtable minimum (`pack_gsub::MIN_SUBTABLES`), so the compile leaves the lookups as they are.
+PADDING_RULES = 60
+# The padding lookups at which `full`'s GSUB, written repacked, first leaves less subtable offset headroom than read-back's floor.
+SUBTABLE_FLOOR_PADDING = 100
+# The Latin glyphs the padding's contexts are drawn from.
+PADDING_CONTEXT = [chr(code) for code in range(ord("a"), ord("z") + 1)] + [
+    chr(code) for code in range(ord("A"), ord("Z") + 1)
+]
+
+
+def _offset_padding(lookups: int) -> str:
+    """Latin feature text that fills the GSUB's offset budget: `lookups` Extension lookups registered in ccmp, each of `PADDING_RULES` chained rules apart by `subtable;` breaks, every rule a context no other rule has around `a`, `b` or `c` that calls one nested substitution of those three, so every rule is a subtable of its own and each lookup a block of Extension subtables, which the repacked GSUB lays together after the lookups. The lookups touch Latin glyphs alone, as a foreign lookup may."""
+    lines = [
+        "lookup readback_fixture_padding {",
+        "    sub a by d;",
+        "    sub b by e;",
+        "    sub c by f;",
+        "} readback_fixture_padding;",
+    ]
+    width = len(PADDING_CONTEXT)
+    for lookup in range(lookups):
+        lines.append(f"lookup readback_fixture_padding_{lookup} useExtension {{")
+        for rule in range(PADDING_RULES):
+            index = lookup * PADDING_RULES + rule
+            before = PADDING_CONTEXT[index % width]
+            after = PADDING_CONTEXT[(index // width) % width]
+            glyph = "abc"[(index // width**2) % 3]
+            if rule:
+                lines.append("    subtable;")
+            lines.append(f"    sub {before} {glyph}' lookup readback_fixture_padding {after};")
+        lines.append(f"}} readback_fixture_padding_{lookup};")
+    lines.append("feature ccmp {")
+    lines.extend(f"    lookup readback_fixture_padding_{lookup};" for lookup in range(lookups))
+    lines.append("} ccmp;")
+    return "\n".join(lines)
+
+
+# The Latin features `build_full` compiles `full` again with: each case, its feature text, its description, and the phrase the crate's refusal holds when it refuses the font. The first two hold a GSUB multiple substitution and contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the next hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order; the last two pad the GSUB to either side of read-back's subtable offset floor (`_offset_padding`).
 FOREIGN_FEATURES: tuple[tuple[str, str, str, str | None], ...] = (
     (
         "full-foreign-contextual",
@@ -802,6 +839,18 @@ feature ccmp {
 } ccmp;""",
         "full with a Latin ligature lookup whose second subtable forms `f i l` after its first forms `f i`, which a shaper, trying the subtables in order, never forms.",
         "the ligatures of f, joined across its subtables in the order a shaper tries them, list a ligature after one whose components are a prefix of its own",
+    ),
+    (
+        "full-foreign-subtables-over-the-floor",
+        _offset_padding(SUBTABLE_FLOOR_PADDING - 1),
+        f"full with {SUBTABLE_FLOOR_PADDING - 1} padding Extension lookups in ccmp (`_offset_padding`), a GSUB write-fonts has repacked, its lookups laid before their subtables: its Extension subtables leave just more subtable offset headroom than the floor, as written, and it reads.",
+        None,
+    ),
+    (
+        "full-foreign-subtables-under-the-floor",
+        _offset_padding(SUBTABLE_FLOOR_PADDING),
+        f"full with {SUBTABLE_FLOOR_PADDING} padding Extension lookups in ccmp (`_offset_padding`): one lookup more leaves less subtable offset headroom than the floor, as written.",
+        None,
     ),
 )
 

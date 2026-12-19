@@ -6,9 +6,9 @@
       "gsub_bytes": 19728,
       "lookups": 43,
       "subtables": 127,
-      "lookuplist_offset_headroom": 64905,
-      "subtable_offset_headroom": 63809,
-      "tightest_lookup_index": 15,
+      "lookuplist_offset_headroom": 64963,
+      "subtable_offset_headroom": 63655,
+      "tightest_lookup_index": 28,
       "floor": 16384
     },
     "gsub_features": 7,

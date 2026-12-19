@@ -188,8 +188,8 @@
           "gsub_bytes": 892,
           "lookups": 12,
           "subtables": 15,
-          "lookuplist_offset_headroom": 64769,
-          "subtable_offset_headroom": 65307,
+          "lookuplist_offset_headroom": 65419,
+          "subtable_offset_headroom": 65239,
           "tightest_lookup_index": 9,
           "floor": 16384,
           "largest_group_rule_bytes": 164,
@@ -1504,7 +1504,7 @@
     "intent": null,
     "refused": null,
     "source": "make_readback_fixtures.py",
-    "description": "full with a Latin ligature lookup of three Extension subtables, each covering the first glyph `a`, the longest ligature first, as feaLib writes a set split for size: it reads.",
+    "description": "full with a Latin ligature lookup of three Extension subtables, each covering the first glyph `a`, the longest ligature first, as a feature compiler writes a set split for size: it reads.",
     "expect": {
       "pass": true,
       "checked": {
@@ -1539,6 +1539,90 @@
     "refused": "the ligatures of f, joined across its subtables in the order a shaper tries them, list a ligature after one whose components are a prefix of its own",
     "source": "make_readback_fixtures.py",
     "description": "full with a Latin ligature lookup whose second subtable forms `f i l` after its first forms `f i`, which a shaper, trying the subtables in order, never forms."
+  },
+  {
+    "name": "full-foreign-subtables-over-the-floor",
+    "font": "7f54b10b556331b0",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full with 99 padding Extension lookups in ccmp (`_offset_padding`), a GSUB write-fonts has repacked, its lookups laid before their subtables: its Extension subtables leave just more subtable offset headroom than the floor, as written, and it reads.",
+    "expect": {
+      "pass": true,
+      "divergences": [],
+      "checked": {
+        "gsub_budget": {
+          "gsub_bytes": 194868,
+          "lookups": 143,
+          "subtables": 6068,
+          "lookuplist_offset_headroom": 52125,
+          "subtable_offset_headroom": 16497,
+          "tightest_lookup_index": 103,
+          "floor": 16384,
+          "largest_group_rule_bytes": 1406,
+          "largest_group_lookup_index": 132,
+          "largest_group_subtable_index": 10,
+          "group_rule_bytes_ceiling": 49151
+        }
+      }
+    }
+  },
+  {
+    "name": "full-foreign-subtables-under-the-floor",
+    "font": "834a7bd2d4a72cc7",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full with 100 padding Extension lookups in ccmp (`_offset_padding`): one lookup more leaves less subtable offset headroom than the floor, as written.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "gsub budget: subtable offset headroom 16,017 bytes in lookup 104, under the 16,384-byte floor"
+      ],
+      "checked": {
+        "gsub_budget": {
+          "gsub_bytes": 195982,
+          "lookups": 144,
+          "subtables": 6128,
+          "lookuplist_offset_headroom": 51995,
+          "subtable_offset_headroom": 16017,
+          "tightest_lookup_index": 104,
+          "floor": 16384,
+          "largest_group_rule_bytes": 1406,
+          "largest_group_lookup_index": 133,
+          "largest_group_subtable_index": 10,
+          "group_rule_bytes_ceiling": 49151
+        }
+      }
+    }
   },
   {
     "name": "full-foreign-contextual-gpos7",
@@ -1605,9 +1689,9 @@
           "gsub_bytes": 21830,
           "lookups": 39,
           "subtables": 121,
-          "lookuplist_offset_headroom": 64959,
-          "subtable_offset_headroom": 63899,
-          "tightest_lookup_index": 11,
+          "lookuplist_offset_headroom": 65007,
+          "subtable_offset_headroom": 63775,
+          "tightest_lookup_index": 24,
           "floor": 16384,
           "largest_group_rule_bytes": 1406,
           "largest_group_lookup_index": 28,
