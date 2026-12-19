@@ -305,11 +305,13 @@ def _bounded(seconds: float = BOUND_SECONDS, most_bytes: int = BOUND_BYTES) -> I
 
 @pytest.fixture
 def one_driver(tmp_path_factory, request) -> Iterator[None]:
-    """Hold the run-wide driver lock and the bound (`_bounded`) for the length of a test, as the module docstring says."""
+    """Hold the run-wide driver lock and the bound (`_bounded`) for the length of a test, as the module docstring says. The sweep binary is built before the bound starts, so a `cargo build` a test would otherwise start inside it is not counted against the bound's bytes."""
     basetemp = tmp_path_factory.getbasetemp()
     root = basetemp.parent if hasattr(request.config, "workerinput") else basetemp
-    with store_lock.hold_flock(root / "sweep-run-one-driver.lock"), _bounded():
-        yield
+    with store_lock.hold_flock(root / "sweep-run-one-driver.lock"):
+        sweep_binary.ensure_built()
+        with _bounded():
+            yield
 
 
 def _stand_in(directory: Path, body: str) -> Path:
