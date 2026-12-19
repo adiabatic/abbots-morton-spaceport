@@ -502,6 +502,10 @@ HEAD_NAME_READERS = {
         "engine/tools/kern_inventory_parity.py",
         "write_head",
     ): "the head file it writes around a head line for a test's tables, as `_pack_config` names it",
+    (
+        "engine/tools/sweep_facts_exec.py",
+        "tables_field",
+    ): "the head file it names to the build crate's sweep facts, which reads it as the glyph chain does, checked against its head's stamps as `_head_file_bytes` checks it",
 }
 
 

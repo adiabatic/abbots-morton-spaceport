@@ -52,11 +52,21 @@ PERTURBATIONS = (
 )
 
 
+def _binary_copy(directory: Path) -> Path:
+    """A copy of the sweep binary in `directory`, for a stand-in that runs the binary after a delay or from a script, outside the relink lock: every `cargo build` replaces `target/release/ams-sweep` even when nothing recompiled (`kernel_exec`'s note on the relink lock), so a stand-in that ran it there could find it gone. The copy is made under the lock held shared (`sweep_binary.spawn_held`), and run once with no arguments, which it answers with its usage and exit 2, so the new file's first-exec scan has ended before a stand-in runs it, as `sweep_binary._finish_first_exec_scan` waits for the build's."""
+    sweep_binary.ensure_built()
+    copy = directory / "ams-sweep"
+    with sweep_binary.spawn_held():
+        shutil.copy2(sweep_binary.BINARY, copy)
+    assert subprocess.run([str(copy)], capture_output=True, timeout=60).returncode == 2
+    return copy
+
+
 @pytest.fixture(scope="module")
 def delayed(tmp_path_factory) -> Path:
-    """The stand-in that delays each unit by a time fixed by its arguments, so units finish out of order."""
-    sweep_binary.ensure_built()
-    return parity.delaying_program(tmp_path_factory.mktemp("delayed"))
+    """The stand-in that delays each unit by a time fixed by its arguments, so units finish out of order, running a copy of the binary (`_binary_copy`)."""
+    directory = tmp_path_factory.mktemp("delayed")
+    return parity.delaying_program(directory, binary=_binary_copy(directory))
 
 
 def _inputs(mini, name: str):
@@ -324,11 +334,10 @@ def _stand_in(directory: Path, body: str) -> Path:
 @pytest.mark.usefixtures("one_driver")
 def test_a_failing_unit_raises_the_python_drivers_error_after_the_unit_it_names(mini, tmp_path):
     """A unit that fails, here gate:conform's ss06+ss07 unit, ends both drivers with the error `sweep_binary.run_reaped` raises for it, the binary's run naming the unit first, and leaves no unit's process running."""
-    sweep_binary.ensure_built()
     program = _stand_in(
         tmp_path,
         "case \"$*\" in *--config=ss06+ss07*) echo 'ams-sweep: boom' >&2; exit 1;; esac\n"
-        f'exec "{sweep_binary.BINARY}" "$@"',
+        f'exec "{_binary_copy(tmp_path)}" "$@"',
     )
     out_dir = _build(tmp_path, mini.font)
     with pytest.raises(sweep_binary.SweepRunError) as python:

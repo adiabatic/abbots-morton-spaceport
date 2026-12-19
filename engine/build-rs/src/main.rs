@@ -68,6 +68,7 @@ mod readback_intent;
 mod readback_settle;
 mod settle;
 mod surface;
+mod sweep_facts;
 mod tables;
 mod text;
 mod view;
@@ -117,6 +118,7 @@ fn main() -> ExitCode {
             };
         }
         "kern-inventory" => return kern_inventory::main(rest),
+        "sweep-facts" => return sweep_facts::main(rest),
         "glyph-chain" => {
             return match plan_glyph_chain(rest).and_then(|plan| run_glyph_chain(&plan)) {
                 Ok(()) => ExitCode::SUCCESS,

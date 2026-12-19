@@ -16,6 +16,8 @@ on:
       - 'reference/DepartureMono-Regular.otf'
       - 'doc/glyph-names.md'
       - 'engine/review/fixtures/verdict-record-samples.json'
+      - 'engine/build-rs/tests/fixtures/sweep-facts/**'
+      - 'engine/build-rs/tests/golden/sweep-facts/**'
       - '.github/workflows/sweep.yml'
   pull_request:
     paths:
@@ -29,6 +31,8 @@ on:
       - 'reference/DepartureMono-Regular.otf'
       - 'doc/glyph-names.md'
       - 'engine/review/fixtures/verdict-record-samples.json'
+      - 'engine/build-rs/tests/fixtures/sweep-facts/**'
+      - 'engine/build-rs/tests/golden/sweep-facts/**'
       - '.github/workflows/sweep.yml'
 
 permissions:
