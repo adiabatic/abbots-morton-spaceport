@@ -71,7 +71,7 @@ pub const REQUEST_FORMAT: &str = "ams-table-diff-request/1";
 const WINDOWS_MARKER: &str = "# ams-windows/3\t";
 
 /// The keys of the head line that `table._windows_of` reads without a default, and `certificates`, which this diff reads.
-const HEAD_LINE_KEYS: &[&str] = &[
+pub(crate) const HEAD_LINE_KEYS: &[&str] = &[
     "config",
     "inputs",
     "cells",

@@ -1,4 +1,4 @@
-//! This process's peak memory, which the accept sweep's record carries ([`crate::accept_sweep`]), read as `peak_rss.peak_footprint_self_bytes` reads a process's own: on macOS the most physical footprint the process has had in its life, `proc_pid_rusage`'s `ri_lifetime_max_phys_footprint`, and elsewhere, or where that call fails, the resident peak `getrusage` reports, in bytes. A call into the C library is `unsafe`, and this module, [`crate::stop_signal`], [`crate::store_lock`], [`crate::rename_swap`] and [`crate::hb`] are the only ones that allow it, behind functions that are safe to call.
+//! This process's peak memory, which the accept sweep's record carries ([`crate::accept_sweep`]), read as `peak_rss.peak_footprint_self_bytes` reads a process's own: on macOS the most physical footprint the process has had in its life, `proc_pid_rusage`'s `ri_lifetime_max_phys_footprint`, and elsewhere, or where that call fails, the resident peak `getrusage` reports, in bytes. A call into the C library is `unsafe`, and this module, [`crate::stop_signal`], [`crate::store_lock`], [`crate::rename_swap`], [`crate::sweep_proc`] and [`crate::hb`] are the only ones that allow it, behind functions that are safe to call.
 
 #![allow(unsafe_code)]
 
@@ -27,7 +27,7 @@ pub fn footprint_bytes() -> u64 {
 }
 
 /// The resident peak `getrusage` reports for this process, in bytes: `ru_maxrss` is bytes on macOS and KiB elsewhere.
-fn resident_peak_bytes() -> u64 {
+pub fn resident_peak_bytes() -> u64 {
     let mut usage = MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: `getrusage` writes one `rusage` into the buffer it is given, which is that struct's own, zeroed first.
     let status = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
