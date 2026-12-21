@@ -149,6 +149,7 @@ def _store(root: Path, glyphs: str) -> FontSources:
             "glyph_data/store.yaml: glyph b.prop's advance_width is 6.0, where an advance is a whole number of pixels",
         ),
         ("  b: [bitmap, '#']", "glyph_data/store.yaml: glyph b is a list, where a glyph record is a mapping"),
+        ("  b: 7", "glyph_data/store.yaml: glyph b is an int, where a glyph record is a mapping"),
         (
             "  b.alt.prop: {bitmap: ['#']}\n  b.prop.alt: {bitmap: ['##']}",
             "glyph_data/store.yaml: glyph b.alt.prop and glyph_data/store.yaml: glyph b.prop.alt both name b.alt in the proportional fonts, of which the compile keeps only the later; rename one",

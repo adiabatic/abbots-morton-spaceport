@@ -1,0 +1,23 @@
+{
+  "advances": {
+    ".notdef": 350,
+    "a": 250,
+    "space": 350,
+    "uni200C": 0
+  },
+  "cmap": [
+    [
+      32,
+      "space"
+    ],
+    [
+      97,
+      "a"
+    ],
+    [
+      8204,
+      "uni200C"
+    ]
+  ],
+  "glyph_classes": {}
+}

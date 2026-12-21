@@ -1,12 +1,17 @@
-//! Read-back of the font against the build's intent ([`crate::readback`], whose module docs say what each check establishes): the glyphs the font holds and each one's advance, the cmap's mapping of code points to glyphs, and GDEF's glyph classes, mark attachment classes and mark glyph sets, each held to the request's `intent`, which the build computes from the glyph chain's records and the glyph files apart from the font and its compile (`engine/pipeline/font_intent.py`).
+//! Read-back of the font against the build's intent ([`crate::readback`], whose module docs say what each check establishes): the glyphs the font holds and each one's advance, the cmap's mapping of code points to glyphs, and GDEF's glyph classes, mark attachment classes and mark glyph sets, each held to the build's intent, which is computed from the glyph chain's records and the glyph files apart from the font and its compile. The request carries the intent itself (`intent`, which `engine/pipeline/font_intent.py` computes), or what it is computed from (`intent_sources`, [`sources`]), from which this module computes it by the same rules ([`senior`]) and then reads it as it reads a given one ([`IntentSources::intent`]).
 //!
 //! Each check reports a divergence per glyph or code point, in glyph order or code point order, and a glyph the build makes that the font lacks after the font's own glyphs, in name order.
+
+mod senior;
+mod sources;
 
 use serde_json::{Map, Value};
 
 use crate::otf::{self, Glyphs, Sym};
 use crate::pyjson::{Json, repr_list};
 use crate::readback::{Ctx, fields, glyph, integer, list, mapping};
+
+pub use sources::IntentSources;
 
 /// The fields of the request's `intent`.
 pub const INTENT_FIELDS: [&str; 3] = ["advances", "cmap", "glyph_classes"];
@@ -114,6 +119,54 @@ impl RawIntent {
                 .map(|(text, class)| Ok((name(text, "intent.glyph_classes")?, *class)))
                 .collect::<Result<_, String>>()?,
         })
+    }
+}
+
+impl IntentSources {
+    /// The intent computed from these sources: the glyph-name map and, for the whole Senior, the glyph files are read ([`sources`]), the rules applied ([`senior::senior`]), and the result read as a given intent is ([`RawIntent::parse`]), so what a given intent is refused for, this one is. An error is the message `font_intent.FontSourceError` carries, or this module's own for what no glyph file writes.
+    pub fn intent(&self) -> Result<RawIntent, String> {
+        let glyph_files = self
+            .glyph_files
+            .as_deref()
+            .map(sources::read_sources)
+            .transpose()?;
+        let names = sources::read_glyph_names(&self.glyph_names)?;
+        let computed = senior::senior(
+            &self.glyphs,
+            glyph_files.as_ref(),
+            &names,
+            &self.rune_codepoints,
+            &self.root,
+        )?;
+        RawIntent::parse(&computed.document())
+    }
+}
+
+impl RawIntent {
+    /// The intent as a request's `intent` carries one, its mappings in this intent's order.
+    pub fn document(&self) -> Json {
+        let counted = |held: &[(String, u16)]| {
+            Json::Object(
+                held.iter()
+                    .map(|(name, value)| (name.clone(), Json::Int(i64::from(*value))))
+                    .collect(),
+            )
+        };
+        Json::Object(vec![
+            ("advances".to_owned(), counted(&self.advances)),
+            (
+                "cmap".to_owned(),
+                Json::List(
+                    self.cmap
+                        .iter()
+                        .map(|(code, name)| {
+                            Json::List(vec![Json::Int(i64::from(*code)), Json::str(name)])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("glyph_classes".to_owned(), counted(&self.glyph_classes)),
+        ])
     }
 }
 

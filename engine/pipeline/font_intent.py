@@ -1,6 +1,6 @@
 """What the build makes Senior Regular hold, computed apart from the font and its compile: every glyph's advance, the cmap's mapping of code points to glyphs, and the GDEF glyph class of each glyph it classes. Read-back holds the compiled font to it (the request's `intent`, `readback_exec.request_document`; `engine/build-rs/src/readback_intent.rs` checks it), and through Regular holds Bold, whose advances, cmap and GDEF read-back holds to Regular's.
 
-`senior` restates the rules the font compile follows (`engine/build-rs/src/assembly.rs`), so a compile that departs from them, or a font whose tables were edited after it, diverges in read-back. A rule changed on purpose in the compile changes here too: read-back's red line names this module when an intent line diverges, and `engine/test_font_intent.py` compiles small glyph stores that reach each branch below and holds the intent to the fonts.
+`senior` restates the rules the font compile follows (`engine/build-rs/src/assembly.rs`), so a compile that departs from them, or a font whose tables were edited after it, diverges in read-back. A rule changed on purpose in the compile changes here too: read-back's red line names this module when an intent line diverges, and `engine/test_font_intent.py` compiles small glyph stores that reach each branch below and holds the intent to the fonts. The build crate states the same rules for a read-back request that carries the intent's sources in its place (`engine/build-rs/src/readback_intent/senior.rs`), and `engine/tools/intent_parity.py` holds its intent to this module's, so a rule changed here changes there too. The crate follows the compile where this module does not, on the cases `engine/test_intent_parity.py` names (`DEPARTURES`): a later glyph file's null or empty `metadata`, which the compile passes over and `load_sources` takes for the font's; a glyph whose own name is still proportional (the glyph of a `x.prop.prop` key), which the compile maps at no code point and `senior` maps where its name stands; and a rune record whose name is proportional and starts with no `qs` (`a.prop`), whose glyph the compile names by the proportional name (`a`), as it names a glyph-file record's, where `senior` keeps the name the record gives.
 
 What it shares with the compile is what both read, not how they read it: the glyph chain's minted records; the glyph files and the glyph-name map, which `load_sources` reads through PyYAML for the whole Senior, where the compile reads them through the spec crate's YAML reader (`engine/build-rs/src/font_data.rs`); the runes' code points from the spec; and, for a font of runes alone, the pixel size the compile writes one with (`RUNES_ALONE_PIXEL_SIZE`) and the glyph-name map, which it reads itself through the spec loader's YAML reader (`spec_load.yaml_value`). Every rule below is restated here, and no function of the compile is called.
 
@@ -231,8 +231,9 @@ def _glyph_file_records(
     taken: dict[str, str] = {}
     for key, record in sources.glyphs.items():
         if record is not None and not isinstance(record, Mapping):
+            kind = type(record).__name__
             raise FontSourceError(
-                f"{_where(key, root)}: glyph {key} is a {type(record).__name__}, where a glyph record is a mapping"
+                f"{_where(key, root)}: glyph {key} is {'an' if kind[0] in 'aeiou' else 'a'} {kind}, where a glyph record is a mapping"
             )
         name = proportional_name(key)
         if name is None:

@@ -6,7 +6,7 @@ The reverse also holds: every entry on the list must be a module the driver reac
 
 The font compile is the build crate's (`engine/build-rs/src/compile.rs`) and its boundary a package module under engine/pipeline (`compile_exec`), which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash, but for the pin checker's runner (engine/tools/pins_exec.py), which it hashes as gate-side code.
 
-`artifact_cycle.GLYPH_CHAIN_CRATE_FILES` is the build crate's half of what the build runs to make the font's feature text, its read-back plan and its shipped order: the conformance sweep's and the deep sweep's keys hash it (`artifact_cycle.COMPILE_CODE_FILES`), and the fault kit's read-back and shipped-order gates cover it. A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/glyph_chain.rs`, read from the sources outside their test modules and comments, so a module the glyph chain comes to reach is in both keys and both gates, and one it stops reaching leaves them. `fault_kit.READBACK_CRATE_FILES` is read-back's half, which holds the compiled font to that plan, and the fault kit's read-back gate covers it too; a check holds it to the closure of `engine/build-rs/src/readback.rs` the same way.
+`artifact_cycle.GLYPH_CHAIN_CRATE_FILES` is the build crate's half of what the build runs to make the font's feature text, its read-back plan and its shipped order: the conformance sweep's and the deep sweep's keys hash it (`artifact_cycle.COMPILE_CODE_FILES`), and the fault kit's read-back and shipped-order gates cover it. A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/glyph_chain.rs`, read from the sources outside their test modules, comments and literals, so a module the glyph chain comes to reach is in both keys and both gates, and one it stops reaching leaves them. `fault_kit.READBACK_CRATE_FILES` is read-back's half, which holds the compiled font to that plan, and the fault kit's read-back gate covers it too; a check holds it to the closure of `engine/build-rs/src/readback.rs` the same way.
 
 `TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, with a check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
 """
@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Callable, Iterable
 from pathlib import Path
+
+import pytest
 
 from engine.pipeline import fingerprint, run_build
 from engine.tools.artifact_cycle import (
@@ -418,35 +421,382 @@ def test_the_table_build_code_is_the_whole_crate_and_the_roster_on_disk():
 
 
 BUILD_CRATE_SOURCES = REPO_ROOT / "engine" / "build-rs" / "src"
+# The crate roots: the module each crate's `crate::` names, by the stem of its file.
+BUILD_CRATE_ROOT = "main"
+SPEC_CRATE_ROOT = "lib"
+# A Rust comment, string, byte string, C string, raw string or character literal: what a source's text holds that is not its code. A lifetime (`'a`) is none, since no quote closes it.
+_NOT_CODE = re.compile(
+    r"""//[^\n]*
+    |/\*.*?\*/
+    |\b(?:b|c)?r(?P<hashes>\#*)"(?:.*?)"(?P=hashes)
+    |"(?:[^"\\]|\\.)*"
+    |'(?:[^'\\\n]|\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.))'""",
+    re.S | re.X,
+)
 _CRATE_TESTS = re.compile(r"^#\[cfg\(test\)\]\nmod tests \{", re.M)
+# What brings in what a path does not name: a macro's body, an included file, as code, text or bytes, and a module in a file of another name.
+_UNREAD_FORM = re.compile(r"\bmacro_rules\s*!|\binclude(?:_str|_bytes)?\s*!|#\s*!?\[[^\]]*\bpath\s*=")
 
 
-def _crate_references(path: Path) -> set[str]:
-    """The build crate's modules a source file names through a `crate::` path, `crate::name…` or the first segment of each member of a `crate::{…}` group, outside its test module and its comments."""
-    text = path.read_text(encoding="utf-8")
-    tests = _CRATE_TESTS.search(text)
-    if tests is not None:
-        text = text[: tests.start()]
-    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
-    named = set(re.findall(r"\bcrate::(\w+)", code))
-    for group in re.findall(r"\bcrate::\{([^}]*)\}", code):
-        named.update(member.strip().split("::")[0] for member in group.split(",") if member.strip())
+def _blank(text: str) -> str:
+    """Spaces in place of `text`, its line breaks kept, so what surrounds it keeps its offset and its line."""
+    return re.sub(r"[^\n]", " ", text)
+
+
+def _closing_brace(code: str, at: int) -> int:
+    """The offset of the brace that closes the one at `code[at]`, in code whose comments and literals are blanked."""
+    depth = 0
+    for brace in re.compile(r"[{}]").finditer(code, at):
+        depth += 1 if brace.group() == "{" else -1
+        if depth == 0:
+            return brace.start()
+    raise AssertionError(f"the brace that opens at `{code[max(0, at - 40) : at + 1].strip()}` is not closed")
+
+
+def _code_text(text: str) -> str:
+    """The code of a Rust source's `text`: its comments, its string and character literals and its test module (`#[cfg(test)]` and `mod tests { … }` at the start of their lines, to the brace that closes it) blanked, every other character at its own offset, code after the test module among them. Fails on a form that brings in what no path names (`_UNREAD_FORM`), and on a block comment that holds another."""
+
+    def blanked(found: re.Match[str]) -> str:
+        nested = found.group().startswith("/*") and "/*" in found.group()[2:]
+        assert not nested, f"a block comment holds another, which this does not read: `{found.group()[:60]}`"
+        return _blank(found.group())
+
+    code = _NOT_CODE.sub(blanked, text)
+    while (tests := _CRATE_TESTS.search(code)) is not None:
+        end = _closing_brace(code, tests.end() - 1) + 1
+        code = code[: tests.start()] + _blank(code[tests.start() : end]) + code[end:]
+    unread = _UNREAD_FORM.search(code)
+    assert unread is None, f"`{unread.group()}` brings in what no path names"
+    return code
+
+
+def _code_of(path: Path) -> str:
+    """A source file's code (`_code_text`)."""
+    return _code_text(path.read_text(encoding="utf-8"))
+
+
+def _assert_only_in_paths(code: str, root: str) -> None:
+    """Hold every `root` in `code` (`crate`, `super` or a crate's name) to the start of a `root::` path or a `pub(root)`, so nothing names the module or crate another way: `use crate as other;`, `use super::super as other;` and `extern crate other;` give it a name whose paths no reader here would follow."""
+    for found in re.finditer(rf"\b{root}\b(?!::)", code):
+        assert (
+            code[max(0, found.start() - 4) : found.end() + 1] == f"pub({root})"
+        ), f"a `{root}` is of no form this reads: `{code[max(0, found.start() - 20) : found.end() + 20].strip()}`"
+
+
+def _group_members(text: str, at: int) -> tuple[list[str], int]:
+    """The members of the `{…}` group of a use tree that opens at `text[at]`, split at its own commas, each without the comment that ends its line, and the offset past the brace that closes it, wherever in the text that is: rustfmt writes a long group a member to a line."""
+    assert text[at] == "{"
+    depth, start, members = 0, at + 1, []
+    for position in range(at, len(text)):
+        if text[position] == "{":
+            depth += 1
+        elif text[position] == "}":
+            depth -= 1
+        if depth == 0 or (depth == 1 and text[position] == ","):
+            members.append(re.sub(r"//[^\n]*", "", text[start:position]).strip())
+            start = position + 1
+        if depth == 0:
+            return [member for member in members if member], position + 1
+    raise AssertionError(f"the group that opens at `{text[at : at + 40]}` is not closed")
+
+
+_NAME_OR_GLOB = re.compile(r"\w+|\*")
+
+
+def _paths_named(code: str, root: str) -> set[str]:
+    """The modules `code` names through `root::` paths: `root::name…`, and the first segment of each member of a `root::{…}` group, on one line or many, a member's own nested group left unread, since its first segment names the module. Fails on a `root::` followed by anything else, on a member that starts with no name, and on a `root` that starts no path, an alias of it (`use crate as other;`) among them (`_assert_only_in_paths`), so no path is passed over unread."""
+    _assert_only_in_paths(code, root)
+    named: set[str] = set()
+    for found in re.finditer(rf"\b{root}::", code):
+        at = found.end()
+        members, _end = _group_members(code, at) if code.startswith("{", at) else ([code[at : at + 80]], at)
+        for member in members:
+            first = re.match(r"\w+", member)
+            assert first is not None, f"a `{root}::` path is of no form this reads: `{root}::{member[:60]}`"
+            named.add(first.group())
     return named
 
 
-def _crate_closure(entry: str) -> set[str]:
-    """The build crate's sources `entry`'s module reaches through `crate::` paths outside its tests, transitively, itself among them, as repo-relative paths."""
+_INLINE_MODULE = re.compile(r"\bmod\s+\w+\s*\{")
+_SUPER_HEAD = re.compile(r"(?<![\w:])(?:self::)*(?=super::)")
+# What stands for an inline module of a file in the module path a `super::` chain steps up.
+_INLINE = "{inline}"
+
+
+def _inline_modules(code: str) -> list[tuple[int, int]]:
+    """The offsets of the braces that open and close each inline module of `code` (`mod name { … }`), which is code as `_code_text` gives it."""
+    return [
+        (found.end() - 1, _closing_brace(code, found.end() - 1)) for found in _INLINE_MODULE.finditer(code)
+    ]
+
+
+def _super_references(module: str, code: str, root: str, is_module: Callable[[str], bool]) -> set[str]:
+    """The modules `code`, the source of `module`, names through `super::` paths, as `_crate_closure` names a module: `a/b` for the module `b` that the module `a` declares, and `root` for the crate root. Each `super::` steps one module up from where the path is written, an inline module of the file (`mod name { … }`, to the brace that closes it, whatever stands beside either brace) counting as a step, so a chain that stays inside the file names nothing; a `self::` before a step changes nothing. The name after the chain is the module of that name under the one reached when `is_module` says the crate holds it, and otherwise an item of the module reached, which is then the one named; `*` and `self` name the module reached; and a `{…}` group, on one line or many, names what each of its members names from the module reached, a member that steps further up (`super::{super::name, …}`) among them. `code` is a source's code as `_code_text` gives it, so each of its braces is one of the code's. Fails on a chain that steps above the crate root, on an inline module that is not closed, on a `super` that starts no path, an alias of it (`use super::super as other;`) among them (`_assert_only_in_paths`), and when a `super::` in the code is part of no path this resolved (a `super::` that follows a name in its path, say), so a form it does not read hides no module."""
+    _assert_only_in_paths(code, "super")
+    parts = [] if module == root else module.split("/")
+    named: set[str] = set()
+    resolved = 0
+
+    def resolve(reached: list[str], tree: str) -> None:
+        nonlocal resolved
+        tree = tree.strip()
+        while tree.startswith(("self::", "super::")):
+            if tree.startswith("super::"):
+                assert reached, f"{module}: a `super::` path steps above the crate root"
+                reached = reached[:-1]
+                resolved += 1
+            tree = tree.split("::", 1)[1].lstrip()
+        if tree.startswith("{"):
+            for member in _group_members(tree, 0)[0]:
+                resolve(reached, member)
+            return
+        first = _NAME_OR_GLOB.match(tree)
+        assert first is not None, f"{module}: a `super::` path is of no form this reads: `{tree[:60]}`"
+        if len(reached) >= len(parts):
+            return
+        under = "/".join([*reached, first.group()])
+        if first.group() not in ("*", "self") and is_module(under):
+            named.add(under)
+        else:
+            named.add("/".join(reached) or root)
+
+    inline = _inline_modules(code)
+    position = 0
+    while (found := _SUPER_HEAD.search(code, position)) is not None:
+        end = found.end()
+        while code.startswith("super::", end):
+            end += len("super::")
+        if code.startswith("{", end):
+            _members, end = _group_members(code, end)
+        else:
+            target = _NAME_OR_GLOB.match(code, end)
+            assert (
+                target is not None
+            ), f"{module}: a `super::` path is of no form this reads: `{code[end : end + 60]}`"
+            end = target.end()
+        depth = sum(opened < found.start() < closed for opened, closed in inline)
+        resolve(parts + [_INLINE] * depth, code[found.end() : end])
+        position = end
+    written = [
+        number for number, line in enumerate(code.splitlines(), 1) if re.search(r"(?<!\w)super::", line)
+    ]
+    assert resolved == len(re.findall(r"(?<!\w)super::", code)), (
+        f"{module}: {len(re.findall(r'(?<!\w)super::', code))} `super::` are written (on lines {written} of its code) and "
+        f"{resolved} are part of a path this resolved; the rest are of a form this does not read"
+    )
+    return named
+
+
+_CRATE_SUBMODULE = re.compile(
+    r"(^#\[cfg\(test\)\]\n[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?)?\bmod\s+(\w+)\s*;", re.M
+)
+
+
+def _submodules_declared(code: str) -> set[str]:
+    """The modules `code`, a source's code as `_code_text` gives it, declares under itself (`mod name;`), but those it declares for its tests alone (`#[cfg(test)]` on the line before). Fails on one declared inside an inline module, whose file is under that module's name, and on a `mod` that opens no inline module and declares none."""
+    declared = list(_CRATE_SUBMODULE.finditer(code))
+    inline = _inline_modules(code)
+    for found in declared:
+        assert not any(
+            opened < found.start() < closed for opened, closed in inline
+        ), f"`mod {found.group(2)};` is declared inside an inline module, which this does not read"
+    written = len(re.findall(r"\bmod\b", code))
+    assert written == len(declared) + len(
+        inline
+    ), f"{written} `mod` are written and {len(declared) + len(inline)} declare a module in a form this reads"
+    return {found.group(2) for found in declared if not found.group(1)}
+
+
+def _crate_submodules(path: Path) -> set[str]:
+    """The modules a source file declares under itself (`_submodules_declared`)."""
+    return _submodules_declared(_code_of(path))
+
+
+def _module_closure(sources: Path, entries: Iterable[str], root: str) -> set[str]:
+    """The modules of the crate under `sources` that `entries` reach outside their tests, transitively, themselves among them, each named `a/b` for the module `b` that the module `a` declares and `root` for the crate root: the modules a reached file names through `crate::` and `super::` paths (`_paths_named`, `_super_references`), a name the crate root holds as no module being an item of the root, and so the root; and the modules it declares (`mod name;`), each `<module>/<name>.rs`, or `<name>.rs` under the root, which it compiles in whether or not a path names them."""
+
+    def is_module(module: str) -> bool:
+        assert not (
+            sources / module / "mod.rs"
+        ).exists(), f"{module} is a `mod.rs` module, which this walk does not read"
+        return (sources / f"{module}.rs").is_file()
+
     reached: set[str] = set()
-    pending = [entry]
+    pending = list(entries)
     while pending:
         module = pending.pop()
         if module in reached:
             continue
         reached.add(module)
-        path = BUILD_CRATE_SOURCES / f"{module}.rs"
-        assert path.is_file(), f"crate::{module} names no single-file module of the build crate"
-        pending.extend(_crate_references(path) - reached)
-    return {f"engine/build-rs/src/{module}.rs" for module in reached}
+        path = sources / f"{module}.rs"
+        assert (
+            path.is_file()
+        ), f"crate::{module.replace('/', '::')} names no single-file module under {sources}"
+        code = _code_of(path)
+        pending.extend(name if is_module(name) else root for name in _paths_named(code, "crate"))
+        pending.extend(_super_references(module, code, root, is_module))
+        prefix = "" if module == root else f"{module}/"
+        pending.extend(f"{prefix}{name}" for name in _submodules_declared(code))
+    return reached
+
+
+def _crate_closure(entry: str) -> set[str]:
+    """The build crate's sources `entry`'s module reaches (`_module_closure`), as repo-relative paths; `BUILD_CRATE_ROOT` names the binary's entry, whose closure is the crate but for what it declares for its tests alone."""
+    return {
+        f"engine/build-rs/src/{module}.rs"
+        for module in _module_closure(BUILD_CRATE_SOURCES, [entry], BUILD_CRATE_ROOT)
+    }
+
+
+def test_a_source_s_code_is_read_without_its_tests_comments_and_literals():
+    """`_code_text` blanks comments, string and character literals and the test module, each to its own end, and keeps every other character at its offset: code after the test module is read, a brace or a path in a literal or a comment is not, and a lifetime opens no literal. It fails on a form that brings in what no path names, on a block comment inside another, and on a test module no brace closes."""
+    source = (
+        "use crate::text; // not `crate::font_data`\n"
+        "/* nor crate::font_data:\n   { */\n"
+        'const HELD: [&str; 3] = ["crate::font_data \\" {", r#"super::a "{"#, b"}"];\n'
+        "fn at<'a>(brace: &'a str) -> char { '{' }\n"
+        "const MARKS: [char; 4] = ['\\'', '\\\\', '\\u{7b}', '\"'];\n"
+        "#[cfg(test)]\nmod tests {\n    use crate::font_data;\n    const OPEN: char = '{';\n    mod deeper {\n    }\n}\n"
+        "fn after() { crate::assembly::at(1) }\n"
+    )
+    code = _code_text(source)
+    assert len(code) == len(source) and code.count("\n") == source.count("\n")
+    assert _paths_named(code, "crate") == {"text", "assembly"}
+    assert code.count("{") == code.count("}") == 2
+    assert "&'a str" in code and "tests" not in code and "super" not in code
+    for unread in (
+        "macro_rules! held { () => {} }",
+        'include!("held.rs");',
+        'const HELD: &str = include_str!("held.json");',
+        'const HELD: &[u8] = include_bytes!("held.bin");',
+        '#[path = "held.rs"]\nmod other;',
+        '#[cfg_attr(unix, path = "held.rs")]\nmod other;',
+    ):
+        with pytest.raises(AssertionError, match="brings in what no path names"):
+            _code_text(unread)
+    with pytest.raises(AssertionError, match="a block comment holds another"):
+        _code_text("/* one /* two */ */")
+    with pytest.raises(AssertionError, match="is not closed"):
+        _code_text("#[cfg(test)]\nmod tests {\n    fn held() {\n}\n")
+
+
+def test_an_alias_of_a_crate_or_a_module_above_is_refused():
+    """A `crate`, a `super` or a crate's name that starts no path of its own names a module under another name, which no path reader follows, so each reader fails on it; `pub(crate)` and `pub(super)` name none."""
+    for alias in (
+        "use crate as compiler;",
+        "use {crate as compiler};",
+        "extern crate self as compiler;",
+        "use crate ::font_data::at;",
+    ):
+        with pytest.raises(AssertionError, match="a `crate` is of no form this reads"):
+            _paths_named(alias, "crate")
+    for alias in ("use ams_spec as loader;", "extern crate ams_spec;"):
+        with pytest.raises(AssertionError, match="a `ams_spec` is of no form this reads"):
+            _paths_named(alias, "ams_spec")
+    for alias in (
+        "use super as compiler;",
+        "use super::super as compiler;",
+        "use super::{super as compiler};",
+    ):
+        with pytest.raises(AssertionError, match="a `super` is of no form this reads"):
+            _super_references("readback_intent/senior", alias, "main", {"font_data"}.__contains__)
+    held = "pub(crate) fn one() {}\npub(super) fn two() {}"
+    assert _paths_named(held, "crate") == set()
+    assert _super_references("readback_intent/senior", held, "main", {"font_data"}.__contains__) == set()
+
+
+def test_a_source_declares_its_submodules_in_forms_the_walk_reads():
+    """`_submodules_declared` reads each `mod name;` wherever it stands on its line but the ones declared for tests alone, passes over an inline module, and fails on one declared inside an inline module and on a `mod` of another form."""
+    code = (
+        "mod one;\npub(crate) mod two; mod three;\n#[cfg(test)]\nmod fixture;\nmod inline { fn held() {} }\n"
+    )
+    assert _submodules_declared(code) == {"one", "two", "three"}
+    with pytest.raises(AssertionError, match="is declared inside an inline module"):
+        _submodules_declared("mod inline { mod deeper; }")
+    with pytest.raises(AssertionError, match="declare a module in a form this reads"):
+        _submodules_declared("mod r#fn;")
+
+
+def test_a_super_path_names_the_module_it_reaches():
+    """`_super_references` resolves each `super::` chain from the module it is written in: to a sibling or an ancestor's sibling when the crate holds that module, to the module reached when the name is an item of it, to each member of a group, on one line or wrapped over many, a member that steps further up among them, through a `self::` before it, to nothing when the chain stays inside the file's inline modules, and never for `pub(super)`. It fails on a chain above the crate root and on a `super::` it does not resolve."""
+    held = {"assembly", "font_data", "readback_intent", "readback_intent/sources", "readback_intent/senior"}
+
+    def named(module: str, code: str) -> set[str]:
+        return _super_references(module, code, "main", held.__contains__)
+
+    assert named("readback_intent", "use super::font_data::resolve_codepoint;") == {"font_data"}
+    assert named("readback_intent/senior", "use super::super::assembly::Variant;") == {"assembly"}
+    assert named("readback_intent/senior", "use super::sources::{Advance, Bitmap};") == {
+        "readback_intent/sources"
+    }
+    assert named("readback_intent/senior", "use super::{sources::Advance, RawIntent, self};") == {
+        "readback_intent/sources",
+        "readback_intent",
+    }
+    assert named("readback_intent/senior", "use super::*;\nlet held = super::super::font_data::at(1);") == {
+        "readback_intent",
+        "font_data",
+    }
+    assert named("readback_intent", "    super::usage()") == {"main"}
+    assert named("main", "use crate::readback;") == set()
+    wrapped = "use super::super::{\n    assembly::Variant,\n    font_data::GlyphDef, // the compile's\n};\n"
+    assert named("readback_intent/senior", wrapped) == {"assembly", "font_data"}
+    assert named("readback_intent", "use self::super::font_data::resolve_codepoint;") == {"font_data"}
+    nested = "use super::{super::assembly::Variant, sources::{Advance, Bitmap}, self::super::font_data};"
+    assert named("readback_intent/senior", nested) == {"assembly", "readback_intent/sources", "font_data"}
+    assert named(
+        "readback_intent/senior", "use super::{\n    super::{assembly, font_data::{self, at}},\n};"
+    ) == {
+        "assembly",
+        "font_data",
+    }
+    inline = "mod reader {\n    use super::{Labels, Rule};\n    mod deeper {\n        use super::super::Shipping;\n        use super::super::super::{\n            font_data::at,\n        };\n    }\n}\nuse super::assembly;\n"
+    assert named("readback_intent", inline) == {"font_data", "assembly"}
+    commented = _code_text(
+        "mod planted {\n    pub fn held() {}\n} // planted\nuse super::super::font_data::at;\nmod one { use super::super::super::assembly::at; } /* one */\n"
+    )
+    assert named("readback_intent/senior", commented) == {"font_data", "assembly"}
+    with pytest.raises(AssertionError, match="is not closed"):
+        named("readback_intent/senior", "mod planted {\n    use super::super::super::assembly;\n")
+    assert named("readback_intent", "pub(super) fn held() {}\nlet supervisor::x = 1;") == set()
+    with pytest.raises(AssertionError, match="steps above the crate root"):
+        named("readback_intent", "use super::super::assembly;")
+    with pytest.raises(AssertionError, match="steps above the crate root"):
+        named("readback_intent", "use super::{super::assembly::Variant};")
+    for unread in (
+        "use crate::readback_intent::super::font_data::at;",
+        "use super::sources::super::super::assembly;",
+        "use super::{sources::{super::super::assembly}};",
+    ):
+        with pytest.raises(AssertionError, match="are part of a path this resolved"):
+            named("readback_intent/senior", unread)
+    with pytest.raises(AssertionError, match="is of no form this reads"):
+        named("readback_intent/senior", "let held = super::<Advance>::new();")
+
+
+def test_a_crate_path_names_its_first_module_in_a_group_of_any_shape():
+    """`_paths_named` reads `root::name…` and each member of a `root::{…}` group, wrapped over lines or holding groups of its own, and fails on a path of another form."""
+    assert _paths_named(
+        "use crate::readback::{fields, text};\nlet held = crate::pyjson::compact(&x);", "crate"
+    ) == {
+        "readback",
+        "pyjson",
+    }
+    wrapped = "use crate::{\n    font_data::{GlyphDef, Metadata}, // the compile's\n    assembly as laid,\n    outline,\n};\n"
+    assert _paths_named(wrapped, "crate") == {"font_data", "assembly", "outline"}
+    assert _paths_named("use ams_spec::yaml::{Node, NodeData};\npub(crate) fn held() {}", "ams_spec") == {
+        "yaml"
+    }
+    assert _paths_named("pub(crate) fn held() {}\nlet my_crate::x = 1;", "crate") == set()
+    for unread in ("use crate::*;", "use crate::{*, readback};"):
+        with pytest.raises(AssertionError, match="is of no form this reads"):
+            _paths_named(unread, "crate")
+
+
+def test_the_binary_s_entry_reaches_the_whole_crate_but_its_test_fixture():
+    """The crate root's closure is every source of the crate but the module it declares for its tests alone: its `mod name;` lines name siblings, `<name>.rs`, where another module's name `<module>/<name>.rs`."""
+    every = {path.relative_to(REPO_ROOT).as_posix() for path in BUILD_CRATE_SOURCES.rglob("*.rs")}
+    assert _crate_closure(BUILD_CRATE_ROOT) == every - {"engine/build-rs/src/fixture.rs"}
 
 
 def test_the_glyph_chain_s_crate_roster_is_its_module_closure():
@@ -461,38 +811,13 @@ def test_the_glyph_chain_s_crate_roster_is_its_module_closure():
 SPEC_CRATE_SOURCES = REPO_ROOT / "engine" / "spec-rs" / "src"
 
 
-def _code_of(path: Path) -> str:
-    """A source file's text outside its test module and its comments."""
-    text = path.read_text(encoding="utf-8")
-    tests = _CRATE_TESTS.search(text)
-    if tests is not None:
-        text = text[: tests.start()]
-    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
-
-
-def _paths_named(code: str, root: str) -> set[str]:
-    """The modules `code` names through `root::` paths: `root::name…` and the first segment of each member of a `root::{…}` group."""
-    named = set(re.findall(rf"\b{root}::(\w+)", code))
-    for group in re.findall(rf"\b{root}::\{{([^}}]*)\}}", code):
-        named.update(member.strip().split("::")[0] for member in group.split(",") if member.strip())
-    return named
-
-
 def _spec_closure(build_files: set[str]) -> set[str]:
-    """The spec crate's sources the build crate's files `build_files` reach: the crate root, the modules they name through `ams_spec::` paths, and those modules' `crate::` closure in the spec crate, as repo-relative paths."""
-    pending = [
+    """The spec crate's sources the build crate's files `build_files` reach: the crate root, the modules they name through `ams_spec::` paths, and those modules' closure in the spec crate (`_module_closure`), as repo-relative paths."""
+    named = {
         module for path in build_files for module in _paths_named(_code_of(REPO_ROOT / path), "ams_spec")
-    ]
-    reached: set[str] = set()
-    while pending:
-        module = pending.pop()
-        if module in reached:
-            continue
-        reached.add(module)
-        path = SPEC_CRATE_SOURCES / f"{module}.rs"
-        assert path.is_file(), f"ams_spec::{module} names no single-file module of the spec crate"
-        pending.extend(_paths_named(_code_of(path), "crate") - reached)
-    return {f"engine/spec-rs/src/{module}.rs" for module in reached | {"lib"}}
+    }
+    reached = _module_closure(SPEC_CRATE_SOURCES, named, SPEC_CRATE_ROOT)
+    return {f"engine/spec-rs/src/{module}.rs" for module in reached | {SPEC_CRATE_ROOT}}
 
 
 def test_the_compile_s_spec_crate_roster_is_what_the_glyph_chain_reaches():
@@ -514,9 +839,31 @@ def test_the_binary_s_entry_writes_the_compile_s_files_and_is_in_the_compile_key
 
 
 def test_read_back_s_crate_roster_is_its_module_closure():
+    """The roster holds read-back's whole closure, the modules that compute the build's intent among them, which `readback_intent.rs` declares under itself and no `crate::` path names."""
     closure = _crate_closure("readback")
     assert set(READBACK_CRATE_FILES) == closure, (
         f"missing {sorted(closure - set(READBACK_CRATE_FILES))}, "
         f"beyond the closure {sorted(set(READBACK_CRATE_FILES) - closure)}"
     )
     assert len(READBACK_CRATE_FILES) == len(set(READBACK_CRATE_FILES))
+    assert {
+        "engine/build-rs/src/readback_intent/senior.rs",
+        "engine/build-rs/src/readback_intent/sources.rs",
+    } <= closure
+    assert _crate_submodules(BUILD_CRATE_SOURCES / "readback_intent.rs") == {"senior", "sources"}
+
+
+# The one module read-back and the glyph chain both run: the JSON writer.
+SHARED_WITH_THE_COMPILE = {"engine/build-rs/src/pyjson.rs"}
+
+
+def test_read_back_runs_none_of_the_compile_s_modules():
+    """Read-back holds the font to an intent it computes by rules it restates, and reads none of the compile's structures: its closure and the glyph chain's share the JSON writer alone, so no module of read-back's, the intent's computation among them, is in the conformance and deep-sweep keys' roster beyond it, and the spec crate's modules it reaches are among those the compile reads the glyph files through, the YAML reader and what it reads with."""
+    readback = _crate_closure("readback")
+    assert readback & _crate_closure("glyph_chain") == SHARED_WITH_THE_COMPILE
+    assert readback & set(COMPILE_CODE_FILES) == SHARED_WITH_THE_COMPILE
+    assert BUILD_CRATE_ENTRY not in readback
+    spec = _spec_closure(readback)
+    assert "engine/spec-rs/src/yaml.rs" in spec
+    beyond = sorted(spec - set(SPEC_CRATE_COMPILE_FILES))
+    assert beyond == [], f"read-back reaches spec crate modules the compile does not: {beyond}"

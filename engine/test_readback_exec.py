@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_exec, readback, readback_exec
+from engine.pipeline import build_exec, compile_exec, readback, readback_exec
 from engine.pipeline.font_intent import FontIntent
 from engine.tools import cycle_timings as ct
 from engine.tools.peak_rss import ReapedPeaks
@@ -76,6 +76,115 @@ def test_the_request_names_the_fonts_the_plan_the_sequences_the_coverage_and_the
         None,
         None,
     )
+
+
+def test_the_request_carries_the_intent_s_sources_in_its_place():
+    """A request carries what the crate computes the intent from in the intent's place, never beside it: the glyph records as a compile request carries them, the runes' code points, and the glyph files, the glyph-name map and the checkout as paths, with no glyph file for a font of runes alone."""
+    from engine.pipeline.model import GlyphRecord
+
+    records = [GlyphRecord(name="qsTea", bitmap=("##", "#"), y_offset=-3, advance_width=4)]
+    codepoints = {"qsTea": 0xE652, "qsTea_qsOy": None}
+    whole = readback_exec.intent_sources(records, codepoints, whole=True, root=Path("/checkout"))
+    alone = readback_exec.intent_sources(records, codepoints, whole=False, root=Path("/checkout"))
+    request = readback_exec.request_document("a.otf", "plan.json", intent_sources=alone)
+    assert "intent" not in request and list(request)[-1] == "intent_sources"
+    assert request["intent_sources"] == {
+        "glyphs": [{"name": "qsTea", "bitmap": ["##", "#"], "y_offset": -3, "advance_width": 4}],
+        "rune_codepoints": {"qsTea": 0xE652, "qsTea_qsOy": None},
+        "glyph_files": None,
+        "glyph_names": "/checkout/postscript_glyph_names.yaml",
+        "root": "/checkout",
+    }
+    assert whole.glyph_files == ()
+    here = readback_exec.intent_sources(records, codepoints, whole=True).document()
+    assert here["glyph_files"] == [str(path) for path in compile_exec.font_data()[0]] and here["glyph_files"]
+    assert here["glyph_names"] == str(compile_exec.font_data()[1])
+    with pytest.raises(ValueError, match="the intent or its sources, not both"):
+        readback_exec.request_document(
+            "a.otf", "plan.json", intent=FontIntent({}, {}, {}), intent_sources=alone
+        )
+
+
+def test_an_answer_to_a_request_with_sources_holds_the_computed_intent():
+    """The answer to a request that carried the intent's sources holds the intent the crate computed after the three keys every answer holds, and one of another shape is refused, in its keys, in what each holds, or in an advance, a code point's pair or a glyph class."""
+    peaks = ReapedPeaks(None, None)
+    summary = json.dumps({"pass": True}, indent=2) + "\n"
+    intent = {"advances": {".notdef": 350}, "cmap": [[32, "space"]], "glyph_classes": {}}
+    base = {"format": "ams-readback/2", "summary": summary, "coverage": None}
+    answer = readback_exec.decode(json.dumps({**base, "intent": intent}).encode(), peaks)
+    assert answer.intent == intent and answer.report == {"pass": True}
+    assert readback_exec.decode(json.dumps(base).encode(), peaks).intent is None
+    for wrong in (
+        None,
+        [],
+        {"advances": {}},
+        {"cmap": [], "advances": {}, "glyph_classes": {}},
+        {"advances": None, "cmap": False, "glyph_classes": []},
+        {**intent, "advances": None},
+        {**intent, "advances": {".notdef": 350.0}},
+        {**intent, "advances": {".notdef": True}},
+        {**intent, "cmap": {"32": "space"}},
+        {**intent, "cmap": [[32, "space"], [97]]},
+        {**intent, "cmap": [["32", "space"]]},
+        {**intent, "cmap": [[32, None]]},
+        {**intent, "glyph_classes": []},
+        {**intent, "glyph_classes": {"a": "1"}},
+    ):
+        with pytest.raises(build_exec.RunError, match="an intent of another shape"):
+            readback_exec.decode(json.dumps({**base, "intent": wrong}).encode(), peaks)
+    with pytest.raises(build_exec.RunError, match="readback.rs does not specify"):
+        readback_exec.decode(json.dumps({"intent": intent, **base}).encode(), peaks)
+
+
+@pytest.mark.parametrize("call", ["run", "verify"])
+@pytest.mark.parametrize(
+    ("asked", "answered", "phrase"),
+    [
+        (True, False, "answered no intent to a request that carried the intent's sources"),
+        (False, True, "answered an intent to a request that carried no sources of one"),
+        (True, True, None),
+        (False, False, None),
+    ],
+)
+def test_an_answer_is_held_to_what_its_request_asked(monkeypatch, tmp_path, call, asked, answered, phrase):
+    """A request that carried the intent's sources is answered the computed intent and any other is answered none: an answer without the intent it was asked for, or with one it was not, is an answer outside the specification, which raises `build_exec.RunError` and no `ReadbackRunError` from `run` and from `verify`, since the binary refused nothing; and the two that match are returned."""
+    from engine.pipeline.model import GlyphRecord
+
+    monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+    line: dict = {"format": "ams-readback/2", "summary": json.dumps({"pass": True}) + "\n", "coverage": None}
+    if answered:
+        line["intent"] = {"advances": {".notdef": 350}, "cmap": [[32, "space"]], "glyph_classes": {}}
+
+    def spawn(arguments, *, stdin, pass_fds=()):
+        return subprocess.Popen(
+            [sys.executable, "-c", f"print({json.dumps(line)!r})"],
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    monkeypatch.setattr(build_exec, "spawn", spawn)
+    sources = (
+        readback_exec.intent_sources(
+            [GlyphRecord(name="qsTea", bitmap=("#",))], {}, whole=False, root=tmp_path
+        )
+        if asked
+        else None
+    )
+
+    def answer() -> readback_exec.Answer:
+        if call == "run":
+            return readback_exec.run(
+                readback_exec.request_document(tmp_path / "font.otf", "plan.json", intent_sources=sources)
+            )
+        return readback_exec.verify(tmp_path / "font.otf", EMPTY_PLAN.encode(), intent_sources=sources)
+
+    if phrase is None:
+        assert (answer().intent is not None) == asked
+    else:
+        with pytest.raises(build_exec.RunError, match=phrase) as failed:
+            answer()
+        assert not isinstance(failed.value, readback_exec.ReadbackRunError)
 
 
 def test_an_answer_of_another_shape_is_refused():

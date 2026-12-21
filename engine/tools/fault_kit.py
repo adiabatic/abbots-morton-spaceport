@@ -78,7 +78,7 @@ BUILD_CRATE_FILES = frozenset(
         *GLYPH_CHAIN_CRATE_FILES,
     )
 )
-# The build crate's sources read-back runs, as repo-relative paths: `engine/build-rs/src/readback.rs` and every module it reaches through a `crate::` path outside its tests, transitively, the font reader among them. engine/test_build_code_closure.py holds the roster to that closure in both directions.
+# The build crate's sources read-back runs, as repo-relative paths: `engine/build-rs/src/readback.rs` and every module it reaches through a `crate::` path outside its tests, transitively, the font reader among them, each with the modules it declares under itself (`readback_intent/senior`, which computes the build's intent, and `readback_intent/sources`, which reads what it is computed from). engine/test_build_code_closure.py holds the roster to that closure in both directions.
 READBACK_CRATE_FILES = tuple(
     f"{BUILD_CRATE_PREFIX}src/{module}.rs"
     for module in (
@@ -89,6 +89,8 @@ READBACK_CRATE_FILES = tuple(
         "readback_bold",
         "readback_gpos",
         "readback_intent",
+        "readback_intent/senior",
+        "readback_intent/sources",
         "readback_settle",
     )
 )

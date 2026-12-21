@@ -1,4 +1,4 @@
-//! What the `glyph-chain` command-line tests share: the crate's paths, a scratch directory under the gitignored `target/`, and one configuration's tables written as a build leaves them, its head file gzipped around its head line and its windows head stamped over it.
+//! What the command-line tests share: the crate's paths, a scratch directory under the gitignored `target/`, a stored fixture's bytes, the intent fixtures and a case of theirs written as a checkout, and one configuration's tables written as a build leaves them, its head file gzipped around its head line and its windows head stamped over it.
 
 #![allow(dead_code)]
 
@@ -21,6 +21,63 @@ pub fn scratch(suite: &str, name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).expect("the scratch directory is makeable");
     directory
+}
+
+/// The bytes a gzip member of no optional field holds, the file at `path`: how the read-back fixtures' store keeps a font, a plan or a sidecar.
+pub fn unpacked(path: &Path) -> Vec<u8> {
+    let member = std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert_eq!(
+        member[..4],
+        [0x1f, 0x8b, 8, 0],
+        "{}: a gzip member of no optional field",
+        path.display()
+    );
+    miniz_oxide::inflate::decompress_to_vec(&member[10..member.len() - 8])
+        .unwrap_or_else(|error| panic!("{}: {error:?}", path.display()))
+}
+
+/// The intent fixtures, `tests/fixtures/intent/cases.json`, which `tests/fixtures/make_intent_fixtures.py` writes.
+pub fn intent_fixtures() -> serde_json::Value {
+    serde_json::from_str(&read(&manifest("tests/fixtures/intent/cases.json")))
+        .expect("the cases are JSON")
+}
+
+/// One of the intent fixtures' cases written as a checkout under `root`, its glyph file beside the fixtures' metadata, or neither for a font of runes alone, and its glyph-name map: the read-back request's `intent_sources` over it.
+pub fn intent_checkout(
+    fixtures: &serde_json::Value,
+    case: &serde_json::Value,
+    root: &Path,
+) -> serde_json::Value {
+    let write = |file: &str, held: &serde_json::Value| -> String {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("makeable");
+        std::fs::write(&path, held.as_str().expect("a text")).expect("writable");
+        path.to_str().expect("Unicode").to_owned()
+    };
+    let listed: Vec<&str> = fixtures["glyph_files"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|file| file.as_str().expect("a path"))
+        .collect();
+    let glyph_files = match &case["store"] {
+        serde_json::Value::Null => serde_json::Value::Null,
+        store => json!([
+            write(listed[0], &fixtures["metadata"]),
+            write(listed[1], store)
+        ]),
+    };
+    let names = match &case["names"] {
+        serde_json::Value::Null => &fixtures["glyph_names"],
+        names => names,
+    };
+    json!({
+        "glyphs": case["glyphs"],
+        "rune_codepoints": case["rune_codepoints"],
+        "glyph_files": glyph_files,
+        "glyph_names": write("postscript_glyph_names.yaml", names),
+        "root": root,
+    })
 }
 
 /// The CRC-32 gzip's trailer records, a bit at a time.

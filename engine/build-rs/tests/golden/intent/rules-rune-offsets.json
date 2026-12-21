@@ -1,0 +1,68 @@
+{
+  "advances": {
+    ".notdef": 350,
+    "a": 150,
+    "o": 350,
+    "uni00E1": 250,
+    "uni00F0": 300,
+    "uni00F1": 350,
+    "uni00F3": 100,
+    "acute": 200,
+    "periodcentered": 250,
+    "qsPea": 250,
+    "exclam": 350,
+    "space": 350,
+    "uni200C": 0
+  },
+  "cmap": [
+    [
+      32,
+      "space"
+    ],
+    [
+      33,
+      "exclam"
+    ],
+    [
+      97,
+      "a"
+    ],
+    [
+      111,
+      "o"
+    ],
+    [
+      180,
+      "acute"
+    ],
+    [
+      183,
+      "periodcentered"
+    ],
+    [
+      225,
+      "uni00E1"
+    ],
+    [
+      240,
+      "uni00F0"
+    ],
+    [
+      241,
+      "uni00F1"
+    ],
+    [
+      243,
+      "uni00F3"
+    ],
+    [
+      8204,
+      "uni200C"
+    ],
+    [
+      58960,
+      "qsPea"
+    ]
+  ],
+  "glyph_classes": {}
+}

@@ -12,7 +12,7 @@
 //! - The `kern` feature holds no lookup after the `curs` lookups when the plan has no kern rule and the plan's one lookup there otherwise; its adjacent rules and its one-ZWNJ rules each give exactly the plan's (first glyph, second glyph) to value relation; and no glyph it adjusts has an exit anchor and no glyph it reads after one has an entry anchor, so it cannot move a join.
 //! - The full font carries features the plan does not own, from glyph_data/ ([`FOREIGN_GSUB_FEATURES`], [`FOREIGN_GPOS_FEATURES`]): GSUB's `ccmp`, and GPOS's `mark` and the Latin lookups of `kern`. Each table's lookups split cleanly into those the planned features reach and those the foreign ones reach, every foreign lookup defined first, as the compile writes them ([`crate::latin_fea::assemble`]); no foreign lookup substitutes a rune-owned glyph (every `qs` glyph, the boundary glyphs and the namer dot pair), and none positions a pair of two, though one may move a rune glyph before a non-rune glyph, as the Latin rule that kerns every glyph before `j` does. A foreign lookup may be of any type a feature compiler writes for a feature file but GSUB's reverse chaining: a contextual lookup is read as the chained-context lookup of no backtrack and no lookahead, and its rules' lookups are foreign lookups too.
 //! - The variation sequences: the cmap's format-14 subtable maps exactly those the glyph chain minted and holds no default sequence, which the build never writes, and no settlement class or outcome, no other stage of the plan and no cursive lookup names a glyph one selects.
-//! - The build's intent, when the request carries it ([`crate::readback_intent`]). The font holds exactly the glyphs the build makes, each with the advance the build intends, read from `hmtx` through `hhea`'s count of long metrics, which sets the advance of every glyph past it, as a shaper reads them. The cmap maps exactly the code points the build maps, each to the glyph it intends; the reader holds every BMP and every full Unicode subtable to one another and the BMP ones to the full ones' BMP part, so this holds each subtable a shaper may choose. GDEF gives every glyph the glyph class the build intends, so no rune glyph is a mark, which a shaper gives no advance and skips where a lookup ignores marks, and holds no mark attachment class and no mark glyph set, since the build's lookups all carry flag 0 and so declare none. The intent is computed apart from the font and its compile (`engine/pipeline/font_intent.py`): every glyph's advance and code point from the glyph chain's minted records and the glyph files by the rules the compile follows, restated, the runes' code points from their rune files, and the glyph classes from the glyph data's marks and mark anchors, never from the feature compiler's inference. Every build's and scratch build's request carries one; a request without one checks none of these, as the tests that compile a font of their own read back. The report's `checked.intent_divergences` counts the divergences these checks found, listed or not, so the build's red line can name `engine/pipeline/font_intent.py` (`readback.divergence_message`).
+//! - The build's intent, when the request carries it ([`crate::readback_intent`]). The font holds exactly the glyphs the build makes, each with the advance the build intends, read from `hmtx` through `hhea`'s count of long metrics, which sets the advance of every glyph past it, as a shaper reads them. The cmap maps exactly the code points the build maps, each to the glyph it intends; the reader holds every BMP and every full Unicode subtable to one another and the BMP ones to the full ones' BMP part, so this holds each subtable a shaper may choose. GDEF gives every glyph the glyph class the build intends, so no rune glyph is a mark, which a shaper gives no advance and skips where a lookup ignores marks, and holds no mark attachment class and no mark glyph set, since the build's lookups all carry flag 0 and so declare none. The intent is computed apart from the font and its compile, by `engine/pipeline/font_intent.py`, whose intent the request carries, or by [`crate::readback_intent`] from the sources a request carries in its place, both by the same rules: every glyph's advance and code point from the glyph chain's minted records and the glyph files by the rules the compile follows, restated, the runes' code points from their rune files, and the glyph classes from the glyph data's marks and mark anchors, never from the feature compiler's inference. Every build's and scratch build's request carries one; a request whose `intent` is null checks none of these, as the tests that compile a font of their own read back. The report's `checked.intent_divergences` counts the divergences these checks found, listed or not, so the build's red line can name `engine/pipeline/font_intent.py` (`readback.divergence_message`).
 //! - Bold, when the build writes one, holds Regular's layout tables (GDEF among them) and cmap byte for byte, its `usMaxContext`, glyph order and advances, and draws every outline as Regular's widened by the overstrike, so every check above holds for Bold too, the intent's among them.
 //! - Settlement ([`crate::readback_settle`]) is read through the dispatch ([`crate::pack_gsub`]): each input glyph's outer rules and buckets are held to the rules the plan emitted for it, the rules a follower allows derived from the plan alone, never from the packer's buckets; a lookup too small to dispatch is compared as one lookup, and `checked.settle_dispatched` records which form the font holds.
 //!
@@ -33,7 +33,7 @@
 //!
 //! # The request
 //!
-//! `ams-build readback <request>` reads one JSON object, [`REQUEST_FORMAT`], holding exactly these fields:
+//! `ams-build readback <request>` reads one JSON object, [`REQUEST_FORMAT`], holding exactly these fields, of `intent` and `intent_sources` exactly one, with no object in it, at any depth, holding a key twice:
 //!
 //! - `font`: the path of the compiled Senior Regular, which the report's `font` names as given.
 //! - `bold`: the path of the Bold beside it, or null for none.
@@ -41,14 +41,15 @@
 //! - `variation_sequences`: the glyph chain's variation sequences, `[[selector, [[code point, glyph], …]], …]` in the order the chain answers them, which the report's message about them keeps.
 //! - `coverage`: null, or `{"facts", "runes"}`: the glyph-facts sidecar's text as the glyph chain answers it, and the spec's runes, with which read-back holds the sidecar's `glyphs` (a mapping's keys or a list of names) to the font's glyph order: every glyph whose name up to its first dot is a rune has facts, and no glyph the font lacks does. A sidecar that names a glyph past U+00FF, which no rune file spells and whose `repr` would need Python's Unicode database, is refused.
 //! - `intent`: null, or `{"advances", "cmap", "glyph_classes"}`, the build's intent for the font as `font_intent.FontIntent.document` writes it: `advances` maps every glyph the build makes to its advance in font units, from 0 to 65,535; `cmap` lists `[code point, glyph]` for every code point the build maps, in ascending code point order, each once, none past U+10FFFF; and `glyph_classes` maps each glyph the build gives a GDEF glyph class to that class, from 1 to 4, a glyph it leaves out having none. A glyph name past U+00FF is refused, as the plan's are.
+//! - `intent_sources`: in `intent`'s place, what read-back computes the intent from ([`crate::readback_intent`], whose modules give the rules, how the files are read and what is refused), `{"glyphs", "rune_codepoints", "glyph_files", "glyph_names", "root"}`: `glyphs` lists the records the glyph chain minted, each `{"name", "bitmap", "y_offset", "advance_width"}` as a compile request carries them (`compile_exec.glyph_entries`); `rune_codepoints` maps each modeled rune's name to its rune file's code point, or null for a rune of none; `glyph_files` lists the glyph files' paths in the order they merge (`fingerprint.font_data_paths`), or is null for a font of runes alone; `glyph_names` is the glyph-name map's path; and `root` is the checkout the glyph files lie under, which a refusal names a glyph file relative to. The intent is computed before the font is read, and is then read and checked as a given `intent` is.
 //!
 //! # The answer
 //!
-//! One line of compact JSON on stdout, `{"format": "ams-readback/2", "summary", "coverage"}` ([`ANSWER_FORMAT`]): `summary` is the text of `readback_summary.json` (the report, indented by two spaces, with a trailing newline), and `coverage` is the message `glyph_facts.GlyphFactsError` carries when the sidecar does not cover the font, or null when it does or the request asks for no check. A divergence is part of the report, not an error: the report's `pass` is false and `divergence_count` counts the divergences, and a build raises `readback.ReadbackError` once it has written the summary.
+//! One line of compact JSON on stdout, `{"format": "ams-readback/2", "summary", "coverage"}` ([`ANSWER_FORMAT`]): `summary` is the text of `readback_summary.json` (the report, indented by two spaces, with a trailing newline), and `coverage` is the message `glyph_facts.GlyphFactsError` carries when the sidecar does not cover the font, or null when it does or the request asks for no check. A request that carries `intent_sources` is answered a fourth field after them, `intent`: the intent read-back computed, in the request's `intent` form, its mappings in the records' order. A divergence is part of the report, not an error: the report's `pass` is false and `divergence_count` counts the divergences, and a build raises `readback.ReadbackError` once it has written the summary.
 //!
 //! # Errors
 //!
-//! A request or a plan that is not what these docs describe, a file that cannot be read, a font the reader refuses ([`crate::otf`] and [`crate::cff`] list what they refuse: what a shaper would read otherwise than the reader does, and what the font compile and its feature compiler do not write for these fonts, but for a few parts a feature compiler could write and the Latin features do not ask for, a reverse chaining lookup and a device or variation-index table among them), a boundary glyph drawn with a curve, whose bounds `BoundsPen` takes from the curve's extrema and which no pixel outline draws, and a settlement rule matching more than 2^128 contexts exit 1 with `ams-build: ` and a one-line message on stderr and nothing on stdout, and the build writes in the report's place a summary that does not pass and names the refusal (`readback_exec.failure_summary`). So do a font and a plan read-back cannot hold to each other as a build's, so the build stops red either way: a feature that registers a lookup past the lookup list where read-back indexes it, and a `qs_namer_dot_word_start` stage with no namer dot in the plan. A stage's lookup that holds a subtable of another kind than the stage's, a settlement lookup's among them, is a divergence.
+//! A request or a plan that is not what these docs describe, a file that cannot be read, glyph files or a glyph-name map the intent cannot be computed from ([`crate::readback_intent`]'s modules list them, with `font_intent.FontSourceError`'s messages), a font the reader refuses ([`crate::otf`] and [`crate::cff`] list what they refuse: what a shaper would read otherwise than the reader does, and what the font compile and its feature compiler do not write for these fonts, but for a few parts a feature compiler could write and the Latin features do not ask for, a reverse chaining lookup and a device or variation-index table among them), a boundary glyph drawn with a curve, whose bounds `BoundsPen` takes from the curve's extrema and which no pixel outline draws, and a settlement rule matching more than 2^128 contexts exit 1 with `ams-build: ` and a one-line message on stderr and nothing on stdout, and the build writes in the report's place a summary that does not pass and names the refusal (`readback_exec.failure_summary`). So do a font and a plan read-back cannot hold to each other as a build's, so the build stops red either way: a feature that registers a lookup past the lookup list where read-back indexes it, and a `qs_namer_dot_word_start` stage with no namer dot in the plan. A stage's lookup that holds a subtable of another kind than the stage's, a settlement lookup's among them, is a divergence.
 
 use std::rc::Rc;
 
@@ -60,7 +61,7 @@ use crate::otf::{self, Glyphs, Layout, Lookup, Record, Subtable, Sym, Table};
 use crate::pyjson::{Json, indented, push_compact, push_string, repr_list, repr_pairs, repr_text};
 use crate::readback_bold::{self, Bold};
 use crate::readback_gpos;
-use crate::readback_intent::{self, Intent, RawIntent};
+use crate::readback_intent::{self, Intent, IntentSources, RawIntent};
 use crate::readback_settle;
 
 /// The request's `format`.
@@ -69,15 +70,18 @@ pub const REQUEST_FORMAT: &str = "ams-readback/2";
 pub const ANSWER_FORMAT: &str = "ams-readback/2";
 /// The plan's `format`, the one [`crate::emit`] writes.
 pub const PLAN_FORMAT: &str = "ams-emit-plan/1";
-const REQUEST_FIELDS: [&str; 7] = [
+/// The request's fields but the one that carries the intent or its sources.
+const REQUEST_FIELDS: [&str; 6] = [
     "format",
     "font",
     "bold",
     "plan",
     "variation_sequences",
     "coverage",
-    "intent",
 ];
+/// The request's field that carries the build's intent, and the one that carries what read-back computes it from: a request holds exactly one of the two.
+const INTENT_FIELD: &str = "intent";
+const INTENT_SOURCES_FIELD: &str = "intent_sources";
 const PLAN_FIELDS: [&str; 5] = ["format", "classes", "gsub", "cursive", "kern"];
 const GSUB_FIELDS: [&str; 13] = [
     "rule_count",
@@ -447,7 +451,7 @@ pub fn mapping<'v>(value: &'v Value, what: &str) -> Result<&'v Map<String, Value
     }
 }
 
-fn text<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
+pub fn text<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
     value
         .as_str()
         .ok_or_else(|| format!("{what} is {}, not a string", shape(value)))
@@ -692,13 +696,94 @@ pub struct Request {
     pub variation_sequences: Vec<(i64, Vec<(i64, String)>)>,
     pub coverage: Option<(Vec<String>, Vec<String>)>,
     pub intent: Option<RawIntent>,
+    pub intent_sources: Option<IntentSources>,
 }
 
-/// Reads the request, as the module docs say.
+/// Any JSON value, each object in it holding every key once: `serde_json::Value` keeps the last of a key written twice, so a later one would replace a field before the request's checks read it.
+struct Distinct;
+
+impl<'de> serde::Deserialize<'de> for Distinct {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(Distinct)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Distinct {
+    type Value = Distinct;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Distinct, E> {
+        Ok(Distinct)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Distinct, E> {
+        Ok(Distinct)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Distinct, E> {
+        Ok(Distinct)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Distinct, E> {
+        Ok(Distinct)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Distinct, E> {
+        Ok(Distinct)
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Distinct, E> {
+        Ok(Distinct)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Distinct, A::Error> {
+        while seq.next_element::<Distinct>()?.is_some() {}
+        Ok(Distinct)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Distinct, A::Error> {
+        let mut keys: HashSet<String> = HashSet::default();
+        while let Some(key) = map.next_key::<String>()? {
+            if !keys.insert(key.clone()) {
+                return Err(serde::de::Error::custom(format!(
+                    "an object holds {key:?} twice"
+                )));
+            }
+            map.next_value::<Distinct>()?;
+        }
+        Ok(Distinct)
+    }
+}
+
+/// Reads the request, as the module docs say, refusing first a request that does not parse or whose objects hold a key twice, at any depth.
 pub fn parse_request(input: &str) -> Result<Request, String> {
+    let mut reader = serde_json::Deserializer::from_str(input);
+    serde::Deserializer::deserialize_any(&mut reader, Distinct)
+        .and_then(|_| reader.end())
+        .map_err(|error| format!("not an {REQUEST_FORMAT} request: {error}"))?;
     let value: Value = serde_json::from_str(input)
         .map_err(|error| format!("not an {REQUEST_FORMAT} request: {error}"))?;
-    let top = fields(&value, "the request", &REQUEST_FIELDS)?;
+    let holds = |field: &str| value.get(field).is_some();
+    let carried = match (holds(INTENT_FIELD), holds(INTENT_SOURCES_FIELD)) {
+        (true, true) => {
+            return Err(format!(
+                "the request holds both `{INTENT_FIELD}` and `{INTENT_SOURCES_FIELD}`, where it holds one of them"
+            ));
+        }
+        (false, false) if value.is_object() => {
+            return Err(format!(
+                "the request holds neither `{INTENT_FIELD}` nor `{INTENT_SOURCES_FIELD}`, where it holds one of them"
+            ));
+        }
+        (_, true) => INTENT_SOURCES_FIELD,
+        _ => INTENT_FIELD,
+    };
+    let mut wanted = REQUEST_FIELDS.to_vec();
+    wanted.push(carried);
+    let top = fields(&value, "the request", &wanted)?;
     if top["format"].as_str() != Some(REQUEST_FORMAT) {
         return Err(format!(
             "not an {REQUEST_FORMAT} request: its format is {}",
@@ -770,10 +855,14 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         plan: text(&top["plan"], "plan")?.to_owned(),
         variation_sequences,
         coverage,
-        intent: match &top["intent"] {
-            Value::Null => None,
-            intent => Some(RawIntent::parse(intent)?),
+        intent: match top.get(INTENT_FIELD) {
+            None | Some(Value::Null) => None,
+            Some(intent) => Some(RawIntent::parse(intent)?),
         },
+        intent_sources: top
+            .get(INTENT_SOURCES_FIELD)
+            .map(IntentSources::parse)
+            .transpose()?,
     })
 }
 
@@ -836,6 +925,11 @@ pub fn run(request_path: &str) -> Result<String, String> {
         &std::fs::read_to_string(request_path)
             .map_err(|error| format!("{request_path}: {error}"))?,
     )?;
+    let computed = request
+        .intent_sources
+        .as_ref()
+        .map(IntentSources::intent)
+        .transpose()?;
     let data = read_file(&request.font)?;
     let mut glyphs = Glyphs::default();
     let font =
@@ -863,6 +957,7 @@ pub fn run(request_path: &str) -> Result<String, String> {
     let intent = request
         .intent
         .as_ref()
+        .or(computed.as_ref())
         .map(|raw| raw.intern(&mut glyphs))
         .transpose()?;
     let bold_data = request.bold.as_deref().map(read_file).transpose()?;
@@ -900,6 +995,10 @@ pub fn run(request_path: &str) -> Result<String, String> {
     push_string(&mut out, &format!("{}\n", indented(&report, 2)));
     out.push_str(",\"coverage\":");
     push_compact(&mut out, &coverage.map_or(Json::Null, Json::Str));
+    if let Some(computed) = &computed {
+        out.push_str(",\"intent\":");
+        push_compact(&mut out, &computed.document());
+    }
     out.push_str("}\n");
     Ok(out)
 }
@@ -2500,5 +2599,56 @@ mod tests {
                 .unwrap_err()
                 .contains("past U+00FF")
         );
+    }
+
+    /// A request whose objects hold a key twice, at any depth, is refused before its fields are read, so a later key cannot replace an earlier one: a valid `intent` followed by `"intent": null`, a second `glyphs` in `intent_sources`, and a key written twice inside the intent or inside a list's object. The same request with every key once reads.
+    #[test]
+    fn a_key_written_twice_anywhere_in_the_request_is_refused() {
+        let head = r#"{"format": "ams-readback/2", "font": "a.otf", "bold": null, "plan": "plan.json", "variation_sequences": [], "coverage": null, "#;
+        let intent = r#""intent": {"advances": {".notdef": 350}, "cmap": [[32, "space"]], "glyph_classes": {}}"#;
+        let sources = r##""intent_sources": {"glyphs": [{"name": "qsPea", "bitmap": ["#"], "y_offset": 0, "advance_width": null}], "rune_codepoints": {}, "glyph_files": null, "glyph_names": "names.yaml", "root": "/checkout"}"##;
+        let request = parse_request(&format!("{head}{intent}}}")).unwrap();
+        assert_eq!(
+            request.intent.unwrap().advances,
+            [(".notdef".to_owned(), 350)]
+        );
+        assert!(
+            parse_request(&format!("{head}{sources}}}"))
+                .unwrap()
+                .intent_sources
+                .is_some()
+        );
+        for (text, key) in [
+            (format!("{head}{intent}, \"intent\": null}}"), "intent"),
+            (
+                format!(
+                    "{head}{}, \"glyphs\": []}}}}",
+                    sources.strip_suffix('}').unwrap()
+                ),
+                "glyphs",
+            ),
+            (
+                format!(
+                    "{head}{}",
+                    intent.replace("{\".notdef\": 350}", "{\".notdef\": 350, \".notdef\": 0}")
+                ) + "}",
+                ".notdef",
+            ),
+            (
+                format!(
+                    "{head}{}}}",
+                    sources.replace("\"y_offset\": 0,", "\"y_offset\": 0, \"y_offset\": 0,")
+                ),
+                "y_offset",
+            ),
+        ] {
+            let error = parse_request(&text).unwrap_err();
+            assert!(
+                error.starts_with(&format!(
+                    "not an ams-readback/2 request: an object holds {key:?} twice"
+                )),
+                "{key}: {error}"
+            );
+        }
     }
 }

@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
-use support::{manifest, read, scratch};
+use support::{manifest, read, scratch, unpacked};
 
 const BUILD: &str = env!("CARGO_BIN_EXE_ams-build");
 
@@ -30,16 +30,9 @@ fn cases() -> Vec<Value> {
 
 /// A stored file's bytes, from its gzip member of no optional field.
 fn unpack(digest: &str, kind: &str) -> Vec<u8> {
-    let path = manifest(&format!("tests/fixtures/readback/store/{digest}.{kind}.gz"));
-    let member = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    assert_eq!(
-        member[..4],
-        [0x1f, 0x8b, 8, 0],
-        "{}: a gzip member of no optional field",
-        path.display()
-    );
-    miniz_oxide::inflate::decompress_to_vec(&member[10..member.len() - 8])
-        .unwrap_or_else(|error| panic!("{}: {error:?}", path.display()))
+    unpacked(&manifest(&format!(
+        "tests/fixtures/readback/store/{digest}.{kind}.gz"
+    )))
 }
 
 /// The request a case names, its files unpacked to `target/test-scratch/readback/<case>/` and named relative to the crate's directory.
