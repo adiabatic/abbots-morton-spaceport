@@ -1,4 +1,4 @@
-//! `ams-sweep check-inventory` through its command line, over the mini font `tests/fixtures/make_sweep_run.py` writes (`tests/fixtures/sweep-run/Senior.otf`): an inventory whose text names a glyph the font does not set there gets one problem, in `kern_inventory.check_positions`' words, naming what HarfBuzz gives; the same text naming that glyph, or under the overlay its letter's copy, gets none; a position moved a pixel is a problem again; and a file or a flag the subcommand cannot read is refused.
+//! `ams-sweep check-inventory` through its command line, over the mini font `tests/fixtures/make_sweep_run.py` writes (`tests/fixtures/sweep-run/Senior.otf`): an inventory whose text names a glyph the font does not set there gets one problem, in the answer's words, naming what HarfBuzz gives; the same text naming that glyph, or under the overlay its letter's copy, gets none; a position moved a pixel is a problem again; and a file or a flag the subcommand cannot read is refused.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

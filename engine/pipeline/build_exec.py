@@ -8,9 +8,11 @@ The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pip
 from __future__ import annotations
 
 import fcntl
+import os
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -149,6 +151,25 @@ def spawn(
             )
     except FileNotFoundError:
         raise _no_binary() from None
+
+
+def exited_by(process: subprocess.Popen, deadline: float) -> bool:
+    """Whether `process` has exited by `deadline` (a `time.monotonic` value), waited for without reaping it, so `peak_rss.reap_peaks_bytes` can still read its peaks: the bound a caller that reads the binary's pipes on threads and reaps it for its peaks puts on the exit as well as on the reads, so a binary that closes its pipes and keeps running, or answers and lingers, holds it no longer than one that keeps them open. Without `os.waitid` it is reaped here, and its peaks are not read."""
+    if not hasattr(os, "waitid"):
+        try:
+            process.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    while True:
+        try:
+            if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                return True
+        except ChildProcessError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
 
 
 def invoke(

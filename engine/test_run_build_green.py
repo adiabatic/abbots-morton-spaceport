@@ -198,6 +198,7 @@ def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in
             "replayed": pins_in_scope,
         },
     )
+    monkeypatch.setattr(run_build_gates, "kern_inventory_check_failure", lambda out_dir, inputs, spec: None)
 
 
 def test_main_runs_the_outgoing_check_then_the_build_then_the_pin_gate(monkeypatch, tmp_path, capsys):
@@ -223,10 +224,15 @@ def test_main_runs_the_outgoing_check_then_the_build_then_the_pin_gate(monkeypat
         lambda spec: events.append("pins")
         or {"pass": True, "disagreements": [], "pins_in_scope": 4, "replayed": 4},
     )
+    monkeypatch.setattr(
+        run_build_gates,
+        "kern_inventory_check_failure",
+        lambda out_dir, inputs, spec: events.append(("inventory", out_dir)) or None,
+    )
     run_build_gates.main([])
-    assert events == ["built", "outgoing", "run", "pins"]
+    assert events == ["built", "outgoing", "run", "pins", ("inventory", tmp_path)]
     opened, closed = _phases(capsys.readouterr().out)
-    assert opened == ["run_total", "run_manual_pin_gate"]
+    assert opened == ["run_total", "run_manual_pin_gate", "kern_inventory_check"]
     assert set(opened) <= set(closed)
     record = ac.read_green_record(store)
     assert record is not None
@@ -351,6 +357,78 @@ def test_a_failed_manual_pin_gate_clears_the_record(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         run_build_gates.main([])
     assert ac.read_green_record(store) is None
+
+
+def test_a_kern_inventory_that_fails_its_check_is_the_builds_red(monkeypatch, tmp_path):
+    """The kern inventory's position check runs after the Manual-pin gate over what the build wrote (`run_build_gates.kern_inventory_check_failure`, handed the build's directory, its tables' stamp and the spec), and its failure ends the run with the check's own words on the `build` check line, no traceback, the green cleared and no Stage A record written."""
+    store = tmp_path / "build-green.json"
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(run_build, "tables_inputs", lambda: "fp-tables")
+    ac.record_green(store, "fp-live")
+    _stub_full_run(monkeypatch, tmp_path)
+    failure = (
+        "1 kern inventory text(s) disagree with HarfBuzz on Senior-Regular.otf with kern off: texts[0] ·Pea"
+    )
+    asked = []
+    monkeypatch.setattr(
+        run_build_gates,
+        "kern_inventory_check_failure",
+        lambda out_dir, inputs, spec: asked.append((out_dir, inputs)) or failure,
+    )
+    with pytest.raises(SystemExit) as error:
+        run_build_gates.main([])
+    assert str(error.value) == failure
+    assert asked == [(tmp_path, "fp-tables")]
+    assert [(check["outcome"], check["failures"]) for check in _checks()] == [("red", [failure])]
+    assert ac.read_green_record(store) is None
+    assert fingerprint.read_stage_a(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("raised", "said"),
+    [
+        (
+            run_build.kern_inventory.KernInventoryRefusal,
+            "KernInventoryRefusal: site/index.html:486: &T is no whole character reference",
+        ),
+        (
+            run_build.kern_inventory.KernInventoryError,
+            "KernInventoryError: E666:E652 breaks between qsNo.loop and qsTea.half",
+        ),
+    ],
+)
+def test_the_kern_inventory_s_refusal_is_a_red_build_with_its_class_and_message(
+    monkeypatch, tmp_path, raised, said
+):
+    """The build binary's refusal of the kern inventory's input (its exit 1, here a Manual page's reference) or of a witness is an error of the sources: the run records it red on the `build` check line with its class and message and exits with them, with no traceback."""
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    _stub_full_run(monkeypatch, tmp_path)
+
+    def run(spec, inputs, **rest):
+        raise raised(said.split(": ", 1)[1])
+
+    monkeypatch.setattr(run_build, "run", run)
+    with pytest.raises(SystemExit) as error:
+        run_build_gates.main([])
+    assert str(error.value) == said
+    assert [(check["outcome"], check["failures"]) for check in _checks()] == [("red", [said])]
+
+
+def test_a_kern_inventory_binary_that_cannot_answer_propagates(monkeypatch, tmp_path):
+    """A build binary killed by a signal, or one that answers outside its specification, is no error of the sources: `KernInventoryRunError` propagates with its traceback, recorded red by `run_build_gates._recording_failure`."""
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    _stub_full_run(monkeypatch, tmp_path)
+
+    def run(spec, inputs, **rest):
+        raise run_build.kern_inventory.KernInventoryRunError("the build binary exited -9 on kern-inventory: ")
+
+    monkeypatch.setattr(run_build, "run", run)
+    with pytest.raises(run_build.kern_inventory.KernInventoryRunError):
+        run_build_gates.main([])
+    assert [check["outcome"] for check in _checks()] == ["red"]
 
 
 def test_a_manual_pin_summary_that_comes_out_the_same_is_left_in_place(monkeypatch, tmp_path):
@@ -890,12 +968,17 @@ class TestGatesOnly:
             ac.record_green(store, prior_key, files=prior)
         return store
 
-    def _gates(self, monkeypatch, ran, *, replayed=4):
+    def _gates(self, monkeypatch, ran, *, replayed=4, inventory=None):
         monkeypatch.setattr(
             run_build_gates,
             "run_manual_pin_gate",
             lambda out_dir, spec: ran.append("pins")
             or {"pass": True, "disagreements": [], "pins_in_scope": 4, "replayed": replayed},
+        )
+        monkeypatch.setattr(
+            run_build_gates,
+            "kern_inventory_check_failure",
+            lambda out_dir, inputs, spec: ran.append("inventory") or inventory,
         )
 
     def test_it_refuses_tables_the_runes_have_outgrown(self, monkeypatch, tmp_path):
@@ -983,10 +1066,10 @@ class TestGatesOnly:
         )
         self._gates(monkeypatch, ran)
         run_build_gates.main(["--gates-only"])
-        assert ran == ["stage_a", "built", "defects", "pins", "stage_a"]
+        assert ran == ["stage_a", "built", "defects", "pins", "inventory", "stage_a"]
         assert fingerprint.read_stage_a(tmp_path) == STAGE_A
         opened, closed = _phases(capsys.readouterr().out)
-        assert opened == ["defect_gates", "run_manual_pin_gate"]
+        assert opened == ["defect_gates", "run_manual_pin_gate", "kern_inventory_check"]
         assert set(opened) <= set(closed)
 
     @pytest.mark.parametrize("cycle", [False, True])
@@ -1117,6 +1200,22 @@ class TestGatesOnly:
         inode = summary.stat().st_ino
         run_build_gates.run_gates_only(out_dir=tmp_path)
         assert (summary.stat().st_ino, summary.stat().st_mtime_ns) == (inode, LONG_AGO_NS)
+
+    def test_a_kern_inventory_that_fails_its_check_exits_red_after_the_pins(self, monkeypatch, tmp_path):
+        """The pass runs the kern inventory's position check after the Manual-pin gate, over the build on disk and the stamp its tables carry; a failure is a red `build` check line in the check's own words, clears the green its key matches and writes no Stage A record."""
+        ran = self._reuse(monkeypatch, {})
+        self._build(monkeypatch, tmp_path, ran)
+        self._summary(tmp_path)
+        store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
+        failure = "no kern inventory at kern-inventory.json to check against the font"
+        self._gates(monkeypatch, ran, inventory=failure)
+        with pytest.raises(SystemExit) as error:
+            run_build_gates.run_gates_only(out_dir=tmp_path)
+        assert str(error.value) == failure
+        assert ran[-2:] == ["pins", "inventory"]
+        assert [(check["outcome"], check["failures"]) for check in _checks()] == [("red", [failure])]
+        assert ac.read_green_record(store) is None
+        assert fingerprint.read_stage_a(tmp_path) is None
 
     def test_a_defect_error_exits_red_before_the_pin_gate_and_clears_the_green(self, monkeypatch, tmp_path):
         """A bless that does not cover a contact fails here under the defect gate with the failure the cycle files for a full build that stopped there (`artifact_cycle._defect_gate_failure`), which names the first error, and stops the pass before any pin is replayed. The pass clears the green its key matches, because the failure contradicts it."""

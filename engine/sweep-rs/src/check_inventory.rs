@@ -1,10 +1,10 @@
-//! `check-inventory`: the kern inventory's position check, `kern_inventory.check_positions`, ported. The inventory (`kern-inventory.json`, which `ams-build kern-inventory` and `engine/pipeline/kern_inventory.py` write) gives each witness text's glyphs and their pen positions from the glyph records alone; this shapes every text with HarfBuzz over the compiled font with `kern` off and names each text whose glyphs or pen positions differ, so the kerning view never draws a text otherwise than the font sets it.
+//! `check-inventory`: the kern inventory's position check. The inventory (`kern-inventory.json`, which `ams-build kern-inventory` writes) gives each witness text's glyphs and their pen positions from the glyph records alone; this shapes every text with HarfBuzz over the compiled font with `kern` off and names each text whose glyphs or pen positions differ, so the kerning view never draws a text otherwise than the font sets it.
 //!
-//! `ams-sweep check-inventory <font> <inventory> [--copies=<path>] [--overlay=<configs>]` reads the font, the inventory, the letters' ss10 copies (`--copies=`, a JSON object from each letter's rune to its copy's glyph name, `run_build.mint_raw_glyphs`' third part; none when absent) and the overlay configurations (`--overlay=`, their tokens joined by commas, `kern.overlay_configs`; none when absent), each flag at most once and neither empty.
+//! `ams-sweep check-inventory <font> <inventory> [--copies=<path>] [--overlay=<configs>]` reads the font, the inventory, the letters' ss10 copies (`--copies=`, a JSON object from each letter's rune to its copy's glyph name, as the glyph chain names the copies; none when absent) and the overlay configurations (`--overlay=`, their tokens joined by commas, `kern.overlay_configs`; none when absent), each flag at most once and neither empty.
 //!
 //! **What it checks.** Each text is shaped as `Shaper.shape(text, features, kern=False)` shapes it ([`crate::hb`], at `MONOTONE_CHARACTERS`): its code points, with each feature its configuration names on (`default` names none, any other token its features joined by `+`) and `kern` off. Each slot's glyph name is the font's glyph order at its id ([`crate::layout::glyph_order`]), and its position is the pen before it, the advances of the slots before it summed, plus its x offset. The inventory expects, for each of the text's glyphs with its x, in order, the glyph's name, or under an overlay configuration the copy of its rune where `--copies=` names one, at x pixels; and after a glyph whose gap holds a ZWNJ, `uni200C` or `space`, since HarfBuzz draws a ZWNJ as the font's space glyph, at the next glyph's x. A text differs when the counts differ, or a slot's name is not one it expects there, its position is not the expected x times [`PIXEL`], or its y offset is not 0.
 //!
-//! **The answer** is one line of JSON, `{"format": ANSWER_FORMAT, "texts": <count>, "problems": [...]}` ([`ANSWER_FORMAT`]), every string with every character past ASCII escaped: one problem a text that differs, in text order, in `check_positions`' words, `texts[<number>] <notation> under <config>: HarfBuzz gives [(<name>, <x>), …], the inventory [([<name>, …], <x>), …]`, the names quoted as Python's `repr` quotes them ([`crate::pystr::repr`]), HarfBuzz's positions in pixels rounded down, and the inventory's names sorted. A problem is no error: the exit status is 0, and `engine/tools/kern_inventory_exec.py` raises `KernInventoryError` with the count, the font and the first three.
+//! **The answer** is one line of JSON, `{"format": ANSWER_FORMAT, "texts": <count>, "problems": [...]}` ([`ANSWER_FORMAT`]), every string with every character past ASCII escaped: one problem a text that differs, in text order, in these words: `texts[<number>] <notation> under <config>: HarfBuzz gives [(<name>, <x>), …], the inventory [([<name>, …], <x>), …]`, the names quoted as Python's `repr` quotes them ([`crate::pystr::repr`]), HarfBuzz's positions in pixels rounded down, and the inventory's names sorted. A problem is no error: the exit status is 0, and the build's gate (`run_build_gates.kern_inventory_check_failure`, through `engine/tools/check_inventory_exec.py`) reports the count, the font and the first three on a red check line.
 //!
 //! A usage mistake exits 2. A font that does not read or holds no CFF glyph order, an inventory or copies file that does not read or is not what these docs describe (a text whose glyphs, positions, ZWNJ gaps, configuration, code points or notation are not there, or that names a glyph, rune or configuration the inventory does not list), a tag HarfBuzz cannot read and a glyph id past the glyph order exit 1 with a one-line message on stderr.
 
@@ -22,7 +22,7 @@ use crate::pystr::repr;
 pub const ANSWER_FORMAT: &str = "ams-inventory-check/1";
 /// Font units per pixel, `geometry.PIXEL`.
 pub const PIXEL: i64 = PIXEL_SIZE;
-/// A shaped ZWNJ's names: its own glyph's label and the space glyph HarfBuzz draws it as (`kern_inventory.ZWNJ_SHAPED_NAMES`).
+/// A shaped ZWNJ's names: its own glyph's label and the space glyph HarfBuzz draws it as.
 pub const ZWNJ_SHAPED_NAMES: [&str; 2] = ["space", "uni200C"];
 /// The configuration that names no feature.
 const DEFAULT_CONFIG: &str = "default";
@@ -209,7 +209,9 @@ fn problem(number: usize, text: &Text, shaped: &[(String, i64, i64)]) -> Option<
             .iter()
             .zip(&text.expected)
             .any(|((name, x, y), (names, want))| {
-                !names.contains(name) || *x != want * PIXEL || *y != 0
+                !names.contains(name)
+                    || i128::from(*x) != i128::from(*want) * i128::from(PIXEL)
+                    || *y != 0
             });
     if !differs {
         return None;
@@ -396,7 +398,7 @@ mod tests {
         }
     }
 
-    /// A text HarfBuzz sets as expected is no problem, a ZWNJ as either name; a moved position, another glyph, a y offset or another count is, in `check_positions`' words with Python's `repr` and floor division.
+    /// A text HarfBuzz sets as expected is no problem, a ZWNJ as either name; a moved position, another glyph, a y offset or another count is, in the answer's words, with Python's `repr` and floor division, and so is a position whose pixels times the pixel's font units would overflow 64 bits, which is compared without wrapping.
     #[test]
     fn a_text_that_differs_is_named_in_pythons_words() {
         let expected = text(vec![
@@ -449,6 +451,20 @@ mod tests {
             shaped(&[("qsTea.full", 0, 0), ("qsIt", 100, 0)]),
         ] {
             assert!(problem(0, &expected, &shaped).is_some(), "{shaped:?}");
+        }
+        for far in [i64::MIN, i64::MAX] {
+            let named = problem(
+                1,
+                &text(vec![(vec!["qsTea.full"], far)]),
+                &shaped(&[("qsTea.full", 0, 0)]),
+            )
+            .expect(
+                "a position no pixel count reaches is a problem, never a product that wraps to 0",
+            );
+            assert!(
+                named.ends_with(&format!("the inventory [(['qsTea.full'], {far})]")),
+                "{named}"
+            );
         }
     }
 

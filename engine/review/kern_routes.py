@@ -8,7 +8,7 @@
     A kern glyph's `kern:` list (`kern_writer.locate_glyph`) is under `runes` too, by the glyph's name: `file` is the glyph file, `text` the list in the form of a rune's block, with the entry's indent taken off (`kern_writer.locate_glyph`), and `refusal` also says when the editor cannot find the glyph's entry.
   - `apart` (`apart`): the facing pairs the author has marked as kerned apart from their relatives on purpose, from `var/kern/apart.json`, as `lead|follow` keys; the marked keys that name no facing pair of the current build (`stale`); and why the marks cannot be read, when they cannot. The view finds a facing pair's relatives itself, from the inventory's drawings (`static/kern.js`), and leaves a marked pair out of every comparison with them.
   - `journal` (`kern_writer.Journal.summary`): the journal file's `id`, which changes when the file is deleted or replaced and its `seq`s start over, its last `seq`, how many requests wait for a running pass to end (`pending`), and the newest requests dropped when one ended, with why.
-  - The staleness the view reports: `tables` (the tables' stamp and whether it is the one the sources on disk give, `run_build.tables_inputs`, recomputed at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables and the Manual pages on disk), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
+  - The staleness the view reports: `tables` (the tables' stamp and whether it is the one the sources on disk give, `run_build.tables_inputs`, recomputed at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables, `tables_current`, and the Manual pages and the glyph-name map on disk, `manual_current`, after the stamp's `manual` key, which holds the digest of both, `kern_inventory.sources_digest`), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
 - `live_font` gives the corpus's After font with its rune kern lookups recompiled from the `live` values in the build crate (`with_live_kern`), which `serve.py` serves to the app's preview box, so a kern edit shows there before a cycle pass builds it. While the live values do not resolve or cannot go into the font, it gives the After font as it is, with why.
 - `POST /kern` takes a delta, `{"sets": [...]}`, every set naming one record of one rune file by its scope (`parse_delta`): `{"scope": "letters", "lead": <leading rune>, "follow": <following rune>}`, the record that names only the two families, or `{"scope": "facing", "lead": <leading side>, "follow": <following side>}`, the record whose own-side and `right` keys are exactly the two sides' keys (`kern_writer.facing_scope`), with `by`, the value, from -`BY_LIMIT` to `BY_LIMIT` pixels as the schema bounds it, or null to drop the record, `base`, the sha256 of the block the client last saw, and an optional `why`, the author's typed note, stored verbatim (an empty one removes the record's note; none leaves it). The record lives in the leading rune's file, a ligature's own included, or, when a kern glyph leads, in that glyph's entry of the glyph file; a set names a kern glyph, on either side, as it names a rune, and a pair of two kern glyphs is refused. Every rune a set names, leading or following, must be one the loaded spec holds under exactly that name, and the leading rune's file must be named exactly after it (`_check_runes`, `_block`), whatever the set's value, since a case-insensitive file system would otherwise open another rune's file under a misspelled name.
 - `POST /kern/apart` (`post_apart`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>}, ...], "apart": bool}` and marks each facing pair as kerned apart from its relatives on purpose, or takes the marks off, in `var/kern/apart.json`, refusing a pair the current build does not have, and marks it cannot read. A mark changes no rune file and is not journaled.
@@ -739,6 +739,9 @@ class KernRoutes:
         _tables, stamp, _error = self.tables()
         _signature, body, inventory_stamp = self._read_inventory()
         pages = kern_inventory.read_manual_pages(self.repo_root)
+        glyph_names = kern_inventory.read_glyph_name_map(
+            Path(self.repo_root) / kern_inventory.GLYPH_NAMES_LABEL
+        )
         holder = self.pass_holder()
         return {
             "format": VALUES_FORMAT,
@@ -753,7 +756,7 @@ class KernRoutes:
                 "manual_current": (
                     None
                     if inventory_stamp is None
-                    else inventory_stamp.get("manual") == kern_inventory.manual_digest(pages)
+                    else inventory_stamp.get("manual") == kern_inventory.sources_digest(pages, glyph_names)
                 ),
             },
             "tables": {"inputs": stamp, "current": self.tables_current(stamp, recheck)},

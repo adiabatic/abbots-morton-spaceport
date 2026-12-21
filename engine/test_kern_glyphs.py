@@ -1,6 +1,6 @@
 """Tests for the kern glyphs: the punctuation marks the registry lists, which kern against the letters.
 
-They follow one mark through every layer: the loader (`load_kern_glyphs` in `engine/spec-rs/src/kern.rs`), the kern stage's breaks and records (`kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`), the routes' edits, and the inventory's texts. The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
+They follow one mark through every layer: the loader (`load_kern_glyphs` in `engine/spec-rs/src/kern.rs`), the kern stage's breaks and records (`kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`) and the routes' edits; the inventory's texts of the marks are the build crate's to test (`engine/build-rs/tests/kern_inventory.rs`'s `marked` cases). The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import defects, emit_gpos, fingerprint, kern, kern_inventory, spec_load
+from engine.pipeline import defects, emit_gpos, fingerprint, kern, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.settle import cell_label
@@ -1010,37 +1010,3 @@ class TestTheRoutes:
         )
         assert status == 422 and "has no entry for quotedblleft" in reply["message"]
         assert tree.glyphs_path.read_text() == flow
-
-
-class TestTheInventory:
-    def test_the_manual_s_words_keep_the_marks_written_against_them(self):
-        page = '<p title="">. “” &ldquo;&zwnj;&rdquo;. x.</p>'.encode()
-        pages = {kern_inventory.MANUAL_PAGES[0]: page, kern_inventory.MANUAL_PAGES[1]: None}
-        letters = [0xE670, 0xE652]
-        assert kern_inventory.manual_words(pages, letters) == [(0xE652,), (0xE670,), (0xE670, 0xE652)]
-        found = kern_inventory.manual_words(pages, letters, [0x2E, 0x201C])
-        assert found == [
-            (0x2E, 0xE652),
-            (0x2E, 0xE670),
-            (0x201C, 0xE652, 0x200C, 0xE670),
-            (0x201C, 0xE670),
-            (0xE670, 0xE652, 0x2E),
-        ]
-
-    def test_two_marks_written_together_stay_in_one_word(self):
-        page = "<p>\ue670.\u201c\ue652 ..\u201c</p>".encode()
-        pages = {kern_inventory.MANUAL_PAGES[0]: page, kern_inventory.MANUAL_PAGES[1]: None}
-        found = kern_inventory.manual_words(pages, [0xE670, 0xE652], [0x2E, 0x201C])
-        assert found == [(0xE670, 0x2E, 0x201C, 0xE652)], "a run of marks with no letter is no word"
-
-    def test_the_marks_are_typed_with_their_character_s_code_point(self):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", spec_load.SpecWarning)
-            spec = spec_load.load_default_spec()
-        found = kern_inventory.glyph_codepoints(spec)
-        assert (
-            found["period"] == 0x2E
-            and found["periodcentered.lowered"] == 0xB7
-            and found["quotedblleft"] == 0x201C
-        )
-        assert set(found) == set(spec.kern_glyphs)

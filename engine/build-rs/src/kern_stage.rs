@@ -2,7 +2,7 @@
 //!
 //! **Breaks, sides and facing pairs.** A break is two cells the font sets side by side without joining them: a join row that breaks, two cells across a ZWNJ, two letters under the isolated overlay, or a letter beside a kern glyph. A cell leads a break as its left cell and follows one as its right. A side is a set of one rune's cells on one face, leading or following, that share their facing edge, the ink profile toward the neighbor, and that no kern record's keys tell apart; it is named by the keys that pick it out, `qsNo` for the rune whole, `qsNo[flipped]` for a stance, `qsGay[sole entry=baseline]` for a stance's far-side state, `qsTea[half exit=x-height bitmap=padded-left-1]` for a bound drawing. A side whose cells differ in edge although no record can tell them apart is mixed. A facing pair is a leading side and a following side with at least one break between their cells, in a settlement configuration, across a ZWNJ or under the overlay; its value is the `by` of the records that decide its breaks, 0 when none matches; a record that would give two breaks of one facing pair different values is an authoring error.
 //!
-//! **The request.** Its `kern` is the request's kern payload as given. Its cells are the settled cells' glyphs in minting order; its realized cells are, for each letter with an ss10 copy in the spec's rune order, the copy's source cell, the letter's isolated cell ([`crate::surface::isolated_cell`]), realized under its label when no settled cell is that cell, each once; its tables are the configurations in table order, each naming its join table's path and the six beside lists of its windows head; its ss10 copies name each copy with its source cell's index, counting through the cells and then the realized ones. A cell index in the resolution counts through the cells, the realized cells and then the payload's kern glyphs, each standing for its cell `(glyph, #glyph)` (`model.kern_glyph_cell`).
+//! **The request.** One builder makes it for the stage and for the kern inventory ([`kern_request`]), which adds its inventory section. Its `kern` is the request's kern payload as given. Its cells are the settled cells' glyphs in minting order; its realized cells are, for each letter with an ss10 copy in the spec's rune order, the copy's source cell, the letter's isolated cell ([`crate::surface::isolated_cell`]), realized under its label when no settled cell is that cell, each once; its tables are the configurations in table order, each naming its join table's path and the six beside lists of its windows head; its ss10 copies name each copy with its source cell's index, counting through the cells and then the realized ones. A cell index in the resolution counts through the cells, the realized cells and then the payload's kern glyphs, each standing for its cell `(glyph, #glyph)` (`model.kern_glyph_cell`).
 //!
 //! **Outcomes.** A request the kernel's collection refuses (`Collection::new`, a request that does not fit its spec or its join tables) and a resolution that cannot label a cell are errors of the run. An invariant the stage rests on that fails is the stage's internal error (`kern.KernInternalError`), and the authoring errors `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE` and `E-KERN-NARROWER` are its issues (`kern.KernError`); neither writes a file.
 //!
@@ -17,7 +17,7 @@ use ams_kernel::hash::HashMap;
 use ams_kernel::index::SpecIndex;
 use ams_kernel::kern_breaks::Collection;
 use ams_kernel::kern_input::{
-    Beside, CellGlyph, GlyphRecord, KernPayload, KernRequest, Ss10Copy, TableInput,
+    Beside, CellGlyph, GlyphRecord, InventoryInput, KernPayload, KernRequest, Ss10Copy, TableInput,
 };
 use ams_kernel::kern_pairs::{self, BreakList, Outcome, Resolution};
 use ams_kernel::kern_records::Records as KernRecords;
@@ -98,22 +98,33 @@ pub fn kern_glyph_cell(name: &str) -> Cell {
     }
 }
 
-/// Runs the stage over the minted glyphs and the tables, as the module docstring says.
-pub fn run(
+/// The kern request the module docstring's **The request.** describes, with what the stage reads beside it. The kern inventory ([`crate::kern_inventory`]) builds its request here too, with its inventory section.
+pub(crate) struct Built {
+    pub request: KernRequest,
+    /// The overlay source cells realized here, in request order.
+    pub realized: Records,
+    /// Each ss10 copy's name with its source cell, in the spec's rune order.
+    pub sources: Vec<(String, Cell)>,
+    /// Each cell's index in the request, counting through the settled cells and then the realized ones.
+    pub position: HashMap<Cell, usize>,
+}
+
+/// Builds the kern request over the settled cells' glyphs in minting order, each letter's ss10 copy `(rune, copy)` in the spec's rune order and each table configuration's paths and head in table order, as the module docstring's **The request.** says, with `inventory` as its inventory section.
+pub(crate) fn kern_request(
     view: View<'_>,
-    index: &SpecIndex,
     payload: &KernPayload,
-    minted: &Minted,
+    cells: &Records,
+    ss10_copies: &[(String, String)],
     paths: &[TablePaths],
     tables: &[Table],
-    joins: &[JoinTable],
-) -> Result<Stage, String> {
+    inventory: Option<InventoryInput>,
+) -> Result<Built, String> {
     let mut position: HashMap<Cell, usize> = HashMap::default();
-    for (at, (cell, _)) in minted.cells.iter().enumerate() {
+    for (at, (cell, _)) in cells.iter().enumerate() {
         position.insert(cell.clone(), at);
     }
     let mut sources: Vec<(String, Cell)> = Vec::new();
-    for (rune, copy) in &minted.ss10_copies {
+    for (rune, copy) in ss10_copies {
         sources.push((copy.clone(), isolated_cell(view, rune)?));
     }
     let mut realized: Records = Vec::new();
@@ -124,7 +135,7 @@ pub fn run(
         let label = view.label(source)?;
         let plan = resolve_cell(view, source)?;
         let record = realize(view, source, &plan, &label)?;
-        position.insert(source.clone(), minted.cells.len() + realized.len());
+        position.insert(source.clone(), cells.len() + realized.len());
         realized.push((source.clone(), record));
     }
     let cell_glyph = |(cell, record): &(Cell, GlyphRecord)| CellGlyph {
@@ -133,7 +144,7 @@ pub fn run(
     };
     let request = KernRequest {
         kern: payload.clone(),
-        cells: minted.cells.iter().map(cell_glyph).collect(),
+        cells: cells.iter().map(cell_glyph).collect(),
         realized: realized.iter().map(cell_glyph).collect(),
         tables: paths
             .iter()
@@ -151,8 +162,40 @@ pub fn run(
                 source: position[source],
             })
             .collect(),
-        inventory: None,
+        inventory,
     };
+    Ok(Built {
+        request,
+        realized,
+        sources,
+        position,
+    })
+}
+
+/// Runs the stage over the minted glyphs and the tables, as the module docstring says.
+pub fn run(
+    view: View<'_>,
+    index: &SpecIndex,
+    payload: &KernPayload,
+    minted: &Minted,
+    paths: &[TablePaths],
+    tables: &[Table],
+    joins: &[JoinTable],
+) -> Result<Stage, String> {
+    let Built {
+        request,
+        realized,
+        sources,
+        position,
+    } = kern_request(
+        view,
+        payload,
+        &minted.cells,
+        &minted.ss10_copies,
+        paths,
+        tables,
+        None,
+    )?;
     let collection = Collection::new(index, &request, joins)?;
     let collected = match collection.collect() {
         Ok(collected) => collected,

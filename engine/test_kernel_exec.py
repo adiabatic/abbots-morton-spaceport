@@ -967,7 +967,7 @@ class TestResolveKern:
 
 
 class TestKernInventory:
-    """`kern_inventory`, the crate's kern inventory, as plain data; engine/test_kern_inventory.py holds the document it answers to the witness search and the layout the crate's `kern_ladder` and `kern_document` give."""
+    """`kern_inventory`, the kernel's `kern-inventory` subcommand, as plain data; only the tests call it, and a build writes the inventory in the build crate (`kern_inventory.write_inventory`), whose command-line tests hold the document to the witness search and the layout the kernel's `kern_ladder` and `kern_document` give (engine/build-rs/tests/kern_inventory.rs)."""
 
     PEA = TestResolveKern.PEA
     TEA = TestResolveKern.TEA
@@ -1050,7 +1050,7 @@ class TestKernInventory:
         assert answer.internal is None and answer.issues is None and answer.refused is None
 
     def test_the_three_error_answers_are_their_messages(self, monkeypatch):
-        """An invariant that fails, the authoring errors beside the configurations, and what `KernInventoryError` carries each come back as data with no document, for `kern_inventory.build_inventory` to raise."""
+        """An invariant that fails, the authoring errors beside the configurations, and what `KernInventoryError` carries each come back as data with no document."""
         answer, _calls = self._answered(monkeypatch, b'{"internal":"default join row a\\tb\\tbreak: no"}\n')
         assert answer.internal == "default join row a\tb\tbreak: no" and answer.document == b""
         answer, _calls = self._answered(

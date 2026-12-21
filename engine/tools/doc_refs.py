@@ -108,6 +108,46 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
         "engine/kernel-rs/src/shipped_order.rs",
         "emit_gsub.emitted_context_tsv",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's emission writes the context (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs)",
+    (
+        "engine/kernel-rs/src/kern_breaks.rs",
+        "kern_inventory.REACHES",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's shape check names the reaches (`REACHES` in engine/build-rs/src/kern_inventory/inventory_shape.rs)",
+    (
+        "engine/kernel-rs/src/kern_document.rs",
+        "kern_inventory.build_inventory",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate builds the inventory (`build` in engine/build-rs/src/kern_inventory.rs)",
+    (
+        "engine/kernel-rs/src/kern_document.rs",
+        "kern_inventory.check_document",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's shape check is the authority on the document's shape (`check_document` in engine/build-rs/src/kern_inventory/inventory_shape.rs)",
+    (
+        "engine/kernel-rs/src/kern_document.rs",
+        "kern_inventory.check_positions",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the sweep crate checks the positions (engine/sweep-rs/src/check_inventory.rs)",
+    (
+        "engine/kernel-rs/src/kern_input.rs",
+        "kern_inventory.manual_words",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate reads the Manual's words (`words` in engine/build-rs/src/kern_inventory/manual_words.rs)",
+    (
+        "engine/kernel-rs/src/kern_input.rs",
+        "kern_inventory.glyph_codepoints",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate types the kern glyphs (`glyph_codepoints` in engine/build-rs/src/kern_inventory.rs)",
+    (
+        "engine/kernel-rs/src/kern_ladder.rs",
+        "kern_inventory.manual_words",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate reads the Manual's words (`words` in engine/build-rs/src/kern_inventory/manual_words.rs)",
+    (
+        "engine/kernel-rs/src/kern_ladder.rs",
+        "kern_inventory.glyph_codepoints",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate types the kern glyphs (`glyph_codepoints` in engine/build-rs/src/kern_inventory.rs)",
+    (
+        "engine/kernel-rs/src/kern_ladder.rs",
+        "kern_inventory.build_inventory",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate builds the inventory (`build` in engine/build-rs/src/kern_inventory.rs)",
+    (
+        "engine/kernel-rs/src/kern_ladder.rs",
+        "kern_inventory.REACHES",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's shape check names the reaches (`REACHES` in engine/build-rs/src/kern_inventory/inventory_shape.rs)",
 }
 
 KINDS = ("path", "section", "symbol", "name", "make")

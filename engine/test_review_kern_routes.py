@@ -161,12 +161,21 @@ class TestTheValues:
         assert [code for code, _message in payload["live"]["error"]["issues"]] == ["E-KERN-UNMATCHED"]
         assert kern_routes.check_values_payload(payload) == []
 
-    def test_the_inventory_s_stamp_is_checked_against_the_tables_and_the_manual_pages(
+    def test_the_inventory_s_stamp_is_checked_against_the_tables_the_manual_pages_and_the_glyph_name_map(
         self, tmp_path, no_kernel, minted
     ):
+        """`manual_current` holds the stamp's `manual` half, the digest of the Manual pages and the glyph-name map (`kern_inventory.sources_digest`), to the files on disk, so an edit to either reads as stale; `tables_current` holds its tables' stamp to the sources'."""
         tree = Tree(tmp_path)
-        pages = kern_inventory.read_manual_pages(tmp_path)
-        stamp = kern_inventory.inventory_stamp("the-stamp", pages)
+        glyph_names = tmp_path / kern_inventory.GLYPH_NAMES_LABEL
+
+        def current() -> dict:
+            return kern_inventory.inventory_stamp(
+                "the-stamp",
+                kern_inventory.read_manual_pages(tmp_path),
+                kern_inventory.read_glyph_name_map(glyph_names),
+            )
+
+        stamp = current()
         path = tree.build_out / kern_inventory.KERN_INVENTORY_JSON
         path.write_text(json.dumps({"format": kern_inventory.INVENTORY_FORMAT, "stamp": stamp}))
         assert tree.routes.values_payload()["inventory"] == {
@@ -175,6 +184,12 @@ class TestTheValues:
             "tables_current": True,
             "manual_current": True,
         }
+        glyph_names.write_text("period: 0x2E\n")
+        inventory = tree.routes.values_payload()["inventory"]
+        assert (inventory["tables_current"], inventory["manual_current"]) == (True, False)
+        stamp = current()
+        path.write_text(json.dumps({"format": kern_inventory.INVENTORY_FORMAT, "stamp": stamp}))
+        assert tree.routes.values_payload()["inventory"]["manual_current"] is True
         (tmp_path / "site").mkdir()
         (tmp_path / "site" / "the-manual.html").write_text("")
         path.write_text(

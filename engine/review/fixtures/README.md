@@ -16,7 +16,7 @@ Also unrelated to the corpus: autosave delta sets, each with whether `engine.rev
 
 ## `kern-inventory.json` and `kern-values.json` — the kerning view
 
-`kern-inventory.json` is a slice of a built kern inventory (`engine/pipeline/kern_inventory.py`) to the rune pairs among ·No, ·Tea and ·It, with every glyph, side, facing pair, joined group and text their entries and witnesses name; a facing pair that only a kept text's other gaps name keeps its member and loses its witness. `kern-values.json` is an answer of the review server's `GET /kern` (`engine/review/kern_routes.py`) over it, written by hand: the rune files set flipped ·No before half ·Tea to −1, by that facing pair's own record, and the built font has loop ·No before full ·Tea at −1.
+`kern-inventory.json` is a slice of a built kern inventory (`engine/pipeline/kern_inventory.py`) to the rune pairs among ·No, ·Tea and ·It, with every glyph, side, facing pair, joined group and text their entries and witnesses name; a facing pair that only a kept text's other gaps name keeps its member and loses its witness. The build crate's shape check holds it to the inventory's shape (`engine/build-rs/src/kern_inventory/inventory_shape.rs`). `kern-values.json` is an answer of the review server's `GET /kern` (`engine/review/kern_routes.py`) over it, written by hand: the rune files set flipped ·No before half ·Tea to −1, by that facing pair's own record, and the built font has loop ·No before full ·Tea at −1.
 
 ## `accept-sweep/finds.json` — a whole sweep with finds
 

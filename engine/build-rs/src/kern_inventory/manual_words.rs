@@ -1,23 +1,20 @@
-//! The Manual pages as the kern inventory reads them ([`crate::kern_inventory`]): their digest, which the inventory's stamp carries (`kern_inventory.manual_digest`), and their Quikscript words, which the witness search settles first (`kern_inventory.manual_words`).
-//!
-//! **The digest** is the SHA-256, in lowercase hexadecimal, of one line a page, joined by newlines with none after the last: the page's name, a tab, and the SHA-256 of its bytes, or `missing` for a page that does not exist.
+//! The Manual pages as the kern inventory reads them ([`crate::kern_inventory`]): their Quikscript words, which the witness search settles first. The inventory's stamp carries a digest of their bytes ([`crate::kern_inventory::sources_digest`]).
 //!
 //! **The words** are every run of Quikscript letters (U+E650 to U+E67F) and ZWNJs in the pages, with any ZWNJ at either end dropped, whose letters the alphabet holds, without repeats and sorted by their code points. A run with a code point of that block the alphabet lacks is left out whole, not cut around it. Where the spec has kern glyphs, a run may also hold the code points the marks are typed with that are no letter and no ZWNJ, and must hold at least one letter, so the inventory holds the Manual's own meetings of a letter and a mark and of two marks.
 //!
-//! **The two readings** are Python's. With no mark, a page is read as it stands with its numeric references decoded, inside tags too, and everything else, tags and named references among it, is text; text of that kind is ASCII, which ends a run, so `&zwnj;` there splits the letters on either side of it into two words. With marks, each tag (`<`, then no `<` or `>`, then `>`: an element's tag, a comment, a doctype, but not the text between a `<script>` and its `</script>`) is first replaced by a NUL, so nothing inside one is any word's, and then every reference is decoded, named ones too, so `&zwnj;` is a ZWNJ inside the run and the letters on either side of it are one word.
+//! **The two readings.** With no mark, a page is read as it stands with its numeric references decoded, inside tags too, and everything else, tags and named references among it, is text; text of that kind is ASCII, which ends a run, so `&zwnj;` there splits the letters on either side of it into two words. With marks, each tag (**Markup.**) is first replaced by a NUL, so nothing inside one is any word's, and then every reference is decoded, named ones too, so `&zwnj;` is a ZWNJ inside the run and the letters on either side of it are one word.
 //!
-//! **References.** A numeric reference is `&#` and decimal digits, or `&#x` or `&#X` and hexadecimal digits, then `;`; a named one is `&`, a name of HTML 4.01's ([`super::html4_entities`], case-sensitive), then `;`. Where Python decodes a form these leave out (`html.unescape` reads every name of HTML5's, a few hundred of them without their `;`, and numeric references without theirs), a page is refused rather than read otherwise than Python reads it, with the page's name, the line the `&` is on and what to write instead. A reference is checked only where the reading decodes it:
+//! **References.** A numeric reference is `&#` and decimal digits, or `&#x` or `&#X` and hexadecimal digits, then `;`; a named one is `&`, a name of HTML 4.01's ([`super::html4_entities`], case-sensitive), then `;`. Any other form a browser would decode (one of the names HTML5 adds, a legacy name without its `;`, a numeric reference without its `;`) is refused rather than guessed at, with the page's name, the line the `&` is on and what to write instead. A reference is checked only where the reading decodes it, which is never in raw text (**Markup.**):
 //!
 //! - With marks, outside the tags: an `&` followed by an ASCII letter that does not open a named reference (a name HTML 4.01 lacks, `&AMP;` and `&apos;` among them, or a name with no `;` after it, as in `&quot` or `AT&T`), and an `&#` that does not open a whole numeric reference, are refused, with `&amp;` named as the way to write a literal ampersand. An `&` followed by anything else is the character itself. Nothing inside a tag is read, so nothing there is checked.
-//! - With no mark, only numeric references are read, wherever they are: one that is not whole is text, as Python keeps it, and named references, whole or not, are text too, which no word can hold; none of those is checked.
-//! - On either reading, a whole numeric reference to a control character, a surrogate, a noncharacter (U+FDD0 to U+FDEF and the last two code points of every plane) or a value past U+10FFFF is refused: Python drops, replaces or keeps some of these and fails on the last.
+//! - With no mark, only numeric references are read, wherever they are outside raw text: one that is not whole is text, and named references, whole or not, are text too, which no word can hold; none of those is checked.
+//! - On either reading, a whole numeric reference outside raw text to a control character, a surrogate, a noncharacter (U+FDD0 to U+FDEF and the last two code points of every plane) or a value past U+10FFFF is refused, since no Manual text holds one.
+//!
+//! **Markup.** A page's tags and raw text are found as HTML finds them, in one scan from its start ([`markup`]). A `<` followed by an ASCII letter opens a start tag, and `</` followed by one an end tag, each closed by the first `>` outside a quoted attribute value (`"…"` or `'…'` after an `=`), so a `<` or `>` inside a value is no tag's; `<!--` opens a comment, closed by the first `-->` after it, or at once as `<!-->` or `<!--->`, and one that nothing closes runs to the end of the page; `<!` or `<?` otherwise opens a doctype or the like, closed by the first `>`. Any other `<` is text, and so is the `<` of a tag or a doctype that nothing closes. The content of a `<script>` or `<style>` element, a start tag of that name in any case, from the end of its start tag to its end tag (`</script` or `</style`, in any case, then whitespace, `/` or `>`) or, with no end tag, to the end of the page, is raw text, which holds no tag: an `&` there is the character itself on either reading, never decoded and never refused, and its letters make words as any other text's do.
 //!
 //! A page that is not UTF-8 is refused too.
 
 use std::collections::{BTreeSet, HashSet};
-use std::fmt::Write as _;
-
-use sha2::Digest as _;
 
 use super::html4_entities;
 
@@ -27,8 +24,10 @@ pub const ZWNJ: u32 = 0x200C;
 pub const QUIKSCRIPT_BLOCK: (u32, u32) = (0xE650, 0xE67F);
 /// What a refusal names as the way to write an ampersand that opens no reference.
 const LITERAL_AMPERSAND: &str = "write &amp; for a literal ampersand";
+/// The elements whose content is raw text, which decodes no reference.
+const RAW_TEXT_ELEMENTS: [&str; 2] = ["script", "style"];
 
-/// One Manual page: its name, which the digest carries, and its bytes, or `None` for a page that does not exist.
+/// One Manual page: its name, which the stamp's digest carries, and its bytes, or `None` for a page that does not exist.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
     pub name: String,
@@ -51,29 +50,6 @@ pub fn read_pages(pages: &[(String, String)]) -> Result<Vec<Page>, String> {
             Err(error) => Err(format!("{path}: {error}")),
         })
         .collect()
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(64);
-    for byte in sha2::Sha256::digest(bytes) {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
-/// The pages' digest, as the module docstring says.
-pub fn digest(pages: &[Page]) -> String {
-    let lines: Vec<String> = pages
-        .iter()
-        .map(|page| {
-            let held = page
-                .bytes
-                .as_deref()
-                .map_or_else(|| "missing".to_owned(), sha256_hex);
-            format!("{}\t{held}", page.name)
-        })
-        .collect();
-    sha256_hex(lines.join("\n").as_bytes())
 }
 
 /// Whether a code point is a noncharacter: U+FDD0 to U+FDEF, and the last two of every plane.
@@ -138,40 +114,165 @@ fn reference(text: &[char], at: usize, marked: bool) -> Result<Option<(char, usi
     match html4_entities::character(&name) {
         Some(character) => Ok(Some((character, length + 2))),
         None => Err(format!(
-            "&{name}; names no character of HTML 4.01's, the named references the Manual words decode (Python's html.entities.name2codepoint): write the character as a numeric reference, or {LITERAL_AMPERSAND}"
+            "&{name}; names no character of HTML 4.01's named references, the only ones the Manual words decode: write the character as a numeric reference, or {LITERAL_AMPERSAND}"
         )),
     }
 }
 
-/// Where the tag that starts at `at`, a `<`, ends: the position of its `>`, or `None` when a `<` comes first or nothing closes it.
-fn tag_end(text: &[char], at: usize) -> Option<usize> {
-    text[at + 1..]
-        .iter()
-        .position(|character| *character == '<' || *character == '>')
-        .map(|offset| at + 1 + offset)
-        .filter(|end| text[*end] == '>')
+/// Whether `text` holds `word` at `at`, ASCII letters in any case.
+fn holds_at(text: &[char], at: usize, word: &str) -> bool {
+    let mut position = at;
+    for wanted in word.chars() {
+        match text.get(position) {
+            Some(found) if found.eq_ignore_ascii_case(&wanted) => position += 1,
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The first position at or after `from` where `text` holds `word`, ASCII letters in any case.
+fn find(text: &[char], from: usize, word: &str) -> Option<usize> {
+    (from..text.len()).find(|at| holds_at(text, *at, word))
+}
+
+/// Whether a character ends a tag's name: whitespace, `/` or `>`.
+fn ends_name(character: char) -> bool {
+    character.is_whitespace() || character == '/' || character == '>'
+}
+
+/// What a span of a page is, as the module docstring's **Markup.** says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Markup {
+    /// A start or end tag, a comment or a doctype, its `<` to its closing `>`.
+    Tag,
+    /// A `<script>` or `<style>` element's content.
+    Raw,
+}
+
+/// The `>` that closes a start or end tag whose name ends at `from`: the first one outside a quoted attribute value (`"…"` or `'…'` after an `=`), or `None` when nothing closes the tag.
+fn tag_close(text: &[char], from: usize) -> Option<usize> {
+    let mut at = from;
+    let mut after_equals = false;
+    while at < text.len() {
+        let character = text[at];
+        if character == '>' {
+            return Some(at);
+        }
+        if after_equals && (character == '"' || character == '\'') {
+            let closing = text[at + 1..]
+                .iter()
+                .position(|quote| *quote == character)?;
+            at += closing + 2;
+            after_equals = false;
+            continue;
+        }
+        if character == '=' {
+            after_equals = true;
+        } else if !character.is_whitespace() {
+            after_equals = false;
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The tag that starts at `at`, a `<`, as the module docstring's **Markup.** says: the position after its end, and the raw-text element it opens, if any; `None` for a `<` that opens no tag.
+fn tag_at(text: &[char], at: usize) -> Option<(usize, Option<&'static str>)> {
+    if holds_at(text, at, "<!--") {
+        let end = if holds_at(text, at, "<!-->") {
+            at + 5
+        } else if holds_at(text, at, "<!--->") {
+            at + 6
+        } else {
+            find(text, at + 4, "-->").map_or(text.len(), |close| close + 3)
+        };
+        return Some((end, None));
+    }
+    let next = *text.get(at + 1)?;
+    if next == '!' || next == '?' {
+        let close = text[at..].iter().position(|character| *character == '>')?;
+        return Some((at + close + 1, None));
+    }
+    let name_from = if next == '/' { at + 2 } else { at + 1 };
+    if !text.get(name_from).is_some_and(char::is_ascii_alphabetic) {
+        return None;
+    }
+    let name_end = (name_from..text.len())
+        .find(|position| ends_name(text[*position]))
+        .unwrap_or(text.len());
+    let end = tag_close(text, name_end)? + 1;
+    let name: String = text[name_from..name_end].iter().collect();
+    let opens = if next == '/' {
+        None
+    } else {
+        RAW_TEXT_ELEMENTS
+            .iter()
+            .copied()
+            .find(|element| name.eq_ignore_ascii_case(element))
+    };
+    Some((end, opens))
+}
+
+/// The markup of `text`, as the module docstring's **Markup.** says: each tag and each raw-text element's content, in order, with the half-open range of its positions.
+fn markup(text: &[char]) -> Vec<(Markup, usize, usize)> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        if text[at] != '<' {
+            at += 1;
+            continue;
+        }
+        let Some((end, opens)) = tag_at(text, at) else {
+            at += 1;
+            continue;
+        };
+        spans.push((Markup::Tag, at, end));
+        at = end;
+        if let Some(element) = opens {
+            let close = format!("</{element}");
+            let raw_end = (at..text.len())
+                .find(|position| {
+                    holds_at(text, *position, &close)
+                        && text
+                            .get(position + close.len())
+                            .is_some_and(|next| ends_name(*next))
+                })
+                .unwrap_or(text.len());
+            spans.push((Markup::Raw, at, raw_end));
+            at = raw_end;
+        }
+    }
+    spans
 }
 
 /// The text a page's words are read from, as the module docstring says, or the refusal of its first reference the reading cannot read, with the page's name and the line its `&` is on.
 fn reading(name: &str, text: &[char], marked: bool) -> Result<Vec<char>, String> {
+    let spans = markup(text);
+    let mut span = 0;
     let mut out = Vec::with_capacity(text.len());
     let mut line = 1usize;
     let mut at = 0;
     while at < text.len() {
-        let character = text[at];
-        if marked
-            && character == '<'
-            && let Some(end) = tag_end(text, at)
-        {
-            line += text[at..=end]
+        while spans.get(span).is_some_and(|(_, _, end)| *end <= at) {
+            span += 1;
+        }
+        let inside = spans
+            .get(span)
+            .filter(|(_, start, _)| *start <= at)
+            .map(|(kind, _, end)| (*kind, *end));
+        if marked && let Some((Markup::Tag, end)) = inside {
+            line += text[at..end]
                 .iter()
-                .filter(|inside| **inside == '\n')
+                .filter(|within| **within == '\n')
                 .count();
             out.push('\0');
-            at = end + 1;
+            at = end;
             continue;
         }
-        if character == '&' {
+        let character = text[at];
+        let literal = matches!(inside, Some((Markup::Raw, _)));
+        if character == '&' && !literal {
             let read =
                 reference(text, at, marked).map_err(|error| format!("{name}:{line}: {error}"))?;
             if let Some((decoded, length)) = read {
@@ -261,7 +362,7 @@ mod tests {
         points.iter().copied().collect()
     }
 
-    /// `test_kern_inventory.py`'s first case: each run is a word with its numeric references decoded and its end ZWNJs dropped; a run of ZWNJs alone and a ZWNJ beside nothing are no word.
+    /// Each run is a word with its numeric references decoded and its end ZWNJs dropped; a run of ZWNJs alone and a ZWNJ beside nothing are no word.
     #[test]
     fn each_run_of_letters_is_a_word_with_its_references_decoded_and_its_end_zwnjs_dropped() {
         let pages = [page(
@@ -312,14 +413,14 @@ mod tests {
         }
     }
 
-    /// The review's constructs, each with the words both readings give or the refusal: every page whose words this gives is read as Python's `manual_words` reads it (each word list here is the one it gave for the same letters and marks), and every refusal is a reference the module docstring's rule refuses on that reading. With marks, a reference inside a tag or a comment is never read; a legacy reference without its `;`, a name HTML 4.01 lacks or spells otherwise (`&AMP;`, `&apos;`, `&ZWNJ;`), an `&` before a letter that opens no reference (`AT&T`) and an `&#` that is not whole are refused; with no mark, only whole numeric references are read, wherever they are. On either reading, a whole numeric reference to a control character, a surrogate or a noncharacter is refused.
+    /// Each construct, with the words both readings give or the refusal: every word list here is what HTML's decoding of the page gives for the same letters and marks, and every refusal is a reference the module docstring's rule refuses on that reading. With marks, a reference inside a tag or a comment is never read; a legacy reference without its `;`, a name HTML 4.01 lacks or spells otherwise (`&AMP;`, `&apos;`, `&ZWNJ;`), an `&` before a letter that opens no reference (`AT&T`) and an `&#` that is not whole are refused; with no mark, only whole numeric references are read, wherever they are. On either reading, a whole numeric reference to a control character, a surrogate or a noncharacter is refused.
     #[test]
-    fn each_construct_reads_as_python_reads_it_or_is_refused() {
+    fn each_construct_reads_as_html_reads_it_or_is_refused() {
         use Read::{Refused, Words};
         const SPLIT: &[&[u32]] = &[&[TEA], &[NO]];
         const JOINED: &[&[u32]] = &[&[NO, TEA]];
         const LEGACY: &str = "1: &";
-        let cases: [(&str, &str, Read, Read); 38] = [
+        let cases: [(&str, &str, Read, Read); 61] = [
             (
                 "plain",
                 "<p>\u{E666}\u{E652} \u{E670}</p>",
@@ -552,11 +653,192 @@ mod tests {
                 Refused("1: &T is no whole character reference"),
                 Words(JOINED),
             ),
+            (
+                "script-and-and",
+                "<script type=\"module\">\nif (ready&&done) { go(); }\n</script>\n<p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "and-and-outside",
+                "<p>\nif (ready&&done) \u{E666}\u{E652}</p>",
+                Refused("2: &done is no whole character reference"),
+                Words(JOINED),
+            ),
+            (
+                "style-content",
+                "<STYLE>a::after{content:\"&x\"}</STYLE><p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "style-content-outside",
+                "<p>content:\"&x\" \u{E666}\u{E652}</p>",
+                Refused("1: &x is no whole character reference"),
+                Words(JOINED),
+            ),
+            (
+                "script-amp-literal",
+                "<script>var s = '\u{E666}&amp;\u{E652}';</script>",
+                Words(&[&[0x3B, TEA], &[NO]]),
+                Words(SPLIT),
+            ),
+            (
+                "amp-outside",
+                "<p>\u{E666}&amp;\u{E652}</p>",
+                Words(SPLIT),
+                Words(SPLIT),
+            ),
+            (
+                "script-numeric",
+                "<script>x = \"&#xFFFF;&#xE666;\";</script><p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "script-in-comment",
+                "<!-- <script> --><p>\u{E666}&quot\u{E652}</p>",
+                Refused("1: &quot is no whole character reference"),
+                Words(SPLIT),
+            ),
+            (
+                "after-script",
+                "<script>a&&b</script>\n<p>\u{E666}&quot\u{E652}</p>",
+                Refused("2: &quot is no whole character reference"),
+                Words(SPLIT),
+            ),
+            (
+                "script-in-attribute",
+                "<p title=\"<script>\">x</p><p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "script-in-attribute-then-refused",
+                "<p title=\"<script>\">x</p>\n<p>&#xFFFF;</p>",
+                Refused("2: the numeric character reference &#xFFFF;"),
+                Refused("2: the numeric character reference &#xFFFF;"),
+            ),
+            (
+                "style-in-single-quotes",
+                "<p title='the <style> element'>x</p><p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "style-in-single-quotes-then-refused",
+                "<p title='the <style> element'>x</p>\n<p>\u{E666}&quot\u{E652}</p>",
+                Refused("2: &quot is no whole character reference"),
+                Words(SPLIT),
+            ),
+            (
+                "gt-then-script-in-attribute",
+                "<p title=\"a > <script>\">x</p>\n<p>\u{E666}&quot\u{E652}</p>",
+                Refused("2: &quot is no whole character reference"),
+                Words(SPLIT),
+            ),
+            (
+                "gt-then-style-in-single-quotes",
+                "<p title='1 > 0 <style>'>x</p><p>\u{E666}\u{E652}</p>\n&#xFFFF;",
+                Refused("2: the numeric character reference &#xFFFF;"),
+                Refused("2: the numeric character reference &#xFFFF;"),
+            ),
+            (
+                "scripted-is-no-end-tag",
+                "<script>a=\"</scripted>\"&&b</script><p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "styles-is-no-end-tag",
+                "<style>a::after{content:\"</styles>&x\"}</style><p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "end-tag-in-capitals-with-a-space",
+                "<script>a&&b</SCRIPT ><p>\u{E666}&quot\u{E652}</p>",
+                Refused("1: &quot is no whole character reference"),
+                Words(SPLIT),
+            ),
+            (
+                "empty-comment",
+                "<!--><script>a&&b</script><p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "empty-comment-dash",
+                "<!---><script>a&&b</script><p>\u{E666}\u{E652}</p>",
+                Words(JOINED),
+                Words(JOINED),
+            ),
+            (
+                "comment-nothing-closes",
+                "<p>\u{E666}\u{E652}</p><!-- <p>\u{E652}</p> &quot",
+                Words(JOINED),
+                Words(&[&[TEA], &[NO, TEA]]),
+            ),
+            (
+                "script-nothing-closes",
+                "<p>\u{E666}\u{E652}</p><script>a&&b \u{E652} </scripted>",
+                Words(&[&[TEA], &[NO, TEA]]),
+                Words(&[&[TEA], &[NO, TEA]]),
+            ),
+            (
+                "tag-nothing-closes",
+                "<p>\u{E666}\u{E652}</p><p title=\"x &quot",
+                Refused("1: &quot is no whole character reference"),
+                Words(JOINED),
+            ),
         ];
         for (name, text, marked, unmarked) in &cases {
             check(name, text, true, marked);
             check(name, text, false, unmarked);
         }
+    }
+
+    /// A word keeps the marks written against it on the marked reading, where `&zwnj;` joins the letters around it and an attribute's text is no word's; with no mark the same page gives the letters alone, split at every mark and at the named references.
+    #[test]
+    fn a_word_keeps_the_marks_written_against_it() {
+        let pages = [
+            page(
+                "site/the-manual.html",
+                "<p title=\"\u{E670}\">\u{E670}\u{E652}. \u{201C}\u{E670}\u{201D} &ldquo;\u{E652}&zwnj;\u{E670}&rdquo;.\u{E670} x.\u{E652}</p>",
+            ),
+            Page {
+                name: "site/index.html".to_owned(),
+                bytes: None,
+            },
+        ];
+        let alphabet = letters(&[IT, TEA]);
+        assert_eq!(
+            words(&pages, &alphabet, &[]),
+            Ok(vec![vec![TEA], vec![IT], vec![IT, TEA]])
+        );
+        assert_eq!(
+            words(&pages, &alphabet, &[0x2E, 0x201C]),
+            Ok(vec![
+                vec![0x2E, TEA],
+                vec![0x2E, IT],
+                vec![0x201C, TEA, 0x200C, IT],
+                vec![0x201C, IT],
+                vec![IT, TEA, 0x2E],
+            ])
+        );
+    }
+
+    /// Two marks written together stay in one word with the letters around them, and a run of marks with no letter is no word.
+    #[test]
+    fn two_marks_written_together_stay_in_one_word() {
+        let pages = [page(
+            "site/the-manual.html",
+            "<p>\u{E670}.\u{201C}\u{E652} ..\u{201C}</p>",
+        )];
+        assert_eq!(
+            words(&pages, &letters(&[IT, TEA]), &[0x2E, 0x201C]),
+            Ok(vec![vec![IT, 0x2E, 0x201C, TEA]])
+        );
     }
 
     /// A tag's newlines count toward the line a later reference is refused on, and an attribute's text is no word's on the marked reading.
@@ -589,27 +871,14 @@ mod tests {
         assert_eq!(html4_entities::character("apos"), None);
     }
 
-    /// A missing page reads as no words, and its name in the digest as `missing`, which moves the digest.
+    /// A missing page reads as no words.
     #[test]
-    fn the_digest_names_each_page_or_its_absence() {
+    fn a_missing_page_reads_as_no_words() {
         let missing = Page {
             name: "site/the-manual.html".to_owned(),
             bytes: None,
         };
-        assert_eq!(
-            words(std::slice::from_ref(&missing), &letters(&[NO]), &[]),
-            Ok(Vec::new())
-        );
-        let held = page("site/the-manual.html", "x");
-        assert_ne!(digest(std::slice::from_ref(&missing)), digest(&[held]));
-        assert_eq!(
-            digest(&[missing]),
-            sha256_hex(b"site/the-manual.html\tmissing")
-        );
-        assert_eq!(
-            digest(&[]),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
+        assert_eq!(words(&[missing], &letters(&[NO]), &[]), Ok(Vec::new()));
     }
 
     /// A page that is not UTF-8 is refused with its name.

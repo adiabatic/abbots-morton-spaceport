@@ -100,26 +100,28 @@ def font_data_lines(repo_root: Path) -> list[str]:
     return sorted(lines)
 
 
-# The code of `pipeline_code_paths` that the table build and the font compile never run, as repo-relative paths: the gates that check the tables and font a build has written. These are the pin gate (manual_pins.py), the module that runs and decodes the pin checker for it (engine/tools/pins_exec.py), and run_build's gate half (run_build_gates.py); `PIN_CHECKER_FILES` names the files of the crate the checker itself runs in, which are gate-side too (`gate_side_paths`). They stay in `pipeline_code_paths`, and `table_code_paths` leaves them out, so an edit to one re-runs the gates over the tables on disk instead of forcing a full build. A module of this kind that is missing from the set is hashed into the tables' stamp, so every edit to it forces a full build. engine/test_build_code_closure.py fails if the build reaches any module listed here.
+# The code of `pipeline_code_paths` that the table build and the font compile never run, as repo-relative paths: the gates that check the tables and font a build has written. These are the pin gate (manual_pins.py), the module that runs and decodes the pin checker for it (engine/tools/pins_exec.py), the one that runs and decodes the kern inventory's position check (engine/tools/check_inventory_exec.py), and run_build's gate half (run_build_gates.py); `PIN_CHECKER_FILES` names the files of the crate the two checks themselves run in, which are gate-side too (`gate_side_paths`). They stay in `pipeline_code_paths`, and `table_code_paths` leaves them out, so an edit to one re-runs the gates over the tables on disk instead of forcing a full build. A module of this kind that is missing from the set is hashed into the tables' stamp, so every edit to it forces a full build. engine/test_build_code_closure.py fails if the build reaches any module listed here.
 GATE_SIDE_CODE_MODULES = frozenset(
     {
         "engine/pipeline/manual_pins.py",
         "engine/pipeline/run_build_gates.py",
+        "engine/tools/check_inventory_exec.py",
         "engine/tools/pins_exec.py",
     }
 )
-# The sweep crate, as a repo-relative directory: the pin gate checks the pins in its binary (`ams-sweep check-pins`, `engine/sweep-rs/src/check_pins.rs`).
+# The sweep crate, as a repo-relative directory: the pin gate checks the pins in its binary (`ams-sweep check-pins`, `engine/sweep-rs/src/check_pins.rs`), and the build's gates check the kern inventory's positions there (`ams-sweep check-inventory`, `engine/sweep-rs/src/check_inventory.rs`).
 GATE_SIDE_CRATE = "engine/sweep-rs"
 # The spec loader's crate, as a repo-relative directory: every build loads the rune files through its binary (`spec_load`), so it is build-side code, in the tables' stamp (`table_code_paths`) and out of the table build's roster (`run_build.table_build_code_paths`), since it reaches the table build only through the dump, whose digest the table-reuse key holds.
 SPEC_CRATE = "engine/spec-rs"
 # The build crate, as a repo-relative directory: every build runs its glyph chain over the tables the table build wrote (`run_build.crate_glyph_chain`), so it is build-side code, in the tables' stamp (`table_code_paths`) and out of the table build's roster (`run_build.table_build_code_paths`), since nothing it does reaches a table.
 BUILD_CRATE = "engine/build-rs"
-# The pin checker's files in that crate, relative to it: the manifest, the lock and the build script, which compiles the HarfBuzz the checker shapes with; `main.rs`, which dispatches the subcommands; and the modules the checker's two subcommands (`check_pins.rs`, `check_texts.rs`) reach through their `crate::` references, transitively. engine/test_build_code_closure.py derives that closure from the sources and holds this list to it. The crate's other modules (the sweeps', the review scan's and the table diff's) are compiled into the same binary but run in no subcommand of the checker, so an edit to one leaves the run_build key as it was.
+# The pin checker's files in that crate, relative to it, with the kern inventory's position check's, which the same gates run: the manifest, the lock and the build script, which compiles the HarfBuzz the checks shape with; `main.rs`, which dispatches the subcommands; and the modules the checks' three subcommands (`check_pins.rs`, `check_texts.rs`, `check_inventory.rs`) reach through their `crate::` references, transitively. engine/test_build_code_closure.py derives that closure from the sources and holds this list to it. The crate's other modules (the sweeps', the review scan's and the table diff's) are compiled into the same binary but run in no subcommand of the checks, so an edit to one leaves the run_build key as it was.
 PIN_CHECKER_FILES = (
     "Cargo.toml",
     "Cargo.lock",
     "build.rs",
     "src/main.rs",
+    "src/check_inventory.rs",
     "src/check_pins.rs",
     "src/check_texts.rs",
     "src/expect.rs",
@@ -172,7 +174,7 @@ def build_crate_paths(repo_root: Path) -> list[Path]:
 
 
 def pipeline_code_paths(repo_root: Path) -> list[Path]:
-    """Return the code the `pipeline_code` component hashes: engine/pipeline, the kernel crate's manifest, lock, and sources, the spec loader's crate every build loads the rune files through (`spec_crate_paths`, which `spec_load` runs through `spec_exec`), the build crate whose glyph chain every build runs (`build_crate_paths`, which `run_build` runs through `glyph_chain_exec` and `build_exec`), and the pin gate's checker, which is the module that runs and decodes it (engine/tools/pins_exec.py) and its files in the sweep crate it runs in (`pin_checker_paths`). The build crate holds the font compile (`engine/build-rs/src/compile.rs`), which the glyph chain runs in its own process, and engine/pipeline the boundary that names its inputs (`compile_exec`), so an edit to either changes Senior-Regular.otf and moves this component, and `table_code_paths` keeps them as well, as it keeps the spec crate. The checker is gate-side (`gate_side_paths`), so `table_code_paths` leaves it out. Whole trees are hashed instead of a list of imported modules, because such a list goes stale when an import or a Rust module is added, and over-invalidating is the safe error."""
+    """Return the code the `pipeline_code` component hashes: engine/pipeline, the kernel crate's manifest, lock, and sources, the spec loader's crate every build loads the rune files through (`spec_crate_paths`, which `spec_load` runs through `spec_exec`), the build crate whose glyph chain every build runs (`build_crate_paths`, which `run_build` runs through `glyph_chain_exec` and `build_exec`), and the gates' checks the sweep crate runs, the pin checker and the kern inventory's position check, which are the modules that run and decode them (engine/tools/pins_exec.py, engine/tools/check_inventory_exec.py) and their files in the sweep crate (`pin_checker_paths`). The build crate holds the font compile (`engine/build-rs/src/compile.rs`), which the glyph chain runs in its own process, and engine/pipeline the boundary that names its inputs (`compile_exec`), so an edit to either changes Senior-Regular.otf and moves this component, and `table_code_paths` keeps them as well, as it keeps the spec crate. The checks are gate-side (`gate_side_paths`), so `table_code_paths` leaves them out. Whole trees are hashed instead of a list of imported modules, because such a list goes stale when an import or a Rust module is added, and over-invalidating is the safe error."""
     root = Path(repo_root)
     kernel = root / "engine" / "kernel-rs"
     return (
@@ -181,7 +183,7 @@ def pipeline_code_paths(repo_root: Path) -> list[Path]:
         + sorted((kernel / "src").rglob("*.rs"))
         + spec_crate_paths(root)
         + build_crate_paths(root)
-        + [root / "engine" / "tools" / "pins_exec.py"]
+        + [root / "engine" / "tools" / "pins_exec.py", root / "engine" / "tools" / "check_inventory_exec.py"]
         + pin_checker_paths(root)
     )
 
@@ -800,7 +802,7 @@ def table_code_paths(repo_root: Path) -> list[Path]:
 
 
 def tables_value(repo_root: Path) -> str:
-    """Return the content key over everything the decision-table fixpoint and the font compile read: `data_value` and the hash of `table_code_paths`. A serialized window enumeration carries it, and the conformance sweep stops with an error when it no longer matches. It is narrower than the Stage A record: the gate-side code (`gate_side_paths`) feeds no table, so editing it keeps the enumeration. The contact allow-list is in neither, and a rune's kern block is in no data line at all (`rune_file_digest` leaves it out): the kernel's spec dump leaves it out (`model.KERNEL_FIELD`), and only the kern stage, which runs after the tables exist, reads it: the build crate's glyph chain (`engine/build-rs/src/kern_stage.rs`), and `engine/pipeline/kern.py` and the kernel's kern resolution through the kern request (`kernel_io.kern_request_json`) for the review server and the kern inventory, none of which a table key reads."""
+    """Return the content key over everything the decision-table fixpoint and the font compile read: `data_value` and the hash of `table_code_paths`. A serialized window enumeration carries it, and the conformance sweep stops with an error when it no longer matches. It is narrower than the Stage A record: the gate-side code (`gate_side_paths`) feeds no table, so editing it keeps the enumeration. The contact allow-list is in neither, and a rune's kern block is in no data line at all (`rune_file_digest` leaves it out): the kernel's spec dump leaves it out (`model.KERNEL_FIELD`), and only the kern stage, which runs after the tables exist, reads it: the build crate's glyph chain and kern inventory (`engine/build-rs/src/kern_stage.rs`), and `engine/pipeline/kern.py` and the kernel's kern resolution through the kern request (`kernel_io.kern_request_json`) for the review server, none of which a table key reads."""
     root = Path(repo_root)
     lines = (
         f"table_data\t{data_value(root)}",

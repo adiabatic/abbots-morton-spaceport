@@ -1,41 +1,40 @@
-//! `ams-build kern-inventory`: the kern inventory, `kern-inventory.json`, the review app's kerning view's witness texts (`engine/pipeline/kern_inventory.py`'s `write_inventory` and `build_inventory`, with the crate's `kern-inventory` that `kernel_exec.kern_inventory` runs), built in this process over a build directory's tables. It mints the settled cells and the letters' ss10 copies as the glyph chain does ([`crate::mint`]), builds the kern request in memory as the kern stage does ([`crate::kern_stage`]) with the inventory section beside it, collects the breaks and resolves the records ([`ams_kernel::kern_breaks`], [`ams_kernel::kern_pairs`]), finds every facing pair's and joined group's witness text ([`ams_kernel::kern_ladder`]) and lays out the document ([`ams_kernel::kern_document`]), whose module docs specify the search and the document. [`build`] does that over in-memory inputs, for a caller that holds the chain's records. Its caller is `engine/tools/kern_inventory_exec.py`, which writes the request and reads the answer for `engine/tools/kern_inventory_parity.py` and the engine suite's `engine/test_kern_inventory_parity.py`; a build writes the inventory through `kern_inventory.write_inventory`.
+//! `ams-build kern-inventory`: the kern inventory, `kern-inventory.json`, the witness texts the review app's kerning view draws, built in this process over a build directory's tables. Every build runs it after read-back (`kern_inventory.write_inventory`, which writes the request and reads the answer). It mints the settled cells and the letters' ss10 copies as the glyph chain does ([`crate::mint`]), builds the kern request in memory with the kern stage's builder ([`crate::kern_stage::kern_request`]) and the inventory section beside it, collects the breaks and resolves the records ([`ams_kernel::kern_breaks`], [`ams_kernel::kern_pairs`]), finds every facing pair's and joined group's witness text ([`ams_kernel::kern_ladder`]), lays out the document ([`ams_kernel::kern_document`]), whose module docs specify the search and the document, and holds the document to its shape ([`inventory_shape`], the authority on it). [`build`] does that over in-memory inputs, for a caller that holds the chain's records.
 //!
 //! # The request
 //!
-//! One JSON object, [`REQUEST_FORMAT`], holding the fields of the glyph chain's request but `emit` and `compile` ([`crate::glyph_chain`], whose docs give them; `glyph_chain_exec.request_document` writes them), with every `outputs` path null and `answered` empty, since the inventory writes no file of the chain's, and `inventory` beside them, exactly `{"pages", "glyph_names", "target", "staging"}`:
+//! One JSON object, [`REQUEST_FORMAT`], holding the fields of the glyph chain's request but `emit` and `compile` ([`crate::glyph_chain`], whose docs give them; `glyph_chain_exec.request_document` writes them), with every `outputs` path null and `answered` empty, since the inventory writes no file of the chain's, and `inventory` beside them, exactly `{"pages", "glyph_names", "target"}`:
 //!
 //! - `pages`: the Manual pages, each `{"name", "path"}`, in `kern_inventory.MANUAL_PAGES` order: the name the stamp's digest carries and the path to read. A page that does not exist is read as missing.
-//! - `glyph_names`: the path of the glyph-name map (`postscript_glyph_names.yaml`), which types each kern glyph with its code point; it is read only when the spec has kern glyphs.
+//! - `glyph_names`: the path of the glyph-name map (`postscript_glyph_names.yaml`), which types each kern glyph with its code point. It is read on every run, for the stamp's digest, as missing when it does not exist, and parsed only when the spec has kern glyphs, from the bytes the digest hashed.
 //! - `target`: the inventory's path, `kern-inventory.json` under a build directory.
-//! - `staging`: null, or a path to write the document's bytes at in place of the target, for a caller that checks it before it puts it in place. It must name another file than the target, whatever its spelling: the two are compared by device and inode where they exist, and otherwise by their directory and their name case-folded (a staging path that names the target's file is refused before anything is read).
 //!
-//! No object holds a key twice. The document's stamp is `{"tables": inputs, "manual": digest}`: the request's `inputs`, which every windows head must carry, and the pages' digest ([`manual_words::digest`], `kern_inventory.manual_digest`).
+//! No object holds a key twice ([`crate::glyph_chain::unique`]). The document's stamp is `{"tables": inputs, "manual": digest}`: the request's `inputs`, which every windows head must carry, and the digest of the document's other sources, the Manual pages and the glyph-name map ([`sources_digest`]), under the key the kernel crate's document writes (`ams_kernel::kern_document`). `kern_inventory.sources_digest` computes the same digest for the keep check before the run and for the review server's staleness check; `engine/test_kern_inventory.py` holds the two equal.
 //!
 //! # The run
 //!
-//! In this order, each step's failure ending the run: the request, then the pages; the keep check: a target that holds an inventory of the format with exactly this stamp (`kern_inventory.stamp_of`) is kept as it is, and nothing more is read or settled. Then the spec; the kern glyphs' code points (`kern_inventory.glyph_codepoints`: each name, or its part before the first `.`, resolved as the compile resolves a glyph name, [`crate::font_data::resolve_codepoint`]); the Manual's words over the alphabet's code points and those ([`manual_words::words`]); the late-formation guard's whole sweep ([`ams_kernel::guard::sweep`], as `kernel_exec.guard_sweep` runs it), unless the texts settle from canned answers; the tables and the minting; the kern request, the breaks and the resolution; the witnesses, settled through one walk per table configuration in the engine's default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off ([`ams_kernel::kern_ladder::WalkSettle`]), or with `--settle-answers=<path>` from that canned-answer document (`kernel_io.settle_answers_json`, [`ams_kernel::kern_ladder::CannedSettle`]); the document; and its shape check ([`inventory_shape`]).
+//! In this order, each step's failure ending the run: the request, then the pages and the glyph-name map; the keep check: a target that holds an inventory of the format with exactly this stamp (`kern_inventory.stamp_of`) is kept as it is, and nothing more is read or settled. Then the spec; the kern glyphs' code points (each name, or its part before the first `.`, resolved as the compile resolves a glyph name, [`crate::font_data::resolve_codepoint`]); the Manual's words over the alphabet's code points and those ([`manual_words::words`]); the late-formation guard's whole sweep ([`ams_kernel::guard::sweep`]), so a formation question the guard cannot answer fails the inventory before any text settles, unless the texts settle from canned answers; the tables and the minting; the kern request, the breaks and the resolution; the witnesses, settled through one walk per table configuration in the engine's default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off ([`ams_kernel::kern_ladder::WalkSettle`]), or with `--settle-answers=<path>` from that canned-answer document (`kernel_io.settle_answers_json`, [`ams_kernel::kern_ladder::CannedSettle`]); the document; and its shape check ([`inventory_shape`]).
 //!
-//! The document is then written: with `staging` null, at the target through a staging file beside it (the target's name and `.partial`) renamed over it, unless the target is a regular file that already holds its bytes, which is left in place, as `output_sink.replace_output(…, keep_if_equal=True)` writes it, and the outcome counted as that module counts it when [`OUTPUT_COUNTS_ENV`] names a file; with `staging`, at that path in place, the target left alone.
+//! The document is then written at the target through a staging file beside it (the target's name and `.partial`) renamed over it, so a reader never reads it torn, unless the target is a regular file that already holds its bytes, which is left in place, as `output_sink.replace_output(…, keep_if_equal=True)` writes it, and the outcome counted as that module counts it when [`OUTPUT_COUNTS_ENV`] names a file ([`replace_output`]).
 //!
-//! `--kern-request` writes the kern request the run builds in memory, as `ams-kernel kern-echo` writes one (`kernel_io.kern_request_json`, its `tables` naming the request's join table paths), with a newline, in place of the answer: the run up to the request, less the keep check and the guard, settling nothing and writing no file. `engine/tools/kern_inventory_parity.py` holds it to the request `kern_inventory.build_inventory` hands the kernel.
+//! `--kern-request` writes the kern request the run builds in memory, as `ams-kernel kern-echo` writes one (`kernel_io.kern_request_json`, its `tables` naming the request's join table paths), with a newline, in place of the answer: the run up to the request, less the keep check and the guard, settling nothing and writing no file. `tests/kern_inventory.rs` holds it to each command-line case's golden request.
 //!
 //! # The answer
 //!
 //! One line of compact JSON on stdout, `{"format": ANSWER_FORMAT, …}` ([`ANSWER_FORMAT`]), holding after the format one of:
 //!
 //! - `"state": "kept"`, for a kept target;
-//! - `"state": "built"`, `"texts"`, `"pairs"`, `"settled"` and `"sources"` (the counts `kern_inventory.InventoryOutcome` carries, the sources by step name in sorted order), and `"file"`: `changed`, `written` or `kept` as the write's outcome is counted, or `staged`;
-//! - `"issues"`, the kern stage's authoring errors as `[code, message]` pairs (`kern.KernError`), and `"configs"`, the collection's configurations (`kernel_exec.KernInventory.configs`);
+//! - `"state": "built"`, `"texts"`, `"pairs"`, `"settled"` and `"sources"` (the counts `kern_inventory.InventoryOutcome` carries, the sources by step name in sorted order), and `"file"`: `changed`, `written` or `kept`, as the write's outcome is counted;
+//! - `"issues"`, the kern stage's authoring errors as `[code, message]` pairs (`kern.KernError`), and `"configs"`, the configurations of the break collection, which `kern_inventory.decode` holds to the request's;
 //! - `"internal"`, the message of an invariant the kern stage rests on that fails (`kern.KernInternalError`);
 //! - `"inventory_error"`, what `kern_inventory.KernInventoryError` carries: a kern glyph no code point types, a witness the ladder or the document refuses, in the kernel's words, or a document that breaks its shape, `the kern inventory breaks its own shape: ` and its first five errors joined by `; `.
 //!
 //! With any but a built answer, no file is written, and the exit status is 0 either way.
 //!
-//! With `--timings`, one `[t] <stage> <secs>s` line for each stage that ran goes to stderr after the answer, in the format `engine/tools/console.py` defines: `kern_inventory_read` (the request, the pages and the keep check), and past a kept target `kern_inventory_spec`, `manual_words`, `guard_sweep` when it runs, `glyph_minting` (the tables and the minting), `kern_breaks`, `kern_resolve`, `inventory_settle`, `inventory_ladder`, `inventory_document`, `inventory_check`, `inventory_write`, as far as the run got, and `kern_inventory_total`.
+//! With `--timings`, one `[t] <stage> <secs>s` line for each stage that ran goes to stderr after the answer, in the format `engine/tools/console.py` defines: `kern_inventory_read` (the request, the pages, the glyph-name map and the keep check), and past a kept target `kern_inventory_spec`, `manual_words`, `guard_sweep` when it runs, `glyph_minting` (the tables and the minting), `kern_breaks`, `kern_resolve`, `inventory_settle`, `inventory_ladder`, `inventory_document`, `inventory_check`, `inventory_write`, as far as the run got, and `kern_inventory_total`.
 //!
 //! # Errors
 //!
-//! A request, a spec, a page, a glyph-name map, a canned-answer document or a table that is not what these docs describe, a file that cannot be read or written, a page reference the Manual words refuse ([`manual_words`]), a formation question the guard cannot answer (`<spec>: <engine message>`, as `guard-sweep` refuses it), a kern request the kernel's collection refuses, a configuration token that is not its features' canonical form or names a feature the spec never mentions, a settlement that fails, and a text the canned answers lack when they say a missing one is an error, exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout. A usage mistake exits 2 with nothing on stdout and, on stderr, `ams-build: ` and the line naming it, if any, then [`USAGE`]: a missing or extra positional, `--settle-answers=` with no path or given twice, and a flag the subcommand does not spell. The binary's entry hands this module every argument after `kern-inventory` ([`main`]), and its own usage does not list the subcommand.
+//! A request, a spec, a page, a glyph-name map, a canned-answer document or a table that is not what these docs describe, a file that cannot be read or written, a page reference the Manual words refuse (`<page>:<line>: ` and what to write instead, [`manual_words`]), a formation question the guard cannot answer (`<spec>: <engine message>`, as `ams-kernel guard-sweep` refuses it), a kern request the kernel's collection refuses, a configuration token that is not its features' canonical form or names a feature the spec never mentions, a settlement that fails, and a text the canned answers lack when they say a missing one is an error, exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout. A usage mistake exits 2 with nothing on stdout and, on stderr, `ams-build: ` and the line naming it, if any, then [`USAGE`]: a missing or extra positional, `--settle-answers=` with no path or given twice, and a flag the subcommand does not spell. The binary's entry hands this module every argument after `kern-inventory` ([`main`]), and its own usage lists the subcommand's line.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -44,13 +43,9 @@ use std::time::{Duration, Instant};
 
 use ams_kernel::engine::EngineModes;
 use ams_kernel::fold::JoinTable;
-use ams_kernel::hash::HashMap;
 use ams_kernel::index::SpecIndex;
 use ams_kernel::kern_breaks::Collection;
-use ams_kernel::kern_input::{
-    Beside, CellGlyph, InventoryInput, KernPayload, KernRequest, SettleAnswers, Ss10Copy, Stamp,
-    TableInput,
-};
+use ams_kernel::kern_input::{InventoryInput, KernPayload, KernRequest, SettleAnswers, Stamp};
 use ams_kernel::kern_ladder::{
     CannedSettle, CellSpace, Failure, GlyphSettle, Ladder, Settle, WalkSettle, Witnesses,
     find_witnesses,
@@ -63,12 +58,11 @@ use self::inventory_shape::INVENTORY_FORMAT;
 use self::manual_words::Page;
 
 use crate::font_data;
-use crate::geometry::realize;
 use crate::glyph_chain::{self, list, name, object};
+use crate::kern_stage;
 use crate::mint::{self, Records};
 use crate::pyjson::{Json, push_compact};
 use crate::settle::Modes;
-use crate::surface::{isolated_cell, resolve_cell};
 use crate::tables::{self, Table, TablePaths};
 use crate::view::View;
 
@@ -84,9 +78,9 @@ pub const ANSWER_FORMAT: &str = "ams-kern-inventory-answer/1";
 pub const OUTPUT_COUNTS_ENV: &str = "AMS_OUTPUT_COUNTS";
 /// `output_sink.STAGING_SUFFIX`.
 pub const STAGING_SUFFIX: &str = ".partial";
-const INVENTORY_FIELDS: &[&str] = &["pages", "glyph_names", "target", "staging"];
+const INVENTORY_FIELDS: &[&str] = &["pages", "glyph_names", "target"];
 const PAGE_FIELDS: &[&str] = &["name", "path"];
-/// The share of a document's shape errors its refusal names, as `write_inventory` names them.
+/// How many of a document's shape errors its refusal names.
 const SHAPE_ERRORS_NAMED: usize = 5;
 
 /// The usage line a usage mistake writes after the line naming it.
@@ -168,7 +162,6 @@ pub struct InventoryRequest {
     pub pages: Vec<(String, String)>,
     pub glyph_names: String,
     pub target: String,
-    pub staging: Option<String>,
 }
 
 /// One parsed request.
@@ -178,76 +171,10 @@ pub struct Request {
     pub inventory: InventoryRequest,
 }
 
-/// A JSON document read only to refuse an object that holds a key twice, which `serde_json::Value` would take the last of.
-mod unique {
-    use std::fmt;
-
-    use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-
-    use ams_kernel::hash::HashSet;
-
-    /// Any JSON value, each object in it holding every key once.
-    pub struct Unique;
-
-    impl<'de> Deserialize<'de> for Unique {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            deserializer.deserialize_any(Unique)
-        }
-    }
-
-    impl<'de> Visitor<'de> for Unique {
-        type Value = Unique;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a JSON value")
-        }
-
-        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_str<E: de::Error>(self, _: &str) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_unit<E: de::Error>(self) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
-            while seq.next_element::<Unique>()?.is_some() {}
-            Ok(Unique)
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
-            let mut keys: HashSet<String> = HashSet::default();
-            while let Some(key) = map.next_key::<String>()? {
-                if !keys.insert(key.clone()) {
-                    return Err(de::Error::custom(format!("an object holds {key:?} twice")));
-                }
-                map.next_value::<Unique>()?;
-            }
-            Ok(Unique)
-        }
-    }
-}
-
 /// Parses one request, as the module docstring says.
 pub fn parse_request(input: &str) -> Result<Request, String> {
     let mut reader = serde_json::Deserializer::from_str(input);
-    serde::Deserializer::deserialize_any(&mut reader, unique::Unique)
+    serde::Deserializer::deserialize_any(&mut reader, glyph_chain::unique::Unique)
         .and_then(|_| reader.end())
         .map_err(|error| format!("not an {REQUEST_FORMAT} request: {error}"))?;
     let value: Value = serde_json::from_str(input)
@@ -310,10 +237,6 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         }
         pages.push((page_name, name(&page["path"], &format!("{what}.path"))?));
     }
-    let staging = match &section["staging"] {
-        Value::Null => None,
-        other => Some(name(other, "inventory.staging")?),
-    };
     let target = name(&section["target"], "inventory.target")?;
     Ok(Request {
         chain,
@@ -321,7 +244,6 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
             pages,
             glyph_names: name(&section["glyph_names"], "inventory.glyph_names")?,
             target,
-            staging,
         },
     })
 }
@@ -406,71 +328,21 @@ pub enum Built {
     Refused(String),
 }
 
-/// The kern request the kern stage builds over the minted cells and the tables ([`crate::kern_stage`]'s **The request.**), with `inventory` as its inventory section.
+/// The kern request the kern stage builds over `inputs`' minted cells, ss10 copies and tables ([`kern_stage::kern_request`]), with `inventory` as its inventory section.
 pub fn kern_request(
     inputs: &Inputs<'_>,
     inventory: Option<InventoryInput>,
 ) -> Result<KernRequest, String> {
-    let view = inputs.view;
-    let mut position: HashMap<&crate::view::Cell, usize> = HashMap::default();
-    for (at, (cell, _)) in inputs.cells.iter().enumerate() {
-        position.insert(cell, at);
-    }
-    let mut sources: Vec<(String, crate::view::Cell)> = Vec::new();
-    for (rune, copy) in inputs.ss10_copies {
-        sources.push((copy.clone(), isolated_cell(view, rune)?));
-    }
-    let mut realized: Vec<CellGlyph> = Vec::new();
-    let mut realized_at: HashMap<crate::view::Cell, usize> = HashMap::default();
-    for (_, source) in &sources {
-        if position.contains_key(source) || realized_at.contains_key(source) {
-            continue;
-        }
-        let label = view.label(source)?;
-        let plan = resolve_cell(view, source)?;
-        let record = realize(view, source, &plan, &label)?;
-        realized_at.insert(source.clone(), inputs.cells.len() + realized.len());
-        realized.push(CellGlyph {
-            cell: source.clone(),
-            record,
-        });
-    }
-    let ss10 = sources
-        .iter()
-        .map(|(copy, source)| Ss10Copy {
-            copy: copy.clone(),
-            source: position
-                .get(source)
-                .copied()
-                .unwrap_or_else(|| realized_at[source]),
-        })
-        .collect();
-    Ok(KernRequest {
-        kern: inputs.payload.clone(),
-        cells: inputs
-            .cells
-            .iter()
-            .map(|(cell, record)| CellGlyph {
-                cell: cell.clone(),
-                record: record.clone(),
-            })
-            .collect(),
-        realized,
-        tables: inputs
-            .paths
-            .iter()
-            .zip(inputs.tables)
-            .map(|(paths, table)| TableInput {
-                config: table.config.clone(),
-                joins: paths.joins.clone(),
-                beside: Some(Beside {
-                    lists: table.beside.clone(),
-                }),
-            })
-            .collect(),
-        ss10,
+    kern_stage::kern_request(
+        inputs.view,
+        inputs.payload,
+        inputs.cells,
+        inputs.ss10_copies,
+        inputs.paths,
+        inputs.tables,
         inventory,
-    })
+    )
+    .map(|built| built.request)
 }
 
 /// The feature names a configuration token names, `None` unless the token is its features' canonical form: `default` names none, and any other token is feature names joined by `+` in strictly ascending order with no empty part (the kernel's `config_features`).
@@ -620,15 +492,61 @@ pub fn build(
     Ok(Built::Document(document, summary))
 }
 
-/// Each kern glyph's code point, in the payload's order, or `Err(Ok(refusal))` for one no code point reaches, in `kern_inventory.glyph_codepoints`' words; the map is read only when there are kern glyphs, and a map that does not read is `Err(Err(error))`.
+/// The label the glyph-name map's line carries in [`sources_digest`]: its name in the repository.
+pub const GLYPH_NAMES_LABEL: &str = "postscript_glyph_names.yaml";
+
+/// The SHA-256 of `bytes`, in lowercase hexadecimal.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The digest of the inventory's sources besides the tables, which its stamp carries under `manual`: the SHA-256, in lowercase hexadecimal, of one line a Manual page, in the request's order, and then one for the glyph-name map, under [`GLYPH_NAMES_LABEL`], joined by newlines with none after the last. A line is the name, a tab, and the SHA-256 of the bytes, or `missing` for a file that does not exist. `kern_inventory.sources_digest` is the same function.
+pub fn sources_digest(pages: &[Page], glyph_names: Option<&[u8]>) -> String {
+    let line = |name: &str, bytes: Option<&[u8]>| {
+        format!(
+            "{name}\t{}",
+            bytes.map_or_else(|| "missing".to_owned(), sha256_hex)
+        )
+    };
+    let mut lines: Vec<String> = pages
+        .iter()
+        .map(|page| line(&page.name, page.bytes.as_deref()))
+        .collect();
+    lines.push(line(GLYPH_NAMES_LABEL, glyph_names));
+    sha256_hex(lines.join("\n").as_bytes())
+}
+
+/// The bytes of the file at `path`, `None` for a file that does not exist, and any other failure to read an error naming the path.
+fn read_if_present(path: &str) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{path}: {error}")),
+    }
+}
+
+/// Each kern glyph's code point, in the payload's order, or `Err(Ok(refusal))` for one no code point reaches; the glyph-name map at `path`, whose bytes the run read once as `glyph_names`, is parsed only when there are kern glyphs, and a map that is missing or does not parse is `Err(Err(error))`.
 fn glyph_codepoints(
     payload: &KernPayload,
     path: &str,
+    glyph_names: Option<&[u8]>,
 ) -> Result<Vec<(String, u32)>, Result<String, String>> {
     if payload.kern_glyphs.is_empty() {
         return Ok(Vec::new());
     }
-    let names = font_data::read_glyph_names(path).map_err(Err)?;
+    let bytes = glyph_names.ok_or_else(|| {
+        Err(format!(
+            "{path}: no such file, so no kern glyph has a code point"
+        ))
+    })?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|error| Err(format!("{path}: not UTF-8 text: {error}")))?;
+    let names =
+        font_data::parse_glyph_names(text).map_err(|error| Err(format!("{path}:{error}")))?;
     let mut found = Vec::with_capacity(payload.kern_glyphs.len());
     for (glyph, _) in &payload.kern_glyphs {
         let stem = glyph.split('.').next().unwrap_or(glyph);
@@ -642,53 +560,6 @@ fn glyph_codepoints(
         found.push((glyph.clone(), codepoint));
     }
     Ok(found)
-}
-
-/// The file a path names, for telling whether two paths name one file whatever their spelling: a file that exists by its device and inode; one still to be made by its directory's device and inode and its name case-folded, since a case-insensitive file system holds `X.json` and `x.json` as one file; and one whose directory does not exist either by its absolute path with `.` and `..` resolved, case-folded.
-#[derive(Debug, PartialEq, Eq)]
-enum Identity {
-    Existing(u64, u64),
-    New(u64, u64, String),
-    Unmade(String),
-}
-
-/// The [`Identity`] of the file at `path`.
-fn identity(path: &str) -> Identity {
-    use std::os::unix::fs::MetadataExt as _;
-    let named = Path::new(path);
-    if let Ok(meta) = std::fs::metadata(named) {
-        return Identity::Existing(meta.dev(), meta.ino());
-    }
-    let file = named
-        .file_name()
-        .map(|name| name.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let directory = named
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    if let Ok(meta) = std::fs::metadata(directory)
-        && meta.is_dir()
-    {
-        return Identity::New(meta.dev(), meta.ino(), file);
-    }
-    let absolute = std::env::current_dir()
-        .map(|here| here.join(named))
-        .unwrap_or_else(|_| named.to_path_buf());
-    let mut parts: Vec<std::path::Component<'_>> = Vec::new();
-    for part in absolute.components() {
-        match part {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                if matches!(parts.last(), Some(std::path::Component::Normal(_))) {
-                    parts.pop();
-                }
-            }
-            other => parts.push(other),
-        }
-    }
-    let resolved: std::path::PathBuf = parts.iter().collect();
-    Identity::Unmade(resolved.to_string_lossy().to_lowercase())
 }
 
 /// Whether the file at `path` is an inventory of the format whose stamp is exactly `{"tables": tables, "manual": manual}` (`kern_inventory.stamp_of(path) == stamp`): a file that does not read, is no JSON object or is of another format holds no stamp.
@@ -714,13 +585,12 @@ fn holds_stamp(path: &str, stamp: &Stamp) -> bool {
             .all(|(key, value)| held.get(key) == Some(value))
 }
 
-/// What writing the document did, as `output_sink` counts it, or `Staged`.
+/// What writing the document did, as `output_sink` counts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileOutcome {
     Changed,
     Written,
     Kept,
-    Staged,
 }
 
 impl FileOutcome {
@@ -729,7 +599,6 @@ impl FileOutcome {
             Self::Changed => "changed",
             Self::Written => "written",
             Self::Kept => "kept",
-            Self::Staged => "staged",
         }
     }
 }
@@ -874,18 +743,11 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
     let request = parse_request(&text).map_err(|error| format!("{}: {error}", plan.request))?;
     drop(text);
     let section = &request.inventory;
-    if let Some(staging) = &section.staging
-        && identity(staging) == identity(&section.target)
-    {
-        return Err(format!(
-            "{}: inventory.staging, {staging}, names the target's file, {}, where it names another",
-            plan.request, section.target
-        ));
-    }
     let pages: Vec<Page> = manual_words::read_pages(&section.pages)?;
+    let glyph_names = read_if_present(&section.glyph_names)?;
     let stamp = Stamp {
         tables: request.chain.inputs.clone(),
-        manual: manual_words::digest(&pages),
+        manual: sources_digest(&pages, glyph_names.as_deref()),
     };
     if !plan.echo && holds_stamp(&section.target, &stamp) {
         timings.record("kern_inventory_read", reading);
@@ -899,7 +761,11 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
     timings.record("kern_inventory_spec", parsing);
 
     let wording = Instant::now();
-    let marks = match glyph_codepoints(&request.chain.kern, &section.glyph_names) {
+    let marks = match glyph_codepoints(
+        &request.chain.kern,
+        &section.glyph_names,
+        glyph_names.as_deref(),
+    ) {
         Ok(marks) => marks,
         Err(Ok(refusal)) => return Ok(answer(vec![("inventory_error", Json::str(&refusal))])),
         Err(Err(error)) => return Err(error),
@@ -980,14 +846,7 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
         unreachable!("every other outcome is a refusal");
     };
     let writing = Instant::now();
-    let written = match &section.staging {
-        Some(staging) => {
-            std::fs::write(staging, document.as_bytes())
-                .map_err(|error| format!("{staging}: {error}"))?;
-            FileOutcome::Staged
-        }
-        None => replace_output(&section.target, document.as_bytes())?,
-    };
+    let written = replace_output(&section.target, document.as_bytes())?;
     timings.record("inventory_write", writing);
     Ok(built_answer(&summary, written))
 }
@@ -995,6 +854,7 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ams_kernel::kern_input::Beside;
 
     fn words(line: &[&str]) -> Vec<String> {
         line.iter().map(|word| (*word).to_owned()).collect()
@@ -1069,7 +929,6 @@ mod tests {
                 "pages": [{"name": "site/the-manual.html", "path": "/m"}, {"name": "site/index.html", "path": "/i"}],
                 "glyph_names": "/g",
                 "target": "/out/kern-inventory.json",
-                "staging": null,
             },
         })
     }
@@ -1088,7 +947,6 @@ mod tests {
                 ],
                 glyph_names: "/g".to_owned(),
                 target: "/out/kern-inventory.json".to_owned(),
-                staging: None,
             }
         );
     }
@@ -1131,7 +989,7 @@ mod tests {
         short["inventory"]
             .as_object_mut()
             .expect("object")
-            .remove("staging");
+            .remove("glyph_names");
         assert!(refused(&short).starts_with("inventory holds the fields"));
         let mut again = request();
         again["inventory"]["pages"][1]["name"] = serde_json::json!("site/the-manual.html");
@@ -1158,6 +1016,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("makeable");
         directory
+    }
+
+    /// The stamp's sources digest names each Manual page and then the glyph-name map, each by its bytes' SHA-256 or `missing`, so an edit to a page or to the map, or a file going missing, moves it.
+    #[test]
+    fn the_sources_digest_names_each_page_and_the_glyph_name_map() {
+        let page = |bytes: Option<&[u8]>| Page {
+            name: "site/the-manual.html".to_owned(),
+            bytes: bytes.map(<[u8]>::to_vec),
+        };
+        assert_eq!(
+            sources_digest(&[page(None)], None),
+            sha256_hex(b"site/the-manual.html\tmissing\npostscript_glyph_names.yaml\tmissing")
+        );
+        assert_eq!(
+            sources_digest(&[], Some(b"x")),
+            sha256_hex(format!("postscript_glyph_names.yaml\t{}", sha256_hex(b"x")).as_bytes())
+        );
+        let digests = [
+            sources_digest(&[page(Some(b"x"))], Some(b"period: 0x2E\n")),
+            sources_digest(&[page(Some(b"y"))], Some(b"period: 0x2E\n")),
+            sources_digest(&[page(Some(b"x"))], Some(b"period: 0x2F\n")),
+            sources_digest(&[page(Some(b"x"))], None),
+            sources_digest(&[page(None)], Some(b"period: 0x2E\n")),
+        ];
+        let distinct: std::collections::HashSet<&String> = digests.iter().collect();
+        assert_eq!(distinct.len(), digests.len(), "{digests:?}");
     }
 
     /// The keep check reads the target's stamp as `stamp_of` does: exactly the two keys with these values, in a document of the format; a missing, unparsed or other-format file, or a stamp with another key, holds none.
@@ -1194,39 +1078,6 @@ mod tests {
             std::fs::write(path, text).expect("writable");
             assert_eq!(holds_stamp(path, &stamp), held, "{text}");
         }
-    }
-
-    /// Two paths name one file whatever their spelling: an existing file by its device and inode, a file still to be made by its directory and its name case-folded, and one in a directory that does not exist by its resolved path.
-    #[test]
-    fn a_staging_path_is_the_target_by_its_file_not_its_spelling() {
-        let directory = scratch("identity");
-        let here = directory.to_str().expect("Unicode");
-        let same = |one: &str, other: &str| identity(one) == identity(other);
-        assert!(same(
-            &format!("{here}/kern-inventory.json"),
-            &format!("{here}/../identity/kern-inventory.json")
-        ));
-        assert!(same(
-            &format!("{here}/kern-inventory.json"),
-            &format!("{here}/./KERN-inventory.json")
-        ));
-        std::fs::write(directory.join("kern-inventory.json"), "x").expect("writable");
-        assert!(same(
-            &format!("{here}/kern-inventory.json"),
-            &format!("{here}/../identity/kern-inventory.json")
-        ));
-        assert!(!same(
-            &format!("{here}/kern-inventory.json"),
-            &format!("{here}/staged.json")
-        ));
-        assert!(same(
-            &format!("{here}/gone/a/../kern-inventory.json"),
-            &format!("{here}/gone/kern-inventory.json")
-        ));
-        assert!(!same(
-            &format!("{here}/gone/kern-inventory.json"),
-            &format!("{here}/gone/other.json")
-        ));
     }
 
     /// Writes configuration `config`'s head file around `line`, its windows head stamped `stamp` over it, and its join table under `directory`, as a build leaves them (`tests/support`'s `write_tables`).
@@ -1302,7 +1153,7 @@ mod tests {
             "tables": entries,
             "outputs": {"kern_tsv": null, "kern_classes": null, "glyph_facts": null, "summary": null},
             "answered": [],
-            "inventory": {"pages": [], "glyph_names": "-", "target": "-", "staging": null},
+            "inventory": {"pages": [], "glyph_names": "-", "target": "-"},
         });
         let extras: Value = serde_json::from_str(&read("extras.json")).expect("extras.json");
         for (key, item) in extras.as_object().expect("an object") {
@@ -1361,7 +1212,7 @@ mod tests {
         }
     }
 
-    /// The kern request this module builds is the one the glyph chain's kern stage builds (`kern_stage::run`) over every command-line fixture: the same cells in minting order, the same realized overlay sources with their records, every ss10 copy naming the same source cell by index, the head's beside lists and join paths, and the same resolution, or the same refusal of the kern stage. The kern stage keeps its request to itself, so this holds what it answers: its cells, its realized records, its copies' sources and its resolution, which the beside lists decide the ZWNJ's, the run edge's and the namer dot's breaks of.
+    /// The inventory hands the kern stage's builder (`kern_stage::kern_request`) what the glyph chain's kern stage hands it (`kern_stage::run`), over every command-line fixture: the minting's cells and ss10 copies and the tables' paths, heads and join tables, so its request's cells, realized overlay sources and copies' source cells are the stage's, its tables carry each head's beside lists and join path, and its resolution, or its refusal, is the stage's answer. It also holds two of the builder's own rules on every fixture, since the two sides share the builder and a change to it moves both alike: no realized source is a settled cell, or realized twice, and every copy names its rune's isolated cell. `tests/kern_inventory.rs` holds each fixture's whole request to its golden.
     #[test]
     fn the_kern_request_is_the_kern_stage_s() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kern-inventory");
@@ -1402,6 +1253,30 @@ mod tests {
                 },
             };
             let ours = kern_request(&inputs, None).expect("the inventory's request");
+            let settled: std::collections::HashSet<&crate::view::Cell> =
+                ours.cells.iter().map(|entry| &entry.cell).collect();
+            let mut realized_once = std::collections::HashSet::new();
+            for entry in &ours.realized {
+                assert!(
+                    !settled.contains(&entry.cell) && realized_once.insert(&entry.cell),
+                    "{case}: {:?} is realized beside a settled cell or twice",
+                    entry.cell
+                );
+            }
+            for (copy, (rune, _)) in ours.ss10.iter().zip(&found.minted.ss10_copies) {
+                let source = ours
+                    .cells
+                    .iter()
+                    .chain(&ours.realized)
+                    .nth(copy.source)
+                    .map(|entry| &entry.cell);
+                assert_eq!(
+                    source,
+                    Some(&crate::surface::isolated_cell(view, rune).expect("isolated")),
+                    "{case}: {}",
+                    copy.copy
+                );
+            }
             for ((entry, paths), table) in ours.tables.iter().zip(&chain.tables).zip(&found.tables)
             {
                 assert_eq!(entry.config, table.config, "{case}");
@@ -1466,7 +1341,84 @@ mod tests {
         assert!(kinds.0 >= 14 && kinds.1 >= 1 && kinds.2 >= 1, "{kinds:?}");
     }
 
-    /// A key held twice is refused in the glyph chain's words, wherever it is, as `glyph_chain::parse_request` refuses it, since this module reads the request it reads with a copy of its reader (the position after the words differs by the formats' lengths).
+    /// Over the `world-overlay` fixture's alphabet with its copies left out and every text refused, nothing witnesses any facing pair or joined group: the document has no text, every facing pair is bare and keeps its member with no witness and no gap, and the document holds its shape.
+    #[test]
+    fn a_pair_nothing_witnesses_has_no_witness_text() {
+        let found = fixture("world-overlay");
+        let chain = &found.request.chain;
+        let inputs = Inputs {
+            view: View::new(&found.index),
+            payload: &chain.kern,
+            cells: &found.minted.cells,
+            ss10_copies: &[],
+            paths: &chain.tables,
+            tables: &found.tables,
+            joins: &found.joins,
+            inventory: InventoryInput {
+                words: Vec::new(),
+                marks: Vec::new(),
+                stamp: Stamp {
+                    tables: "t".to_owned(),
+                    manual: "m".to_owned(),
+                },
+            },
+        };
+        let answers = ams_kernel::kern_input::parse_settle_answers(
+            "{\"format\":\"ams-settle-answers/1\",\"unlisted\":\"refused\",\"answers\":[]}",
+        )
+        .expect("an answer document");
+        let built = build(
+            &found.index,
+            "spec.json",
+            "request.json",
+            inputs,
+            Settlement::Canned(answers, "answers.json".to_owned()),
+            &mut Timings::default(),
+        )
+        .expect("builds");
+        let Built::Document(text, summary) = built else {
+            panic!("a document: {built:?}");
+        };
+        let document: Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(document["texts"], serde_json::json!([]));
+        for key in ["pairs", "joined"] {
+            for item in document[key].as_array().expect("a list") {
+                assert_eq!(
+                    (&item["witness"], &item["at"]),
+                    (&Value::Null, &Value::Null)
+                );
+            }
+        }
+        assert_eq!(summary.sources, vec![("bare".to_owned(), summary.pairs)]);
+        assert_eq!(
+            inventory_shape::check_document(&document),
+            Vec::<String>::new()
+        );
+        let glyph = |name: &str| {
+            document["glyphs"]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .position(|glyph| glyph["name"] == name)
+                .expect("a glyph")
+        };
+        let (flipped, half) = (glyph("qsNo.flipped.en-y0"), glyph("qsTea.half"));
+        let holds = |side: &Value, cell: usize| {
+            document["sides"][side.as_u64().expect("an index") as usize]["cells"]
+                .as_array()
+                .expect("a list")
+                .contains(&Value::from(cell))
+        };
+        let pair = document["pairs"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|pair| holds(&pair["lead"], flipped) && holds(&pair["follow"], half))
+            .expect("the facing pair of flipped ·No and half ·Tea");
+        assert_eq!(pair["member"], serde_json::json!([flipped, half]));
+    }
+
+    /// A key held twice is refused in the glyph chain's words, wherever it is, as `glyph_chain::parse_request` refuses it, since this module reads the request through the glyph chain's reader (the position after the words differs by the formats' lengths).
     #[test]
     fn a_key_held_twice_is_refused_as_the_glyph_chain_refuses_it() {
         for (needle, doubled) in [
@@ -1569,8 +1521,8 @@ mod tests {
             sources: vec![("letters".to_owned(), 2), ("zwnj".to_owned(), 1)],
         };
         assert_eq!(
-            built_answer(&summary, FileOutcome::Staged),
-            "{\"format\":\"ams-kern-inventory-answer/1\",\"state\":\"built\",\"texts\":4,\"pairs\":3,\"settled\":9,\"sources\":{\"letters\":2,\"zwnj\":1},\"file\":\"staged\"}\n"
+            built_answer(&summary, FileOutcome::Changed),
+            "{\"format\":\"ams-kern-inventory-answer/1\",\"state\":\"built\",\"texts\":4,\"pairs\":3,\"settled\":9,\"sources\":{\"letters\":2,\"zwnj\":1},\"file\":\"changed\"}\n"
         );
         assert_eq!(
             refusal_answer(&Built::Issues(

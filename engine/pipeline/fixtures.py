@@ -1595,7 +1595,7 @@ def _resolved_kern(spec: ResolvedSpec, answer: Mapping[str, Any], cells: Sequenc
 
 
 def kern_resolution(spec: ResolvedSpec, chain):
-    """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) as a `kern.KernResolution`, which the review server's kern routes and the kern inventory resolve in Python (`kern.resolve`), for the tests that hold the two equal and the Python emitters' kern lookup (`emit_gpos.kern_plan`) over the crate's records: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the summary's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
+    """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) as a `kern.KernResolution`, which the review server's kern routes resolve in Python (`kern.resolve`), for the tests that hold the two equal and the Python emitters' kern lookup (`emit_gpos.kern_plan`) over the crate's records: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the summary's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
     import dataclasses
 
     from engine.pipeline import kern, kernel_exec

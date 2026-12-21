@@ -491,8 +491,8 @@ fn compile_field(value: &Value, named: &mut Vec<(String, String)>) -> Result<Com
     Ok(field)
 }
 
-/// A JSON document read only to refuse an object that holds a key twice, which `serde_json::Value` would take the last of.
-mod unique {
+/// A JSON document read only to refuse an object that holds a key twice, which `serde_json::Value` would take the last of. The kern inventory reads its request through it too ([`crate::kern_inventory`]).
+pub(crate) mod unique {
     use std::fmt;
 
     use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};

@@ -347,27 +347,29 @@ class TestTheBranches:
     def test_a_build_writes_the_kern_inventory_once_read_back_has_passed_for_the_tables_it_built(
         self, monkeypatch, tmp_path
     ):
-        """The build hands the kern inventory its tables' stamp after read-back (`kern_inventory.write_inventory`, which keeps a file already stamped for them), and a build whose read-back fails writes none."""
+        """The build hands the kern inventory its tables, their stamp and the namer dot's drawings after read-back (`kern_inventory.write_inventory`, which keeps a file already stamped for them, and otherwise has the build binary put the document in place), and a build whose read-back fails writes none. The position check is the gates' (`run_build_gates.kern_inventory_check_failure`), so the build runs no sweep binary."""
         events: list = []
         written: list = []
         _stub_chain(monkeypatch, events)
-        monkeypatch.setattr(
-            run_build.kern_inventory,
-            "write_inventory",
-            lambda spec, tables, glyphs, copies, out_dir, inputs, font: written.append(
-                (out_dir, inputs, font, list(events))
-            )
-            or run_build.kern_inventory.InventoryOutcome(kept=True),
-        )
+
+        def write_inventory(spec, tables_dir, configs, inputs, out_dir, *, namer_dots):
+            written.append((tables_dir, tuple(configs), inputs, out_dir, namer_dots, list(events)))
+            return run_build.kern_inventory.InventoryOutcome(kept=True)
+
+        monkeypatch.setattr(run_build.kern_inventory, "write_inventory", write_inventory)
         _stub_gates(monkeypatch, events)
         _summary, gates = _run(tmp_path)
         gates.join()
         gates.close()
-        assert written == [(tmp_path, STAMP, tmp_path / "Senior-Regular.otf", written[0][3])]
-        assert "compile" in written[0][3]
+        assert written == [
+            (tmp_path, tuple(CONFIGS), STAMP, tmp_path, run_build.namer_dot_glyphs(), written[0][5])
+        ]
+        assert "compile" in written[0][5]
         written.clear()
         _stub_chain(monkeypatch, events, readback_pass=False)
-        monkeypatch.setattr(run_build.kern_inventory, "write_inventory", lambda *args: written.append(args))
+        monkeypatch.setattr(
+            run_build.kern_inventory, "write_inventory", lambda *args, **kwargs: written.append(args)
+        )
         with pytest.raises(run_build.readback.ReadbackError):
             _run(tmp_path)
         assert written == []
@@ -764,6 +766,7 @@ def _stub_main(monkeypatch, tmp_path, events, **gates):
         "run_manual_pin_gate",
         lambda spec: {"pass": True, "disagreements": [], "pins_in_scope": 3, "replayed": 3},
     )
+    monkeypatch.setattr(run_build_gates, "kern_inventory_check_failure", lambda out_dir, inputs, spec: None)
     _stub_chain(monkeypatch, events)
     _stub_gates(monkeypatch, events, **gates)
 

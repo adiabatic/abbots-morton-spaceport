@@ -92,7 +92,7 @@ import {
   worstInk,
 } from '../static/kern.js';
 
-// The fixture is a slice of a build's inventory (engine/pipeline/kern_inventory.py) to ·No, ·Tea and ·It and what their witnesses need, which engine/test_kern_inventory.py checks against the inventory's shape; the values fixture is `GET /kern`'s shape (engine/review/kern_routes.py), set ·No.flipped before half ·Tea by −1 in the rune files, by that facing pair's own record, and ·No.loop before full ·Tea by −1 in the built font.
+// The fixture is a slice of a build's inventory (engine/build-rs/src/kern_inventory.rs) to ·No, ·Tea and ·It and what their witnesses need, which the build crate's shape check holds to the inventory's shape (engine/build-rs/src/kern_inventory/inventory_shape.rs); the values fixture is `GET /kern`'s shape (engine/review/kern_routes.py), set ·No.flipped before half ·Tea by −1 in the rune files, by that facing pair's own record, and ·No.loop before full ·Tea by −1 in the built font.
 const fixtureDir = new URL('../fixtures/', import.meta.url);
 const inventory = JSON.parse(await readFile(new URL('kern-inventory.json', fixtureDir), 'utf8'));
 const payload = JSON.parse(await readFile(new URL('kern-values.json', fixtureDir), 'utf8'));
@@ -158,7 +158,7 @@ test('no values at all read as 0 everywhere, and the status says so', () => {
   assert.equal(stalenessLines(model, none)[0].level, 'error');
 });
 
-test('the staleness lines name a running pass, stale tables, an inventory over other tables, and a moved Manual', () => {
+test('the staleness lines name a running pass, stale tables, an inventory over other tables, and a moved Manual or glyph-name map', () => {
   assert.deepEqual(stalenessLines(model, values), []);
   const stale = indexValues({
     ...payload,
@@ -170,7 +170,7 @@ test('the staleness lines name a running pass, stale tables, an inventory over o
   assert.ok(texts.some((text) => text.includes('4242')));
   assert.ok(texts.some((text) => text.includes('make artifact-cycle')));
   assert.ok(texts.some((text) => text.includes('other tables')));
-  assert.ok(texts.some((text) => text.includes('Manual')));
+  assert.ok(texts.some((text) => text.includes('Manual') && text.includes('glyph-name map')));
 });
 
 test('the view loads the inventory again only when the server holds one with another stamp', () => {

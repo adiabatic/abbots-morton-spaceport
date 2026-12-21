@@ -34,7 +34,8 @@ from engine.pipeline import (
 from engine.review import store_lock
 from engine.test_sweep_font import TABLE_CONFIGS, mini  # noqa: F401 (`mini` is a fixture)
 from engine.test_sweep_run_parity import _bounded
-from engine.tools import kern_inventory_parity, sweep_binary, sweep_exec
+from engine.test_kern_inventory import write_tables
+from engine.tools import sweep_binary, sweep_exec
 from engine.tools import sweep_facts_exec as exec_
 from engine.tools import sweep_facts_parity as parity
 
@@ -92,7 +93,7 @@ def _tables(mini, directory: Path) -> Path:
         config: kernel_exec.build_tables(mini.spec, conform.features_for_config(config))
         for config in TABLE_CONFIGS
     }
-    kern_inventory_parity.write_tables(directory, tables, STAMP)
+    write_tables(directory, tables, STAMP)
     return directory
 
 

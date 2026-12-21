@@ -10,6 +10,7 @@ on:
       - 'engine/kernel-rs/**'
       - 'engine/spec-rs/**'
       - 'reference/DepartureMono-Regular.otf'
+      - 'engine/review/fixtures/kern-inventory.json'
       - '.github/workflows/build.yml'
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - 'engine/kernel-rs/**'
       - 'engine/spec-rs/**'
       - 'reference/DepartureMono-Regular.otf'
+      - 'engine/review/fixtures/kern-inventory.json'
       - '.github/workflows/build.yml'
 
 permissions:

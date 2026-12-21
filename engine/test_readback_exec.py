@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -207,15 +208,22 @@ def test_a_binary_that_cannot_answer_raises_a_run_error(monkeypatch, tmp_path):
     assert not isinstance(failed.value, readback_exec.ReadbackRunError)
 
 
-def test_a_binary_that_gives_no_answer_in_time_is_killed_and_raises_a_run_error(monkeypatch, tmp_path):
-    """A binary that has not answered within `TIMEOUT` is killed, and its silence raises `build_exec.RunError`, so a hung read-back cannot hang a build."""
+@pytest.mark.parametrize(
+    "script",
+    ["import time; time.sleep(60)", "import os, time; os.close(1); os.close(2); time.sleep(60)"],
+    ids=["holds-its-pipes", "closes-its-pipes"],
+)
+def test_a_binary_that_gives_no_answer_in_time_is_killed_and_raises_a_run_error(
+    monkeypatch, tmp_path, script
+):
+    """A binary that has not answered and exited within `TIMEOUT` is killed and reaped, and its silence raises `build_exec.RunError`, whether it holds its pipes open or closes them and keeps running (`build_exec.exited_by`), so a hung read-back cannot hang a build."""
     monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
     monkeypatch.setattr(readback_exec, "TIMEOUT", 0.5)
     spawned: list[subprocess.Popen] = []
 
     def spawn(arguments, *, stdin, pass_fds=()):
         process = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
+            [sys.executable, "-c", script],
             stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -224,10 +232,19 @@ def test_a_binary_that_gives_no_answer_in_time_is_killed_and_raises_a_run_error(
         return process
 
     monkeypatch.setattr(build_exec, "spawn", spawn)
-    with pytest.raises(build_exec.RunError, match="no answer within 0.5 seconds on readback") as failed:
-        readback_exec.verify(tmp_path / "font.otf", EMPTY_PLAN.encode())
+    started = time.monotonic()
+    try:
+        with pytest.raises(build_exec.RunError, match="no answer within 0.5 seconds on readback") as failed:
+            readback_exec.verify(tmp_path / "font.otf", EMPTY_PLAN.encode())
+        took = time.monotonic() - started
+    finally:
+        for process in spawned:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    assert took < 5, took
     assert not isinstance(failed.value, readback_exec.ReadbackRunError)
-    assert spawned[0].returncode is not None
+    assert spawned[0].returncode is not None and spawned[0].returncode < 0
 
 
 def test_a_failure_summary_does_not_pass_and_names_the_refusal_or_the_failure():

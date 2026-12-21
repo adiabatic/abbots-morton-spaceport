@@ -518,7 +518,7 @@ export function stalenessLines(model, values, refreshError = null) {
     lines.push({ level: 'stale', text: 'The kern inventory was built over other tables than the ones on disk; the next build writes it again.' });
   }
   if (payload.inventory?.manual_current === false) {
-    lines.push({ level: 'warn', text: 'The Manual pages changed since the inventory was built, so its Manual words are the last build’s.' });
+    lines.push({ level: 'warn', text: 'The Manual pages or the glyph-name map changed since the inventory was built, so its Manual words and its marks’ code points are the last build’s; the next build writes it again.' });
   }
   if (values.liveError) {
     lines.push({ level: 'error', text: `${values.liveError.message}; the values shown are the built font’s.`, issues: values.liveError.issues ?? [] });

@@ -1,6 +1,6 @@
 """Write the sweep facts' command-line fixtures and their goldens (`engine/build-rs/tests/sweep_facts.rs`), the goldens from the Python the subcommand stands beside, so the expected facts are what `sweep_exec.sweep_facts` writes over the same inputs (`sweep_facts_parity.python_facts`), not only what the crate writes.
 
-The fixtures, under `sweep-facts/`, come from `engine/test_sweep_font.py`'s mini build, with the kern lookup, the ss10 copies and the ss06 cosmetic set: its spec's dump (`spec.json`) and the same spec with no `overlay: isolated` feature and no cosmetic set in its registry (`spec-plain.json`, `plain_spec`), the request's `cosmetic` field (`extras.json`, `sweep_facts_exec.cosmetic_field`), each table configuration's head line (`head-<config>.txt`, its reachable cells and beside lists and no rule, `kern_inventory_parity.head_line`) and an empty join table (`joins-<config>.tsv`, which the facts never read), the font the build crate's compile wrote for it (`Senior.otf`), and its kern assignment (`kern-classes.json`). The goldens, under `golden/sweep-facts/`, are the Python's facts: `kerned.json` and `unkerned.json` over the mini build with its kern assignment and with none, `marked.json` with the kern assignment of the glyph chain's `marked` fixture build (`golden/glyph-chain/marked/kern-classes.json`, whose sides hold the kern glyphs that fixture's registry lists) in place of the mini's, `plain.json` over `spec-plain.json`, and `font-only.json` over the font alone, no table and no kern assignment.
+The fixtures, under `sweep-facts/`, come from `engine/test_sweep_font.py`'s mini build, with the kern lookup, the ss10 copies and the ss06 cosmetic set: its spec's dump (`spec.json`) and the same spec with no `overlay: isolated` feature and no cosmetic set in its registry (`spec-plain.json`, `plain_spec`), the request's `cosmetic` field (`extras.json`, `sweep_facts_exec.cosmetic_field`), each table configuration's head line (`head-<config>.txt`, its reachable cells and beside lists and no rule, as `engine/test_kern_inventory.py`'s `head_line` writes it) and an empty join table (`joins-<config>.tsv`, which the facts never read), the font the build crate's compile wrote for it (`Senior.otf`), and its kern assignment (`kern-classes.json`). The goldens, under `golden/sweep-facts/`, are the Python's facts: `kerned.json` and `unkerned.json` over the mini build with its kern assignment and with none, `marked.json` with the kern assignment of the glyph chain's `marked` fixture build (`golden/glyph-chain/marked/kern-classes.json`, whose sides hold the kern glyphs that fixture's registry lists) in place of the mini's, `plain.json` over `spec-plain.json`, and `font-only.json` over the font alone, no table and no kern assignment.
 
 Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_sweep_facts_fixtures.py` builds the mini anew and writes every fixture and golden, the font among them; with `--check` it writes them into a scratch directory over the checked-in `Senior.otf`, whose bytes a recompile need not repeat, and exits 1, naming each file, where they differ from the checked-in ones, which `engine/test_sweep_facts_parity.py` runs.
 """
@@ -24,7 +24,8 @@ if str(ROOT) not in sys.path:
 from engine.pipeline import conform, kern, kernel_exec, kernel_io  # noqa: E402
 from engine.pipeline import table as table_module  # noqa: E402
 from engine.pipeline.model import ResolvedSpec  # noqa: E402
-from engine.tools import kern_inventory_parity, sweep_facts_parity  # noqa: E402
+from engine.test_kern_inventory import head_line, write_head  # noqa: E402
+from engine.tools import sweep_facts_parity  # noqa: E402
 from engine.tools import sweep_facts_exec as exec_  # noqa: E402
 
 FIXTURES = HERE / "sweep-facts"
@@ -80,10 +81,10 @@ def write_all(fixtures_root: Path, golden_root: Path, mini: SimpleNamespace, fon
     with tempfile.TemporaryDirectory(prefix="ams-sweep-facts-fixture-") as scratch:
         build = Path(scratch) / "build"
         for config, (decision, _joins) in tables.items():
-            line = kern_inventory_parity.head_line(config, decision, STAMP)
+            line = head_line(config, decision, STAMP)
             (fixtures_root / f"head-{config}.txt").write_text(line)
             (fixtures_root / f"joins-{config}.tsv").write_text(table_module.join_tsv(config, ()))
-            kern_inventory_parity.write_head(build, config, line, STAMP)
+            write_head(build, config, line, STAMP)
         cases = (
             ("kerned", mini.spec, CONFIGS, fixtures_root / FONT, fixtures_root / kern.KERN_CLASSES_JSON),
             ("unkerned", mini.spec, CONFIGS, fixtures_root / FONT, None),

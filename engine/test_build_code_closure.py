@@ -91,8 +91,8 @@ def reachable_modules(entry_points: tuple[str, ...]) -> dict[str, Path]:
 # The leaf that builds and spawns the sweep binary, the one module through which the repository's Python reaches the crate: the pin gate reaches it, and no build-side module may, so the build never runs the gate-side crate.
 BINARY_LEAF = REPO_ROOT / "engine" / "tools" / "sweep_binary.py"
 SWEEP_SRC = REPO_ROOT / fingerprint.GATE_SIDE_CRATE / "src"
-# The pin checker's two subcommands, the modules its closure in the crate starts from.
-CHECKER_ROOTS = ("check_pins", "check_texts")
+# The subcommands of the two gate-side checks that run in the crate, the pin checker's and the kern inventory's position check, the modules their closure in the crate starts from.
+CHECKER_ROOTS = ("check_pins", "check_texts", "check_inventory")
 
 
 def checker_module_closure() -> set[str]:
@@ -311,6 +311,19 @@ def test_every_roster_entry_is_reached_from_the_driver():
     assert (
         strays == []
     ), f"named in GATE_SIDE_CODE_MODULES but unreachable from {BUILD_DRIVER.name}: {', '.join(strays)}"
+
+
+def test_the_kern_inventory_s_position_check_is_gate_side():
+    """The build's gates run the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`) through engine/tools/check_inventory_exec.py in the sweep crate's `check-inventory`, so both are gate-side as the pin checker's runner and files are: in the run_build key's code and out of the tables' stamp, so an edit to either plans a gates-only rerun, which runs the check again, and no build-side module reaches the runner."""
+    from engine.tools import artifact_cycle
+
+    code = set(fingerprint.pipeline_code_paths(REPO_ROOT))
+    table_code = set(fingerprint.table_code_paths(REPO_ROOT))
+    for label in ("engine/tools/check_inventory_exec.py", "engine/sweep-rs/src/check_inventory.rs"):
+        assert REPO_ROOT / label in code, label
+        assert REPO_ROOT / label not in table_code, label
+        assert artifact_cycle.gate_side_label(label), label
+    assert "engine.tools.check_inventory_exec" in reachable_modules(("engine.pipeline.run_build_gates",))
 
 
 def test_the_gate_side_crate_files_are_the_pin_checkers_closure():

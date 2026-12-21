@@ -1,4 +1,4 @@
-//! HTML 4.01's named character references, the ones the Manual words decode ([`super::manual_words`]): each name, case-sensitive, with the code point it stands for, sorted by name, as Python's `html.entities.name2codepoint` holds them. `engine/test_kern_inventory_parity.py` holds this table to that one.
+//! HTML 4.01's named character references, the ones the Manual words decode ([`super::manual_words`]): each name, case-sensitive, with the code point it stands for, sorted by name, as Python's `html.entities.name2codepoint` holds them. `engine/test_kern_inventory.py` holds this table to that one.
 
 /// Each named reference's name and code point, sorted by name.
 pub const NAMED: [(&str, u32); 252] = [

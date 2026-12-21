@@ -1,14 +1,14 @@
-//! The kern inventory's shape check, `kern_inventory.check_document` ported: every way a parsed `kern-inventory.json` breaks the shape `ams_kernel::kern_document`'s **The document.** lays out, in Python's order and words, so [`crate::kern_inventory`] refuses a document it would not write. It reads the document as Python reads the parsed JSON: an integer is an `int` and so is a boolean (`isinstance(True, int)`), an index is an integer that is no boolean, two values are equal as Python compares them (a number with a number of equal value, a boolean as 0 or 1), and a value tested for truth is true as Python's is.
+//! The kern inventory's shape check, the authority on the document's shape: every way a parsed `kern-inventory.json` breaks the shape `ams_kernel::kern_document`'s **The document.** lays out, in a fixed order and fixed words (`tests/fixtures/kern-inventory/shapes.json` records them for a broken document of each kind), so [`crate::kern_inventory`] refuses a document it would not write. It reads the parsed JSON with Python's types and equality: an integer is an `int` and so is a boolean (`isinstance(True, int)`), an index is an integer that is no boolean, two values are equal as Python compares them (a number with a number of equal value, a boolean as 0 or 1), and a value tested for truth is true as Python's is.
 //!
-//! Where Python's check would raise instead of answering (a list item it calls `.get` on that is no object, a value it iterates that is not iterable, a list it puts in a set), this check names the entry it was checking as broken, in the words of the error Python adds for that entry's check. A value it quotes is written as Python's `repr` writes it ([`repr_value`]), but a float with an exponent, which Python writes with a sign (`1e+16`) and this check as Rust's `Debug` does (`1e16`). The crate's own documents raise none of these: the checks matter for a document the crate could write wrong.
+//! An entry the check cannot read further (a list item that is no object where it reads an object's key, a value that is not a list where it reads a list's items, a list where it reads a set's member) is named as broken, in the words of the error for that entry's check. A value it quotes is written as Python's `repr` writes it ([`repr_value`]), but a float with an exponent, which it writes as Rust's `Debug` does (`1e16`, where `repr` writes `1e+16`). The crate's own documents raise none of these: the checks matter for a document the crate could write wrong.
 
 use serde_json::Value;
 
 use crate::pyjson::repr_text;
 
-/// `kern_inventory.INVENTORY_FORMAT`.
+/// The document's format, `kern_inventory.INVENTORY_FORMAT`.
 pub const INVENTORY_FORMAT: &str = ams_kernel::kern_document::INVENTORY_FORMAT;
-/// `kern_inventory.REACHES`.
+/// The reaches a facing pair's `reach` names: a break mid-word, a break across a ZWNJ, and a break under the overlay (the kernel's `kern_ladder::reach_name`).
 pub const REACHES: [&str; 3] = ["word", "zwnj", "ss10"];
 const LISTS: [&str; 8] = [
     "configs",
@@ -190,7 +190,7 @@ impl<'d> Lists<'d> {
     }
 }
 
-/// Every way `document` breaks the inventory's shape, as `kern_inventory.check_document` returns them; an empty list means the document holds.
+/// Every way `document` breaks the inventory's shape, in the order and words the module docstring says; an empty list means the document holds.
 pub fn check_document(document: &Value) -> Vec<String> {
     let mut errors: Vec<String> = Vec::new();
     if !document.is_object() {
@@ -676,7 +676,7 @@ mod tests {
         std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
     }
 
-    /// The document `change` makes of `document`, as `make_kern_inventory_fixtures.apply` makes it: `["set", path, value]`, `["remove", path]` or `["replace", value]`.
+    /// The document `change` makes of `document`, as each shape case records it: `["set", path, value]`, `["remove", path]` or `["replace", value]`, a path a list of keys and list indexes.
     fn apply(document: &Value, change: &Value) -> Value {
         let step = change.as_array().expect("a change is a list");
         if step[0] == "replace" {
@@ -708,9 +708,9 @@ mod tests {
         changed
     }
 
-    /// Each shape case of `tests/fixtures/kern-inventory/shapes.json`, a document the crate wrote with one part broken, gives the errors `kern_inventory.check_document` gives for it, which `make_kern_inventory_fixtures.py` recorded beside it; the parity test holds the record to the Python as it stands.
+    /// Each shape case of `tests/fixtures/kern-inventory/shapes.json`, a document the crate wrote with one part broken, gives the errors recorded beside it.
     #[test]
-    fn each_broken_document_gives_pythons_errors() {
+    fn each_broken_document_gives_its_recorded_errors() {
         let shapes: Value =
             serde_json::from_str(&read("tests/fixtures/kern-inventory/shapes.json"))
                 .expect("the shape cases parse");
@@ -728,6 +728,59 @@ mod tests {
             let changed = apply(&shapes["document"], &case["change"]);
             assert_eq!(check_document(&changed), expected, "{name}");
         }
+    }
+
+    /// `engine/review/fixtures/kern-inventory.json`, which the review app's node tests read, is a slice of a built inventory to ·No, ·Tea and ·It and what their witnesses need, and holds the inventory's shape.
+    #[test]
+    fn the_review_app_s_fixture_is_an_inventory() {
+        let fixture: Value = serde_json::from_str(&read("../review/fixtures/kern-inventory.json"))
+            .expect("the app's fixture parses");
+        assert_eq!(check_document(&fixture), Vec::<String>::new());
+    }
+
+    /// A text's join slot names its joined group and a break's holds null, so a text that names none at a join breaks the shape; a facing pair with no mixed side breaks it by carrying drawings, and holds it again once one of its sides is mixed.
+    #[test]
+    fn a_text_s_joins_and_a_pair_s_drawings_hold_to_their_sides() {
+        let shapes: Value =
+            serde_json::from_str(&read("tests/fixtures/kern-inventory/shapes.json"))
+                .expect("the shape cases parse");
+        let mut document = shapes["document"].clone();
+        let (at, join) = document["texts"]
+            .as_array()
+            .expect("texts")
+            .iter()
+            .enumerate()
+            .find_map(|(at, text)| {
+                text["gaps"]
+                    .as_array()
+                    .and_then(|gaps| gaps.iter().position(|gap| *gap == -1))
+                    .map(|join| (at, join))
+            })
+            .expect("a text with a join");
+        assert!(document["texts"][at]["joins"][join].is_u64());
+        document["texts"][at]["joins"][join] = Value::Null;
+        assert!(
+            check_document(&document)
+                .iter()
+                .any(|error| error.contains("joins must name a joined group at each join"))
+        );
+        let mut document = shapes["document"].clone();
+        let plain = document["pairs"]
+            .as_array()
+            .expect("pairs")
+            .iter()
+            .position(|pair| pair.get("drawings").is_none())
+            .expect("a pair with no drawings");
+        let member = document["pairs"][plain]["member"].clone();
+        document["pairs"][plain]["drawings"] = Value::Array(vec![member.clone(), member]);
+        assert!(
+            check_document(&document)
+                .iter()
+                .any(|error| error.contains("carries drawings but no mixed side"))
+        );
+        let lead = document["pairs"][plain]["lead"].as_u64().expect("an index") as usize;
+        document["sides"][lead]["mixed"] = Value::Bool(true);
+        assert_eq!(check_document(&document), Vec::<String>::new());
     }
 
     #[test]
