@@ -8,7 +8,7 @@
 //! - `realized`: the same for each overlay source cell no settlement minted, which the kern stage realizes before it calls the crate (`kern.resolve`).
 //! - `tables`: one `{"config":…,"joins":…,"beside":…}` for each settlement configuration, in the order the stage was handed them: the configuration, the path of its join table, a join TSV as [`crate::artifacts::join_tsv`] writes one (`kernel_exec.resolve_kern` hands it on a pipe, `/dev/fd/N`), and `beside`, the six label lists of its windows head ([`BESIDE_KEYS`], `table.BESIDE_KEYS`), each sorted and `null` for a list the head lacks, or `null` whole for a configuration handed a join table alone.
 //! - `ss10`: one `[copy, cell]` for each letter with an ss10 copy, in the spec's rune order: the copy's glyph name and its source cell, the letter's isolated cell (`geometry.isolated_cell`), as a cell index.
-//! - `inventory`: `null` for a resolution, and for the kern inventory `{"words":[[codepoint,…],…],"marks":{glyph:codepoint,…},"stamp":{"tables":…,"manual":…}}` ([`InventoryInput`]): the Manual's words (`kern_inventory.manual_words`), the code point each kern glyph is typed with, in the payload's kern-glyph order (`kern_inventory.glyph_codepoints`), and the stamp the document carries (`kern_inventory.inventory_stamp`).
+//! - `inventory`: `null` for a resolution, and for the kern inventory `{"words":[[codepoint,…],…],"marks":{glyph:codepoint,…},"stamp":{"tables":…,"manual":…}}` ([`InventoryInput`]): the Manual's words (`words` in engine/build-rs/src/kern_inventory/manual_words.rs), the code point each kern glyph is typed with, in the payload's kern-glyph order (`glyph_codepoints` in engine/build-rs/src/kern_inventory.rs), and the stamp the document carries (`Sources::read` in engine/build-rs/src/kern_inventory.rs).
 //!
 //! A cell index counts through `cells`, then `realized`, then the kern glyphs in the order of the payload's `kern_glyphs`, each kern glyph standing for its own cell (`model.kern_glyph_cell`).
 //!
@@ -225,11 +225,11 @@ pub struct Ss10Copy {
 /// The inventory section of a kern request, `null` for a resolution: what the kern inventory reads beside the kern stage's inputs ([`crate::kern_ladder`], [`crate::kern_document`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InventoryInput {
-    /// The Manual's words, each as its code points (`kern_inventory.manual_words`).
+    /// The Manual's words, each as its code points (`words` in engine/build-rs/src/kern_inventory/manual_words.rs).
     pub words: Vec<Vec<u32>>,
-    /// The code point each kern glyph is typed with, in the order of the payload's `kern_glyphs` (`kern_inventory.glyph_codepoints`).
+    /// The code point each kern glyph is typed with, in the order of the payload's `kern_glyphs` (`glyph_codepoints` in engine/build-rs/src/kern_inventory.rs).
     pub marks: Vec<(String, u32)>,
-    /// The stamp the document carries (`kern_inventory.inventory_stamp`).
+    /// The stamp the document carries (`Sources::read` in engine/build-rs/src/kern_inventory.rs).
     pub stamp: Stamp,
 }
 

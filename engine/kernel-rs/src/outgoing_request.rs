@@ -1,9 +1,9 @@
-//! The ligature outgoing request: the document `ligature-outgoing` reads beside the spec dump, which `kernel_io.outgoing_request_json` writes. It carries what the dump does not: each mapped ligature stance's `outgoing:` declaration as the rune file states it, and the configurations to check.
+//! The ligature outgoing request: the document `ligature-outgoing` reads beside the spec dump, which the build crate (engine/build-rs/src/outgoing.rs) writes. It carries what the dump does not: each mapped ligature stance's `outgoing:` declaration as the rune file states it, and the configurations to check.
 //!
 //! The request is one JSON object with three keys, in this order:
 //!
 //! - `format`: [`OUTGOING_REQUEST_FORMAT`].
-//! - `configs`: the configurations to check, each a token in `--configs=` form, in the order the check visits them (`conform.ACCEPTANCE_CONFIGS` less the ones the spec does not support, the cosmetic ones and the ones under the isolated overlay, as `ligature_outgoing_check.checked_configurations` picks them).
+//! - `configs`: the configurations to check, each a token in `--configs=` form, in the order the check visits them (`conform.ACCEPTANCE_CONFIGS` less the ones the spec does not support, the cosmetic ones and the ones under the isolated overlay, as `checked_configurations` in engine/build-rs/src/outgoing.rs picks them).
 //! - `mappings`: one `{"ligature":…,"stance":…,"source":…,"exceptions":[…],"replacements":{…}}` for each ligature stance whose `outgoing:` declares no blanket `exception`, in the spec's rune order and then the ligature's stance order: the ligature and the stance, as the spec's rune and stance keys name them; `source`, the trailing component's stance the declaration names, or `null` where it names none, which [`crate::ligature_outgoing`] reads as the trailing component's first stance; the declaration's `exceptions` keys in its order (their reasons are the spec loader's and stay out); and its `replacements`, each excepted source policy path with the local record that stands for it.
 //!
 //! The parser is as strict as [`crate::parse`]: every object carries exactly its fields, and it refuses a configuration listed twice, a ligature stance mapped twice and an exception named twice, none of which `kernel_io` writes. Whether the names fit the spec is [`crate::ligature_outgoing::Check::new`]'s to check.

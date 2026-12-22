@@ -1,4 +1,4 @@
-//! The kern inventory's document, `kern-inventory.json`: [`inventory_document`] writes its bytes over the witnesses [`crate::kern_ladder`] finds, and `engine/pipeline/kern_inventory.py` writes them to the file as they are, once `kern_inventory.check_document`, the authority on the document's shape, and `kern_inventory.check_positions`, which shapes every text with HarfBuzz, have passed them.
+//! The kern inventory's document, `kern-inventory.json`: [`inventory_document`] writes its bytes over the witnesses [`crate::kern_ladder`] finds, and the build crate (engine/build-rs/src/kern_inventory.rs) writes them to the file as they are, once `check_document` in engine/build-rs/src/kern_inventory/inventory_shape.rs, the authority on the document's shape, and the sweep crate (engine/sweep-rs/src/check_inventory.rs), which shapes every text with HarfBuzz, have passed them.
 //!
 //! **Positions.** [`place`] gives each glyph's pen position from the glyph records alone: a join puts the next glyph at the left glyph's exit anchor less the right glyph's entry anchor, a break at the left glyph's compiled advance ([`crate::kern_sides::advance`]), and a ZWNJ advances nothing. These are the offsets `defects._check_contact` places a pair at.
 //!
@@ -17,7 +17,7 @@
 //!
 //! **Order.** The runes are the spec's sorted by [`crate::kern_pairs::rune_order_key`] and then name, followed by the kern glyphs in the registry's order. The glyphs are every cell the request holds (the minted cells, the realized ones and the kern glyphs, in that order) sorted by glyph name, ties keeping that order. The sides are listed in the order the resolution's leading and then following mappings first name them and sorted by face (leading first), the rune's order key and the side's name. The facing pairs keep `kern.tsv`'s order, and the rune pairs are sorted by their two rune indexes.
 //!
-//! **Failures.** [`place`]'s two refusals, [`crate::kern_ladder::letter_gaps`]'s and [`crate::kern_ladder::rune_letters`]' are [`Failure::Refused`], which `kern-inventory` answers and `kern_inventory.build_inventory` raises as `kern_inventory.KernInventoryError`; an input that does not fit, such as a cell the request holds no glyph for, is [`Failure::Fault`]. [`inventory_document`] works out the facing pairs, the joined groups, the texts and the rune pairs before the runes, the glyphs and the sides, and returns the first failure in that order.
+//! **Failures.** [`place`]'s two refusals, [`crate::kern_ladder::letter_gaps`]'s and [`crate::kern_ladder::rune_letters`]' are [`Failure::Refused`], which `kern-inventory` answers and the build crate (engine/build-rs/src/kern_inventory.rs) ends the build with as `kern_inventory.KernInventoryError`; an input that does not fit, such as a cell the request holds no glyph for, is [`Failure::Fault`]. [`inventory_document`] works out the facing pairs, the joined groups, the texts and the rune pairs before the runes, the glyphs and the sides, and returns the first failure in that order.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -33,7 +33,7 @@ use crate::kern_ladder::{
 use crate::kern_pairs::rune_order_key;
 use crate::kern_sides::{Edge, Facing, INK_X_OFFSET, advance, following_edge, leading_edge};
 
-/// The value of the document's `format` key, `kern_inventory.INVENTORY_FORMAT`, which `kern_inventory.check_document` requires.
+/// The value of the document's `format` key, `kern_inventory.INVENTORY_FORMAT`, which `check_document` in engine/build-rs/src/kern_inventory/inventory_shape.rs requires.
 pub const INVENTORY_FORMAT: &str = "ams-kern-inventory/1";
 /// The runes whose letter name is not `·` and the name without `qs`.
 pub const SPECIAL_LETTER_LABELS: [(&str, &str); 2] = [("qsIng", "·-ing"), ("qsJai", "·J’ai")];
@@ -825,7 +825,7 @@ pub fn inventory_document(
     Ok(out)
 }
 
-/// The summary line `kern-inventory` answers before the document: the counts a build's `[t] kern_inventory` line prints (`kern_inventory.InventoryOutcome`), `{"texts":…,"pairs":…,"settled":…,"sources":{…}}`, the sources by step name in sorted order.
+/// The summary line `kern-inventory` answers before the document: the counts a build's `[t] kern_inventory` line prints (`Summary` in engine/build-rs/src/kern_inventory.rs), `{"texts":…,"pairs":…,"settled":…,"sources":{…}}`, the sources by step name in sorted order.
 pub fn summary_line(witnesses: &Witnesses) -> String {
     let mut out = String::new();
     let _ = write!(

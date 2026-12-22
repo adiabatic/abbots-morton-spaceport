@@ -1858,17 +1858,14 @@ pub fn right_token_label(index: &SpecIndex, token: RightToken) -> String {
     }
 }
 
-/// The label of a boundary at either end of a window, `table.BOUNDARY_LEFT_LABELS`: the run edge's own name, and for the other three the glyph the boundary ships as. A letter or an unknown token panics here, as the Python mapping raises `KeyError` for it.
+/// The label of a boundary at either end of a window, as `BOUNDARY_LABELS` in engine/sweep-rs/src/spelling.rs holds it: the run edge's own name, and for the other three the glyph the boundary ships as. A letter or an unknown token panics here.
 fn boundary_left_label(kind: TokenKind) -> &'static str {
     match kind {
         TokenKind::Edge => EDGE_LABEL,
         TokenKind::Space => "space",
         TokenKind::Zwnj => "uni200C",
         TokenKind::NamerDot => "periodcentered",
-        other => panic!(
-            "{} has no boundary label, exactly as table.BOUNDARY_LEFT_LABELS has no key for it",
-            other.as_str()
-        ),
+        other => panic!("{} has no boundary label", other.as_str()),
     }
 }
 

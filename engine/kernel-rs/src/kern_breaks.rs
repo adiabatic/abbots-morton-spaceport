@@ -51,7 +51,7 @@ const GLYPH_BESIDE_ORDER: [usize; 6] = [
     ZWNJ_AFTER,
 ];
 
-/// How a break is reached: the two cells side by side in a text, across a ZWNJ, or under the overlay. The kern inventory names a facing pair's reaches with the same three words, `word`, `zwnj` and `ss10` (`kern_inventory.REACHES`).
+/// How a break is reached: the two cells side by side in a text, across a ZWNJ, or under the overlay. The kern inventory names a facing pair's reaches with the same three words, `word`, `zwnj` and `ss10` (`REACHES` in engine/build-rs/src/kern_inventory/inventory_shape.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     Word,

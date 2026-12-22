@@ -295,7 +295,7 @@ const EXCHANGE_ROUNDS: usize = 64;
 ///
 /// The output does not depend on the width or on which thread finishes first: each step of the exchange reads only what every configuration published before the last rendezvous, a receiver takes its rows in list order of their sources, and results, digests and `[t]` lines are placed by list position. A configuration that fails before the exchange ends halts the board, which releases every thread waiting on it; one that fails while it finishes halts nothing, since no other configuration waits on it then, so every configuration still finishes. The error reported is the earliest-listed configuration's own among those that failed, never a halt.
 ///
-/// It removes nothing from `outdir`: `run_build.build_tables` writes into the build's artifact directory beside other artifacts, and deleting the tables of configurations the build no longer names is not this function's job.
+/// It removes nothing from `outdir`: the build crate (engine/build-rs/src/table_build.rs) has it write into the build's artifact directory beside other artifacts, and deleting the tables of configurations the build no longer names is not this function's job.
 #[allow(clippy::too_many_arguments)]
 pub fn run_configs_tables(
     index: &SpecIndex,

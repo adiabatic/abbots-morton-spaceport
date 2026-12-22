@@ -2,7 +2,7 @@
 //!
 //! **Witnesses.** [`find_witnesses`] tries, in order:
 //!
-//! 1. The Manual's words, every run of Quikscript letters in the Manual pages whose letters the alphabet has (`kern_inventory.manual_words`), settled under `default`. Every such word is in the inventory whether or not it witnesses anything, because the view lists the Manual's words that hold a pair.
+//! 1. The Manual's words, every run of Quikscript letters in the Manual pages whose letters the alphabet has (`words` in engine/build-rs/src/kern_inventory/manual_words.rs), settled under `default`. Every such word is in the inventory whether or not it witnesses anything, because the view lists the Manual's words that hold a pair.
 //! 2. The two letters alone, in each configuration that reaches the pair. Under `default` every rune pair's two letters are settled, because a rune pair's representative facing pair is the one its two letters settle to under `default` when they break there (the `representative` of [`Witnesses`]), drawn as the two cells they settle to, and otherwise the one with the most member cell pairs. Two rune pairs can be typed with the same letters (·Out before ·Tea+Oy and ·Out+Tea before ·Oy), and each reads that one settlement for itself.
 //! 3. One letter of context on each side, from the configuration's join rows: a letter whose cell comes before the leading cell, a letter whose cell follows the following one, or both, in widening rounds ([`CONTEXT_WIDTHS`]) over the first members of each pair still waiting ([`CONTEXT_MEMBERS`]).
 //! 4. For a pair a ZWNJ reaches and the steps above did not witness, a word that ends in the leading cell before a ZWNJ and a word that starts with the following cell after one, found the same way, then settled again as one text. A ZWNJ hides each side from the other, so the composed text settles to both.
@@ -11,7 +11,7 @@
 //! 5. For a pair the ss10 overlay reaches, the two letters under ss10, which settle nothing: each letter is its copy.
 //! 6. Otherwise none: the view draws the pair's first member cells side by side and marks the pair as having no witness text. A pair that a break mid-word reaches takes a witness across a ZWNJ or under ss10 only when the earlier steps found it none.
 //!
-//! **Kern glyphs.** The registry's punctuation marks are runes of the inventory, listed after the letters and flagged `glyph`, each one glyph with one side on each face. A witness text may hold them: [`GlyphSettle`] cuts a text at each mark, since the font settles the letters on either side of one as at a run edge, settles the pieces through the settlement it wraps, and puts the mark's cell between them, and it turns the namer dot's boundary slot into the cell of the glyph the font draws there. The ladder's steps type a mark with its code point (`kern_inventory.glyph_codepoints`) and are otherwise the letters' own, the lowered namer dot taking a letter after it that the font lowers it before, and the Manual's words keep the marks written against them (`kern_inventory.manual_words`). Two marks meet as two letters do ([`crate::kern_breaks::mark_pairs`]), so the second step types a pair of them as its two characters.
+//! **Kern glyphs.** The registry's punctuation marks are runes of the inventory, listed after the letters and flagged `glyph`, each one glyph with one side on each face. A witness text may hold them: [`GlyphSettle`] cuts a text at each mark, since the font settles the letters on either side of one as at a run edge, settles the pieces through the settlement it wraps, and puts the mark's cell between them, and it turns the namer dot's boundary slot into the cell of the glyph the font draws there. The ladder's steps type a mark with its code point (`glyph_codepoints` in engine/build-rs/src/kern_inventory.rs) and are otherwise the letters' own, the lowered namer dot taking a letter after it that the font lowers it before, and the Manual's words keep the marks written against them (`words` in engine/build-rs/src/kern_inventory/manual_words.rs). Two marks meet as two letters do ([`crate::kern_breaks::mark_pairs`]), so the second step types a pair of them as its two characters.
 //!
 //! **Cells.** The ladder reads a cell by index, as the kern request counts them (the minted cells, the realized ones, then the kern glyphs), and a settled cell the request does not hold takes the next index past them ([`CellSpace`]). A slot of a settled text is a cell or a boundary's label ([`Slot`]).
 //!
@@ -19,7 +19,7 @@
 //!
 //! **Order.** Every batch is the sorted, distinct set of its texts, offered in that order, and the first text to witness a pair keeps it. The rune pairs the second step types are sorted by their runes' names, the letters of context come in the order each configuration's join rows first name them, and the ZWNJ step keeps the shortest word ending or starting at a member's cell, the first in sorted order among words of one length. `settled` counts the texts of every batch the ladder settles, a text cut at a mark once; a build's `[t] kern_inventory` line reports it.
 //!
-//! **Failures.** A text that breaks between two cells no facing pair holds or joins two no joined group holds, a boundary other than a ZWNJ in a witness text, and a rune with no code point to type it with are refusals: [`find_witnesses`] returns [`Failure::Refused`] with the message, which `kern-inventory` answers and `kern_inventory.build_inventory` raises as `kern_inventory.KernInventoryError`. A settlement that fails, a text the canned answers lack when they say a missing one is an error, and inputs that do not fit together, such as a settled cell no glyph record names, are [`Failure::Fault`], which fails the run.
+//! **Failures.** A text that breaks between two cells no facing pair holds or joins two no joined group holds, a boundary other than a ZWNJ in a witness text, and a rune with no code point to type it with are refusals: [`find_witnesses`] returns [`Failure::Refused`] with the message, which `kern-inventory` answers and the build crate (engine/build-rs/src/kern_inventory.rs) ends the build with as `kern_inventory.KernInventoryError`. A settlement that fails, a text the canned answers lack when they say a missing one is an error, and inputs that do not fit together, such as a settled cell no glyph record names, are [`Failure::Fault`], which fails the run.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -68,7 +68,7 @@ pub const SS10: &str = "ss10";
 /// What [`Witnesses::sources`] counts a facing pair with no witness text under.
 pub const BARE: &str = "bare";
 
-/// The name the inventory gives a reach, `kern_inventory.REACHES`: `word`, `zwnj` or `ss10`.
+/// The name the inventory gives a reach, `REACHES` in engine/build-rs/src/kern_inventory/inventory_shape.rs: `word`, `zwnj` or `ss10`.
 pub fn reach_name(reach: Reach) -> &'static str {
     match reach {
         Reach::Word => "word",

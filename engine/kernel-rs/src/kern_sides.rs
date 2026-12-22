@@ -17,7 +17,7 @@ use crate::kern_input::{GlyphRecord, KernRequest};
 
 /// The blank pixels the font compiles on each side of a letter's drawing, `geometry.INK_X_OFFSET`.
 pub const INK_X_OFFSET: i64 = 1;
-/// The pixel `engine/pipeline/font_assembly.py` trims from a Quikscript letter's computed advance.
+/// The pixel the font compile (engine/build-rs/src/assembly.rs) trims from a Quikscript letter's computed advance.
 pub const SENIOR_TIGHTENING: i64 = 1;
 /// The state of a side with no live height, `model.NONE_STATE`.
 pub const NONE_STATE: &str = "none";
@@ -71,7 +71,7 @@ fn ink_rows(record: &GlyphRecord) -> Vec<(i64, i64, i64)> {
     rows
 }
 
-/// The record's compiled advance in pixels, what `engine/pipeline/font_assembly.py` gives it: its own advance when it has one, as a kern glyph's record does (the one `spec_load._load_kern_glyphs` computes for it), and otherwise its widest row plus [`INK_X_OFFSET`] blank pixels on each side, less [`SENIOR_TIGHTENING`], which is what a Quikscript letter with no explicit advance compiles to; settled cells never carry an explicit advance.
+/// The record's compiled advance in pixels, what the font compile (engine/build-rs/src/assembly.rs) gives it: its own advance when it has one, as a kern glyph's record does (the one `load_kern_glyphs` in engine/spec-rs/src/kern.rs computes for it), and otherwise its widest row plus [`INK_X_OFFSET`] blank pixels on each side, less [`SENIOR_TIGHTENING`], which is what a Quikscript letter with no explicit advance compiles to; settled cells never carry an explicit advance.
 pub fn advance(record: &GlyphRecord) -> i64 {
     if let Some(width) = record.advance_width {
         return width;
