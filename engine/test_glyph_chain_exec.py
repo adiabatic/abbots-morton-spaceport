@@ -497,6 +497,20 @@ def _encoded(answer: dict) -> bytes:
     return (json.dumps(answer, separators=(",", ":")) + "\n").encode()
 
 
+def test_the_summary_counts_the_rules_of_every_set_exactly_when_the_chain_was_given_the_table():
+    """The table is no configuration, so its rules are counted beside the configurations' and never among them."""
+    counted = _with(("summary", "every_set_rules"), 7)
+    decode = glyph_chain_exec.decode_answer
+    assert decode(counted, every_set_given=True).summary["every_set_rules"] == 7
+    for answer, given in (
+        (counted, False),
+        (ANSWER, True),
+        *((_with(("summary", "every_set_rules"), count), True) for count in (-1, True, None)),
+    ):
+        with pytest.raises(glyph_chain_exec.GlyphChainAnswerError, match="every_set_rules"):
+            decode(answer, every_set_given=given)
+
+
 def test_an_answer_without_a_text_the_request_asked_for_is_refused():
     """The answer carries exactly the texts its request's `answered` names, so a build never writes a file the answer left out, nor one it did not ask for."""
     texts = {"kern_tsv": "", "kern_classes": ""}

@@ -183,6 +183,8 @@ pub struct Emitted {
     pub gsub_rule_count: usize,
     pub kern_rules: usize,
     pub rune: Option<RuneText>,
+    /// The table [`EVERY_SET`]'s name when its rules are the ones emitted, or `None` for the fold of the configurations' tables: read off the rules that went out, not off the request.
+    pub ships: Option<&'static str>,
 }
 
 /// The rune feature text's three parts, as the emission writes them ([`crate::compile::Quikscript::Rune`] takes them).
@@ -231,6 +233,10 @@ pub fn run(
         Rules::Folded(&tables)
     };
     let shipped = rules.tables();
+    let ships = match shipped {
+        [only] if only.config == EVERY_SET => Some(EVERY_SET),
+        _ => None,
+    };
     let markers = Markers::new(view);
     let (mut plan, fold) = match emit_gsub::emit(
         view,
@@ -365,6 +371,7 @@ pub fn run(
         gsub_rule_count,
         kern_rules: kern_count,
         rune,
+        ships,
     })))
 }
 

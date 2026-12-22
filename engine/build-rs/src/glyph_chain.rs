@@ -25,7 +25,7 @@
 //!
 //! - `kern_tsv`, `kern.tsv`, and `kern_classes`, `kern-classes.json` ([`crate::kern_stage`]);
 //! - `glyph_facts`, `Senior.glyph-facts.json` ([`crate::glyph_facts`]), whose check against the compiled font's glyph order is the compile's;
-//! - `summary`, the fields of `pipeline_summary.json` the chain's first half decides, in that file's key order, indented by two spaces with a trailing newline as `run_build` writes the file: `configs`, `rules_per_config` (each configuration's rule count), `settled_cell_glyphs`, `total_glyphs` (every minted glyph, distinct by cell: the settled cells, the raw glyphs and copies, the cosmetic copies, the variation glyphs and the namer dot's), `kern_facing_pairs`, the defect fields (`defect_errors`, `defect_flags`, `unused_records`, `waiting_on_absent_family`, `unmatched_allows`, `notes`) and `variation_sequences`. The file's other fields (`gsub_rule_count`, `kern_rules`, `font`, `bold_font`) come from emission and the compile;
+//! - `summary`, the fields of `pipeline_summary.json` the chain's first half decides, in that file's key order, indented by two spaces with a trailing newline as `run_build` writes the file: `configs`, `rules_per_config` (each configuration's rule count), `every_set_rules` (the rule count of the table `every-set`, which is no configuration, only when the request lists it), `settled_cell_glyphs`, `total_glyphs` (every minted glyph, distinct by cell: the settled cells, the raw glyphs and copies, the cosmetic copies, the variation glyphs and the namer dot's), `kern_facing_pairs`, the defect fields (`defect_errors`, `defect_flags`, `unused_records`, `waiting_on_absent_family`, `unmatched_allows`, `notes`) and `variation_sequences`. The file's other fields (`gsub_rule_count`, `kern_rules`, `font`, `bold_font`) come from emission and the compile;
 //! - with an emission the request asks for that does not refuse, each emitted text the emission's `outputs` names a path for, in [`crate::emit::EMITTED`]'s order;
 //! - with a compile the request asks for that does not refuse, Regular, Bold and the feature file, as [`crate::compile::write_files`] writes a compile's files, replacing every one of them or none.
 //!
@@ -62,6 +62,7 @@ use crate::font_data::{self, FontSources, GlyphNames};
 use crate::glyph_facts;
 use crate::junior;
 use crate::kern_stage::{self, Stage};
+use crate::markers::EVERY_SET;
 use crate::mint::{self, CosmeticRecord, Drawing, Extras, Minted, VariationSelector};
 use crate::pyjson::{Json, indented, push_compact, push_string};
 use crate::tables::{self, Labels, Shipping, Table, TablePaths};
@@ -718,20 +719,25 @@ fn summary_json(tables: &[Table], minted: &Minted, facing_pairs: usize, report: 
     }
     let [errors, flags, unused, waiting, unmatched, notes] = defects::summary_lines(report);
     let lines = |lines: Vec<String>| Json::List(lines.into_iter().map(Json::Str).collect());
-    Json::Object(vec![
+    let configs = || tables.iter().filter(|table| table.config != EVERY_SET);
+    let mut fields = vec![
         (
             "configs".to_owned(),
-            Json::strs(tables.iter().map(|table| table.config.as_str())),
+            Json::strs(configs().map(|table| table.config.as_str())),
         ),
         (
             "rules_per_config".to_owned(),
             Json::Object(
-                tables
-                    .iter()
+                configs()
                     .map(|table| (table.config.clone(), Json::count(table.rules)))
                     .collect(),
             ),
         ),
+    ];
+    if let Some(table) = tables.iter().find(|table| table.config == EVERY_SET) {
+        fields.push(("every_set_rules".to_owned(), Json::count(table.rules)));
+    }
+    fields.extend([
         (
             "settled_cell_glyphs".to_owned(),
             Json::count(minted.cells.len()),
@@ -765,7 +771,8 @@ fn summary_json(tables: &[Table], minted: &Minted, facing_pairs: usize, report: 
                     .collect(),
             ),
         ),
-    ])
+    ]);
+    Json::Object(fields)
 }
 
 fn refusal(key: &str, value: &Json) -> String {
@@ -889,12 +896,22 @@ pub fn stages(
     let mut joins: Vec<JoinTable> = Vec::with_capacity(request_value.tables.len());
     let mut labels = request_value.emit.as_ref().map(|_| Labels::default());
     let mut shipping: Vec<(String, Shipping)> = Vec::new();
+    let one_ships = request_value
+        .emit
+        .as_ref()
+        .is_some_and(|emit| emit.every_set);
     for paths in &request_value.tables {
         if let Some(ready) = keeping.ready {
             ready(&paths.config)?;
         }
-        let (table, join, kept) =
-            tables::read_table(paths, &request_value.inputs, labels.as_mut())?;
+        let inputs = &request_value.inputs;
+        // The one table's rules ship in place of the others', whose own are not kept.
+        let (table, join, kept) = if one_ships && paths.config != EVERY_SET {
+            let (table, join, context) = tables::read_context_table(paths, inputs)?;
+            (table, join, Some(context))
+        } else {
+            tables::read_table(paths, inputs, labels.as_mut())?
+        };
         if let Some(kept) = kept {
             shipping.push((table.config.clone(), kept));
         }

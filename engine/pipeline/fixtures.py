@@ -1602,13 +1602,16 @@ def kern_resolution(spec: ResolvedSpec, chain):
     """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) as a `kern.KernResolution`, which the review server's kern routes resolve in Python (`kern.resolve`), for the tests that hold the two equal and the Python emitters' kern lookup (`emit_gpos.kern_plan`) over the crate's records: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the summary's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
     import dataclasses
 
-    from engine.pipeline import kern, kernel_exec
+    from engine.pipeline import every_set, kern, kernel_exec
 
     cells, realized = chain.glyphs["cells"], chain.glyphs["realized"]
     resolved = _resolved_kern(
         spec, chain.resolution, kernel_exec._kern_cells(spec, list(cells.items()), list(realized.items()))
     )
     configs = {config: None for config in chain.summary["configs"]}
+    # The kern stage reads the table for every combination of the sets as one more, and the summary counts it apart.
+    if every_set.RULES in chain.summary:
+        configs[every_set.TABLE] = None
     resolution = kern._resolution_of(spec, configs, cells, resolved, chain.ss10_sources, realized)
     return dataclasses.replace(resolution, cosmetic_sources=dict(chain.cosmetic_sources))
 

@@ -52,7 +52,7 @@
 //!
 //! One line of compact JSON on stdout, `{"format": "ams-after-tables/1", "phases", …}` ([`ANSWER_FORMAT`]): `phases` lists each phase that ran to its `[t]` line, in order, `{"name", "seconds", "resident", "footprint"}`, its seconds, and this process's resident peak and peak footprint in bytes at its end, each null where it cannot be read; then one of:
 //!
-//! - `summary`: the object `pipeline_summary.json` holds, for a run that wrote everything;
+//! - `summary`: the object `pipeline_summary.json` holds, for a run that wrote everything, and after it, when the font's rules are the table `every-set`'s, `ships`, that name ([`crate::emit::Emitted::ships`]); a run whose font holds the fold of the configurations' tables has no `ships`, so a caller that asked for the one table can tell that it did not get it;
 //! - `refused`: `{"class", "message"}`, the exception `after_tables_exec.run` raises for the refusal and its message, and for `KernError` `issues` after them, the authoring errors as `[code, message]` pairs. The classes: `GlyphChainError` (the chain refuses the spec, a table, a glyph file, or a stage fails; or one of its own files cannot be written), `KernError` and `KernInternalError` (the kern stage's, the chain's or the inventory's), `KernPlanError` and `EmitError` (the emission's), `FontCompileError`, `FontSourceError` (the intent's sources), `ReadbackRunError` (read-back refuses the font, the plan, the sidecar or the intent), `ReadbackError` (the report does not pass), `GlyphFactsError` (the sidecar does not cover the font), `KernInventoryRefusal` (the inventory refuses its input: a page reference, a formation question the guard cannot answer, a file it cannot read or write) and `KernInventoryError` (the inventory cannot be built).
 //!
 //! The exit status is 0 either way.
@@ -799,10 +799,17 @@ impl Refusal {
     }
 }
 
-/// What a run came to: the phases that ran, and the summary `pipeline_summary.json` holds or the refusal that ended it.
+/// What a run that wrote everything made: the object `pipeline_summary.json` holds, and the one table whose rules are in the font, `None` for the fold ([`crate::emit::Emitted::ships`]).
+#[derive(Clone, Debug)]
+pub struct Made {
+    pub summary: Json,
+    pub ships: Option<&'static str>,
+}
+
+/// What a run came to: the phases that ran, and what it made or the refusal that ended it.
 pub struct Ended {
     pub phases: Vec<Phase>,
-    pub result: Result<Json, Refusal>,
+    pub result: Result<Made, Refusal>,
 }
 
 /// The lines a run writes on stderr, as the module docstring's **The lines** says: each written whole in one call and flushed.
@@ -998,12 +1005,13 @@ struct Minting {
     facing: Vec<(String, String)>,
 }
 
-/// What the phases after the chain read of it, the rest of what the chain made dropped: the plan's text as the emission serialized it, the sidecar's and `kern-classes.json`'s texts, `pipeline_summary.json`'s object, the variation sequences in the chain's order, the spec's runes, the intent's sources, and, for a request with an `inventory` and no other, what the kern inventory reads.
+/// What the phases after the chain read of it, the rest of what the chain made dropped: the plan's text as the emission serialized it, the sidecar's and `kern-classes.json`'s texts, `pipeline_summary.json`'s object, the one table that ships, if one does, the variation sequences in the chain's order, the spec's runes, the intent's sources, and, for a request with an `inventory` and no other, what the kern inventory reads.
 struct Carried {
     plan: String,
     facts: String,
     classes: String,
     summary: Json,
+    ships: Option<&'static str>,
     variation_sequences: Vec<(i64, Vec<(i64, String)>)>,
     runes: Vec<String>,
     intent: read_back::Sources,
@@ -1284,6 +1292,7 @@ fn chain_phase(
         facts,
         classes: resolved.classes,
         summary,
+        ships: emitted.ships,
         variation_sequences: sequences,
         runes: view.runes().map(|(name, _)| name.to_owned()).collect(),
         intent,
@@ -1291,13 +1300,13 @@ fn chain_phase(
     }))
 }
 
-/// The phases after the chain's, as the module docstring says, over what the chain left them: the summary `pipeline_summary.json` holds, or the refusal that ends the run.
+/// The phases after the chain's, as the module docstring says, over what the chain left them: what the run made, or the refusal that ends the run.
 fn later_phases(
     asked: &Asked<'_>,
     carried: Carried,
     lines: &mut Lines<'_>,
     done: &mut Vec<Phase>,
-) -> Result<Result<Json, Refusal>, String> {
+) -> Result<Result<Made, Refusal>, String> {
     let Asked {
         index,
         spec,
@@ -1312,6 +1321,7 @@ fn later_phases(
         facts,
         classes,
         summary,
+        ships,
         variation_sequences,
         runes,
         intent,
@@ -1467,7 +1477,7 @@ fn later_phases(
         &outputs.pipeline_summary,
         &format!("{}\n", indented(&summary, 2)),
     )?;
-    Ok(Ok(summary))
+    Ok(Ok(Made { summary, ships }))
 }
 
 /// What a run is over: its spec dump, named `spec`, and its request, read from `request_name`.
@@ -1487,7 +1497,7 @@ pub fn phases_in(
     lines: &mut Lines<'_>,
     done: &mut Vec<Phase>,
     ship: &mut dyn FnMut(Shipped) -> Result<(), String>,
-) -> Result<Result<Json, Refusal>, String> {
+) -> Result<Result<Made, Refusal>, String> {
     let Subject {
         spec,
         dump,
@@ -1540,9 +1550,13 @@ pub fn answer(ended: &Ended) -> String {
     }
     line.push(']');
     match &ended.result {
-        Ok(summary) => {
+        Ok(made) => {
             line.push_str(",\"summary\":");
-            push_compact(&mut line, summary);
+            push_compact(&mut line, &made.summary);
+            if let Some(ships) = made.ships {
+                line.push_str(",\"ships\":");
+                push_string(&mut line, ships);
+            }
         }
         Err(refusal) => {
             let mut fields = vec![
@@ -1963,7 +1977,7 @@ mod tests {
     fn doctored(
         name: &str,
         doctor: &dyn Fn(&mut Carried),
-    ) -> (PathBuf, Result<Json, Refusal>, Vec<String>, String) {
+    ) -> (PathBuf, Result<Made, Refusal>, Vec<String>, String) {
         ran(name, false, doctor)
     }
 
@@ -1972,7 +1986,7 @@ mod tests {
         name: &str,
         inventory: bool,
         doctor: &dyn Fn(&mut Carried),
-    ) -> (PathBuf, Result<Json, Refusal>, Vec<String>, String) {
+    ) -> (PathBuf, Result<Made, Refusal>, Vec<String>, String) {
         ran_over(name, inventory, &InPlace, doctor)
     }
 
@@ -1982,7 +1996,7 @@ mod tests {
         inventory: bool,
         host: &dyn Host,
         doctor: &dyn Fn(&mut Carried),
-    ) -> (PathBuf, Result<Json, Refusal>, Vec<String>, String) {
+    ) -> (PathBuf, Result<Made, Refusal>, Vec<String>, String) {
         let (directory, request) = staged(name, inventory);
         std::fs::write(
             directory.join("out/Senior-Regular.layout-base.json"),
@@ -2239,9 +2253,22 @@ mod tests {
         assert_eq!(
             answer(&Ended {
                 phases: phases.clone(),
-                result: Ok(summary),
+                result: Ok(Made {
+                    summary: summary.clone(),
+                    ships: None,
+                }),
             }),
             "{\"format\":\"ams-after-tables/1\",\"phases\":[{\"name\":\"glyph_chain\",\"seconds\":1.5,\"resident\":300,\"footprint\":null},{\"name\":\"font_intent\",\"seconds\":0,\"resident\":null,\"footprint\":7}],\"summary\":{\"configs\":[\"default\"]}}\n"
+        );
+        assert_eq!(
+            answer(&Ended {
+                phases: Vec::new(),
+                result: Ok(Made {
+                    summary,
+                    ships: Some("every-set"),
+                }),
+            }),
+            "{\"format\":\"ams-after-tables/1\",\"phases\":[],\"summary\":{\"configs\":[\"default\"]},\"ships\":\"every-set\"}\n"
         );
         let issues = vec![
             ("E-KERN-UNMATCHED".to_owned(), "one".to_owned()),

@@ -13,6 +13,8 @@ from typing import Any
 from engine.pipeline import conform
 
 TABLE = "every-set"
+# The summary's count of the table's rules.
+RULES = "every_set_rules"
 ASKED = False
 
 
@@ -50,8 +52,15 @@ def ships_taken(
 def summary_taken(
     summary: dict[str, Any], configs: Sequence[str], refuse: Callable[[str], Exception]
 ) -> dict[str, Any]:
-    """`summary`, a pipeline summary of a run over `configs`, without its `every_set_rules`, a count that is there exactly when the table was asked for. Raises what `refuse` makes of the message for one that is not so."""
-    rules = summary.get("every_set_rules")
-    if ("every_set_rules" in summary) is not asked(configs) or (asked(configs) and type(rules) is not int):
-        raise refuse(f"the summary's every_set_rules is {rules!r}, asked for or not: {asked(configs)}")
-    return {key: value for key, value in summary.items() if key != "every_set_rules"}
+    """`counted_apart` of a pipeline summary of a run over `configs`, which gave the table exactly when it is asked for."""
+    return counted_apart(summary, asked(configs), refuse)
+
+
+def counted_apart(
+    summary: dict[str, Any], given: bool, refuse: Callable[[str], Exception]
+) -> dict[str, Any]:
+    """`summary`, a glyph chain's, without its `every_set_rules`, a count that is there exactly when the chain was given the table. Raises what `refuse` makes of the message for one that is not so."""
+    rules = summary.get(RULES)
+    if (RULES in summary) is not given or (given and (type(rules) is not int or rules < 0)):
+        raise refuse(f"the summary's {RULES} is {rules!r}, asked for or not: {given}")
+    return {key: value for key, value in summary.items() if key != RULES}

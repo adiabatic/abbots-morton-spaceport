@@ -19,7 +19,7 @@ from typing import Any
 
 import yaml
 
-from engine.pipeline import build_exec, kern, kernel_exec, kernel_io, table
+from engine.pipeline import build_exec, every_set, kern, kernel_exec, kernel_io, table
 from engine.pipeline.defects import Defect
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 from engine.tools import console
@@ -351,6 +351,14 @@ def decode_summary(value: object) -> dict[str, Any]:
     return fields
 
 
+def _with_every_set(summary: object, given: bool) -> dict[str, Any]:
+    """`summary` as it was answered, held to `decode_summary` but for the count of the table `every-set`'s rules (`every_set.counted_apart`)."""
+    if not isinstance(summary, dict):
+        raise _refuse("a summary", summary)
+    decode_summary(every_set.counted_apart(summary, given, GlyphChainAnswerError))
+    return summary
+
+
 def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """An object of an answer, from the pairs `json.loads` hands its `object_pairs_hook`. Raises ValueError for one that holds a key twice, of which a plain read keeps the last value alone."""
     fields = dict(pairs)
@@ -370,8 +378,8 @@ def parse_answer(stdout: bytes) -> Any:
         raise GlyphChainAnswerError(f"glyph-chain answered text that is not JSON: {error}") from None
 
 
-def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
-    """Decode one answer, parsed (`parse_answer`), to a request whose `answered` names the files of `ANSWERABLE` it asked for, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, texts for other files than `answered` names, and an `emission` beside the chain's fields."""
+def decode_answer(answer: Any, answered: Sequence[str] = (), *, every_set_given: bool = False) -> GlyphChain:
+    """Decode one answer, parsed (`parse_answer`), to a request whose `answered` names the files of `ANSWERABLE` it asked for, and whose tables hold `every-set`'s or not as `every_set_given` says, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, texts for other files than `answered` names, and an `emission` beside the chain's fields."""
     if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT:
         raise _refuse("a document of another format", f"{answer!r:.200}")
     if tuple(answer) == ("format", "kern_issues"):
@@ -426,7 +434,7 @@ def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
             for feature, pairs in substitutions.items()
         },
         variation_sequences=sequences,
-        summary=decode_summary(fields["summary"]),
+        summary=_with_every_set(fields["summary"], every_set_given),
         errors=_defects(found["errors"], "errors"),
         flags=_defects(found["flags"], "flags"),
         blessed=_defects(found["blessed"], "blessed findings"),
@@ -487,4 +495,6 @@ def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False
     if timings:
         for line in errors.splitlines():
             console.say(line)
-    return Ran(decode_answer(parse_answer(drained["stdout"]), request["answered"]), errors, peaks)
+    given = any(table["config"] == every_set.TABLE for table in request["tables"])
+    answer = parse_answer(drained["stdout"])
+    return Ran(decode_answer(answer, request["answered"], every_set_given=given), errors, peaks)

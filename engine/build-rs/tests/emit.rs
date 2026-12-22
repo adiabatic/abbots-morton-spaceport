@@ -344,7 +344,7 @@ fn the_every_set_fixture_ships_one_table_s_rules_as_the_marker_copies() {
     assert!(!context.contains("foreign"));
 }
 
-/// The table `every-set` listed beside a configuration's ships alone, and each listed table answers its context; the same request without `ships` is refused, since that table folds with no other.
+/// The table `every-set` listed beside a configuration's ships alone, and each listed table answers its context. It is no configuration: `kern.tsv` never names it, the summary counts its rules apart from the configurations', and the gates' note tells it from them. The same request without `ships` is refused, since that table folds with no other.
 #[test]
 fn the_every_set_table_never_folds_with_a_configuration_s() {
     let directory = EVERY_SET.build("every-set-beside", &no_edit);
@@ -362,6 +362,7 @@ fn the_every_set_table_never_folds_with_a_configuration_s() {
         support::table_entry(&directory, "default"),
         support::table_entry(&directory, EVERY_SET_TABLE),
     ]);
+    request["answered"] = json!(["kern_tsv"]);
     let answered = answer(&run(&directory, &request, &[]));
     for (_, file) in TEXTS {
         EVERY_SET.expect_golden(file, &read(&directory.join(file)));
@@ -372,6 +373,18 @@ fn the_every_set_table_never_folds_with_a_configuration_s() {
     assert_eq!(
         contexts.keys().collect::<Vec<_>>(),
         ["default", EVERY_SET_TABLE]
+    );
+    let tsv = answered["texts"]["kern_tsv"].as_str().expect("a text");
+    assert!(tsv.contains("\tdefault") && !tsv.contains(EVERY_SET_TABLE));
+    let summary = &answered["summary"];
+    assert_eq!(summary["configs"], json!(["default"]));
+    let rules = &summary["every_set_rules"];
+    assert!(rules.as_u64().is_some_and(|rules| rules > 0), "{rules}");
+    assert_eq!(summary["rules_per_config"], json!({ "default": rules }));
+    let note = summary["notes"][0].as_str().expect("a note");
+    assert!(
+        note.contains("1 configurations and the table for every combination of the stylistic sets"),
+        "{note}"
     );
     request["emit"]["ships"] = Value::Null;
     let folded = answer(&run(&directory, &request, &[]));

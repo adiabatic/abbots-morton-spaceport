@@ -447,6 +447,24 @@ pub fn read_gate_table(paths: &TablePaths, inputs: &str) -> Result<GateTable, St
     gate_table(line.as_bytes(), &paths.head_file, &paths.config, inputs)
 }
 
+/// Reads one table as [`read_table`] does, and of what the emission reads keeps only what its shipped-order context is written from, its deep classes: for a table whose rules do not ship, which are dropped here, so a run over many such tables holds one's at a time.
+pub fn read_context_table(
+    paths: &TablePaths,
+    inputs: &str,
+) -> Result<(Table, JoinTable, Shipping), String> {
+    let mut labels = Labels::default();
+    let (table, joins, shipping) = read_table(paths, inputs, Some(&mut labels))?;
+    let deep_classes = shipping.map_or_else(Vec::new, |shipping| shipping.deep_classes);
+    Ok((
+        table,
+        joins,
+        Shipping {
+            deep_classes,
+            ..Shipping::default()
+        },
+    ))
+}
+
 /// Reads one configuration's tables, as the module docstring says: what its head line holds, and its join table. `inputs` is the stamp the build's heads must carry. With `labels`, it also keeps what the emission reads ([`Shipping`]), its labels interned there.
 pub fn read_table(
     paths: &TablePaths,

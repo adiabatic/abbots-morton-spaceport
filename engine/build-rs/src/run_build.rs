@@ -59,6 +59,7 @@
 //! - `stages`: what each stage came to, an object of the names above in that order, each `"passed"`, `"refused"` for a finding, `"failed"` for one that was started and did not come to its end, one the run gave up included, or `"not run"` ([`Stage`], as `table-gates` answers its three). `red`'s own is refused or failed, and a run with no red passed every stage it was asked for ([`Answer::hold_to_its_stages`]), so a caller reads a pass out of `red` alone, and can hold it to this. The outgoing check is not run where `outgoing` in the request is null.
 //! - `replaced`: whether the run came as far as changing anything under the directory.
 //! - `summary`: the object `pipeline_summary.json` holds, null on a red.
+//! - `ships`: `"every-set"`, there only when the run passed and the font's rules are that table's ([`after_tables`]'s **The answer**).
 //! - `outgoing`: null, or `{"mappings", "windows"}`, each null on a finding.
 //! - `tables`: null, or `{"reused", "why", "configs"}` as [`crate::table_build`]'s answer gives them, null when the tables or a commit failed.
 //! - `lines`: the lines for the build's check line (`run_build._build_phase_lines`): the kernel's `[t]` lines and `[t] kernel_build_tables`, and `[t] readback`, as far as the run came.
@@ -299,6 +300,8 @@ struct Answer {
     stages: [Stage; STAGES.len()],
     replaced: bool,
     summary: Option<Json>,
+    /// The one table whose rules are in the font ([`after_tables::Made::ships`]).
+    ships: Option<&'static str>,
     /// The counts of mappings and windows, `None` on a finding.
     outgoing: Option<Option<(usize, usize)>>,
     outgoing_peaks: Option<Peaks>,
@@ -369,12 +372,15 @@ impl Answer {
         let walks = self.gates.walks.iter();
         let stages = STAGES.into_iter().zip(self.stages);
         let stages = stages.map(|(name, came_to)| (name, Json::str(came_to.name())));
-        object(vec![
+        let mut members = vec![
             ("format", Json::str(ANSWER_FORMAT)),
             ("red", self.red.as_ref().map_or(Json::Null, Red::json)),
             ("stages", object(stages.collect())),
             ("replaced", Json::Bool(self.replaced)),
             ("summary", self.summary.clone().unwrap_or(Json::Null)),
+        ];
+        members.extend(self.ships.map(|ships| ("ships", Json::str(ships))));
+        members.extend([
             ("outgoing", outgoing),
             ("tables", tables),
             ("lines", Json::strs(self.lines.iter().map(String::as_str))),
@@ -404,7 +410,8 @@ impl Answer {
                 "pending",
                 pending.map_or(Json::Null, table_build::request::Pending::json),
             ),
-        ])
+        ]);
+        object(members)
     }
 }
 
@@ -580,7 +587,7 @@ impl std::io::Write for ChainLines<'_> {
 struct ChainEnded {
     phases: Vec<Phase>,
     readback: Option<String>,
-    result: Result<Json, Red>,
+    result: Result<after_tables::Made, Red>,
 }
 
 /// The glyph chain's branch, which hands the shipped order to `ship`.
@@ -625,7 +632,7 @@ fn glyph_chain(
         phases,
         readback: out.readback,
         result: match result {
-            Ok(Ok(summary)) => Ok(summary),
+            Ok(Ok(made)) => Ok(made),
             Ok(Err(refusal)) => Err(Red {
                 issues: refusal.issues,
                 ..Red::found(STAGE, refusal.class, refusal.message)
@@ -738,6 +745,7 @@ fn run(
     }
     if answer.red.is_some() {
         answer.summary = None;
+        answer.ships = None;
         for left in placed.withdraw() {
             lines.warn(&left)?;
         }
@@ -886,9 +894,10 @@ fn branches(
         answer.phases = font.phases;
         answer.lines.extend(font.readback);
         match font.result {
-            Ok(summary) => {
+            Ok(made) => {
                 answer.came_to("glyph_chain", Stage::Passed);
-                answer.summary = Some(summary);
+                answer.summary = Some(made.summary);
+                answer.ships = made.ships;
             }
             Err(red) => answer.goes_red(red),
         }

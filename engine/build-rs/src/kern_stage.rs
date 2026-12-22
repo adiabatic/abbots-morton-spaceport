@@ -6,7 +6,7 @@
 //!
 //! **Outcomes.** A request the kernel's collection refuses (`Collection::new`, a request that does not fit its spec or its join tables) and a resolution that cannot label a cell are errors of the run. An invariant the stage rests on that fails is the stage's internal error (`kern.KernInternalError`), and the authoring errors `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE` and `E-KERN-NARROWER` are its issues (`kern.KernError`); neither writes a file.
 //!
-//! **`kern.tsv`** is a comment line, the column line, then one row a facing pair in the resolution's order: the leading side's rune and name, the following side's rune and name, the value, the deciders' texts joined by `, ` (`str(kern.Decider)`: the record's provenance, then ` (inherited)` for a record a ligature inherits), the pair's configurations joined by `,`, and which of its sides are mixed (`leading`, `following`, both joined by `,`, or empty), each line ending in a newline.
+//! **`kern.tsv`** is a comment line, the column line, then one row a facing pair in the resolution's order: the leading side's rune and name, the following side's rune and name, the value, the deciders' texts joined by `, ` (`str(kern.Decider)`: the record's provenance, then ` (inherited)` for a record a ligature inherits), the pair's configurations joined by `,` (without the table `every-set`, which is none, so a pair that only combinations of the stylistic sets with no table of their own reach names none), and which of its sides are mixed (`leading`, `following`, both joined by `,`, or empty), each line ending in a newline.
 //!
 //! **`kern-classes.json`** (`kern.classes_document`) is `{"format": "ams-kern-classes/2", "leading": {glyph: side}, "following": {glyph: side}, "values": [[leading side, following side, by], …]}` indented by one space, with a trailing newline. A glyph's sides are those of the settled cell its glyph draws, of the kern glyph it is, or, for an ss10 copy and then a cosmetic copy, of the cell it copies wherever that cell has a side (a realized overlay source among them); a later entry under one glyph name replaces an earlier one, and the glyphs come in name order. The values are every facing pair's, 0 included, in the resolution's order.
 //!
@@ -25,6 +25,7 @@ use ams_kernel::kern_sides::{Facing, Side};
 use std::collections::BTreeMap;
 
 use crate::geometry::realize;
+use crate::markers::EVERY_SET;
 use crate::mint::{Minted, Records};
 use crate::pyjson::{Json, indented};
 use crate::surface::{isolated_cell, resolve_cell};
@@ -270,6 +271,7 @@ fn kern_tsv(resolution: &Resolution, configs: &[String], records: &KernRecords<'
             .configs
             .iter()
             .map(|config| configs[*config].as_str())
+            .filter(|config| *config != EVERY_SET)
             .collect();
         let mixed: Vec<&str> = [leading, following]
             .iter()

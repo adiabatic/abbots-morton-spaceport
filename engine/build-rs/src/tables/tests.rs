@@ -234,6 +234,10 @@ fn a_head_read_for_the_emission_keeps_every_rule_whole() {
     assert_eq!(rule.provenance.len(), 2);
     assert_eq!(shipping.fold_order, ["default", "ss03"]);
     assert_eq!(shipping.buckets, [2]);
+    let (_, _, context) =
+        read_context_table(&written("context", &line, "stamp"), "stamp").expect("reads");
+    assert_eq!(context.deep_classes, shipping.deep_classes);
+    assert!(context.rules.is_empty() && context.buckets.is_empty());
     assert_eq!(
         shipping.deep_classes,
         [("#C1".to_owned(), vec!["a".to_owned(), "b".to_owned()])]

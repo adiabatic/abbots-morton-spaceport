@@ -32,6 +32,7 @@ use crate::geometry::{
     Adjustment, ink_cells, ink_span, junction_gap, nearest_gap, parse_adjustment, reach_apart,
     reaching_ink, realize, verify_unjoined_safe,
 };
+use crate::markers::EVERY_SET;
 use crate::mint::Records;
 use crate::pyjson::repr_pairs;
 use crate::surface::resolve_cell;
@@ -91,10 +92,19 @@ pub fn run_gates(view: View<'_>, inputs: &Inputs<'_>) -> Result<Report, String> 
     check_adjustments(view, &mut report, inputs.glyphs);
     check_joins(view, &mut report, inputs)?;
     check_dead_policy(view, &mut report, inputs.tables);
+    let configs = inputs
+        .tables
+        .iter()
+        .filter(|table| table.config != EVERY_SET);
+    let configs = configs.count();
+    let one = if configs < inputs.tables.len() {
+        " and the table for every combination of the stylistic sets"
+    } else {
+        ""
+    };
     report.notes.push(format!(
-        "gates ran over {} glyphs and {} configurations; {} errors, {} flags, {} blessed",
+        "gates ran over {} glyphs and {configs} configurations{one}; {} errors, {} flags, {} blessed",
         inputs.glyphs.len(),
-        inputs.tables.len(),
         report.errors.len(),
         report.flags.len(),
         report.blessed.len()
