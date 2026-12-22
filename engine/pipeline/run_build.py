@@ -198,7 +198,12 @@ TABLE_REUSE_FORMAT = "ams-table-reuse/1"
 
 
 def table_reuse_lines(
-    spec_digest: str, configs: Sequence[str], structure: str, root: Path = REPO_ROOT
+    spec_digest: str,
+    configs: Sequence[str],
+    structure: str,
+    root: Path = REPO_ROOT,
+    *,
+    driver: str | None = None,
 ) -> dict[str, str]:
     """The table-reuse record's key, one line a component. The rule, stated here alone: the key hashes everything that decides what a table build leaves in its directory, and nothing that does not, so a build whose key is the last green build's may re-stamp the tables on disk, and an edit elsewhere costs no table build. What decides it is the kernel, the build crate's driver of it, and what the request tells them:
 
@@ -206,7 +211,7 @@ def table_reuse_lines(
     - `spec`, the SHA-256 of the spec dump (`kernel_io.spec_bytes`), which is all the kernel reads beside its command line. An edit to the dump's writer or the spec loader counts by what it changes there.
     - `binary`, the kernel's built binary (`kernel_exec.binary_sha256`), since the repository pins no toolchain.
     - `structure`, the structure stamp (`memo_structure_stamp`), which hashes the kernel crate's sources, manifest and lock.
-    - `driver`, the build crate's table driver (`table_driver_paths`), by its sources, since the binary they are in moves with every other part of that crate.
+    - `driver`, the build crate's table driver (`table_driver_paths`), by its sources, since the binary they are in moves with every other part of that crate. `driver` gives the line as a build took it before it compiled that binary (`BuildSources`); without it the line is taken here.
     - `configs`, the names of the tables built, in order. A table that is no settlement configuration is named here with them.
     - `modes`, the mode flags the kernel runs under (`kernel_exec.mode_flags`).
 
@@ -217,10 +222,27 @@ def table_reuse_lines(
         "spec": spec_digest,
         "binary": kernel_exec.binary_sha256(),
         "structure": structure,
-        "driver": fingerprint.hash_paths(root, table_driver_paths(root)),
+        "driver": table_driver_digest(root) if driver is None else driver,
         "configs": ",".join(configs),
         "modes": ",".join(kernel_exec.mode_flags()),
     }
+
+
+def table_driver_digest(root: Path = REPO_ROOT) -> str:
+    """The digest of the build crate's table driver (`table_driver_paths`)."""
+    return fingerprint.hash_paths(root, table_driver_paths(root))
+
+
+@dataclass(frozen=True)
+class BuildSources:
+    """What a build records of sources it reads through something else, taken before that reads them: the table driver's digest, before the crate is compiled, and each rune's, before the spec is loaded. An edit saved in between is then in what the build makes and not in what it records, so the next build takes the source for moved and makes its part again. Taken after, the edit would be recorded as what made tables and texts it never reached, and the next build would reuse them."""
+
+    driver: str
+    runes: Mapping[str, str]
+
+    @classmethod
+    def on_disk(cls) -> BuildSources:
+        return cls(table_driver_digest(REPO_ROOT), fingerprint.rune_digests(REPO_ROOT))
 
 
 def crate_glyph_chain(
@@ -428,12 +450,12 @@ def full_run(
 ) -> None:
     """Run a bare `python -m engine.pipeline.run_build` once `run_build_gates.main` has parsed its command line. The build itself is one process of the build crate (`ams-build run`, through `run_build_exec.run`); what surrounds it is here, in this order, all of it while `main` holds the lock on `OUT_DIR` (`lock`; engine/pipeline/build_lock.py), so no other run writes there between the first look at the sources and the last record:
 
-    1. The run_build key and the Stage A values, both taken before the run reads any of what they cover, so an edit saved while it reads moves the key by the time the green is settled.
-    2. The spec, both binaries (`table_build_exec.ensure_built`, so a compile after an edit to a crate runs beside no process of the build and fails before anything is touched), and the request, whose table-reuse key and record are taken here. `fresh_tables` (`--fresh-tables`) asks for the kernel whatever the table-reuse record says.
+    1. The run_build key, the Stage A values and the digests the tables and the replay are recorded under (`BuildSources`), all taken before the run reads any of what they cover, so an edit saved while it reads or compiles moves the key by the time the green is settled and is never recorded as built.
+    2. The spec, both binaries (`table_build_exec.ensure_built`, so a compile after an edit to a crate runs beside no process of the build and fails before anything is touched), and the request, whose table-reuse key and record are written here. `fresh_tables` (`--fresh-tables`) asks for the kernel whatever the table-reuse record says.
     3. The mark on the green record and the deletion of the Stage A record (`_take_back`), before the binary starts, in a cycle's child too. A run may be killed outright once it has begun to replace files, and then nothing else says so.
     4. The run, which is handed the lock's descriptor, so that a run this process did not live to stop keeps every other away until it ends. One that answers that it changed nothing, a red of the outgoing check, has both put back (`_put_back`). One that gives no answer, an exit other than 0, leaves both as they are, and its `RunBuildError` propagates with its traceback for `run_build_gates.main` to record, as does a stage that failed without finding anything. Any other red is recorded with its message and exits with it.
     5. Over a run that passed, the gates that stay here: the defect gate over its summary, the Manual-pin gate and the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`), then the build gate (`artifact_cycle.evaluate_run_build_gate`).
-    6. Once they pass, the Stage A record (`run_build_gates._settle_stage_a`), the table-reuse record (`_settle_table_reuse`), the green record and the check line, timed from `started`.
+    6. Once they pass, the Stage A record (`run_build_gates._settle_stage_a`), the table-reuse record (`_settle_table_reuse`), unless the key has moved, the green record and the check line, timed from `started`.
 
     A red of the gates here, over inputs that differ from an unmarked green's only on the gate side, takes the mark back: every stage of the run passed and the build is deterministic, so the files on disk are that green's again. A red of the run's own never does, since a run that does not pass has removed summaries, and perhaps `kern-classes.json`, that the green's build left. A run that goes red anywhere writes no table-reuse record, so the run after it, a fix's or a revert's, runs the kernel. The gates it calls are in engine/pipeline/run_build_gates.py, outside the tables' stamp, but this function stays here, inside it: `--gates-only` never runs it, so a build-side check added here must restamp the tables rather than earn a green without running.
     """
@@ -469,6 +491,7 @@ def full_run(
 
     stage = fingerprint.stage_a(REPO_ROOT)
     inputs = tables_inputs()
+    sources = BuildSources.on_disk()
     commit = head_commit()
     console.phase("spec_load")
     start = time.perf_counter()
@@ -480,6 +503,7 @@ def full_run(
         OUT_DIR,
         inputs,
         commit=commit,
+        sources=sources,
         kernel_threads=kernel_threads,
         replay_threads=replay_threads,
         scratch_beside_default=scratch_beside_default,
@@ -523,7 +547,8 @@ def full_run(
     if not gate.ok:
         stop_gate_red("; ".join(gate.failures), "; see pipeline_summary.json and manual_pins_summary.json")
     run_build_gates._settle_stage_a(OUT_DIR, stage)
-    _settle_table_reuse(OUT_DIR, spec, request["tables"]["reuse"]["lines"], answer.pending)
+    if run_build_key() == before:
+        _settle_table_reuse(OUT_DIR, spec, request["tables"]["reuse"]["lines"], answer.pending)
     run_build_gates._settle_green(
         BUILD_GREEN,
         before,
@@ -541,17 +566,23 @@ def run_request(
     inputs: str,
     *,
     commit: str | None,
+    sources: BuildSources | None = None,
     kernel_threads: int | None = None,
     replay_threads: int | None = None,
     scratch_beside_default: int | None = None,
     fresh_tables: bool = False,
 ) -> dict:
-    """The request of a full build of `spec` into `out_dir`, stamped `inputs` (`run_build_exec.request_document`), with the stamps, the digests and the reviewed allow-list (`CONTACT_ALLOW_YAML`) of the sources on disk. The table-reuse key and the build's record are computed here, before the run starts, so an edit made while the kernel runs cannot give either a tree the build did not run."""
+    """The request of a full build of `spec` into `out_dir`, stamped `inputs` (`run_build_exec.request_document`), with the stamps, the digests and the reviewed allow-list (`CONTACT_ALLOW_YAML`) of the sources on disk. The table-reuse key and the build's record are computed here, before the run starts, so an edit made while the kernel runs cannot give either a tree the build did not run. `sources` is what the caller took before it loaded `spec` and compiled the build crate, without which it is taken here."""
+    if sources is None:
+        sources = BuildSources.on_disk()
     dump = kernel_exec._spec_dump(spec)
     width = table_build_exec.table_build_threads(kernel_threads)
     record = table_build_record(spec, width)
     lines = table_reuse_lines(
-        row_delta.file_sha256(dump), every_set.tables(conform.SETTLEMENT_CONFIGS), record.structure
+        row_delta.file_sha256(dump),
+        every_set.tables(conform.SETTLEMENT_CONFIGS),
+        record.structure,
+        driver=sources.driver,
     )
     return run_build_exec.request_document(
         spec,
@@ -561,7 +592,7 @@ def run_request(
         record=asdict(record),
         reuse=table_build_exec.Reuse(lines, force=fresh_tables),
         structure=replay_structure_stamp(spec),
-        runes=fingerprint.rune_digests(REPO_ROOT),
+        runes=sources.runes,
         allow=defects.read_allow(CONTACT_ALLOW_YAML),
         commit=commit,
         kernel_threads=kernel_threads,

@@ -1105,6 +1105,60 @@ def test_a_full_run_writes_the_stage_a_record_only_once_its_gates_pass(monkeypat
     assert fingerprint.read_stage_a(tmp_path) == (STAGE_A if stop is None else None)
 
 
+def test_an_edit_saved_while_the_runes_load_or_the_crate_compiles_is_not_recorded_as_built(
+    monkeypatch, tmp_path
+):
+    """The spec may hold the rune as it was, and the binary the driver as it was, so the run is asked for under the digests from before either was read, and the key the tables are settled under, taken at the end, is another."""
+    request_of = run_build.run_request
+    _stub_full_run(monkeypatch, tmp_path)
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(run_build, "run_request", request_of)
+    on_disk = {"rune": "r1", "driver": "d1"}
+    monkeypatch.setattr(run_build, "table_driver_digest", lambda *_args: on_disk["driver"])
+    monkeypatch.setattr(run_build.fingerprint, "rune_digests", lambda root: {"qsPea": on_disk["rune"]})
+    monkeypatch.setattr(
+        run_build, "load_default_spec", lambda: on_disk.update(rune="r2") or fixtures.mini_spec()
+    )
+    monkeypatch.setattr(table_build_exec, "ensure_built", lambda: on_disk.update(driver="d2"))
+    asked, settled = [], []
+
+    def run(request, *, lock):
+        asked.append(request)
+        return _answered(pending={"files": {}})
+
+    monkeypatch.setattr(run_build_exec, "run", run)
+    monkeypatch.setattr(
+        table_build_exec, "settle", lambda out_dir, lines, pending: settled.append(lines) or False
+    )
+    run_build_gates.main([])
+    (request,), (lines,) = asked, settled
+    assert request["gates"]["runes"] == {"qsPea": "r1"}
+    assert request["tables"]["reuse"]["lines"]["driver"] == "d1" and lines["driver"] == "d2"
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_run_whose_key_moved_settles_no_tables(monkeypatch, tmp_path, moved):
+    """The green is declined then, and so is the record the next build would reuse the tables on."""
+    _store, sources = _full_run_over(
+        monkeypatch, tmp_path, {RUNE: "r1"}, answer=_answered(pending={"files": {}})
+    )
+    monkeypatch.setattr(run_build, "table_reuse_lines", lambda *_args, **_named: {"spec": "dump"})
+    monkeypatch.setattr(run_build, "memo_structure_stamp", lambda spec: "s")
+    settled = []
+    monkeypatch.setattr(table_build_exec, "settle", lambda *args: settled.append(args) or True)
+    stubbed = run_build_exec.run
+
+    def run(*args, **named):
+        if moved:
+            sources.lines[RUNE] = "r2"
+        return stubbed(*args, **named)
+
+    monkeypatch.setattr(run_build_exec, "run", run)
+    run_build_gates.main([])
+    assert len(settled) == (0 if moved else 1)
+
+
 def test_the_stage_a_record_is_gone_before_the_run_starts(monkeypatch, tmp_path):
     """The run rewrites the tables and Senior-Regular.otf before it answers and may be killed at any point, so the record that vouches for them is deleted before it starts."""
     _store, stage_a = _vouched(monkeypatch, tmp_path)
