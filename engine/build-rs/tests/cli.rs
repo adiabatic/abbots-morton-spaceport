@@ -476,7 +476,7 @@ fn a_guard_that_cannot_answer_fails_only_where_formation_asks_it() {
         "sequence    config default\nsettled: \n"
     );
     let guard = format!(
-        "{spec}: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsIt.yaml:policy.prefer[0] vs qsIt.yaml:policy.prefer[1]"
+        "{spec}: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsIt.yaml:policy.prefer[0] vs qsIt.yaml:policy.prefer[1]; example window: qsMay qsIt qsMay; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
     );
     let formed = answer(&["explain", &spec, "E665:E670"]);
     assert!(
@@ -641,7 +641,7 @@ fn bad_input_exits_1_with_a_one_line_message() {
         ),
         (
             vec!["explain", &ambiguous, "E670:E665"],
-            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsIt.yaml:policy.prefer[0] vs qsIt.yaml:policy.prefer[1]".to_owned(),
+            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsIt.yaml:policy.prefer[0] vs qsIt.yaml:policy.prefer[1]; example window: qsIt qsMay; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one".to_owned(),
         ),
     ];
     for (line, message) in cases {

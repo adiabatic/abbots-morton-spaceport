@@ -2162,7 +2162,7 @@ mod tests {
                 location: located("joined", "default", "edge", ["qsMay", "qsPea", "edge", "edge"]),
                 projection: Projection::Actual,
                 bucket: "E-AMBIGUOUS".to_owned(),
-                message: "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea_qsTea.yaml:policy.prefer[0] vs qsPea_qsTea.yaml:policy.prefer[1]".to_owned(),
+                message: "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea_qsTea.yaml:policy.prefer[0] vs qsPea_qsTea.yaml:policy.prefer[1]; example window: qsPea_qsTea qsMay qsPea; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one".to_owned(),
             }
         );
         let requiring = stances(
@@ -2647,7 +2647,7 @@ mod tests {
                 location: located("joined", "default", "edge", ["qsMay", "qsPea", "edge", "edge"]),
                 projection: Projection::Expected,
                 bucket: "E-AMBIGUOUS".to_owned(),
-                message: "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsTea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[1]".to_owned(),
+                message: "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsTea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[1]; example window: qsPea_qsTea qsMay qsPea; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one".to_owned(),
             }
         );
     }

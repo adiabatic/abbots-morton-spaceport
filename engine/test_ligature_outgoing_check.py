@@ -441,7 +441,7 @@ def test_a_refusal_outside_unreachable_fails_the_check():
         _checked(spec, raw)
     assert (
         str(error.value)
-        == "AB.stances.joined.outgoing: refused as authored under default; left=edge, right=[C A edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: AB.yaml:policy.prefer[0] vs AB.yaml:policy.prefer[1]"
+        == "AB.stances.joined.outgoing: refused as authored under default; left=edge, right=[C A edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: AB.yaml:policy.prefer[0] vs AB.yaml:policy.prefer[1]; example window: AB C A; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
     )
     assert error.value.bucket == "E-AMBIGUOUS"
 
@@ -453,7 +453,7 @@ def test_a_refusal_with_the_sources_stroke_names_that_settlement():
         _checked(spec, raw)
     assert (
         str(error.value)
-        == "AB.stances.joined.outgoing: refused with B.hook's outgoing stroke under default; left=edge, right=[C A edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: B.yaml:policy.prefer[0] vs B.yaml:policy.prefer[1]"
+        == "AB.stances.joined.outgoing: refused with B.hook's outgoing stroke under default; left=edge, right=[C A edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: B.yaml:policy.prefer[0] vs B.yaml:policy.prefer[1]; example window: AB C A; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
     )
     assert error.value.bucket == "E-AMBIGUOUS"
 
@@ -572,7 +572,7 @@ class TestTheRealAlphabet:
             _checked(spec, raws)
         assert (
             str(error.value)
-            == "qsDay_qsEat.stances.half.outgoing: refused as authored under default; left=edge, right=[qsMay qsAh edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: glyph_data/runes/qsDay_qsEat.yaml:policy.prefer[0] vs glyph_data/runes/qsDay_qsEat.yaml:policy.prefer[1]"
+            == "qsDay_qsEat.stances.half.outgoing: refused as authored under default; left=edge, right=[qsMay qsAh edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: glyph_data/runes/qsDay_qsEat.yaml:policy.prefer[0] vs glyph_data/runes/qsDay_qsEat.yaml:policy.prefer[1]; example window: qsDay_qsEat qsMay qsAh; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
         )
         assert error.value.bucket == "E-AMBIGUOUS"
 
@@ -584,7 +584,7 @@ class TestTheRealAlphabet:
             _checked(spec, raws)
         assert (
             str(error.value)
-            == "qsDay_qsEat.stances.full.outgoing: refused with qsEat.sole's outgoing stroke under default; left=edge, right=[qsMay qsAh edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: glyph_data/runes/qsEat.yaml:policy.prefer[0] vs glyph_data/runes/qsEat.yaml:policy.prefer[1]"
+            == "qsDay_qsEat.stances.full.outgoing: refused with qsEat.sole's outgoing stroke under default; left=edge, right=[qsMay qsAh edge edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: glyph_data/runes/qsEat.yaml:policy.prefer[0] vs glyph_data/runes/qsEat.yaml:policy.prefer[1]; example window: qsDay_qsEat qsMay qsAh; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
         )
         assert error.value.bucket == "E-AMBIGUOUS"
 

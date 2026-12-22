@@ -908,7 +908,7 @@ fn a_guard_that_cannot_answer_fails_the_inventory_before_any_text_settles() {
     assert_eq!(
         text(&output.stderr),
         format!(
-            "ams-build: {spec}: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsIt.yaml:policy.prefer[0] vs qsIt.yaml:policy.prefer[1]\n"
+            "ams-build: {spec}: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsIt.yaml:policy.prefer[0] vs qsIt.yaml:policy.prefer[1]; example window: qsMay qsIt qsMay qsMay; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one\n"
         )
     );
     let output = run.run("world-context", &[]);

@@ -785,6 +785,57 @@ impl<'i> Applicable<'i> {
     }
 }
 
+/// The window a prefer stage runs over, as its errors describe it: the letter and the candidates it chose among when the stage began.
+struct PreferWindow<'w> {
+    rune_name: Sym,
+    survivors: &'w [Candidate],
+    left: &'w LeftContext,
+    slots: Slots,
+}
+
+/// Append to `resolves` each record of `found` it does not hold.
+fn add_missing<'i>(resolves: &mut Vec<&'i PolicyRecord>, found: &[&'i PolicyRecord]) {
+    for &resolve in found {
+        if !resolves.iter().any(|&known| std::ptr::eq(known, resolve)) {
+            resolves.push(resolve);
+        }
+    }
+}
+
+/// Whether some cell of `open` is favored by every record of `among`.
+fn share_a_cell(applicable: &[Applicable<'_>], among: &[usize], open: &[Candidate]) -> bool {
+    open.iter().any(|candidate| {
+        among
+            .iter()
+            .all(|&position| applicable[position].favored.contains(candidate))
+    })
+}
+
+/// The records of `among` that take part in a clash: none when some cell of `open` is favored by all of them, and otherwise every record that belongs to some smallest set of them leaving no cell. A record belongs to one exactly when it refuses some open cell and shares no cell with the records that favor that one, taken together: those and it leave nothing, and without it they leave that cell.
+fn clashing(applicable: &[Applicable<'_>], among: &[usize], open: &[Candidate]) -> Vec<usize> {
+    if share_a_cell(applicable, among, open) {
+        return Vec::new();
+    }
+    among
+        .iter()
+        .copied()
+        .filter(|&position| {
+            open.iter().any(|cell| {
+                if applicable[position].favored.contains(cell) {
+                    return false;
+                }
+                let mut others: Vec<usize> = among
+                    .iter()
+                    .copied()
+                    .filter(|&other| applicable[other].favored.contains(cell))
+                    .collect();
+                others.push(position);
+                !share_a_cell(applicable, &others, open)
+            })
+        })
+        .collect()
+}
+
 /// The index of one distinct fired delta in the engine's delta pool, stored in a memoized window, enumeration, prospect or closure entry in place of the delta. A configuration's memoized windows far outnumber the distinct deltas they journal (issue #165), so four bytes per entry replace a boxed slice that many other entries repeat. [`DeltaId::at`] and [`DeltaId::index`] are the only conversions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct DeltaId(u32);
@@ -3695,11 +3746,20 @@ impl<'i> Engine<'i> {
         )
     }
 
-    /// One prefer stage, absolute or yielding, over the records of both junction positions, most specific first, narrowing `survivors` in place.
+    /// One prefer stage, absolute or yielding, over the records of both junction positions, narrowing `survivors` in place.
     ///
-    /// Records are gathered in declaration order, our own rune's at the current position before the follower's at its position, then sorted by how many other applicable records outrank them, so the narrowest applies first. At a doubled letter the follower is our own rune, and its records are gathered a second time at the follower's position, where [`Engine::prefer_favors`] evaluates them one position over as it does any follower's. A record whose favored set does not overlap the survivors is kept out, by the applied records that share no favorite with it or, where it shares one with each, by several together. Two records of one position that keep each other out are settled by specificity, and raise E-AMBIGUOUS where it leaves their order open, unless a record of that position that outranks the one kept out keeps it out too. Specificity never settles a conflict between two positions, because their records compare their conditions in different frames, the follower's one position over: such a pair needs a `resolve:` that names it, and without one it raises E-INCOMPARABLE. Records that keep one out only together ([`Engine::joint_causes`]) need one resolve between them.
+    /// Our own rune's records are gathered at the current position and the follower's at its position. At a doubled letter the follower is our own rune, and its records are gathered a second time at the follower's position, where [`Engine::prefer_favors`] evaluates them one position over as it does any follower's.
     ///
-    /// A resolve overrides the two records it settles, for good, and no other record: its pick narrows the stage's whole survivor set, and every other applied record that favors some of what the picks admit applies again over it. A record that shares no favorite with an overridden record collides with it all the same, so the order the records are written in does not decide which collisions are found. Resolves whose picks share no candidate raise E-INCOMPARABLE.
+    /// The stage runs in rounds. Each round judges sets of records against the cells open when it begins, so the order records are written in decides no outcome, no refusal and no kind of error. The first round's open cells are the survivors.
+    ///
+    /// 1. A record is in play when no resolve has overridden it and it favors some open cell.
+    /// 2. Within one letter, from the narrowest on, a record in play is set aside when it and the narrower records in force of its letter share no open cell, whether one of them keeps it out or several do together. Every other record in play is in force. Where the records in force of one letter share no open cell, specificity leaves their order open and the window is E-AMBIGUOUS, in the round where it stands and before any resolve of that round applies.
+    /// 3. Specificity never settles a conflict between two positions, because their records compare their conditions in different frames, the follower's one position over. Two records in force, one of each letter, disagree when they share no open cell. Every such pair needs a `resolve:` that names it ([`Engine::apply_resolution`]), and one pair without one makes the window E-INCOMPARABLE.
+    /// 4. Where no pair disagrees and the records in force still share no open cell, every resolve that names a pair of the records taking part ([`clashing`]) applies, and the window is E-INCOMPARABLE when there is none.
+    ///
+    /// The resolves of a round override the records of the pairs they settle, for good, and the cells all their picks admit are the ones open in the next round, where a record comes back into force when what set it aside was overridden. An overridden record, or one that favors none of the open cells, has no further say. Resolves that pick differently for one pair, a pick that names no survivor, and picks that leave no open cell raise E-INCOMPARABLE. Every round overrides at least two records, so the rounds end, on the open cells that every record in force favors.
+    ///
+    /// A record counts as fired when it had a say in the outcome: it refused a cell open in the last round, it set another record aside, or it is one of the two a resolve settled. A stage that is refused has no outcome, so none of its records count.
     #[allow(clippy::too_many_arguments)]
     fn apply_prefers(
         &mut self,
@@ -3796,409 +3856,416 @@ impl<'i> Engine<'i> {
             .map(|entry| &self.match_sets[&set_key(entry)])
             .collect();
         let mut outranked_by: Vec<usize> = Vec::with_capacity(applicable.len());
+        // For each record, the narrower records of its own letter.
+        let mut narrower: Vec<Vec<usize>> = Vec::with_capacity(applicable.len());
         for (position, own) in sets.iter().enumerate() {
             let mut beaten = 0;
+            let mut within = Vec::new();
             for (other_position, other) in sets.iter().enumerate() {
                 if other_position != position
                     && specificity::compare_match_sets(other, own)
                         == specificity::Ordering::AOutranks
                 {
                     beaten += 1;
+                    if applicable[other_position].at == applicable[position].at {
+                        within.push(other_position);
+                    }
                 }
             }
             outranked_by.push(beaten);
+            narrower.push(within);
         }
+        // Every record comes after the ones narrower than it, because whatever outranks those outranks it too.
         let mut ordered: Vec<usize> = (0..applicable.len()).collect();
         ordered.sort_by_key(|position| outranked_by[*position]);
 
-        let mut current = self.take_cells();
-        current.extend_from_slice(survivors);
-        // The records still to read, the next one last.
-        let mut pending = ordered;
-        pending.reverse();
-        // Every record that has taken part: the ones that applied and the ones a resolve overrode.
-        let mut read: Vec<usize> = Vec::new();
-        // The ones among them that narrow `current`.
-        let mut standing: Vec<usize> = Vec::new();
+        let window = PreferWindow {
+            rune_name,
+            survivors,
+            left,
+            slots,
+        };
+        let mut open = self.take_cells();
+        open.extend_from_slice(survivors);
+        let mut overridden = vec![false; applicable.len()];
         let mut resolves: Vec<&'i PolicyRecord> = Vec::new();
-        let mut picked: Option<Vec<Candidate>> = None;
-        while let Some(position) = pending.pop() {
-            let entry = &applicable[position];
-            let held = entry.owned();
-            let applies = entry.meets(&current);
-            // While no resolve has overridden anything, a record that applies meets every record that has.
-            let disjoint: Vec<usize> = if applies && picked.is_none() {
-                Vec::new()
-            } else {
-                read.iter()
+        let in_force = loop {
+            let mut in_force: Vec<usize> = Vec::with_capacity(ordered.len());
+            // Each record set aside this round, last in the list of the records in force it was weighed with.
+            let mut kept_out: Vec<Vec<usize>> = Vec::new();
+            for &position in &ordered {
+                if overridden[position] || !applicable[position].meets(&open) {
+                    continue;
+                }
+                let mut keepers: Vec<usize> = in_force
+                    .iter()
                     .copied()
-                    .filter(|&other| !applicable[other].meets(&entry.favored))
-                    .collect()
-            };
-            let mut ambiguous = None;
-            let mut outranked = false;
-            for &other in &disjoint {
-                let stands = standing.contains(&other);
-                let other = applicable[other].owned();
-                if other.at != held.at {
-                    continue;
-                }
-                match Self::rank(index, other, held)? {
-                    specificity::Ordering::AOutranks => outranked |= stands,
-                    specificity::Ordering::BOutranks => {}
-                    specificity::Ordering::Equal | specificity::Ordering::Incomparable => {
-                        ambiguous = ambiguous.or(Some(other));
+                    .filter(|other| narrower[position].contains(other))
+                    .collect();
+                if !keepers.is_empty() {
+                    keepers.push(position);
+                    if !share_a_cell(&applicable, &keepers, &open) {
+                        kept_out.push(keepers);
+                        continue;
                     }
                 }
+                in_force.push(position);
             }
-            if let Some(other) = ambiguous
-                && !outranked
-            {
-                return Err(Self::ambiguous(index, rune_name, other, held));
-            }
-            let crossing: Vec<usize> = disjoint
-                .iter()
-                .copied()
-                .filter(|&other| applicable[other].at != held.at)
-                .collect();
-            if applies && crossing.is_empty() {
-                current.retain(|candidate| entry.favored.contains(candidate));
-                standing.push(position);
-                if !read.contains(&position) {
-                    read.push(position);
-                    self.record_fired(held.record.provenance.as_ref());
-                    notes.push(|| {
-                        format!("prefer applied: {}", gathered_text(index, rune_name, held))
-                    });
-                }
-                continue;
-            }
-            // Each record that shares no favorite with the held one needs its own resolve. Records that keep it out only together need one between them.
-            let each = !crossing.is_empty();
-            let partners = if each {
-                crossing
-            } else if !disjoint.is_empty()
-                || picked.as_ref().is_some_and(|picked| !entry.meets(picked))
-            {
-                continue;
-            } else {
-                let mut unranked = None;
-                for &other in &standing {
-                    let previous = applicable[other].owned();
-                    if Self::unranked(index, previous, held)? {
-                        if previous.at == held.at {
-                            return Err(Self::ambiguous(index, rune_name, previous, held));
-                        }
-                        unranked = Some(other);
-                        break;
-                    }
-                }
-                match unranked {
-                    Some(other) => vec![other],
-                    None => Self::joint_causes(
-                        &applicable,
-                        &standing,
-                        position,
-                        picked.as_deref().unwrap_or(survivors),
-                    ),
-                }
-            };
-            let Some(&first) = partners.first() else {
-                continue;
-            };
-            let mut overridden: Vec<usize> = Vec::new();
-            let mut unresolved = None;
-            for &partner in &partners {
-                let Some((resolve, admitted)) = self.apply_resolution(
-                    applicable[partner].owned(),
-                    held,
-                    survivors,
-                    left,
-                    slots,
-                )?
-                else {
-                    unresolved = unresolved.or(Some(partner));
-                    continue;
-                };
-                overridden.push(partner);
-                if !resolves.iter().any(|&known| std::ptr::eq(known, resolve)) {
-                    resolves.push(resolve);
-                    self.record_fired(resolve.provenance.as_ref());
-                    notes.push(|| {
-                        format!(
-                            "resolve applied: {}",
-                            provenance_text(index, resolve.provenance.as_ref())
-                        )
-                    });
-                }
-                let narrowed: Vec<Candidate> = match &picked {
-                    Some(earlier) => admitted
+            for at in [Position::Current, Position::Follower] {
+                let one_letter: Vec<usize> = in_force
+                    .iter()
+                    .copied()
+                    .filter(|&position| applicable[position].at == at)
+                    .collect();
+                let clash = clashing(&applicable, &one_letter, &open);
+                if !clash.is_empty() {
+                    let mut records: Vec<usize> = clash;
+                    records.sort_unstable();
+                    let records: Vec<OwnedRecord<'i>> = records
                         .into_iter()
-                        .filter(|candidate| earlier.contains(candidate))
-                        .collect(),
-                    None => admitted,
-                };
-                if narrowed.is_empty() {
-                    return Err(Self::conflicting_resolves(index, &resolves));
-                }
-                picked = Some(narrowed);
-                if !each {
-                    break;
+                        .map(|position| applicable[position].owned())
+                        .collect();
+                    return Err(self.ambiguous(&records, &window));
                 }
             }
-            if overridden.is_empty() || (each && unresolved.is_some()) {
+            let across = |among: &[usize], disagreeing: bool| {
+                let mut pairs: Vec<(usize, usize)> = Vec::new();
+                for &own in among {
+                    for &theirs in among {
+                        if applicable[own].at == Position::Current
+                            && applicable[theirs].at == Position::Follower
+                            && !(disagreeing && share_a_cell(&applicable, &[own, theirs], &open))
+                        {
+                            pairs.push((own, theirs));
+                        }
+                    }
+                }
+                pairs.sort_unstable();
+                pairs
+            };
+            let mut pairs = across(&in_force, true);
+            let jointly = pairs.is_empty();
+            if jointly {
+                let clash = clashing(&applicable, &in_force, &open);
+                if clash.is_empty() {
+                    break in_force;
+                }
+                pairs = across(&clash, false);
+            }
+            let mut unresolved: Vec<(OwnedRecord<'i>, OwnedRecord<'i>)> = Vec::new();
+            let mut settled: Vec<(usize, usize, Vec<&'i PolicyRecord>)> = Vec::new();
+            for (own, theirs) in pairs {
+                let (a, b) = (applicable[own].owned(), applicable[theirs].owned());
+                let found = self.apply_resolution(a, b, left, slots)?;
+                if found.is_empty() {
+                    unresolved.push((a, b));
+                } else {
+                    settled.push((own, theirs, found));
+                }
+            }
+            if settled.is_empty() || (!jointly && !unresolved.is_empty()) {
                 return Err(SettleError::Incomparable(self.incomparable_message(
-                    applicable[unresolved.unwrap_or(first)].owned(),
-                    held,
-                    rune_name,
-                    survivors,
-                    left,
-                    slots,
+                    &unresolved,
+                    jointly,
+                    &window,
                 )));
             }
-            read.push(position);
-            let admitted = picked.as_deref().expect("a resolve picked");
-            current.clear();
-            current.extend_from_slice(admitted);
-            // The records no resolve overrode are read again over what the picks admit, in the order they applied. Every resolve overrides the held record for good, so the stage ends.
-            let again: Vec<usize> = standing
-                .drain(..)
-                .filter(|other| !overridden.contains(other) && applicable[*other].meets(admitted))
+            // The checks run over the whole round before any resolve applies, so which one fails does not hang on the order of the pairs.
+            let mut disputed: Vec<&'i PolicyRecord> = Vec::new();
+            for (_, _, found) in &settled {
+                let agreed: HashSet<_> = found
+                    .iter()
+                    .filter_map(|resolve| resolve.pick.as_ref())
+                    .map(|pick| sorted_pick_items(index, pick))
+                    .collect();
+                if agreed.len() > 1 {
+                    add_missing(&mut disputed, found);
+                }
+            }
+            if !disputed.is_empty() {
+                return Err(self.conflicting_resolves(&disputed, &window));
+            }
+            let newly = resolves.len();
+            for (_, _, found) in &settled {
+                add_missing(&mut resolves, &found[..1]);
+            }
+            let empty: Vec<&'i PolicyRecord> = resolves[newly..]
+                .iter()
+                .copied()
+                .filter(|resolve| {
+                    !survivors
+                        .iter()
+                        .any(|candidate| resolve_admits(vocab, resolve, candidate))
+                })
                 .collect();
-            pending.extend(again.into_iter().rev());
+            if !empty.is_empty() {
+                return Err(self.empty_picks(&empty, &window));
+            }
+            for (own, theirs, _) in settled {
+                for position in [own, theirs] {
+                    if !overridden[position] {
+                        overridden[position] = true;
+                        let held = applicable[position].owned();
+                        self.record_fired(held.record.provenance.as_ref());
+                        notes.push(|| {
+                            format!(
+                                "prefer overridden: {}",
+                                gathered_text(index, rune_name, held)
+                            )
+                        });
+                    }
+                }
+            }
+            for mut weighed in kept_out {
+                let clash = clashing(&applicable, &weighed, &open);
+                weighed.pop();
+                for keeper in weighed.into_iter().filter(|keeper| clash.contains(keeper)) {
+                    self.record_fired(applicable[keeper].record.provenance.as_ref());
+                }
+            }
+            for &resolve in &resolves[newly..] {
+                self.record_fired(resolve.provenance.as_ref());
+                notes.push(|| {
+                    format!(
+                        "resolve applied: {}",
+                        provenance_text(index, resolve.provenance.as_ref())
+                    )
+                });
+            }
+            open.retain(|candidate| {
+                resolves[newly..]
+                    .iter()
+                    .all(|resolve| resolve_admits(vocab, resolve, candidate))
+            });
+            if open.is_empty() {
+                return Err(self.conflicting_resolves(&resolves, &window));
+            }
+        };
+        let narrowing: Vec<usize> = in_force
+            .into_iter()
+            .filter(|&position| {
+                let favored = &applicable[position].favored;
+                open.iter().any(|candidate| !favored.contains(candidate))
+            })
+            .collect();
+        for position in narrowing {
+            let entry = &applicable[position];
+            open.retain(|candidate| entry.favored.contains(candidate));
+            let held = entry.owned();
+            self.record_fired(held.record.provenance.as_ref());
+            notes.push(|| format!("prefer applied: {}", gathered_text(index, rune_name, held)));
         }
-        std::mem::swap(survivors, &mut current);
-        self.give_cells(current);
+        std::mem::swap(survivors, &mut open);
+        self.give_cells(open);
         for entry in applicable {
             self.give_cells(entry.favored);
         }
         Ok(())
     }
 
-    fn rank(
-        index: &SpecIndex,
-        a: OwnedRecord<'i>,
-        b: OwnedRecord<'i>,
-    ) -> Result<specificity::Ordering, SettleError> {
-        specificity::outranks(index, a.record, b.record, Some(a.owner), Some(b.owner))
-    }
-
-    /// Whether specificity leaves two records' order open: their conditions are equal, or overlap without nesting.
-    fn unranked(
-        index: &SpecIndex,
-        a: OwnedRecord<'i>,
-        b: OwnedRecord<'i>,
-    ) -> Result<bool, SettleError> {
-        Ok(matches!(
-            Self::rank(index, a, b)?,
-            specificity::Ordering::Equal | specificity::Ordering::Incomparable
-        ))
-    }
-
-    /// The E-AMBIGUOUS error for two records gathered at one junction position.
-    fn ambiguous(
-        index: &SpecIndex,
-        rune_name: Sym,
-        previous: OwnedRecord<'i>,
-        held: OwnedRecord<'i>,
-    ) -> SettleError {
+    /// The E-AMBIGUOUS error for the records of one letter that leave no cell between them.
+    fn ambiguous(&self, records: &[OwnedRecord<'i>], window: &PreferWindow<'_>) -> SettleError {
+        let index = self.index();
+        let described: Vec<String> = records
+            .iter()
+            .map(|record| gathered_text(index, window.rune_name, *record))
+            .collect();
         SettleError::Ambiguous(format!(
-            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: {} vs {}",
-            gathered_text(index, rune_name, previous),
-            gathered_text(index, rune_name, held)
+            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: {}; example window: {}; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one",
+            described.join(" vs "),
+            self.example_window(window)
         ))
     }
 
-    /// The error for resolves whose picks leave no candidate between them.
-    fn conflicting_resolves(index: &SpecIndex, resolves: &[&PolicyRecord]) -> SettleError {
+    /// The error for resolves that cannot all hold: two that settle one pair of prefers with different picks, or several whose picks leave no candidate between them.
+    fn conflicting_resolves(
+        &self,
+        resolves: &[&PolicyRecord],
+        window: &PreferWindow<'_>,
+    ) -> SettleError {
+        let index = self.index();
         let described: Vec<String> = resolves
             .iter()
             .map(|resolve| provenance_text(index, resolve.provenance.as_ref()))
             .collect();
         SettleError::Incomparable(format!(
-            "E-INCOMPARABLE: conflicting resolve records match one window: {}",
-            described.join("; ")
+            "E-INCOMPARABLE: conflicting resolve records match one window: {}.\n  example window: {}\n  candidates on {}: {}\n  their picks must leave one of these in common, and two resolves for one pair of prefers must pick alike: narrow one resolve's when:, or change a pick:",
+            described.join("; "),
+            self.example_window(window),
+            index.resolve(index.bare(window.rune_name)),
+            self.described_cells(window.survivors),
         ))
     }
 
-    /// The records gathered at the other junction position that keep the record at `held` from narrowing the survivors only together with others: each of `standing` shares a favorite with it, and the candidates among `admitted` they all favor, of which there is at least one, miss its favorites. Such a skip is a conflict between the two positions, which needs a `resolve:` whatever the records' specificity, a doubled letter's records at the two positions included.
-    fn joint_causes(
-        applicable: &[Applicable<'i>],
-        standing: &[usize],
-        held: usize,
-        admitted: &[Candidate],
-    ) -> Vec<usize> {
-        let favored = &applicable[held].favored;
-        let mut common = admitted
+    /// The error for resolves whose own picks name no candidate of the window.
+    fn empty_picks(&self, resolves: &[&PolicyRecord], window: &PreferWindow<'_>) -> SettleError {
+        let index = self.index();
+        let described: Vec<String> = resolves
             .iter()
-            .filter(|candidate| {
-                standing
-                    .iter()
-                    .all(|&other| applicable[other].favored.contains(*candidate))
-            })
-            .peekable();
-        if common.peek().is_none() || common.any(|candidate| favored.contains(candidate)) {
-            return Vec::new();
-        }
-        standing
-            .iter()
-            .copied()
-            .filter(|&other| applicable[other].at != applicable[held].at)
-            .collect()
+            .map(|resolve| provenance_text(index, resolve.provenance.as_ref()))
+            .collect();
+        SettleError::Incomparable(format!(
+            "E-INCOMPARABLE: resolve {} matched but its pick admits no surviving candidate.\n  example window: {}\n  candidates on {}: {}\n  narrow the resolve's when:, or change its pick: to one of these",
+            described.join(", and "),
+            self.example_window(window),
+            index.resolve(index.bare(window.rune_name)),
+            self.described_cells(window.survivors),
+        ))
     }
 
-    /// The resolution against a named record: a conflict between the prefers of two positions resolves without an error when a `resolve:` on either record's rune names the other record in `against:` and its own `when:` does not definitely refuse this window. Unknown deep slots count as matching, as they do for refusals and unlocks. Every resolve's `when:` reads the current letter's window, and its `pick:` constrains the current letter's cell.
+    /// Every resolve that settles the conflict between `own`, a prefer the current position gathered, and `theirs`, one the follower's position gathered: a `resolve:` on either record's rune that names the other record in `against:`, whose own `when:` does not definitely refuse this window. Unknown deep slots count as matching, as they do for refusals and unlocks. Every resolve's `when:` reads the current letter's window and its `pick:` constrains the current letter's cell.
     ///
     /// At a doubled letter both records are one rune's, or, over the every-set spec, those of two copies of one letter, which its rune file writes as one rune's. Only the current position's holds the resolve then: its `against:` names its own letter and the record the follower's position gathered, so it never matches a record at its own position.
-    ///
-    /// The `pick:` pattern filters the stage's whole survivor set, not the narrowed list, because the resolve overrides both colliding records; [`Engine::apply_prefers`] then applies the other records again over what it admits, and adds the resolve returned here to the fired set and the notes, so explain output and the dead-policy check both see it. `None` means no resolve covers this conflict, which makes the collision E-INCOMPARABLE. Two matching resolves with different picks, and a pick that admits no survivor, raise E-INCOMPARABLE themselves.
     fn apply_resolution(
-        &mut self,
-        a: OwnedRecord<'i>,
-        b: OwnedRecord<'i>,
-        survivors: &[Candidate],
+        &self,
+        own: OwnedRecord<'i>,
+        theirs: OwnedRecord<'i>,
         left: &LeftContext,
         slots: Slots,
-    ) -> Result<Option<(&'i PolicyRecord, Vec<Candidate>)>, SettleError> {
+    ) -> Result<Vec<&'i PolicyRecord>, SettleError> {
         let index = self.index();
-        let vocab = index.vocab();
-        let mut matches: Vec<OwnedRecord<'i>> = Vec::new();
-        for (holder, other) in [(a, b), (b, a)] {
-            if index.bare(holder.owner) == index.bare(other.owner)
-                && (holder.at, other.at) != (Position::Current, Position::Follower)
+        let mut matches: Vec<&'i PolicyRecord> = Vec::new();
+        for (holder, other) in [(own, theirs), (theirs, own)] {
+            if index.bare(holder.owner) == index.bare(other.owner) && holder.at != Position::Current
             {
                 continue;
             }
             let Some(holder_rune) = index.rune(holder.owner) else {
                 continue;
             };
-            for resolution in &holder_rune.policy.resolve {
+            for resolve in &holder_rune.policy.resolve {
                 let (Some((target_name, target_id)), Some(_)) =
-                    (resolution.against, resolution.pick.as_ref())
+                    (resolve.against, resolve.pick.as_ref())
                 else {
                     continue;
                 };
-                if target_name != other.owner {
+                if target_name != other.owner
+                    || (target_id.is_some() && target_id != other.record.id)
+                {
                     continue;
                 }
-                if target_id.is_some() && target_id != other.record.id {
-                    continue;
+                let verdict =
+                    self.when_matches(Some(holder.owner), &resolve.when, left, None, None, slots)?;
+                if verdict != Some(false) {
+                    matches.push(resolve);
                 }
-                let verdict = self.when_matches(
-                    Some(holder.owner),
-                    &resolution.when,
-                    left,
-                    None,
-                    None,
-                    slots,
-                )?;
-                if verdict == Some(false) {
-                    continue;
-                }
-                matches.push(OwnedRecord {
-                    owner: holder.owner,
-                    record: resolution,
-                    at: holder.at,
-                });
             }
         }
-        if matches.is_empty() {
-            return Ok(None);
-        }
-        let picks: HashSet<Vec<(&str, &str)>> = matches
-            .iter()
-            .filter_map(|entry| entry.record.pick.as_ref())
-            .map(|pick| sorted_pick_items(index, pick))
-            .collect();
-        if picks.len() > 1 {
-            let resolves: Vec<&PolicyRecord> = matches.iter().map(|entry| entry.record).collect();
-            return Err(Self::conflicting_resolves(index, &resolves));
-        }
-        let chosen = matches[0].record;
-        let pick = chosen
-            .pick
-            .as_ref()
-            .expect("a resolve reaches the matches only with a pick");
-        let picked: Vec<Candidate> = survivors
-            .iter()
-            .copied()
-            .filter(|candidate| resolve_pick_matches(vocab, pick, candidate))
-            .collect();
-        if picked.is_empty() {
-            return Err(SettleError::Incomparable(format!(
-                "E-INCOMPARABLE: resolve {} matched but its pick admits no surviving candidate",
-                provenance_text(index, chosen.provenance.as_ref())
-            )));
-        }
-        Ok(Some((chosen, picked)))
+        Ok(matches)
     }
 
-    /// The E-INCOMPARABLE message: the two records as [`gathered_text`] writes them, an example window written in rune names, over the every-set spec the letters' own names with the sets that are on after them ([`every_set::sets_note`]), the candidates they conflicted over, and a paste-ready `resolve:` record for the rune that owns the window, whose `against:` names the record the follower's position gathered (at a doubled letter, one of the window rune's own), whichever of the two applied first. Where the two records' pointers can name one file, the header marks that record with its position. All of it, the stub included, must stay as it is, because the author copies the stub into the rune's YAML. A record with no `id:` prints the instruction to give it one instead of an empty field.
-    ///
-    /// Three fields treat an empty string as absent, and all three empty values can occur in a dump: a rune named `""` is left out of the example window instead of adding a space, a height named `""` prints `none`, and a record whose `id:` is `""` prints the instruction to give it one. See [`text_or`].
-    fn incomparable_message(
-        &self,
-        a: OwnedRecord<'i>,
-        b: OwnedRecord<'i>,
-        rune_name: Sym,
-        survivors: &[Candidate],
-        left: &LeftContext,
-        right: Slots,
-    ) -> String {
+    /// The letter before, the current letter and the two after it, written in rune names, and over the every-set spec the sets that are on after them ([`every_set::sets_note`]). A rune named `""` is left out instead of adding a space.
+    fn example_window(&self, window: &PreferWindow<'_>) -> String {
         let index = self.index();
-        let vocab = index.vocab();
         let spelled = |rune: Sym| index.resolve(index.bare(rune));
-        let mut window: Vec<&str> = Vec::new();
-        if left.kind == TokenKind::Letter
-            && let Some(settled) = left.settled.as_ref()
+        let mut names: Vec<&str> = Vec::new();
+        if window.left.kind == TokenKind::Letter
+            && let Some(settled) = window.left.settled.as_ref()
         {
-            window.push(spelled(settled.cell.rune));
+            names.push(spelled(settled.cell.rune));
         }
-        let mut raw = vec![rune_name];
+        let mut raw = vec![window.rune_name];
         raw.extend(
-            [right.right1, right.right2]
+            [window.slots.right1, window.slots.right2]
                 .iter()
                 .filter_map(|token| token.rune()),
         );
-        window.extend(raw.iter().map(|rune| spelled(*rune)));
-        window.retain(|name| !name.is_empty());
+        names.extend(raw.iter().map(|rune| spelled(*rune)));
+        names.retain(|name| !name.is_empty());
         let sets =
             every_set::sets_note(index, &raw).map_or_else(String::new, |note| format!(" ({note})"));
-        let cells: Vec<String> = survivors
+        format!("{}{sets}", names.join(" "))
+    }
+
+    /// The candidates as the prefer stage's errors list them. A height named `""` prints `none`.
+    fn described_cells(&self, candidates: &[Candidate]) -> String {
+        let index = self.index();
+        let vocab = index.vocab();
+        let height = |state: Option<Sym>| text_or(index.resolve(vocab.height_state(state)), "none");
+        let cells: Vec<String> = candidates
             .iter()
             .map(|candidate| {
                 format!(
                     "({}, entry {}, exit {})",
                     index.resolve(candidate.stance),
-                    text_or(index.resolve(vocab.height_state(candidate.entry)), "none"),
-                    text_or(
-                        index.resolve(vocab.height_state(candidate.junction)),
-                        "none"
-                    )
+                    height(candidate.entry),
+                    height(candidate.junction)
                 )
             })
             .collect();
-        let other = if a.at == Position::Current { b } else { a };
-        let against_id = text_or(
-            other.record.id.map_or("", |id| index.resolve(id)),
-            "<give that record an id: first>",
-        );
+        cells.join(", ")
+    }
+
+    /// The E-INCOMPARABLE message for prefers of the two positions that disagree with no `resolve:` between them: each pair as [`gathered_text`] writes it, or, for records that leave no cell only together (`jointly`), all of them; an example window ([`Engine::example_window`]); the candidates they conflicted over; and a paste-ready `resolve:` for each pair, for the rune that owns the window, whose `against:` names the record the follower's position gathered (at a doubled letter, one of the window rune's own). One resolve covers every pair that shares that record, so each such record is printed once. Where two records' pointers can name one file, the header marks the follower's with its position. All of it, the stubs included, must stay as it is, because the author copies them into the rune's YAML. A record with no `id:`, or with an empty one, prints the instruction to give it one instead of an empty field.
+    fn incomparable_message(
+        &self,
+        pairs: &[(OwnedRecord<'i>, OwnedRecord<'i>)],
+        jointly: bool,
+        window: &PreferWindow<'_>,
+    ) -> String {
+        let index = self.index();
+        let spelled = |rune: Sym| index.resolve(index.bare(rune));
+        let text = |record: OwnedRecord<'i>| gathered_text(index, window.rune_name, record);
         let mut when_clause = String::new();
-        if let Some(follower) = right.right1.rune() {
+        if let Some(follower) = window.slots.right1.rune() {
             let mut inner = format!("family: {}", spelled(follower));
-            if let Some(second) = right.right2.rune() {
+            if let Some(second) = window.slots.right2.rune() {
                 inner.push_str(&format!(", then: {{family: {}}}", spelled(second)));
             }
             when_clause = format!("    when: {{right: {{{inner}}}}}\n");
         }
-        let rune_text = spelled(rune_name);
+        let rune_text = spelled(window.rune_name);
+        let mut own: Vec<OwnedRecord<'i>> = Vec::new();
+        let mut theirs: Vec<OwnedRecord<'i>> = Vec::new();
+        for &(a, b) in pairs {
+            for (side, record) in [(&mut own, a), (&mut theirs, b)] {
+                if !side
+                    .iter()
+                    .any(|known| std::ptr::eq(known.record, record.record))
+                {
+                    side.push(record);
+                }
+            }
+        }
+        let demands = if jointly {
+            let records: Vec<String> = own.iter().chain(&theirs).copied().map(text).collect();
+            format!(
+                "prefer records at two positions favor no cell in common, though any two of them do: {}",
+                records.join(", ")
+            )
+        } else {
+            let pairs: Vec<String> = pairs
+                .iter()
+                .map(|&(a, b)| format!("{} vs {}", text(a), text(b)))
+                .collect();
+            format!(
+                "prefer records at two positions demand different outcomes: {}",
+                pairs.join("; ")
+            )
+        };
+        let stubs: Vec<String> = theirs
+            .iter()
+            .map(|other| {
+                let id = text_or(
+                    other.record.id.map_or("", |id| index.resolve(id)),
+                    "<give that record an id: first>",
+                );
+                format!(
+                    "  - against: {{rune: {}, id: {id}}}\n{when_clause}    pick: {{exit: <the winning cell>}}\n    why: <author rationale, mandatory>",
+                    spelled(other.owner)
+                )
+            })
+            .collect();
+        let which = match (theirs.len() > 1, jointly) {
+            (false, _) => "",
+            (true, false) => ", every one of them",
+            (true, true) => ", any one of them",
+        };
         format!(
-            "E-INCOMPARABLE: prefer records at two positions demand different outcomes: {} vs {}.\n  example window: {}{sets}\n  conflicted candidates on {rune_text}: {}\n  paste-ready resolve for glyph_data/runes/{rune_text}.yaml policy.resolve:\n  - against: {{rune: {}, id: {against_id}}}\n{when_clause}    pick: {{exit: <the winning cell>}}\n    why: <author rationale, mandatory>",
-            gathered_text(index, rune_name, a),
-            gathered_text(index, rune_name, b),
-            window.join(" "),
-            cells.join(", "),
-            spelled(other.owner),
+            "E-INCOMPARABLE: {demands}.\n  example window: {}\n  conflicted candidates on {rune_text}: {}\n  paste-ready resolve for glyph_data/runes/{rune_text}.yaml policy.resolve{which}:\n{}",
+            self.example_window(window),
+            self.described_cells(window.survivors),
+            stubs.join("\n"),
         )
     }
 
@@ -5079,6 +5146,14 @@ fn cell_pattern_matches(vocab: &Vocab, pattern: &Table<Sym>, candidate: &Candida
         return false;
     }
     true
+}
+
+/// [`resolve_pick_matches`] on a resolve record's own pick. A resolve without one admits nothing, and never applies ([`Engine::apply_resolution`]).
+fn resolve_admits(vocab: &Vocab, resolve: &PolicyRecord, candidate: &Candidate) -> bool {
+    resolve
+        .pick
+        .as_ref()
+        .is_some_and(|pick| resolve_pick_matches(vocab, pick, candidate))
 }
 
 /// Whether a resolve's `pick:` admits this candidate: the stance when one is named, and the entry and exit keys read as a cell pattern. A pick that names only a stance imposes no cell pattern at all.
@@ -8718,7 +8793,7 @@ mod tests {
         assert_eq!(error.kind(), SettleErrorKind::Ambiguous);
         assert_eq!(
             error.message(),
-            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea.yaml:policy.prefer[0] vs qsPea.yaml:policy.prefer[1]"
+            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea.yaml:policy.prefer[0] vs qsPea.yaml:policy.prefer[1]; example window: qsPea qsTea qsMay; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
         );
 
         let doubled = doubled_pea_index(
@@ -8745,7 +8820,7 @@ mod tests {
         assert_eq!(error.kind(), SettleErrorKind::Ambiguous);
         assert_eq!(
             error.message(),
-            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea.yaml:policy.prefer[0] (at the follower's position) vs qsPea.yaml:policy.prefer[1] (at the follower's position)"
+            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea.yaml:policy.prefer[0] (at the follower's position) vs qsPea.yaml:policy.prefer[1] (at the follower's position); example window: qsPea qsPea; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
         );
     }
 
@@ -9034,17 +9109,22 @@ mod tests {
             },
         );
         let message = engine.incomparable_message(
-            prefer_of(pea, Position::Current),
-            prefer_of(empty, Position::Follower),
-            pea,
-            &survivors,
-            &left,
-            Slots::pair(
-                letter_token(&index, "qsPea"),
-                index
-                    .letter(empty)
-                    .expect("the fixture models the empty rune"),
-            ),
+            &[(
+                prefer_of(pea, Position::Current),
+                prefer_of(empty, Position::Follower),
+            )],
+            false,
+            &PreferWindow {
+                rune_name: pea,
+                survivors: &survivors,
+                left: &left,
+                slots: Slots::pair(
+                    letter_token(&index, "qsPea"),
+                    index
+                        .letter(empty)
+                        .expect("the fixture models the empty rune"),
+                ),
+            },
         );
         assert_eq!(
             message,
@@ -9084,7 +9164,8 @@ mod tests {
         assert_eq!(
             trace.notes,
             [
-                "prefer applied: qsPea.yaml:policy.prefer[0]",
+                "prefer overridden: qsPea.yaml:policy.prefer[0]",
+                "prefer overridden: qsTea.yaml:policy.prefer[0]",
                 "resolve applied: qsPea.yaml:policy.resolve[0]",
             ]
         );
@@ -9177,7 +9258,8 @@ mod tests {
         assert_eq!(
             trace.notes,
             [
-                "prefer applied: qsPea.yaml:policy.prefer[0]",
+                "prefer overridden: qsPea.yaml:policy.prefer[0]",
+                "prefer overridden: qsTea.yaml:policy.prefer[0]",
                 "resolve applied: qsTea.yaml:policy.resolve[0]",
             ]
         );
@@ -9465,7 +9547,7 @@ mod tests {
         assert_eq!(settled("full"), Err(SettleErrorKind::Incomparable));
     }
 
-    /// Two records of `qsPea` that demand different stances are ambiguous even where a resolve overrode one of them for `qsTea`'s record and its pick admits what the other favors. `first` outranks `bare`, so `bare` is read last, after the resolve.
+    /// Two records of `qsPea` that demand different stances are ambiguous even where a resolve of the pair one of them makes with `qsTea`'s record would take that one out and its pick admits what the other favors: the ambiguity is raised in the round where it stands, before that round's resolves apply.
     #[test]
     fn a_resolve_does_not_hide_an_ambiguity_between_one_letter_s_records() {
         let boundary = fixtures::condition(&[("is_token", "\"boundary\"")]);
@@ -9493,6 +9575,369 @@ mod tests {
             )),
             Err(SettleErrorKind::Ambiguous)
         );
+    }
+
+    /// `qsPea`'s absolute prefer number `at` for a stance, or for an exit at a height.
+    fn favoring(at: usize, stance: Option<&str>, exit: Option<&str>, when: &str) -> String {
+        let stance = stance.map(quoted);
+        let cell = exit.map(|height| fixtures::map(&[("exit", &quoted(height))]));
+        let mut fields = vec![("when", when)];
+        fields.extend(stance.as_deref().map(|stance| ("stance", stance)));
+        fields.extend(cell.as_deref().map(|cell| ("cell", cell)));
+        absolute_prefer("qsPea", at, &fields)
+    }
+
+    /// `qsTea`'s absolute prefer number `at` for being entered at a height: after any letter, or, narrower, after `qsPea`.
+    fn entered_at(at: usize, height: &str, after_pea: bool) -> String {
+        let cell = fixtures::map(&[("entry", &quoted(height))]);
+        let id = quoted(&format!("t{at}"));
+        let when = if after_pea {
+            pea_on("left")
+        } else {
+            fixtures::when(&[])
+        };
+        let fields = [("id", id.as_str()), ("cell", &cell), ("when", &when)];
+        absolute_prefer("qsTea", at, &fields)
+    }
+
+    /// `qsPea`'s resolve number `at` against the prefer of `qsTea`'s [`entered_at`] numbers `against`.
+    fn resolving(at: usize, against: usize, pick: &[(&str, &str)]) -> String {
+        let pick: Vec<(&str, String)> = pick
+            .iter()
+            .map(|&(field, value)| (field, quoted(value)))
+            .collect();
+        let pick: Vec<(&str, &str)> = pick
+            .iter()
+            .map(|(field, value)| (*field, value.as_str()))
+            .collect();
+        let against = fixtures::seq(&["\"qsTea\"", &quoted(&format!("t{against}"))]);
+        pointed_record(
+            "resolve",
+            "qsPea",
+            at,
+            &[("against", &against), ("pick", &fixtures::map(&pick))],
+        )
+    }
+
+    const BOTH: &[&str] = &["baseline", "x-height"];
+
+    fn cell(stance: &str, exit: Option<&str>) -> Result<(String, Option<String>), SettleErrorKind> {
+        Ok((stance.to_owned(), exit.map(str::to_owned)))
+    }
+
+    /// The error of `qsPea` before `qsTea` in a [`stances_spec`].
+    fn refusal_of(index: &SpecIndex) -> SettleError {
+        let mut engine = Engine::new(index, no_features());
+        settle_pea(&mut engine, Slots::pair(letter_token(index, "qsTea"), EDGE))
+            .expect_err("the window is refused")
+    }
+
+    /// The narrow record sets aside the one for the x-height. The resolve overrides it, and its pick leaves nothing the record for the x-height favors, so that one has no say when it comes back, and the record for `b` chooses the stance. The order the file has them in decides nothing.
+    #[test]
+    fn a_record_the_pick_leaves_nothing_for_has_no_say_when_it_comes_back() {
+        let wide = before(&["qsTea", "qsMay"]);
+        let narrow = {
+            let low = fixtures::map(&[("exit", "\"baseline\"")]);
+            let when = before(&["qsTea"]);
+            absolute_prefer(
+                "qsPea",
+                2,
+                &[("stance", "\"b\""), ("cell", &low), ("when", &when)],
+            )
+        };
+        let prefers = [
+            favoring(0, Some("b"), None, &wide),
+            favoring(1, None, Some("x-height"), &wide),
+            narrow,
+            favoring(3, Some("b"), None, &before(&["qsTea"])),
+        ];
+        let prefers = prefers.each_ref().map(String::as_str);
+        assert_eq!(
+            settled_in_any_order(&prefers, &|prefers| stances_spec(
+                &[("a", &["baseline"]), ("b", BOTH)],
+                "a",
+                [
+                    prefers,
+                    &[&entered_at(0, "x-height", false)],
+                    &[&resolving(0, 0, &[("exit", "baseline")])],
+                ]
+            )),
+            cell("b", Some("baseline"))
+        );
+    }
+
+    /// Two broad records agree and two narrow ones agree, and only the narrow ones together keep the last broad one out: it is set aside, whichever broad record is written first, and clashes with nothing.
+    #[test]
+    fn narrower_records_that_keep_one_out_together_set_it_aside() {
+        let wide = before(&["qsTea", "qsMay"]);
+        let narrow = before(&["qsTea"]);
+        let none = fixtures::map(&[("exit", "\"none\"")]);
+        let unjoined = absolute_prefer(
+            "qsPea",
+            3,
+            &[("stance", "\"a\""), ("cell", &none), ("when", &wide)],
+        );
+        let prefers = [
+            favoring(0, Some("a"), None, &narrow),
+            favoring(1, None, Some("baseline"), &narrow),
+            favoring(2, Some("a"), None, &wide),
+            unjoined,
+        ];
+        let prefers = prefers.each_ref().map(String::as_str);
+        assert_eq!(
+            settled_in_any_order(&prefers, &|prefers| stances_spec(
+                &[("b", BOTH), ("a", BOTH)],
+                "b",
+                [prefers, &[], &[]]
+            )),
+            cell("a", Some("baseline"))
+        );
+    }
+
+    /// A record its own letter's narrower one sets aside takes no part in a conflict with the other letter: `qsTea`'s exception agrees with `qsPea`, so nothing needs a resolve. The same holds with the two letters' parts exchanged. Where a resolve overrides the exception, the record it had set aside chooses among the cells the pick leaves.
+    #[test]
+    fn a_set_aside_record_needs_no_resolve_and_comes_back_when_its_exception_is_overridden() {
+        let wide = before(&["qsTea", "qsMay"]);
+        let narrow = before(&["qsTea"]);
+        let stances = [("full", BOTH), ("half", BOTH)];
+        let settle = |prefers: &[&str], theirs: &[&str], resolves: &[&str]| {
+            settled_in_any_order(prefers, &|prefers| {
+                stances_spec(&stances, "full", [prefers, theirs, resolves])
+            })
+        };
+        let general = entered_at(0, "x-height", false);
+        let exception = entered_at(1, "baseline", true);
+        let low = favoring(0, None, Some("baseline"), &wide);
+        let high = favoring(1, None, Some("x-height"), &narrow);
+        assert_eq!(
+            settle(&[&low], &[&general, &exception], &[]),
+            cell("full", Some("baseline"))
+        );
+        assert_eq!(
+            settle(&[&low, &high], &[&general], &[]),
+            cell("full", Some("x-height"))
+        );
+        let half = resolving(0, 1, &[("stance", "half")]);
+        assert_eq!(
+            settle(&[&high], &[&general, &exception], &[&half]),
+            cell("half", Some("x-height"))
+        );
+        let bare = resolving(0, 1, &[("exit", "none")]);
+        assert_eq!(
+            settle(&[&high], &[&general, &exception], &[&bare]),
+            cell("full", None),
+            "the pick has settled the junction, so the record that comes back asks for nothing"
+        );
+    }
+
+    /// The prefers that count as fired are the ones that had a say: the two a resolve settled, a record that set another aside even where the pick then leaves it nothing to refuse, and a record that chooses among the cells the pick leaves. A record that was set aside and comes back to a pick that settles its question does not count, nor does one that agrees with a pick and set nothing aside. A refused window counts none.
+    #[test]
+    fn a_prefer_fires_where_it_had_a_say_in_the_outcome() {
+        let fired = |prefers: &[&str], theirs: &[&str], resolves: &[&str]| {
+            let stances = [("full", BOTH), ("half", BOTH)];
+            let index = stances_spec(&stances, "full", [prefers, theirs, resolves]);
+            let mut engine = Engine::new(&index, no_features());
+            let slots = Slots::pair(letter_token(&index, "qsTea"), EDGE);
+            let refused = settle_pea(&mut engine, slots).is_err();
+            let mut fired: Vec<String> = engine
+                .fired()
+                .iter()
+                .map(|pointer| (index.resolve(pointer.file), index.resolve(pointer.path)))
+                .filter_map(|(file, path)| {
+                    let at = path.strip_prefix("policy.prefer")?;
+                    Some(format!("{}{at}", file.strip_suffix(".yaml")?))
+                })
+                .collect();
+            fired.sort_unstable();
+            (refused, fired)
+        };
+        let names = |records: &[&str]| {
+            let records: Vec<String> = records.iter().map(|&name| name.to_owned()).collect();
+            records
+        };
+        let narrow = before(&["qsTea"]);
+        let wide = before(&["qsTea", "qsMay"]);
+        let high = favoring(1, None, Some("x-height"), &narrow);
+        let general = entered_at(0, "x-height", false);
+        let exception = entered_at(1, "baseline", true);
+        let theirs: [&str; 2] = [&general, &exception];
+        let settled = |pick: &[(&str, &str)]| fired(&[&high], &theirs, &[&resolving(0, 1, pick)]);
+        assert_eq!(
+            settled(&[("stance", "half")]),
+            (false, names(&["qsPea[1]", "qsTea[0]", "qsTea[1]"]))
+        );
+        assert_eq!(
+            settled(&[("exit", "none")]),
+            (false, names(&["qsPea[1]", "qsTea[1]"]))
+        );
+        assert_eq!(fired(&[&high], &theirs, &[]), (true, names(&[])));
+
+        let half = favoring(0, Some("half"), None, &wide);
+        let full = favoring(1, Some("full"), None, &narrow);
+        let low = favoring(2, None, Some("baseline"), &narrow);
+        let pick = resolving(0, 0, &[("stance", "full"), ("exit", "none")]);
+        assert_eq!(
+            fired(&[&half, &full, &low], &[&general], &[&pick]),
+            (false, names(&["qsPea[1]", "qsPea[2]", "qsTea[0]"]))
+        );
+        assert_eq!(
+            fired(&[&full, &low], &[&general], &[&pick]),
+            (false, names(&["qsPea[2]", "qsTea[0]"]))
+        );
+    }
+
+    /// The two records a resolve settles have no say in what its pick leaves open: with a pick that leaves both exits, the choice is the same whichever of the two letters wants which.
+    #[test]
+    fn an_overridden_record_stays_out_for_good() {
+        let when = before(&["qsTea"]);
+        let half = resolving(0, 0, &[("stance", "half")]);
+        let settled = |own: &str, theirs: &str| {
+            settled_in_any_order(&[&favoring(0, None, Some(own), &when)], &|prefers| {
+                stances_spec(
+                    &[("full", BOTH), ("half", BOTH)],
+                    "full",
+                    [prefers, &[&entered_at(0, theirs, false)], &[&half]],
+                )
+            })
+        };
+        let one_way = settled("baseline", "x-height");
+        assert_eq!(one_way, settled("x-height", "baseline"));
+        assert_eq!(one_way.expect("it settles").0, "half");
+    }
+
+    /// Every pair of records that disagree needs its own resolve. With one of two resolved the window is refused, and the message names the pair that is left and prints its resolve alone; with neither, it names both and prints both.
+    #[test]
+    fn each_conflicting_pair_needs_a_resolve_and_the_refusal_prints_the_missing_ones() {
+        let when = before(&["qsTea"]);
+        let high = favoring(0, None, Some("x-height"), &when);
+        let theirs = [
+            entered_at(0, "baseline", false),
+            entered_at(1, "baseline", false),
+        ];
+        let refusal = |resolves: &[&str]| {
+            let theirs = theirs.each_ref().map(String::as_str);
+            let index = stances_spec(&[("sole", BOTH)], "sole", [&[&high], &theirs, resolves]);
+            let error = refusal_of(&index);
+            assert_eq!(error.kind(), SettleErrorKind::Incomparable);
+            error.message().to_owned()
+        };
+        let stub = |id: &str| {
+            format!(
+                "  - against: {{rune: qsTea, id: {id}}}\n    when: {{right: {{family: qsTea}}}}\n    pick: {{exit: <the winning cell>}}\n    why: <author rationale, mandatory>"
+            )
+        };
+        let window = "  example window: qsPea qsTea\n  conflicted candidates on qsPea: (sole, entry none, exit baseline), (sole, entry none, exit x-height), (sole, entry none, exit none)\n";
+        assert_eq!(
+            refusal(&[&resolving(0, 0, &[("exit", "baseline")])]),
+            format!(
+                "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[1].\n{window}  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve:\n{}",
+                stub("t1")
+            )
+        );
+        assert_eq!(
+            refusal(&[]),
+            format!(
+                "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[0]; qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[1].\n{window}  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve, every one of them:\n{}\n{}",
+                stub("t0"),
+                stub("t1")
+            )
+        );
+    }
+
+    /// Three records of one letter, any two of which favor a cell in common while the three do not, are ambiguous, and the message names the three. The fourth agrees with all of them, so it is not named. The same three, one of them `qsTea`'s, need a resolve instead, and any one that names a pair of them settles it.
+    #[test]
+    fn records_that_disagree_only_together_are_all_named() {
+        let when = before(&["qsTea"]);
+        let stances = [("a", BOTH), ("b", BOTH)];
+        let low = fixtures::map(&[("exit", "\"baseline\"")]);
+        let low_a = absolute_prefer(
+            "qsPea",
+            2,
+            &[("stance", "\"a\""), ("cell", &low), ("when", &when)],
+        );
+        let joined = absolute_prefer(
+            "qsPea",
+            3,
+            &[
+                ("cell", &fixtures::map(&[("exit", "\"x-height\"")])),
+                ("over", &fixtures::map(&[("exit", "\"none\"")])),
+                ("when", &when),
+            ],
+        );
+        let a = favoring(0, Some("a"), None, &when);
+        let high = favoring(1, None, Some("x-height"), &when);
+        let own = [&a, &high, &low_a, &joined].map(String::as_str);
+        assert_eq!(
+            settled_in_any_order(&own, &|own| stances_spec(&stances, "a", [own, &[], &[]])),
+            Err(SettleErrorKind::Ambiguous)
+        );
+        assert_eq!(
+            refusal_of(&stances_spec(&stances, "a", [&own, &[], &[]])).message(),
+            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea.yaml:policy.prefer[0] vs qsPea.yaml:policy.prefer[1] vs qsPea.yaml:policy.prefer[2]; example window: qsPea qsTea; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
+        );
+        let crossing = |resolves: &[&str]| {
+            stances_spec(
+                &stances,
+                "a",
+                [
+                    &[&a, &low_a, &joined],
+                    &[&entered_at(0, "x-height", false)],
+                    resolves,
+                ],
+            )
+        };
+        let error = refusal_of(&crossing(&[]));
+        assert_eq!(error.kind(), SettleErrorKind::Incomparable);
+        assert!(
+            error.message().starts_with(
+                "E-INCOMPARABLE: prefer records at two positions favor no cell in common, though any two of them do: qsPea.yaml:policy.prefer[0], qsPea.yaml:policy.prefer[2], qsTea.yaml:policy.prefer[0].\n"
+            ),
+            "{}",
+            error.message()
+        );
+        let index = crossing(&[&resolving(0, 0, &[("stance", "a")])]);
+        let mut engine = Engine::new(&index, no_features());
+        let slots = Slots::pair(letter_token(&index, "qsTea"), EDGE);
+        let trace = settle_pea(&mut engine, slots).expect("the resolve settles it");
+        assert_eq!(index.resolve(trace.settled.cell.stance), "a");
+    }
+
+    /// Where one record of `qsPea` and two of `qsTea` disagree only together, a resolve of either pair is enough: it takes its two records out and leaves the cell it picks, which the third favors or has no say over.
+    #[test]
+    fn one_resolve_settles_records_that_disagree_only_together() {
+        let yielding = |rune: &str, at: usize, side: &str, wanted: &str, given_up: &str| {
+            let id = quoted(&format!("t{at}"));
+            let [cell, over] =
+                [wanted, given_up].map(|state| fixtures::map(&[(side, &quoted(state))]));
+            absolute_prefer(rune, at, &[("id", &id), ("cell", &cell), ("over", &over)])
+        };
+        let own = yielding("qsPea", 0, "exit", "none", "x-height");
+        let theirs = [
+            yielding("qsTea", 0, "entry", "x-height", "baseline"),
+            yielding("qsTea", 1, "entry", "x-height", "none"),
+        ];
+        let index = |resolves: &[&str]| {
+            stances_spec(
+                &[("a", BOTH)],
+                "a",
+                [&[&own], &[&theirs[0], &theirs[1]], resolves],
+            )
+        };
+        assert_eq!(
+            refusal_of(&index(&[])).kind(),
+            SettleErrorKind::Incomparable
+        );
+        for against in [0, 1] {
+            let index = index(&[&resolving(0, against, &[("exit", "baseline")])]);
+            let mut engine = Engine::new(&index, no_features());
+            let slots = Slots::pair(letter_token(&index, "qsTea"), EDGE);
+            let trace = settle_pea(&mut engine, slots).expect("the resolve settles it");
+            assert_eq!(
+                trace.settled.cell.exit,
+                Some(fixtures::sym(&index, "baseline")),
+                "t{against}"
+            );
+        }
     }
 
     /// The doubled-letter spec: `qsPea`, with a `stroke` stance that enters at the baseline and may exit there and a `flourish` stance with no surface, carrying `prefers` and `resolves`, beside a plain `qsMay`. In [`doubled_slots`]'s window the first `qsPea` joins the second only through `stroke`'s baseline exit, and the second can be `flourish` only when the first declines it.
@@ -9619,22 +10064,10 @@ mod tests {
             "    pick: {exit: <the winning cell>}\n",
             "    why: <author rationale, mandatory>"
         );
-        let cases = [
-            (
-                before_pea.as_str(),
-                "qsPea.yaml:policy.prefer[1] vs qsPea.yaml:policy.prefer[0] (at the follower's position)",
-                "prefer applied: qsPea.yaml:policy.prefer[1]",
-            ),
-            (
-                anywhere.as_str(),
-                "qsPea.yaml:policy.prefer[0] (at the follower's position) vs qsPea.yaml:policy.prefer[1]",
-                "prefer applied: qsPea.yaml:policy.prefer[0] (at the follower's position)",
-            ),
-        ];
-        for (current_record, header, applied_first) in cases {
-            let unresolved_message = format!(
-                "E-INCOMPARABLE: prefer records at two positions demand different outcomes: {header}.\n{tail}"
-            );
+        let unresolved_message = format!(
+            "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[1] vs qsPea.yaml:policy.prefer[0] (at the follower's position).\n{tail}"
+        );
+        for current_record in [before_pea.as_str(), anywhere.as_str()] {
             for resolves in [vec![], vec![own_position.as_str()]] {
                 let index = doubled_pea_index(&[after_pea.as_str(), current_record], &resolves);
                 let mut engine = Engine::new(&index, no_features());
@@ -9655,7 +10088,8 @@ mod tests {
             assert_eq!(
                 trace.notes,
                 [
-                    applied_first,
+                    "prefer overridden: qsPea.yaml:policy.prefer[1]",
+                    "prefer overridden: qsPea.yaml:policy.prefer[0] (at the follower's position)",
                     "resolve applied: qsPea.yaml:policy.resolve[1]"
                 ]
             );
@@ -9765,7 +10199,7 @@ mod tests {
         assert_eq!(error.kind(), SettleErrorKind::Incomparable);
         assert_eq!(
             error.message(),
-            "E-INCOMPARABLE: resolve qsPea.yaml:policy.resolve[0] matched but its pick admits no surviving candidate"
+            "E-INCOMPARABLE: resolve qsPea.yaml:policy.resolve[0] matched but its pick admits no surviving candidate.\n  example window: qsPea qsTea qsMay\n  candidates on qsPea: (stroke, entry none, exit x-height), (stroke, entry none, exit none), (flourish, entry none, exit none)\n  narrow the resolve's when:, or change its pick: to one of these"
         );
 
         let disagreeing = fixtures::seq(&[
@@ -9794,7 +10228,7 @@ mod tests {
             .expect_err("two resolves cannot both name the winner");
         assert_eq!(
             error.message(),
-            "E-INCOMPARABLE: conflicting resolve records match one window: qsPea.yaml:policy.resolve[0]; qsPea.yaml:policy.resolve[1]"
+            "E-INCOMPARABLE: conflicting resolve records match one window: qsPea.yaml:policy.resolve[0]; qsPea.yaml:policy.resolve[1].\n  example window: qsPea qsTea qsMay\n  candidates on qsPea: (stroke, entry none, exit x-height), (stroke, entry none, exit none), (flourish, entry none, exit none)\n  their picks must leave one of these in common, and two resolves for one pair of prefers must pick alike: narrow one resolve's when:, or change a pick:"
         );
     }
 
@@ -10633,13 +11067,6 @@ mod tests {
                 .trace_cache
                 .as_ref()
                 .is_none_or(|memo| !memo.entries.contains_key(&key))
-        );
-        assert!(
-            engine.fired().contains(&Pointer {
-                file: fixtures::sym(&index, "qsPea.yaml"),
-                path: fixtures::sym(&index, "policy.prefer[0]"),
-            }),
-            "the record that applied before the conflict demonstrably fired"
         );
         let again = settle_pea(&mut engine, slots).expect_err("the window is still ambiguous");
         assert_eq!(first, again);

@@ -21,7 +21,7 @@
 //!
 //! A usage mistake exits 2 with the usage on stderr and nothing on stdout: a missing spec, sequence, window or request, a `glyph-chain`, `readback` or `compile` argument past its request, an argument that is not valid Unicode, and, each named on the line before the usage, a flag the subcommand does not spell (`ams-build: unknown flag <flag>`), a `--features` with no list after it or a flag in its list's place (`ams-build: --features takes a list of feature names after it`), and a probe argument that is not a window (`ams-build: not a codepoint window: <window>`, the argument uppercased).
 //!
-//! Bad input exits 1 with `ams-build: ` and a message on stderr and nothing on stdout. For `explain` and `probe` the message is one line but for an E-INCOMPARABLE refusal, whose engine message ends in a paste-ready `resolve:` stub. The messages are:
+//! Bad input exits 1 with `ams-build: ` and a message on stderr and nothing on stdout. For `explain` and `probe` the message is one line but for an E-INCOMPARABLE refusal, whose engine message goes on to the example window and the candidates and ends in a paste-ready `resolve:` stub for each missing resolve, or in what to change in the resolves that conflict. The messages are:
 //!
 //! - `<spec>: <error>` for a spec that cannot be read, with the system's error, or parsed, with the parser's;
 //! - `cannot parse sequence position '<position>': not a qs-name, boundary token, or hex codepoint` for an explain position that is none of the three kinds, the position as given ([`text::parse_sequence`]);

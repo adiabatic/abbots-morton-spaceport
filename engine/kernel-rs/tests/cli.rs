@@ -3204,7 +3204,7 @@ fn a_ligature_outgoing_check_answers_its_first_mismatch_and_its_first_refusal() 
         assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            "{\"refusal\":{\"ligature\":\"qsPea_qsTea\",\"stance\":\"wide\",\"source\":\"qsTea\",\"source_stance\":\"hook\",\"config\":\"ss03\",\"left\":\"edge\",\"right\":[\"qsMay\",\"qsPea\",\"edge\",\"edge\"],\"projection\":\"actual\",\"bucket\":\"E-AMBIGUOUS\",\"message\":\"E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea_qsTea.yaml:policy.prefer[0] vs qsPea_qsTea.yaml:policy.prefer[1]\"}}\n",
+            "{\"refusal\":{\"ligature\":\"qsPea_qsTea\",\"stance\":\"wide\",\"source\":\"qsTea\",\"source_stance\":\"hook\",\"config\":\"ss03\",\"left\":\"edge\",\"right\":[\"qsMay\",\"qsPea\",\"edge\",\"edge\"],\"projection\":\"actual\",\"bucket\":\"E-AMBIGUOUS\",\"message\":\"E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea_qsTea.yaml:policy.prefer[0] vs qsPea_qsTea.yaml:policy.prefer[1]; example window: qsPea_qsTea qsMay qsPea; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one\"}}\n",
             "the wide stance's ss03 unit, the last of the four, refuses the ligature as authored"
         );
     }
