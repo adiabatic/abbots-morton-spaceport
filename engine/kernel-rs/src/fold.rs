@@ -1345,6 +1345,14 @@ impl Parked {
                     }
                     let windows = &imported_first[rule_index];
                     let row = &imports.rows()[windows[0]];
+                    if windows.iter().all(|&at| imports.rows()[at].chain.is_none()) {
+                        return Err(certificate::unchained_guard_error(
+                            rule_index,
+                            &rules[rule_index],
+                            &row.key_text(),
+                            &spellings.tokens()[row.source],
+                        ));
+                    }
                     Err(certificate::untypable_guard_error(
                         rule_index,
                         &rules[rule_index],

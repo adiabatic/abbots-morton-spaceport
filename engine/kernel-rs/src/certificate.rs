@@ -2,7 +2,9 @@
 //!
 //! A rule can fire when some string reaches a window the rule first-matches, and the rows already record such a string for every window they hold. A row's successor is a row whose input is the row's right1, whose left is the row's outcome, and whose right1, right2, and right3 are the row's right2, right3, and right4, as far as both rows carry them. A start row is a row whose left is a boundary, reached by the text of that one boundary. A chain of successors from a start row to a row, a row chain, gives the inputs that put the row's left state in place, and the row's own slots give the right context settlement read. [`RowChains`] finds the shortest such chain for every row with one breadth-first pass over the rows in their key order.
 //!
-//! The chain fixes every token up to the row's last carried right slot, and only the tail after it is open. An unformed formation pair at the end of the stream still needs the late-formation guard's follower and second slot, and a formed ligature at the end still needs a next token before which it forms. This module completes that tail, checks that the completed window still first-matches the rule under the fold's first-match-wins, and returns one token stream per rule. The build writes them into the windows head, and `run_build`'s witness stage settles each one through the crate and checks that its rule first-matches at some position. That check verifies the worklist's slot restrictions: a chain the worklist restricted wrongly would settle its certificate to a different rule. When no chain reaches any of a rule's rows, [`certify`] fails the build, naming the rule, the first such row, and why no chain reaches it: no producing window settled to the row's left before its input, or none carried one of its right slots (the worklist admitted a left state beside a right1 that no producing window had), or producers exist for all of them but none lies on a row chain itself.
+//! The text a chain fixes ([`fixed_text`]) runs up to the last right slot any of its rows carries, which can be a slot of an earlier row that reaches past the last slot the row itself carries. Only the tail after it is open. An unformed formation pair at the end of the stream still needs the late-formation guard's follower and second slot, and a formed ligature at the end still needs a next token before which it forms. This module completes that tail, checks that the completed window still first-matches the rule under the fold's first-match-wins, and returns one token stream per rule. The build writes them into the windows head, and `run_build`'s witness stage settles each one through the crate and checks that its rule first-matches at some position. That check verifies the worklist's slot restrictions: a chain the worklist restricted wrongly would settle its certificate to a different rule. When no chain reaches any of a rule's rows, [`certify`] fails the build, naming the rule, the first such row, and why no chain reaches it: no producing window settled to the row's left before its input, or none carried one of its right slots (the worklist admitted a left state beside a right1 that no producing window had), or producers exist for all of them but none lies on a row chain itself.
+//!
+//! The search compares only consecutive rows, so a chain can contradict itself two rows apart: a row's fourth slot stands where the row two after it has its second, and the row between them can leave that place at `#NA`. [`fixed_text`] takes the later row's label there when the earlier row settles alike with it, and otherwise the chain gives no text. When that happens to every row it tries for a rule, [`certify`] fails the build even though a longer chain may reach the rule, and the error says that the fault is in this search and not in the rule. Finding the longer chain would take a search over states that also hold the slots earlier rows read.
 //!
 //! The chain is the shortest one, not the worklist's own, because the worklist is a stack. An item's first visitor is whatever the depth-first order reached it through, so those chains are thousands of letters long, and the witness stage would have to settle every letter. A breadth-first chain is as short as any text that reaches the row.
 //!
@@ -791,7 +793,7 @@ fn partition(rows: &LabelRows<'_>, before: impl Fn(&[&str; 6]) -> bool) -> usize
 
 /// One certificate per rule, in rule order. Each is a token stream in the windows vocabulary: rune names for letters, and the three boundary glyph labels for boundaries. `first_rows` is the result of [`crate::fold::first_match_rows`]: the rows each rule first-matched under the replay, shortest chain first.
 ///
-/// The fold has already shown that a replayed row first-matches every rule, so a rule for which no row completes into a certificate means the worklist got a slot restriction wrong, and this returns an error naming the rule. There are two kinds of error, one for each way a row can fail. If no row chain reaches any of the rule's rows, `unreached_rows_error` names the first row and why no chain reaches it: its left before its input, or one of its right slots, that no producer supports, or producers for all of them that lie on no row chain themselves. If a chain reaches a row but no completion of its tail gives a window the rule wins, `untypable_error` names the rule's record and gives the first such row as an example.
+/// The fold has already shown that a replayed row first-matches every rule, so a rule for which no row completes into a certificate means that the worklist got a slot restriction wrong or that this module's search fell short, and this returns an error naming the rule. There are three kinds of error, one for each way a row can fail. If a chain of the rule contradicts itself, `contradicted_error` says that this module's search is at fault, whatever the other rows did. If no row chain reaches any of the rule's rows, `unreached_rows_error` names the first row and why no chain reaches it: its left before its input, or one of its right slots, that no producer supports, or producers for all of them that lie on no row chain themselves. If a chain reaches a row but no completion of its tail gives a window the rule wins, `untypable_error` names the rule's record and gives the first such row as an example.
 ///
 /// A rule no own row first-matches is a guard rule, reached only by rows the configuration imported ([`crate::crossconfig`]), and `guard` gives its certificate ([`guard_certificate`]).
 ///
@@ -817,6 +819,7 @@ pub fn certify<'a>(
         let mut spelled_any = false;
         let mut unspellable_any = false;
         let mut unreached: Option<usize> = None;
+        let mut contradicted: Option<usize> = None;
         'rows: for &row in &first_rows[rule_index] {
             let Some(shortest) = chains.chain(row) else {
                 unreached.get_or_insert(row);
@@ -826,9 +829,16 @@ pub fn certify<'a>(
                 .flatten()
                 .skip(1);
             for chain in std::iter::once(shortest).chain(others) {
-                let Ok((tokens, position)) = chain_tokens(index, rows, &chain) else {
-                    unspellable_any = true;
-                    continue 'rows;
+                let (tokens, position) = match fixed_text(index, rows, &chain) {
+                    Ok(Some(fixed)) => fixed,
+                    Ok(None) => {
+                        contradicted.get_or_insert(row);
+                        continue;
+                    }
+                    Err(_) => {
+                        unspellable_any = true;
+                        continue 'rows;
+                    }
                 };
                 spelled_any = true;
                 let mut completed: Vec<Vec<RightToken>> = Vec::new();
@@ -858,6 +868,9 @@ pub fn certify<'a>(
                     .collect(),
             ),
             None if unspellable_any => return Ok(Vec::new()),
+            None if let Some(row) = contradicted => {
+                return Err(contradicted_error(rule_index, rule, &rows.key(row)));
+            }
             None if !spelled_any => {
                 let row = unreached.expect("a rule the replay handed rows to has at least one");
                 match unreached_rows_error(
@@ -918,7 +931,34 @@ fn untypable_error(rule_index: usize, rule: &Rule, windows: usize, example: &[&s
     )
 }
 
-/// The same error for a guard rule, whose windows are other configurations' own: `config` is the one the example is live in.
+/// The error of a rule whose certificate this module could not build, because the row chain it has for a window of the rule contradicts itself. Another chain may reach the window, so the message puts the fault in the certificate and not in the rule.
+fn contradicted_error(rule_index: usize, rule: &Rule, example: &[&str; 6]) -> String {
+    format!(
+        "{}: the build could not write a text that shows the rule {} -> {} firing. The letters it found to lead up to a window of the rule, for example {}, need two different letters in one place. The rule and its record may be right: this is a limit of the search for a certificate (rule {rule_index})",
+        record_of(rule),
+        rule.input_glyph,
+        rule.outcome,
+        window_text(example)
+    )
+}
+
+/// The error of a guard rule none of whose windows has a chain that gives a text. Like [`contradicted_error`], it puts the fault in the search. `config` is the configuration the example is live in.
+pub(crate) fn unchained_guard_error(
+    rule_index: usize,
+    rule: &Rule,
+    example: &[&str; 6],
+    config: &str,
+) -> String {
+    format!(
+        "{}: the build could not write a text that shows the rule {} -> {} firing under {config}, where it found no letters to lead up to a window of the rule, for example {}. The rule and its record may be right: this is a limit of the search for a certificate (guard rule {rule_index})",
+        record_of(rule),
+        rule.input_glyph,
+        rule.outcome,
+        window_text(example)
+    )
+}
+
+/// The same error as [`untypable_error`] for a guard rule, whose windows are other configurations' own: `config` is the one the example is live in.
 pub(crate) fn untypable_guard_error(
     rule_index: usize,
     rule: &Rule,
@@ -1043,7 +1083,65 @@ fn unreached_rows_error<'a>(
     ))
 }
 
-/// The tokens one replayed row fixes, and the position of the row's input among them. The tokens are the start row's boundary (left out when it is the run edge), the family of each earlier row's input on the chain, the family of the row's input, and then the row's right slots up to the first `#NA` or `#EDGE`. Tail completion chooses only what follows. Returns `None` for a row no start row reaches, and an error for a label the spec does not model.
+/// The text one chain of a replayed row fixes, and the position of the row's input in it: the start row's boundary (left out when it is the run edge), the family of each chain row's input in turn, and every right slot any chain row carries, each at its own place. An earlier row's slots can reach past the last ones the row itself carries, and they are part of the text, because the letter before the row settled as it did only before them. Tail completion chooses only what follows.
+///
+/// Consecutive rows of a chain agree on every slot both carry, but a row's fourth slot stands where the row two after it has its second, and the row between them can leave that place at `#NA`. Where the two differ, the later row's label is the text's, and the chain still holds when the earlier row settles alike with that label in its fourth slot ([`settles_alike`]); otherwise no text holds the chain, which is `None`. An error is a label the spec does not model.
+fn fixed_text<'a>(
+    index: &SpecIndex,
+    rows: &impl KeyedRows<'a>,
+    chain: &[usize],
+) -> Result<Option<(Vec<RightToken>, usize)>, String> {
+    let mut tokens: Vec<RightToken> = Vec::with_capacity(chain.len() + 5);
+    if let Some(boundary) = slot_token(index, rows.left(chain[0]))? {
+        tokens.push(boundary);
+    }
+    let first = tokens.len();
+    for &held in chain {
+        tokens.push(input_token(index, rows.input_glyph(held))?);
+    }
+    let position = tokens.len() - 1;
+    let mut ended = false;
+    for (at, &held) in chain.iter().enumerate().rev() {
+        for (slot, label) in rows.key(held)[2..].iter().enumerate() {
+            if *label == NA_LABEL {
+                break;
+            }
+            let place = first + at + 1 + slot;
+            let read = slot_token(index, label)?;
+            if place == tokens.len() && !ended {
+                match read {
+                    Some(token) => tokens.push(token),
+                    None => ended = true,
+                }
+            } else {
+                let stands = tokens.get(place).copied();
+                if stands != read && !(slot == 3 && settles_alike(index, rows, held, stands)) {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    Ok(Some((tokens, position)))
+}
+
+/// Whether the rows hold `row`'s window with `fourth` in its fourth slot, `None` being the end of the text, and settle it as they settle `row`.
+fn settles_alike<'a>(
+    index: &SpecIndex,
+    rows: &impl KeyedRows<'a>,
+    row: usize,
+    fourth: Option<RightToken>,
+) -> bool {
+    let label = fourth.map_or_else(
+        || EDGE_LABEL.to_owned(),
+        |token| right_token_label(index, token),
+    );
+    let mut key = rows.key(row);
+    key[5] = &label;
+    let at = rows.lower_bound(0, rows.len(), &key);
+    at < rows.len() && rows.key(at) == key && rows.outcome(at) == rows.outcome(row)
+}
+
+/// The tokens [`fixed_text`] reads for `row` and the position of the row's input among them, or `None` where no one text holds the row's chain.
 pub(crate) fn fixed_tokens<'a>(
     index: &SpecIndex,
     chains: &impl Chains,
@@ -1051,35 +1149,9 @@ pub(crate) fn fixed_tokens<'a>(
     row: usize,
 ) -> Result<Option<(Vec<RightToken>, usize)>, String> {
     match chains.chain(row) {
-        Some(chain) => chain_tokens(index, rows, &chain).map(Some),
+        Some(chain) => fixed_text(index, rows, &chain),
         None => Ok(None),
     }
-}
-
-/// [`fixed_tokens`] for the last row of one chain.
-fn chain_tokens<'a>(
-    index: &SpecIndex,
-    rows: &impl KeyedRows<'a>,
-    chain: &[usize],
-) -> Result<(Vec<RightToken>, usize), String> {
-    let row = chain[chain.len() - 1];
-    let mut tokens: Vec<RightToken> = Vec::with_capacity(chain.len() + 5);
-    if let Some(boundary) = slot_token(index, rows.left(chain[0]))? {
-        tokens.push(boundary);
-    }
-    for &earlier in &chain[..chain.len() - 1] {
-        tokens.push(input_token(index, rows.input_glyph(earlier))?);
-    }
-    let position = tokens.len();
-    let key = rows.key(row);
-    tokens.push(input_token(index, key[0])?);
-    for label in &key[2..] {
-        match slot_token(index, label)? {
-            Some(token) => tokens.push(token),
-            None => break,
-        }
-    }
-    Ok((tokens, position))
 }
 
 /// The letter token for a row's input label: the family before any stance or lock suffix.
@@ -1678,6 +1750,170 @@ mod tests {
                 "{certificate:?}"
             );
         }
+    }
+
+    /// A letter with one record list, for the two specs below: each stance is its name, the heights it enters at, the heights it exits at, and the pairs it never has.
+    fn small_letter(
+        name: &str,
+        stances: &[(&str, &[&str], &[&str], &str)],
+        prefer: &str,
+    ) -> String {
+        let rows = |heights: &[&str]| {
+            let rows: Vec<String> = heights
+                .iter()
+                .map(|height| fixtures::row(height, &[("unjoined", "\"safe\"")]))
+                .collect();
+            let entries: Vec<(&str, &str)> = heights
+                .iter()
+                .copied()
+                .zip(rows.iter().map(String::as_str))
+                .collect();
+            fixtures::map(&entries)
+        };
+        let stances: Vec<(&str, String)> = stances
+            .iter()
+            .map(|(stance, entries, exits, never)| {
+                let surface = fixtures::surface(&[
+                    ("entries", &rows(entries)),
+                    ("exits", &rows(exits)),
+                    ("pairings", &format!(r#"{{"never":[{never}],"only":null}}"#)),
+                ]);
+                (*stance, fixtures::stance(stance, &[("surface", &surface)]))
+            })
+            .collect();
+        let stances: Vec<(&str, &str)> = stances
+            .iter()
+            .map(|(stance, text)| (*stance, text.as_str()))
+            .collect();
+        fixtures::rune(
+            name,
+            &[
+                ("stances", &fixtures::map(&stances)),
+                ("policy", &fixtures::policy(&[("prefer", prefer)])),
+            ],
+        )
+    }
+
+    /// A right condition that names one letter a slot.
+    fn letters_after(letters: &[&str]) -> String {
+        let family = fixtures::names(&letters[..1]);
+        match &letters[1..] {
+            [] => fixtures::condition(&[("family", &family)]),
+            rest => fixtures::condition(&[("family", &family), ("then", &letters_after(rest))]),
+        }
+    }
+
+    /// ·Pea exits at the baseline unless ·Tea, ·Pea, ·Tea, ·Tea follow, so a ·Tea after a ·Pea that exits at the x-height stands in a text of five letters, though its own window carries only the ·Pea after it. The letters past that ·Pea are in the certificate because the row before carries them. The chain of another rule, for a ·Pea two letters on, names one letter for a fourth slot and another for that place, and the row with the fourth slot settles alike with either ([`settles_alike`]), so that rule has a certificate too.
+    #[test]
+    fn a_certificate_holds_the_letters_an_earlier_row_reads_past_the_rule_s_window() {
+        let except = fixtures::condition(&[(
+            "except_",
+            &fixtures::seq(&[&letters_after(&["qsTea", "qsPea", "qsTea", "qsTea"])]),
+        )]);
+        let prefer = fixtures::seq(&[&fixtures::record(&[
+            ("kind", "\"prefer\""),
+            ("when", &fixtures::when(&[("right", &except)])),
+            ("cell", r#"{"exit":"baseline"}"#),
+            ("over", r#"{"exit":"x-height"}"#),
+        ])]);
+        let pea = small_letter(
+            "qsPea",
+            &[
+                ("high", &[], &["x-height"], ""),
+                ("low", &[], &["baseline"], ""),
+            ],
+            &prefer,
+        );
+        let tea = small_letter(
+            "qsTea",
+            &[("base", &["baseline", "x-height"], &[], "")],
+            "[]",
+        );
+        let index = fixtures::index_of(&fixtures::dump(
+            &fixtures::map(&[("qsPea", &pea), ("qsTea", &tea)]),
+            &fixtures::four_family_registry(),
+        ));
+        let product =
+            enumerate_transitions(&index, &[], DEFAULT_MODES).expect("the fixpoint closes");
+        let decision = fold_product(&index, product).expect("and folds").decision;
+        let rule = decision
+            .rules
+            .iter()
+            .position(|rule| {
+                &*rule.input_glyph == "qsTea"
+                    && rule.look2.is_none()
+                    && rule
+                        .look1
+                        .as_ref()
+                        .is_some_and(|look| look.iter().any(|label| &**label == "qsPea"))
+                    && &*rule.outcome == "qsTea.base.en-y5"
+            })
+            .expect("a rule for the ·Tea after the ·Pea that exits at the x-height");
+        assert_eq!(
+            decision.certificates[rule],
+            ["qsPea", "qsTea", "qsPea", "qsTea", "qsTea"]
+        );
+        let configs: [(&str, &[crate::model::Sym]); 1] = [("default", &[])];
+        let report = crate::witness::check(
+            &index,
+            &configs,
+            &Spellings::new(&index, configs),
+            0,
+            crate::engine::EngineModes::default(),
+            &decision.rules,
+            &decision.certificates,
+        );
+        assert_eq!(report.failures, Vec::<String>::new());
+        assert_eq!(report.witnessed, decision.rules.len());
+    }
+
+    /// ·Pea exits at the x-height before ·Tea, ·Tea, ·Pea, ·Pea. The shortest chain to some window of a ·Tea two letters on names one letter for the ·Pea's fourth slot and another for the ·Tea's second, and every row tried for the rule has such a chain, so the build stops with an error that puts the fault in the search.
+    #[test]
+    fn a_chain_that_contradicts_itself_two_rows_apart_is_the_search_s_fault() {
+        let prefer = fixtures::seq(&[&fixtures::record(&[
+            ("kind", "\"prefer\""),
+            (
+                "when",
+                &fixtures::when(&[(
+                    "right",
+                    &letters_after(&["qsTea", "qsTea", "qsPea", "qsPea"]),
+                )]),
+            ),
+            ("cell", r#"{"exit":"x-height"}"#),
+            ("over", r#"{"exit":"baseline"}"#),
+            ("mode", "\"absolute\""),
+        ])]);
+        let pea = small_letter(
+            "qsPea",
+            &[(
+                "base",
+                &["x-height"],
+                &["baseline", "x-height"],
+                r#"{"entry":"baseline","exit":"baseline"},{"entry":"x-height","exit":"x-height"}"#,
+            )],
+            &prefer,
+        );
+        let tea = small_letter(
+            "qsTea",
+            &[("base", &["baseline", "x-height"], &["x-height"], "")],
+            "[]",
+        );
+        let index = fixtures::index_of(&fixtures::dump(
+            &fixtures::map(&[("qsPea", &pea), ("qsTea", &tea)]),
+            &fixtures::four_family_registry(),
+        ));
+        let product =
+            enumerate_transitions(&index, &[], DEFAULT_MODES).expect("the fixpoint closes");
+        let error = fold_product(&index, product)
+            .expect_err("no chain the search finds for the rule gives a text");
+        assert!(
+            error.contains("the build could not write a text that shows the rule qsTea -> "),
+            "{error}"
+        );
+        assert!(
+            error.contains("The rule and its record may be right: this is a limit of the search for a certificate"),
+            "{error}"
+        );
     }
 
     /// Options that say every ·Tea before a ·Pea forms a ligature, over a table that has rows for the two standing apart, leave the rules of those rows with no text, and the error starts with a record and gives a window in reading order.
