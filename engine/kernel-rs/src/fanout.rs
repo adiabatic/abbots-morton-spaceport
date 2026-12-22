@@ -1359,11 +1359,15 @@ const STAGING_SUFFIX: &str = ".partial";
 
 /// Writes `text` to `path`, unless `path` is a regular file that already holds exactly those bytes, which it leaves alone, so an unchanged table keeps its inode and modification time.
 ///
-/// Where the path is absent or a regular file, the text goes to a file beside it named with [`STAGING_SUFFIX`], which then takes the path's name, so the path holds the whole of the old text or of the new at every moment, and another hard link to the old file keeps the old text. A process killed before the rename leaves `settlement-<config>.tsv.partial` or `joins-<config>.tsv.partial`, whole or short, and the next write of that table replaces it. Anything else at the path, the null-device links `memory_series.route` puts at both table paths among them, is written through and never replaced.
+/// Where the path is absent or a regular file, the text goes to a file beside it named with [`STAGING_SUFFIX`], which then takes the path's name, so the path holds the whole of the old text or of the new at every moment, and another hard link to the old file keeps the old text. A process killed before the rename leaves `settlement-<config>.tsv.partial` or `joins-<config>.tsv.partial`, whole or short, and the next write of that table replaces it, or removes it when the table's text is unchanged. The name is fixed so that this can find it, which allows one writer at a time in a directory: two builds that share one take each other's staging files. Anything else at the path, the null-device links `memory_series.route` puts at both table paths among them, is written through and never replaced.
 fn write_text(path: &Path, text: &str) -> Result<(), String> {
     let fail = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut staging = path.as_os_str().to_owned();
+    staging.push(STAGING_SUFFIX);
+    let staging = PathBuf::from(staging);
     if holds_exactly(path, text.as_bytes()).map_err(fail)? {
-        return Ok(());
+        return remove_if_there(&staging)
+            .map_err(|error| format!("{}: {error}", staging.display()));
     }
     let replaceable = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata.is_file(),
@@ -1373,22 +1377,27 @@ fn write_text(path: &Path, text: &str) -> Result<(), String> {
     if !replaceable {
         return std::fs::write(path, text).map_err(fail);
     }
-    let mut staging = path.as_os_str().to_owned();
-    staging.push(STAGING_SUFFIX);
-    let staging = PathBuf::from(staging);
     write_anew(&staging, text).map_err(|error| format!("{}: {error}", staging.display()))?;
-    std::fs::rename(&staging, path).map_err(|error| {
-        let _ = std::fs::remove_file(&staging);
-        fail(error)
+    take_name(&staging, path).map_err(fail)
+}
+
+/// Gives the staging file the table's name, or takes the staging file away when that fails.
+fn take_name(staging: &Path, path: &Path) -> std::io::Result<()> {
+    std::fs::rename(staging, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(staging);
     })
+}
+
+fn remove_if_there(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Writes `text` to a new file at `path`, in place of any file or link there, whose other names it leaves alone, and takes the file away again when the write fails.
 fn write_anew(path: &Path, text: &str) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    remove_if_there(path)?;
     let mut file = std::fs::File::create_new(path)?;
     file.write_all(text.as_bytes()).inspect_err(|_| {
         let _ = std::fs::remove_file(path);
@@ -2655,6 +2664,10 @@ mod tests {
         );
         assert!(!staging.exists());
 
+        std::fs::write(&staging, "rule t").expect("a killed write leaves a short file");
+        write_text(&table, "rule two\n").expect("an unchanged table is left in place");
+        assert!(!staging.exists(), "an unchanged table takes it away too");
+
         std::os::unix::fs::symlink(&held, &staging).expect("a link can stand at the staging name");
         write_text(&table, "rule three\n").expect("a changed table is written");
         assert_eq!(
@@ -2670,6 +2683,13 @@ mod tests {
             "{error}"
         );
         assert_eq!(read(&table), "rule three\n");
+        std::fs::remove_dir(&staging).expect("the directory is empty");
+
+        std::fs::write(&staging, "rule five\n").expect("the staging file is writable");
+        let occupied = outdir.join("occupied");
+        std::fs::create_dir(&occupied).expect("a directory can stand at a table's name");
+        take_name(&staging, &occupied).expect_err("a file cannot replace a directory");
+        assert!(!staging.exists(), "a failed rename leaves no staging file");
         std::fs::remove_dir_all(&outdir).expect("the scratch directory is removable");
     }
 
