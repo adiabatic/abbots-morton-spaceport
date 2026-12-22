@@ -1,6 +1,6 @@
 //! The lints: the design rules a rune file is held to beyond its schema.
 //!
-//! The shallow lints run on any document whose keys are strings, beside the schema errors: stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth cap, and `kern:` as the file's last key. They read shapes the schema has not vouched for, so each skips a value of a shape it does not expect, where the schema's own issue says what is wrong with it. The deep lints run on a schema-clean document: registry and reference checks, families in code-point order, one extend or contract record per shape, a `why:` beside every `word:` condition, pairings and cell bindings against the declared rows, cosmetic records, and height classes.
+//! The shallow lints run on any document whose keys are strings, beside the schema errors: stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth caps, and `kern:` as the file's last key. They read shapes the schema has not vouched for, so each skips a value of a shape it does not expect, where the schema's own issue says what is wrong with it. The deep lints run on a schema-clean document: registry and reference checks, families in code-point order, one extend or contract record per shape, a `why:` beside every `word:` condition, pairings and cell bindings against the declared rows, cosmetic records, and height classes.
 
 use std::collections::BTreeSet;
 
@@ -15,6 +15,8 @@ pub const FORBIDDEN_ID_PATTERN: &str = "(before|after|noentry|noexit|nonjoining|
 pub const SOLE_NAME: &str = "sole";
 /// `model.RIGHT_CHAIN_CAP`: `RIGHT_WINDOW_SLOTS - 1`.
 pub const RIGHT_CHAIN_CAP: usize = 3;
+/// How many letters past the right neighbor an unlock, an extend, a contract or a `pad_left` may read. The kernel decides each of them from the two letters that follow (`Slots::pair` in `engine/kernel-rs/src/engine.rs`), so past those an extend or a contract would never apply and an unlock would grant whatever the letter is.
+pub const SHORT_CHAIN_CAP: usize = 1;
 /// The most blank columns a `pad_left` record may put before its stance's drawing; a wider pad is refused, so a mistyped `by:` cannot make the loader build an enormous drawing.
 pub const MAX_PAD_LEFT: i64 = 4096;
 const NO_CODEPOINT: i128 = 0x110000;
@@ -33,6 +35,43 @@ fn chain_rule() -> String {
         "a right-side then: chain may reach at most three letters past the immediate right neighbor — the depth-{} window edge, counting hops carried by except: entries",
         RIGHT_CHAIN_CAP + 1
     )
+}
+
+/// The rule for the records [`SHORT_CHAIN_CAP`] holds, of which `owner` is one, with what ending each too long chain at the cap does. The kernel reads the letter past the second as unknown, and it applies an unlock on an unknown answer and leaves the others out. So a chain of an unlock's own condition reads as met and one of the others' as unmet, and each `except:` around a chain turns that over.
+fn short_chain_rule(owner: &str, right: &Value) -> String {
+    let mut depths = BTreeSet::new();
+    overlong_depths(right, 0, 0, &mut depths);
+    let effects: Vec<String> = depths
+        .into_iter()
+        .map(|depth| {
+            let what = match depth {
+                0 => "the record".to_string(),
+                _ => format!("the exception{}", " to the exception".repeat(depth - 1)),
+            };
+            if (owner == "an unlock") == (depth % 2 == 0) {
+                format!("{what} already applies whatever letter comes next, so ending its chain there changes nothing")
+            } else {
+                format!("as written {what} never applies, and with its chain ended there it applies whatever letter comes next")
+            }
+        })
+        .collect();
+    format!(
+        "{owner} is decided by the two letters that follow, so its right-side then: chain may reach only one letter past the immediate right neighbor, counting hops carried by except: entries: end the chain there; {}",
+        effects.join("; ")
+    )
+}
+
+/// How many `except:` entries stand around each chain that reads past [`SHORT_CHAIN_CAP`]. `raw` is `hops` past the record's right neighbor and `depth` entries deep.
+fn overlong_depths(raw: &Value, hops: usize, depth: usize, out: &mut BTreeSet<usize>) {
+    if hops > SHORT_CHAIN_CAP {
+        out.insert(depth);
+    }
+    if let Some(then) = get(raw, "then") {
+        overlong_depths(then, hops + 1, depth, out);
+    }
+    for atom in list(get(raw, "except")) {
+        overlong_depths(atom, hops, depth + 1, out);
+    }
 }
 
 /// The message that steers a cosmetic set out of a condition or an unlock toward a `cosmetic:` record.
@@ -352,7 +391,14 @@ impl<'a> Linter<'a> {
     }
 
     fn lint_right_chain_depth(&self) {
-        for kind in ["prefer", "resolve", "extend", "contract", "pad_left"] {
+        for (kind, owner) in [
+            ("prefer", None),
+            ("resolve", None),
+            ("extend", Some("an extend")),
+            ("contract", Some("a contract")),
+            ("pad_left", Some("a pad_left")),
+        ] {
+            let cap = owner.map_or(RIGHT_CHAIN_CAP, |_| SHORT_CHAIN_CAP);
             let records = self.policy().and_then(|policy| get(policy, kind));
             for (index, record) in records
                 .and_then(Value::as_list)
@@ -362,9 +408,12 @@ impl<'a> Linter<'a> {
             {
                 let right = get(record, "when").and_then(|when| get(when, "right"));
                 if let Some(right @ Value::Dict(_)) = right
-                    && right_chain_reach(right) > RIGHT_CHAIN_CAP
+                    && right_chain_reach(right) > cap
                 {
-                    self.error(&format!("policy.{kind}[{index}].when.right"), chain_rule());
+                    self.error(
+                        &format!("policy.{kind}[{index}].when.right"),
+                        owner.map_or_else(chain_rule, |owner| short_chain_rule(owner, right)),
+                    );
                 }
             }
         }
@@ -378,11 +427,11 @@ impl<'a> Linter<'a> {
             {
                 let right = get(unlock, "when").and_then(|when| get(when, "right"));
                 if let Some(right @ Value::Dict(_)) = right
-                    && right_chain_reach(right) > RIGHT_CHAIN_CAP
+                    && right_chain_reach(right) > SHORT_CHAIN_CAP
                 {
                     self.error(
                         &format!("stances.{stance_name}.surface.unlocks[{index}].when.right"),
-                        chain_rule(),
+                        short_chain_rule("an unlock", right),
                     );
                 }
             }

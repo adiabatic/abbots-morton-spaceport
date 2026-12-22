@@ -1073,3 +1073,114 @@ fn a_resolve_names_a_prefer_by_its_id() {
         "policy.resolve[0]"
     );
 }
+
+#[test]
+fn a_record_decided_by_two_letters_takes_one_then() {
+    let when = |hops: usize, carried: bool| {
+        let mut node = "{family: qsIt}".to_string();
+        for _ in 0..hops {
+            node = format!("{{family: qsDay, then: {node}}}");
+        }
+        if carried {
+            node = format!("{{family: qsDay, except: [{node}]}}");
+        }
+        format!("when: {{right: {node}}}")
+    };
+    let policy = |record: &str| with_policy(&format!("  {record}, WHEN}}\n"));
+    let unlock =
+        format!("{MINIMAL_RUNE}      unlocks:\n      - {{feature: ss04, exit: x-height, WHEN}}\n");
+    for (owner, path, text) in [
+        (
+            "an extend",
+            "policy.extend[0].when.right",
+            policy("extend:\n  - {exit: baseline, by: 1"),
+        ),
+        (
+            "a contract",
+            "policy.contract[0].when.right",
+            policy("contract:\n  - {exit: baseline, by: 1"),
+        ),
+        (
+            "a pad_left",
+            "policy.pad_left[0].when.right",
+            policy("pad_left:\n  - {by: 1"),
+        ),
+        (
+            "an unlock",
+            "stances.sole.surface.unlocks[0].when.right",
+            unlock,
+        ),
+    ] {
+        let text = |hops: usize, carried: bool| text.replace("WHEN", &when(hops, carried));
+        it(&text(1, false)).spec();
+        it(&text(1, true)).spec();
+        for carried in [false, true] {
+            let issue = it(&text(2, carried)).issue("only one letter past");
+            let effect = match (owner, carried) {
+                ("an unlock", false) => {
+                    "the record already applies whatever letter comes next, so ending its chain there changes nothing"
+                }
+                ("an unlock", true) => {
+                    "as written the exception never applies, and with its chain ended there it applies whatever letter comes next"
+                }
+                (_, false) => {
+                    "as written the record never applies, and with its chain ended there it applies whatever letter comes next"
+                }
+                (_, true) => {
+                    "the exception already applies whatever letter comes next, so ending its chain there changes nothing"
+                }
+            };
+            assert_eq!(issue.path, path);
+            assert_eq!(
+                issue.message,
+                format!(
+                    "{owner} is decided by the two letters that follow, so its right-side then: chain may reach only one letter past the immediate right neighbor, counting hops carried by except: entries: end the chain there; {effect}"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn each_chain_past_the_second_letter_has_its_own_sentence() {
+    const LONG: &str = "then: {family: qsDay, then: {family: qsIt}}";
+    let changes = |what: &str| {
+        format!(
+            "as written {what} never applies, and with its chain ended there it applies whatever letter comes next"
+        )
+    };
+    let keeps = |what: &str| {
+        format!(
+            "{what} already applies whatever letter comes next, so ending its chain there changes nothing"
+        )
+    };
+    let both = format!("{{family: qsDay, {LONG}, except: [{{family: qsDay, {LONG}}}]}}");
+    let inner = format!(
+        "{{family: qsDay, except: [{{family: qsDay, except: [{{family: qsDay, {LONG}}}]}}]}}"
+    );
+    for (right, extend, unlock) in [
+        (
+            &both,
+            [changes("the record"), keeps("the exception")].join("; "),
+            [keeps("the record"), changes("the exception")].join("; "),
+        ),
+        (
+            &inner,
+            changes("the exception to the exception"),
+            keeps("the exception to the exception"),
+        ),
+    ] {
+        let when = format!("when: {{right: {right}}}");
+        let extended = with_policy(&format!(
+            "  extend:\n  - {{exit: baseline, by: 1, {when}}}\n"
+        ));
+        let unlocked = format!(
+            "{MINIMAL_RUNE}      unlocks:\n      - {{feature: ss04, exit: x-height, {when}}}\n"
+        );
+        for (text, effect) in [(extended, extend), (unlocked, unlock)] {
+            let message = it(&text).issue("only one letter past").message;
+            let (_, said) = message.split_once("end the chain there; ").unwrap();
+            assert_eq!(said, effect, "{right}");
+        }
+    }
+}
