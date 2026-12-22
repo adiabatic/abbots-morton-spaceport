@@ -5,7 +5,7 @@
 //! Every argument that starts with `-` is a flag; no sequence, window or feature name starts with one.
 //!
 //! - `ams-build explain <spec> <sequence>… [--features <list> | --features=<list>]… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each sequence under the configuration the features name, and writes each one's report ([`explain`]) and a newline, with a blank line between two reports. A sequence's positions are separated by colons, each a family's name, a boundary token's name or a code point: hexadecimal after an optional `U+` or `0x` ([`text::parse_sequence`]). A list is feature names separated by commas, an empty name skipped, and `--features` may be given more than once, its lists joined; a `--features` with a space takes the next argument as its list.
-//! - `ams-build probe <spec> <window>… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each window in every configuration [`probe::CONFIGS`] names, the settlement configurations and the isolated overlay, and writes one block per window ([`probe`]). A window is colon-separated code points, read after uppercasing ([`text::parse_window`]).
+//! - `ams-build probe <spec> <window>… [--features <list> | --features=<list>]… [--candidacy-prospect] [--follower-prefer-slots-off]` settles each window in every configuration [`probe::CONFIGS`] names, the settlement configurations and the isolated overlay, or, with `--features`, under the one combination of sets its lists name together, whether or not the build has a table for it, and writes one block per window ([`probe`]). An empty list alone names the default configuration. A window is colon-separated code points, read after uppercasing ([`text::parse_window`]).
 //! - `ams-build readback <request>` re-parses a compiled font and holds it to the read-back plan its emission made, and the glyph-facts sidecar to its glyph order, and answers on stdout ([`readback`], whose docs give the request, the answer and its errors). It reads no spec. A scratch build runs it after its compile (`engine/pipeline/readback_exec.py`), and a build runs the same check inside `after-tables`.
 //! - `ams-build compile <request> [--timings]` compiles a font from the runes' glyph records its request carries and the glyph files it names, its layout tables from the font's feature file, the Latin features those files give and the Quikscript feature code the request names ([`layout`], with the settlement lookup dispatched by [`pack_gsub`]), writes Regular and Bold and the feature file, and answers on stdout ([`compile`], whose docs give the request, the files, the answer and its errors); Mono takes Departure Mono's glyphs and layout tables ([`departure`]), and a kern request recompiles the rune kern lookups of fonts it wrote ([`kern_compile`]). `engine/pipeline/compile_exec.py` writes its requests for the fonts a build does not compile inside `after-tables`: Mono and Junior, the scratch build's, the tests' and the review app's live kern preview.
 //! - `ams-build glyph-chain <spec> <request> [--timings]` mints the build's glyphs over the tables the request names, runs the kern stage, the defect gates and the glyph-facts sidecar, and, when the request asks for it, the emission of the rune feature text and its read-back plan ([`emit`]), writes the files the request names, and answers on stdout ([`glyph_chain`], whose docs give the request, the files, the answer and its errors). It settles no text, and the late-formation guard the emission asks fixes its own modes, so it takes no mode flag.
@@ -98,7 +98,7 @@ use ams_kernel::index::SpecIndex;
 
 use crate::settle::{Modes, Request, Settler};
 
-const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams-build run <request>\n       ams-build check-sets <spec> <derived spec>";
+const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams-build run <request>\n       ams-build check-sets <spec> <derived spec>";
 
 /// How a run ends: an answer on stdout, a usage mistake with the line that names it if any, or an error with its message.
 enum Failure {
@@ -187,6 +187,31 @@ fn mode_flag(argument: &str, modes: &mut Modes) -> bool {
     true
 }
 
+/// The feature list an argument gives, `--features <list>`, whose list is the next of `arguments`, or `--features=<list>`; `None` for any other argument. A `--features` with no list or with a flag in its place is a usage mistake.
+fn feature_list<'a>(
+    argument: &'a str,
+    arguments: &mut std::slice::Iter<'a, String>,
+) -> Result<Option<Vec<String>>, Failure> {
+    let list = if argument == "--features" {
+        match arguments.next() {
+            Some(list) if !list.starts_with('-') => Some(list.as_str()),
+            _ => {
+                return Err(Failure::Usage(Some(
+                    "--features takes a list of feature names after it".to_owned(),
+                )));
+            }
+        }
+    } else {
+        argument.strip_prefix("--features=")
+    };
+    Ok(list.map(|list| {
+        list.split(',')
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }))
+}
+
 /// The usage mistake of a flag the subcommand does not spell.
 fn unknown_flag(argument: &str) -> Failure {
     Failure::Usage(Some(format!("unknown flag {argument}")))
@@ -207,24 +232,8 @@ fn plan_explain(rest: &[String]) -> Result<ExplainPlan<'_>, Failure> {
     let mut modes = Modes::default();
     let mut arguments = rest.iter();
     while let Some(argument) = arguments.next() {
-        let list = if argument == "--features" {
-            match arguments.next() {
-                Some(list) if !list.starts_with('-') => Some(list.as_str()),
-                _ => {
-                    return Err(Failure::Usage(Some(
-                        "--features takes a list of feature names after it".to_owned(),
-                    )));
-                }
-            }
-        } else {
-            argument.strip_prefix("--features=")
-        };
-        if let Some(list) = list {
-            features.extend(
-                list.split(',')
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned),
-            );
+        if let Some(list) = feature_list(argument, &mut arguments)? {
+            features.extend(list);
             continue;
         }
         if mode_flag(argument, &mut modes) {
@@ -249,18 +258,25 @@ fn plan_explain(rest: &[String]) -> Result<ExplainPlan<'_>, Failure> {
     })
 }
 
-/// What `probe` was asked for: the windows' arguments uppercased, beside their code points.
+/// What `probe` was asked for: the windows' arguments uppercased, beside their code points, and the features of each configuration to probe them in.
 struct ProbePlan<'a> {
     spec: &'a str,
+    configs: Vec<Vec<String>>,
     windows: Vec<(String, Vec<literals::Codepoint>)>,
     modes: Modes,
 }
 
-/// Reads `probe`'s arguments: the spec, at least one window, and the mode flags. Every window is read here, before the spec, so a usage mistake does not depend on the spec.
+/// Reads `probe`'s arguments: the spec, at least one window, any number of feature lists, which together name one combination of sets, and the mode flags. Every window is read here, before the spec, so a usage mistake does not depend on the spec.
 fn plan_probe(rest: &[String]) -> Result<ProbePlan<'_>, Failure> {
     let mut positionals: Vec<&str> = Vec::new();
+    let mut features: Option<Vec<String>> = None;
     let mut modes = Modes::default();
-    for argument in rest {
+    let mut arguments = rest.iter();
+    while let Some(argument) = arguments.next() {
+        if let Some(list) = feature_list(argument, &mut arguments)? {
+            features.get_or_insert_default().extend(list);
+            continue;
+        }
         if mode_flag(argument, &mut modes) {
             continue;
         }
@@ -285,8 +301,13 @@ fn plan_probe(rest: &[String]) -> Result<ProbePlan<'_>, Failure> {
     if windows.is_empty() {
         return Err(Failure::Usage(None));
     }
+    let configs = match features {
+        Some(features) => vec![features],
+        None => probe::CONFIGS.map(probe::features_for_config).to_vec(),
+    };
     Ok(ProbePlan {
         spec,
+        configs,
         windows,
         modes,
     })
@@ -323,15 +344,11 @@ fn run_explain(plan: &ExplainPlan<'_>) -> Result<String, Failure> {
 
 fn run_probe(plan: &ProbePlan<'_>) -> Result<String, Failure> {
     let index = read_index(plan.spec)?;
-    let configs: Vec<Vec<String>> = probe::CONFIGS
-        .iter()
-        .map(|config| probe::features_for_config(config))
-        .collect();
     let requests: Vec<Request> = plan
         .windows
         .iter()
         .flat_map(|(_, codepoints)| {
-            configs
+            plan.configs
                 .iter()
                 .map(|features| Request::new(codepoints.clone(), features))
         })
@@ -340,8 +357,13 @@ fn run_probe(plan: &ProbePlan<'_>) -> Result<String, Failure> {
         .settle(&requests)
         .map_err(Failure::Error)?;
     let mut out = String::new();
-    for ((window, _), reports) in plan.windows.iter().zip(answers.chunks(configs.len())) {
-        out.push_str(&probe::render_window(&index, window, reports));
+    for ((window, _), reports) in plan.windows.iter().zip(answers.chunks(plan.configs.len())) {
+        out.push_str(&probe::render_window(
+            &index,
+            window,
+            &plan.configs,
+            reports,
+        ));
     }
     Ok(out)
 }
@@ -546,6 +568,29 @@ mod tests {
                 "{stray:?}"
             );
         }
+    }
+
+    /// A probe line with no `--features` probes every configuration; its feature lists together name one combination, and an empty list names the default configuration.
+    #[test]
+    fn a_probe_line_names_one_combination_or_probes_them_all() {
+        let configs = |rest: &[&str]| {
+            let mut line = words(&["spec.json", "E665"]);
+            line.extend(words(rest));
+            match plan_probe(&line) {
+                Ok(plan) => plan.configs,
+                Err(_) => panic!("a whole command line"),
+            }
+        };
+        assert_eq!(configs(&[]).len(), probe::CONFIGS.len());
+        assert_eq!(
+            configs(&["--features", "ss07,ss03", "--features=ss04"]),
+            [words(&["ss07", "ss03", "ss04"])]
+        );
+        assert_eq!(configs(&["--features="]), [Vec::<String>::new()]);
+        assert_eq!(
+            reason(plan_probe(&words(&["spec.json", "E665", "--features"]))).as_deref(),
+            Some("--features takes a list of feature names after it")
+        );
     }
 
     /// A probe line's windows are uppercased and read before the spec; an argument that is not a window and a flag the subcommand does not spell are usage mistakes that name them.

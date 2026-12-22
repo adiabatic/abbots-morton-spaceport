@@ -154,6 +154,63 @@ fn probe_writes_one_block_per_window() {
     assert_eq!(answer(&["probe", &spec, "e665:e652"]), expected);
 }
 
+/// `--features` probes the one combination its lists name. For a configuration the build has a table for, the block is the one the full probe writes. For any other combination it settles from the spec all the same and says that no table holds it; a cosmetic set is settled as if it were off, and says so; and under the overlay nothing joins, whatever else is on, with nothing to add.
+#[test]
+fn probe_settles_any_combination_of_the_sets() {
+    let dump = probed_dump();
+    let cosmetic = dump.replace(
+        "\"features\":{",
+        "\"features\":{\"ss06\":{\"kind\":\"taste\",\"description\":\"\",\"overlay\":\"cosmetic\"},",
+    );
+    let [spec] = specs_at("probe-features", [&cosmetic]);
+    let window = "E670:E665:E652";
+    let whole = answer(&["probe", &spec, window]);
+    let block = |lists: &[&str]| {
+        let mut line = vec!["probe", spec.as_str(), window];
+        line.extend_from_slice(lists);
+        answer(&line)
+            .strip_prefix("=== window E670:E665:E652 ===\n")
+            .expect("one window's block")
+            .to_owned()
+    };
+    for config in CONFIGS {
+        let list = if config == "default" { "" } else { config };
+        let alone = block(&[&format!("--features={}", list.replace('+', ","))]);
+        assert!(alone.starts_with(&format!("\n[{config}]\n  cells : ")));
+        assert!(whole.contains(&alone), "{config}: {alone}");
+    }
+    let ss03 = block(&["--features=ss03"]);
+    let lines = |block: &str| {
+        block
+            .split_once("  cells : ")
+            .expect("a cells line")
+            .1
+            .to_owned()
+    };
+    let combined = block(&["--features", "ss07", "--features=ss03"]);
+    assert_eq!(
+        combined,
+        format!(
+            "\n[ss03+ss07]\n  note : This is what the rune files say. The build writes no table for ss03+ss07, so the built font may join these letters another way.\n  cells : {}",
+            lines(&ss03)
+        )
+    );
+    assert_eq!(
+        block(&["--features=ss03,ss06"]),
+        format!(
+            "\n[ss03+ss06]\n  note : ss06 only redraws unjoined letters, which is not shown here.\n  cells : {}",
+            lines(&ss03)
+        )
+    );
+    assert_eq!(
+        block(&["--features=ss03,ss07,ss10"]),
+        format!(
+            "\n[ss03+ss07+ss10]\n  cells : {}",
+            lines(&block(&["--features=ss10"]))
+        )
+    );
+}
+
 /// `check-sets` answers one line for a derived spec that gives back the original, and exits 1 with every fault on a line of its own, and nothing on stdout, for one that does not; a missing dump, a flag and a third path are the mistakes every subcommand has.
 #[test]
 fn check_sets_answers_or_lists_every_fault() {
@@ -524,6 +581,7 @@ fn a_usage_mistake_exits_2() {
             &["explain", spec.as_str(), "E650", "--features", "--bogus"],
             Some(list),
         ),
+        (&["probe", spec.as_str(), "E650", "--features"], Some(list)),
         (
             &["probe", spec.as_str(), "E665:E652", "qsMay"],
             Some("not a codepoint window: QSMAY"),

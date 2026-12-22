@@ -68,6 +68,7 @@ def test_a_command_line_passes_its_arguments_and_the_binarys_streams_through(min
         (explain_module.main, ["qsMay:qsTea", "--features", "ss03"]),
         (explain_module.main, ["E600"]),
         (probe.main, ["e665:e670"]),
+        (probe.main, ["e665:e670", "--features", "ss03"]),
     ):
         status, out, err = _ends(main, argv, capsys)
         command = "explain" if main is explain_module.main else "probe"
