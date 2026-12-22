@@ -6,7 +6,7 @@
 //!
 //! The exchange runs in rounds between the configurations of one build ([`crate::fanout::run_configs_tables`]). Each configuration publishes its current rules ([`SharedRules`]). Each configuration then reads every configuration's rules and, as a source, evaluates them over its own rows ([`exports`]), and sends each configuration exactly the rows whose wrong answer there would ship first, and the rows its own rule answers where that configuration publishes the rule's key with another outcome ([`ForeignRow`]). A receiver takes them in ([`Imports::absorb`]), refolds the inputs that gained rows, and publishes again. The next round evaluates only the inputs some configuration refolded, and the rounds stop when no configuration sends anything. An imported row is a row like the configuration's own to [`crate::rulefold`], so the refolded rules answer it, and the fold's replay checks that they do. The rules an imported row is the only reason for are guard rules, and each carries a certificate settled under the configuration the row is live in ([`crate::certificate::guard_certificate`]).
 //!
-//! Labels cross between configurations through [`Spellings`]. A rune has a marker copy for each set of its marker features: the stylistic sets its unlock rows name, plus each policy-only set (one no rune's unlock rows name) that one of its own policy records is gated on. Each configuration renames the rune's raw labels to its own copy before settlement (`model.raw_rename_map`). So a raw label means a different glyph under two configurations that set the rune's features differently. Between configurations the crate writes such a label as a tag, `<raw>@<features>`, naming the features the source configuration sets for the rune (`qsTea@` for the bare rune, `qsTea.noentry@ss03_ss05` for a locked copy under both sets), and a configuration writes its own copy as the raw label. A tag in a configuration's rules names a glyph its own stream never holds, so the crate's replays never match it, and the emitter spells it as the marker copy it names (`emit_gsub._renamed`). The crate never needs a marker copy's name. The late-formation guard (`guard.rs`) quantifies over unlock features only, so a policy-only set's formation verdicts are checked by `engine/test_settle.py`'s per-configuration guard sweep, not by the conform sweep, whose two sides form ligatures from the same quantified verdicts.
+//! Labels cross between configurations through [`Spellings`]. A rune has a marker copy for each set of its marker features: the stylistic sets its unlock rows name, plus each policy-only set (one no rune's unlock rows name) that one of its own policy records is gated on. Each configuration renames the rune's raw labels to its own copy before settlement (`model.raw_rename_map`). So a raw label means a different glyph under two configurations that set the rune's features differently. Between configurations the crate writes such a label as a tag, `<raw>@<features>`, naming the features the source configuration sets for the rune (`qsTea@` for the bare rune, `qsTea.noentry@ss03_ss05` for a locked copy under both sets), and a configuration writes its own copy as the raw label. A tag in a configuration's rules names a glyph its own stream never holds, so the crate's replays never match it, and the emitter spells it as the marker copy it names (`emit_gsub._renamed`). The crate never needs a marker copy's name. The late-formation guard (`guard.rs`) quantifies over the policy-only sets too, so its verdicts hold under every configuration. `engine/test_settle.py`'s per-configuration guard sweep checks that, not the conform sweep, whose two sides form ligatures from the same quantified verdicts.
 //!
 //! A row's `#NA` after a letter means that the window does not carry that slot, so the outcome is the same for every label there ([`crate::fold::open_slot`], which the shipped-order walk reads too). The evaluation reads it so: a source row is answered wrongly when any continuation through the slot reaches a rule with another outcome first. A receiver refuses an imported row that overlaps one of its own rows, or another imported row, with a different outcome, since one shipped lookup cannot give both, and names both configurations. The refusal counts every continuation of an open slot as live, even one the source never reaches, as the shipped-order walk does: relaxing the refusal alone would move the error into the walk, after the table build and with a less pointed message, and relaxing both would need each continuation's reachability in the source, computed at the build's memory peak.
 
@@ -555,7 +555,7 @@ pub struct SourceRows {
 }
 
 impl SourceRows {
-    /// Indexes `rows`, a configuration's own label-grain rows in key order, before the product parks. Two lefts share a class when their class-grain rows carry the same right slots and outcomes, read as ids of the product's one label pool.
+    /// Indexes `rows`, a configuration's own label-grain rows in key order, before the product parks. Two lefts share a class when their class-grain rows carry the same right slots and outcomes, read as ids of the product's one label pool. A left's class rows are one contiguous run, since the product is in key order, but its label-grain rows sort by the members its class rows expand to, so the first and the last of them need not come from the run's ends. The lowest and the highest class row they name do, and the run between them decides every row of the left, because what a class row expands to depends on its labels alone.
     pub fn of(rows: &LabelRows<'_>) -> Self {
         let product = rows.product();
         let class_rows = rows.class_rows();
@@ -572,12 +572,15 @@ impl SourceRows {
             let mut at = start;
             while at < end {
                 let left_id = rows.base(at).left;
+                let mut first = rows.class_row(at) as usize;
+                let mut last = first;
                 let mut stop = at + 1;
                 while stop < end && rows.base(stop).left == left_id {
+                    let class_row = rows.class_row(stop) as usize;
+                    first = first.min(class_row);
+                    last = last.max(class_row);
                     stop += 1;
                 }
-                let first = rows.class_row(at) as usize;
-                let last = rows.class_row(stop - 1) as usize;
                 let signature: Vec<[u16; 5]> = class_rows[first..=last]
                     .iter()
                     .map(|row| {
@@ -1128,6 +1131,9 @@ fn check_boundary_lefts<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fold::expand;
+    use crate::stream::{FixpointProduct, LabelPool, TransitionRow};
+    use crate::types::{NotesId, SettledId};
 
     #[test]
     fn keys_overlap_through_an_open_slot_and_not_past_a_difference() {
@@ -1143,6 +1149,65 @@ mod tests {
             ["I", "L", "#EDGE", "#NA", "#NA", "#NA"],
             ["I", "L", "#EDGE", "#NA", "#NA", "#NA"]
         ));
+    }
+
+    /// Checks that two lefts whose rows differ only in the class row of the deep class `apart` are two classes of the source rows. The product holds one row per left and class, at the third right slot, and `classes` gives each class's token and members.
+    fn lefts_apart_only_at(apart: &str, classes: [(&str, &[&str]); 2]) {
+        let mut labels = LabelPool::default();
+        let outcomes = ["shared", "one", "other"].map(|text| labels.intern(text));
+        let mut transitions = Vec::new();
+        for (left, settled) in [("qsMay.x", 1), ("qsTea.x", 2)] {
+            for (class, _) in classes {
+                let [input_glyph, left, right1, right2, right3, right4] =
+                    ["qsIt", left, "qsMay", "qsTea", class, NA_LABEL]
+                        .map(|text| labels.intern(text));
+                transitions.push(TransitionRow {
+                    input_glyph,
+                    left,
+                    right1,
+                    right2,
+                    right3,
+                    right4,
+                    settled: SettledId::at(if class == apart { settled } else { 0 }),
+                    left_settled: None,
+                    provenance: NotesId::at(0),
+                    prospect: 0,
+                    joint: false,
+                });
+            }
+        }
+        let mut product = FixpointProduct {
+            config: "default".to_owned(),
+            transitions,
+            labels,
+            outcomes: outcomes.into(),
+            deep_classes: classes
+                .iter()
+                .map(|(class, members)| {
+                    let members = members.iter().map(|&member| member.to_owned()).collect();
+                    ((*class).to_owned(), members)
+                })
+                .collect(),
+            cited_provenance: Vec::new(),
+            cells: Vec::new(),
+            settled_records: Vec::new(),
+            notes: vec![Vec::new()],
+        };
+        let fold = expand(&mut product);
+        let sources = SourceRows::of(&LabelRows::new(&product, &fold));
+        let lefts = &sources.inputs["qsIt"].lefts;
+        assert_eq!(lefts.len(), 2);
+        assert_ne!(lefts[0].class, lefts[1].class);
+    }
+
+    #[test]
+    fn a_left_s_class_reads_a_class_row_whose_member_sorts_between_another_s() {
+        lefts_apart_only_at("#Cb", [("#Ca", &["qsIt", "qsTea"]), ("#Cb", &["qsMay"])]);
+    }
+
+    #[test]
+    fn a_left_s_class_reads_class_rows_whose_members_sort_the_other_way_round() {
+        lefts_apart_only_at("#Ca", [("#Ca", &["qsTea"]), ("#Cb", &["qsMay"])]);
     }
 
     fn rule(slots: [Option<&[&str]>; 5], outcome: &str, bucket: u8) -> Compiled {
