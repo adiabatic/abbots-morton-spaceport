@@ -38,6 +38,6 @@ Do not add `self:` / `then:` / `feature:` guards unless the user scoped the chan
 
 Follow just-verdicted-now-what's steps 4–5, which end with the cycle pass, the commit, and telling the user where the landed corpus is served. Step 4's pass builds the review corpus; don't build it by hand.
 
-A new `E-CONTACT` / dangle in `defect_errors` needs a signature in `engine/contact-allow.yaml` in the pattern of that file's existing signatures. When a cell variant already has one (the `qsGay.sole.en-y0.en-con-1` dangle from ·No), reuse that signature instead of copying it.
+A new `E-CONTACT` / dangle in `defect_errors` needs a signature in `engine/contact-allow.yaml` in the pattern of that file's existing signatures. Copy the signature whole from `defect_errors`: a fault that a drawing edit can make larger has its size at the end (`:reach2`, `:gap-1`, `:overlap:px4`), so an edit that changes the size of an accepted fault reports it again, and its entry needs the new signature in place of the old one. When a cell variant already has one (the `qsGay.sole.en-y0.en-con-1` dangle from ·No), reuse that signature instead of copying it.
 
 The commit message names the letters and how the join looks (`Contract ·Key ~b~ ·Gay by a pixel`, `Extend ·Gay ~x~ ·J'ai by another pixel`).

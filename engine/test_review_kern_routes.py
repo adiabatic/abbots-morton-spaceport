@@ -562,7 +562,7 @@ class TestTheWrites:
     @pytest.mark.parametrize(
         ("pair", "by", "code", "says"),
         [
-            (LOOP_FULL, -2, "E-CONTACT", "contact:qsNo.loop:qsTea.full:overlap:kern-2"),
+            (LOOP_FULL, -2, "E-CONTACT", "contact:qsNo.loop:qsTea.full:overlap:px6:kern-2"),
             (("qsNo[loop]", "qsTea[half]"), -1, "E-KERN-UNMATCHED", "matches no break"),
             (("qsNo[curl]", "qsTea[full]"), -1, "spec", "unknown stance"),
         ],
@@ -602,13 +602,13 @@ class TestTheWrites:
                 continue
             assert (status, reply["status"]) == (422, "refused")
             assert [issue[0] for issue in reply["issues"]] == ["E-CONTACT"]
-            assert "contact:qsDay_qsUtter.bare.ss06:qsTea.full:overlap:kern-3" in reply["issues"][0][1]
+            assert "contact:qsDay_qsUtter.bare.ss06:qsTea.full:overlap:px6:kern-3" in reply["issues"][0][1]
 
     def test_a_blessed_contact_is_written(self, tmp_path):
         tree = Tree(tmp_path)
         tree.routes.allow_path.parent.mkdir(parents=True, exist_ok=True)
         tree.routes.allow_path.write_text(
-            "- {signature: 'contact:qsNo.loop:qsTea.full:overlap:kern-2', why: x}\n"
+            "- {signature: 'contact:qsNo.loop:qsTea.full:overlap:px6:kern-2', why: x}\n"
         )
         status, reply = facing(tree, LOOP_FULL, -2)
         assert (status, live(reply)[LOOP_FULL]) == (200, -2)

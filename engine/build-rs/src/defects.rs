@@ -1,15 +1,17 @@
 //! The defect gates over the alphabet (`defects.run_gates`), which check the tables and the settled cells' glyph records before any font exists, so a drawing that cannot render what settlement decided is caught at its cell rather than in a shaped text. A gate's finding is a defect: a code, a signature and a message. A defect whose signature the reviewed allow-list (`engine/contact-allow.yaml`) holds is blessed; any other is an error, which fails the build, or a flag, which is only reported. The gates run in the order below, each with why it exists and what it reports. A height's row is read where the registry places it, as [`crate::geometry`] reads it.
 //!
-//! **E-DANGLE.** A side the cell declines keeps its base drawing's ink unless an `unjoined:` binding redraws it, and an exit declared `unjoined: safe` claims that ink is part of a stroke, not a connector left hanging toward a neighbor that is not there. For each settled cell's glyph in minting order, each of its safety checks, an exit height whose `unjoined:` is unset or `safe`: the exit row at that height must hold no connector ink reaching toward the missing neighbor ([`crate::geometry::verify_unjoined_safe`]). Signature `dangle:<glyph>:exit:<height>`; message `<cell>: declined exit at <height> has reaching ink and no unjoined binding`, where `<cell>` is the cell's `repr`. An error.
+//! **A signature names its fault's size** where an edit to a drawing can make the same fault worse, so an allow-list entry blesses the fault as large as it was reviewed and a larger or a smaller one is asked about again: `reach<n>` and `apart<n>`, `off<±n>`, `gap<±n>`, a band's extension, and `px<n>`, each specified with its gate. A joined pair's contact at a row carries none: the row either touches or does not, one more row is a finding of its own, and ink that goes on into the neighbor's is an overlap.
 //!
-//! **E-ANCHOR.** A cursive join puts the left glyph's exit anchor on the right glyph's entry anchor, so an anchor that is not on the edge of its row's ink opens a gap or an overlap at every join through it. For each settled cell's glyph, its entry anchor unless the entry is exempt from the convention must sit on the leftmost ink of its row (`anchor:<glyph>:entry`; `<cell>: entry anchor x=<x> but leftmost ink at y=<y> is <x'|absent>`), and its exit anchor unless exempt one past the rightmost ink of its row, read at the exit's `exit_ink_y` when it has one (`anchor:<glyph>:exit`; `<cell>: exit anchor x=<x> but rightmost ink + 1 at y=<y> is <x'|absent>`). A coverage-only entry (`selectable: false`) is never settled into a cell, but its anchor still reaches the font, so for each rune, stance and declared entry row that is not selectable and not exempt, the row's x must be the leftmost ink of the stance's base drawing at its height (`anchor:<rune>.<stance>.en-<height>:coverage-only`; `<rune>.<stance> entry <height> (selectable: false) anchor x=<x> but leftmost ink at y=<y> is <x'|absent>`); a row at a height the registry does not declare is an error of the run. Errors.
+//! **E-DANGLE.** A side the cell declines keeps its base drawing's ink unless an `unjoined:` binding redraws it, and an exit declared `unjoined: safe` claims that ink is part of a stroke, not a connector left hanging toward a neighbor that is not there. For each settled cell's glyph in minting order, each of its safety checks, an exit height whose `unjoined:` is unset or `safe`: the exit row at that height must hold no connector ink reaching toward the missing neighbor ([`crate::geometry::verify_unjoined_safe`]). Signature `dangle:<glyph>:exit:<height>:reach<n>`, `n` the pixels that reach out ([`crate::geometry::reaching_ink`]), with `:apart<n>` after it when they stand clear of the rest of the letter, `n` the blank columns and rows between ([`crate::geometry::reach_apart`]); message `<cell>: declined exit at <height> has reaching ink and no unjoined binding`, where `<cell>` is the cell's `repr`. An error.
+//!
+//! **E-ANCHOR.** A cursive join puts the left glyph's exit anchor on the right glyph's entry anchor, so an anchor that is not on the edge of its row's ink opens a gap or an overlap at every join through it. For each settled cell's glyph, its entry anchor unless the entry is exempt from the convention must sit on the leftmost ink of its row (`anchor:<glyph>:entry:off<±n>`, `n` the anchor's x less the ink's, or `anchor:<glyph>:entry:no-ink` for a row with none; `<cell>: entry anchor x=<x> but leftmost ink at y=<y> is <x'|absent>`), and its exit anchor unless exempt one past the rightmost ink of its row, read at the exit's `exit_ink_y` when it has one (`anchor:<glyph>:exit:` with the same ending; `<cell>: exit anchor x=<x> but rightmost ink + 1 at y=<y> is <x'|absent>`). A coverage-only entry (`selectable: false`) is never settled into a cell, but its anchor still reaches the font, so for each rune, stance and declared entry row that is not selectable and not exempt, the row's x must be the leftmost ink of the stance's base drawing at its height (`anchor:<rune>.<stance>.en-<height>:coverage-only:` with the same ending; `<rune>.<stance> entry <height> (selectable: false) anchor x=<x> but leftmost ink at y=<y> is <x'|absent>`); a row at a height the registry does not declare is an error of the run. Errors.
 //!
 //! **The join rows** are what settlement decided two cells do at their junction, so the drawings must realize each one. They are read configuration by configuration in table order and row by row, each row's two cells found among the settled cells by glyph name, by their label with heights named, or by their label with heights as y values, the last cell to carry a spelling taking it. A row is skipped when its two cells, its junction (none for `break`) and its extension repeat an earlier row's, or when either cell is not a settled cell. For a join:
 //!
-//! - **E-UNREALIZED**: a join must close, its two strokes meeting with no blank pixel between them and no overlap. The junction gap ([`crate::geometry::junction_gap`]) at the junction's height must be 0. Signature `unrealized:<left glyph>:<right glyph>:<height>`; message `<left cell> -> <right cell> at <height>: gap <gap>, want 0`, or `<left cell> -> <right cell>: <why>` when the gap cannot be read. An error.
-//! - **E-EXTENSION-BAND**, for a positive extension: the pixels a junction carries come from extend records, each authored with the band of lengths it allows, and a join row does not say which record applied, so the check is against every band that could have. Every extend record of the left rune whose `exit` is the height and of the right rune whose `entry` is, gives a band, its `ok` or `(by, by)`. With no band the finding is `band:<left cell>:<right cell>:<height>`, `<left cell> -> <right cell>: junction carries extension <n> but neither rune declares an extend at that side and height`, an error; with an extension outside every band it is `band:<left cell>:<right cell>:<height>:<n>`, `<left cell> -> <right cell>: extension <n> outside every authored band <bands>`, an error below every band's low end and otherwise a flag. `<bands>` is every band, a repeated one included, sorted ascending and written `[(low, high), …]`, as `[(1, 1), (2, 3)]`.
+//! - **E-UNREALIZED**: a join must close, its two strokes meeting with no blank pixel between them and no overlap. The junction gap ([`crate::geometry::junction_gap`]) at the junction's height must be 0. Signature `unrealized:<left glyph>:<right glyph>:<height>:gap<±gap>`, message `<left cell> -> <right cell> at <height>: gap <gap>, want 0`; or, when the gap cannot be read, `unrealized:<left glyph>:<right glyph>:<height>:unread:gap<±n>`, `n` the smallest gap of any row ([`crate::geometry::nearest_gap`]) and `:gap<±n>` left out when there is none, `<left cell> -> <right cell>: <why>`. An error.
+//! - **E-EXTENSION-BAND**, for a positive extension: the pixels a junction carries come from extend records, each authored with the band of lengths it allows, and a join row does not say which record applied, so the check is against every band that could have. Every extend record of the left rune whose `exit` is the height and of the right rune whose `entry` is, gives a band, its `ok` or `(by, by)`. With no band the finding is `band:<left cell>:<right cell>:<height>:<n>`, `<left cell> -> <right cell>: junction carries extension <n> but neither rune declares an extend at that side and height`, an error; with an extension outside every band it is the same signature, `<left cell> -> <right cell>: extension <n> outside every authored band <bands>`, an error below every band's low end and otherwise a flag. `<bands>` is every band, a repeated one included, sorted ascending and written `[(low, high), …]`, as `[(1, 1), (2, 3)]`.
 //!
-//! **E-CONTACT**: two glyphs the font sets side by side must not share ink, which would merge them, and two joined glyphs must touch only at their junction row. It overlays the row's two glyphs ([`crate::geometry::ink_cells`]). A join places the right glyph's entry anchor on the left's exit anchor; a break places it at the left glyph's compiled advance (its `advance_width`, or its drawing's width plus 2 less the Senior tightening's pixel) plus the kern stage's value for the pair. Shared ink is `contact:<left glyph>:<right glyph>:overlap`, with `:kern<value>` (signed) after it for a kerned break, message `<left glyph> + <right glyph>: ink overlap at <the first four shared pixels>`. On a join, each row other than the junction's where the left glyph's ink sits directly left of the right glyph's is `contact:<left glyph>:<right glyph>:y<row>`, `<left glyph> + <right glyph>: off-anchor ink contact at y=<row> (junction is y=<junction>)`, in ascending row order. Errors. After the rows, every break the kern stage moves that no join row checked, in the order of the two cells' `repr`s, is overlaid the same way, its records from the settled cells or else from the kern stage's realized overlay sources and kern glyphs. A cosmetic copy ([`crate::mint`]) takes its cell's place in the font under its set and kerns as its cell does, so last, for each break the kern stage moves whose left or right cell has a copy, in the same order, the copies are overlaid at the break's value: the left copy with the right glyph, the left glyph with the right copy, and the two copies, those of them there are, each under the copy's name.
+//! **E-CONTACT**: two glyphs the font sets side by side must not share ink, which would merge them, and two joined glyphs must touch only at their junction row. It overlays the row's two glyphs ([`crate::geometry::ink_cells`]). A join places the right glyph's entry anchor on the left's exit anchor; a break places it at the left glyph's compiled advance (its `advance_width`, or its drawing's width plus 2 less the Senior tightening's pixel) plus the kern stage's value for the pair. Shared ink is `contact:<left glyph>:<right glyph>:overlap:px<n>`, `n` the shared pixels, with `:kern<value>` (signed) after it for a kerned break, message `<left glyph> + <right glyph>: ink overlap at <the first four shared pixels>`. On a join, each row other than the junction's where the left glyph's ink sits directly left of the right glyph's is `contact:<left glyph>:<right glyph>:y<row>`, `<left glyph> + <right glyph>: off-anchor ink contact at y=<row> (junction is y=<junction>)`, in ascending row order. Errors. After the rows, every break the kern stage moves that no join row checked, in the order of the two cells' `repr`s, is overlaid the same way, its records from the settled cells or else from the kern stage's realized overlay sources and kern glyphs. A cosmetic copy ([`crate::mint`]) takes its cell's place in the font under its set and kerns as its cell does, so last, for each break the kern stage moves whose left or right cell has a copy, in the same order, the copies are overlaid at the break's value: the left copy with the right glyph, the left glyph with the right copy, and the two copies, those of them there are, each under the copy's name.
 //!
 //! **Dead policy** reports no defect: it lists the records and unlocks no settlement fired, so a stale one is found, telling apart those that only wait for a letter the alphabet lacks. A record is exercised when its provenance (`file:path`) is cited: by a table's cited provenance or by one of its rules' provenance. For each rune in order, its refuse, prefer, extend, contract and resolve records, then for each stance its scoped entry rows, its scoped exit rows and its unlocks: an unexercised record or unlock whose `when:` has a family-constrained condition (left, right and each `then:` hop; a condition's families are its `family` and the members of each `class` it names, a registry predicate class or else the rune's own group) naming no modeled rune waits on an absent family, `<label> (partners: <the unmodeled families of those conditions, sorted, joined by ", ">)`; any other is unused, `<label>`. A record's label is its provenance, or `<rune>.policy.<kind>` without one; an unlock's its provenance or `<rune>.<stance>.unlocks.<feature>`. A scoped row whose provenance is not cited, labeled `<rune>.<stance>.<entries|exits>.<height>.scope`, waits on an absent family when every one of its conditions names families and none a modeled one, and is otherwise unused unless its label is cited.
 //!
@@ -22,7 +24,9 @@ use ams_kernel::hash::{HashMap, HashSet};
 use ams_kernel::kern_input::GlyphRecord;
 use ams_kernel::model::{Condition, Provenance, Rune, When};
 
-use crate::geometry::{ink_cells, ink_span, junction_gap, verify_unjoined_safe};
+use crate::geometry::{
+    ink_cells, ink_span, junction_gap, nearest_gap, reach_apart, reaching_ink, verify_unjoined_safe,
+};
 use crate::mint::Records;
 use crate::pyjson::repr_pairs;
 use crate::tables::Table;
@@ -120,6 +124,14 @@ fn shown(span: Option<i64>) -> String {
     span.map_or_else(|| "absent".to_owned(), |x| x.to_string())
 }
 
+/// An anchor's distance from the ink it is held to, as its signature names it: `off+1` for an anchor one pixel right of the ink, `no-ink` for a row with none.
+fn offset(anchor: i64, ink: Option<i64>) -> String {
+    ink.map_or_else(
+        || "no-ink".to_owned(),
+        |ink| format!("off{:+}", anchor - ink),
+    )
+}
+
 fn check_dangle(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Result<(), String> {
     for (cell, record) in inputs.glyphs {
         for (side, height) in &record.safety_checks {
@@ -129,7 +141,15 @@ fn check_dangle(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Res
                     inputs.allow,
                     Defect {
                         code: "E-DANGLE",
-                        signature: format!("dangle:{}:{side}:{height}", record.name),
+                        signature: format!(
+                            "dangle:{}:{side}:{height}:reach{}{}",
+                            record.name,
+                            reaching_ink(record, side == "exit", y),
+                            match reach_apart(record, side == "exit", y) {
+                                0 => String::new(),
+                                apart => format!(":apart{apart}"),
+                            }
+                        ),
                         message: format!(
                             "{}: declined {side} at {height} has reaching ink and no unjoined binding",
                             repr_cell(cell)
@@ -155,7 +175,11 @@ fn check_anchors(report: &mut Report, inputs: &Inputs<'_>) {
                     inputs.allow,
                     Defect {
                         code: "E-ANCHOR",
-                        signature: format!("anchor:{}:entry", record.name),
+                        signature: format!(
+                            "anchor:{}:entry:{}",
+                            record.name,
+                            offset(x, span.map(|(left, _)| left))
+                        ),
                         message: format!(
                             "{}: entry anchor x={x} but leftmost ink at y={y} is {}",
                             repr_cell(cell),
@@ -176,7 +200,11 @@ fn check_anchors(report: &mut Report, inputs: &Inputs<'_>) {
                     inputs.allow,
                     Defect {
                         code: "E-ANCHOR",
-                        signature: format!("anchor:{}:exit", record.name),
+                        signature: format!(
+                            "anchor:{}:exit:{}",
+                            record.name,
+                            offset(x, span.map(|(_, right)| right + 1))
+                        ),
                         message: format!(
                             "{}: exit anchor x={x} but rightmost ink + 1 at y={y} is {}",
                             repr_cell(cell),
@@ -220,7 +248,8 @@ fn check_coverage_only_anchors(
                         Defect {
                             code: "E-ANCHOR",
                             signature: format!(
-                                "anchor:{rune_name}.{stance_name}.en-{height}:coverage-only"
+                                "anchor:{rune_name}.{stance_name}.en-{height}:coverage-only:{}",
+                                offset(row.x, span.map(|(left, _)| left))
                             ),
                             message: format!(
                                 "{rune_name}.{stance_name} entry {height} (selectable: false) anchor x={} but leftmost ink at y={y} is {}",
@@ -296,7 +325,7 @@ fn check_joins(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Resu
             let (left_cell, left_record) = &glyphs[left];
             let (right_cell, right_record) = &glyphs[right];
             if let Some(height) = join {
-                let signature = format!(
+                let junction = format!(
                     "unrealized:{}:{}:{height}",
                     left_record.name, right_record.name
                 );
@@ -307,7 +336,11 @@ fn check_joins(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Resu
                         inputs.allow,
                         Defect {
                             code: "E-UNREALIZED",
-                            signature,
+                            signature: format!(
+                                "{junction}:unread{}",
+                                nearest_gap(left_record, right_record)
+                                    .map_or_else(String::new, |gap| format!(":gap{gap:+}"))
+                            ),
                             message: format!(
                                 "{} -> {}: {error}",
                                 repr_cell(left_cell),
@@ -320,7 +353,7 @@ fn check_joins(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Resu
                         inputs.allow,
                         Defect {
                             code: "E-UNREALIZED",
-                            signature,
+                            signature: format!("{junction}:gap{gap:+}"),
                             message: format!(
                                 "{} -> {} at {height}: gap {gap}, want 0",
                                 repr_cell(left_cell),
@@ -449,7 +482,7 @@ fn check_band(
             allow,
             Defect {
                 code: "E-EXTENSION-BAND",
-                signature: format!("band:{shown_left}:{shown_right}:{height}"),
+                signature: format!("band:{shown_left}:{shown_right}:{height}:{extension}"),
                 message: format!(
                     "{shown_left} -> {shown_right}: junction carries extension {extension} but neither rune declares an extend at that side and height"
                 ),
@@ -525,7 +558,12 @@ fn check_contact(
             allow,
             Defect {
                 code: "E-CONTACT",
-                signature: format!("contact:{}:{}:overlap{kerned}", left.name, right.name),
+                signature: format!(
+                    "contact:{}:{}:overlap:px{}{kerned}",
+                    left.name,
+                    right.name,
+                    overlap.len()
+                ),
                 message: format!(
                     "{} + {}: ink overlap at {}",
                     left.name,
@@ -888,13 +926,13 @@ mod tests {
         assert_eq!(
             lines(&report.errors),
             [
-                "E-DANGLE dangle:qsMay.flat.en-y0:exit:baseline: CellId(rune='qsMay', stance='flat', entry='baseline', exit=None, adjustments=()): declined exit at baseline has reaching ink and no unjoined binding".to_owned(),
-                "E-ANCHOR anchor:qsMay.flat.en-y0:entry: CellId(rune='qsMay', stance='flat', entry='baseline', exit=None, adjustments=()): entry anchor x=1 but leftmost ink at y=0 is 0".to_owned(),
-                "E-ANCHOR anchor:qsNo.bare.en-baseline:coverage-only: qsNo.bare entry baseline (selectable: false) anchor x=1 but leftmost ink at y=0 is 0".to_owned(),
-                format!("E-EXTENSION-BAND band:{left}:{right}:x-height: {left} -> {right}: junction carries extension 1 but neither rune declares an extend at that side and height"),
-                format!("E-CONTACT contact:{LEFT}:{RIGHT}:overlap: {LEFT} + {RIGHT}: ink overlap at [(2, 0), (2, 1), (2, 2), (2, 3)]"),
-                format!("E-CONTACT contact:{RIGHT}:{LEFT}:overlap:kern-2: {RIGHT} + {LEFT}: ink overlap at [(2, 0), (2, 1), (2, 2), (2, 3)]"),
-                format!("E-CONTACT contact:qsMay.flat.en-y0:{RIGHT}:overlap:kern-3: qsMay.flat.en-y0 + {RIGHT}: ink overlap at [(1, 0)]"),
+                "E-DANGLE dangle:qsMay.flat.en-y0:exit:baseline:reach2: CellId(rune='qsMay', stance='flat', entry='baseline', exit=None, adjustments=()): declined exit at baseline has reaching ink and no unjoined binding".to_owned(),
+                "E-ANCHOR anchor:qsMay.flat.en-y0:entry:off+1: CellId(rune='qsMay', stance='flat', entry='baseline', exit=None, adjustments=()): entry anchor x=1 but leftmost ink at y=0 is 0".to_owned(),
+                "E-ANCHOR anchor:qsNo.bare.en-baseline:coverage-only:off+1: qsNo.bare entry baseline (selectable: false) anchor x=1 but leftmost ink at y=0 is 0".to_owned(),
+                format!("E-EXTENSION-BAND band:{left}:{right}:x-height:1: {left} -> {right}: junction carries extension 1 but neither rune declares an extend at that side and height"),
+                format!("E-CONTACT contact:{LEFT}:{RIGHT}:overlap:px5: {LEFT} + {RIGHT}: ink overlap at [(2, 0), (2, 1), (2, 2), (2, 3)]"),
+                format!("E-CONTACT contact:{RIGHT}:{LEFT}:overlap:px6:kern-2: {RIGHT} + {LEFT}: ink overlap at [(2, 0), (2, 1), (2, 2), (2, 3)]"),
+                format!("E-CONTACT contact:qsMay.flat.en-y0:{RIGHT}:overlap:px1:kern-3: qsMay.flat.en-y0 + {RIGHT}: ink overlap at [(1, 0)]"),
             ]
         );
         assert_eq!(
@@ -951,11 +989,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (
-                    format!("unrealized:{LEFT}:{RIGHT}:x-height").as_str(),
+                    format!("unrealized:{LEFT}:{RIGHT}:x-height:gap+1").as_str(),
                     format!("{left} -> {right} at x-height: gap 1, want 0").as_str()
                 ),
                 (
-                    format!("unrealized:{RIGHT}:{LEFT}:x-height").as_str(),
+                    format!("unrealized:{RIGHT}:{LEFT}:x-height:unread").as_str(),
                     format!("{right} -> {left}: junction_gap needs a live exit on the left and a live entry on the right").as_str()
                 ),
             ]
@@ -963,7 +1001,7 @@ mod tests {
         let exit_anchor = report
             .errors
             .iter()
-            .find(|defect| defect.signature == format!("anchor:{LEFT}:exit"))
+            .find(|defect| defect.signature == format!("anchor:{LEFT}:exit:off+1"))
             .expect("the exit anchor is off its ink");
         assert_eq!(
             exit_anchor.message,
@@ -977,6 +1015,99 @@ mod tests {
             flags.is_empty() && unused.is_empty() && waiting.is_empty() && unmatched.is_empty()
         );
         assert_eq!(notes, report.notes);
+    }
+
+    /// A bless holds a fault at the size it was reviewed: with every finding of the drawings blessed, an edit that makes the same faults larger, or smaller, is asked about under signatures of its own, and a row that touches before and after is not.
+    #[test]
+    fn a_blessed_fault_is_asked_about_again_when_its_size_changes() {
+        let index = fixture::index();
+        let gated = |dangle: &str, bar: &str, exit: i64, allow: &HashSet<String>| {
+            let mut left = record(
+                "l",
+                &[dangle, "#  ", "#  ", "#  ", "#  ", bar],
+                None,
+                Some((exit, 0)),
+            );
+            left.safety_checks = vec![("exit".to_owned(), "x-height".to_owned())];
+            let right = record("r", &["#", "#"], Some((0, 0)), None);
+            let glyphs = vec![
+                (cell("qsMay", "loop", None, Some("baseline")), left),
+                (cell("qsMay", "loop", Some("baseline"), None), right),
+            ];
+            run_gates(
+                View::new(&index),
+                &Inputs {
+                    tables: &[],
+                    joins: &[joins(&[("l", "r", "baseline", 0)])],
+                    glyphs: &glyphs,
+                    allow,
+                    kern_cells: &[],
+                    member_values: &[],
+                    extra_records: &[],
+                    cosmetic: &[],
+                },
+            )
+            .expect("the gates run")
+        };
+        let signatures = |defects: &[Defect]| -> Vec<String> {
+            defects
+                .iter()
+                .filter(|defect| !defect.signature.starts_with("anchor:qsNo"))
+                .map(|defect| defect.signature.clone())
+                .collect()
+        };
+        let reviewed = gated("## ", "## ", 1, &HashSet::default());
+        assert_eq!(
+            signatures(&reviewed.errors),
+            [
+                "dangle:l:exit:x-height:reach1",
+                "anchor:l:exit:off-1",
+                "unrealized:l:r:baseline:gap-1",
+                "contact:l:r:overlap:px1",
+                "contact:l:r:y1",
+            ]
+        );
+        let allow: HashSet<String> = signatures(&reviewed.errors).into_iter().collect();
+        assert!(signatures(&gated("## ", "## ", 1, &allow).errors).is_empty());
+        let worse = gated("###", "###", 1, &allow);
+        assert_eq!(
+            signatures(&worse.errors),
+            [
+                "dangle:l:exit:x-height:reach2",
+                "anchor:l:exit:off-2",
+                "unrealized:l:r:baseline:gap-2",
+            ]
+        );
+        assert_eq!(
+            signatures(&worse.blessed),
+            ["contact:l:r:overlap:px1", "contact:l:r:y1"]
+        );
+        assert_eq!(
+            signatures(&gated("## ", "## ", 0, &allow).errors),
+            [
+                "anchor:l:exit:off-2",
+                "unrealized:l:r:baseline:gap-2",
+                "contact:l:r:overlap:px2",
+            ]
+        );
+        assert_eq!(
+            signatures(&gated("#  ", "   ", 1, &allow).errors),
+            [
+                "anchor:l:exit:no-ink",
+                "unrealized:l:r:baseline:unread:gap+0"
+            ]
+        );
+        let allow: HashSet<String> = signatures(&gated("#  ", "   ", 1, &allow).errors)
+            .into_iter()
+            .chain(allow)
+            .collect();
+        assert_eq!(
+            signatures(&gated("# #", "   ", 2, &allow).errors),
+            [
+                "dangle:l:exit:x-height:reach1:apart1",
+                "unrealized:l:r:baseline:unread:gap+1"
+            ]
+        );
     }
 
     /// The band gate reads every extend record of the two runes at the junction's height: an extension short of every band is an error, one past them a flag, each message listing the bands sorted.
@@ -1095,7 +1226,7 @@ mod tests {
         let blank = record("stale", &[" "], None, None);
         assert_eq!(
             contacts(&gated(&[(settled.clone(), blank), (overlay.clone(), no.clone())]).errors),
-            ["contact:may:no:overlap:kern-2"]
+            ["contact:may:no:overlap:px1:kern-2"]
         );
         assert!(contacts(&gated(&[]).errors).is_empty());
     }
@@ -1134,7 +1265,7 @@ mod tests {
                 )
                 .expect("the gates run")
             };
-        let both = "contact:may.ss06:no.ss06:overlap:kern-2";
+        let both = "contact:may.ss06:no.ss06:overlap:px1:kern-2";
         assert_eq!(
             contacts(&gated(&[], &[((0, 1), -2)], &copies).errors),
             [both]
@@ -1142,14 +1273,14 @@ mod tests {
         assert_eq!(
             contacts(&gated(&[], &[((0, 1), -4)], &copies).errors),
             [
-                "contact:may.ss06:no:overlap:kern-4",
-                "contact:may:no.ss06:overlap:kern-4",
-                "contact:may.ss06:no.ss06:overlap:kern-4",
+                "contact:may.ss06:no:overlap:px1:kern-4",
+                "contact:may:no.ss06:overlap:px1:kern-4",
+                "contact:may.ss06:no.ss06:overlap:px3:kern-4",
             ]
         );
         assert_eq!(
             contacts(&gated(&[], &[((0, 1), -4)], &copies[1..]).errors),
-            ["contact:may:no.ss06:overlap:kern-4"]
+            ["contact:may:no.ss06:overlap:px1:kern-4"]
         );
         let blessed = gated(&[both], &[((0, 1), -2)], &copies);
         assert_eq!(contacts(&blessed.blessed), [both]);
@@ -1184,7 +1315,7 @@ mod tests {
             .expect("the gates run")
             .errors
             .into_iter()
-            .filter(|defect| defect.signature == "anchor:lifted:exit")
+            .filter(|defect| defect.signature.starts_with("anchor:lifted:exit:"))
             .map(|defect| defect.message)
             .collect::<Vec<_>>()
         };
@@ -1222,7 +1353,7 @@ mod tests {
             )
             .expect("the gates run")
         };
-        let found = "anchor:qsMay.flat.en-y0:entry";
+        let found = "anchor:qsMay.flat.en-y0:entry:off+1";
         let bare = gated(&[]);
         let listed = gated(&["contact:z:z:overlap", found, "contact:a:a:overlap"]);
         assert_eq!(

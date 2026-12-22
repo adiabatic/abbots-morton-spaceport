@@ -1,5 +1,5 @@
-# Reviewed signatures of defect-gate findings that are accepted as correct. `run_build` loads the `signature` of every entry, and engine/pipeline/defects.py reports a finding whose signature is listed here as blessed instead of as an error. Each signature has the form defects.py builds for its gate: `contact:<left glyph>:<right glyph>:y<row>` or `:overlap` (E-CONTACT), `dangle:` (E-DANGLE), `unrealized:` (E-UNREALIZED), `anchor:` (E-ANCHOR), or `band:` (E-EXTENSION-BAND).
-# Most entries are E-CONTACT off-anchor contacts that the old font also draws on a join it also makes. The old font is the Senior that `glyph_data/quikscript.yaml` built before the rune files replaced it, and an entry's `baseline row` or `baseline rows` names, by its code points (`E679:E670`), a window of the baseline tables, the record of what that font shaped for every text of up to four letters, where it showed that join. The font, its YAML, the baseline extractor (`rebuild/baseline/`) and the tables' format are in git history at commit `d23c0a87`. The gate reports every off-junction row where a pair's ink sits side by side as its own `contact:…:y<row>` finding, whether or not the pair also overlaps, so a pair that touches at several rows needs one signature for each. The file is human-reviewed, and no pipeline step writes it. Nothing reports an entry whose finding no longer occurs.
+# Reviewed signatures of defect-gate findings that are accepted as correct. `run_build` loads the `signature` of every entry, and the defect gates (engine/build-rs/src/defects.rs, whose module doc specifies every signature, and engine/pipeline/defects.py) report a finding whose signature is listed here as blessed instead of as an error. Each signature has the form its gate builds: `contact:<left glyph>:<right glyph>:y<row>` or `contact:<left glyph>:<right glyph>:overlap:px<shared pixels>`, with `:kern<±pixels>` after it for a kerned break (E-CONTACT); `dangle:<glyph>:exit:<height>:reach<pixels>`, with `:apart<pixels>` after it when the reaching pixels stand clear of the rest of the letter (E-DANGLE); `unrealized:<left glyph>:<right glyph>:<height>:gap<±pixels>`, or `:unread:gap<±pixels>`, the smallest gap of any row, when a side has no ink on the junction row (E-UNREALIZED); `anchor:<glyph>:<entry|exit>:off<±pixels>`, or `:no-ink` for a row with none, with `:coverage-only` before the size for a row no cell enters at (E-ANCHOR); or `band:<left cell>:<right cell>:<height>:<extension>` (E-EXTENSION-BAND). A signature that ends in a size accepts the fault at that size alone: an edit that makes the fault larger or smaller is reported as a new finding. An `:overlap` or `dangle:` signature with no size matches no finding: its fault is in neither the full alphabet's build nor the test alphabet's (`engine/test_glyph_chain_exec.py`), so no size was measured for it.
+# Most entries are E-CONTACT off-anchor contacts that the old font also draws on a join it also makes. The old font is the Senior that `glyph_data/quikscript.yaml` built before the rune files replaced it, and an entry's `baseline row` or `baseline rows` names, by its code points (`E679:E670`), a window of the baseline tables, the record of what that font shaped for every text of up to four letters, where it showed that join. The font, its YAML, the baseline extractor (`rebuild/baseline/`) and the tables' format are in git history at commit `d23c0a87`. The gate reports every off-junction row where a pair's ink sits side by side as its own `contact:…:y<row>` finding, whether or not the pair also overlaps, so a pair that touches at several rows needs one signature for each. The file is human-reviewed, and no pipeline step writes it. A build lists the signatures that match no finding under `unmatched_allows` in `pipeline_summary.json`, and never fails on one.
 # Agents write the `why:` fields in this file; the rule that only the user writes `why:` covers glyph_data/runes/qs*.yaml alone. Match the wording of the neighboring entries. The user reviews whether a signature belongs, not who wrote its `why:`.
 
 - signature: contact:qsOy.sole.ex-y0:qsIt.sole.en-y0:y1
@@ -360,80 +360,80 @@
 - signature: contact:qsLow.sole.ex-y5.locked:qsIt.sole.en-y5.ex-y0.ex-ext-1:y4
 
 # Declined-exit terminals for ·Utter, ·I, ·No, ·Day, ·Day·Utter, ·May, and ·Ah (E-DANGLE, "declined side has reaching ink and no unjoined binding"). The old font draws each of these exit terminals whether or not the exit joins, glyph_data/quikscript.yaml has no exit-side unjoined shape for them, and their runes declare no exit `unjoined:`. The terminal pixel has no ink directly above or below it, so `geometry.verify_unjoined_safe` does not accept it. These entries record the terminal as part of the letter. There is one signature per stance, entry, lock, and extension variant because the gate checks each cell separately; all show the same terminal.
-- signature: dangle:qsUtter.mono:exit:x-height
+- signature: dangle:qsUtter.mono:exit:x-height:reach2
   why: ·Utter's mono x-height terminal (top-right nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsUtter.mono.en-y0:exit:x-height
+- signature: dangle:qsUtter.mono.en-y0:exit:x-height:reach2
   why: ·Utter entered at the baseline keeps the same mono x-height terminal on a declined exit.
-- signature: dangle:qsUtter.mono.locked:exit:x-height
+- signature: dangle:qsUtter.mono.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of ·Utter's mono x-height terminal; identical drawing.
 
-- signature: dangle:qsI.loop:exit:x-height
+- signature: dangle:qsI.loop:exit:x-height:reach1
   why: ·I's loop x-height terminal (the top-right flick at y5, reached diagonally from the loop's right side), drawn in every context by the old font, which has no unjoined form of ·I; the declined exit keeps it.
-- signature: dangle:qsI.loop.en-y0:exit:x-height
+- signature: dangle:qsI.loop.en-y0:exit:x-height:reach1
   why: ·I entered at the baseline keeps the same loop x-height terminal on a declined exit.
-- signature: dangle:qsI.loop.locked:exit:x-height
+- signature: dangle:qsI.loop.locked:exit:x-height:reach1
   why: The ZWNJ-locked copy of ·I's loop x-height terminal; identical drawing.
-- signature: dangle:qsI.smaller-loop.en-y0:exit:x-height
+- signature: dangle:qsI.smaller-loop.en-y0:exit:x-height:reach1
   why: The smaller loop that ·I uses after some baseline joins (qsI's `prefer` records name the letters) has the same x-height terminal; the smaller loop leaves the flick where it is.
 
 # ·J'ai's baseline bar and the ·J'ai·Utter ligature's crown are part of the letter whether or not the exit joins. The old font draws bare qsJai and qsJai_qsUtter with the full bar and crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form of either. The last pixel of the bar, and of the crown, has no ink directly above or below it, so neither passes the `unjoined: safe` check. There is one signature per entry, contraction, and lock variant; all show the same terminal.
-- signature: dangle:qsJai.sole:exit:baseline
+- signature: dangle:qsJai.sole:exit:baseline:reach1
   why: ·J'ai's baseline bar terminal, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsJai.sole.en-y5:exit:baseline
+- signature: dangle:qsJai.sole.en-y5:exit:baseline:reach1
   why: ·J'ai entered at the crown keeps the same bar terminal on a declined exit.
-- signature: dangle:qsJai.sole.en-y5.en-con-1:exit:baseline
+- signature: dangle:qsJai.sole.en-y5.en-con-1:exit:baseline:reach1
   why: The entry-contracted-by-one variant keeps the same bar terminal; the contraction touches the crown only.
-- signature: dangle:qsJai.sole.en-y5.en-con-2:exit:baseline
+- signature: dangle:qsJai.sole.en-y5.en-con-2:exit:baseline:reach1
   why: The entry-contracted-by-two variant keeps the same bar terminal.
-- signature: dangle:qsJai.sole.locked:exit:baseline
+- signature: dangle:qsJai.sole.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·J'ai's bar terminal; identical drawing.
-- signature: dangle:qsJai_qsUtter.sole:exit:x-height
+- signature: dangle:qsJai_qsUtter.sole:exit:x-height:reach2
   why: The ·J'ai·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsJai_qsUtter.sole.en-y5:exit:x-height
+- signature: dangle:qsJai_qsUtter.sole.en-y5:exit:x-height:reach2
   why: The ligature entered at the crown keeps the same terminal on a declined exit.
-- signature: dangle:qsJai_qsUtter.sole.en-y5.en-con-1:exit:x-height
+- signature: dangle:qsJai_qsUtter.sole.en-y5.en-con-1:exit:x-height:reach2
   why: The entry-contracted-by-one ligature keeps the same crown terminal.
-- signature: dangle:qsJai_qsUtter.sole.en-y5.en-con-2:exit:x-height
+- signature: dangle:qsJai_qsUtter.sole.en-y5.en-con-2:exit:x-height:reach2
   why: The entry-contracted-by-two ligature keeps the same crown terminal.
-- signature: dangle:qsJai_qsUtter.sole.locked:exit:x-height
+- signature: dangle:qsJai_qsUtter.sole.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of the ligature's crown terminal; identical drawing.
 
 # ·Awe's baseline tail is part of the letter whether or not the exit joins. The old font draws bare qsAwe with the full tail at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The tail's last pixel has no ink directly above or below it, so it does not pass the `unjoined: safe` check. There is one signature per entry, extension, and lock variant; all show the same terminal.
-- signature: dangle:qsAwe.sole:exit:baseline
+- signature: dangle:qsAwe.sole:exit:baseline:reach2
   why: ·Awe's baseline tail terminal, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsAwe.sole.en-y5:exit:baseline
+- signature: dangle:qsAwe.sole.en-y5:exit:baseline:reach2
   why: ·Awe entered at the x-height keeps the same tail terminal on a declined exit.
 - signature: dangle:qsAwe.sole.en-y5.en-ext-1:exit:baseline
   why: The entry-extended-by-one variant (after ·Tea or ·He) keeps the same tail terminal; the extension touches the entry bar only.
-- signature: dangle:qsAwe.sole.locked:exit:baseline
+- signature: dangle:qsAwe.sole.locked:exit:baseline:reach2
   why: The ZWNJ-locked copy of ·Awe's tail terminal; identical drawing.
 
 # ·Eight's diagonal tail terminal is part of the letter, as ·Awe's is. The old font draws bare qsEight with the full tail at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The tail's last pixel is reached diagonally and has no ink directly above or below it, so it does not pass the `unjoined: safe` check. There is one signature per entry, extension, and lock variant; all show the same terminal.
-- signature: dangle:qsEight.normal-sized-loop:exit:baseline
+- signature: dangle:qsEight.normal-sized-loop:exit:baseline:reach1
   why: ·Eight's diagonal tail terminal, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsEight.normal-sized-loop.en-y5:exit:baseline
+- signature: dangle:qsEight.normal-sized-loop.en-y5:exit:baseline:reach1
   why: ·Eight entered at the x-height keeps the same tail terminal on a declined exit.
 - signature: dangle:qsEight.normal-sized-loop.en-y5.en-ext-1:exit:baseline
   why: The entry-extended-by-one variant (after ·Pea, ·Tea, or ·He) keeps the same tail terminal; the extension touches the entry bar only.
-- signature: dangle:qsEight.normal-sized-loop.locked:exit:baseline
+- signature: dangle:qsEight.normal-sized-loop.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·Eight's tail terminal; identical drawing.
 
 # ·-ing's right leg and ·Thaw's foot are part of the letter whether or not the exit joins. The old font draws bare qsIng with the full right leg at every word edge and before every non-joining follower, and bare qsThaw with the full foot everywhere but before ·-ing, and quikscript.yaml has no unjoined form of either. Each terminal pixel is reached diagonally and has no ink directly above or below it, so neither passes the `unjoined: safe` check. There is one signature per entry, extension, and lock variant; all show the same terminal.
-- signature: dangle:qsIng.sole:exit:baseline
+- signature: dangle:qsIng.sole:exit:baseline:reach1
   why: ·-ing's right-leg terminal on the baseline, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsIng.sole.en-y0:exit:baseline
+- signature: dangle:qsIng.sole.en-y0:exit:baseline:reach1
   why: ·-ing entered at the baseline keeps the same right-leg terminal on a declined exit.
 - signature: dangle:qsIng.sole.en-y0.en-ext-1:exit:baseline
   why: The entry-extended-by-one variant (after the ·Tea+Oy ligature) keeps the same right-leg terminal; the extension touches the left leg only.
-- signature: dangle:qsIng.sole.en-y0.en-ext-2:exit:baseline
+- signature: dangle:qsIng.sole.en-y0.en-ext-2:exit:baseline:reach1
   why: The entry-extended-by-two variant (after ·Thaw) keeps the same right-leg terminal; the extension touches the left leg only.
-- signature: dangle:qsIng.sole.locked:exit:baseline
+- signature: dangle:qsIng.sole.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·-ing's right-leg terminal; identical drawing.
-- signature: dangle:qsThaw.sole:exit:baseline
+- signature: dangle:qsThaw.sole:exit:baseline:reach1
   why: ·Thaw's foot terminal on the baseline, drawn unconditionally in the old font; the exit that ·-ing alone takes is declined everywhere else and keeps it.
-- signature: dangle:qsThaw.sole.en-y0:exit:baseline
+- signature: dangle:qsThaw.sole.en-y0:exit:baseline:reach1
   why: ·Thaw entered at the baseline keeps the same foot terminal on a declined exit; the entry and the exit share the foot pixel.
-- signature: dangle:qsThaw.sole.locked:exit:baseline
+- signature: dangle:qsThaw.sole.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·Thaw's foot terminal; identical drawing.
 
 # ·Eight's bowl closes one column left of ·I's loop. On the ·Eight·I baseline join (baseline row E673:E675, junction y0) the bowl's right side at y4 touches the loop's left side, as in the old font. There is one signature per ·Eight exit variant and ·I onward-exit variant; the off-junction contact is the same in all of them.
@@ -593,134 +593,134 @@
 - signature: contact:qsOx.sole.en-y5.ex-y0.en-ext-1:qsOut_qsTea.sole.en-y0:y1
   why: The entry-extended-by-one variant of the blessed ·Ox·Out·Tea off-junction contact; the extension touches the entry bar only.
 
-- signature: dangle:qsNo.loop:exit:x-height
+- signature: dangle:qsNo.loop:exit:x-height:reach1
   why: ·No's loop x-height terminal (top-right nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsNo.loop.en-y5:exit:x-height
+- signature: dangle:qsNo.loop.en-y5:exit:x-height:reach1
   why: ·No entered at the x-height keeps the same loop x-height terminal on a declined exit.
 - signature: dangle:qsNo.loop.en-y5.en-ext-1:exit:x-height
   why: The extended-entry variant of ·No's loop x-height terminal; the entry extension does not move the exit nub.
-- signature: dangle:qsNo.loop.locked:exit:x-height
+- signature: dangle:qsNo.loop.locked:exit:x-height:reach1
   why: The ZWNJ-locked copy of ·No's loop x-height terminal; identical drawing.
 - signature: dangle:qsNo.flipped:exit:baseline
   why: ·No's flipped baseline terminal (bottom-right nub at y0), drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsNo.flipped.en-y0:exit:baseline
+- signature: dangle:qsNo.flipped.en-y0:exit:baseline:reach1
   why: ·No flipped entered at the baseline keeps the same baseline terminal on a declined exit.
 
-- signature: dangle:qsDay.full:exit:baseline
+- signature: dangle:qsDay.full:exit:baseline:reach1
   why: ·Day's full foot-hook terminal (kick-up nub at y0), drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsDay.full.en-y5:exit:baseline
+- signature: dangle:qsDay.full.en-y5:exit:baseline:reach1
   why: ·Day full entered at the x-height keeps the same foot-hook terminal on a declined exit.
 - signature: dangle:qsDay.full.en-y5.en-ext-1:exit:baseline
   why: The extended-entry variant of ·Day's full foot-hook terminal; the entry extension does not move the exit nub.
-- signature: dangle:qsDay.full.locked:exit:baseline
+- signature: dangle:qsDay.full.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·Day's full foot-hook terminal; identical drawing.
-- signature: dangle:qsDay.half.en-y0:exit:baseline
+- signature: dangle:qsDay.half.en-y0:exit:baseline:reach1
   why: ·Day's half foot-hook terminal (kick-up nub at y0) entered at the baseline, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsDay.half.en-y0.en-ext-1:exit:baseline
+- signature: dangle:qsDay.half.en-y0.en-ext-1:exit:baseline:reach1
   why: The extended-entry variant of ·Day's half foot-hook terminal; the entry extension does not move the exit nub.
 
-- signature: dangle:qsDay_qsUtter.full:exit:x-height
+- signature: dangle:qsDay_qsUtter.full:exit:x-height:reach2
   why: The ·Day·Utter ligature's full x-height terminal (rising-stroke nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsDay_qsUtter.full.en-y5:exit:x-height
+- signature: dangle:qsDay_qsUtter.full.en-y5:exit:x-height:reach2
   why: ·Day·Utter full entered at the x-height keeps the same x-height terminal on a declined exit.
 - signature: dangle:qsDay_qsUtter.full.en-y5.en-ext-1:exit:x-height
   why: The extended-entry variant of ·Day·Utter's full x-height terminal; the entry extension does not move the exit nub.
-- signature: dangle:qsDay_qsUtter.full.locked:exit:x-height
+- signature: dangle:qsDay_qsUtter.full.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of ·Day·Utter's full x-height terminal; identical drawing.
-- signature: dangle:qsDay_qsUtter.half.en-y0:exit:x-height
+- signature: dangle:qsDay_qsUtter.half.en-y0:exit:x-height:reach3
   why: The ·Day·Utter half ligature's x-height terminal (rising-stroke nub at y5) entered at the baseline, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsDay_qsUtter.half.en-y0.en-ext-1:exit:x-height
+- signature: dangle:qsDay_qsUtter.half.en-y0.en-ext-1:exit:x-height:reach3
   why: The extended-entry variant of ·Day·Utter's half x-height terminal; the entry extension does not move the exit nub.
 
-- signature: dangle:qsMay.loop:exit:x-height
+- signature: dangle:qsMay.loop:exit:x-height:reach2
   why: ·May's loop x-height terminal (top-right nub at y5), drawn unconditionally in the old font; the declined exit keeps it. (Joined at the x-height, the loop's entry side still switches to the `pulled-back-stubless` bitmap.)
-- signature: dangle:qsMay.loop.en-y0:exit:x-height
+- signature: dangle:qsMay.loop.en-y0:exit:x-height:reach2
   why: ·May entered at the baseline keeps the same loop x-height terminal on a declined exit.
-- signature: dangle:qsMay.loop.en-y0.en-con-1:exit:x-height
+- signature: dangle:qsMay.loop.en-y0.en-con-1:exit:x-height:reach2
   why: The contracted-entry variant of ·May's loop keeps the same x-height terminal; the baseline contraction does not move the exit nub.
-- signature: dangle:qsMay.loop.en-y0.en-ext-1:exit:x-height
+- signature: dangle:qsMay.loop.en-y0.en-ext-1:exit:x-height:reach2
   why: The extended-entry variant of ·May's loop x-height terminal entered at the baseline; the entry extension does not move the exit nub.
-- signature: dangle:qsMay.loop.en-y5:exit:x-height
+- signature: dangle:qsMay.loop.en-y5:exit:x-height:reach1
   why: ·May entered at the x-height, drawn with the `pulled-back-stubless` bitmap, keeps the same loop x-height terminal on a declined exit.
 - signature: dangle:qsMay.loop.en-y5.en-ext-1:exit:x-height
   why: The extended-entry variant of ·May's loop x-height terminal entered at the x-height; the entry extension does not move the exit nub.
-- signature: dangle:qsMay.loop.locked:exit:x-height
+- signature: dangle:qsMay.loop.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of ·May's loop x-height terminal; identical drawing.
 
-- signature: dangle:qsAh.sole:exit:x-height
+- signature: dangle:qsAh.sole:exit:x-height:reach2
   why: ·Ah's x-height terminal (top-right nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsAh.sole.en-y0:exit:x-height
+- signature: dangle:qsAh.sole.en-y0:exit:x-height:reach2
   why: ·Ah entered at the baseline keeps the same x-height terminal on a declined exit.
-- signature: dangle:qsAh.sole.en-y0.en-con-1:exit:x-height
+- signature: dangle:qsAh.sole.en-y0.en-con-1:exit:x-height:reach2
   why: The contracted-entry variant of ·Ah keeps the same x-height terminal; the baseline contraction does not move the exit nub.
-- signature: dangle:qsAh.sole.locked:exit:x-height
+- signature: dangle:qsAh.sole.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of ·Ah's x-height terminal; identical drawing.
 
-- signature: dangle:qsRoe.sole:exit:baseline
+- signature: dangle:qsRoe.sole:exit:baseline:reach3
   why: ·Roe is one stroke whose two arms both end on the left. The rightmost ink on each arm's row is where the arm meets the bowl, three or four columns short of that row's exit anchor, and the bowl continues from it diagonally. That pixel has no ink directly above or below it, so `verify_unjoined_safe` reports it as reaching ink. The arms are part of the letter, and the old font has no unjoined form of ·Roe. Every `dangle:qsRoe.*` signature here is one of these two arms on a different cell.
-- signature: dangle:qsRoe.sole:exit:x-height
+- signature: dangle:qsRoe.sole:exit:x-height:reach3
   why: The upper arm on the isolated drawing.
-- signature: dangle:qsRoe.sole.en-y0:exit:baseline
+- signature: dangle:qsRoe.sole.en-y0:exit:baseline:reach3
   why: ·Roe entered at the baseline keeps both arms on a declined exit.
-- signature: dangle:qsRoe.sole.en-y0:exit:x-height
+- signature: dangle:qsRoe.sole.en-y0:exit:x-height:reach3
   why: The upper arm on the baseline-entered cell.
-- signature: dangle:qsRoe.sole.en-y0.ex-y5.en-con-1:exit:baseline
+- signature: dangle:qsRoe.sole.en-y0.ex-y5.en-con-1:exit:baseline:reach3
   why: The baseline-entered, entry-contracted cell with the upper arm run out over the bowl; the lower arm is the dangling one.
-- signature: dangle:qsRoe.sole.en-y0.en-ext-1:exit:baseline
+- signature: dangle:qsRoe.sole.en-y0.en-ext-1:exit:baseline:reach4
   why: The extended baseline entry adds ink at the lower arm's left end; the right end, which the check reads, does not change.
-- signature: dangle:qsRoe.sole.en-y0.en-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y0.en-ext-1:exit:x-height:reach3
   why: The upper arm on the entry-extended baseline cell.
-- signature: dangle:qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-1:exit:baseline
+- signature: dangle:qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-1:exit:baseline:reach4
   why: The shortened-top form after the loop ·Ye, with the baseline entry extended by one; the lower arm is unchanged.
-- signature: dangle:qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-1:exit:x-height:reach2
   why: The upper arm on the shortened-top form, one column shorter and still ending horizontally.
-- signature: dangle:qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-2:exit:baseline
+- signature: dangle:qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-2:exit:baseline:reach5
   why: The shortened-top form, the two-pixel-topped ·Roe drawn after the climbing-loop ·Ye with the baseline entry extended by two; the lower arm is unchanged.
-- signature: dangle:qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-2:exit:x-height
+- signature: dangle:qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-2:exit:x-height:reach2
   why: The upper arm on the shortened-top form, one column shorter and still ending horizontally.
-- signature: dangle:qsRoe.sole.en-y0.ex-y5:exit:baseline
+- signature: dangle:qsRoe.sole.en-y0.ex-y5:exit:baseline:reach4
   why: With the upper arm run out over the bowl, the lower arm is the dangling one.
-- signature: dangle:qsRoe.sole.en-y0.ex-y5.en-ext-1:exit:baseline
+- signature: dangle:qsRoe.sole.en-y0.ex-y5.en-ext-1:exit:baseline:reach5
   why: The same lower arm with the baseline entry extended.
-- signature: dangle:qsRoe.sole.en-y5:exit:baseline
+- signature: dangle:qsRoe.sole.en-y5:exit:baseline:reach3
   why: ·Roe entered at the x-height keeps both arms on a declined exit.
-- signature: dangle:qsRoe.sole.en-y5:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5:exit:x-height:reach3
   why: The upper arm on the x-height-entered cell; the predecessor joins at the arm's left end, and the right end the check reads does not change.
-- signature: dangle:qsRoe.sole.en-y5.en-con-1:exit:baseline
+- signature: dangle:qsRoe.sole.en-y5.en-con-1:exit:baseline:reach3
   why: The contracted x-height entry removes the upper arm's leftmost pixel; the lower arm is untouched.
-- signature: dangle:qsRoe.sole.en-y5.en-con-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5.en-con-1:exit:x-height:reach2
   why: The shortened upper arm still ends horizontally where it meets the bowl, so the check reads it as it reads the full arm.
-- signature: dangle:qsRoe.sole.en-y5.en-ext-1:exit:baseline
+- signature: dangle:qsRoe.sole.en-y5.en-ext-1:exit:baseline:reach3
   why: The extended x-height entry lengthens the upper arm at its left end; the lower arm is unchanged.
-- signature: dangle:qsRoe.sole.en-y5.en-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5.en-ext-1:exit:x-height:reach4
   why: The upper arm on the entry-extended x-height cell.
-- signature: dangle:qsRoe.sole.en-y5.ex-y0:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5.ex-y0:exit:x-height:reach3
   why: With the lower arm run out under the bowl, the upper arm is the dangling one.
-- signature: dangle:qsRoe.sole.en-y5.ex-y0.en-con-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5.ex-y0.en-con-1:exit:x-height:reach2
   why: The same upper arm, one pixel shorter at its left end from the contracted entry.
-- signature: dangle:qsRoe.sole.en-y5.ex-y0.en-con-1.ex-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5.ex-y0.en-con-1.ex-ext-1:exit:x-height:reach2
   why: The shortened upper arm with the baseline exit reaching one more column toward ·Low or ·I.
-- signature: dangle:qsRoe.sole.en-y5.ex-y0.en-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5.ex-y0.en-ext-1:exit:x-height:reach4
   why: The same upper arm with the x-height entry extended.
-- signature: dangle:qsRoe.sole.en-y5.ex-y0.en-ext-1.ex-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5.ex-y0.en-ext-1.ex-ext-1:exit:x-height:reach4
   why: Both sides adjusted at once; neither changes the right end of the upper arm.
-- signature: dangle:qsRoe.sole.en-y5.ex-y0.ex-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.en-y5.ex-y0.ex-ext-1:exit:x-height:reach3
   why: The upper arm while the baseline exit reaches the extra column.
-- signature: dangle:qsRoe.sole.ex-y0:exit:x-height
+- signature: dangle:qsRoe.sole.ex-y0:exit:x-height:reach3
   why: Word-initial ·Roe running its lower arm out under the bowl; the upper arm is the dangling one.
-- signature: dangle:qsRoe.sole.ex-y0.ex-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.ex-y0.ex-ext-1:exit:x-height:reach3
   why: The same, with the baseline exit reaching the extra column.
-- signature: dangle:qsRoe.sole.ex-y0.locked:exit:x-height
+- signature: dangle:qsRoe.sole.ex-y0.locked:exit:x-height:reach3
   why: The ZWNJ-locked copy of the word-initial baseline-exiting cell; identical drawing.
-- signature: dangle:qsRoe.sole.ex-y0.locked.ex-ext-1:exit:x-height
+- signature: dangle:qsRoe.sole.ex-y0.locked.ex-ext-1:exit:x-height:reach3
   why: The locked copy with the extended baseline exit.
-- signature: dangle:qsRoe.sole.ex-y5:exit:baseline
+- signature: dangle:qsRoe.sole.ex-y5:exit:baseline:reach4
   why: Word-initial ·Roe running its upper arm out over the bowl; the lower arm is the dangling one.
-- signature: dangle:qsRoe.sole.ex-y5.locked:exit:baseline
+- signature: dangle:qsRoe.sole.ex-y5.locked:exit:baseline:reach4
   why: The ZWNJ-locked copy of the word-initial x-height-exiting cell; identical drawing.
-- signature: dangle:qsRoe.sole.locked:exit:baseline
+- signature: dangle:qsRoe.sole.locked:exit:baseline:reach3
   why: The ZWNJ-locked copy of the isolated drawing; both arms as drawn.
-- signature: dangle:qsRoe.sole.locked:exit:x-height
+- signature: dangle:qsRoe.sole.locked:exit:x-height:reach3
   why: The upper arm on the locked copy.
 
 - signature: contact:qsTea.full.en-y5.ex-y0:qsRoe.sole.en-y0:y5
@@ -767,25 +767,25 @@
 - signature: contact:qsTea.full.en-y0.ex-y0.en-ext-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:y1
 
 # ·Et's declined-exit terminal (E-DANGLE). The old font draws ·Et's two-pixel rightward baseline tail in every context (isolated, word-final, and before a non-joining follower) and has no unjoined form of ·Et. The tail ends horizontally, so it does not pass the `unjoined: safe` check; these entries record it as part of the letter.
-- signature: dangle:qsEt.sole:exit:baseline
+- signature: dangle:qsEt.sole:exit:baseline:reach2
   why: ·Et's baseline terminal on the isolated drawing; the declined exit keeps it.
-- signature: dangle:qsEt.sole.en-y5:exit:baseline
+- signature: dangle:qsEt.sole.en-y5:exit:baseline:reach2
   why: ·Et entered at the x-height keeps the same baseline terminal on a declined exit.
-- signature: dangle:qsEt.sole.en-y5.en-ext-1:exit:baseline
+- signature: dangle:qsEt.sole.en-y5.en-ext-1:exit:baseline:reach2
   why: The extended-entry variant; the entry extension lengthens the top of the stroke, not the tail.
-- signature: dangle:qsEt.sole.locked:exit:baseline
+- signature: dangle:qsEt.sole.locked:exit:baseline:reach2
   why: The ZWNJ-locked copy of ·Et's baseline terminal; identical drawing.
 
 # ·See's declined-exit crest (E-DANGLE). The old font draws the crest's two-pixel rightward top bar in every context (isolated, word-final, and before a non-joining follower) and has no unjoined form of ·See. The bar ends horizontally, so it does not pass the `unjoined: safe` check; like ·Et's and ·Roe's terminals, it is part of the letter. The ·See·Utter ligature's x-height bar has the same shape.
-- signature: dangle:qsSee.normal:exit:top
+- signature: dangle:qsSee.normal:exit:top:reach2
   why: ·See's top crest on the isolated drawing; the declined exit keeps it.
-- signature: dangle:qsSee.normal.en-y0:exit:top
+- signature: dangle:qsSee.normal.en-y0:exit:top:reach2
   why: ·See entered at the baseline keeps the same crest on a declined exit.
-- signature: dangle:qsSee.normal.en-y0.en-con-1:exit:top
+- signature: dangle:qsSee.normal.en-y0.en-con-1:exit:top:reach2
   why: ·See entered at the baseline with its entry a pixel shorter, after ·No.alt or ·Et, keeps the same crest on a declined exit.
-- signature: dangle:qsSee.normal.locked:exit:top
+- signature: dangle:qsSee.normal.locked:exit:top:reach2
   why: The ZWNJ-locked copy of ·See's crest; identical drawing.
-- signature: dangle:qsSee_qsUtter.sole:exit:x-height
+- signature: dangle:qsSee_qsUtter.sole:exit:x-height:reach2
   why: The ligature's x-height bar is drawn in every context, and the old font has no unjoined form of ·See·Utter, so a declined exit keeps it.
 
 # ·See·Pea joins at y6 in the old font (baseline row E65A:E650, junction y6). The curled-over crest's hook at y7, one row above the junction, is one column left of ·Pea's left side, an off-junction contact the old font also draws. There is one signature per curled-over variant (bare, entered, entered with the baseline entry extension after ·Ye, two pixels after the loop and three after the climbing loop, entered with the baseline entry a pixel shorter after ·No.alt or ·Et, ZWNJ-locked) and ·Pea follower (full and half, with and without their onward exits).
@@ -820,100 +820,100 @@
 - signature: contact:qsTea.full.en-y8.ex-y0:qsUtter.mono.en-y0.ex-y5.ex-ext-1:y1
 
 # ·Vie's swept-out tail into ·-ing, the alternate ·No, ·Excite, ·Exam and ·Utter, in two defect formats: an E-UNREALIZED junction gap and an E-ANCHOR on ·Vie's contracted exit. The one-pixel exit contraction removes ·Vie's last tail pixel and moves the anchor onto its cell, so the follower's first pixel takes that cell. ·-ing, the alternate ·No, ·Excite and ·Exam also reach the baseline on a diagonal, so the uncontracted join draws a two-pixel flat bottom, ·Vie's last tail pixel beside the follower's first left-leg pixel; contracted, the two diagonals meet in a single-pixel point, which the author asked for in review of ·Pea·-ing·Vie·No. ·Utter's stem rises from that cell, which draws ·Vie·Utter exactly as the old font's ·Vie+Utter ligature does. ·Vie then has no ink on the baseline right of its bar, so `junction_gap` finds a gap and the anchor check finds the rightmost baseline ink at the bar's end; the tail's last pixel, one row above the baseline, touches the follower's baseline pixel at the corner. There is one junction signature per pair of ·Vie and follower variants and one anchor signature per ·Vie variant.
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsExam.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsUtter.mono.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsExam.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsUtter.mono.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsExam.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline
-- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsUtter.mono.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsExam.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsUtter.mono.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsExam.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline
-- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsUtter.mono.en-y0:baseline
-- signature: anchor:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:exit
-- signature: anchor:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:exit
-- signature: anchor:qsVie.swept-out.en-y0.ex-y0.ex-con-1:exit
-- signature: anchor:qsVie.swept-out.ex-y0.ex-con-1:exit
-- signature: anchor:qsVie.swept-out.ex-y0.locked.ex-con-1:exit
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsExam.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsExcite.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsIng.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsNo.flipped.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:qsUtter.mono.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsExam.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsExcite.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsIng.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsNo.flipped.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:qsUtter.mono.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsExam.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.en-y0.ex-y0.ex-con-1:qsUtter.mono.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsExam.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.ex-con-1:qsUtter.mono.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsExam.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsExcite.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsIng.sole.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsNo.flipped.en-y0:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsUtter.mono.en-y0.ex-y5:baseline:gap+3
+- signature: unrealized:qsVie.swept-out.ex-y0.locked.ex-con-1:qsUtter.mono.en-y0:baseline:gap+3
+- signature: anchor:qsVie.swept-out.en-y0.ex-y0.en-con-1.ex-con-1:exit:off+3
+- signature: anchor:qsVie.swept-out.en-y0.ex-y0.en-ext-1.ex-con-1:exit:off+3
+- signature: anchor:qsVie.swept-out.en-y0.ex-y0.ex-con-1:exit:off+3
+- signature: anchor:qsVie.swept-out.ex-y0.ex-con-1:exit:off+3
+- signature: anchor:qsVie.swept-out.ex-y0.locked.ex-con-1:exit:off+3
 
 # ·Day's and half-·Day's baseline tail into ·-ing, the alternate ·No and ·Excite, in two defect formats: an E-UNREALIZED junction gap and an E-ANCHOR on ·Day's contracted exit. ·Day's tail rises to the baseline on a diagonal and the left legs of ·-ing, ·No.alt and ·Excite leave it on one, so the uncontracted join draws a two-pixel flat step on the baseline. The one-pixel exit contraction removes the tail's last pixel and moves the anchor onto its cell, so the follower's first pixel takes that cell and the two diagonals run on as one stroke, which the author asked for in review of ·Day·No·Vie and then for ·Day·-ing. ·Day then has no ink on the baseline right of its stem, so `junction_gap` finds a gap and the anchor check finds the rightmost baseline ink at the stem; the tail's last pixel, one row below the baseline, touches the follower's baseline pixel at the corner. There is one junction signature per pair of ·Day and follower variants and one anchor signature per ·Day variant.
-- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline
-- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline
-- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline
-- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline
-- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline
-- signature: anchor:qsDay.full.en-y5.ex-y0.ex-con-1:exit
-- signature: anchor:qsDay.full.ex-y0.ex-con-1:exit
-- signature: anchor:qsDay.full.ex-y0.locked.ex-con-1:exit
-- signature: anchor:qsDay.half.en-y0.ex-y0.ex-con-1:exit
+- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+2
+- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.en-y5.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsExcite.sole.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsIng.sole.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.full.ex-y0.locked.ex-con-1:qsNo.flipped.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsExcite.sole.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsExcite.sole.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0.ex-ext-2:baseline:gap+2
+- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsIng.sole.en-y0:baseline:gap+2
+- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsNo.flipped.en-y0.ex-y0:baseline:gap+2
+- signature: unrealized:qsDay.half.en-y0.ex-y0.ex-con-1:qsNo.flipped.en-y0:baseline:gap+2
+- signature: anchor:qsDay.full.en-y5.ex-y0.ex-con-1:exit:off+2
+- signature: anchor:qsDay.full.ex-y0.ex-con-1:exit:off+2
+- signature: anchor:qsDay.full.ex-y0.locked.ex-con-1:exit:off+2
+- signature: anchor:qsDay.half.en-y0.ex-y0.ex-con-1:exit:off+2
 
 # The contracted ·Day cells' copies of contacts already blessed on the uncontracted cells (the same signatures without `.ex-con-1`). Each contact is on ·Day's stem side, against the letter before it, and the exit contraction removes only the far end of the tail, so the contact is unchanged.
 - signature: contact:qsAt.rising.en-y0.ex-y5.en-ext-1:qsDay.full.en-y5.ex-y0.ex-con-1:y3
@@ -1113,38 +1113,38 @@
   why: The pair in the `:y1` signature above also touches at y2, off the junction row.
 
 # The ·See·Out fusion at the baseline, in three defect formats: an E-CONTACT overlap, an E-CONTACT side-by-side row at y2, and an E-UNREALIZED junction gap. ·See keeps its whole straighter tail, whose left-kicking last pixel fills the junction row. Every ·Out form after ·See is entry-trimmed, the swept-up and ·Out+Tea forms on their `low-bend` drawings, which give them the arch's leg, so ·Out has no ink on the junction row, and the leg's lowest pixel, directly above the junction, fuses into the tail at (2, 1) in ·See's bitmap, one row above the baseline. One row higher, at y2, the tail sits one column left of ·Out's leg. The overlap is the fusion, and the empty ·Out junction row is why `junction_gap` finds no ink there. The old font's `ex-con-1` on ·See is a tuck that keeps the tail's ink, so this reproduces the old font's fused ·See·Out and every after-·See form is pixel-identical to it.
-- signature: contact:qsSee.straighter.ex-y0:qsOut.normal.en-y0.en-trim-1:overlap
+- signature: contact:qsSee.straighter.ex-y0:qsOut.normal.en-y0.en-trim-1:overlap:px1
 - signature: contact:qsSee.straighter.ex-y0:qsOut.normal.en-y0.en-trim-1:y2
   why: The pair in the `:overlap` signature above also touches at y2, off the junction row.
-- signature: contact:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:overlap
+- signature: contact:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:overlap:px1
 - signature: contact:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:y2
   why: The pair in the `:overlap` signature above also touches at y2, off the junction row.
-- signature: contact:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:overlap
+- signature: contact:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:overlap:px1
 - signature: contact:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:y2
   why: The pair in the `:overlap` signature above also touches at y2, off the junction row.
-- signature: contact:qsSee.straighter.ex-y0:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:overlap
+- signature: contact:qsSee.straighter.ex-y0:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:overlap:px1
 - signature: contact:qsSee.straighter.ex-y0:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:y2
   why: The pair in the `:overlap` signature above also touches at y2, off the junction row.
-- signature: contact:qsSee.straighter.ex-y0.locked:qsOut.normal.en-y0.en-trim-1:overlap
+- signature: contact:qsSee.straighter.ex-y0.locked:qsOut.normal.en-y0.en-trim-1:overlap:px1
 - signature: contact:qsSee.straighter.ex-y0.locked:qsOut.normal.en-y0.en-trim-1:y2
   why: The pair in the `:overlap` signature above also touches at y2, off the junction row.
-- signature: contact:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:overlap
+- signature: contact:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:overlap:px1
 - signature: contact:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:y2
   why: The pair in the `:overlap` signature above also touches at y2, off the junction row.
-- signature: contact:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:overlap
+- signature: contact:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:overlap:px1
 - signature: contact:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:y2
   why: The pair in the `:overlap` signature above also touches at y2, off the junction row.
-- signature: contact:qsSee.straighter.ex-y0.locked:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:overlap
+- signature: contact:qsSee.straighter.ex-y0.locked:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:overlap:px1
 - signature: contact:qsSee.straighter.ex-y0.locked:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:y2
   why: The pair in the `:overlap` signature above also touches at y2, off the junction row.
-- signature: unrealized:qsSee.straighter.ex-y0:qsOut.normal.en-y0.en-trim-1:baseline
-- signature: unrealized:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:baseline
-- signature: unrealized:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:baseline
-- signature: unrealized:qsSee.straighter.ex-y0:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:baseline
-- signature: unrealized:qsSee.straighter.ex-y0.locked:qsOut.normal.en-y0.en-trim-1:baseline
-- signature: unrealized:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:baseline
-- signature: unrealized:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:baseline
-- signature: unrealized:qsSee.straighter.ex-y0.locked:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:baseline
+- signature: unrealized:qsSee.straighter.ex-y0:qsOut.normal.en-y0.en-trim-1:baseline:unread:gap-1
+- signature: unrealized:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:baseline:unread:gap-1
+- signature: unrealized:qsSee.straighter.ex-y0:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:baseline:unread:gap-1
+- signature: unrealized:qsSee.straighter.ex-y0:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:baseline:unread:gap-1
+- signature: unrealized:qsSee.straighter.ex-y0.locked:qsOut.normal.en-y0.en-trim-1:baseline:unread:gap-1
+- signature: unrealized:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1:baseline:unread:gap-1
+- signature: unrealized:qsSee.straighter.ex-y0.locked:qsOut.swept-up.en-y0.ex-y5.en-bind-low-bend.en-trim-1.ex-ext-1:baseline:unread:gap-1
+- signature: unrealized:qsSee.straighter.ex-y0.locked:qsOut_qsTea.sole.en-y0.en-bind-low-bend.en-trim-1:baseline:unread:gap-1
 
 # ·At's vertical cap runs beside the follower's left stroke at y4 and y3, the two rows below the y5 junction, on these x-height joins that the old font also makes. Entry, lock, and onward-exit adjustments do not move the off-junction contact.
 - signature: contact:qsAt.rising.en-y0.ex-y5:qsDay.full.en-y5:y4
@@ -1677,55 +1677,55 @@
   why: ·Ooze·Utter joins at the baseline in the old font (baseline row E67E:E67A); ·Ooze's right leg abuts ·Utter's left downstroke at y1, the same off-junction contact as the blessed ·Ooze·It.
 
 # ·Bay's baseline closing bar is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsBay with the full below-baseline loop and its closing bar at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The bar's last pixel sits one column right of the stem with no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
-- signature: dangle:qsBay.sole:exit:baseline
+- signature: dangle:qsBay.sole:exit:baseline:reach1
   why: ·Bay's closing-bar terminal, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsBay.sole.en-y5:exit:baseline
+- signature: dangle:qsBay.sole.en-y5:exit:baseline:reach1
   why: ·Bay entered at the x-height keeps the same closing-bar terminal on a declined exit.
-- signature: dangle:qsBay.sole.locked:exit:baseline
+- signature: dangle:qsBay.sole.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·Bay's closing-bar terminal; identical drawing.
 
 # ·Key's baseline foot is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsKey with the full angle and its foot at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The foot's last pixel has no ink above it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
-- signature: dangle:qsKey.sole:exit:baseline
+- signature: dangle:qsKey.sole:exit:baseline:reach3
   why: ·Key's foot terminal, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsKey.sole.en-y8:exit:baseline
+- signature: dangle:qsKey.sole.en-y8:exit:baseline:reach3
   why: ·Key entered at the top keeps the same foot terminal on a declined exit.
-- signature: dangle:qsKey.sole.locked:exit:baseline
+- signature: dangle:qsKey.sole.locked:exit:baseline:reach3
   why: The ZWNJ-locked copy of ·Key's foot terminal; identical drawing.
 
-- signature: dangle:qsShe.sole:exit:baseline
+- signature: dangle:qsShe.sole:exit:baseline:reach3
   why: ·She's curved foot is the old font's isolated drawing (baseline row E65C). Its rightmost baseline pixel continues diagonally into the upturned tip at y1, not vertically, so `geometry.verify_unjoined_safe` does not accept it; the declined exit keeps this ink as part of the letter.
 - signature: dangle:qsShe.sole.locked:exit:baseline
   why: The ZWNJ-locked copy retains ·She's curved foot, as in baseline row 200C:E65C; the diagonal upturned tip is the same intentional letterform ink.
 
-- signature: dangle:qsCheer.sole:exit:baseline
+- signature: dangle:qsCheer.sole:exit:baseline:reach3
   why: ·Cheer's horizontal baseline foot is part of its isolated drawing in the old font, as in baseline row E65E. A declined exit keeps that foot intact.
-- signature: dangle:qsCheer.sole.en-y5:exit:baseline
+- signature: dangle:qsCheer.sole.en-y5:exit:baseline:reach3
   why: The entered ·Cheer retains the same baseline foot as the isolated drawing, as in baseline row E665:E65E; its x-height entry changes no baseline ink.
 - signature: dangle:qsCheer.sole.en-y5.en-ext-1:exit:baseline
   why: The x-height entry extension shifts ·Cheer's drawing and exit anchor together and leaves its baseline foot intact. The same foot follows the old font's `·Day+Utter.half` ligature in baseline row E650:E653:E67A:E65E.
-- signature: dangle:qsCheer.sole.locked:exit:baseline
+- signature: dangle:qsCheer.sole.locked:exit:baseline:reach3
   why: The ZWNJ-locked copy keeps ·Cheer's baseline foot from the old font, as in baseline row 200C:E65E.
 
 # ·Jay's baseline tick and the ·Jay·Utter ligature's crown are unconditional letterform ink with the same shape whether or not the exit joins. The old font draws bare qsJay and bare qsJay_qsUtter with the full tick and crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. Neither the tick's last pixel nor the crown's continues vertically, so both fail the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The gate checks each entry, adjustment, and lock variant separately, so each has its own signature; all show the same terminal.
-- signature: dangle:qsJay.sole:exit:baseline
+- signature: dangle:qsJay.sole:exit:baseline:reach2
   why: ·Jay's baseline tick terminal, drawn unconditionally in the old font (baseline row E65F); the declined exit keeps it.
-- signature: dangle:qsJay.sole.en-y5:exit:baseline
+- signature: dangle:qsJay.sole.en-y5:exit:baseline:reach2
   why: ·Jay entered at the crown keeps the same tick terminal on a declined exit (baseline row E665:E65F).
-- signature: dangle:qsJay.sole.en-y5.en-con-1:exit:baseline
+- signature: dangle:qsJay.sole.en-y5.en-con-1:exit:baseline:reach2
   why: The entry-contracted-by-one variant keeps the same tick terminal; the contraction touches the crown only (baseline row E650:E65F).
 - signature: dangle:qsJay.sole.en-y5.en-ext-1:exit:baseline
   why: The entry-extended-by-one variant keeps the same tick terminal; the extension touches the crown only (baseline row E670:E65F).
-- signature: dangle:qsJay.sole.locked:exit:baseline
+- signature: dangle:qsJay.sole.locked:exit:baseline:reach2
   why: The ZWNJ-locked copy of ·Jay's tick terminal; identical drawing (baseline row 200C:E65F).
-- signature: dangle:qsJay_qsUtter.sole:exit:x-height
+- signature: dangle:qsJay_qsUtter.sole:exit:x-height:reach2
   why: The ·Jay·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font (baseline row E65F:E67A); the declined exit keeps it.
-- signature: dangle:qsJay_qsUtter.sole.en-y5:exit:x-height
+- signature: dangle:qsJay_qsUtter.sole.en-y5:exit:x-height:reach2
   why: The ligature entered at the crown keeps the same terminal on a declined exit (baseline row E665:E65F:E67A).
-- signature: dangle:qsJay_qsUtter.sole.en-y5.en-con-1:exit:x-height
+- signature: dangle:qsJay_qsUtter.sole.en-y5.en-con-1:exit:x-height:reach2
   why: The entry-contracted-by-one ligature keeps the same crown terminal (baseline row E650:E65F:E67A).
 - signature: dangle:qsJay_qsUtter.sole.en-y5.en-ext-1:exit:x-height
   why: The entry-extended-by-one ligature keeps the same crown terminal (baseline row E670:E65F:E67A).
-- signature: dangle:qsJay_qsUtter.sole.locked:exit:x-height
+- signature: dangle:qsJay_qsUtter.sole.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of the ligature's crown terminal; identical drawing.
 
 # ·Gay's x-height exit places ·Jay's crown one column past ·Gay's stroke, and the two Deep descenders then share a pixel two rows below the baseline, where the right wall of ·Gay's loop meets ·Jay's (or the ligature's) descender. Above and below that pixel the two descenders stand side by side at y0, y-1, and y-3. Before ·Jay with no ligature they also do at y-2, because ·Jay's descender has ink in the column right of the shared pixel there. The old font places the same anchors with no adjustment (baseline rows E655:E65F and E655:E65F:E67A), so the shared pixel and the side-by-side rows are the old drawing. There is one signature per ·Gay entry, contraction, and lock variant, per ·Jay exit variant, and per finding; the junction is identical in all of them.
@@ -1961,27 +1961,27 @@
 - signature: contact:qsIt.sole.en-y0.ex-y0.en-ext-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:y1
 
 # ·Gay's crown bar is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsGay with the full crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). ·Gay's baseline foot passes that check because its terminal continues down into the loop. The gate checks each entry, exit, and lock variant separately, so each has its own signature; all show the same terminal.
-- signature: dangle:qsGay.sole:exit:x-height
+- signature: dangle:qsGay.sole:exit:x-height:reach2
   why: ·Gay's crown terminal, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsGay.sole.en-y0:exit:x-height
+- signature: dangle:qsGay.sole.en-y0:exit:x-height:reach2
   why: ·Gay entered at the baseline keeps the same crown terminal while its x-height exit goes unserved.
-- signature: dangle:qsGay.sole.en-y0.en-con-1:exit:x-height
+- signature: dangle:qsGay.sole.en-y0.en-con-1:exit:x-height:reach2
   why: The contracted baseline-entry variant moves no crown ink; the same terminal stays.
-- signature: dangle:qsGay.sole.en-y5:exit:x-height
+- signature: dangle:qsGay.sole.en-y5:exit:x-height:reach1
   why: ·Gay entered at the x-height never exits at the x-height (a `never` pairing in the ·Gay rune); the crown ink stays.
-- signature: dangle:qsGay.sole.en-y5.ex-y0:exit:x-height
+- signature: dangle:qsGay.sole.en-y5.ex-y0:exit:x-height:reach1
   why: ·Gay entered at the x-height and exiting at the baseline; the crown ink stays.
-- signature: dangle:qsGay.sole.en-y5.ex-y0.ex-ext-1:exit:x-height
+- signature: dangle:qsGay.sole.en-y5.ex-y0.ex-ext-1:exit:x-height:reach1
   why: The extended baseline exit of the x-height-entered form moves no crown ink; the same terminal.
-- signature: dangle:qsGay.sole.ex-y0:exit:x-height
+- signature: dangle:qsGay.sole.ex-y0:exit:x-height:reach2
   why: ·Gay exiting at the baseline keeps the same crown terminal on the declined x-height side.
-- signature: dangle:qsGay.sole.ex-y0.ex-ext-1:exit:x-height
+- signature: dangle:qsGay.sole.ex-y0.ex-ext-1:exit:x-height:reach2
   why: The extended baseline exit moves no crown ink; the same terminal.
-- signature: dangle:qsGay.sole.ex-y0.locked:exit:x-height
+- signature: dangle:qsGay.sole.ex-y0.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of the baseline-exiting form; identical drawing.
-- signature: dangle:qsGay.sole.ex-y0.locked.ex-ext-1:exit:x-height
+- signature: dangle:qsGay.sole.ex-y0.locked.ex-ext-1:exit:x-height:reach2
   why: The ZWNJ-locked copy of the extended baseline-exiting form; identical drawing.
-- signature: dangle:qsGay.sole.locked:exit:x-height
+- signature: dangle:qsGay.sole.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of ·Gay's crown terminal; identical drawing.
 
 # These signatures are for a ·Gay ~x~ ·J'ai junction that extends only ·Gay's x-height exit, by two. That puts the two Deep descenders side by side: the right side of ·Gay's loop abuts ·J'ai's descender curl at y=-2. The contact is off-anchor because the junction is at y=5. The old font extends both sides by two (qsGay's `extend_exit_before` and qsJai's `extend_entry_after` in quikscript.yaml), which leaves a blank column between the loop and the curl (baseline rows E655:E65D and E655:E65D:E67A). qsGay extends its x-height exit by three before ·J'ai and ·J'ai+Utter, which draws the old font's composite, so the engine does not make this junction and these entries match no current finding. There is one signature per entry, exit, and lock variant on either side.
@@ -2048,13 +2048,13 @@
 - signature: contact:qsThey.sole.en-y5.ex-y0.en-ext-1:qsDay_qsUtter.half.en-y0.ex-y5.ex-ext-1:y-1
 
 # The ·They+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·J'ai+Utter crown above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
-- signature: dangle:qsThey_qsUtter.sole:exit:x-height
+- signature: dangle:qsThey_qsUtter.sole:exit:x-height:reach2
   why: The ·They·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsThey_qsUtter.sole.en-y5:exit:x-height
+- signature: dangle:qsThey_qsUtter.sole.en-y5:exit:x-height:reach2
   why: The ligature entered at the top keeps the same crown terminal on a declined exit.
 - signature: dangle:qsThey_qsUtter.sole.en-y5.en-ext-1:exit:x-height
   why: The entry-extended ligature keeps the same crown terminal; the extension touches the top only.
-- signature: dangle:qsThey_qsUtter.sole.locked:exit:x-height
+- signature: dangle:qsThey_qsUtter.sole.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of the ligature's crown terminal; identical drawing.
 
 # The old font's `en-ext-1` on ·They after ·I adds its pixel on ·I's own last column, so its `·I ~x~ ·They` and `·I ~x~ ·They+Utter` abut with no connector and draw this composite: ·I's loop, which swings back left below the x-height, stands one column from ·They's down-stroke at y3, two rows under the y5 junction. The old font draws this off-junction contact in every ·I·They and ·I·They+Utter window (baseline rows E675:E657 and E675:E657:E67A), and the engine's `·I ~x~ ·They+Utter` composite is pixel-identical to it. Before an unligated ·They, qsI extends its x-height exit by one, which leaves a blank column at y3, so the entries whose right cell is a qsThey.sole cell match no current finding. The gate checks each ·I stance, entry, and lock variant against each entered ·They and ligature cell separately.
@@ -2306,7 +2306,7 @@
 - signature: contact:qsYe.loop.ex-y0.locked:qsUtter.mono.en-y0.ex-y5.ex-ext-1:y1
 
 # The ·Way+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·J'ai+Utter and ·They+Utter crowns above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower (baseline rows E661:E67A and E661:E67A:E654), and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The ligature has no entry, so the ZWNJ lock mints no locked copy of it, and this one cell is the only one the gate checks.
-- signature: dangle:qsWay_qsUtter.sole:exit:x-height
+- signature: dangle:qsWay_qsUtter.sole:exit:x-height:reach2
   why: The ·Way·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 
 # ·Way's x-height exit against a follower whose x-height entry starts a downstroke, the off-junction contact of the ·Low·Day, ·Low·It, and ·Low·Et blocks above with ·Way as the exiter. ·Way·Day, ·Way·Day·Utter, ·Way·Et, and ·Way·It join at the x-height in the old font (baseline rows E661:E653, E661:E653:E67A, E661:E672, and E661:E670, junction y5). The top of ·Way's stroke is upright for two rows, so its pixel at y4 is one column left of the follower's downstroke; the old font places the same anchors with no adjustment, and those composites are pixel-identical to the engine's. ·Way has no entry, so it has no entered or ZWNJ-locked variant. There is one signature per follower variant; the follower's onward exits, its exit extension, and ·Et's exit contraction before ·May do not move its entry column.
@@ -2386,17 +2386,17 @@
 - signature: contact:qsHe.full.ex-y0.locked:qsUtter.mono.en-y0.ex-y5.ex-ext-1:y1
 
 # The ·Why+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·Way+Utter crown above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower (baseline rows E663:E67A and E663:E67A:E654), and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The ligature has no entry, so the ZWNJ lock mints no locked copy of it, and this one cell is the only one the gate checks.
-- signature: dangle:qsWhy_qsUtter.sole:exit:x-height
+- signature: dangle:qsWhy_qsUtter.sole:exit:x-height:reach2
   why: The ·Why·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 
 # ·Llan's baseline tail is part of the letter whether or not the exit joins. The old font draws bare qsLlan with the full three-pixel tail at every word edge and before every non-joining follower (baseline rows E66A and E66A:E654), and quikscript.yaml has no unjoined form. The tail ends horizontally and its last pixel has no ink directly above or below it, so it does not pass the `unjoined: safe` check (`geometry.verify_unjoined_safe`). There is one signature per entry, extension, and lock variant; all show the same terminal.
-- signature: dangle:qsLlan.sole:exit:baseline
+- signature: dangle:qsLlan.sole:exit:baseline:reach3
   why: ·Llan's baseline tail terminal, drawn unconditionally in the old font; the declined exit keeps it.
-- signature: dangle:qsLlan.sole.en-y5:exit:baseline
+- signature: dangle:qsLlan.sole.en-y5:exit:baseline:reach3
   why: ·Llan entered at the x-height keeps the same tail terminal on a declined exit.
-- signature: dangle:qsLlan.sole.en-y5.en-ext-1:exit:baseline
+- signature: dangle:qsLlan.sole.en-y5.en-ext-1:exit:baseline:reach3
   why: The entry-extended-by-one variant (after ·Pea, ·Tea, or ·He) keeps the same tail terminal; the extension touches the entry stroke only.
-- signature: dangle:qsLlan.sole.locked:exit:baseline
+- signature: dangle:qsLlan.sole.locked:exit:baseline:reach3
   why: The ZWNJ-locked copy of ·Llan's tail terminal; identical drawing.
 
 # ·Llan's x-height entry starts a downstroke two rows tall, so an exiter whose stroke is upright at its x-height exit stands one column left of it at y4: the off-junction contact of the ·Low·Day, ·Low·It, ·It·Et, and ·Way·It blocks above with ·Llan as the follower. ·At·Llan, ·It·Llan, ·Low·Llan, ·They·Llan, and ·Way·Llan join at the x-height in the old font (baseline rows E674:E66A, E670:E66A, E667:E66A, E657:E66A, and E661:E66A, junction y5), and the old font places the same anchors with no adjustment. ·Llan's left edge leaves the column below y4, so no pair touches at y3. There is one signature per exiter variant (bare, entered, entry-extended, ZWNJ-locked) and per ·Llan exit variant; the onward baseline exit does not move ·Llan's entry column, and the entry-extended ·Llan never follows these exiters, because qsLlan extends its entry only after ·Pea, ·Tea, and ·He.
@@ -2983,11 +2983,11 @@
 - signature: contact:qsMay.grounded-loop.ex-y0:qsExam.sole.en-y0:y5
 
 # ·Owe's declined x-height exit (E-DANGLE, "declined side has reaching ink and no unjoined binding"). The top of the closed ring and of the ring entered at the x-height ends at x=3 on y5, and the ring's right side continues diagonally to x=4 on y4, so the terminal has no ink directly below it and `geometry.verify_unjoined_safe` does not accept it. That pixel is the ring itself, not a connector: the old font draws `qsOwe` and `qsOwe.en-y5` with the same rows whether or not ·Owe's exit joins, and glyph_data/quikscript.yaml has no exit-side unjoined shape for ·Owe. There is one signature per entry and lock variant because the gate checks each cell separately; all show the same ring.
-- signature: dangle:qsOwe.sole.en-y5:exit:x-height
+- signature: dangle:qsOwe.sole.en-y5:exit:x-height:reach1
   why: ·Owe entered at the x-height keeps the same ring top on a declined exit.
-- signature: dangle:qsOwe.sole.locked:exit:x-height
+- signature: dangle:qsOwe.sole.locked:exit:x-height:reach3
   why: The ZWNJ-locked copy of ·Owe's closed ring; identical drawing.
-- signature: dangle:qsOwe.sole:exit:x-height
+- signature: dangle:qsOwe.sole:exit:x-height:reach3
   why: ·Owe's closed ring, whose top ends at x=3 and turns down the right side; the old font draws it whether or not the exit joins.
 
 # A doubled ·Owe joined at the x-height sets the second ring's left column (x=0) directly beside the first ring's right column (x=4), because ·Owe exits at x=5 and enters at x=0, so the two rings touch side by side on y1–y3 below the junction at y5. The old font joins ·Owe·Owe at the x-height (baseline row E67C:E67C, junction y5) with the same bitmaps and anchors (`qsOwe.ex-y5` exits at x=5, `qsOwe.en-y5` enters at x=0), so the composite is pixel-identical to the engine's. There is one signature per entry, exit-extension and lock variant of the two sides.
@@ -3149,19 +3149,19 @@
 - signature: contact:qsOwe.sole.ex-y5:qsDay_qsUtter.full.en-y5:y3
 
 # ·I into ·No, at the x-height, in two defect formats: an E-UNREALIZED junction gap and an E-ANCHOR on ·I's contracted exit. The one-pixel exit contraction removes ·I's last pixel and moves the anchor onto its cell, so ·No's first pixel takes that cell and the two diagonals meet in a single-pixel point. ·I then has no ink at the x-height in the column left of that cell, so `junction_gap` finds a gap and the anchor check finds the rightmost x-height ink at the end of the loop's top. There is one junction signature per pair of ·I and ·No variants and one anchor signature per ·I variant.
-- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height
-- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height
-- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height
-- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height
-- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height
-- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height
-- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height
-- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height
-- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5:x-height
-- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height
-- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height
-- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height
-- signature: anchor:qsI.loop.en-y0.ex-y5.ex-con-1:exit
-- signature: anchor:qsI.loop.ex-y5.ex-con-1:exit
-- signature: anchor:qsI.loop.ex-y5.locked.ex-con-1:exit
-- signature: anchor:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:exit
+- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height:gap+1
+- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height:gap+1
+- signature: unrealized:qsI.loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height:gap+1
+- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height:gap+1
+- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height:gap+1
+- signature: unrealized:qsI.loop.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height:gap+1
+- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height:gap+1
+- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height:gap+1
+- signature: unrealized:qsI.loop.ex-y5.locked.ex-con-1:qsNo.loop.en-y5:x-height:gap+1
+- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5.ex-ext-1:x-height:gap+1
+- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5.ex-y5:x-height:gap+1
+- signature: unrealized:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:qsNo.loop.en-y5:x-height:gap+1
+- signature: anchor:qsI.loop.en-y0.ex-y5.ex-con-1:exit:off+1
+- signature: anchor:qsI.loop.ex-y5.ex-con-1:exit:off+1
+- signature: anchor:qsI.loop.ex-y5.locked.ex-con-1:exit:off+1
+- signature: anchor:qsI.smaller-loop.en-y0.ex-y5.ex-con-1:exit:off+1

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import subprocess
 import sys
 import time
@@ -287,7 +288,9 @@ def test_cosmetic_sets_variation_sequences_and_kern_records_reach_the_answer(bui
     drawn = {entry["drawn"] for entry in chain.summary["variation_sequences"]}
     assert drawn == {"settled cell", "unjoined cell", "base drawing"}
     assert set(chain.variation_sequences) == {0xFE00, 0xFE01}
-    overlaps = {defect.signature for defect in chain.errors if ":overlap:kern-2" in defect.signature}
+    overlaps = {
+        defect.signature for defect in chain.errors if re.search(r":overlap:px\d+:kern-2$", defect.signature)
+    }
     assert any(".ss06" in signature for signature in overlaps)
     assert any(".ss06" not in signature for signature in overlaps)
     _mints_as_python_does(spec, builds["kernable"], chain)

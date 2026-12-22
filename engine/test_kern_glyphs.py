@@ -680,7 +680,7 @@ class TestThePlanAndTheGates:
         assert clear.errors == []
         touching = defects.check_kerned_breaks(frozenset(), records, {(QUOTE_CELL, TEA_FULL): -3})
         assert [defect.signature for defect in touching.errors] == [
-            "contact:quotedblleft:qsTea.full:overlap:kern-3"
+            "contact:quotedblleft:qsTea.full:overlap:px3:kern-3"
         ]
 
 
@@ -981,7 +981,7 @@ class TestTheRoutes:
         status, reply = tree.set("quotedblleft", "qsTea", -3)
         assert status == 422, reply
         assert any(
-            "contact:quotedblleft:qsTea.full:overlap:kern-3" in text for _code, text in reply["issues"]
+            "contact:quotedblleft:qsTea.full:overlap:px3:kern-3" in text for _code, text in reply["issues"]
         )
         assert tree.glyphs_path.read_text() == PUNCTUATION
 

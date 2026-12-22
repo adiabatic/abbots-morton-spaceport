@@ -9,8 +9,8 @@
   "total_glyphs": 47,
   "kern_facing_pairs": 126,
   "defect_errors": [
-    "E-ANCHOR anchor:qsDay.sole.en-y0.ex-y0:exit: CellId(rune='qsDay', stance='sole', entry='baseline', exit='baseline', adjustments=()): exit anchor x=1 but rightmost ink + 1 at y=0 is 2",
-    "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:overlap: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: ink overlap at [(1, 0)]",
+    "E-ANCHOR anchor:qsDay.sole.en-y0.ex-y0:exit:off-1: CellId(rune='qsDay', stance='sole', entry='baseline', exit='baseline', adjustments=()): exit anchor x=1 but rightmost ink + 1 at y=0 is 2",
+    "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:overlap:px1: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: ink overlap at [(1, 0)]",
     "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:y1: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: off-anchor ink contact at y=1 (junction is y=0)",
     "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:y2: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: off-anchor ink contact at y=2 (junction is y=0)",
     "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:y3: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: off-anchor ink contact at y=3 (junction is y=0)"

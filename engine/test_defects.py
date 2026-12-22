@@ -91,7 +91,7 @@ class TestDangle:
         cell, record = _realize(
             spec, "qsMay", "loop", None, "x-height", safety_checks=(("exit", "x-height"),)
         )
-        signature = f"dangle:{record.name}:exit:x-height"
+        signature = f"dangle:{record.name}:exit:x-height:reach2"
         report = defects.run_gates(
             spec, _tables(rules=[_cite_all_policy(spec)]), {cell: record}, allow=frozenset({signature})
         )
@@ -140,7 +140,7 @@ class TestAnchorConvention:
         spec = load_tmp_spec(tmp_path, {"qsIt": text})
         report = defects.run_gates(spec, _tables(rules=[_cite_all_policy(spec)]), {})
         errors = [d for d in report.errors if d.code == "E-ANCHOR"]
-        signature = "anchor:qsIt.sole.en-x-height:coverage-only"
+        signature = "anchor:qsIt.sole.en-x-height:coverage-only:off-1"
         assert [d.signature for d in errors] == [signature]
 
         flagged = load_tmp_spec(
@@ -179,8 +179,8 @@ class TestAnchorConvention:
             """)
         cell = CellId("qsIt", "sole", "baseline", "baseline", ())
         for entry_row, exit_row, exempt, violating in (
-            ("x: 0, x_off_convention: true", "x: 3, unjoined: safe", ("entry",), "exit"),
-            ("x: 0", "x: 3, unjoined: safe, x_off_convention: true", ("exit",), "entry"),
+            ("x: 0, x_off_convention: true", "x: 3, unjoined: safe", ("entry",), "exit:off+1"),
+            ("x: 0", "x: 3, unjoined: safe, x_off_convention: true", ("exit",), "entry:off-1"),
         ):
             spec = load_tmp_spec(
                 tmp_path,
@@ -222,6 +222,59 @@ class TestUnrealized:
         assert any(d.code == "E-UNREALIZED" for d in report.errors)
 
 
+class TestSizes:
+    def test_a_blessed_fault_is_asked_about_again_when_its_size_changes(self, spec):
+        """A bless holds a fault at the size it was reviewed: with every finding of the drawings blessed, an edit that makes the same faults larger, or smaller, is asked about under signatures of its own, and a row that touches before and after is not."""
+        left_cell = CellId("qsIt", "sole", None, "baseline", ())
+        right_cell = CellId("qsMay", "loop", "baseline", None, ())
+
+        def gated(dangle, bar, exit, allow=frozenset()):
+            left = GlyphRecord(
+                name="l",
+                bitmap=(dangle, "#  ", "#  ", "#  ", "#  ", bar),
+                y_offset=0,
+                exit=(exit, 0),
+                safety_checks=(("exit", "x-height"),),
+            )
+            right = GlyphRecord(name="r", bitmap=("#", "#"), y_offset=0, entry=(0, 0))
+            report = defects.run_gates(
+                spec,
+                _tables(
+                    rules=[_cite_all_policy(spec)],
+                    rows=[FakeJoinRow(left=left_cell, right=right_cell, join="baseline")],
+                ),
+                {left_cell: left, right_cell: right},
+                allow=allow,
+            )
+            return [d.signature for d in report.errors], [d.signature for d in report.blessed]
+
+        reviewed, _ = gated("## ", "## ", 1)
+        assert reviewed == [
+            "dangle:l:exit:x-height:reach1",
+            "anchor:l:exit:off-1",
+            "unrealized:l:r:baseline:gap-1",
+            "contact:l:r:overlap:px1",
+            "contact:l:r:y1",
+        ]
+        allow = frozenset(reviewed)
+        assert gated("## ", "## ", 1, allow) == ([], reviewed)
+        assert gated("###", "###", 1, allow) == (
+            ["dangle:l:exit:x-height:reach2", "anchor:l:exit:off-2", "unrealized:l:r:baseline:gap-2"],
+            ["contact:l:r:overlap:px1", "contact:l:r:y1"],
+        )
+        assert gated("## ", "## ", 0, allow)[0] == [
+            "anchor:l:exit:off-2",
+            "unrealized:l:r:baseline:gap-2",
+            "contact:l:r:overlap:px2",
+        ]
+        bare = gated("#  ", "   ", 1, allow)[0]
+        assert bare == ["anchor:l:exit:no-ink", "unrealized:l:r:baseline:unread:gap+0"]
+        assert gated("# #", "   ", 2, allow | set(bare))[0] == [
+            "dangle:l:exit:x-height:reach1:apart1",
+            "unrealized:l:r:baseline:unread:gap+1",
+        ]
+
+
 class TestExtensionBand:
     def test_extension_within_band_passes(self, spec):
         left_cell, left = _realize(spec, "qsMay", "loop", None, "x-height", ["ex-ext-1"])
@@ -250,7 +303,9 @@ class TestExtensionBand:
         right_entry = GlyphRecord(name=right.name, bitmap=right.bitmap, y_offset=right.y_offset, entry=(0, 0))
         glyphs[right_cell] = right_entry
         report = defects.run_gates(spec, _tables(rules=[_cite_all_policy(spec)], rows=rows), glyphs)
-        assert any(d.code == "E-EXTENSION-BAND" for d in report.errors)
+        assert [d.signature for d in report.errors if d.code == "E-EXTENSION-BAND"] == [
+            f"band:{left_cell}:{right_cell}:baseline:1"
+        ]
 
 
 class TestContact:
@@ -297,7 +352,7 @@ class TestContact:
             spec, _tables(rules=[_cite_all_policy(spec)], rows=rows), {left_cell: left, right_cell: right}
         )
         assert [d.signature for d in report.errors if d.code == "E-CONTACT"] == [
-            "contact:l:r:overlap",
+            "contact:l:r:overlap:px1",
             "contact:l:r:y1",
         ]
 
@@ -335,10 +390,10 @@ class TestKernedContact:
     def test_a_break_overlaps_only_at_the_kern_that_pushes_ink_into_ink(self, spec):
         assert self._contacts(spec, 0) == []
         assert self._contacts(spec, -1) == []
-        assert self._contacts(spec, -2) == ["contact:l:r:overlap:kern-2"]
+        assert self._contacts(spec, -2) == ["contact:l:r:overlap:px1:kern-2"]
 
     def test_a_kerned_break_no_join_row_records_is_checked_too(self, spec):
-        assert self._contacts(spec, -2, rows=False) == ["contact:l:r:overlap:kern-2"]
+        assert self._contacts(spec, -2, rows=False) == ["contact:l:r:overlap:px1:kern-2"]
 
     def test_a_bless_at_one_kern_does_not_cover_a_deeper_one(self, spec):
         """The signature names the kern, so the entry blessing the overlap at -2 leaves the same pair at -4 an error. The bars are three pixels wide, so both kerns overlap."""
@@ -354,13 +409,13 @@ class TestKernedContact:
                 spec,
                 _tables(rules=[_cite_all_policy(spec)], rows=rows),
                 glyphs,
-                allow=frozenset({"contact:l:r:overlap:kern-2"}),
+                allow=frozenset({"contact:l:r:overlap:px1:kern-2"}),
                 kern={(left_cell, right_cell): kern},
             )
             return [d.signature for d in report.errors if d.code == "E-CONTACT"]
 
         assert errors(-2) == []
-        assert errors(-4) == ["contact:l:r:overlap:kern-4"]
+        assert errors(-4) == ["contact:l:r:overlap:px3:kern-4"]
 
     def test_a_cosmetic_copy_is_checked_in_its_cell_s_place(self, spec):
         """The copies' bars reach both edges of cells whose own bars stand clear of each other, so the kern that leaves the cells apart puts the copies' ink into it. The review server's check of the breaks an edit moves finds the same."""
@@ -379,11 +434,11 @@ class TestKernedContact:
             runes[cell.rune] = replace(runes[cell.rune], cosmetic=(drawn,))
         redrawn = replace(spec, registry=registry, runes=runes)
         expected = {
-            -2: ["contact:l.ss06:r.ss06:overlap:kern-2"],
+            -2: ["contact:l.ss06:r.ss06:overlap:px1:kern-2"],
             -4: [
-                "contact:l.ss06:r:overlap:kern-4",
-                "contact:l:r.ss06:overlap:kern-4",
-                "contact:l.ss06:r.ss06:overlap:kern-4",
+                "contact:l.ss06:r:overlap:px1:kern-4",
+                "contact:l:r.ss06:overlap:px1:kern-4",
+                "contact:l.ss06:r.ss06:overlap:px3:kern-4",
             ],
         }
         for value, signatures in expected.items():
@@ -398,7 +453,7 @@ class TestKernedContact:
 
     def test_a_signature_that_matches_no_finding_is_listed_and_is_no_error(self, spec):
         left_cell, right_cell, glyphs = self._pair()
-        found = "contact:l:r:overlap:kern-2"
+        found = "contact:l:r:overlap:px1:kern-2"
 
         def gated(*allow):
             return defects.run_gates(

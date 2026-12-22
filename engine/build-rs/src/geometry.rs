@@ -407,24 +407,76 @@ pub fn junction_gap(left: &GlyphRecord, right: &GlyphRecord, y: i64) -> Result<i
 
 /// Whether a declined side's row at `y` has no connector ink reaching toward the missing neighbor, `geometry.verify_unjoined_safe`: the row is empty, or its outermost ink pixel (rightmost for an exit, leftmost for an entry) has ink directly above or below it.
 pub fn verify_unjoined_safe(record: &GlyphRecord, exit: bool, y: i64) -> bool {
-    let Some((first, last)) = ink_span(&record.bitmap, record.y_offset, y) else {
-        return true;
+    reaching_ink(record, exit, y) == 0
+}
+
+/// How many pixels of a declined side's row at `y` reach toward the missing neighbor, `geometry.reaching_ink`: from the outermost ink pixel (rightmost for an exit, leftmost for an entry) inward, the ink pixels before the first that has ink directly above or below it, or before a blank. 0 for an empty row.
+pub fn reaching_ink(record: &GlyphRecord, exit: bool, y: i64) -> i64 {
+    let ink = ink_cells(record, 0);
+    let row = ink.iter().filter(|(_, at)| *at == y).map(|(x, _)| *x);
+    let Some(terminal) = (if exit { row.max() } else { row.min() }) else {
+        return 0;
     };
-    let terminal = if exit { last } else { first };
-    for neighbor in [y - 1, y + 1] {
-        let Some((low, high)) = ink_span(&record.bitmap, record.y_offset, neighbor) else {
-            continue;
-        };
-        if low <= terminal && terminal <= high {
-            let index = row_index(record.bitmap.len(), neighbor, record.y_offset)
-                .expect("a row with ink is inside the drawing");
-            let column = usize::try_from(terminal).expect("an ink column is not negative");
-            if record.bitmap[index].chars().nth(column) == Some('#') {
-                return true;
+    let inward = if exit { -1 } else { 1 };
+    let mut reach = 0;
+    loop {
+        let x = terminal + inward * reach;
+        if !ink.contains(&(x, y)) || ink.contains(&(x, y - 1)) || ink.contains(&(x, y + 1)) {
+            return reach;
+        }
+        reach += 1;
+    }
+}
+
+/// How far a declined side's reaching pixels ([`reaching_ink`]) stand from the rest of the letter, `geometry.reach_apart`: with every pixel they are joined to, side by side or corner to corner, they are one piece of the drawing, and this is the smallest number of blank columns and blank rows, added, between a pixel of that piece and one of the others. 0 when the drawing is all one piece, and when no pixel reaches out.
+pub fn reach_apart(record: &GlyphRecord, exit: bool, y: i64) -> i64 {
+    let mut rest = ink_cells(record, 0);
+    let row = rest.iter().filter(|(_, at)| *at == y).map(|(x, _)| *x);
+    let terminal = if exit { row.max() } else { row.min() };
+    let (Some(terminal), false) = (terminal, verify_unjoined_safe(record, exit, y)) else {
+        return 0;
+    };
+    let mut piece = vec![(terminal, y)];
+    rest.remove(&(terminal, y));
+    let mut read = 0;
+    while let Some(&(x, y)) = piece.get(read) {
+        read += 1;
+        for beside in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (x + dx, y + dy))) {
+            if rest.remove(&beside) {
+                piece.push(beside);
             }
         }
     }
-    false
+    let blank = |a: i64, b: i64| ((a - b).abs() - 1).max(0);
+    piece
+        .iter()
+        .flat_map(|(x, y)| rest.iter().map(move |(u, v)| blank(*x, *u) + blank(*y, *v)))
+        .min()
+        .unwrap_or(0)
+}
+
+/// The smallest number of blank pixels between the left record's last ink and the right record's first ink on any one row, anchors aligned, `geometry.nearest_gap`: negative where the right's first ink is on or left of the left's last. With no row inked on both sides it is the blank columns between the two drawings' ink. `None` without a live exit on the left and a live entry on the right, or when a drawing has no ink.
+pub fn nearest_gap(left: &GlyphRecord, right: &GlyphRecord) -> Option<i64> {
+    let left_ink = ink_cells(left, 0);
+    let right_ink = ink_cells(right, left.exit?.0 - right.entry?.0);
+    let last = |row: Option<i64>| {
+        let on = left_ink
+            .iter()
+            .filter(|(_, y)| row.is_none_or(|row| *y == row));
+        on.map(|(x, _)| *x).max()
+    };
+    let first = |row: Option<i64>| {
+        let on = right_ink
+            .iter()
+            .filter(|(_, y)| row.is_none_or(|row| *y == row));
+        on.map(|(x, _)| *x).min()
+    };
+    let gap = |row: Option<i64>| Some(first(row)? - last(row)? - 1);
+    left_ink
+        .iter()
+        .filter_map(|(_, y)| gap(Some(*y)))
+        .min()
+        .or_else(|| gap(None))
 }
 
 /// Every ink pixel `(x, y)` of a record's drawing in glyph space, shifted right by `x_origin`, `geometry.ink_cells`.
@@ -676,5 +728,59 @@ mod tests {
         assert!(!verify_unjoined_safe(&reaching, true, 0));
         assert!(verify_unjoined_safe(&reaching, false, 0));
         assert!(verify_unjoined_safe(&reaching, true, 5));
+        for (rows, exit, entry) in [
+            (["  #", "###"], 0, 2),
+            (["#  ", "###"], 2, 0),
+            (["   ", "# #"], 1, 1),
+            (["   ", "###"], 3, 3),
+            (["###", "   "], 0, 0),
+        ] {
+            let drawn = record(&rows, 0);
+            assert_eq!(
+                (
+                    reaching_ink(&drawn, true, 0),
+                    reaching_ink(&drawn, false, 0)
+                ),
+                (exit, entry),
+                "{rows:?}"
+            );
+        }
+        for (rows, exit, entry) in [
+            (["#    ", " #   "], 0, 0),
+            (["#    ", "  #  "], 1, 1),
+            (["#    ", "  ## "], 1, 1),
+            (["#    ", "    #"], 3, 3),
+            (["#   #", " #   "], 2, 2),
+            (["     ", "#  ##"], 2, 2),
+            (["#    ", "#    "], 0, 0),
+            (["     ", " ##  "], 0, 0),
+        ] {
+            let drawn = record(&rows, 0);
+            assert_eq!(
+                (reach_apart(&drawn, true, 0), reach_apart(&drawn, false, 0)),
+                (exit, entry),
+                "{rows:?}"
+            );
+        }
+        let raised = record(&["#  ", "   ", "   ", " # "], 0);
+        assert_eq!(reach_apart(&raised, true, 0), 2);
+    }
+
+    #[test]
+    fn the_nearest_gap_is_the_smallest_of_any_row_both_sides_ink() {
+        let gap = |left: &[&str], right: &[&str]| {
+            let mut left = record(left, 0);
+            left.exit = Some((3, 0));
+            let mut right = record(right, 0);
+            right.entry = Some((1, 0));
+            nearest_gap(&left, &right)
+        };
+        assert_eq!(gap(&["#  ", "## ", "   "], &["#", "#", " "]), Some(0));
+        assert_eq!(gap(&["#  ", "   "], &["  #", "#  "]), Some(3));
+        assert_eq!(gap(&["###", "#  "], &["#", " "]), Some(-1));
+        assert_eq!(gap(&["#  ", "   "], &["   ", "  #"]), Some(3));
+        assert_eq!(gap(&["   "], &["#"]), None);
+        assert_eq!(gap(&["#"], &[" "]), None);
+        assert_eq!(nearest_gap(&record(&["#"], 0), &record(&["#"], 0)), None);
     }
 }
