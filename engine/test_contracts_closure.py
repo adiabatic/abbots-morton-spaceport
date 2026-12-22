@@ -290,6 +290,7 @@ BASE_FILES = {
     "engine/conftest.py": "c",
     "pyproject.toml": "p",
     "uv.lock": "u",
+    ".python-version": "v",
     "engine/test_t.py": "t",
     "engine/test_u.py": "t",
     "a.yaml": "1",
@@ -384,6 +385,13 @@ class TestSelection:
         record = _record(BASE_FILES, TESTS, dict(STATIC))
         del record["closures"]["static"]["m.py"]
         assert "engine/test_u.py::imports_m" not in cc.select(record, {**BASE_FILES, "a.yaml": "9"}).skip
+
+    def test_the_lane_keys_every_global_label(self):
+        """A label the roster leaves out never shows as moved, so a new Python in .python-version, say, would run no test."""
+        roster = ac.engine_gate_closure_files(REPO_ROOT)
+        assert roster is not None
+        assert cc.GLOBAL_LABELS <= set(roster)
+        assert ".python-version" in cc.GLOBAL_LABELS
 
     @pytest.mark.parametrize("label", sorted(cc.GLOBAL_LABELS))
     def test_a_global_label_runs_the_whole_lane(self, label):
