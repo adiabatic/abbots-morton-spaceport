@@ -5,6 +5,7 @@
 //! - `letters`: the glyph chain's `letters` dump (`tests/fixtures/glyph-chain/letters/`), its tables under all six settlement configurations and its extras less two kern records (`tests/fixtures/emit/letters/`). ·Tea's marker copies for `ss02`, `ss03` and `ss05` and ·It's for `ss04` are renamed into the configurations that set them, ·It is a Short letter the namer dot lowers before, a cosmetic set redraws ·It, ·Tea kerns before ·Pea, and the full extras' ·It and `stops` group kern before ·Tea, which the kern lookup refuses.
 //! - `marked`: the glyph chain's `marked` fixture as it is, under `default`, whose alphabet forms the ligature ·Day+Utter and kerns five marks.
 //! - `narrowed`: six runes of the rune files under `default`, `ss04` and `ss03+ss05` (`tests/fixtures/emit/narrowed/`), each table cut to some of its rules: ·See+Utter forms under a guard whose blocking followers make the class `@qs_form_guard_qsSee_qsUtter`, `ss04`'s table names a marker tag (`qsLow@ss03`), and the rows carry joint rows and lookahead slots past the first.
+//! - `every-set`: six runes of the rune files and the one table that covers every combination of the stylistic sets (`tests/fixtures/emit/every-set/`), whose rules ship in place of the configurations': its raw labels name a letter's sets (`qsTea@ss03_ss05`), and the emission spells them as the marker copies. `engine/test_every_set_emission.py` compiles what it emits and shapes it under every combination.
 //!
 //! The expected texts under `tests/golden/emit/<fixture>/` are what the Python emitters (`emit_gsub`, `emit_gpos`) write over the same inputs, which `make_emit_fixtures.py` writes and `engine/test_emit_fixtures.py` holds them to, all but `behavior_classes.json`, which only the crate writes and which is the crate's own output; `engine/test_python_emitters.py` holds the Python emitters' texts and plan to the crate's over the pipeline's mini builds as well. A change that means to move the texts is written with the fixture writer, and `behavior_classes.json`, or every golden once the Python emitters go (they stay for the scratch build, the review app's kern splice and Junior's namer dot, and `engine/test_emit_fixtures.py` goes with them), from the crate's output with
 //!
@@ -74,6 +75,17 @@ const NARROWED: Fixture = Fixture {
     stamp: "emit-cli",
 };
 
+/// The table that covers every combination of the stylistic sets, and the fixture of it.
+const EVERY_SET_TABLE: &str = "every-set";
+const EVERY_SET: Fixture = Fixture {
+    name: "every-set",
+    dump: "tests/fixtures/emit/every-set/spec.json",
+    extras: "tests/fixtures/emit/every-set/extras.json",
+    tables: "tests/fixtures/emit/every-set",
+    configs: &[EVERY_SET_TABLE],
+    stamp: "emit-cli",
+};
+
 /// The `letters` dump's extras with every kern record, two of which the kern lookup refuses.
 const LETTERS_WHOLE_EXTRAS: &str = "tests/fixtures/glyph-chain/letters/extras.json";
 
@@ -135,6 +147,9 @@ impl Fixture {
             serde_json::from_str(&read(&manifest(extras))).expect("the extras parse");
         for (key, value) in extras.as_object().expect("the extras are an object") {
             request[key] = value.clone();
+        }
+        if self.configs == [EVERY_SET_TABLE] {
+            request["emit"]["ships"] = json!(EVERY_SET_TABLE);
         }
         for (field, file) in TEXTS {
             request["emit"]["outputs"][field] =
@@ -287,6 +302,82 @@ fn the_narrowed_fixture_emits_its_guard_class_its_tag_and_its_deep_rows() {
             .as_u64()
             .expect("a count")
             > 50
+    );
+}
+
+/// The every-set fixture's labels that name a letter's sets reach the text as the marker copies the sets' own lookups make, in the inputs, the lookahead classes and the ZWNJ lock's outputs; no label of the table's own spelling is left in any text; and each row names its rule of the one table.
+#[test]
+fn the_every_set_fixture_ships_one_table_s_rules_as_the_marker_copies() {
+    let answer = whole(&EVERY_SET);
+    let golden = |file: &str| read(&manifest(&format!("tests/golden/emit/every-set/{file}")));
+    let substitution = golden("substitution.fea");
+    let head = EVERY_SET.head_line(EVERY_SET_TABLE);
+    for (label, copy) in [
+        ("\"qsTea@ss03\"", " qsTea.ss03' lookup "),
+        ("\"qsTea@ss03_ss05\"", " qsTea.ss03_ss05' lookup "),
+        ("\"qsTea@ss05.noentry\"", " qsTea.ss05.noentry' lookup "),
+        ("\"qsIt@ss04\"", " qsIt.ss04' lookup "),
+        ("\"qsOwe@ss07\"", " qsOwe.ss07' lookup "),
+    ] {
+        assert!(head.contains(label), "{label}");
+        assert!(substitution.contains(copy), "{copy}");
+    }
+    for file in ["substitution.fea", "emitted-order.tsv", "plan.json"] {
+        assert!(!golden(file).contains("qsTea@"), "{file}");
+    }
+    let rules = answer["emission"]["gsub_rule_count"]
+        .as_u64()
+        .expect("a count");
+    let order = golden("emitted-order.tsv");
+    let mut named: Vec<u64> = order
+        .lines()
+        .skip(2)
+        .map(|line| {
+            let (_, source) = line.rsplit_once("\tevery-set#").expect("one source");
+            source.parse().expect("a rule's index")
+        })
+        .collect();
+    named.sort_unstable();
+    assert_eq!(named, (0..rules).collect::<Vec<_>>());
+    let context = golden("context-every-set.tsv");
+    assert!(context.contains("rename\tqsTea@ss03_ss05.noentry\tqsTea.ss03_ss05.noentry\n"));
+    assert!(!context.contains("foreign"));
+}
+
+/// The table `every-set` listed beside a configuration's ships alone, and each listed table answers its context; the same request without `ships` is refused, since that table folds with no other.
+#[test]
+fn the_every_set_table_never_folds_with_a_configuration_s() {
+    let directory = EVERY_SET.build("every-set-beside", &no_edit);
+    let head = EVERY_SET.head_line(EVERY_SET_TABLE);
+    let joins = EVERY_SET.file(EVERY_SET.tables, "joins-every-set.tsv");
+    support::write_tables(
+        &directory,
+        "default",
+        &head.replace("\"config\":\"every-set\"", "\"config\":\"default\""),
+        &joins.replace("config every-set", "config default"),
+        EVERY_SET.stamp,
+    );
+    let mut request = EVERY_SET.request(&directory);
+    request["tables"] = json!([
+        support::table_entry(&directory, "default"),
+        support::table_entry(&directory, EVERY_SET_TABLE),
+    ]);
+    let answered = answer(&run(&directory, &request, &[]));
+    for (_, file) in TEXTS {
+        EVERY_SET.expect_golden(file, &read(&directory.join(file)));
+    }
+    let contexts = answered["emission"]["contexts"]
+        .as_object()
+        .expect("an object");
+    assert_eq!(
+        contexts.keys().collect::<Vec<_>>(),
+        ["default", EVERY_SET_TABLE]
+    );
+    request["emit"]["ships"] = Value::Null;
+    let folded = answer(&run(&directory, &request, &[]));
+    assert_eq!(
+        folded["emission"],
+        json!({"refused": ["EmitError", "every-set is among the configurations' tables, and it is not a configuration: its rules ship in place of theirs, never folded with them"]})
     );
 }
 
@@ -506,7 +597,17 @@ fn a_kern_lookup_that_could_move_a_join_is_refused() {
 #[test]
 fn a_refused_emit_exits_1_with_its_message() {
     let directory = LETTERS.build("refused-emit", &no_edit);
-    let cases: [(&str, Value, &str); 3] = [
+    let cases: [(&str, Value, &str); 5] = [
+        (
+            "ships",
+            json!("ss03+ss04+ss05+ss07"),
+            "emit.ships is \"ss03+ss04+ss05+ss07\", where it is \"every-set\" for the table of that name",
+        ),
+        (
+            "ships",
+            json!("every-set"),
+            "emit.ships names the table every-set, and the request's tables list none",
+        ),
         (
             "midword",
             json!(["a b"]),

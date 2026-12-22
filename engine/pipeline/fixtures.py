@@ -1454,8 +1454,8 @@ def mint_variation_glyphs(
     return VariationGlyphs(glyphs, sequences, tuple(report))
 
 
-def emitted_order_tsv(spec: ResolvedSpec, tables_by_config: Mapping) -> str:
-    """The shipped settlement order over tables held in memory, as the build crate writes it from the tables on disk (`emitted_order_tsv` in engine/build-rs/src/emit_gsub.rs), for the tests that walk an order of their own: every configuration's rules folded and sorted as `emit_gsub.emit_gsub` folds and sorts them, one line a row in the order the settlement lookup ships them, its labels marker-renamed, its provenance column the table rules it folded from as `<configuration>#<rule index>`, under a header naming the configuration `emitted`. engine/test_python_emitters.py holds it to the crate's."""
+def emitted_order_tsv(spec: ResolvedSpec, tables_by_config: Any) -> str:
+    """The shipped settlement order over tables held in memory, as the build crate writes it from the tables on disk (`emitted_order_tsv` in engine/build-rs/src/emit_gsub.rs), for the tests that walk an order of their own: every configuration's rules folded and sorted as `emit_gsub.emit_gsub` folds and sorts them, one line a row in the order the settlement lookup ships them, its labels marker-renamed, its provenance column the table rules it folded from as `<configuration>#<rule index>`, under a header naming the configuration `emitted`. `tables_by_config` is what `emit_gsub.emit_gsub` takes, an `emit_gsub.EverySet` among them. engine/test_python_emitters.py holds it to the crate's."""
     from engine.pipeline import emit_gsub
 
     rules = emit_gsub._ordered_settle_rules(
@@ -1491,18 +1491,20 @@ def emitted_order_tsv(spec: ResolvedSpec, tables_by_config: Mapping) -> str:
 
 
 def emitted_context_tsv(spec: ResolvedSpec, config: str, decision) -> str:
-    """One configuration's label context for the shipped-order walk over a table held in memory, as the build crate writes it (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs): a `rename` record for each raw label the configuration's marker renaming changes (`model.raw_rename_map`), a `class` record for each deep class of the table's rows with its raw members, and a `foreign` record for each label the shipped lookup can name that the configuration's stream never carries, every marker rune's bare glyph and marker copies that stand for another subset of its marker features than the configuration sets, with their locked copies. engine/test_python_emitters.py holds it to the crate's."""
+    """One configuration's label context for the shipped-order walk over a table held in memory, as the build crate writes it (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs): a `rename` record for each raw label the configuration's marker renaming changes (`model.raw_rename_map`), a `class` record for each deep class of the table's rows with its raw members, and a `foreign` record for each label the shipped lookup can name that the configuration's stream never carries, every marker rune's bare glyph and marker copies that stand for another subset of its marker features than the configuration sets, with their locked copies. The table `every-set` names a letter's sets in its raw labels, so its renames are those labels' (`emit_gsub.every_set_renames`), and no label is foreign to it. engine/test_python_emitters.py holds it to the crate's."""
     from engine.pipeline import emit_gsub
     from engine.pipeline.model import locked_glyph_name, raw_rename_map, relevant_marker_features
 
+    every_set = config == emit_gsub.EVERY_SET
     features = emit_gsub._config_features(config)
-    lines = [f"rename\t{raw}\t{copy}" for raw, copy in sorted(raw_rename_map(spec, features).items())]
+    renames = emit_gsub.every_set_renames(spec) if every_set else raw_rename_map(spec, features)
+    lines = [f"rename\t{raw}\t{copy}" for raw, copy in sorted(renames.items())]
     for token, members in sorted(getattr(decision, "deep_classes", {}).items()):
         lines.append(f"class\t{token}\t{' '.join(members)}")
     foreign: set[str] = set()
     for rune_name in spec.runes:
         relevant = relevant_marker_features(spec, rune_name)
-        if not relevant:
+        if every_set or not relevant:
             continue
         own = frozenset(relevant) & features
         states = {rune_name: frozenset(), **minting.marker_states(rune_name, relevant)}

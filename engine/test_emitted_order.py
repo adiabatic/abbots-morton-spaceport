@@ -27,12 +27,13 @@ def built(on_disk):
     return on_disk[1]
 
 
-def walked(spec, tables, directory, config) -> subprocess.CompletedProcess[str]:
-    """The kernel's walk (`ams-kernel replay-emitted`) of `config`'s window rows and settlement table under `directory` against the order the emitter ships over `tables`, which a build makes over the order the build crate emits."""
+def walked(spec, tables, directory, config, order: str | None = None) -> subprocess.CompletedProcess[str]:
+    """The kernel's walk (`ams-kernel replay-emitted`) of `config`'s window rows and settlement table under `directory` against `order`, or the one the emitter ships over `tables`, which a build makes over the order the build crate emits."""
     head = row_delta.read_head(directory, f"windows-{config}.tsv.gz")
     assert head is not None
     (base,) = head.parts
-    order = fixtures.emitted_order_tsv(spec, tables)
+    if order is None:
+        order = fixtures.emitted_order_tsv(spec, tables)
     inputs = directory / "walked"
     inputs.mkdir(exist_ok=True)
     (inputs / "windows.tsv").write_bytes(gzip.decompress((directory / base.name).read_bytes()))

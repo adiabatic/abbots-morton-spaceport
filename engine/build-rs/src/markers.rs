@@ -8,6 +8,10 @@ use crate::view::View;
 
 /// The suffix of a locked copy's name.
 pub const LOCKED_SUFFIX: &str = ".noentry";
+/// `model.MARKER_TAG_SEPARATOR`: what stands between a rune and its sets in a raw label that names them.
+pub const TAG_SEPARATOR: char = '@';
+/// `emit_gsub.EVERY_SET`: the name of the one table that covers every combination of the stylistic sets. It is not a configuration's name.
+pub const EVERY_SET: &str = "every-set";
 
 /// Each rune's marker features, `model.ResolvedSpec.marker_features`: the sets its unlocks name, and each set one of its own policy records is gated on that no rune's unlock names, sorted.
 pub fn marker_features(view: View<'_>) -> HashMap<String, Vec<String>> {
@@ -128,6 +132,19 @@ impl<'s> Markers<'s> {
         renames
     }
 
+    /// `emit_gsub.every_set_renames`: for each raw label of the table [`EVERY_SET`] that names a letter's sets, the marker copy it stands for, and for the label's locked form the copy's locked copy, in the spec's order and each rune's in mask order. A label is the rune, [`TAG_SEPARATOR`] and the sets in name order joined by `_`. The bare rune, with no set on, is its own glyph and is not listed.
+    pub fn every_set_renames(&self) -> Vec<(String, String)> {
+        let mut renames = Vec::new();
+        for rune in &self.runes {
+            for (glyph, state) in marker_states(rune, self.of(rune)) {
+                let label = format!("{rune}{TAG_SEPARATOR}{}", state.join("_"));
+                renames.push((locked(&label), locked(&glyph)));
+                renames.push((label, glyph));
+            }
+        }
+        renames
+    }
+
     /// `emit_gsub._marker_lookups`, as [`MarkerLookups`] holds it.
     pub fn lookups(&self) -> MarkerLookups {
         let mut lines: Vec<(String, Vec<String>)> = Vec::new();
@@ -242,5 +259,21 @@ mod tests {
                 ("qsIt.noentry".to_owned(), "qsIt.ss04.noentry".to_owned()),
             ]
         );
+        let every_set = markers.every_set_renames();
+        assert_eq!(every_set.len(), 2 * (7 + 1));
+        for (label, glyph) in [
+            ("qsTea@ss03", "qsTea.ss03"),
+            ("qsTea@ss02_ss05", "qsTea.ss02_ss05"),
+            (
+                "qsTea@ss02_ss03_ss05.noentry",
+                "qsTea.ss02_ss03_ss05.noentry",
+            ),
+            ("qsIt@ss04", "qsIt.ss04"),
+        ] {
+            assert!(
+                every_set.contains(&(label.to_owned(), glyph.to_owned())),
+                "{label}"
+            );
+        }
     }
 }

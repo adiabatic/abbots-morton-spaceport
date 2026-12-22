@@ -2,6 +2,8 @@
 //!
 //! **The fold** (`emit_gsub._fold_rules`). Every configuration's rules are folded into one list, the configurations visited in the order of their feature lists (`default` first, then `ss03`, `ss03+ss05`, `ss04`, …, compared as lists of names). Before a configuration's rules are read, a crate-built table's model of the shipped order is checked: one bucket for each rule when the head lists buckets, and its `fold_order` naming the configurations folded here in the order they are visited. Then each rule's marker tags are checked against the spec's marker features ([`check_tag`]), its raw labels are renamed to the configuration's marker copies and its tags spelled as the copies they name ([`Renamer`]), its bucket is checked against the sort key it ships under, and it is folded: a rule whose input and five slots equal an earlier row's adds its configuration and index to that row's sources, and one whose outcome differs is a fold conflict. Each table rule is the source of exactly one row, so `emit_gsub._assert_fold_sources` holds by construction.
 //!
+//! **The one table** (`emit_gsub.EverySet`). In place of the configurations' tables the caller can hand the emission the table [`EVERY_SET`] ([`Rules::EverySet`]), whose alphabet has a letter for each state of the letters the stylistic sets change. Its raw labels name their sets (`qsTea@ss03_ss05`), and each is spelled as the marker copy that state has in the font ([`Markers::every_set_renames`]); a label that names sets no copy stands for is refused ([`check_states`]). It must carry the model of the shipped order a configuration's table may leave out, a `fold_order` of its own name alone and one bucket for each rule, which is checked in the same way. Everything after the fold is the same for both forms.
+//!
 //! **The shipped order** (`emit_gsub._ordered_settle_rules`). Each input's rows, in fold order, sorted stably by `(no backtrack, no marker copy or ZWNJ in a lookahead slot)`; the inputs' lists are grouped by family (the input's name up to its first dot) in the order each family first appears.
 //!
 //! **The feature text** is `emit_gsub.emit_gsub`'s, byte for byte: the class definitions in the order rows first name them, the ZWNJ lock classes, the ss10 input substitution, the guarded and plain formation lookups, one marker lookup per stylistic set, the ZWNJ lock, the settlement outcome lookups, the settlement lookup with a `subtable;` between families, the namer dot, the cosmetic lookups, then the features. A class of one member is that member, and a class is named once for its sorted members, its name its first row's hint, suffixed `_1`, `_2`, … past a name already defined.
@@ -19,7 +21,8 @@ use ams_kernel::index::SpecIndex;
 use ams_kernel::types::{EDGE, NAMER_DOT, RightToken, SPACE, ZWNJ};
 
 use crate::markers::{
-    LOCKED_SUFFIX, MarkerLookups, Markers, locked, marker_glyph_name, marker_states,
+    EVERY_SET, LOCKED_SUFFIX, MarkerLookups, Markers, TAG_SEPARATOR, locked, marker_glyph_name,
+    marker_states,
 };
 use crate::mint::Minted;
 use crate::pyjson::{repr_list, repr_text, repr_texts};
@@ -37,8 +40,6 @@ pub const NAMER_DOT_GLYPHS: (&str, &str) = ("periodcentered", "periodcentered.lo
 const ZWNJ_GLYPH: &str = "uni200C";
 /// `emit_gsub._BOUNDARY_GLYPHS`: the glyphs a settlement class names for a boundary.
 const BOUNDARY_GLYPHS: [&str; 3] = ["uni200C", "space", "periodcentered"];
-/// `model.MARKER_TAG_SEPARATOR`.
-const TAG_SEPARATOR: char = '@';
 /// The predicate class whose letters lower the namer dot before them.
 const SHORTS: &str = "shorts";
 /// The `calt` lookups the behavior-class enumeration knows, so that a lookup under another name is a shape it gives no token.
@@ -154,7 +155,24 @@ pub struct ConfigTable<'t> {
     pub shipping: &'t Shipping,
 }
 
-/// Renames a configuration's rules (`emit_gsub._renamed`), with every marker tag's spelling kept once it is made.
+/// Where the settlement lookup's rules come from, which the caller chooses: every configuration's table, folded into one list, or the table [`EVERY_SET`] alone, as the module docstring says.
+#[derive(Clone, Copy)]
+pub enum Rules<'a> {
+    Folded(&'a [ConfigTable<'a>]),
+    EverySet(&'a ConfigTable<'a>),
+}
+
+impl<'a> Rules<'a> {
+    /// The tables whose rules ship. A row's sources name them by position here.
+    pub fn tables(self) -> &'a [ConfigTable<'a>] {
+        match self {
+            Rules::Folded(tables) => tables,
+            Rules::EverySet(table) => std::slice::from_ref(table),
+        }
+    }
+}
+
+/// Renames a table's rules (`emit_gsub._renamed`), a configuration's by [`Markers::renames`] and the table [`EVERY_SET`]'s by [`Markers::every_set_renames`], with every marker tag's spelling kept once it is made.
 struct Renamer {
     renames: HashMap<u32, u32>,
     spelled: HashMap<u32, u32>,
@@ -185,6 +203,9 @@ impl Renamer {
     }
 
     fn relabel(&mut self, labels: &mut Labels, member: u32) -> u32 {
+        if let Some(&renamed) = self.renames.get(&member) {
+            return renamed;
+        }
         if labels.name(member).contains(TAG_SEPARATOR) {
             if let Some(&spelled) = self.spelled.get(&member) {
                 return spelled;
@@ -194,10 +215,10 @@ impl Renamer {
             self.spelled.insert(member, spelled);
             return spelled;
         }
-        self.renames.get(&member).copied().unwrap_or(member)
+        member
     }
 
-    /// The rule renamed, or `None` when it is kept as it is: no rename applies to the configuration and no lookahead slot names a tag.
+    /// The rule renamed, or `None` when it is kept as it is: no rename applies to the table and no lookahead slot names a tag.
     fn rename(
         &mut self,
         labels: &mut Labels,
@@ -282,13 +303,90 @@ fn check_tag(
     Ok(())
 }
 
+/// `emit_gsub._check_every_set`: the table [`EVERY_SET`] carries its own name, a fold order of that name alone and one bucket for each rule.
+fn check_every_set(table: &ConfigTable<'_>) -> Result<(), String> {
+    let ConfigTable { config, shipping } = table;
+    if *config != EVERY_SET {
+        return Err(format!("{EVERY_SET}: the table given for it is {config}'s"));
+    }
+    if shipping.fold_order != [EVERY_SET] {
+        return Err(format!(
+            "{EVERY_SET}: the table's fold order is {}, and it ships alone, so its fold order is {}",
+            repr_list(&shipping.fold_order),
+            repr_list(&[EVERY_SET])
+        ));
+    }
+    if shipping.buckets.len() != shipping.rules.len() {
+        return Err(format!(
+            "{EVERY_SET}: the table carries {} rule buckets for {} rules",
+            shipping.buckets.len(),
+            shipping.rules.len()
+        ));
+    }
+    Ok(())
+}
+
+/// `emit_gsub._check_states`: every label of a rule of the table [`EVERY_SET`] that names sets is one `renames` spells as a glyph. The message says the letter and its sets, not the label.
+fn check_states(
+    labels: &Labels,
+    markers: &Markers<'_>,
+    renames: &HashMap<u32, u32>,
+    rule: &crate::tables::Rule,
+) -> Result<(), String> {
+    for &member in std::iter::once(&rule.input)
+        .chain(rule.slots.iter().flatten().flat_map(|slot| slot.iter()))
+        .chain(std::iter::once(&rule.outcome))
+    {
+        let label = labels.name(member);
+        if renames.contains_key(&member) {
+            continue;
+        }
+        let Some((letter, state)) = label
+            .strip_suffix(LOCKED_SUFFIX)
+            .unwrap_or(label)
+            .split_once(TAG_SEPARATOR)
+        else {
+            continue;
+        };
+        let relevant = markers.of(letter);
+        let has = if relevant.is_empty() {
+            "has no copy for any set".to_owned()
+        } else {
+            format!(
+                "has a copy for each combination of {}, its sets in that order",
+                repr_list(relevant)
+            )
+        };
+        let input = labels.name(rule.input);
+        let input = match renames.get(&rule.input) {
+            Some(&glyph) => labels.name(glyph),
+            None => input.split(TAG_SEPARATOR).next().unwrap_or(input),
+        };
+        let sets: Vec<&str> = state.split('_').collect();
+        return Err(format!(
+            "{EVERY_SET}: the rule for {input} names {letter} with the sets {} on, and {letter} {has}",
+            repr_list(&sets)
+        ));
+    }
+    Ok(())
+}
+
 /// The fold and its shipped order, as the module docstring says. `early` holds every marker copy, its locked copy and the ZWNJ: a lookahead slot naming one sorts its rule ahead.
 pub fn fold(
     labels: &mut Labels,
     markers: &Markers<'_>,
-    tables: &[ConfigTable<'_>],
+    source: Rules<'_>,
     early: &HashSet<u32>,
 ) -> Result<Fold, String> {
+    let tables = source.tables();
+    let every_set = matches!(source, Rules::EverySet(_));
+    if every_set {
+        check_every_set(&tables[0])?;
+    } else if tables.iter().any(|table| table.config == EVERY_SET) {
+        return Err(format!(
+            "{EVERY_SET} is among the configurations' tables, and it is not a configuration: its rules ship in place of theirs, never folded with them"
+        ));
+    }
     let mut visiting: Vec<usize> = (0..tables.len()).collect();
     visiting.sort_by(|left, right| {
         config_features(tables[*left].config).cmp(&config_features(tables[*right].config))
@@ -331,12 +429,20 @@ pub fn fold(
             }
         }
         let features = config_features(config);
-        let mut renamer = Renamer::new(labels, &markers.renames(&features));
+        let renames = if every_set {
+            markers.every_set_renames()
+        } else {
+            markers.renames(&features)
+        };
+        let mut renamer = Renamer::new(labels, &renames);
         for (index, raw) in rules.iter().enumerate() {
+            if every_set {
+                check_states(labels, markers, &renamer.renames, raw)?;
+            }
             for slot in raw.slots[1..].iter().flatten() {
                 for member in slot.iter() {
                     let text = labels.name(*member);
-                    if text.contains(TAG_SEPARATOR) {
+                    if !every_set && text.contains(TAG_SEPARATOR) {
                         check_tag(markers, config, &features, labels.name(raw.input), text)?;
                     }
                 }
@@ -347,8 +453,13 @@ pub fn fold(
                 let (backtrack_free, late) = sort_key(&rule.slots, early);
                 let shipped = (u64::from(backtrack_free) << 1) | u64::from(late);
                 if shipped != bucket {
+                    let placed = if every_set {
+                        "table"
+                    } else {
+                        "crate's exchange"
+                    };
                     return Err(format!(
-                        "{config}: rule {index} for {} sorts into bucket {shipped} here, but the crate's exchange placed it in bucket {bucket}; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree",
+                        "{config}: rule {index} for {} sorts into bucket {shipped} here, but the {placed} placed it in bucket {bucket}; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree",
                         labels.name(rule.input)
                     ));
                 }
@@ -935,9 +1046,9 @@ pub struct GsubPlan {
     pub cosmetic_lines: Vec<(String, Vec<(String, String)>)>,
 }
 
-/// What the GSUB emission reads beside the spec: each configuration's table, the minted glyphs (the settled cells, the bare glyphs and the variation glyphs name the planned glyphs and the namer dot's followers, beside the ss10 copies and the cosmetic substitutions) and the namer dot's mid-word glyphs.
+/// What the GSUB emission reads beside the spec: the tables its rules come from, the minted glyphs (the settled cells, the bare glyphs and the variation glyphs name the planned glyphs and the namer dot's followers, beside the ss10 copies and the cosmetic substitutions) and the namer dot's mid-word glyphs.
 pub struct Inputs<'a> {
-    pub tables: &'a [ConfigTable<'a>],
+    pub rules: Rules<'a>,
     pub minted: &'a Minted,
     pub midword: &'a [String],
     pub markers: &'a Markers<'a>,
@@ -962,7 +1073,8 @@ pub fn emit(
         early.insert(labels.intern(&locked(glyph)));
     }
     early.insert(labels.intern(ZWNJ_GLYPH));
-    let fold = fold(labels, markers, inputs.tables, &early)?;
+    let tables = inputs.rules.tables();
+    let fold = fold(labels, markers, inputs.rules, &early)?;
     let mut classes = Classes::default();
     let formation = formation(view, labels, &mut classes, &mut guard_verdicts(index))?;
     check_formation_order(view, &formation.pairs, &formation.rows)?;
@@ -1193,9 +1305,9 @@ pub fn emit(
         },
         &fea,
         &allowed,
-        inputs.tables,
+        tables,
     )?;
-    assert_no_lookahead_gap(labels, &fold, inputs.tables)?;
+    assert_no_lookahead_gap(labels, &fold, tables)?;
 
     let mut named_glyphs: Vec<String> = named.into_iter().collect();
     named_glyphs.sort_unstable();
@@ -1609,10 +1721,15 @@ pub fn emitted_order_tsv(labels: &Labels, fold: &Fold, tables: &[ConfigTable<'_>
     out
 }
 
-/// One configuration's label context for `replay-emitted` (`shipped_order::read_context`), its renames, its deep classes and the labels foreign to it, each kind sorted: a `rename` record for each raw label the configuration's marker renaming changes, a `class` record for each deep class of its table's rows with its raw members, and a `foreign` record for each label the shipped lookup can name that the configuration's stream never carries, every marker rune's bare glyph and marker copies that stand for another subset of its marker features than the configuration sets, with their locked copies. The walk never reads a foreign label as a continuation of an open slot, and refuses a row that carries one.
+/// One configuration's label context for `replay-emitted` (`shipped_order::read_context`), its renames, its deep classes and the labels foreign to it, each kind sorted: a `rename` record for each raw label the configuration's marker renaming changes, a `class` record for each deep class of its table's rows with its raw members, and a `foreign` record for each label the shipped lookup can name that the configuration's stream never carries, every marker rune's bare glyph and marker copies that stand for another subset of its marker features than the configuration sets, with their locked copies. The walk never reads a foreign label as a continuation of an open slot, and refuses a row that carries one. The table [`EVERY_SET`] names a letter's sets in its raw labels, so its renames are those labels' ([`Markers::every_set_renames`]), and no label is foreign to it.
 pub fn emitted_context_tsv(markers: &Markers<'_>, config: &str, shipping: &Shipping) -> String {
+    let every_set = config == EVERY_SET;
     let features = config_features(config);
-    let mut renames = markers.renames(&features);
+    let mut renames = if every_set {
+        markers.every_set_renames()
+    } else {
+        markers.renames(&features)
+    };
     renames.sort();
     let mut out = String::new();
     for (raw, copy) in &renames {
@@ -1632,7 +1749,7 @@ pub fn emitted_context_tsv(markers: &Markers<'_>, config: &str, shipping: &Shipp
     let mut foreign: Vec<String> = Vec::new();
     for rune in &markers.runes {
         let relevant = markers.of(rune);
-        if relevant.is_empty() {
+        if every_set || relevant.is_empty() {
             continue;
         }
         let own: Vec<&String> = relevant
@@ -1752,7 +1869,7 @@ mod tests {
                 shipping: &default,
             },
         ];
-        let folded = fold(&mut labels, &markers, &tables, &early).expect("folds");
+        let folded = fold(&mut labels, &markers, Rules::Folded(&tables), &early).expect("folds");
         assert_eq!(folded.rows.len(), 3);
         assert_eq!(folded.rows[0].sources, [(1, 0), (0, 0)]);
         assert_eq!(folded.order, [1, 0, 2]);
@@ -1778,7 +1895,7 @@ mod tests {
                     shipping: &cosmetic,
                 },
             ];
-            fold(labels, &markers, &tables, &early)
+            fold(labels, &markers, Rules::Folded(&tables), &early)
                 .err()
                 .expect("refused")
         };
@@ -1807,10 +1924,114 @@ mod tests {
             },
         ];
         assert_eq!(
-            fold(&mut labels, &markers, &tables, &early)
+            fold(&mut labels, &markers, Rules::Folded(&tables), &early)
                 .err()
                 .expect("refused"),
             "feature fold conflict at ('qsNo', None, ('qsMay',), None, None, None): qsNo.bare vs qsNo.flat — the marker encoding cannot express this"
+        );
+    }
+
+    /// The table `every-set` ships with every label that names a letter's sets spelled as its marker copy, its rules sorted as a configuration's are, a rule whose lookahead names a copy ahead of one that names bare letters alone. It is refused without the order it was written for: another name, a fold order that is not its own name alone, a missing bucket or a bucket the sort disagrees with. It is refused for sets the spec gives no copy for, in any slot, in words that name the letter and its sets, and among the configurations' tables.
+    #[test]
+    fn the_every_set_table_ships_alone_with_its_order_checked() {
+        let index = mini();
+        let markers = Markers::new(View::new(&index));
+        let mut labels = Labels::default();
+        let mut early: HashSet<u32> = HashSet::default();
+        for (glyph, _) in markers.lookups().glyphs {
+            early.insert(labels.intern(&glyph));
+        }
+        let rules = vec![
+            rule(&mut labels, "qsMay", &[], &["qsPea"], "qsMay.loop"),
+            rule(
+                &mut labels,
+                "qsMay",
+                &[],
+                &["qsTea", "qsTea@ss03_ss05"],
+                "qsMay.loop.ex-y5",
+            ),
+            rule(&mut labels, "qsTea@ss03.noentry", &[], &[], "qsTea.half"),
+            rule(&mut labels, "qsTea", &["qsMay.loop"], &[], "qsTea.full"),
+        ];
+        let whole = || Shipping {
+            rules: rules.clone(),
+            fold_order: vec![EVERY_SET.to_owned()],
+            buckets: vec![3, 2, 3, 1],
+            deep_classes: Vec::new(),
+        };
+        let folded = |labels: &mut Labels, config: &str, shipping: &Shipping| {
+            let table = ConfigTable { config, shipping };
+            fold(labels, &markers, Rules::EverySet(&table), &early)
+        };
+        let ships = folded(&mut labels, EVERY_SET, &whole()).expect("folds");
+        assert_eq!(ships.order, [1, 0, 2, 3]);
+        let names = |ids: &[u32]| -> Vec<String> {
+            ids.iter().map(|id| labels.name(*id).to_owned()).collect()
+        };
+        assert_eq!(
+            names(ships.rows[1].slots[1].as_deref().expect("a slot")),
+            ["qsTea", "qsTea.ss03_ss05"]
+        );
+        assert_eq!(names(&[ships.rows[2].input]), ["qsTea.ss03.noentry"]);
+        assert_eq!(names(&[ships.rows[3].input]), ["qsTea"]);
+
+        let mut refusal = |config: &str, edit: &dyn Fn(&mut Shipping, &mut Labels)| {
+            let mut shipping = whole();
+            edit(&mut shipping, &mut labels);
+            folded(&mut labels, config, &shipping)
+                .err()
+                .expect("refused")
+        };
+        assert_eq!(
+            refusal("ss03+ss04+ss05+ss07", &|_, _| {}),
+            "every-set: the table given for it is ss03+ss04+ss05+ss07's"
+        );
+        assert_eq!(
+            refusal(EVERY_SET, &|table, _| table.fold_order.clear()),
+            "every-set: the table's fold order is [], and it ships alone, so its fold order is ['every-set']"
+        );
+        assert_eq!(
+            refusal(EVERY_SET, &|table, _| table.buckets.clear()),
+            "every-set: the table carries 0 rule buckets for 4 rules"
+        );
+        assert_eq!(
+            refusal(EVERY_SET, &|table, _| table.buckets[1] = 3),
+            "every-set: rule 1 for qsMay sorts into bucket 2 here, but the table placed it in bucket 3; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree"
+        );
+        let tea = "every-set: the rule for qsMay names qsTea with the sets ['ss05', 'ss03'] on, and qsTea has a copy for each combination of ['ss02', 'ss03', 'ss05'], its sets in that order";
+        for slot in 0..5 {
+            assert_eq!(
+                refusal(EVERY_SET, &|table, labels| {
+                    let id = labels.intern("qsTea@ss05_ss03");
+                    table.rules[0].slots[slot] = Some([id].into());
+                }),
+                tea,
+                "slot {slot}"
+            );
+        }
+        assert_eq!(
+            refusal(EVERY_SET, &|table, labels| {
+                table.rules[3].input = labels.intern("qsTea@ss04.noentry");
+            }),
+            "every-set: the rule for qsTea names qsTea with the sets ['ss04'] on, and qsTea has a copy for each combination of ['ss02', 'ss03', 'ss05'], its sets in that order"
+        );
+        assert_eq!(
+            refusal(EVERY_SET, &|table, labels| {
+                table.rules[2].outcome = labels.intern("qsPea@ss03");
+            }),
+            "every-set: the rule for qsTea.ss03.noentry names qsPea with the sets ['ss03'] on, and qsPea has no copy for any set"
+        );
+
+        let whole = whole();
+        let tables = [ConfigTable {
+            config: EVERY_SET,
+            shipping: &whole,
+        }];
+        assert!(
+            fold(&mut labels, &markers, Rules::Folded(&tables), &early)
+                .err()
+                .expect("refused")
+                .starts_with("every-set is among the configurations' tables")
         );
     }
 
@@ -2073,7 +2294,7 @@ mod tests {
             index,
             labels,
             &Inputs {
-                tables: &tables,
+                rules: Rules::Folded(&tables),
                 minted,
                 midword,
                 markers: &markers,
@@ -2742,7 +2963,13 @@ mod tests {
                 shipping: &both,
             },
         ];
-        let folded = fold(&mut labels, &markers, &tables, &HashSet::default()).expect("folds");
+        let folded = fold(
+            &mut labels,
+            &markers,
+            Rules::Folded(&tables),
+            &HashSet::default(),
+        )
+        .expect("folds");
         let outcomes: Vec<&str> = folded
             .rows
             .iter()

@@ -7,7 +7,9 @@
 //! - `midword`: the glyphs after which a `·` is a mid-word middot and keeps its height, each a glyph name of printable ASCII with no space, quotation mark or backslash; or null for the ones the glyph files of the request's `compile` give ([`crate::junior::midword_glyphs`]: every glyph whose code point is an ASCII or Latin letter or digit), which a build sends.
 //! - `outputs`: `{"substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan"}` ([`EMITTED`]), each the path to write that text at, or null to write none; no two outputs of the request, the chain's among them, name one path. A build names `behavior_classes.json`'s place beside the font, and for each text it holds in memory a pipe it hands the binary (`/dev/fd/<number>`), which the chain's writer writes as it is ([`crate::glyph_chain`]).
 //! - `answered`: the texts the answer carries instead, a list of [`EMITTED`] names in that order, each at most once and none an output names a path for.
-//! - `contexts`: whether the answer carries each configuration's shipped-order context.
+//! - `contexts`: whether the answer carries each table's shipped-order context.
+//!
+//! and `ships` beside them or not: `"every-set"` for the rules of the table of that name, which the request's `tables` must then list, in place of the fold of the configurations' tables; null or absent for the fold, whose request lists no such table. The other tables a request lists beside `every-set` give the emission their contexts alone. No build sends the field.
 //!
 //! # The texts
 //!
@@ -39,10 +41,10 @@ use ams_kernel::kern_input::GlyphRecord;
 use serde_json::Value;
 
 use crate::emit_gpos::{self, Anchor, KernRule, Registrations};
-use crate::emit_gsub::{self, ConfigTable, Failure, Fold, GsubPlan};
+use crate::emit_gsub::{self, ConfigTable, Failure, Fold, GsubPlan, Rules};
 use crate::glyph_chain::{list, name, object, strings};
 use crate::kern_stage::KernSides;
-use crate::markers::Markers;
+use crate::markers::{EVERY_SET, Markers};
 use crate::mint::Minted;
 use crate::pyjson::{Json, indented, push_compact, push_string};
 use crate::tables::{Labels, Shipping, admissible_label};
@@ -62,6 +64,8 @@ pub const PLAN_FORMAT: &str = "ams-emit-plan/1";
 /// The texts the rune feature text is made of, in the order it joins them.
 const RUNE_PARTS: [&str; 3] = ["substitution", "cursive", "kern"];
 const EMIT_FIELDS: &[&str] = &["midword", "outputs", "answered", "contexts"];
+/// The field a request holds beside [`EMIT_FIELDS`] or not.
+const SHIPS: &str = "ships";
 
 /// One parsed `emit`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -72,6 +76,8 @@ pub struct EmitRequest {
     pub outputs: Vec<(&'static str, Option<String>)>,
     pub answered: Vec<String>,
     pub contexts: bool,
+    /// Whether the table `every-set` ships, in place of the fold of the configurations' tables.
+    pub every_set: bool,
 }
 
 /// Reads the request's `emit`, as the module docstring says. `taken` holds the paths the chain's own outputs name, each with its field.
@@ -82,7 +88,9 @@ pub fn parse_request(
     if value.is_null() {
         return Ok(None);
     }
-    let fields = object(value, "emit", EMIT_FIELDS)?;
+    let mut held = EMIT_FIELDS.to_vec();
+    held.extend(value.get(SHIPS).map(|_| SHIPS));
+    let fields = object(value, "emit", &held)?;
     let midword = match &fields["midword"] {
         Value::Null => None,
         listed => {
@@ -143,11 +151,21 @@ pub fn parse_request(
             crate::glyph_chain::shape(&fields["contexts"])
         )
     })?;
+    let every_set = match fields.get(SHIPS) {
+        None | Some(Value::Null) => false,
+        Some(Value::String(table)) if table == EVERY_SET => true,
+        Some(other) => {
+            return Err(format!(
+                "emit.ships is {other}, where it is {EVERY_SET:?} for the table of that name or null for the fold of the configurations' tables"
+            ));
+        }
+    };
     Ok(Some(EmitRequest {
         midword,
         outputs,
         answered,
         contexts,
+        every_set,
     }))
 }
 
@@ -204,13 +222,22 @@ pub fn run(
         .iter()
         .map(|(config, shipping)| ConfigTable { config, shipping })
         .collect();
+    let rules = if request.every_set {
+        let table = tables.iter().find(|table| table.config == EVERY_SET);
+        Rules::EverySet(table.ok_or_else(|| {
+            format!("emit.ships names the table {EVERY_SET}, and the request's tables list none")
+        })?)
+    } else {
+        Rules::Folded(&tables)
+    };
+    let shipped = rules.tables();
     let markers = Markers::new(view);
     let (mut plan, fold) = match emit_gsub::emit(
         view,
         index,
         labels,
         &emit_gsub::Inputs {
-            tables: &tables,
+            rules,
             minted,
             midword: inputs.midword,
             markers: &markers,
@@ -265,12 +292,12 @@ pub fn run(
             }
             "kern" => emit_gpos::emit_kern(&kern_rules),
             "behavior_classes" => behavior_text(&classes),
-            "emitted_order" => emit_gsub::emitted_order_tsv(labels, &fold, &tables),
+            "emitted_order" => emit_gsub::emitted_order_tsv(labels, &fold, shipped),
             _ => plan_text(
                 labels,
                 &plan,
                 &fold,
-                &tables,
+                shipped,
                 registrations.as_ref().expect("made for the plan"),
                 &kern_rules,
             ),

@@ -13,6 +13,8 @@ Lookups are defined in the order they must apply, because definition order fixes
 
 The rules are read by duck typing against `table.Rule`: `input_glyph`, `backtrack`, `look1` to `look4` (tuples of glyph labels or None), `outcome`, `joint`, and `provenance`. `look3` and `look4` are read with `getattr`, so tables without them still work. A live `look3` compiles to a third lookahead class after `look2`, the raw third slot a depth-3 record reads, and a live `look4` to a fourth. The rule lists of all configurations in `tables_by_config` are folded into one by exact-duplicate union, after each configuration's raw labels are renamed to its marker copies (`model.raw_rename_map`). Two rules with the same window key and different outcomes raise EmitError.
 
+In place of `tables_by_config` a caller can pass one table that covers every combination of the stylistic sets, wrapped as `EverySet`. Its alphabet has a letter for each state of the letters the sets change, so its raw labels name their sets themselves, and the same renaming spells each as the marker copy that state has in the font (`every_set_renames`). Nothing else differs between the two forms: the marker copies, formation, the sort key, the class names and every check are the same. The caller chooses the form, and the configurations' tables do not fold with that one.
+
 Before returning, `emit_gsub` asserts that no locked copy or ZWNJ lock output appears in a raw lookahead class, that every glyph a rule names is in the planned glyph set, that the only `ignore sub` rows are the namer-dot lookup's ZWNJ guard and mid-word row and the generated late-formation guard rows, and that every emitted row and every table rule are matched to each other (`_assert_fold_sources`). It also asserts that no settlement rule can match across a ZWNJ under HarfBuzz's skip (`_assert_no_match_across_zwnj`): every rule's input is a lock input or a lock output, every lookahead member is a boundary glyph or a lock input, a rule whose input is a lock output has no backtrack unless it names `uni200C`, and every class that names `space` or `periodcentered` names `uni200C` too. No rule sets a lookahead slot past a free one (`_assert_no_lookahead_gap`), no guarded ligature starts inside a plain one's sequence, or inside a guarded one where that one's guard blocks it, and no ligature's sequence takes a ligature (`_check_formation_order`), and no guarded sequence begins another ligature's (`_refuse_a_shared_longer_ligature`).
 
 Besides the FEA text, the plan holds a structured copy of every stage: the ss10 input map, the guarded formation rows and plain ligatures, the per-feature marker substitutions, the settlement rows, the namer-dot stage and its mid-word class, the calt lookup order, and the cosmetic substitutions. Each structured row is recorded where its FEA line is appended, so the two are always in the same order. Read-back checks the compiled font against the crate's copy of it (engine/build-rs/src/readback.rs). Nothing is parsed back out of the FEA text.
@@ -24,7 +26,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass, field
-from typing import Collection, Iterable, Mapping
+from typing import Any, Collection, Iterable, Mapping
 
 from engine.pipeline import kernel_exec
 from engine.pipeline.minting import marker_states
@@ -44,6 +46,17 @@ from engine.pipeline.settle import RightToken
 
 class EmitError(Exception):
     pass
+
+
+# The name of the one table that covers every combination of the stylistic sets (`EverySet`). It is not a configuration's name.
+EVERY_SET = "every-set"
+
+
+@dataclass(frozen=True)
+class EverySet:
+    """The table `every-set` as the emitter takes it, in place of the configurations' tables. Each letter a stylistic set changes has a raw label for each state of its sets: `qsTea` with none on, `qsTea@ss03_ss05` with both, `qsTea@ss03.noentry` after a ZWNJ. Settled labels name no set, since a settled glyph's name keeps none. `table` must be named `every-set` and carry what a crate-built table carries for the order check: `fold_order`, holding that name alone, and one of `buckets` for each rule."""
+
+    table: Any
 
 
 # The format of `behavior_classes.json`, which the build crate's emission writes (`behavior_text` in engine/build-rs/src/emit.rs) and `artifact_cycle.deep_sweep_skip_lines` reads.
@@ -149,6 +162,17 @@ def _marker_names(spec: ResolvedSpec) -> frozenset[str]:
     """Every marker copy and its locked copy. A rule with one of these in a lookahead slot is sorted ahead of the bare-label rules that would otherwise match its windows first."""
     _per_feature, marker_glyphs, _pairs = _marker_lookups(spec)
     return frozenset(marker_glyphs) | frozenset(locked_glyph_name(name) for name in marker_glyphs)
+
+
+def every_set_renames(spec: ResolvedSpec) -> dict[str, str]:
+    """The glyph each raw label of the table `every-set` that names a letter's sets stands for: `qsTea@ss03_ss05` is the marker copy qsTea.ss03_ss05, and `qsTea@ss03_ss05.noentry` that copy's locked copy. A label that names no set is its own glyph, so the bare rune is not here."""
+    renames: dict[str, str] = {}
+    for rune_name in spec.runes:
+        for glyph, state in marker_states(rune_name, relevant_marker_features(spec, rune_name)).items():
+            label = f"{rune_name}{MARKER_TAG_SEPARATOR}{'_'.join(sorted(state))}"
+            renames[label] = glyph
+            renames[locked_glyph_name(label)] = locked_glyph_name(glyph)
+    return renames
 
 
 def _formation_lines(
@@ -354,13 +378,15 @@ def _lookahead_tags(rule) -> list[str]:
 
 
 def _renamed(rule, renames: dict[str, str]):
-    """The rule with its raw labels renamed to the configuration's marker copies (`renames`, `model.raw_rename_map`) and its marker tags spelled as the copies they name (`model.marker_tag_name`)."""
+    """The rule with its raw labels renamed to their marker copies (`renames`: a configuration's from `model.raw_rename_map`, the table `every-set`'s from `every_set_renames`) and its marker tags spelled as the copies they name (`model.marker_tag_name`)."""
     if not renames and not _lookahead_tags(rule):
         return rule
 
     def relabel(member: str) -> str:
+        if member in renames:
+            return renames[member]
         spelled = marker_tag_name(member)
-        return spelled if spelled is not None else renames.get(member, member)
+        return spelled if spelled is not None else member
 
     def slot(members: tuple[str, ...] | None) -> tuple[str, ...] | None:
         if members is None:
@@ -398,24 +424,50 @@ def _as_folded(rule, sources: tuple[tuple[str, int], ...]) -> _FoldedRule:
     )
 
 
-def _fold_rules(tables_by_config: Mapping, spec: ResolvedSpec | None = None) -> list[_FoldedRule]:
+def _tables_in_fold_order(tables: Mapping | EverySet) -> list[tuple[Any, Any]]:
+    """The tables whose rules ship, each with its configuration, in the order `_fold_rules` visits them: the configurations sorted by their sorted feature lists, or the table `every-set` alone. Raises EmitError for that table among the configurations', whose raw labels stand for other glyphs than its own."""
+    if isinstance(tables, EverySet):
+        return [(EVERY_SET, tables.table)]
+    if EVERY_SET in tables:
+        raise EmitError(
+            f"{EVERY_SET} is among the configurations' tables, and it is not a configuration: its rules ship in place of theirs, never folded with them"
+        )
+    return [
+        (config, table[0] if isinstance(table, (tuple, list)) else table)
+        for config, table in sorted(tables.items(), key=lambda item: sorted(_config_features(item[0])))
+    ]
+
+
+def _fold_rules(tables_by_config: Mapping | EverySet, spec: ResolvedSpec | None = None) -> list[_FoldedRule]:
     """Fold the per-configuration tables into the one rule list the settlement lookup ships. Each row's `sources` names every table rule with the same window key, in fold order.
 
     The crate's exchange (`engine/kernel-rs/src/crossconfig.rs`) decides which windows each table takes from the others by where this fold and `_ordered_settle_rules` ship each rule, so a crate-built table carries the crate's model of that: the order its build expects this fold to visit the build's configurations in (`fold_order`) and each rule's sort key (`buckets`). With a spec, every such table is checked against the order shipped here (`_check_shipping`, `_check_bucket`), so the model cannot drift from the emitter unnoticed. A hand-built table carries neither and is not checked.
+
+    The table `every-set` folds alone, so each of its rules is a row unless two are equal, and its rows keep its rules' order. It takes no part in the exchange, but its rules ship in the same order, sorted by the same key, so it carries the same two fields, and it is refused without them (`_check_every_set`).
     """
     rules: list[_FoldedRule] = []
     positions: dict[tuple, int] = {}
     marker_names = _marker_names(spec) if spec is not None else frozenset()
-    visiting = sorted(tables_by_config, key=lambda c: sorted(_config_features(c)))
-    for config in visiting:
-        table = tables_by_config[config]
-        if isinstance(table, (tuple, list)):
-            table = table[0]
-        _check_shipping(spec, config, table, visiting)
+    every_set = isinstance(tables_by_config, EverySet)
+    ordered = _tables_in_fold_order(tables_by_config)
+    visiting = [config for config, _table in ordered]
+    for config, table in ordered:
+        if every_set:
+            if spec is None:
+                raise EmitError(
+                    f"{EVERY_SET}: its labels name their sets, which only a spec can spell as glyphs"
+                )
+            _check_every_set(table)
+            renames = every_set_renames(spec)
+        else:
+            _check_shipping(spec, config, table, visiting)
+            renames = raw_rename_map(spec, _config_features(config))
         buckets = getattr(table, "buckets", ())
-        renames = raw_rename_map(spec, _config_features(config))
         for index, raw_rule in enumerate(getattr(table, "rules", ())):
-            _check_tags(spec, config, raw_rule)
+            if every_set:
+                _check_states(spec, raw_rule, renames)
+            else:
+                _check_tags(spec, config, raw_rule)
             rule = _renamed(raw_rule, renames)
             if spec is not None and buckets:
                 _check_bucket(config, index, rule, buckets[index], marker_names)
@@ -462,13 +514,55 @@ def _check_shipping(spec: ResolvedSpec | None, config, table, visiting: list) ->
         )
 
 
+def _check_every_set(table) -> None:
+    """Raise EmitError where the table `every-set` does not carry the order it was written for: its own name, a `fold_order` that holds that name alone, since no other table's rules ship beside its own, and one bucket for each rule. A configuration's table can go without the last two; this one cannot, so its order is always checked."""
+    if table.config != EVERY_SET:
+        raise EmitError(f"{EVERY_SET}: the table given for it is {table.config}'s")
+    fold_order = tuple(getattr(table, "fold_order", ()))
+    if fold_order != (EVERY_SET,):
+        raise EmitError(
+            f"{EVERY_SET}: the table's fold order is {list(fold_order)}, and it ships alone, so its fold order is {[EVERY_SET]}"
+        )
+    buckets, rules = getattr(table, "buckets", ()), getattr(table, "rules", ())
+    if len(buckets) != len(rules):
+        raise EmitError(f"{EVERY_SET}: the table carries {len(buckets)} rule buckets for {len(rules)} rules")
+
+
+def _check_states(spec: ResolvedSpec | None, rule, renames: Mapping[str, str]) -> None:
+    """Raise EmitError for a label of the table `every-set` that names sets the spec gives no marker copy for. `renames` holds every label that has one (`every_set_renames`), so any other label that names sets is refused, in whichever slot it stands: a set the letter does not have, a letter no set changes, or sets out of name order. The message says the letter and its sets, not the label."""
+    if spec is None:
+        return
+    slots = (
+        (rule.input_glyph,),
+        rule.backtrack,
+        rule.look1,
+        rule.look2,
+        getattr(rule, "look3", None),
+        getattr(rule, "look4", None),
+        (rule.outcome,),
+    )
+    for label in (member for slot in slots for member in slot or ()):
+        if MARKER_TAG_SEPARATOR not in label or label in renames:
+            continue
+        letter, _separator, state = label.removesuffix(".noentry").partition(MARKER_TAG_SEPARATOR)
+        relevant = relevant_marker_features(spec, letter)
+        if relevant:
+            has = f"has a copy for each combination of {list(relevant)}, its sets in that order"
+        else:
+            has = "has no copy for any set"
+        raise EmitError(
+            f"{EVERY_SET}: the rule for {renames.get(rule.input_glyph, rule.input_glyph.partition(MARKER_TAG_SEPARATOR)[0])} names {letter} with the sets {state.split('_')} on, and {letter} {has}"
+        )
+
+
 def _check_bucket(config, index: int, rule, bucket: int, marker_names: frozenset[str]) -> None:
     """Raise EmitError when the crate's bucket for a table rule is not the bits of `_settle_sort_key` over the renamed rule."""
     backtrack_free, late = _settle_sort_key(rule, marker_names)
     shipped = (int(backtrack_free) << 1) | int(late)
     if shipped != bucket:
+        placed = "table" if config == EVERY_SET else "crate's exchange"
         raise EmitError(
-            f"{_config_name(config)}: rule {index} for {rule.input_glyph} sorts into bucket {shipped} here, but the crate's exchange placed it in bucket {bucket}; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree"
+            f"{_config_name(config)}: rule {index} for {rule.input_glyph} sorts into bucket {shipped} here, but the {placed} placed it in bucket {bucket}; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree"
         )
 
 
@@ -589,7 +683,7 @@ def _settle_rule_of(rule) -> SettleRule:
     )
 
 
-def _assert_fold_sources(rules: Iterable, tables_by_config: Mapping) -> None:
+def _assert_fold_sources(rules: Iterable, tables_by_config: Mapping | EverySet) -> None:
     """Check that every emitted row names at least one table rule it was folded from, that every table rule of every configuration is the source of exactly one row, and that the rows name exactly the configurations that have rules. A row with no source would ship a rule no table derived, and a table rule with no row would be missing from the font."""
     rules = list(rules)
     unsourced = [rule for rule in rules if not getattr(rule, "sources", ())]
@@ -605,10 +699,7 @@ def _assert_fold_sources(rules: Iterable, tables_by_config: Mapping) -> None:
     if doubled:
         raise EmitError(f"{len(doubled)} table rule(s) source more than one folded row: {doubled[:5]}")
     contributing: list[str] = []
-    for config in sorted(tables_by_config, key=lambda c: sorted(_config_features(c))):
-        table = tables_by_config[config]
-        if isinstance(table, (tuple, list)):
-            table = table[0]
+    for config, table in _tables_in_fold_order(tables_by_config):
         name = _config_name(config)
         want = set(range(len(getattr(table, "rules", ()))))
         got = {index for source_name, index in counts if source_name == name}
@@ -774,14 +865,14 @@ def namer_dot_lookup(
 
 def emit_gsub(
     spec: ResolvedSpec,
-    tables_by_config: Mapping,
+    tables_by_config: Mapping | EverySet,
     glyphs: Mapping[CellId, GlyphRecord] | None = None,
     ss10_copies: Mapping[str, str] | None = None,
     namer_dot: tuple[str, str] | None = ("periodcentered", "periodcentered.lowered"),
     cosmetic_substitutions: Mapping[str, Mapping[str, str]] | None = None,
     namer_midword: Iterable[str] = (),
 ) -> GsubPlan:
-    """Emit the GSUB feature code and its structured plan. `glyphs` supplies the glyph names that the rules are checked against and the namer-dot follower class. Without it, the namer-dot stage is left out. `ss10_copies` maps raw cmap glyph names to their anchor-free `.ss10` copies for the ss10 input substitution. Without it, the ss10 input substitution is left out and the FEA says so in a comment. `namer_midword` names the glyphs after which the namer dot is not lowered (stage 7)."""
+    """Emit the GSUB feature code and its structured plan from the configurations' tables, or from the table `every-set` alone (`EverySet`). `glyphs` supplies the glyph names that the rules are checked against and the namer-dot follower class. Without it, the namer-dot stage is left out. `ss10_copies` maps raw cmap glyph names to their anchor-free `.ss10` copies for the ss10 input substitution. Without it, the ss10 input substitution is left out and the FEA says so in a comment. `namer_midword` names the glyphs after which the namer dot is not lowered (stage 7)."""
     registry = _ClassRegistry()
     rules = _fold_rules(tables_by_config, spec)
     per_feature_markers, marker_glyphs, marker_pairs = _marker_lookups(spec)
