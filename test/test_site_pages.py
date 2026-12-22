@@ -12,6 +12,22 @@ import { makeStorage, openTab, settle } from './test/site_page.mjs';
 """
 
 
+# The font files the Overview's preview reads its stylistic sets from, as `openTab` takes them: Senior's sets, and Mono's.
+FONTS = """
+const { fontWithSets } = await import('./test/site_page.mjs');
+const fonts = {
+  'AbbotsMortonSpaceportSansSenior-Regular.otf': fontWithSets(['ss03', 'ss06', 'ss10']),
+  'AbbotsMortonSpaceportSansJunior-Regular.otf': fontWithSets(['ss06', 'ss10']),
+  'AbbotsMortonSpaceportMono-Regular.otf': fontWithSets(['ss01', 'ss02']),
+};
+const shown = async (tab) => {
+  await settle();
+  await settle();
+  return [tab.$('#font-toggle').textContent, tab.$('#level-toggle').textContent, tab.$('#weight-toggle').textContent, tab.$('#type-preview-input').value, tab.$('#type-preview-render').style.fontFeatureSettings];
+};
+"""
+
+
 def run_in_node(script: str) -> None:
     done = subprocess.run(
         ["node", "--input-type=module", "-e", PRELUDE + script],
@@ -154,4 +170,57 @@ def test_highlights_can_be_made_and_cleared_where_storage_is_blocked():
             assert.equal(tab.location.hash, page === 'tables.html' ? '#letter=Bay' : '', page);
           }
         }
+    """)
+
+
+def test_the_overviews_link_opens_what_the_reader_saw():
+    run_in_node(FONTS + """
+        const tab = openTab('index.html', { fonts, hash: '#type=%C2%B7Pea&ss=ss03' });
+        assert.deepEqual(await shown(tab), ['Sans', 'Senior', 'Regular', '·Pea', '"ss03" 1'], 'a link that names no font');
+        tab.$('#level-toggle').click();
+        tab.$('#weight-toggle').click();
+        assert.equal(tab.location.hash, '#type=%C2%B7Pea&ss=ss03&level=junior&weight=bold');
+        assert.deepEqual(await shown(openTab('index.html', { fonts, hash: tab.location.hash })), ['Sans', 'Junior', 'Bold', '·Pea', 'normal']);
+        tab.$('#font-toggle').click();
+        await settle();
+        const box = tab.$('#type-preview-sets .undescribed input');
+        box.checked = true;
+        box.fire('change');
+        const link = tab.location.hash;
+        const saw = await shown(tab);
+        assert.deepEqual(saw, ['Mono', 'Junior', 'Bold', '·Pea', '"ss01" 1']);
+        assert.deepEqual(await shown(openTab('index.html', { fonts, hash: link })), saw);
+        for (const button of ['#font-toggle', '#level-toggle', '#weight-toggle']) tab.$(button).click();
+        assert.equal(tab.location.hash, '#type=%C2%B7Pea&ss=ss01&ss=ss03', 'the fonts a page opens in are left out');
+    """)
+
+
+def test_a_link_pasted_into_an_open_overview_tab_takes_effect():
+    run_in_node(FONTS + """
+        const tab = openTab('index.html', { fonts, hash: '#type=%C2%B7Pea' });
+        tab.location.hash = '#type=%C2%B7Bay&ss=ss01&font=mono';
+        assert.deepEqual(await shown(tab), ['Mono', 'Senior', 'Regular', '·Bay', '"ss01" 1']);
+        assert.equal(tab.$('#type-preview-render').textContent, '\\uE651');
+        assert.equal(tab.location.hash, '#type=%C2%B7Bay&ss=ss01&font=mono');
+        tab.back();
+        assert.deepEqual(await shown(tab), ['Sans', 'Senior', 'Regular', '·Pea', 'normal']);
+    """)
+
+
+def test_the_tables_link_holds_the_font_beside_the_place():
+    run_in_node("""
+        const shown = (tab) => [tab.$('#letter-select').value, tab.$('#font-toggle').textContent, tab.$('#level-toggle').textContent, tab.$('#weight-toggle').textContent, tab.$('#preview-strip').hidden];
+        const tab = openTab('tables.html', { hash: '#letter=Bay&col=Tea' });
+        assert.deepEqual(shown(tab), ['1', 'Sans', 'Senior', 'Regular', false]);
+        tab.$('#level-toggle').click();
+        assert.equal(tab.location.hash, '#letter=Bay&col=Tea&level=junior');
+        tab.$('#letter-select').value = '2';
+        tab.$('#letter-select').fire('change');
+        await settle();
+        assert.equal(tab.location.hash, '#letter=Tea&col=Tea&level=junior');
+        assert.deepEqual(shown(tab), ['2', 'Sans', 'Junior', 'Regular', false]);
+        assert.deepEqual(shown(openTab('tables.html', { hash: tab.location.hash })), shown(tab));
+        tab.location.hash = '#letter=Pea&weight=bold';
+        await settle();
+        assert.deepEqual(shown(tab), ['0', 'Sans', 'Senior', 'Bold', true]);
     """)

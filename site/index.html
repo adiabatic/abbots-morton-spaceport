@@ -171,7 +171,7 @@
 
   </style>
   <script type="module">
-    import { initToggles } from './shared.js';
+    import { hashParams, initToggles, readFontParams, replaceHash, writeFontParams } from './shared.js';
     import { parsePreview, stylisticSetsOf } from './type-preview.js';
 
     const pangramBox = document.querySelector('#sample-text').closest('.panel');
@@ -184,17 +184,24 @@
     const setsByFontFile = new Map();
     let shownFontFile = null;
 
-    // The hash holds the typed text and the stylistic sets asked for, so a reload or a bookmark shows the same preview. A set stays asked for while the font in use lacks it, and comes back on with a font that has it.
-    const hashParams = new URLSearchParams(location.hash.slice(1));
-    const wantedSets = new Set(hashParams.getAll('ss'));
-    typeInput.value = hashParams.get('type') ?? '';
+    // The hash holds the typed text, the stylistic sets asked for and the font, so a reload, a bookmark or a link shows the same preview. A set stays asked for while the font in use lacks it, and comes back on with a font that has it.
+    const wantedSets = new Set();
+
+    function readHash() {
+      const params = hashParams();
+      typeInput.value = params.get('type') ?? '';
+      wantedSets.clear();
+      for (const set of params.getAll('ss')) wantedSets.add(set);
+      renderTypePreview();
+      return readFontParams(params);
+    }
 
     function writeHash() {
       const params = new URLSearchParams();
       if (typeInput.value.trim() !== '') params.set('type', typeInput.value);
       for (const set of [...wantedSets].sort()) params.append('ss', set);
-      const hash = params.toString();
-      history.replaceState(null, '', hash === '' ? location.pathname + location.search : `#${hash}`);
+      writeFontParams(params, toggles.getState());
+      replaceHash(params);
     }
 
     function renderTypePreview() {
@@ -272,9 +279,8 @@
       writeHash();
     });
 
-    renderTypePreview();
-
-    initToggles({
+    const toggles = initToggles({
+      initial: readHash(),
       sizeToggle: 'size-toggle',
       fontOrderToggle: 'font-order-toggle',
       fontToggle: 'font-toggle',
@@ -285,7 +291,11 @@
         document.title = state.fontTitle;
         offerSets(`${state.fontTitle.replaceAll(' ', '')}-Regular.otf`);
       },
+      onChange: writeHash,
     });
+
+    // A link pasted into an open tab changes only the hash, which loads nothing.
+    window.addEventListener('hashchange', () => toggles.setState(readHash()));
   </script>
 </head>
 <body>

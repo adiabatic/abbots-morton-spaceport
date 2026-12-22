@@ -202,6 +202,22 @@ function inline(source, seen) {
   return `${before}\n${body}`;
 }
 
+// A font file as far as `stylisticSetsOf` reads one: a GSUB whose feature list names `tags`.
+export function fontWithSets(tags) {
+  const table = 28;
+  const view = new DataView(new ArrayBuffer(table + 10 + 2 + tags.length * 6));
+  const tag = (at, text) => {
+    for (const [i, letter] of [...text].entries()) view.setUint8(at + i, letter.charCodeAt(0));
+  };
+  view.setUint16(4, 1);
+  tag(12, 'GSUB');
+  view.setUint32(20, table);
+  view.setUint16(table + 6, 10);
+  view.setUint16(table + 10, tags.length);
+  for (const [i, name] of tags.entries()) tag(table + 12 + i * 6, name);
+  return view.buffer;
+}
+
 export function makeStorage(entries = {}) {
   const values = new Map(Object.entries(entries));
   return { values, tabs: [] };

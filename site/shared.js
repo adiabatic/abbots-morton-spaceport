@@ -85,6 +85,33 @@ export function markQuikscript(element) {
   }
 }
 
+export function hashParams() {
+  return new URLSearchParams(location.hash.slice(1));
+}
+
+// Rewrites the URL in place, so a change of view adds no step to the reader's history.
+export function replaceHash(params) {
+  const hash = params.toString();
+  history.replaceState(null, '', hash === '' ? location.pathname + location.search : `#${hash}`);
+}
+
+// The font a page shows, as its URL's hash holds it: `font=mono`, `level=junior` and `weight=bold`. Each is left out for Sans, Senior and Regular, which a page opens in.
+export function readFontParams(params) {
+  return {
+    isSans: params.get('font') !== 'mono',
+    isSenior: params.get('level') !== 'junior',
+    weightIndex: params.get('weight') === 'bold' ? 1 : 0,
+  };
+}
+
+export function writeFontParams(params, { isSans, isSenior, weightIndex }) {
+  for (const [name, value, shown] of [['font', 'mono', !isSans], ['level', 'junior', !isSenior], ['weight', 'bold', weightIndex === 1]]) {
+    if (shown) params.set(name, value);
+    else params.delete(name);
+  }
+}
+
+// `opts.initial` is the font to open in, as `readFontParams` gives it. `opts.onApply` is called whenever the page takes a state, and `opts.onChange` only when a button changed it.
 export function initToggles(opts = {}) {
   const fontOrderToggle = opts.fontOrderToggle && document.getElementById(opts.fontOrderToggle);
   const fontToggle = opts.fontToggle && document.getElementById(opts.fontToggle);
@@ -97,12 +124,10 @@ export function initToggles(opts = {}) {
   const sizeDisplay = sizeContainer && sizeContainer.querySelector('.size-display');
   const sizeUp = sizeContainer && sizeContainer.querySelector('.size-up');
 
-  let isSans = true;
-  let isSenior = true;
+  let { isSans, isSenior, weightIndex } = opts.initial ?? readFontParams(new URLSearchParams());
   let dmFirst = false;
   const weights = [400, 700];
   const weightLabels = ['Regular', 'Bold'];
-  let weightIndex = 0;
   const sizes = [11, 22, 33, 44, 55, 66, 77, 88];
   let sizeIndex = 1;
 
@@ -112,10 +137,7 @@ export function initToggles(opts = {}) {
       const level = isSenior ? 'Senior' : 'Junior';
       fontFamily = `'Abbots Morton Spaceport Sans ${level}'`;
       fontTitle = `Abbots Morton Spaceport Sans ${level}`;
-      if (levelToggle) {
-        levelToggle.textContent = level;
-        levelToggle.hidden = false;
-      }
+      if (levelToggle) levelToggle.hidden = false;
       if (weightToggle) weightToggle.hidden = false;
     } else {
       fontFamily = "'Abbots Morton Spaceport Mono'";
@@ -134,6 +156,7 @@ export function initToggles(opts = {}) {
     document.documentElement.style.setProperty('--font-weight', String(fontWeight));
     if (titleEl) titleEl.textContent = fontTitle;
     if (fontToggle) fontToggle.textContent = isSans ? 'Sans' : 'Mono';
+    if (levelToggle) levelToggle.textContent = isSenior ? 'Senior' : 'Junior';
     if (weightToggle) weightToggle.textContent = weightLabels[weightIndex];
 
     if (sizeDisplay) {
@@ -144,38 +167,52 @@ export function initToggles(opts = {}) {
     if (opts.onApply) opts.onApply({ isSans, isSenior, dmFirst, fontTitle, fontStack });
   }
 
+  function getState() {
+    return { isSans, isSenior, dmFirst, weightIndex };
+  }
+
+  function setState(state) {
+    ({ isSans, isSenior, weightIndex } = state);
+    applyState();
+  }
+
+  function changed() {
+    applyState();
+    if (opts.onChange) opts.onChange(getState());
+  }
+
   if (fontToggle) {
     fontToggle.addEventListener('click', () => {
       isSans = !isSans;
-      applyState();
+      changed();
     });
   }
 
   if (levelToggle) {
     levelToggle.addEventListener('click', () => {
       isSenior = !isSenior;
-      applyState();
+      changed();
     });
   }
 
   if (weightToggle) {
     weightToggle.addEventListener('click', () => {
       weightIndex = (weightIndex + 1) % weights.length;
-      applyState();
+      changed();
     });
   }
 
   if (sizeDown) {
     sizeDown.addEventListener('click', () => {
       if (sizeIndex > 0) sizeIndex--;
-      applyState();
+      changed();
     });
   }
 
   if (sizeUp) {
     sizeUp.addEventListener('click', () => {
       if (sizeIndex < sizes.length - 1) sizeIndex++;
-      applyState();
+      changed();
     });
   }
 
@@ -183,13 +220,13 @@ export function initToggles(opts = {}) {
     fontOrderToggle.addEventListener('click', () => {
       dmFirst = !dmFirst;
       fontOrderToggle.textContent = dmFirst ? 'DM first' : 'AMS first';
-      applyState();
+      changed();
     });
   }
 
   applyState();
 
-  return { applyState, getState: () => ({ isSans, isSenior, dmFirst, weightIndex }) };
+  return { applyState, getState, setState };
 }
 
 // Every localStorage key the site uses. `openHighlights` is the only code that writes to localStorage, and it takes only a key named here, so `wipeSettings` clears all the site keeps and nothing else: every project page of the same GitHub account shares this origin's localStorage.

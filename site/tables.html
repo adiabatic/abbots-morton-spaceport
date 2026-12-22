@@ -243,7 +243,7 @@
     </footer>
 
     <script type="module">
-      import { LETTERS, STORAGE_KEYS, initToggles, initEscapeToClear, openHighlights } from './shared.js';
+      import { LETTERS, STORAGE_KEYS, hashParams, initToggles, initEscapeToClear, openHighlights, readFontParams, replaceHash, writeFontParams } from './shared.js';
 
       const select = document.getElementById('letter-select');
       const table = document.getElementById('matrix-table');
@@ -278,8 +278,7 @@
       }
 
       function parseHash() {
-        const raw = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
-        const params = new URLSearchParams(raw);
+        const params = hashParams();
         const letterName = params.get('letter');
         const col = params.get('col');
         const row = params.get('row');
@@ -314,6 +313,7 @@
         params.set('letter', LETTERS[letterIndex].name);
         if (mode === 'column') params.set('col', LETTERS[headerIndex].name);
         else if (mode === 'row') params.set('row', LETTERS[headerIndex].name);
+        writeFontParams(params, toggles.getState());
         location.hash = params.toString();
       }
 
@@ -599,7 +599,8 @@
         writeHash({ letterIndex: Number(select.value), mode, headerIndex });
       });
 
-      initToggles({
+      const toggles = initToggles({
+        initial: readFontParams(hashParams()),
         fontOrderToggle: 'font-order-toggle',
         fontToggle: 'font-toggle',
         levelToggle: 'level-toggle',
@@ -609,9 +610,17 @@
           currentFontTitle = state.fontTitle;
           updateTitle();
         },
+        onChange: (state) => {
+          const params = hashParams();
+          writeFontParams(params, state);
+          replaceHash(params);
+        },
       });
 
-      window.addEventListener('hashchange', applyHashState);
+      window.addEventListener('hashchange', () => {
+        toggles.setState(readFontParams(hashParams()));
+        applyHashState();
+      });
       applyHashState();
     </script>
   </body>
