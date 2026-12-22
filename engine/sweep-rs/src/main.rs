@@ -8,7 +8,7 @@
 //! - `ams-sweep snapshot-take <request> [--lifeline=<path>]` takes a snapshot of a build into a home of accepted snapshots from one request read from a file, or from standard input for `-`, and writes its directory and record as one JSON line; `ams-sweep snapshot-load <directory>` checks a snapshot and writes its record; and `ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]` installs a snapshot taken elsewhere into a home, as the remake installs one ([`snapshot`], whose docstring specifies the three). `--lifeline` stops a take or an install with the home as it was, or with the snapshot wholly installed, when the caller goes, as `review-corpus`'s does. `engine/review/snapshot_exec.py` runs them for `engine/review/snapshot.py`'s `take`, `load` and `install`.
 //! - `ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]` finds or makes the accept's sweep's record for a build against the current snapshot, its table diff, window diffs and scan in this process, the scan `--threads` wide ([`accept_sweep`], whose docstring specifies the request, the lines it says on stderr, and the answer). `engine/review/accept_sweep.py`'s `ensure` runs it through `engine/review/snapshot_exec.py`.
 //! - `ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]` lands a pass's corpus and carries the verdict store onto it under the store's lock, the artifact cycle's land step, whose arguments `engine/review/landing.py`'s `land_argv` writes, its report under the run directory and its lines on stdout ([`land`], whose docstring specifies it); `ams-sweep review-status <request>` answers the review corpus's readiness, the dict `engine/review/status.py`'s `compute_status` returns, from one request that module writes, read from a file, or from standard input for `-`, as one JSON line ([`review_status`]); and `ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]` plans the accept's writes for its dry run or, under the store's lock, takes the snapshot, writes the tracked pointer and keeps and empties the store, the section of `engine/review/accept.py`'s `run` that holds the store's lock, its lines on stderr and its answer one JSON line ([`accept_apply`]).
-//! - `ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+XXXX] [--triggers=U+XXXX,…] | --texts=<texts>) [--features=a,b,…] [--settle-features=a,b,…] [--memo-windows=N] [--config=<name>] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]` sweeps one unit of an acceptance configuration ([`sweep`]), shaping each text over the font with the `--features=` on and settling it with the kernel under the `--settle-features=`. The facts decide the unit's kind ([`sweep::Facts::kind`]): a unit whose features hold one of the facts' overlay features is the isolated overlay's, which settles nothing, expects each symbol's overlay label and takes no `--texts=`, `--triggers=`, `--settle-features=` or `--memo-windows=`; one whose features differ from its settlement features is a cosmetic configuration's, whose expected names take the facts' cosmetic renames for its features and which takes no `--texts=`, `--last=` or `--triggers=`; any other is a settlement configuration's. With `--max-length=`, the unit of the exhaustive sweep, its texts are every text of length 1 through `N` over the facts' alphabet, ending in the symbol at `--last=` when it is given, and holding one of the `--triggers=` letters when they are given. With `--texts=` in their place, a unit of the targeted sweep, they are the texts of a file, or of standard input for `-`, in its order, one a line in `shape`'s form, each code point a symbol of the facts' alphabet, and the walk's horizon is the longest of them. `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, and `<facts>` the facts file `ams-build sweep-facts` writes for this font. `--memo-windows=` is the most windows the walk keeps before it releases its memos. The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, the flags `kernel_exec.settlement_flags` writes. `--config=` names the configuration in the result, `default` when it is not given. stdout is the unit's result as one JSON document and a newline. With `--progress`, a line `[p] shaped <count>` goes to stderr after each 65,536 texts of a length and after each length's last texts, an overlay unit's after each length alone, or with `--texts=` after each 65,536 texts and after the last, `<count>` being every text shaped so far. With `--cache-stats`, the walk's `[c]` lines (`ams_kernel::walk::Walk::cache_stats`) go to stderr once the texts are swept: its memos, its engine's, and the process's resident size. Nothing else goes to stderr on a clean exit. With `--lifeline=<path>`, which the sweep driver passes every unit, the process stops at once with 3 when the lifeline closes, and takes SIGINT, SIGTERM and SIGHUP as its closing ([`lifeline`]).
+//! - `ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+XXXX] [--triggers=U+XXXX,…]… | --texts=<texts>) [--features=a,b,…] [--settle-features=a,b,…] [--memo-windows=N] [--config=<name>] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats]` sweeps one unit of an acceptance configuration ([`sweep`]), shaping each text over the font with the `--features=` on and settling it with the kernel under the `--settle-features=`. The facts decide the unit's kind ([`sweep::Facts::kind`]): a unit whose features hold one of the facts' overlay features is the isolated overlay's, which settles nothing, expects each symbol's overlay label and takes no `--texts=`, `--triggers=`, `--settle-features=` or `--memo-windows=`; one whose features differ from its settlement features is a cosmetic configuration's, whose expected names take the facts' cosmetic renames for its features, or for the ones its settlement features leave out, and which takes no `--texts=`, `--last=` or `--triggers=`; any other is a settlement or a combined configuration's. With `--max-length=`, the unit of the exhaustive sweep, its texts are every text of length 1 through `N` over the facts' alphabet, ending in the symbol at `--last=` when it is given, and holding a letter of each `--triggers=` when any is given: the flag may be given more than once, each a group of letters. With `--texts=` in their place, a unit of the targeted sweep, they are the texts of a file, or of standard input for `-`, in its order, one a line in `shape`'s form, each code point a symbol of the facts' alphabet, and the walk's horizon is the longest of them. `<spec>` is the `ams-spec/1` dump `kernel_exec` writes, and `<facts>` the facts file `ams-build sweep-facts` writes for this font. `--memo-windows=` is the most windows the walk keeps before it releases its memos. The engine runs in the default modes less the ones `--candidacy-prospect` and `--follower-prefer-slots-off` turn off, the flags `kernel_exec.settlement_flags` writes. `--config=` names the configuration in the result, `default` when it is not given. stdout is the unit's result as one JSON document and a newline. With `--progress`, a line `[p] shaped <count>` goes to stderr after each 65,536 texts of a length and after each length's last texts, an overlay unit's after each length alone, or with `--texts=` after each 65,536 texts and after the last, `<count>` being every text shaped so far. With `--cache-stats`, the walk's `[c]` lines (`ams_kernel::walk::Walk::cache_stats`) go to stderr once the texts are swept: its memos, its engine's, and the process's resident size. Nothing else goes to stderr on a clean exit. With `--lifeline=<path>`, which the sweep driver passes every unit, the process stops at once with 3 when the lifeline closes, and takes SIGINT, SIGTERM and SIGHUP as its closing ([`lifeline`]).
 //! - `ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]` is the sweep driver of gate:conform and `make conform-deep` ([`sweep_run`], whose docstring specifies the request, the run, its stops and the answer): it cuts a sweep's units, the exhaustive sweep's or the targeted one's ([`sweep_targeted`]), runs them `jobs` at a time, each a `sweep-font` process of this executable, kills them all when one fails, on SIGINT, SIGTERM or SIGHUP and when its lifeline closes, merges their results, writes the summary and answers the summary and the peaks as one JSON line; its `[progress]` lines and the deep sweep's report ([`sweep_report`]) go to stderr. A stop exits with 128 plus the signal's number, or 3 for the lifeline. With `--plan` it answers the units it would run and runs none, and a stop ends it at once as it ends a run.
 //!
 //! - `ams-sweep check-pins <root> [--pages=a,b] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=<font>:<reason>]…` collects the `data-expect` pins of the pin pages under `<root>` and checks each against the fonts given, and `ams-sweep parse-glyph-names <names>` parses glyph names as the checker reads them, one a line as JSON strings, from a file or standard input for `-`; [`check_pins`] says what each reads and answers. A page, font or glyph-facts sidecar that does not read, a page the scanner refuses (`html.rs`), and a font whose `curs` lookups the checker refuses, exit 1 with a message on stderr.
@@ -65,7 +65,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652] | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats] [--lifeline=<path>]\n       ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]\n       ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep snapshot-take <request> [--lifeline=<path>]\n       ams-sweep snapshot-load <directory>\n       ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]\n       ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]\n       ams-sweep review-status <request>\n       ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-glyph-names <names>\n       ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]\n       ams-sweep check-inventory <font> <inventory> [--copies=<path>] [--overlay=ss10]";
+const USAGE: &str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652]... | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats] [--lifeline=<path>]\n       ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]\n       ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep snapshot-take <request> [--lifeline=<path>]\n       ams-sweep snapshot-load <directory>\n       ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]\n       ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]\n       ams-sweep review-status <request>\n       ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-glyph-names <names>\n       ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]\n       ams-sweep check-inventory <font> <inventory> [--copies=<path>] [--overlay=ss10]";
 
 fn main() -> ExitCode {
     let Ok(arguments) = std::env::args_os()
@@ -324,7 +324,7 @@ fn count_flag(text: &str) -> Option<usize> {
     text.parse().ok().filter(|count| *count > 0)
 }
 
-/// Reads `sweep-font`'s arguments, returning `None` on a usage error: three positionals, either `--max-length=` or `--texts=` and never both, no `--last=` or `--triggers=` beside `--texts=`, each flag at most once, no empty list or path, and no flag the subcommand does not spell.
+/// Reads `sweep-font`'s arguments, returning `None` on a usage error: three positionals, either `--max-length=` or `--texts=` and never both, no `--last=` or `--triggers=` beside `--texts=`, each flag but `--triggers=` at most once, no empty list or path, and no flag the subcommand does not spell.
 fn plan_sweep(rest: &[String]) -> Option<SweepRequest<'_>> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut max_length: Option<usize> = None;
@@ -332,7 +332,7 @@ fn plan_sweep(rest: &[String]) -> Option<SweepRequest<'_>> {
     let mut last: Option<u32> = None;
     let mut features: Option<Vec<&str>> = None;
     let mut settle_features: Option<Vec<&str>> = None;
-    let mut triggers: Option<Vec<u32>> = None;
+    let mut triggers: Vec<Vec<u32>> = Vec::new();
     let mut memo_windows: Option<usize> = None;
     let mut config: Option<&str> = None;
     let mut simulated_prospect = true;
@@ -362,13 +362,12 @@ fn plan_sweep(rest: &[String]) -> Option<SweepRequest<'_>> {
                 return None;
             }
         } else if let Some(value) = argument.strip_prefix("--triggers=") {
-            let points = name_list(value)?
-                .into_iter()
-                .map(codepoint_flag)
-                .collect::<Option<Vec<u32>>>()?;
-            if triggers.replace(points).is_some() {
-                return None;
-            }
+            triggers.push(
+                name_list(value)?
+                    .into_iter()
+                    .map(codepoint_flag)
+                    .collect::<Option<Vec<u32>>>()?,
+            );
         } else if let Some(value) = argument.strip_prefix("--memo-windows=") {
             if memo_windows.replace(count_flag(value)?).is_some() {
                 return None;
@@ -402,9 +401,9 @@ fn plan_sweep(rest: &[String]) -> Option<SweepRequest<'_>> {
         (Some(max_length), None) => TextsFlag::Lengths(sweep::Lengths {
             max_length,
             last,
-            triggers: triggers.unwrap_or_default(),
+            triggers,
         }),
-        (None, Some(path)) if last.is_none() && triggers.is_none() => TextsFlag::List(path),
+        (None, Some(path)) if last.is_none() && triggers.is_empty() => TextsFlag::List(path),
         _ => return None,
     };
     Some(SweepRequest {
@@ -466,7 +465,7 @@ mod tests {
         line.iter().map(|word| (*word).to_owned()).collect()
     }
 
-    /// A sweep names its three files and its depth; every other flag is optional, read once, and spelled as the sweep driver writes it.
+    /// A sweep names its three files and its depth; every other flag is optional and spelled as the sweep driver writes it, `--triggers=` read once for each group of letters and the others once.
     #[test]
     fn a_sweep_names_its_files_its_depth_and_its_unit() {
         let line = words(&[
@@ -478,6 +477,7 @@ mod tests {
             "--features=ss03,ss05",
             "--settle-features=ss03",
             "--triggers=U+E650,U+E670",
+            "--triggers=U+E652",
             "--memo-windows=7",
             "--config=ss03+ss05",
             "--follower-prefer-slots-off",
@@ -493,7 +493,7 @@ mod tests {
             TextsFlag::Lengths(sweep::Lengths {
                 max_length: 5,
                 last: Some(0xE652),
-                triggers: vec![0xE650, 0xE670],
+                triggers: vec![vec![0xE650, 0xE670], vec![0xE652]],
             })
         );
         let unit = &request.unit;
@@ -541,7 +541,7 @@ mod tests {
         );
     }
 
-    /// A missing depth or file, a flag given twice, an empty list or path, a code point in any other spelling, a zero count, a flag the subcommand does not spell, and a list of texts beside a depth, a last symbol or triggers are usage errors.
+    /// A missing depth or file, a flag but `--triggers=` given twice, an empty list or path, a code point in any other spelling, a zero count, a flag the subcommand does not spell, and a list of texts beside a depth, a last symbol or triggers are usage errors.
     #[test]
     fn a_malformed_sweep_is_refused() {
         let base = ["spec.json", "facts.json", "Senior.otf", "--max-length=3"];

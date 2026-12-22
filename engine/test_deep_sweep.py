@@ -11,7 +11,7 @@ import pytest
 
 from engine.pipeline import conform, model, row_delta, table
 from engine.pipeline.model import ResolvedSpec
-from engine.test_sweep_boundary import driver_answer
+from engine.test_sweep_boundary import build_mini_spec, driver_answer
 from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths, deep_sweep, memory_budget, peak_rss, sweep_run_exec
 
@@ -69,7 +69,7 @@ def _plan(
 
 @contextlib.contextmanager
 def _inputs(prefix):
-    yield deep_sweep.SweepInputs(cast(ResolvedSpec, None), Path("facts.json"), Path("Senior-Regular.otf"))
+    yield deep_sweep.SweepInputs(build_mini_spec(), Path("facts.json"), Path("Senior-Regular.otf"))
 
 
 def _stub_plan(monkeypatch, unconfined=None):
@@ -358,7 +358,7 @@ def _gated_spec(right: tuple[str, ...]) -> ResolvedSpec:
 
 
 def test_a_record_gated_on_ss03_whose_window_can_lack_tea_makes_ss03_shape_every_text(monkeypatch):
-    """The plan-time check passes when every record gated on a feature restricts a slot of its window to a rune that feature renames: ·Fee's ss03 extend toward ·Tea, ·Tea being the rune ss03 renames. ss03 and ss03+ss05 then hand the driver ·Tea's letter as their trigger, so their units shape only the texts that name ·Tea, while `default`, ss04 and ss05, which rename nothing here, hand it none and shape every text. Pointed at ·Fee instead, the record can fire in a window without ·Tea, so both configurations fail the check, the plan line names the record, and neither hands the driver a trigger. The plan's unit count is the driver's (`sweep_run_exec.plan`), which cuts the units and counts their texts (`sweep_units` in engine/sweep-rs/src/sweep_run.rs)."""
+    """The plan-time check passes when every record gated on a feature belongs to a rune that feature renames or is confined to one by its right slot: ·Fee's ss03 extend toward ·Tea, ·Tea being the rune ss03 renames. ss03 and ss03+ss05 then hand the driver ·Tea's letter as their trigger, so their units shape only the texts that name ·Tea, while `default`, ss04 and ss05, which rename nothing here, hand it none and shape every text. Pointed at ·Fee instead, the record can fire in a window without ·Tea, so both configurations fail the check, the plan line names the record, and neither hands the driver a trigger. The plan's unit count is the driver's (`sweep_run_exec.plan`), which cuts the units and counts their texts (`sweep_units` in engine/sweep-rs/src/sweep_run.rs)."""
     asked: list[dict] = []
     monkeypatch.setattr(
         deep_sweep.sweep_run_exec, "request_document", lambda spec, facts, font, summary, **fields: fields
@@ -376,22 +376,72 @@ def test_a_record_gated_on_ss03_whose_window_can_lack_tea_makes_ss03_shape_every
         assert plan.trigger_runes == ({} if failed else {"ss03": {"qsTea"}, "ss03+ss05": {"qsTea"}})
         texts = asked[-1]["texts"]
         assert (texts["kind"], texts["max_length"]) == ("exhaustive", 3)
-        assert texts["triggers"] == ({} if failed else {"ss03": [0xE652], "ss03+ss05": [0xE652]})
+        assert texts["triggers"] == ({} if failed else {"ss03": [[0xE652]], "ss03+ss05": [[0xE652]]})
         assert asked[-1]["memo_windows"] == deep_sweep.DEEP_SWEEP_MEMO_WINDOWS
         clause = deep_sweep.triggers_clause(plan)
         if failed:
             assert (
-                "ss03 shapes every text because glyph_data/runes/qsFee.yaml:policy.extend[0] restricts no slot"
+                "ss03 shapes every text because glyph_data/runes/qsFee.yaml:policy.extend[0] is not confined"
                 in clause
             )
         else:
             assert "ss03 and ss03+ss05 only the texts that name qsTea" in clause
 
 
+def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_deeper_than_its_own_length(
+    bench, monkeypatch, capsys
+):
+    """With `conform.COMBINED_CONFIGS_SWEPT` on, the deep sweep hands the driver each combination's trigger groups beside the settlement configurations' trigger letters, holds the plan to every configuration it covers, and at maximum length 6 counts a combination's texts to `conform.COMBINED_MAX_LENGTH`. The plan line names the texts each combination shapes, and the run's check line holds each combination's unit to a settlement unit's price and ss06 beside every settlement set to a whole unit's. With it off the plan covers the acceptance configurations alone and names no combination."""
+    spec = build_mini_spec()
+    asked: list[dict] = []
+    monkeypatch.setattr(
+        deep_sweep.sweep_run_exec, "request_document", lambda spec, facts, font, summary, **fields: fields
+    )
+    monkeypatch.setattr(
+        deep_sweep.sweep_run_exec, "plan", lambda request: asked.append(request) or _planned(spec, request)
+    )
+    inputs = deep_sweep.SweepInputs(spec, Path("facts.json"), Path("Senior-Regular.otf"))
+    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", False)
+    off = deep_sweep.plan_sweep(inputs, 6, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
+    assert off.configs == tuple(off.texts) == conform.ACCEPTANCE_CONFIGS and off.combined == {}
+    assert "combined" not in deep_sweep.triggers_clause(off)
+    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", True)
+    plan = deep_sweep.plan_sweep(inputs, 6, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
+    assert plan.configs == tuple(plan.texts) == conform.swept_configs(spec)
+    assert asked[-1]["texts"]["triggers"]["ss03+ss04"] == [[0xE652], [0xE670]]
+    assert asked[-1]["texts"]["triggers"]["ss03"] == [[0xE652]]
+    assert {config: plan.texts[config] for config in off.texts} == off.texts
+    five = sweep_run_exec.expected_texts(spec, 5, plan.letters)
+    assert all(plan.texts[config] == five[config] for config in conform.combined_configs(spec))
+    clause = deep_sweep.triggers_clause(plan)
+    assert clause.startswith(deep_sweep.triggers_clause(off))
+    assert "ss03+ss04 only the texts that name qsTea and qsIt" in clause
+
+    monkeypatch.setattr(deep_sweep, "sweep_inputs", _inputs)
+    monkeypatch.setattr(deep_sweep, "plan_sweep", lambda inputs, max_length, memo_windows: plan)
+    peaks = dict.fromkeys(plan.configs, 5)
+    monkeypatch.setattr(
+        deep_sweep,
+        "run_sweep",
+        lambda *args, **fields: _answer({"pass": True, "divergences": 0}, peaks, plan.texts),
+    )
+    assert deep_sweep.main(["--max-length", "6"]) == 0
+    ((_, line),) = CHECKS
+    estimates = line["worker_estimate_bytes"]
+    price = deep_sweep.settlement_unit_bytes(deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
+    assert list(estimates) == list(plan.configs)
+    assert {estimates[config] for config in conform.combined_configs(spec)} == {price}
+    assert estimates["ss03+ss04+ss05+ss06+ss07"] == deep_sweep.DEEP_SWEEP_WHOLE_UNIT_BYTES
+    assert "deep sweep[ss03+ss04]: " in capsys.readouterr().out
+
+
 def _planned(spec: ResolvedSpec, request: dict, units: int = 10) -> dict:
-    """The driver's plan for an exhaustive `request` over `spec`: `units` units and each configuration's texts as `sweep_run_exec.expected_texts` counts them for the request's maximum length and trigger letters."""
+    """The driver's plan for an exhaustive `request` over `spec`: `units` units and each configuration's texts as `sweep_run_exec.expected_texts` counts them for the request's maximum length and trigger groups."""
     texts = request["texts"]
-    letters = {config: frozenset(map(chr, points)) for config, points in texts["triggers"].items()}
+    letters = {
+        config: tuple(frozenset(map(chr, points)) for points in groups)
+        for config, groups in texts["triggers"].items()
+    }
     return {
         "units": [{}] * units,
         "config_texts": sweep_run_exec.expected_texts(spec, texts["max_length"], letters),
@@ -1000,7 +1050,7 @@ def test_the_runs_ask_the_driver_and_return_its_summary_and_peaks(monkeypatch):
     monkeypatch.setattr(sweep_run_exec, "run", lambda request: handed.append(request) or answer)
     inputs = deep_sweep.SweepInputs(cast(ResolvedSpec, None), Path("facts.json"), Path("font.otf"))
     plan = dataclasses.replace(
-        _plan(4), letters={"ss03": frozenset("\ue652")}, memo_windows=9, texts={"default": 5, "ss03": 2}
+        _plan(4), letters={"ss03": (frozenset("\ue652"),)}, memo_windows=9, texts={"default": 5, "ss03": 2}
     )
     ran = deep_sweep.run_sweep(inputs, plan, 6, 2, report_every=30.0)
     assert ran.passed
@@ -1029,7 +1079,7 @@ def test_the_runs_ask_the_driver_and_return_its_summary_and_peaks(monkeypatch):
         9,
         30.0,
     )
-    assert request["texts"] == {"kind": "exhaustive", "max_length": 6, "triggers": {"ss03": [0xE652]}}
+    assert request["texts"] == {"kind": "exhaustive", "max_length": 6, "triggers": {"ss03": [[0xE652]]}}
     assert request["summary"] == deep_sweep.run_build.OUT_DIR / deep_sweep.SUMMARY_NAME
     counts = {
         config: {"rules": 2, "guards": int(config == "default"), "texts": 30}

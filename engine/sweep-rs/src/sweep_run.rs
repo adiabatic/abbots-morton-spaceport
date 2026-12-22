@@ -1,18 +1,18 @@
 //! The sweep driver, `ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]`: everything around the `sweep-font` units ([`crate::sweep`]) of gate:conform's per-edit sweep (`run_build_gates.run_font_conformance`) and of `make conform-deep` in both its modes (`deep_sweep.run_sweep`, `run_targeted`). It cuts the units, runs them `jobs` at a time, each one `sweep-font` process of this executable, merges their results per configuration and across, checks the text counts, writes the summary and answers the summary and the peaks. It exits 0 for a run whose units diverged as for a clean one: only the answer's `summary.pass` says whether the font passed. `engine/tools/sweep_run_exec.py` writes the request and reads the answer, and `tests/sweep_run.rs` holds whole runs over the mini build to goldens.
 //!
-//! **The request**, one JSON object read from a file or from standard input for `-`, with exactly these fields: `format` ([`REQUEST_FORMAT`]); `driver`, `conform` for gate:conform's sweep or `deep` for `make conform-deep`'s, which names the sweep in the count check's message and allows the deep sweep's fields; `spec`, the `ams-spec/1` dump every unit reads; `facts`, the facts file `ams-build sweep-facts` wrote for the font, whose `alphabet` the units are cut over; `font`, the font's path as the summary's `font` writes it; `summary`, where the summary is written; `jobs`, at least one; `memo_windows`, null or the window ceiling each walk releases its memos at; `settlement_flags`, the flags `kernel_exec.settlement_flags` writes, each passed to every unit; `report_seconds`, null or the interval of the deep sweep's progress report ([`crate::sweep_report`]); `relink_lock`, the relink lock `sweep_binary.LOCK_PATH` names, held shared around each unit's spawn as `sweep_binary.spawn` holds it, never across a wait; `unit_program`, null for this executable or another program each unit runs, which takes `sweep-font`'s arguments and answers as it does (the tests' stand-ins); `configs`, the acceptance configurations in `conform.ACCEPTANCE_CONFIGS` order, settlement, overlay and cosmetic, each `{name, roster, features, settle_features, cosmetic, overlay}`: its name, the roster it is listed in (`settlement`, `overlay` or `cosmetic`), its features and its settlement features as `sweep_run_exec.settle_features` gives them, sorted, and whether it is a cosmetic configuration (its features differ from its settlement features) and whether the isolated overlay is active under it, which decide its units' arguments ([`unit_arguments`]); `overlay_max_length` and `cosmetic_max_length`, `conform`'s constants; and `texts`, the mode: `{"kind": "exhaustive", "max_length": N, "triggers": {config: [code point, …]}}`, every text up to `N` symbols, a settlement configuration listed in `triggers` shaping only the texts that hold one of its letters, or, for `deep` alone, `{"kind": "targeted", "build": <directory>, "unit_texts": N}`, the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build` and cut into units of at least `N` texts ([`crate::sweep_targeted`]). `conform` takes no triggers, no window ceiling and no report.
+//! **The request**, one JSON object read from a file or from standard input for `-`, with exactly these fields: `format` ([`REQUEST_FORMAT`]); `driver`, `conform` for gate:conform's sweep or `deep` for `make conform-deep`'s, which names the sweep in the count check's message and allows the deep sweep's fields; `spec`, the `ams-spec/1` dump every unit reads; `facts`, the facts file `ams-build sweep-facts` wrote for the font, whose `alphabet` the units are cut over; `font`, the font's path as the summary's `font` writes it; `summary`, where the summary is written; `jobs`, at least one; `memo_windows`, null or the window ceiling each walk releases its memos at; `settlement_flags`, the flags `kernel_exec.settlement_flags` writes, each passed to every unit; `report_seconds`, null or the interval of the deep sweep's progress report ([`crate::sweep_report`]); `relink_lock`, the relink lock `sweep_binary.LOCK_PATH` names, held shared around each unit's spawn as `sweep_binary.spawn` holds it, never across a wait; `unit_program`, null for this executable or another program each unit runs, which takes `sweep-font`'s arguments and answers as it does (the tests' stand-ins); `configs`, the configurations the sweep covers in `conform.swept_configs` order, settlement, overlay, cosmetic and combined, each `{name, roster, features, settle_features, cosmetic, overlay}`: its name, the roster it is listed in (`settlement`, `overlay`, `cosmetic` or `combined`), its features and its settlement features as `sweep_run_exec.settle_features` gives them, sorted, and whether it is a cosmetic configuration (its features differ from its settlement features) and whether the isolated overlay is active under it, which decide its units' arguments ([`unit_arguments`]); `overlay_max_length`, `cosmetic_max_length` and `combined_max_length`, `conform`'s constants; and `texts`, the mode: `{"kind": "exhaustive", "max_length": N, "triggers": {config: [[code point, …], …]}}`, every text up to `N` symbols, a settlement or combined configuration listed in `triggers` shaping only the texts that hold a letter of each of its groups, and a combined configuration no text longer than `combined_max_length`, or, for `deep` alone, `{"kind": "targeted", "build": <directory>, "unit_texts": N}`, the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build` and cut into units of at least `N` texts ([`crate::sweep_targeted`]). `conform` takes no triggers but a combined configuration's, no window ceiling and no report.
 //!
-//! **The units** are [`sweep_units`]' for the exhaustive mode: each overlay configuration whole, then each cosmetic configuration whole, then one unit per settlement configuration and symbol, of the texts that end in that symbol, largest first and otherwise in configuration and then alphabet order; and [`crate::sweep_targeted`]'s for the targeted mode. A unit's arguments are [`unit_arguments`]', with `--progress` and, last, `--lifeline=` naming the read end of the units' lifeline ([`crate::sweep_proc::UnitLifeline`]); a cosmetic configuration given a last symbol, triggers or texts, and an overlay configuration given triggers or texts, are refused before any unit starts. A targeted unit's texts are spelled on its thread and written to its standard input.
+//! **The units** are [`sweep_units`]' for the exhaustive mode: each overlay configuration whole, then each cosmetic configuration whole, then one unit per settlement configuration and symbol, of the texts that end in that symbol, and each combined configuration whole, largest first and otherwise in configuration and then alphabet order; and [`crate::sweep_targeted`]'s for the targeted mode. A unit's arguments are [`unit_arguments`]', with `--progress` and, last, `--lifeline=` naming the read end of the units' lifeline ([`crate::sweep_proc::UnitLifeline`]); a cosmetic configuration given a last symbol, triggers or texts, and an overlay configuration given triggers or texts, are refused before any unit starts. A targeted unit's texts are spelled on its thread and written to its standard input.
 //!
 //! **The run** keeps `jobs` units running, no more than there are units, starting them in unit order, each on a thread of its own that takes the relink lock shared (giving up once the run stops), spawns the unit under a lock of its own ([`SPAWN`], since on macOS a spawn on another thread can otherwise take this unit's pipe ends with it), lets the locks go, reads the unit's `[p] shaped <count>` lines from its stderr as they come, keeps any other line as its error, the first and the last [`ERROR_LINES_KEPT`] of them each cut at [`ERROR_LINE_BYTES`], reads its answer up to [`ANSWER_CEILING`], waits for it to exit without reaping it (`waitid` with `WNOWAIT`), reads its peak footprint, and only then reaps it, under the lock every kill is sent under, so no kill reaches a pid after its reap ([`crate::sweep_proc`]); a wait that fails forgets the pid under that lock too, so no kill reaches a pid that may no longer be the driver's. No thread waits on a child or on another thread while it holds any of these locks. The driver gives SIGCHLD its default disposition before it starts a unit ([`crate::sweep_proc::default_child_signal`]), so a parent that ignores it cannot have the units reaped behind the driver's back. A panic on a unit's thread is caught there and ends the unit as a failure, which ends the run as every failure does (the crate unwinds on a panic), and the driver's panic messages go to stderr as its error lines. A `[progress] <k>/<n> units` line follows each unit's finish on stderr, and with `report_seconds` the deep sweep's report is printed on stderr at each interval a reading reaches, the slots read every [`SAMPLE_SECONDS`] and at each finish; both are lines of `console`'s protocol, which the caller passes on as they arrive. A unit's peak is its peak footprint, or its resident peak where the footprint cannot be read, and each configuration's highest unit peak is answered.
 //!
 //! **Stops.** When a unit fails, every unit's process is killed, the units still queued never start, and once every unit's thread has reaped its process the run exits 1 with the unit's failure, `the sweep binary exited <status> on sweep-font: ` and the unit's error lines, a process a signal ended exiting with the negative signal number, after the unit it names. A failure is held for [`STOP_GRACE`] first, so a stop signal that reached the whole process group, and the units with it, ends the run as a stop. SIGINT, SIGTERM and SIGHUP, which are blocked in every thread before any starts and taken on a thread of their own ([`crate::stop_signal`]), kill every unit's process the same way and end the run with 128 plus the signal's number, as `make conform-deep` exits when stopped; a closed `--lifeline` ([`crate::lifeline`]) ends it with [`crate::lifeline::EXIT`]. The stops are taken from before the request is read, and the request is read on a thread of its own, so a stop while the run waits for its request, its standard input still open, ends the run at once. A step that fails yields to a stop taken before it, and to a lifeline that has hung up though its watcher has not yet taken that stop ([`Gate::behind`]): a caller that stops closes its lifeline before the request's standard input, so a request it cut short ends the run as the lifeline's stop, not as a request that does not read. **The publication rule.** Each stop is taken under one lock with the summary's write ([`Gate`]), and that write is the run's publication: a stop taken before it ends the run with the stop's status and writes no summary, however far the run had got, its units all reaped and merged included; once the write begins no stop is taken, so a run whose summary is written goes on to its answer and exits 0 whatever stop arrives after, or 1 when its answer cannot be written, as when its caller is gone. `--plan` publishes its answer under the same rule. The first stop signal taken is the one reported: the signals' thread waits for them from the start, so one that arrives while it waits is taken alone, but two that are both pending before it takes one, as two sent together are, are taken in the kernel's order, not in the order they came, since the kernel keeps pending signals as a set and `sigwait` says nothing of their order. A stop kills the units and waits for each unit's thread, which ends at its unit's end of file on stdout and stderr, so a unit whose own children held those pipes open would hold the stop up until they ended; `sweep-font` starts none. The driver killed outright cannot kill its units, and each then ends by its own lifeline, the units' lifeline whose write end only the driver held.
 //!
-//! **The merge.** Once every unit has returned, each configuration's units merge in unit order ([`merge_unit_results`]): sequences and shaping runs summed, every sum of counts checked, a sum past what a count holds failing the run with the unit and the field it names, the divergence counts summed by kind in the order of each kind's earliest first appearance, the exemplars ordered by their text's length and rank, stably, and the first [`EXEMPLAR_LIMIT`] kept, the modes merged and sorted. Each configuration's sequences must be every text of its lengths, or of them every one that holds a trigger letter, or every text planned for it, or the run exits 1 naming the sweep and the configuration before anything is written. The configurations then merge in the request's order ([`merge_conformance_results`]), the targeted mode's sequences summed, and the summary is written at `summary` in `json.dumps(indent=2)` form, kept when the file already holds those bytes, and what the write did counted on the artifact cycle's counts file for its pass as `output_sink` counts a write ([`count_output`]); a count past `i64::MAX`, which the summary's integers do not reach, fails the run before anything is written, never clamped. So the summary and its exemplars do not depend on the width or on the order the units finish in.
+//! **The merge.** Once every unit has returned, each configuration's units merge in unit order ([`merge_unit_results`]): sequences and shaping runs summed, every sum of counts checked, a sum past what a count holds failing the run with the unit and the field it names, the divergence counts summed by kind in the order of each kind's earliest first appearance, the exemplars ordered by their text's length and rank, stably, and the first [`EXEMPLAR_LIMIT`] kept, the modes merged and sorted. Each configuration's sequences must be every text of its lengths, or of them every one that holds a letter of each of its trigger groups, or every text planned for it, or the run exits 1 naming the sweep and the configuration before anything is written. The configurations then merge in the request's order ([`merge_conformance_results`]), the targeted mode's sequences summed, and the summary is written at `summary` in `json.dumps(indent=2)` form, kept when the file already holds those bytes, and what the write did counted on the artifact cycle's counts file for its pass as `output_sink` counts a write ([`count_output`]); a count past `i64::MAX`, which the summary's integers do not reach, fails the run before anything is written, never clamped. So the summary and its exemplars do not depend on the width or on the order the units finish in.
 //!
-//! **The answer**, one JSON line on stdout: `format` ([`ANSWER_FORMAT`]); `summary`, the dict `run_font_conformance` returns; `sequences_by_config`; `results`, each configuration's merged result ([`ConfigResult`]'s fields); `peaks`, each configuration's highest unit peak, in the request's order; `driver_peak`, this process's own peak footprint and resident peak, `{"footprint": …, "resident": …}`; `units` and `width`; and `targeted`, null or each settlement configuration's `{rules, guards, texts}`. With `--plan` nothing runs: the stops are taken as a run takes them, from before the request is read, and the first ends the process at once with a run's status and a last line that says nothing was planned; the answer ([`PLAN_FORMAT`]) is the plan: the width, each unit's configuration, last symbol, text count, triggers, `sweep-font` arguments less the lifeline, and for a targeted unit the SHA-256 of its standard input, and each configuration's text count.
+//! **The answer**, one JSON line on stdout: `format` ([`ANSWER_FORMAT`]); `summary`, the dict `run_font_conformance` returns; `sequences_by_config`; `results`, each configuration's merged result ([`ConfigResult`]'s fields); `peaks`, each configuration's highest unit peak, in the request's order; `driver_peak`, this process's own peak footprint and resident peak, `{"footprint": …, "resident": …}`; `units` and `width`; and `targeted`, null or each settlement configuration's `{rules, guards, texts}`. With `--plan` nothing runs: the stops are taken as a run takes them, from before the request is read, and the first ends the process at once with a run's status and a last line that says nothing was planned; the answer ([`PLAN_FORMAT`]) is the plan: the width, each unit's configuration, last symbol, text count, trigger groups, `sweep-font` arguments less the lifeline, and for a targeted unit the SHA-256 of its standard input, and each configuration's text count.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, Read, Write as _};
@@ -32,13 +32,13 @@ use crate::sweep_report::{self, Kind, Progress, Reports};
 use crate::sweep_targeted;
 
 /// The request's `format`.
-pub const REQUEST_FORMAT: &str = "ams-sweep-run-request/1";
+pub const REQUEST_FORMAT: &str = "ams-sweep-run-request/2";
 
 /// The answer's `format`.
 pub const ANSWER_FORMAT: &str = "ams-sweep-run/1";
 
 /// The plan's `format`.
-pub const PLAN_FORMAT: &str = "ams-sweep-run-plan/1";
+pub const PLAN_FORMAT: &str = "ams-sweep-run-plan/2";
 
 /// How often the slots are read between finishes while a report is due.
 pub const SAMPLE_SECONDS: f64 = 5.0;
@@ -128,9 +128,11 @@ pub enum Roster {
     Settlement,
     Overlay,
     Cosmetic,
+    /// The stylistic sets no settlement configuration turns on together (`conform.combined_configs`), each settled as a settlement configuration is and swept whole.
+    Combined,
 }
 
-/// One acceptance configuration, as the request gives it.
+/// One configuration, as the request gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub name: String,
@@ -141,12 +143,18 @@ pub struct Config {
     pub overlay: bool,
 }
 
+/// The letters a configuration's texts must hold, by its index in the request: a letter of each group.
+pub type Triggers = [(usize, Vec<Vec<u32>>)];
+
+/// The most trigger groups a configuration may carry, one bit of a [`texts_holding`] state each.
+const TRIGGER_GROUPS: usize = 64;
+
 /// The mode.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Texts {
     Exhaustive {
         max_length: usize,
-        triggers: Vec<(usize, Vec<u32>)>,
+        triggers: Vec<(usize, Vec<Vec<u32>>)>,
     },
     Targeted {
         build: PathBuf,
@@ -171,6 +179,7 @@ pub struct Request {
     pub configs: Vec<Config>,
     pub overlay_max_length: usize,
     pub cosmetic_max_length: usize,
+    pub combined_max_length: usize,
     pub texts: Texts,
 }
 
@@ -190,6 +199,7 @@ const REQUEST_FIELDS: &[&str] = &[
     "configs",
     "overlay_max_length",
     "cosmetic_max_length",
+    "combined_max_length",
     "texts",
 ];
 
@@ -263,6 +273,30 @@ fn flag(value: &Value, what: &str) -> Result<bool, String> {
         .ok_or_else(|| format!("{what} is not true or false"))
 }
 
+/// One trigger group of `config`'s, its letters sorted and distinct: a list of at least one code point.
+fn trigger_group(group: &Value, config: &str) -> Result<Vec<u32>, String> {
+    let mut points: Vec<u32> = group
+        .as_array()
+        .filter(|points| !points.is_empty())
+        .ok_or_else(|| {
+            format!("texts.triggers.{config} holds {group}, which is no list of letters")
+        })?
+        .iter()
+        .map(|point| {
+            point
+                .as_u64()
+                .and_then(|point| u32::try_from(point).ok())
+                .filter(|point| char::from_u32(*point).is_some())
+                .ok_or_else(|| {
+                    format!("texts.triggers.{config} holds {point}, which is no code point")
+                })
+        })
+        .collect::<Result<_, _>>()?;
+    points.sort_unstable();
+    points.dedup();
+    Ok(points)
+}
+
 /// Reads a request's text, as the module docstring says.
 pub fn parse_request(source: &str) -> Result<Request, String> {
     let value: Value = serde_json::from_str(source)
@@ -329,9 +363,10 @@ pub fn parse_request(source: &str) -> Result<Request, String> {
             Some("settlement") => Roster::Settlement,
             Some("overlay") => Roster::Overlay,
             Some("cosmetic") => Roster::Cosmetic,
+            Some("combined") => Roster::Combined,
             _ => {
                 return Err(format!(
-                    "{what}.roster is not settlement, overlay or cosmetic"
+                    "{what}.roster is not settlement, overlay, cosmetic or combined"
                 ));
             }
         };
@@ -364,35 +399,27 @@ pub fn parse_request(source: &str) -> Result<Request, String> {
             };
             let mut triggers = Vec::new();
             for (name, letters) in given {
-                let Some(config) = configs
-                    .iter()
-                    .position(|config| config.name == *name && config.roster == Roster::Settlement)
-                else {
+                let Some(config) = configs.iter().position(|config| {
+                    config.name == *name
+                        && matches!(config.roster, Roster::Settlement | Roster::Combined)
+                }) else {
                     return Err(format!(
-                        "texts.triggers names {name}, which is no settlement configuration"
+                        "texts.triggers names {name}, which is no settlement or combined configuration"
                     ));
                 };
-                let mut points: Vec<u32> = letters
+                let groups = letters
                     .as_array()
                     .ok_or_else(|| format!("texts.triggers.{name} is not a list"))?
                     .iter()
-                    .map(|point| {
-                        point
-                            .as_u64()
-                            .and_then(|point| u32::try_from(point).ok())
-                            .filter(|point| char::from_u32(*point).is_some())
-                            .ok_or_else(|| {
-                                format!(
-                                    "texts.triggers.{name} holds {point}, which is no code point"
-                                )
-                            })
-                    })
-                    .collect::<Result<_, _>>()?;
-                points.sort_unstable();
-                points.dedup();
-                if !points.is_empty() {
-                    triggers.push((config, points));
+                    .map(|group| trigger_group(group, name))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if groups.is_empty() || groups.len() > TRIGGER_GROUPS {
+                    return Err(format!(
+                        "texts.triggers.{name} holds {} groups, not 1 to {TRIGGER_GROUPS}",
+                        groups.len()
+                    ));
                 }
+                triggers.push((config, groups));
             }
             Texts::Exhaustive {
                 max_length: small_count(&mode["max_length"], "texts.max_length")?,
@@ -410,12 +437,14 @@ pub fn parse_request(source: &str) -> Result<Request, String> {
     };
     if driver == Driver::Conform {
         let simple = match &texts {
-            Texts::Exhaustive { triggers, .. } => triggers.is_empty(),
+            Texts::Exhaustive { triggers, .. } => triggers
+                .iter()
+                .all(|(config, _)| configs[*config].roster == Roster::Combined),
             Texts::Targeted { .. } => false,
         };
         if !simple || memo_windows.is_some() || report_seconds.is_some() {
             return Err(
-                "the conform driver sweeps every text with no triggers, window ceiling or report"
+                "the conform driver sweeps every text of a settlement configuration, with no triggers, window ceiling or report"
                     .to_owned(),
             );
         }
@@ -435,6 +464,7 @@ pub fn parse_request(source: &str) -> Result<Request, String> {
         configs,
         overlay_max_length: small_count(&request["overlay_max_length"], "overlay_max_length")?,
         cosmetic_max_length: small_count(&request["cosmetic_max_length"], "cosmetic_max_length")?,
+        combined_max_length: small_count(&request["combined_max_length"], "combined_max_length")?,
         texts,
     })
 }
@@ -507,48 +537,75 @@ mod facts {
 
 // ---------------------------------------------------------------- the units
 
-/// One unit: its configuration (an index into the request's), its last symbol, its count of texts, its trigger letters, and for a targeted unit its run of bases.
+/// One unit: its configuration (an index into the request's), its last symbol, its count of texts, its trigger groups, and for a targeted unit its run of bases.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
     pub config: usize,
     pub last: Option<u32>,
     pub texts: u64,
-    pub triggers: Vec<u32>,
+    pub triggers: Vec<Vec<u32>>,
     pub listed: Option<sweep_targeted::Slice>,
 }
 
-fn power(base: u64, exponent: usize) -> Option<u64> {
-    base.checked_pow(u32::try_from(exponent).ok()?)
-}
-
-/// `Σ size^length` for `length` from `from` to `to`, less `rest^length` each when `less` is set, or none past a `u64`.
-fn sum_of_powers(
-    size: u64,
-    rest: Option<u64>,
+/// How many texts of `lengths` symbols over `alphabet` hold a letter of each of `groups`, every text when there is none, or `None` past a `u64`. The texts of each length are counted by which groups they have a letter of, one bit a group, and adding a symbol to a text adds the bits of the groups that hold the symbol.
+fn texts_holding(
+    alphabet: &[u32],
+    groups: &[Vec<u32>],
     lengths: std::ops::RangeInclusive<usize>,
 ) -> Option<u64> {
+    let whole = groups
+        .iter()
+        .enumerate()
+        .fold(0u64, |bits, (at, _)| bits | 1 << at);
+    let mut symbols: BTreeMap<u64, u64> = BTreeMap::new();
+    for symbol in alphabet {
+        let held = groups
+            .iter()
+            .enumerate()
+            .filter(|(_, group)| group.contains(symbol))
+            .fold(0u64, |bits, (at, _)| bits | 1 << at);
+        *symbols.entry(held).or_default() += 1;
+    }
+    let mut texts = BTreeMap::from([(0u64, 1u64)]);
     let mut total = 0u64;
-    for length in lengths {
-        let all = power(size, length)?;
-        let skipped = match rest {
-            Some(rest) => power(rest, length)?,
-            None => 0,
-        };
-        total = total.checked_add(all - skipped)?;
+    for length in 0..=*lengths.end() {
+        if length > 0 {
+            let mut longer: BTreeMap<u64, u64> = BTreeMap::new();
+            for (held, count) in &texts {
+                for (added, choices) in &symbols {
+                    let entry = longer.entry(held | added).or_default();
+                    *entry = entry.checked_add(count.checked_mul(*choices)?)?;
+                }
+            }
+            texts = longer;
+        }
+        if lengths.contains(&length) {
+            total = total.checked_add(texts.get(&whole).copied().unwrap_or(0))?;
+        }
     }
     Some(total)
+}
+
+/// The most symbols a text of a unit of `roster` holds in an exhaustive sweep up to `max_length`.
+fn longest(request: &Request, roster: Roster, max_length: usize) -> usize {
+    match roster {
+        Roster::Overlay => request.overlay_max_length,
+        Roster::Cosmetic => request.cosmetic_max_length,
+        Roster::Settlement => max_length,
+        Roster::Combined => max_length.min(request.combined_max_length),
+    }
 }
 
 fn too_many() -> String {
     "the sweep's texts are more than a count holds".to_owned()
 }
 
-/// The trigger letters `config` carries, none when it carries none.
-fn triggers_of(triggers: &[(usize, Vec<u32>)], config: usize) -> &[u32] {
+/// The trigger groups `config` carries, none when it carries none.
+fn triggers_of(triggers: &Triggers, config: usize) -> &[Vec<u32>] {
     triggers
         .iter()
         .find(|(at, _)| *at == config)
-        .map_or(&[], |(_, letters)| letters.as_slice())
+        .map_or(&[], |(_, groups)| groups.as_slice())
 }
 
 /// The exhaustive mode's units, as the module docstring says.
@@ -556,89 +613,64 @@ pub fn sweep_units(
     request: &Request,
     alphabet: &[u32],
     max_length: usize,
-    triggers: &[(usize, Vec<u32>)],
+    triggers: &Triggers,
 ) -> Result<Vec<Unit>, String> {
-    let size = u64::try_from(alphabet.len()).map_err(|_| too_many())?;
-    let overlay = sum_of_powers(size, None, 1..=request.overlay_max_length).ok_or_else(too_many)?;
-    let cosmetic =
-        sum_of_powers(size, None, 1..=request.cosmetic_max_length).ok_or_else(too_many)?;
-    let unit = sum_of_powers(size, None, 0..=max_length - 1).ok_or_else(too_many)?;
-    let whole = |roster: Roster, texts: u64| {
-        request
-            .configs
-            .iter()
-            .enumerate()
-            .filter(move |(_, config)| config.roster == roster)
-            .map(move |(at, _)| Unit {
-                config: at,
-                last: None,
-                texts,
-                triggers: Vec::new(),
-                listed: None,
-            })
+    let whole = |at: usize, config: &Config| -> Result<Unit, String> {
+        let groups = triggers_of(triggers, at);
+        let longest = longest(request, config.roster, max_length);
+        Ok(Unit {
+            config: at,
+            last: None,
+            texts: texts_holding(alphabet, groups, 1..=longest).ok_or_else(too_many)?,
+            triggers: groups.to_vec(),
+            listed: None,
+        })
     };
-    let mut units: Vec<Unit> = whole(Roster::Overlay, overlay)
-        .chain(whole(Roster::Cosmetic, cosmetic))
-        .collect();
-    let mut settlement = Vec::new();
+    let mut units = Vec::new();
+    let mut settling = Vec::new();
     for (at, config) in request.configs.iter().enumerate() {
-        if config.roster != Roster::Settlement {
-            continue;
-        }
-        let letters = triggers_of(triggers, at);
-        let held = u64::try_from(
-            alphabet
-                .iter()
-                .filter(|symbol| letters.contains(symbol))
-                .count(),
-        )
-        .map_err(|_| too_many())?;
-        for symbol in alphabet {
-            let texts = if letters.is_empty() || letters.contains(symbol) {
-                unit
-            } else {
-                sum_of_powers(size, Some(size - held), 0..=max_length - 1).ok_or_else(too_many)?
-            };
-            settlement.push(Unit {
-                config: at,
-                last: Some(*symbol),
-                texts,
-                triggers: letters.to_vec(),
-                listed: None,
-            });
+        match config.roster {
+            Roster::Overlay | Roster::Cosmetic => units.push(whole(at, config)?),
+            Roster::Combined => settling.push(whole(at, config)?),
+            Roster::Settlement => {
+                let groups = triggers_of(triggers, at);
+                for symbol in alphabet {
+                    let before: Vec<Vec<u32>> = groups
+                        .iter()
+                        .filter(|group| !group.contains(symbol))
+                        .cloned()
+                        .collect();
+                    settling.push(Unit {
+                        config: at,
+                        last: Some(*symbol),
+                        texts: texts_holding(alphabet, &before, 0..=max_length - 1)
+                            .ok_or_else(too_many)?,
+                        triggers: groups.to_vec(),
+                        listed: None,
+                    });
+                }
+            }
         }
     }
-    settlement.sort_by_key(|unit| std::cmp::Reverse(unit.texts));
-    units.extend(settlement);
+    settling.sort_by_key(|unit| std::cmp::Reverse(unit.texts));
+    units.extend(settling);
     Ok(units)
 }
 
-/// How many texts each acceptance configuration's units shape between them: every text of its lengths, or of them every one that holds a trigger letter.
+/// How many texts each configuration's units shape between them: every text of its lengths, or of them every one that holds a letter of each of its trigger groups.
 pub fn config_texts(
     request: &Request,
     alphabet: &[u32],
     max_length: usize,
-    triggers: &[(usize, Vec<u32>)],
+    triggers: &Triggers,
 ) -> Result<Vec<u64>, String> {
-    let size = u64::try_from(alphabet.len()).map_err(|_| too_many())?;
     request
         .configs
         .iter()
         .enumerate()
         .map(|(at, config)| {
-            let longest = match config.roster {
-                Roster::Overlay => request.overlay_max_length,
-                Roster::Cosmetic => request.cosmetic_max_length,
-                Roster::Settlement => max_length,
-            };
-            let letters = triggers_of(triggers, at);
-            let rest = (!letters.is_empty()).then(|| {
-                size - alphabet
-                    .iter()
-                    .filter(|symbol| letters.contains(symbol))
-                    .count() as u64
-            });
-            sum_of_powers(size, rest, 1..=longest).ok_or_else(too_many)
+            let longest = longest(request, config.roster, max_length);
+            texts_holding(alphabet, triggers_of(triggers, at), 1..=longest).ok_or_else(too_many)
         })
         .collect()
 }
@@ -648,12 +680,12 @@ fn codepoint(point: u32) -> String {
     format!("U+{point:04X}")
 }
 
-/// A unit's `sweep-font` arguments less the lifeline: a cosmetic configuration's at its own maximum length and the overlay's at its own, refusing a cosmetic configuration a last symbol, triggers or texts and the overlay triggers or texts.
+/// A unit's `sweep-font` arguments less the lifeline: a cosmetic configuration's at its own maximum length, the overlay's at its own and a combined configuration's at its own where the sweep goes deeper, one `--triggers=` a trigger group, refusing a cosmetic configuration a last symbol, triggers or texts and the overlay triggers or texts.
 pub fn unit_arguments(request: &Request, unit: &Unit) -> Result<Vec<String>, String> {
     let config = &request.configs[unit.config];
     let listed = unit.listed.is_some();
     let mut max_length = match &request.texts {
-        Texts::Exhaustive { max_length, .. } => Some(*max_length),
+        Texts::Exhaustive { max_length, .. } => Some(longest(request, config.roster, *max_length)),
         Texts::Targeted { .. } => None,
     };
     let mut settle_features = config.settle_features.as_slice();
@@ -698,12 +730,8 @@ pub fn unit_arguments(request: &Request, unit: &Unit) -> Result<Vec<String>, Str
     if !settle_features.is_empty() {
         arguments.push(format!("--settle-features={}", settle_features.join(",")));
     }
-    if !unit.triggers.is_empty() {
-        let letters: Vec<String> = unit
-            .triggers
-            .iter()
-            .map(|point| codepoint(*point))
-            .collect();
+    for group in &unit.triggers {
+        let letters: Vec<String> = group.iter().map(|point| codepoint(*point)).collect();
         arguments.push(format!("--triggers={}", letters.join(",")));
     }
     if let Some(memo_windows) = memo_windows {
@@ -721,6 +749,9 @@ fn describe(request: &Request, units: &[Unit], slot: usize) -> String {
     let what = match (unit.last, unit.listed) {
         (Some(last), _) => format!("the texts that end in {}", codepoint(last)),
         (None, Some(slice)) => format!("a list of {} texts", slice.texts),
+        (None, None) if !unit.triggers.is_empty() => {
+            "the texts that hold a letter of each of its trigger groups".to_owned()
+        }
         (None, None) => "swept whole".to_owned(),
     };
     format!("unit {} of {} ({config}, {what})", slot + 1, units.len())
@@ -1582,7 +1613,7 @@ fn run_pool(
                     kind: match config.roster {
                         Roster::Overlay => Kind::Overlay,
                         Roster::Cosmetic => Kind::Cosmetic,
-                        Roster::Settlement => Kind::Settlement,
+                        Roster::Settlement | Roster::Combined => Kind::Settlement,
                     },
                 }
             })
@@ -1977,13 +2008,14 @@ fn summarize(
         match (&expected, &work.targeted) {
             (Some(expected), _) => {
                 if result.sequences != expected[at] {
-                    let clause = match &request.texts {
-                        Texts::Exhaustive { triggers, .. }
-                            if !triggers_of(triggers, at).is_empty() =>
-                        {
-                            " that contain one of its trigger letters"
-                        }
-                        _ => "",
+                    let groups = match &request.texts {
+                        Texts::Exhaustive { triggers, .. } => triggers_of(triggers, at),
+                        Texts::Targeted { .. } => &[],
+                    };
+                    let clause = match groups.len() {
+                        0 => "",
+                        1 => " that contain one of its trigger letters",
+                        _ => " that contain a letter of each of its trigger groups",
                     };
                     return Err(format!(
                         "{label}[{}]: its units shaped {} texts, not the {} of every length it sweeps{clause}",
@@ -2225,7 +2257,14 @@ fn plan_line(request: &Request, work: &Work) -> Result<String, String> {
             }
             None => out.push_str(",\"last\":null"),
         }
-        let triggers: Vec<String> = unit.triggers.iter().map(u32::to_string).collect();
+        let triggers: Vec<String> = unit
+            .triggers
+            .iter()
+            .map(|group| {
+                let points: Vec<String> = group.iter().map(u32::to_string).collect();
+                format!("[{}]", points.join(","))
+            })
+            .collect();
         let _ = write!(
             out,
             ",\"texts\":{},\"triggers\":[{}],\"arguments\":",
@@ -2413,7 +2452,7 @@ mod tests {
         )
         .expect("the facts are writable");
         let text = format!(
-            r#"{{"format": "ams-sweep-run-request/1", "driver": "conform", "spec": "spec.json", "facts": {:?}, "font": "/b/Senior-Regular.otf", "summary": {:?}, "jobs": 1, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": "/r/.ams-sweep-relink.lock", "unit_program": null, "configs": {CONFIGS}, "overlay_max_length": 1, "cosmetic_max_length": 1, "texts": {}}}"#,
+            r#"{{"format": "ams-sweep-run-request/2", "driver": "conform", "spec": "spec.json", "facts": {:?}, "font": "/b/Senior-Regular.otf", "summary": {:?}, "jobs": 1, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": "/r/.ams-sweep-relink.lock", "unit_program": null, "configs": {CONFIGS}, "overlay_max_length": 1, "cosmetic_max_length": 1, "combined_max_length": 5, "texts": {}}}"#,
             facts.to_string_lossy(),
             directory.join("summary.json").to_string_lossy(),
             exhaustive(1, "{}")
@@ -2499,7 +2538,7 @@ mod tests {
 
     fn request_text(texts: &str, extra: &str) -> String {
         format!(
-            r#"{{"format": "ams-sweep-run-request/1", "driver": "deep", "spec": "spec.json", "facts": "facts.json", "font": "/b/Senior-Regular.otf", "summary": "/b/deep_sweep_summary.json", "jobs": 4, "memo_windows": 7, "settlement_flags": ["--candidacy-prospect"], "report_seconds": 1200.0, "relink_lock": "/r/.ams-sweep-relink.lock", "unit_program": null, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "texts": {texts}{extra}}}"#
+            r#"{{"format": "ams-sweep-run-request/2", "driver": "deep", "spec": "spec.json", "facts": "facts.json", "font": "/b/Senior-Regular.otf", "summary": "/b/deep_sweep_summary.json", "jobs": 4, "memo_windows": 7, "settlement_flags": ["--candidacy-prospect"], "report_seconds": 1200.0, "relink_lock": "/r/.ams-sweep-relink.lock", "unit_program": null, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "combined_max_length": 5, "texts": {texts}{extra}}}"#
         )
     }
 
@@ -2556,11 +2595,11 @@ mod tests {
     /// `test_settlement_units_go_largest_first_and_units_of_one_size_keep_their_order` and `test_a_unit_with_trigger_letters_counts_the_texts_that_contain_one`: ss03's ·a unit and every unit of a configuration without trigger letters shape all 40 texts that end in their symbol, ss04's ·a unit the 36 that hold ·b or ·c, ss03's ·b and ·c units the 25 that hold ·a, largest first, and each configuration's units sum to its count, every text that holds one of its letters.
     #[test]
     fn units_with_trigger_letters_count_the_texts_that_hold_one_and_go_largest_first() {
-        let request = request(&exhaustive(4, r#"{"ss03": [97], "ss04": [99, 98]}"#));
+        let request = request(&exhaustive(4, r#"{"ss03": [[97]], "ss04": [[99, 98]]}"#));
         let Texts::Exhaustive { triggers, .. } = &request.texts else {
             unreachable!("exhaustive")
         };
-        assert_eq!(triggers, &[(1, vec![97]), (2, vec![98, 99])]);
+        assert_eq!(triggers, &[(1, vec![vec![97]]), (2, vec![vec![98, 99]])]);
         let units = sweep_units(&request, &TOY, 4, triggers).expect("units");
         let found = summary(&units, &request);
         assert_eq!(
@@ -2582,7 +2621,7 @@ mod tests {
             .iter()
             .find(|unit| unit.config == 1 && unit.last == Some(98))
             .expect("ss03's ·b unit");
-        assert_eq!(ss03_unit.triggers, [97]);
+        assert_eq!(ss03_unit.triggers, [[97]]);
         assert_eq!(
             config_texts(&request, &TOY, 4, triggers).expect("counts"),
             [120, 90, 116, 120, 120, 120, 12, 39, 39]
@@ -2637,6 +2676,201 @@ mod tests {
         );
     }
 
+    /// [`request_text`]'s request for `driver`, with ss03+ss04 and ss03+ss04+ss07 listed as combined configurations after the acceptance configurations and `combined_max_length` at `longest`.
+    fn combined_request(driver: &str, texts: &str, longest: usize) -> Result<Request, String> {
+        let combined = r#""cosmetic": true, "overlay": false},
+        {"name": "ss03+ss04", "roster": "combined", "features": ["ss03", "ss04"], "settle_features": ["ss03", "ss04"], "cosmetic": false, "overlay": false},
+        {"name": "ss03+ss04+ss07", "roster": "combined", "features": ["ss03", "ss04", "ss07"], "settle_features": ["ss03", "ss04", "ss07"], "cosmetic": false, "overlay": false}
+    ]"#;
+        let mut text = request_text(texts, "")
+            .replace("\"cosmetic\": true, \"overlay\": false}\n    ]", combined)
+            .replace(
+                "\"combined_max_length\": 5",
+                &format!("\"combined_max_length\": {longest}"),
+            );
+        if driver == "conform" {
+            text = text
+                .replace("\"driver\": \"deep\"", "\"driver\": \"conform\"")
+                .replace("\"memo_windows\": 7", "\"memo_windows\": null")
+                .replace("\"report_seconds\": 1200.0", "\"report_seconds\": null");
+        }
+        parse_request(&text)
+    }
+
+    /// How many texts of `lengths` over `alphabet` hold a letter of each of `groups` and, with `last`, end in it, counted by spelling every text.
+    fn brute_force_over(
+        alphabet: &[u32],
+        groups: &[&[u32]],
+        last: Option<u32>,
+        lengths: std::ops::RangeInclusive<usize>,
+    ) -> u64 {
+        let mut texts: Vec<Vec<u32>> = vec![Vec::new()];
+        let mut held = 0;
+        for length in 1..=*lengths.end() {
+            texts = texts
+                .iter()
+                .flat_map(|text| {
+                    alphabet.iter().map(move |symbol| {
+                        let mut longer = text.clone();
+                        longer.push(*symbol);
+                        longer
+                    })
+                })
+                .collect();
+            if lengths.contains(&length) {
+                held += texts
+                    .iter()
+                    .filter(|text| {
+                        last.is_none_or(|last| text.last() == Some(&last))
+                            && groups
+                                .iter()
+                                .all(|group| text.iter().any(|symbol| group.contains(symbol)))
+                    })
+                    .count() as u64;
+            }
+        }
+        held
+    }
+
+    /// [`brute_force_over`] the [`TOY`] alphabet.
+    fn brute_force(
+        groups: &[&[u32]],
+        last: Option<u32>,
+        lengths: std::ops::RangeInclusive<usize>,
+    ) -> u64 {
+        brute_force_over(&TOY, groups, last, lengths)
+    }
+
+    /// The combined units take their places among the settlement units by their texts. Over four letters at maximum length 3 a combined unit shapes fewer texts than a unit of a settlement configuration without triggers and more than any of ss05's, given both groups too, so it stands after the first and before the second, though the request lists the combined configurations last.
+    #[test]
+    fn a_combined_unit_stands_among_the_settlement_units_by_its_texts() {
+        let alphabet = [0x61, 0x62, 0x63, 0x64];
+        let texts = exhaustive(
+            3,
+            r#"{"ss05": [[97], [98]], "ss03+ss04": [[97], [98]], "ss03+ss04+ss07": [[97], [98]]}"#,
+        );
+        let request = combined_request("deep", &texts, 5).expect("a deep request");
+        let Texts::Exhaustive { triggers, .. } = &request.texts else {
+            unreachable!("exhaustive")
+        };
+        let units = sweep_units(&request, &alphabet, 3, triggers).expect("units");
+        let own = brute_force_over(&alphabet, &[&[97], &[98]], None, 1..=3);
+        let order: Vec<(usize, u64)> = units[3..]
+            .iter()
+            .map(|unit| (unit.config, unit.texts))
+            .collect();
+        let (before, rest) = order.split_at(5 * 4);
+        assert!(
+            before
+                .iter()
+                .all(|(at, texts)| ![3, 9, 10].contains(at) && *texts > own)
+        );
+        assert_eq!(rest[..2], [(9, own), (10, own)]);
+        assert_eq!(rest.len(), 2 + 4);
+        assert!(rest[2..].iter().all(|(at, texts)| *at == 3 && *texts < own));
+    }
+
+    /// Each combined configuration is one unit, of the texts that hold a letter of each of its groups; every count, a settlement configuration's with several groups among them, is the one spelling every text gives, and the unit is given one `--triggers=` a group. Both drivers take a combined configuration's groups.
+    #[test]
+    fn a_combined_configuration_is_one_unit_of_the_texts_that_hold_a_letter_of_each_group() {
+        let texts = exhaustive(
+            4,
+            r#"{"ss05": [[97], [98]], "ss03+ss04": [[98], [97]], "ss03+ss04+ss07": [[97], [98], [99, 97]]}"#,
+        );
+        let request = combined_request("deep", &texts, 5).expect("a deep request");
+        let Texts::Exhaustive { triggers, .. } = &request.texts else {
+            unreachable!("exhaustive")
+        };
+        let units = sweep_units(&request, &TOY, 4, triggers).expect("units");
+        assert_eq!(units.len(), 3 + 6 * 3 + 2);
+        let groups: [&[u32]; 3] = [&[97], &[98], &[97, 99]];
+        for (at, kept) in [(3, &groups[..2]), (9, &groups[..2]), (10, &groups[..])] {
+            let own: Vec<&Unit> = units.iter().filter(|unit| unit.config == at).collect();
+            for unit in &own {
+                assert_eq!(unit.texts, brute_force(kept, unit.last, 1..=4), "{unit:?}");
+            }
+            let counted = config_texts(&request, &TOY, 4, triggers).expect("counts")[at];
+            assert_eq!(counted, brute_force(kept, None, 1..=4));
+            assert_eq!(own.iter().map(|unit| unit.texts).sum::<u64>(), counted);
+            assert_eq!(own.len(), if at == 3 { 3 } else { 1 });
+        }
+        let slot = units
+            .iter()
+            .position(|unit| unit.config == 10)
+            .expect("ss03+ss04+ss07's unit");
+        assert_eq!(
+            unit_arguments(&request, &units[slot]).expect("arguments"),
+            [
+                "sweep-font",
+                "spec.json",
+                "facts.json",
+                "/b/Senior-Regular.otf",
+                "--max-length=4",
+                "--config=ss03+ss04+ss07",
+                "--features=ss03,ss04,ss07",
+                "--settle-features=ss03,ss04,ss07",
+                "--triggers=U+0061",
+                "--triggers=U+0062",
+                "--triggers=U+0061,U+0063",
+                "--memo-windows=7",
+                "--candidacy-prospect",
+                "--progress",
+            ]
+        );
+        assert_eq!(
+            describe(&request, &units, slot),
+            format!(
+                "unit {} of 23 (ss03+ss04+ss07, the texts that hold a letter of each of its trigger groups)",
+                slot + 1
+            )
+        );
+        assert_eq!(
+            combined_request("conform", &texts, 5).err().as_deref(),
+            Some(
+                "the conform driver sweeps every text of a settlement configuration, with no triggers, window ceiling or report"
+            )
+        );
+        let texts = exhaustive(4, r#"{"ss03+ss04": [[98], [97]]}"#);
+        let conform = combined_request("conform", &texts, 5).expect("a conform request");
+        let Texts::Exhaustive { triggers, .. } = &conform.texts else {
+            unreachable!("exhaustive")
+        };
+        assert_eq!(
+            config_texts(&conform, &TOY, 4, triggers).expect("counts")[9..],
+            [
+                brute_force(&groups[..2], None, 1..=4),
+                brute_force(&[], None, 1..=4)
+            ],
+            "a combined configuration with no group shapes every text"
+        );
+    }
+
+    /// A combined configuration stops at `combined_max_length` however deep the sweep goes, and at the sweep's own maximum length where that is shorter, in its count and in its unit's `--max-length=`.
+    #[test]
+    fn a_combined_configuration_goes_no_deeper_than_its_own_maximum_length() {
+        let texts = exhaustive(4, r#"{"ss03+ss04": [[97], [98]]}"#);
+        for (own, longest) in [(3, 3), (4, 4), (5, 4)] {
+            let request = combined_request("deep", &texts, own).expect("a deep request");
+            let Texts::Exhaustive { triggers, .. } = &request.texts else {
+                unreachable!("exhaustive")
+            };
+            let units = sweep_units(&request, &TOY, 4, triggers).expect("units");
+            let unit = units
+                .iter()
+                .find(|unit| unit.config == 9)
+                .expect("ss03+ss04's unit");
+            let count = brute_force(&[&[97], &[98]], None, 1..=longest);
+            assert_eq!(unit.texts, count);
+            let counts = config_texts(&request, &TOY, 4, triggers).expect("counts");
+            assert_eq!((counts[0], counts[9]), (120, count));
+            assert!(
+                unit_arguments(&request, unit)
+                    .expect("arguments")
+                    .contains(&format!("--max-length={longest}"))
+            );
+        }
+    }
+
     /// A request out of the shape the module docstring gives, or one asking a configuration for what its sweep cannot take, is refused in words that name what is wrong.
     #[test]
     fn a_request_out_of_shape_is_refused() {
@@ -2644,9 +2878,9 @@ mod tests {
         assert!(parse_request(&good).is_ok());
         for (from, to, message) in [
             (
-                "ams-sweep-run-request/1",
                 "ams-sweep-run-request/2",
-                "the request is not an ams-sweep-run-request/1 request",
+                "ams-sweep-run-request/1",
+                "the request is not an ams-sweep-run-request/2 request",
             ),
             (
                 "\"jobs\": 4",
@@ -2695,13 +2929,28 @@ mod tests {
             ),
             (
                 "\"triggers\": {}",
-                "\"triggers\": {\"ss10\": [97]}",
-                "texts.triggers names ss10, which is no settlement configuration",
+                "\"triggers\": {\"ss10\": [[97]]}",
+                "texts.triggers names ss10, which is no settlement or combined configuration",
             ),
             (
                 "\"triggers\": {}",
-                "\"triggers\": {\"ss03\": [55296]}",
+                "\"triggers\": {\"ss03\": [[55296]]}",
                 "texts.triggers.ss03 holds 55296, which is no code point",
+            ),
+            (
+                "\"triggers\": {}",
+                "\"triggers\": {\"ss03\": [97]}",
+                "texts.triggers.ss03 holds 97, which is no list of letters",
+            ),
+            (
+                "\"triggers\": {}",
+                "\"triggers\": {\"ss03\": [[97], []]}",
+                "texts.triggers.ss03 holds [], which is no list of letters",
+            ),
+            (
+                "\"triggers\": {}",
+                "\"triggers\": {\"ss03\": []}",
+                "texts.triggers.ss03 holds 0 groups, not 1 to 64",
             ),
             (
                 "\"kind\": \"exhaustive\"",
@@ -2711,7 +2960,7 @@ mod tests {
             (
                 "\"driver\": \"deep\"",
                 "\"driver\": \"conform\"",
-                "the conform driver sweeps every text with no triggers, window ceiling or report",
+                "the conform driver sweeps every text of a settlement configuration, with no triggers, window ceiling or report",
             ),
         ] {
             assert!(good.contains(from), "{from}");
@@ -2732,13 +2981,13 @@ mod tests {
                 ..
             }
         ));
-        let mut cosmetic = request(&exhaustive(3, r#"{"ss03": [97]}"#));
+        let mut cosmetic = request(&exhaustive(3, r#"{"ss03": [[97]]}"#));
         cosmetic.configs[1].cosmetic = true;
         let unit = Unit {
             config: 1,
             last: Some(97),
             texts: 13,
-            triggers: vec![97],
+            triggers: vec![vec![97]],
             listed: None,
         };
         assert_eq!(

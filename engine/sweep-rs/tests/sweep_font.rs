@@ -1008,8 +1008,8 @@ fn a_unit_its_kind_cannot_take_is_refused() {
             "an overlay unit settles nothing",
         ),
         (
-            &["--features=ss06,ss03", "--settle-features=ss03"][..],
-            "the facts give no cosmetic renames for the features ss06,ss03",
+            &["--features=ss03,ss07", "--settle-features=ss03"][..],
+            "the facts give no cosmetic renames for the features ss03,ss07",
         ),
     ] {
         let mut arguments = vec!["--max-length=2".to_owned()];

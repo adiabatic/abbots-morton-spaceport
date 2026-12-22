@@ -10,7 +10,7 @@ use std::collections::{BinaryHeap, VecDeque};
 /// The share of a unit's texts the rate its estimate uses spans: a tenth spans several first letters, so one costly letter moves the rate little, while the rate still trails the walk by only a twentieth of it.
 pub const RATE_WINDOW_SHARE: f64 = 0.1;
 
-/// The kind a unit is priced with: the overlay, a cosmetic configuration, and every other unit, a targeted one among them.
+/// The kind a unit is priced with: the overlay, a cosmetic configuration, and every other unit, a targeted one and a combined configuration's among them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Overlay,

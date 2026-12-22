@@ -21,9 +21,10 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 from typing import IO, cast
 
@@ -36,9 +37,9 @@ from engine.pipeline.model import (
 )
 from engine.tools import console, sweep_binary, sweep_facts_exec
 
-REQUEST_FORMAT = "ams-sweep-run-request/1"
+REQUEST_FORMAT = "ams-sweep-run-request/2"
 ANSWER_FORMAT = "ams-sweep-run/1"
-PLAN_FORMAT = "ams-sweep-run-plan/1"
+PLAN_FORMAT = "ams-sweep-run-plan/2"
 ERROR_PREFIX = "ams-sweep: "
 # The font a build leaves under its directory, which every sweep shapes.
 FONT_NAME = "Senior-Regular.otf"
@@ -85,17 +86,26 @@ def settle_features(spec: ResolvedSpec, features: frozenset[str]) -> frozenset[s
     return settlement_features(spec, features) & frozenset(spec.registry.features)
 
 
+def rosters(spec: ResolvedSpec) -> dict[str, str]:
+    """The roster each configuration the sweeps cover is listed in, in `conform.swept_configs` order: `settlement`, `overlay`, `cosmetic` or `combined`, which decides how the driver cuts its units and how long its texts go."""
+    combined = frozenset(conform.combined_configs(spec))
+
+    def roster(config: str) -> str:
+        if config in conform.SETTLEMENT_CONFIGS:
+            return "settlement"
+        if config in conform.OVERLAY_CONFIGS:
+            return "overlay"
+        return "combined" if config in combined else "cosmetic"
+
+    return {config: roster(config) for config in conform.swept_configs(spec)}
+
+
 def config_entries(spec: ResolvedSpec) -> list[dict]:
-    """Each acceptance configuration as the request lists it, in `conform.ACCEPTANCE_CONFIGS` order: its roster, its features and settlement features (`settle_features`), and whether it is a cosmetic configuration, whose features differ from its settlement features, and whether the isolated overlay is active under it, which decide its units' arguments."""
+    """Each configuration the sweeps cover as the request lists it, in `conform.swept_configs` order: its roster (`rosters`), its features and settlement features (`settle_features`), and whether it is a cosmetic configuration, whose features differ from its settlement features, and whether the isolated overlay is active under it, which decide its units' arguments."""
     entries = []
-    for config in conform.ACCEPTANCE_CONFIGS:
+    for config, roster in rosters(spec).items():
         features = features_for_config(config)
         settle = settle_features(spec, features)
-        roster = (
-            "overlay"
-            if config in conform.OVERLAY_CONFIGS
-            else "cosmetic" if config in conform.COSMETIC_CONFIGS else "settlement"
-        )
         entries.append(
             {
                 "name": config,
@@ -109,42 +119,52 @@ def config_entries(spec: ResolvedSpec) -> list[dict]:
     return entries
 
 
-def exhaustive_texts(max_length: int, triggers: Mapping[str, frozenset[str]] | None = None) -> dict:
-    """The exhaustive mode: every text up to `max_length` symbols, a configuration that `triggers` maps to letters shaping only the texts that hold one."""
+def exhaustive_texts(max_length: int, triggers: Mapping[str, Sequence[frozenset[str]]] | None = None) -> dict:
+    """The exhaustive mode: every text up to `max_length` symbols, a configuration that `triggers` maps to groups of letters shaping only the texts that hold a letter of each group."""
     return {
         "kind": "exhaustive",
         "max_length": max_length,
         "triggers": {
-            config: sorted(ord(ch) for ch in letters) for config, letters in (triggers or {}).items()
+            config: [sorted(ord(ch) for ch in letters) for letters in groups]
+            for config, groups in (triggers or {}).items()
         },
     }
 
 
+def texts_holding(alphabet: Collection[str], groups: Sequence[frozenset[str]], length: int) -> int:
+    """How many texts of `length` symbols over `alphabet` hold a letter of each of `groups`, every text when there is none: every text, less the texts that hold no letter of one group, plus the ones that hold none of two, and so on over every subset of the groups."""
+    symbols = frozenset(alphabet)
+    return sum(
+        (-1) ** count * len(symbols.difference(*missing)) ** length
+        for count in range(len(groups) + 1)
+        for missing in combinations(groups, count)
+    )
+
+
 def expected_texts(
-    spec: ResolvedSpec, max_length: int, triggers: Mapping[str, frozenset[str]] | None = None
+    spec: ResolvedSpec, max_length: int, triggers: Mapping[str, Sequence[frozenset[str]]] | None = None
 ) -> dict[str, int]:
-    """How many texts each acceptance configuration's units shape between them in the exhaustive mode, in `conform.ACCEPTANCE_CONFIGS` order, counted here from the spec's alphabet rather than read from the driver: every text of one symbol up to the configuration's maximum length, which is `max_length` for a settlement configuration, `conform.OVERLAY_MAX_LENGTH` for an overlay and `conform.COSMETIC_MAX_LENGTH` for a cosmetic one, and for a settlement configuration that `triggers` maps to letters, only the texts that hold one of them."""
+    """How many texts each swept configuration's units shape between them in the exhaustive mode, in `conform.swept_configs` order, counted here from the spec's alphabet rather than read from the driver: every text of one symbol up to the configuration's maximum length, which is `max_length` for a settlement configuration, `conform.OVERLAY_MAX_LENGTH` for an overlay, `conform.COSMETIC_MAX_LENGTH` for a cosmetic one and `max_length` up to `conform.COMBINED_MAX_LENGTH` for a combined one, and for a configuration that `triggers` maps to groups of letters, only the texts that hold a letter of each (`texts_holding`)."""
     alphabet = conform.spec_alphabet(spec)
-    size = len(alphabet)
-    counts: dict[str, int] = {}
-    for config in conform.ACCEPTANCE_CONFIGS:
-        longest = (
-            conform.OVERLAY_MAX_LENGTH
-            if config in conform.OVERLAY_CONFIGS
-            else conform.COSMETIC_MAX_LENGTH if config in conform.COSMETIC_CONFIGS else max_length
+    longest = {
+        "settlement": max_length,
+        "overlay": conform.OVERLAY_MAX_LENGTH,
+        "cosmetic": conform.COSMETIC_MAX_LENGTH,
+        "combined": min(max_length, conform.COMBINED_MAX_LENGTH),
+    }
+    return {
+        config: sum(
+            texts_holding(alphabet, (triggers or {}).get(config, ()), length)
+            for length in range(1, longest[roster] + 1)
         )
-        letters = (triggers or {}).get(config, frozenset())
-        rest = size - len(letters.intersection(alphabet))
-        counts[config] = sum(
-            size**length - (rest**length if letters else 0) for length in range(1, longest + 1)
-        )
-    return counts
+        for config, roster in rosters(spec).items()
+    }
 
 
 def expected_units(spec: ResolvedSpec) -> int:
-    """How many units gate:conform's sweep cuts, counted here from the spec's alphabet: each overlay and each cosmetic configuration whole, and each settlement configuration once per symbol its texts end in."""
-    whole = len(conform.OVERLAY_CONFIGS) + len(conform.COSMETIC_CONFIGS)
-    return whole + len(conform.SETTLEMENT_CONFIGS) * len(conform.spec_alphabet(spec))
+    """How many units gate:conform's sweep cuts, counted here from the spec's alphabet: each overlay, each cosmetic and each combined configuration whole, and each settlement configuration once per symbol its texts end in."""
+    symbols = len(conform.spec_alphabet(spec))
+    return sum(symbols if roster == "settlement" else 1 for roster in rosters(spec).values())
 
 
 def _unplanned(what: str, answered: object, asked: object) -> list[str]:
@@ -216,6 +236,7 @@ def request_document(
         "configs": config_entries(spec),
         "overlay_max_length": conform.OVERLAY_MAX_LENGTH,
         "cosmetic_max_length": conform.COSMETIC_MAX_LENGTH,
+        "combined_max_length": conform.COMBINED_MAX_LENGTH,
         "texts": texts,
     }
 
@@ -573,8 +594,9 @@ def conform_sweep(
     say: Callable[[str], None] | None = console.say,
     unit_program: Path | None = None,
 ) -> Answer:
-    """gate:conform's sweep: the facts for the font under `out_dir` (`facts_written`, over its tables stamped `inputs` and the kern assignment at `kern_classes`), then every unit at `max_length`, `jobs` at a time, the summary written at `out_dir / summary_name`, and the answer, held to every acceptance configuration, every text of its lengths and every unit (`expected_texts`, `expected_units`, `Answer.held_to`). Raises `sweep_facts_exec.SweepFactsRunError` when the facts are refused, `sweep_binary.SweepRunError` for an answer outside the specification or to another run, and what `run` raises."""
+    """gate:conform's sweep: the facts for the font under `out_dir` (`facts_written`, over its tables stamped `inputs` and the kern assignment at `kern_classes`), then every unit at `max_length`, `jobs` at a time, the summary written at `out_dir / summary_name`, and the answer, held to every configuration the sweeps cover, every text it needs (`conform.combined_triggers` gives a combined configuration's trigger groups) and every unit (`expected_texts`, `expected_units`, `Answer.held_to`). Raises `sweep_facts_exec.SweepFactsRunError` when the facts are refused, `sweep_binary.SweepRunError` for an answer outside the specification or to another run, and what `run` raises."""
     font_path = Path(out_dir) / FONT_NAME
+    triggers = conform.combined_triggers(spec)
     with facts_written(spec, out_dir, inputs, kern_classes, "ams-conform-") as facts:
         request = request_document(
             spec,
@@ -583,14 +605,14 @@ def conform_sweep(
             Path(out_dir) / summary_name,
             driver="conform",
             jobs=jobs,
-            texts=exhaustive_texts(max_length),
+            texts=exhaustive_texts(max_length, triggers),
             unit_program=unit_program,
         )
         return Answer.of(run(request, say=say)).held_to(
-            expected_texts(spec, max_length), expected_units(spec)
+            expected_texts(spec, max_length, triggers), expected_units(spec)
         )
 
 
 def plan(request: Mapping) -> dict:
-    """The plan the binary would run `request` with (`--plan`): the width, and each unit's configuration, last symbol, text count, triggers, `sweep-font` arguments and, for a targeted unit, the SHA-256 of its standard input; each configuration's text count (`config_texts`, which `plan_texts` reads); and for the targeted mode each configuration's rules, guards and texts."""
+    """The plan the binary would run `request` with (`--plan`): the width, and each unit's configuration, last symbol, text count, trigger groups, `sweep-font` arguments and, for a targeted unit, the SHA-256 of its standard input; each configuration's text count (`config_texts`, which `plan_texts` reads); and for the targeted mode each configuration's rules, guards and texts."""
     return run(request, say=None, plan=True)

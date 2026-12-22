@@ -117,7 +117,7 @@ fn facts(directory: &Path, size: u32) -> PathBuf {
 fn stand_in_request(directory: &Path, program: &Path, size: u32, jobs: usize) -> PathBuf {
     let facts = facts(directory, size);
     let request = format!(
-        r#"{{"format": "ams-sweep-run-request/1", "driver": "conform", "spec": "unread.json", "facts": {}, "font": "Senior-Regular.otf", "summary": {}, "jobs": {jobs}, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 1, "cosmetic_max_length": 1, "texts": {{"kind": "exhaustive", "max_length": 1, "triggers": {{}}}}}}"#,
+        r#"{{"format": "ams-sweep-run-request/2", "driver": "conform", "spec": "unread.json", "facts": {}, "font": "Senior-Regular.otf", "summary": {}, "jobs": {jobs}, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 1, "cosmetic_max_length": 1, "combined_max_length": 5, "texts": {{"kind": "exhaustive", "max_length": 1, "triggers": {{}}}}}}"#,
         quoted(&facts),
         quoted(&directory.join("summary.json")),
         quoted(&directory.join("relink.lock")),
@@ -347,7 +347,7 @@ fn a_failing_unit_kills_every_unit_and_exits_naming_it() {
         &directory,
         "unit",
         &format!(
-            "case \"$*\" in *--config=ss06+ss07*) while [ \"$(wc -l < \"$SWEEP_RUN_PIDS\" 2>/dev/null || echo 0)\" -lt 2 ]; do sleep 0.05; done; echo 'ams-sweep: boom' >&2; echo 'a second line' >&2; exit 1;; esac\n{SLEEPER}"
+            "case \"$*\" in *--config=ss06+ss07*) until [ -e \"$SWEEP_RUN_PIDS\" ] && [ \"$(wc -l < \"$SWEEP_RUN_PIDS\")\" -ge 2 ]; do sleep 0.05; done; echo 'ams-sweep: boom' >&2; echo 'a second line' >&2; exit 1;; esac\n{SLEEPER}"
         ),
     );
     let request = stand_in_request(&directory, &program, 3, 3);
@@ -697,7 +697,7 @@ fn a_request_cut_short_by_a_stopping_caller_ends_the_run_as_the_stop() {
         drop(read_end);
         let mut request = driver.child.stdin.take().expect("the run's stdin");
         request
-            .write_all(b"{\"format\": \"ams-sweep-run-request/1\", ")
+            .write_all(b"{\"format\": \"ams-sweep-run-request/2\", ")
             .expect("written");
         std::thread::sleep(Duration::from_millis(50));
         drop(writer);
@@ -781,7 +781,7 @@ fn real_request(
     summary: &str,
 ) -> PathBuf {
     let request = format!(
-        r#"{{"format": "ams-sweep-run-request/1", "driver": "conform", "spec": {:?}, "facts": {:?}, "font": {:?}, "summary": {}, "jobs": {jobs}, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "texts": {{"kind": "exhaustive", "max_length": {max_length}, "triggers": {{}}}}}}"#,
+        r#"{{"format": "ams-sweep-run-request/2", "driver": "conform", "spec": {:?}, "facts": {:?}, "font": {:?}, "summary": {}, "jobs": {jobs}, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "combined_max_length": 5, "texts": {{"kind": "exhaustive", "max_length": {max_length}, "triggers": {{}}}}}}"#,
         mini("spec.json"),
         mini("facts.json"),
         mini("Senior.otf"),
@@ -957,8 +957,8 @@ fn a_request_it_cannot_run_is_refused() {
             "ams-sweep: the request's driver is neither conform nor deep\n",
         ),
         (
-            text.replace("\"triggers\": {}", "\"triggers\": {\"ss03\": [57936]}"),
-            "ams-sweep: the conform driver sweeps every text with no triggers, window ceiling or report\n",
+            text.replace("\"triggers\": {}", "\"triggers\": {\"ss03\": [[57936]]}"),
+            "ams-sweep: the conform driver sweeps every text of a settlement configuration, with no triggers, window ceiling or report\n",
         ),
         (
             text.replace("\"jobs\": 2", "\"jobs\": 0"),
@@ -1242,7 +1242,7 @@ fn golden_request(
             "7",
             "60.0",
             format!(
-                r#"{{"kind": "exhaustive", "max_length": 3, "triggers": {{"ss03": [{}]}}}}"#,
+                r#"{{"kind": "exhaustive", "max_length": 3, "triggers": {{"ss03": [[{}]]}}}}"#,
                 0xE652
             ),
         ),
@@ -1258,7 +1258,7 @@ fn golden_request(
     };
     let flags = serde_json::to_string(&mini::settlement_flags()).expect("JSON");
     let request = format!(
-        r#"{{"format": "ams-sweep-run-request/1", "driver": "{driver}", "spec": {}, "facts": {}, "font": {}, "summary": {}, "jobs": {jobs}, "memo_windows": {memo}, "settlement_flags": {flags}, "report_seconds": {report}, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "texts": {texts}}}"#,
+        r#"{{"format": "ams-sweep-run-request/2", "driver": "{driver}", "spec": {}, "facts": {}, "font": {}, "summary": {}, "jobs": {jobs}, "memo_windows": {memo}, "settlement_flags": {flags}, "report_seconds": {report}, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "combined_max_length": 5, "texts": {texts}}}"#,
         quoted(&build.spec),
         quoted(&facts),
         quoted(build.font(font)),
@@ -1488,7 +1488,7 @@ fn a_short_count_fails_the_run_before_the_summary_is_written() {
     let text = std::fs::read_to_string(&request).expect("written");
     let deep = text
         .replace(r#""driver": "conform""#, r#""driver": "deep""#)
-        .replace(r#""triggers": {}"#, r#""triggers": {"ss03": [58960]}"#);
+        .replace(r#""triggers": {}"#, r#""triggers": {"ss03": [[58960]]}"#);
     std::fs::write(&request, deep).expect("written");
     let (status, _stdout, stderr) =
         Driver::start(&request, None, &[("SWEEP_RUN_SIZE", "3".to_owned())])
@@ -1514,7 +1514,7 @@ fn a_short_count_fails_the_run_before_the_summary_is_written() {
         .expect("writable");
     }
     let targeted = format!(
-        r#"{{"format": "ams-sweep-run-request/1", "driver": "deep", "spec": {}, "facts": {:?}, "font": "Senior-Regular.otf", "summary": {}, "jobs": 2, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "texts": {{"kind": "targeted", "build": {}, "unit_texts": 60}}}}"#,
+        r#"{{"format": "ams-sweep-run-request/2", "driver": "deep", "spec": {}, "facts": {:?}, "font": "Senior-Regular.otf", "summary": {}, "jobs": 2, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "combined_max_length": 5, "texts": {{"kind": "targeted", "build": {}, "unit_texts": 60}}}}"#,
         quoted(Path::new(&mini("spec.json"))),
         mini("facts.json"),
         quoted(&directory.join("summary.json")),
@@ -1574,7 +1574,7 @@ fn the_targeted_plan_holds_each_bk1_la4_rules_certificate_and_its_contexts() {
     std::fs::write(
         &request,
         format!(
-            r#"{{"format": "ams-sweep-run-request/1", "driver": "deep", "spec": {}, "facts": {}, "font": "Senior-Regular.otf", "summary": {}, "jobs": 1, "memo_windows": 7, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": null, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "texts": {{"kind": "targeted", "build": {}, "unit_texts": 5}}}}"#,
+            r#"{{"format": "ams-sweep-run-request/2", "driver": "deep", "spec": {}, "facts": {}, "font": "Senior-Regular.otf", "summary": {}, "jobs": 1, "memo_windows": 7, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": null, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "combined_max_length": 5, "texts": {{"kind": "targeted", "build": {}, "unit_texts": 5}}}}"#,
             quoted(&spec),
             quoted(&facts),
             quoted(&directory.join("summary.json")),

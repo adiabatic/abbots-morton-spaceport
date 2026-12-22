@@ -361,6 +361,12 @@ def leaky(tmp_path_factory) -> SimpleNamespace:
     return build_leaky(tmp_path_factory.mktemp("sweep-leaky"))
 
 
+@pytest.fixture(autouse=True)
+def the_acceptance_configurations_alone(monkeypatch) -> None:
+    """Keep the combinations of stylistic sets out of this module's requests and counts, whatever `conform.COMBINED_CONFIGS_SWEPT` says, since the driver's goldens and the configurations its command-line tests hand it are the acceptance configurations'. The combinations' sweeps are engine/test_combined_sweep.py's."""
+    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", False)
+
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SWEEP_WRITER = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "make_sweep_mini.py"
 FACTS_WRITER = REPO_ROOT / "engine" / "build-rs" / "tests" / "fixtures" / "make_sweep_facts_fixtures.py"
@@ -650,7 +656,7 @@ def driver_answer(texts, units: int, targeted=None, divergences=None) -> dict:
 
 ANSWER = driver_answer({"default": 3, "ss03": 1}, 2)
 PLAN = {
-    "format": "ams-sweep-run-plan/1",
+    "format": "ams-sweep-run-plan/2",
     "width": 1,
     "units": [{}],
     "config_texts": {"default": 3},
@@ -1017,7 +1023,7 @@ def test_the_texts_a_sweep_must_shape_are_counted_apart_from_the_driver():
     assert sweep_run_exec.expected_texts(spec, 3) == built["sequences_by_config"]
     assert sweep_run_exec.expected_texts(spec, 3)["default"] == size + size**2 + size**3
     deep = json.loads((golden / "deep-built.json").read_text())
-    tea = {"ss03": frozenset("\ue652")}
+    tea = {"ss03": (frozenset("\ue652"),)}
     assert sweep_run_exec.expected_texts(spec, 3, tea) == deep["sequences_by_config"]
     assert sweep_run_exec.expected_texts(spec, 3, tea)["ss03"] == sum(
         size**n - (size - 1) ** n for n in (1, 2, 3)

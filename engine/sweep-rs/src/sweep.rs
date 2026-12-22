@@ -2,7 +2,7 @@
 //!
 //! A unit is one of three kinds ([`Kind`]), which [`Facts::kind`] decides from the unit's features. A settlement configuration's unit expects the walk's names. A cosmetic configuration's, whose features hold a cosmetic set that its settlement features leave out, settles under its settlement features and expects the walk's names with each redrawn cell's name replaced by its cosmetic copy's (`model.cosmetic_renames`), and every check runs on it as on a settlement configuration's. The isolated overlay's settles nothing: each text's expected names are its symbols' overlay labels, which the facts carry ([`Overlay`]), one a symbol, the namer dot's aside ([`Dots`]), and it gets the split-buffer, name and isolated-position checks alone ([`Unit::walk_unit`]). The sweep driver gives a cosmetic configuration's unit `conform.COSMETIC_MAX_LENGTH` and the overlay's `conform.OVERLAY_MAX_LENGTH` as their maximum lengths, whatever maximum length the run sweeps to ([`crate::sweep_run::unit_arguments`]), so a unit reads neither constant.
 //!
-//! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes the texts of each length in sweep order ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`ams_kernel::walk::Walk::with_horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); The result does not depend on where the walk releases, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
+//! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes the texts of each length in sweep order ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no letter of some trigger group when the unit has trigger groups. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`ams_kernel::walk::Walk::with_horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); The result does not depend on where the walk releases, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
 //!
 //! The per-text checks are the sweeps' only ones, here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, its segments of up to [`SEGMENT_MEMO_LENGTH`] symbols shaped once a unit ([`SegmentMemo`]), then [`check_glyph_names`], then [`check_heights`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last three, each stopping at its first divergence. A divergence is counted by kind, and the first [`EXEMPLAR_LIMIT`] kept in full ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
 //!
@@ -338,7 +338,7 @@ impl Facts {
         })
     }
 
-    /// What `plan` sweeps over `texts`. A unit whose features hold one of the overlay's is the isolated overlay's, which settles nothing and sweeps every text up to its maximum length, so it takes no list of texts, no trigger letters, no settlement features and no window ceiling. Otherwise a unit whose features differ from its settlement features is a cosmetic configuration's, swept whole up to its maximum length, so it takes no list of texts, no last symbol and no trigger letters, and its renames are the facts' for its features. Every other unit is a settlement configuration's. A unit that takes what its kind refuses, and a cosmetic unit whose features the facts give no renames for, are each an error.
+    /// What `plan` sweeps over `texts`. A unit whose features hold one of the overlay's is the isolated overlay's, which settles nothing and sweeps every text up to its maximum length, so it takes no list of texts, no trigger letters, no settlement features and no window ceiling. Otherwise a unit whose features differ from its settlement features is a cosmetic configuration's, swept whole up to its maximum length, so it takes no list of texts, no last symbol and no trigger letters, and its renames are the facts' for its features, or, where the facts have none for them, the facts' for the features its settlement features leave out: a `cosmetic:` record names one cosmetic set and reads no other, so a cosmetic set makes the same renames whichever settlement sets are on beside it. Every other unit is a settlement configuration's or a combined configuration's, which settle and are checked alike. A unit that takes what its kind refuses, and a cosmetic unit whose features the facts give no renames for, are each an error.
     pub fn kind(&self, plan: &UnitPlan<'_>, texts: &UnitTexts) -> Result<Kind<'_>, String> {
         let (listed, last, triggers) = match texts {
             UnitTexts::Lengths(lengths) => {
@@ -366,15 +366,18 @@ impl Facts {
         if listed || last || triggers {
             return Err("a cosmetic configuration's unit, whose --features= differ from its --settle-features=, is swept whole up to its maximum length: it takes no --texts=, --last= or --triggers=".to_owned());
         }
-        self.cosmetic
-            .iter()
-            .find(|known| {
+        let renames_for = |features: &BTreeSet<&str>| {
+            self.cosmetic.iter().find(|known| {
                 known
                     .features
                     .iter()
                     .map(String::as_str)
                     .eq(features.iter().copied())
             })
+        };
+        let left_out: BTreeSet<&str> = features.difference(&settled).copied().collect();
+        renames_for(&features)
+            .or_else(|| renames_for(&left_out))
             .map(|known| Kind::Cosmetic(&known.renames))
             .ok_or_else(|| {
                 format!(
@@ -988,12 +991,12 @@ pub fn check_split_buffer(
     Ok(())
 }
 
-/// The texts of one length in sweep order: `itertools.product` over the alphabet's positions, the last position fixed at `last` when one is given, each text yielded as its symbols' positions, less the texts that hold no wanted position when `wanted` is given.
+/// The texts of one length in sweep order: `itertools.product` over the alphabet's positions, the last position fixed at `last` when one is given, each text yielded as its symbols' positions, less the texts that hold no position of some group of `wanted`, each group a flag for every position of the alphabet. With no group every text is yielded.
 pub struct LengthTexts<'w> {
     symbols: usize,
     free: usize,
     positions: Vec<usize>,
-    wanted: Option<&'w [bool]>,
+    wanted: &'w [Vec<bool>],
     started: bool,
     done: bool,
 }
@@ -1003,7 +1006,7 @@ impl<'w> LengthTexts<'w> {
         symbols: usize,
         length: usize,
         last: Option<usize>,
-        wanted: Option<&'w [bool]>,
+        wanted: &'w [Vec<bool>],
     ) -> Self {
         let mut positions = vec![0; length];
         let free = match last {
@@ -1044,7 +1047,8 @@ impl<'w> LengthTexts<'w> {
             self.started = true;
             let named = self
                 .wanted
-                .is_none_or(|wanted| self.positions.iter().any(|position| wanted[*position]));
+                .iter()
+                .all(|group| self.positions.iter().any(|position| group[*position]));
             if named {
                 return Some(&self.positions);
             }
@@ -1125,12 +1129,12 @@ impl TextList {
     }
 }
 
-/// The texts of an exhaustive unit, by code point: every text of length 1 through `max_length`, ending in `last` when it is given and holding one of `triggers` when they are given.
+/// The texts of an exhaustive unit, by code point: every text of length 1 through `max_length`, ending in `last` when it is given and holding a letter of each group of `triggers`, which is every text when there is none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lengths {
     pub max_length: usize,
     pub last: Option<u32>,
-    pub triggers: Vec<u32>,
+    pub triggers: Vec<Vec<u32>>,
 }
 
 /// What texts one unit sweeps: an exhaustive unit's, length by length ([`LengthTexts`]), or a list's, in its order.
@@ -1386,15 +1390,19 @@ impl<'i, 'f> Unit<'i, 'f> {
                     ),
                     None => None,
                 };
-                let wanted: Option<Vec<bool>> = (!lengths.triggers.is_empty()).then(|| {
-                    self.facts
-                        .alphabet
-                        .iter()
-                        .map(|symbol| lengths.triggers.contains(symbol))
-                        .collect()
-                });
+                let wanted: Vec<Vec<bool>> = lengths
+                    .triggers
+                    .iter()
+                    .map(|group| {
+                        self.facts
+                            .alphabet
+                            .iter()
+                            .map(|symbol| group.contains(symbol))
+                            .collect()
+                    })
+                    .collect();
                 for length in 1..=lengths.max_length {
-                    let mut texts = LengthTexts::new(symbols, length, last, wanted.as_deref());
+                    let mut texts = LengthTexts::new(symbols, length, last, &wanted);
                     if self.overlay.is_some() {
                         while let Some(positions) = texts.next_text() {
                             self.sweep_overlay_text(positions, &mut sweeping)?;
@@ -1644,10 +1652,10 @@ mod tests {
         Divergences::new(result, text, positions, 4)
     }
 
-    /// `sweep_texts`: with a last symbol, the texts of a length run over the other positions in product order, the rightmost fastest, and end in the symbol; without one every position runs; with wanted positions, only the texts holding one are yielded, and every text is when the last symbol is wanted.
+    /// `sweep_texts`: with a last symbol, the texts of a length run over the other positions in product order, the rightmost fastest, and end in the symbol; without one every position runs; with one group of wanted positions, only the texts holding one of them are yielded, and every text is when the last symbol is wanted; with several, only the texts holding one of each group, as a filter of every text gives them.
     #[test]
     fn the_texts_of_a_length_come_in_product_order() {
-        let collect = |length: usize, last: Option<usize>, wanted: Option<&[bool]>| {
+        let collect = |length: usize, last: Option<usize>, wanted: &[Vec<bool>]| {
             let mut texts = LengthTexts::new(3, length, last, wanted);
             let mut out: Vec<Vec<usize>> = Vec::new();
             while let Some(positions) = texts.next_text() {
@@ -1656,10 +1664,10 @@ mod tests {
             assert!(texts.next_text().is_none(), "the texts stay finished");
             out
         };
-        assert_eq!(collect(1, Some(2), None), vec![vec![2]]);
-        assert_eq!(collect(1, None, None), vec![vec![0], vec![1], vec![2]]);
+        assert_eq!(collect(1, Some(2), &[]), vec![vec![2]]);
+        assert_eq!(collect(1, None, &[]), vec![vec![0], vec![1], vec![2]]);
         assert_eq!(
-            collect(3, Some(1), None),
+            collect(3, Some(1), &[]),
             vec![
                 vec![0, 0, 1],
                 vec![0, 1, 1],
@@ -1672,9 +1680,9 @@ mod tests {
                 vec![2, 2, 1],
             ]
         );
-        let wanted = [false, false, true];
+        let wanted = [vec![false, false, true]];
         assert_eq!(
-            collect(3, Some(0), Some(&wanted)),
+            collect(3, Some(0), &wanted),
             vec![
                 vec![0, 2, 0],
                 vec![1, 2, 0],
@@ -1683,12 +1691,27 @@ mod tests {
                 vec![2, 2, 0],
             ]
         );
-        assert_eq!(collect(2, Some(2), Some(&wanted)).len(), 3);
+        assert_eq!(collect(2, Some(2), &wanted).len(), 3);
         assert_eq!(
-            collect(2, None, Some(&wanted)),
+            collect(2, None, &wanted),
             vec![vec![0, 2], vec![1, 2], vec![2, 0], vec![2, 1], vec![2, 2]]
         );
-        assert!(LengthTexts::new(0, 2, None, None).next_text().is_none());
+        let groups = [vec![true, false, false], vec![false, true, true]];
+        assert_eq!(
+            collect(2, None, &groups),
+            vec![vec![0, 1], vec![0, 2], vec![1, 0], vec![2, 0]]
+        );
+        assert_eq!(collect(2, Some(1), &groups), vec![vec![0, 1]]);
+        for last in [None, Some(0), Some(1), Some(2)] {
+            for length in 1..=5 {
+                let filtered: Vec<Vec<usize>> = collect(length, last, &[])
+                    .into_iter()
+                    .filter(|text| text.contains(&0) && text.iter().any(|at| *at != 0))
+                    .collect();
+                assert_eq!(collect(length, last, &groups), filtered);
+            }
+        }
+        assert!(LengthTexts::new(0, 2, None, &[]).next_text().is_none());
     }
 
     /// A list reads one text a line, as each symbol's alphabet position, in the list's order and with every repeat kept, its longest text giving the horizon; a line that is not code points, that holds none, that names a code point outside the alphabet, or that is too long to rank is refused naming its line.
@@ -2418,11 +2441,15 @@ mod tests {
         UnitTexts::Lengths(Lengths {
             max_length: 2,
             last,
-            triggers: triggers.to_vec(),
+            triggers: if triggers.is_empty() {
+                Vec::new()
+            } else {
+                vec![triggers.to_vec()]
+            },
         })
     }
 
-    /// A unit whose features hold an overlay feature is the overlay's, whatever else they hold, and refuses a list, trigger letters, settlement features and a window ceiling, though not a last symbol; a unit whose features differ from its settlement features is a cosmetic configuration's, with the renames the facts give for exactly its features, and refuses a list, a last symbol and trigger letters; any other unit is a settlement configuration's and takes all of them.
+    /// A unit whose features hold an overlay feature is the overlay's, whatever else they hold, and refuses a list, trigger letters, settlement features and a window ceiling, though not a last symbol; a unit whose features differ from its settlement features is a cosmetic configuration's, with the renames the facts give for its features, or else for the ones its settlement features leave out, and refuses a list, a last symbol and trigger letters; any other unit is a settlement configuration's and takes all of them.
     #[test]
     fn the_facts_decide_a_units_kind_from_its_features() {
         let mut facts = facts();
@@ -2481,6 +2508,35 @@ mod tests {
             facts.kind(&plan(&["ss06"], &[], None), &lengths(None, &[])),
             Err("the facts give no cosmetic renames for the features ss06".to_owned())
         );
+        let every = plan(
+            &["ss03", "ss04", "ss06", "ss07"],
+            &["ss03", "ss04", "ss07"],
+            None,
+        );
+        assert_eq!(
+            facts.kind(&every, &lengths(None, &[])),
+            Err(
+                "the facts give no cosmetic renames for the features ss03,ss04,ss06,ss07"
+                    .to_owned()
+            )
+        );
+        let mut alone: HashMap<String, String> = HashMap::default();
+        alone.insert("b".to_owned(), "b.ss06".to_owned());
+        facts.cosmetic.push(Cosmetic {
+            features: ["ss06".to_owned()].into_iter().collect(),
+            renames: alone,
+        });
+        let Ok(Kind::Cosmetic(found)) = facts.kind(&every, &lengths(None, &[])) else {
+            panic!("a cosmetic unit");
+        };
+        assert_eq!(found.get("b").map(String::as_str), Some("b.ss06"));
+        let Ok(Kind::Cosmetic(found)) = facts.kind(
+            &plan(&["ss06", "ss07"], &["ss07"], None),
+            &lengths(None, &[]),
+        ) else {
+            panic!("a cosmetic unit");
+        };
+        assert_eq!(found.get("a").map(String::as_str), Some("a.ss06"));
         for texts in [&list, &lengths(Some(0x61), &[0x62])] {
             assert_eq!(
                 facts.kind(&plan(&["ss07", "ss03"], &["ss03", "ss07"], Some(9)), texts),

@@ -1172,7 +1172,7 @@ class TestTheConformanceSweep:
         monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
         ac.record_green(store, "fp-conform")
         monkeypatch.setattr(run_build, "tables_inputs", lambda: "stamp")
-        monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: None)
+        monkeypatch.setattr(run_build_gates, "load_default_spec", fixtures.mini_spec)
         monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: {})
         monkeypatch.setattr(kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
         (tmp_path / "kern-classes.json").write_text("{}")
