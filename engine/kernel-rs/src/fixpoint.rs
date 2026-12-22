@@ -1107,6 +1107,9 @@ fn enumerate_from_seeds<'i>(
             } else {
                 None
             };
+            if options.completes_longer(&[token], right1) {
+                continue;
+            }
             let right2_options: Vec<RightToken> = if right1.kind() == TokenKind::Letter {
                 let lead = right1.letter();
                 let mut kept: Vec<RightToken> = boundaries_then_letters(&options);
@@ -1114,6 +1117,7 @@ fn enumerate_from_seeds<'i>(
                     !(option.kind() == TokenKind::Letter
                         && options.formation_pairs.contains(&(lead, option.letter()))
                         && !options.unformed.contains_key(&(lead, option.letter())))
+                        && !options.completes_longer(&[token, right1], *option)
                 });
                 if let Some(map) = &follower_map {
                     kept.retain(|option| {

@@ -907,7 +907,7 @@ fn a_file_the_reader_refuses_is_one_issue_and_the_others_still_load() {
     );
 }
 
-/// A ligature of three letters is refused at its rune's `sequence`, since the settlement tables model every adjacent pair of a sequence as a ligature of its own; the same store with a ligature of two loads.
+/// A ligature of three letters is refused at its rune's `sequence`; the same store with a ligature of two loads.
 #[test]
 fn a_ligature_of_more_than_two_letters_is_refused() {
     let store = |sequence: &str| {

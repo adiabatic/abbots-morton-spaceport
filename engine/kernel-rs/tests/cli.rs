@@ -128,6 +128,70 @@ fn a_table_build_files_the_same_bytes_at_any_thread_count() {
     }
 }
 
+/// `qsPea`, `qsTea` and `qsMay`, joining at the baseline on both sides, with a ligature of all three and one of its first two. ·Tea·May stands anywhere but after a ·Pea, and ·Pea+·Tea anywhere but before a ·May.
+fn three_letter_ligature_spec() -> String {
+    let baseline = format!(r#"{{"baseline":{}}}"#, fixtures::row("baseline", &[]));
+    let surface = fixtures::surface(&[("entries", &baseline), ("exits", &baseline)]);
+    let stances = format!(
+        r#"{{"plain":{}}}"#,
+        fixtures::stance("plain", &[("surface", &surface)])
+    );
+    let letter = |name: &str, codepoint: &str| {
+        fixtures::rune(name, &[("stances", &stances), ("codepoint", codepoint)])
+    };
+    let ligature = |name: &str, sequence: &[&str]| {
+        fixtures::rune(
+            name,
+            &[
+                ("stances", &stances),
+                ("sequence", &fixtures::names(sequence)),
+            ],
+        )
+    };
+    let runes = fixtures::map(&[
+        ("qsPea", &letter("qsPea", "58960")),
+        ("qsTea", &letter("qsTea", "58962")),
+        ("qsMay", &letter("qsMay", "58981")),
+        ("qsPea_qsTea", &ligature("qsPea_qsTea", &["qsPea", "qsTea"])),
+        (
+            "qsPea_qsTea_qsMay",
+            &ligature("qsPea_qsTea_qsMay", &["qsPea", "qsTea", "qsMay"]),
+        ),
+    ]);
+    fixtures::dump(&runes, &fixtures::four_family_registry())
+}
+
+/// A ligature of three letters gets a table that holds every text: each rule has a certificate that fires it, so no window stands where the ligature forms, and the string replay finds a rule for every window of every text, so none is missing where the ligature's letters stand apart.
+#[test]
+fn a_three_letter_ligatures_table_holds_every_text_and_no_other() {
+    let root = scratch("cli-three-letters");
+    let spec = root.join("spec.json");
+    std::fs::write(&spec, three_letter_ligature_spec()).expect("the scratch directory takes it");
+    let tables = root.join("tables");
+    let build = run(&[
+        "build-tables",
+        word(&spec),
+        word(&tables),
+        "--configs=default",
+        "--inputs=stamp",
+        "--threads=1",
+    ]);
+    assert!(build.status.success(), "{}", stderr_of(&build));
+    let replay = run(&[
+        "replay-strings",
+        word(&spec),
+        word(&tables),
+        "--configs=default",
+        "--max-length=6",
+    ]);
+    assert!(replay.status.success(), "{}", stderr_of(&replay));
+    let settlement = std::fs::read_to_string(tables.join("settlement-default.tsv")).expect("built");
+    assert!(
+        settlement.lines().any(|line| line.starts_with("qsTea\t")),
+        "·Tea stands apart before ·May and after itself: {settlement}"
+    );
+}
+
 /// A clean table build without `--timings` writes its answer lines to stdout and nothing to stderr. `kernel_exec._forward_stderr` relies on this: it treats any stderr on a clean exit without timings as a failure.
 #[test]
 fn a_clean_table_build_says_nothing_but_its_answers() {

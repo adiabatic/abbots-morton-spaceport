@@ -750,7 +750,7 @@ enum Verdict {
     Needs(Vec<RightToken>),
 }
 
-/// Checks the formation constraints a post-formation token stream must satisfy for the raw replay to return the same stream, left to right, and reports the first one the stream does not satisfy. An unformed formation pair needs the late-formation guard to fire, which takes a follower the pair's unformed map names and a second slot that follower's allowed set admits. A formed ligature needs its own guard not to fire over the two raw tokens after it. A pair before a boundary always forms, so a boundary follower makes the stream [`Verdict::Dead`].
+/// Checks the formation constraints a post-formation token stream must satisfy for the raw replay to return the same stream, left to right, and reports the first one the stream does not satisfy. An unformed formation pair needs the late-formation guard to fire, which takes a follower the pair's unformed map names and a second slot that follower's allowed set admits. A formed ligature needs its own guard not to fire over the two raw tokens after it. A pair before a boundary always forms, so a boundary follower makes the stream [`Verdict::Dead`], as do labels that a three-letter ligature forms over ([`WindowOptions::forms_longer`]).
 fn open_constraint(
     index: &SpecIndex,
     options: &mut WindowOptions<'_>,
@@ -762,6 +762,9 @@ fn open_constraint(
             continue;
         }
         let lead = token.letter();
+        if options.forms_longer(&tokens[at..]) {
+            return Ok(Verdict::Dead);
+        }
         if at + 1 < count
             && tokens[at + 1].kind() == TokenKind::Letter
             && options

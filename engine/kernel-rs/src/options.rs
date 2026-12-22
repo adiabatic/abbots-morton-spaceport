@@ -4,7 +4,7 @@
 //!
 //! Two choices follow from Rust ownership. The guard state lives inside [`WindowOptions`], so every method that can reach a verdict takes `&mut self`. An unformed follower map is returned behind an [`Rc`], so a caller can keep the map its window inherits while it calls the guard-consulting filters that run after it.
 //!
-//! [`WindowOptions::unformed`] keeps an overwrite that affects output. When two ligatures' sequences end in the same `(lead, trail)` pair, both write at that pair's key, and the one later in the model's stored order replaces the earlier map unless its own map is empty. Which unformed pairs the enumeration admits therefore depends on declaration order.
+//! A pair of adjacent letters forms by itself only when it is a ligature's whole sequence, so the pair tables hold the two-letter ligatures alone. A ligature of three letters forms over a run of labels instead ([`WindowOptions::forms_longer`]), and [`WindowOptions::new`] refuses the ligatures these tables have no form for ([`refuse_unsupported_ligatures`], [`unformed_formation_windows`]).
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -19,36 +19,73 @@ use crate::types::{EDGE, NAMER_DOT, RightToken, SPACE, TokenKind, ZWNJ};
 /// The four non-letter tokens a raw right slot can hold, in the order every option pipeline lists them ahead of the letters. The order is output-visible, because an option list is filtered and never re-sorted.
 pub const RIGHT_BOUNDARIES: [RightToken; 4] = [EDGE, SPACE, ZWNJ, NAMER_DOT];
 
-/// One `(lead, trail)` pair that appears adjacently in some rune's sequence. It keys both the formation-pair set and the unformed map.
+/// The most letters a ligature can have in a table: a run of three labels lies inside one window wherever it starts, so the pipelines can drop the label that completes it.
+const LONGEST_LIGATURE: usize = 3;
+
+/// One `(lead, trail)` pair of labels that a two-letter ligature forms over. It keys both the formation-pair set and the unformed map.
 pub type FormationPair = (Sym, Sym);
 
 /// What one formation pair's unformed window allows, per follower. A plain follower maps to the right2 options under which the pair stays unformed. A follower that is itself a formed ligature fills both guard slots and maps to `None`, which restricts nothing. Under a lead-before-ligature pair, every follower maps to `None`. A follower absent from the map is one under which the pair never stays unformed.
 pub type FollowerMap = HashMap<Sym, Option<BTreeSet<RightToken>>>;
 
-/// Every adjacent `(lead, trail)` pair in every rune's sequence, plus, for each such pair, `(lead, L)` for every ligature `L` whose first component is `trail`. Callers only test membership.
+/// The `(lead, trail)` pair of every two-letter ligature, plus, for each such pair, `(lead, L)` for every ligature `L` whose first component is `trail`. Two adjacent letters of a longer ligature form nothing by themselves, so they are no pair here. Callers only test membership.
 pub fn formation_pairs(index: &SpecIndex) -> HashSet<FormationPair> {
     let mut pairs = HashSet::default();
     for (_, rune) in index.runes() {
-        let Some(sequence) = rune_sequence(rune) else {
+        let Some(&[lead, trail]) = rune_sequence(rune) else {
             continue;
         };
-        for step in sequence.windows(2) {
-            pairs.insert((step[0], step[1]));
-            // The lead-before-ligature pair: in a post-formation stream, a formed ligature whose first component is this pair's trail stands for that trail, so a bare lead directly before it is the same formation-impossible adjacency under the ligature's name. For example, a bare ·Out before qsTea_qsOy is raw ·Out·Tea·Oy, where greedy formation forms qsOut_qsTea first.
-            for (liga_name, liga_rune) in index.runes() {
-                let Some(liga_sequence) = rune_sequence(liga_rune) else {
-                    continue;
-                };
-                if liga_sequence[0] == step[1] {
-                    pairs.insert((step[0], *liga_name));
-                }
+        pairs.insert((lead, trail));
+        // The lead-before-ligature pair: in a post-formation stream, a formed ligature whose first component is this pair's trail stands for that trail, so a bare lead directly before it is the same formation-impossible adjacency under the ligature's name. For example, a bare ·Out before qsTea_qsOy is raw ·Out·Tea·Oy, where greedy formation forms qsOut_qsTea first.
+        for (liga_name, liga_rune) in index.runes() {
+            if rune_sequence(liga_rune).is_some_and(|sequence| sequence[0] == trail) {
+                pairs.insert((lead, *liga_name));
             }
         }
     }
     pairs
 }
 
+/// Refuse the ligatures the option pipelines cannot place: one of more than three letters, whose run of labels can outreach the windows that would drop it, and one of three letters that the late-formation guard blocks somewhere, whose letters then stand unformed under a condition on two more tokens that no slot restriction carries. The loader refuses both before a table build reads them, so this holds a spec that came another way.
+fn refuse_unsupported_ligatures(
+    index: &SpecIndex,
+    guard: &mut GuardState<'_>,
+    right_letters: &[RightToken],
+    raw_second_options: &[RightToken],
+) -> Result<(), SettleError> {
+    for (name, rune) in index.runes() {
+        let Some(sequence) = rune_sequence(rune).filter(|sequence| sequence.len() > 2) else {
+            continue;
+        };
+        if sequence.len() > LONGEST_LIGATURE {
+            return Err(SettleError::Plain(format!(
+                "{} is a ligature of {} letters, and the tables hold none of more than {LONGEST_LIGATURE}",
+                index.resolve(*name),
+                sequence.len()
+            )));
+        }
+        for follower in right_letters {
+            if sequence_of(index, follower.letter()).is_some() {
+                continue;
+            }
+            for second in raw_second_options {
+                if guard.formation_blocked(*name, *follower, *second)? {
+                    return Err(SettleError::Plain(format!(
+                        "{} yields to its letters before {}, and the tables hold no ligature of three letters that yields: give it an exit {} can join, or drop its sequence to two letters",
+                        index.resolve(*name),
+                        index.resolve(follower.letter()),
+                        index.resolve(follower.letter())
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The late-formation guard translated into the table's post-formation label space. For each formation pair, including the lead-before-ligature pairs of [`formation_pairs`], it maps each follower of the pair's trail to the right2 options under which the pair stays unformed ([`FollowerMap`]). The guard reads raw slots, so a ligature label at either slot is queried through its raw components: [`raw_of`] on the option side, and the follower's first two sequence entries on the follower side, the two raw slots its components fill, as in [`WindowOptions::liga_formed_before`].
+///
+/// Only two-letter ligatures have such pairs. A ligature that yields where its last letter would form another ligature at the end of a word is refused, naming both, since the maps are keyed by letters.
 ///
 /// A follower whose allowed set is empty is left out, and a pair whose whole map is empty is not stored. The enumeration reads that absence as "this window is inadmissible outright", which differs from an empty allowance.
 pub fn unformed_formation_windows(
@@ -59,10 +96,10 @@ pub fn unformed_formation_windows(
 ) -> Result<HashMap<FormationPair, Rc<FollowerMap>>, SettleError> {
     let mut out: HashMap<FormationPair, Rc<FollowerMap>> = HashMap::default();
     for (name, rune) in index.runes() {
-        let Some(sequence) = rune_sequence(rune) else {
+        let Some(&[lead, trail]) = rune_sequence(rune) else {
             continue;
         };
-        let pair = (sequence[sequence.len() - 2], sequence[sequence.len() - 1]);
+        let pair = (lead, trail);
         let mut follower_map = FollowerMap::default();
         for follower in right_letters {
             if let Some(follower_sequence) = sequence_of(index, follower.letter()) {
@@ -86,7 +123,7 @@ pub fn unformed_formation_windows(
         if !follower_map.is_empty() {
             out.insert(pair, Rc::new(follower_map));
         }
-        // The lead-before-ligature keys: for a follower ligature whose first component is this pair's trail, a bare lead stays unformed directly before the formed follower only where this pair's own formation is blocked with the follower's second component in the first guard slot (raw lead·trail·second·F). Both guard slots are then filled, so the deeper slot restricts nothing and entries map to None, as for a formed-ligature follower above. The letters-keyed map cannot express an unformed pair before a boundary follower, so that case panics instead of silently narrowing.
+        // The lead-before-ligature keys: for a follower ligature whose first component is this pair's trail, a bare lead stays unformed directly before the formed follower only where this pair's own formation is blocked with the follower's second component in the first guard slot (raw lead·trail·second·F). Both guard slots are then filled, so the deeper slot restricts nothing and entries map to None, as for a formed-ligature follower above. The letters-keyed map cannot express an unformed pair before a boundary follower, so that case is refused.
         for (liga_name, liga_rune) in index.runes() {
             let Some(liga_sequence) = rune_sequence(liga_rune) else {
                 continue;
@@ -102,10 +139,15 @@ pub fn unformed_formation_windows(
                 }
             }
             for boundary in right_boundaries {
-                assert!(
-                    !guard.formation_blocked(*name, second, *boundary)?,
-                    "a lead-before-ligature formation pair stays unformed before a boundary follower; the unformed map cannot key it"
-                );
+                if guard.formation_blocked(*name, second, *boundary)? {
+                    return Err(SettleError::Plain(format!(
+                        "{} yields to its letters before {} at the end of a word, where {} then forms, and the tables have no window for that: refuse the join that {} makes there, or drop one of the two ligatures",
+                        index.resolve(*name),
+                        index.resolve(liga_sequence[1]),
+                        index.resolve(*liga_name),
+                        index.resolve(*liga_name)
+                    )));
+                }
             }
             if !lead_before_ligature_map.is_empty() {
                 out.insert((pair.0, *liga_name), Rc::new(lead_before_ligature_map));
@@ -147,10 +189,12 @@ pub struct WindowOptions<'i> {
     pub right_boundaries: Vec<RightToken>,
     /// The formation pairs; see [`formation_pairs`].
     pub formation_pairs: HashSet<FormationPair>,
-    /// The unformed windows per formation pair; see [`unformed_formation_windows`] and the overwrite described in the module doc.
+    /// The unformed windows per formation pair; see [`unformed_formation_windows`].
     pub unformed: HashMap<FormationPair, Rc<FollowerMap>>,
     /// Every sequence-bearing rune's sequence, by name. Below, "this label is a formed ligature" means "this label is a key here".
     pub liga_sequences: HashMap<Sym, &'i [Sym]>,
+    /// The three-letter sequences; see [`WindowOptions::forms_longer`].
+    long_sequences: Vec<&'i [Sym]>,
     /// The options the existential case of [`WindowOptions::liga_formed_before`] ranges over: the boundaries, then the letters that are not ligatures, since a slot beyond the window is raw text and raw text holds no formed label.
     pub raw_second_options: Vec<RightToken>,
 }
@@ -166,9 +210,6 @@ impl<'i> WindowOptions<'i> {
             .map(|rune| index.letter(*rune).expect("a modeled rune has a token"))
             .collect();
         let right_boundaries = RIGHT_BOUNDARIES.to_vec();
-        let formation_pairs = formation_pairs(index);
-        let unformed =
-            unformed_formation_windows(index, &mut guard, &right_letters, &right_boundaries)?;
         let mut liga_sequences: HashMap<Sym, &'i [Sym]> = HashMap::default();
         for (name, rune) in index.runes() {
             if let Some(sequence) = rune_sequence(rune) {
@@ -182,6 +223,16 @@ impl<'i> WindowOptions<'i> {
                 .copied()
                 .filter(|token| !liga_sequences.contains_key(&token.letter())),
         );
+        refuse_unsupported_ligatures(index, &mut guard, &right_letters, &raw_second_options)?;
+        let formation_pairs = formation_pairs(index);
+        let unformed =
+            unformed_formation_windows(index, &mut guard, &right_letters, &right_boundaries)?;
+        let long_sequences = index
+            .runes()
+            .iter()
+            .filter_map(|(_, rune)| rune_sequence(rune))
+            .filter(|sequence| sequence.len() > 2)
+            .collect();
         Ok(Self {
             guard,
             letters,
@@ -190,6 +241,7 @@ impl<'i> WindowOptions<'i> {
             formation_pairs,
             unformed,
             liga_sequences,
+            long_sequences,
             raw_second_options,
         })
     }
@@ -238,6 +290,40 @@ impl<'i> WindowOptions<'i> {
         Ok(false)
     }
 
+    /// Whether the raw letters behind these labels, read from the first label's own start, begin with a three-letter ligature's sequence that the first label is not itself: ·A before ·B·C, ·A before ·B+·C, or ·A+·B before ·C, where ·A+·B+·C is a ligature. Formation reads left to right and takes the longest sequence, and a three-letter ligature never yields ([`refuse_unsupported_ligatures`]), so no post-formation stream holds these labels.
+    pub fn forms_longer(&self, labels: &[RightToken]) -> bool {
+        if self.long_sequences.is_empty() {
+            return false;
+        }
+        let mut raw: Vec<Sym> = Vec::new();
+        let mut own = 0;
+        for label in labels {
+            if label.kind() != TokenKind::Letter {
+                break;
+            }
+            match self.liga_sequences.get(&label.letter()) {
+                Some(sequence) => raw.extend_from_slice(sequence),
+                None => raw.push(label.letter()),
+            }
+            if own == 0 {
+                own = raw.len();
+            }
+        }
+        self.long_sequences
+            .iter()
+            .any(|sequence| sequence.len() > own && raw.starts_with(sequence))
+    }
+
+    /// Whether `option` after these labels completes a three-letter ligature that starts at any of them ([`WindowOptions::forms_longer`]).
+    pub fn completes_longer(&self, nearer: &[RightToken], option: RightToken) -> bool {
+        if self.long_sequences.is_empty() {
+            return false;
+        }
+        let mut labels = nearer.to_vec();
+        labels.push(option);
+        (0..nearer.len()).any(|start| self.forms_longer(&labels[start..]))
+    }
+
     /// The late-formation follower map an `(input, right1)` window inherits: `None` when the pair is not a formation pair, and the unformed map's entry otherwise. A formation pair with no unformed entry also returns `None`, which is safe because the enumeration never reaches such a window: it is inadmissible outright.
     pub fn context_follower_map(&self, rune_name: Sym, right1: Sym) -> Option<Rc<FollowerMap>> {
         if !self.formation_pairs.contains(&(rune_name, right1)) {
@@ -248,7 +334,7 @@ impl<'i> WindowOptions<'i> {
 
     /// The third slot's options for a window whose two nearer slots are letters. Five filters run in this order over the boundaries-then-letters list, which is never re-sorted:
     ///
-    /// 1. Drop an option that would form a pair with `right2` that no unformed window admits.
+    /// 1. Drop an option that would form a pair with `right2` that no unformed window admits, or complete a three-letter ligature from `right1` or `right2`.
     /// 2. If the inherited follower map has an allowance for `right2`, keep only what it allows.
     /// 3. If `(right1, right2)` is a formation pair, keep only the letters its unformed map names.
     /// 4. If `right1` is a ligature, keep an option only if the ligature can still precede `(right2, option)`.
@@ -264,7 +350,10 @@ impl<'i> WindowOptions<'i> {
         let first = right1.letter();
         let second = right2.letter();
         let mut options = self.boundaries_then_letters();
-        options.retain(|option| !self.formation_impossible(second, *option));
+        options.retain(|option| {
+            !self.formation_impossible(second, *option)
+                && !self.completes_longer(&[right1, right2], *option)
+        });
         if let Some(map) = follower_map
             && let Some(trail_allowed) = map.get(&second).and_then(Option::as_ref)
         {
@@ -288,7 +377,7 @@ impl<'i> WindowOptions<'i> {
 
     /// The fourth slot's options once the third is known. The same five filters as [`WindowOptions::right3_options`], one slot deeper:
     ///
-    /// 1. Drop an option that would form a pair with `right3` that no unformed window admits.
+    /// 1. Drop an option that would form a pair with `right3` that no unformed window admits, or complete a three-letter ligature from `right2` or `right3`.
     /// 2. If `(right1, right2)` is a formation pair whose map has an allowance for `right3`, keep only what it allows.
     /// 3. If `(right2, right3)` is a formation pair, keep only the letters its unformed map names.
     /// 4. If `right2` is a ligature, keep an option only if the ligature can still precede `(right3, option)`.
@@ -305,7 +394,10 @@ impl<'i> WindowOptions<'i> {
         let second = right2.letter();
         let third = right3.letter();
         let mut options = self.boundaries_then_letters();
-        options.retain(|option| !self.formation_impossible(third, *option));
+        options.retain(|option| {
+            !self.formation_impossible(third, *option)
+                && !self.completes_longer(&[right2, right3], *option)
+        });
         if self.formation_pairs.contains(&(first, second))
             && let Some(trail_allowed) = self
                 .unformed
@@ -551,7 +643,7 @@ mod tests {
     }
 
     #[test]
-    fn the_formation_pairs_are_every_adjacent_step_of_every_sequence() {
+    fn the_formation_pairs_are_the_two_letter_sequences() {
         let index = alphabet();
         let options = WindowOptions::new(&index).expect("the static structures build");
         assert_eq!(
@@ -771,87 +863,156 @@ mod tests {
         );
     }
 
-    /// The two-ligature alphabet for the overwrite test: `qsPea_qsTea` and `qsMay_qsPea_qsTea` both end in the `(qsPea, qsTea)` pair, so both write at that key. Their maps differ because the three-part ligature does reach a follower — it exits at the baseline — everywhere except behind a `qsMay`, which its own refusal rules out.
-    fn shared_pair_alphabet(later_first: bool) -> SpecIndex {
+    /// `qsPea`, `qsTea` and `qsMay`, each joining at the baseline on both sides, with these ligatures beside them: each a sequence and its exits, all entered at the baseline.
+    fn ligatures(ligatures: &[(&[&str], &str)]) -> SpecIndex {
         let baseline = object(&[row("baseline")]);
-        let pea = rune(
-            "qsPea",
-            &[stance("half", &baseline, &baseline)],
-            &[("codepoint", "58960")],
-        );
-        let tea = rune(
-            "qsTea",
-            &[stance("plain", &baseline, &baseline)],
-            &[("codepoint", "58962")],
-        );
-        let may = rune(
-            "qsMay",
-            &[stance("plain", &baseline, "{}")],
-            &[("codepoint", "58981")],
-        );
-        let pea_tea = rune(
-            "qsPea_qsTea",
-            &[stance("joined", "{}", "{}")],
-            &[("sequence", &fixtures::names(&["qsPea", "qsTea"]))],
-        );
-        let refuses_after_may = fixtures::policy(&[(
-            "refuse",
-            &fixtures::seq(&[&fixtures::record(&[
-                ("kind", "\"refuse\""),
-                (
-                    "when",
-                    &fixtures::when(&[(
-                        "right",
-                        &fixtures::condition(&[("family", &fixtures::names(&["qsMay"]))]),
-                    )]),
-                ),
-            ])]),
-        )]);
-        let may_pea_tea = rune(
-            "qsMay_qsPea_qsTea",
-            &[stance("joined", "{}", &baseline)],
-            &[
-                ("sequence", &fixtures::names(&["qsMay", "qsPea", "qsTea"])),
-                ("policy", &refuses_after_may),
-            ],
-        );
-        if later_first {
-            spec_of(&[pea, tea, may, may_pea_tea, pea_tea])
-        } else {
-            spec_of(&[pea, tea, may, pea_tea, may_pea_tea])
+        let mut runes: Vec<(String, String)> =
+            [("qsPea", "58960"), ("qsTea", "58962"), ("qsMay", "58981")]
+                .into_iter()
+                .map(|(name, codepoint)| {
+                    rune(
+                        name,
+                        &[stance("plain", &baseline, &baseline)],
+                        &[("codepoint", codepoint)],
+                    )
+                })
+                .collect();
+        for (sequence, exits) in ligatures {
+            runes.push(rune(
+                &sequence.join("_"),
+                &[stance("joined", &baseline, exits)],
+                &[("sequence", &fixtures::names(sequence))],
+            ));
         }
+        spec_of(&runes)
+    }
+
+    fn refusal(index: &SpecIndex) -> String {
+        WindowOptions::new(index)
+            .err()
+            .expect("the option tables are refused")
+            .to_string()
     }
 
     #[test]
-    fn two_ligatures_sharing_a_trailing_pair_overwrite_in_declaration_order() {
-        let followers = |index: &SpecIndex| {
-            let options = WindowOptions::new(index).expect("the static structures build");
-            let map = options
-                .unformed
-                .get(&(fixtures::sym(index, "qsPea"), fixtures::sym(index, "qsTea")))
-                .expect("the shared pair stays unformed somewhere")
-                .clone();
-            let mut names: Vec<String> = map
-                .keys()
-                .map(|follower| index.resolve(*follower).to_owned())
-                .collect();
-            names.sort();
-            names
-        };
-        // Declared last, the three-part ligature's map replaces the other: the pair stays unformed only where the raw stream continues with a `qsMay`, bare or as the first component of the formed three-part follower, since its own refusal leaves it nothing to reach that with.
-        let index = shared_pair_alphabet(false);
-        assert_eq!(followers(&index), ["qsMay", "qsMay_qsPea_qsTea"]);
-        // With the two-part ligature declared last, its broader map is kept. The spec is the same; only the stored order differs.
-        let index = shared_pair_alphabet(true);
+    fn a_three_letter_ligature_makes_no_pair_and_drops_only_the_labels_it_forms_over() {
+        let baseline = object(&[row("baseline")]);
+        let index = ligatures(&[
+            (&["qsPea", "qsTea", "qsMay"], &baseline),
+            (&["qsPea", "qsPea"], &baseline),
+            (&["qsMay", "qsMay"], &baseline),
+        ]);
+        let mut options = WindowOptions::new(&index).expect("the static structures build");
         assert_eq!(
-            followers(&index),
-            ["qsMay", "qsMay_qsPea_qsTea", "qsPea", "qsTea"]
+            pair_names(&index, &options.formation_pairs),
+            [
+                ("qsMay".to_owned(), "qsMay".to_owned()),
+                ("qsMay".to_owned(), "qsMay_qsMay".to_owned()),
+                ("qsPea".to_owned(), "qsPea".to_owned()),
+                ("qsPea".to_owned(), "qsPea_qsPea".to_owned()),
+                ("qsPea".to_owned(), "qsPea_qsTea_qsMay".to_owned()),
+            ],
+            "·Pea before ·Tea and ·Tea before ·May form nothing by themselves"
+        );
+        let token = |name: &str| letter(&index, name);
+        let after = |options: &WindowOptions, names: &[&str]| {
+            options.forms_longer(&names.iter().map(|name| token(name)).collect::<Vec<_>>())
+        };
+        assert!(!after(&options, &["qsPea", "qsTea"]));
+        assert!(!after(&options, &["qsPea", "qsTea", "qsTea"]));
+        assert!(!after(&options, &["qsTea", "qsMay"]));
+        assert!(!after(&options, &["qsPea_qsTea_qsMay", "qsPea"]));
+        assert!(after(&options, &["qsPea", "qsTea", "qsMay"]));
+        assert!(after(&options, &["qsPea", "qsTea", "qsMay_qsMay"]));
+        let third = options
+            .right3_options(token("qsPea"), token("qsTea"), None)
+            .expect("the pipeline runs");
+        assert_eq!(
+            labels(&index, &third),
+            [
+                "edge",
+                "space",
+                "zwnj",
+                "namer-dot",
+                "qsPea",
+                "qsPea_qsPea",
+                "qsPea_qsTea_qsMay",
+                "qsTea"
+            ],
+            "·May completes the ligature, bare or at the start of its own"
+        );
+        let fourth = options
+            .right4_options(token("qsTea"), token("qsPea"), token("qsTea"))
+            .expect("the pipeline runs");
+        assert_eq!(fourth, third);
+    }
+
+    #[test]
+    fn a_shorter_ligature_beside_a_three_letter_one_stands_only_where_the_longer_does_not_form() {
+        let baseline = object(&[row("baseline")]);
+        let index = ligatures(&[
+            (&["qsPea", "qsTea", "qsMay"], &baseline),
+            (&["qsPea", "qsTea"], &baseline),
+            (&["qsTea", "qsMay"], &baseline),
+        ]);
+        let options = WindowOptions::new(&index).expect("the static structures build");
+        let token = |name: &str| letter(&index, name);
+        assert!(options.forms_longer(&[token("qsPea_qsTea"), token("qsMay")]));
+        assert!(options.forms_longer(&[token("qsPea"), token("qsTea_qsMay")]));
+        assert!(!options.forms_longer(&[token("qsPea_qsTea"), token("qsPea")]));
+        assert!(options.completes_longer(&[token("qsTea"), token("qsPea_qsTea")], token("qsMay")));
+        assert!(!options.completes_longer(&[token("qsPea_qsTea")], EDGE));
+    }
+
+    #[test]
+    fn a_ligature_the_tables_cannot_place_is_refused_by_name() {
+        let baseline = object(&[row("baseline")]);
+        let yielding = ligatures(&[(&["qsPea", "qsTea", "qsMay"], "{}")]);
+        assert_eq!(
+            refusal(&yielding),
+            "qsPea_qsTea_qsMay yields to its letters before qsMay, and the tables hold no ligature of three letters that yields: give it an exit qsMay can join, or drop its sequence to two letters"
+        );
+        let four = ligatures(&[(&["qsPea", "qsTea", "qsMay", "qsTea"], &baseline)]);
+        assert_eq!(
+            refusal(&four),
+            "qsPea_qsTea_qsMay_qsTea is a ligature of 4 letters, and the tables hold none of more than 3"
+        );
+    }
+
+    /// `qsPea_qsTea` yields before `qsMay`, whatever follows it, so in ·Pea·Tea·May at the end of a word `qsTea_qsMay` forms behind a bare `qsPea`, which the letter-keyed maps have no place for.
+    #[test]
+    fn a_ligature_that_yields_to_one_starting_at_its_last_letter_at_a_words_end_names_both() {
+        let index = ligatures(&[(&["qsPea", "qsTea"], "{}"), (&["qsTea", "qsMay"], "{}")]);
+        assert_eq!(
+            refusal(&index),
+            "qsPea_qsTea yields to its letters before qsMay at the end of a word, where qsTea_qsMay then forms, and the tables have no window for that: refuse the join that qsTea_qsMay makes there, or drop one of the two ligatures"
         );
     }
 
     #[test]
     fn a_ligature_follower_is_queried_through_its_first_two_components() {
-        let index = shared_pair_alphabet(true);
+        let baseline = object(&[row("baseline")]);
+        let joining = |name: &str, codepoint: &str, exits: &str| {
+            rune(
+                name,
+                &[stance("plain", &baseline, exits)],
+                &[("codepoint", codepoint)],
+            )
+        };
+        let ligature = |sequence: &[&str], exits: &str| {
+            rune(
+                &sequence.join("_"),
+                &[stance("joined", "{}", exits)],
+                &[("sequence", &fixtures::names(sequence))],
+            )
+        };
+        let index = spec_of(&[
+            joining("qsPea", "58960", &baseline),
+            joining("qsTea", "58962", &baseline),
+            joining("qsMay", "58981", "{}"),
+            ligature(&["qsMay", "qsPea", "qsTea"], &baseline),
+            ligature(&["qsPea", "qsTea"], "{}"),
+        ]);
         let mut options = WindowOptions::new(&index).expect("the static structures build");
         let liga = fixtures::sym(&index, "qsPea_qsTea");
         let follower = fixtures::sym(&index, "qsMay_qsPea_qsTea");
@@ -861,7 +1022,7 @@ mod tests {
                 fixtures::sym(&index, "qsPea"),
                 fixtures::sym(&index, "qsTea"),
             ))
-            .expect("the shared pair stays unformed somewhere")
+            .expect("the pair stays unformed somewhere")
             .clone();
         // Behind the pair the raw stream holds the follower's first two components, `qsMay qsPea`, which form nothing. Its last two, `qsPea qsTea`, would form `qsPea_qsTea` and give the other verdict.
         let first_two = options
