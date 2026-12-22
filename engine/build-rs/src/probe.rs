@@ -2,7 +2,7 @@
 //!
 //! The output is one block per window, in argument order, and each block is what that window writes when probed alone, so the output of several windows is their blocks joined. A block is `=== window <window> ===`, the window's argument uppercased, and then for each configuration in order an empty line, `[<configuration>]`, a note where the configuration needs one, and two lines:
 //!
-//! - `  note : ` and a sentence, for a combination the build writes no table for and for one with a cosmetic set ([`note`]). Every probe settles from the rune files and reads no table, so the output is what the font built from those files does in the configurations the build has tables for, and the note says where it need not be.
+//! - `  note : ` and a sentence, for a combination with a cosmetic set ([`note`]). Every probe settles from the rune files and reads no table, so the output is what the font built from those files does.
 //! - `  cells : ` and each position's cell joined by ` | `, a position being a token of the formed stream, or under the isolated overlay, where nothing forms, a raw token. A cell is `<rune>.<stance>/en=<entry>/ex=<exit>/<adjustments>`: the entry and exit heights by name or `None` where the side does not join, and the adjustment tokens joined by `+`, empty for none. A boundary is its kind with the stance `boundary` (`space.boundary/en=None/ex=None/`), and a letter under the isolated overlay its rune's default stance with neither side joined.
 //! - `  junctions : ` and the junction after each position but the last, joined by commas: `y<value>` with the junction height's registry value, or `break` where the position commits none, as a boundary and an overlaid letter never do. A window of one position leaves `  junctions : ` with its trailing space.
 //!
@@ -43,7 +43,7 @@ pub fn config_of(features: &[String]) -> String {
     features.join("+")
 }
 
-/// What a reader must know about a configuration's block that its lines do not say, if anything. A cosmetic set redraws unjoined letters once joining has settled, which the cells do not show. A combination that joins letters and is none of [`CONFIGS`] has no table, so the built font, whose rules come from the tables, need not join its letters as the rune files say. Under an isolated overlay nothing joins, whatever other sets are on.
+/// What a reader must know about a configuration's block that its lines do not say, if anything. A cosmetic set redraws unjoined letters once joining has settled, which the cells do not show. Under an isolated overlay nothing joins, whatever other sets are on.
 pub fn note(index: &SpecIndex, features: &[String]) -> Option<String> {
     let overlay = |feature: &String| {
         let known = index
@@ -56,22 +56,14 @@ pub fn note(index: &SpecIndex, features: &[String]) -> Option<String> {
     if isolated_overlay_active(index, features) {
         return None;
     }
-    let (cosmetic, joining): (Vec<String>, Vec<String>) = features
-        .iter()
-        .cloned()
-        .partition(|feature| overlay(feature) == Some("cosmetic"));
-    let mut sentences = Vec::new();
-    let settled = config_of(&joining);
-    if !CONFIGS.contains(&settled.as_str()) {
-        sentences.push(format!("This is what the rune files say. The build writes no table for {settled}, so the built font may join these letters another way."));
-    }
-    if !cosmetic.is_empty() {
-        sentences.push(format!(
+    let mut cosmetic = features.to_vec();
+    cosmetic.retain(|feature| overlay(feature) == Some("cosmetic"));
+    (!cosmetic.is_empty()).then(|| {
+        format!(
             "{} only redraws unjoined letters, which is not shown here.",
             config_of(&cosmetic)
-        ));
-    }
-    (!sentences.is_empty()).then(|| sentences.join(" "))
+        )
+    })
 }
 
 /// One position's cell as the `cells` line writes it.
@@ -176,10 +168,7 @@ mod tests {
             assert_eq!(config_of(&features), config);
             assert_eq!(note(&index, &features), None, "{config}");
         }
-        assert!(
-            note(&index, &sets(&["ss07", "ss03"]))
-                .is_some_and(|note| note.contains("no table for ss03+ss07,"))
-        );
+        assert_eq!(note(&index, &sets(&["ss07", "ss03"])), None);
     }
 
     /// A block names the window and gives each configuration's cells and junctions: a settled letter with its heights, a boundary as its kind with no junction after it, and an overlaid letter with neither side joined.

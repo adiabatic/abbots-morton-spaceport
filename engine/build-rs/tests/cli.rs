@@ -190,10 +190,7 @@ fn probe_settles_any_combination_of_the_sets() {
     let combined = block(&["--features", "ss07", "--features=ss03"]);
     assert_eq!(
         combined,
-        format!(
-            "\n[ss03+ss07]\n  note : This is what the rune files say. The build writes no table for ss03+ss07, so the built font may join these letters another way.\n  cells : {}",
-            lines(&ss03)
-        )
+        format!("\n[ss03+ss07]\n  cells : {}", lines(&ss03))
     );
     assert_eq!(
         block(&["--features=ss03,ss06"]),
