@@ -2,7 +2,7 @@
 //!
 //! A letter a set changes is a marker rune: some stance of it has an unlock, or one of its own policy records is gated on a set that no rune's unlock names ([`marker_features`], `model.relevant_marker_features`). The font renames each such letter to a marker copy for the sets that are on before settlement reads it, so after the renames a raw letter carries its sets and nothing else in the window does. [`derive`] writes that down as a spec: each marker rune becomes one rune for each subset of its sets, its copies, the bare rune first for the empty subset. A copy is named `<rune>@<set>_<set>` ([`copy_label`]), and holds the unlocks and the own-rune records of its own sets and no others. Every condition that names a marker rune names all of its copies, and so does every class and group.
 //!
-//! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate, except a prefer. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer has such a `right:` too, and is about its letter's exit alone, or it belongs to a renamed letter, whose copies carry the gate: a prefer counts as met where a look ahead has not read the letter on the right, and only one about the exit then changes nothing (`Copies::speaks_ahead`). A renamed letter's own gated record that lists the letter on its right also names only the copies of it with the set on, so that settlement ranks the two kinds as the rune files do (`Copies::record`). [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
+//! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate, except a prefer. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer has such a `right:` too, and is about its letter's exit alone, or it belongs to a renamed letter, whose copies carry the gate: a prefer counts as met where a look ahead has not read the letter on the right, and only one about the exit then changes nothing (`Copies::speaks_ahead`). A renamed letter's own gated prefer that lists the letter on its right also names only the copies of it with the set on, so that settlement ranks the two kinds as the rune files do (`Copies::record`). [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
 //!
 //! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. Such a window's rows ship and match no text. Each has to settle all the same, so a `resolve:` whose `against:` names a marker rune becomes one record for each of its copies, its own rune's included.
 //!
@@ -240,7 +240,7 @@ impl Copies<'_> {
 
     /// One of rune `owner`'s policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on, whatever the rest of the `when:` admits: ranking counts an `except:` of every letter as admitting nothing, while a boundary meets it (`specificity::subtract_carves`).
     ///
-    /// Settlement ranks prefers of two letters against each other by whether one's match set lies inside the other's ([`specificity`]), and the derived records have to rank as the authored ones do. Write φ for a match set with every copy in its letter's place, and R for the combinations whose next letter, if the record's set renames it, has the set on. Each record gated on a set whose match set lists the next letter ([`specificity::lists_the_next_letter`]) is derived as φ∩R, whether the set is its owner's or another letter's, with its gate kept; every other record is derived as φ. Any two then rank as they did:
+    /// Settlement ranks prefers of two letters against each other by whether one's match set lies inside the other's ([`specificity`]), and the derived records have to rank as the authored ones do. Write φ for a match set with every copy in its letter's place, and R for the combinations whose next letter, if the record's set renames it, has the set on. Each prefer gated on a set whose match set lists the next letter ([`specificity::lists_the_next_letter`]) is derived as φ∩R, whether the set is its owner's or another letter's, with its gate kept; every other prefer is derived as φ, and one whose match set is empty stays empty either way. Any two then rank as they did:
     ///
     /// - Both gated on one set, both φ∩R: φ covers whole letters and every letter has a copy in R, so φ(A)∩R lies inside φ(B)∩R just when A lies inside B. That holds whatever `left:`, `then:` and `except:` say, since φ writes every copy there.
     /// - Both gated on one set, and B lists no next letter: φ(A)∩R lies inside φ(B) just when A lies inside B, for the same reason, and B, which leaves the next letter open or open but for some, lies inside no list, before or after.
@@ -248,7 +248,9 @@ impl Copies<'_> {
     /// - Gated on two sets: neither is inside the other, by the gates alone.
     /// - Letters that the set does not rename keep all their copies in R, so a list that mixes both kinds is covered by the same argument.
     ///
-    /// No text notices R: where the copy that holds the record has the set on, so has every letter of the text that the set renames, and a slot not yet read stays unread. An extend, a contract, a refuse and a resolve that another letter's set gates carry no gate. A refuse and a resolve are never ranked. An extend or a contract is ranked only within its own rune, against a record with no gate, which lies inside no R because it names the copies with the set off as well, or one gated on another set, for which neither R covers the copy with only the other set on.
+    /// No text notices R: where the copy that holds the record has the set on, so has every letter of the text that the set renames, and a slot not yet read stays unread.
+    ///
+    /// A record of another kind that is gated on its owner's own set names every copy: a refuse and a resolve are never ranked, and an extend or a contract is ranked only within its own rune, where the kept gate says what R would. A resolve has to, because the enumeration also settles windows that mix copies, where the conflict it settles stands as well. One that another letter's set gates carries no gate, and an extend or a contract of that kind ranks as it did: against a record with no gate, which lies inside no R because it names the copies with the set off as well, or one gated on another set, for which neither R covers the copy with only the other set on.
     fn record(&self, owner: Sym, record: &mut PolicyRecord) -> Result<(), SettleError> {
         let Some(feature) = record.when.feature else {
             self.when(&mut record.when);
@@ -262,7 +264,8 @@ impl Copies<'_> {
             }
         }
         let prefer = self.index.resolve(record.kind) == "prefer";
-        let narrowed = !own || specificity::lists_the_next_letter(self.index, &record.when, owner)?;
+        let narrowed = !own
+            || (prefer && specificity::lists_the_next_letter(self.index, &record.when, owner)?);
         self.when(&mut record.when);
         if !own && !prefer {
             record.when.feature = None;
@@ -2101,6 +2104,64 @@ mod tests {
             })
             .collect();
         assert_eq!(named, vec![vec!["qsTea@ss05", "qsTea@ss03_ss05"]; 4]);
+    }
+
+    /// ·It ends at the x-height only with ss04 on, and then two of its prefers conflict between one ·It and the next, which its own resolve settles. In a window that mixes ·It with ss04 on and ·It with ss04 off they conflict as well, so the resolve has to hold there too.
+    #[test]
+    fn a_letters_own_gated_resolve_settles_the_texts_that_mix_its_copies() {
+        let it = family(&["qsIt"]);
+        let cell = |side: &str, height: &str| map(&[(side, &quote(height))]);
+        let prefer = |slot: &str, id: &str, cell: &str| {
+            let own = [("id", id), ("mode", "\"absolute\""), ("cell", cell)];
+            rule("prefer", &[(slot, &it)], &own)
+        };
+        let mut own = Letter::new("qsIt", &["baseline", "x-height"], &["baseline"]);
+        own.unlocks = vec![unlock("ss04", None, Some("x-height"), None)];
+        own.policy = vec![
+            (
+                "prefer",
+                vec![
+                    prefer("right", "\"mine\"", &cell("exit", "x-height")),
+                    prefer("left", "\"theirs\"", &cell("entry", "baseline")),
+                ],
+            ),
+            (
+                "resolve",
+                vec![rule(
+                    "resolve",
+                    &[("right", &it), ("feature", "\"ss04\"")],
+                    &[
+                        ("against", &names(&["qsIt", "theirs"])),
+                        ("pick", &cell("exit", "x-height")),
+                    ],
+                )],
+            ),
+        ];
+        let letters = [own, Letter::new("qsNo", &["baseline"], &["baseline"])];
+        every_short_text_settles_as_under_its_sets(&letters);
+        every_text_of_copies_settles(&letters);
+    }
+
+    /// Settles every text of up to four letters over the copies of `letters`, those that mix the copies of a letter included.
+    fn every_text_of_copies_settles(letters: &[Letter<'_>]) {
+        let index = index_of(letters);
+        let every = index.every_set().expect("the spec derives");
+        let mut walk = Walk::new(&every, sets_of(&index), EngineModes::default());
+        let tokens = typed(&every);
+        for length in 1..=4 {
+            for mut at in 0..tokens.len().pow(length) {
+                let text: Vec<RightToken> = (0..length)
+                    .map(|_| {
+                        let token = tokens[at % tokens.len()];
+                        at /= tokens.len();
+                        token
+                    })
+                    .collect();
+                if let Err(error) = settled(&mut walk, &text) {
+                    panic!("{}: {error}", spell_text(&every, &text));
+                }
+            }
+        }
     }
 
     /// The enumeration visits windows that mix the copies of a letter, which no text holds, and each has to settle.
