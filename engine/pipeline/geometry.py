@@ -1,6 +1,6 @@
 """Per-cell bitmap and anchor realization.
 
-`realize` turns a CellPlan and its adjustments into a GlyphRecord in this order. The starting drawing is the plan's bitmap binding, which `surface.resolve_cell` takes from an explicit `cells:` row first, then from a side binding, and otherwise leaves as the base bitmap. Stubs are then inked or blanked on each live side. The anchors start at the plan's override x or the stance's declared row x. The adjustment tokens (grammar in `model.parse_adjustment`) then apply in order: `ext` and `con` add or remove connector ink and shift the anchors to match, `trim` removes ink and leaves the anchor where it was, `bind` swaps in another bitmap and re-places both anchors by convention (`entry.x = min_ink_x_at_entry_y`, `exit.x = max_ink_x_at_exit_y + 1`), and `locked` drops the entry anchor. A row's `x_off_convention` flag exempts its own side of E-ANCHOR and no other. A `trim` adjustment exempts the side it trims, because its anchor stays where the pre-trim ink put it.
+`realize` turns a CellPlan and its adjustments into a GlyphRecord in this order. The starting drawing is the plan's bitmap binding, which `surface.resolve_cell` takes from an explicit `cells:` row first, then from a side binding, and otherwise leaves as the base bitmap. Stubs are then inked or blanked on each live side. The anchors start at the plan's override x or the stance's declared row x. The adjustment tokens (grammar in `model.parse_adjustment`) then apply, `locked` and `bind` first and then the rest, each group in token order, so an extension, a contraction or a trim on either side redraws the bound bitmap and is not lost to it: `ext` and `con` add or remove connector ink and shift the anchors to match, `trim` removes ink and leaves the anchor where it was, `bind` swaps in another bitmap and re-places both anchors by convention (`entry.x = min_ink_x_at_entry_y`, `exit.x = max_ink_x_at_exit_y + 1`), and `locked` drops the entry anchor. Binds of two different bitmaps on one cell are refused. A row's `x_off_convention` flag exempts its own side of E-ANCHOR and no other. A `trim` adjustment exempts the side it trims, because its anchor stays where the pre-trim ink put it.
 
 `junction_gap` is the gap arithmetic of the E-UNREALIZED defect gate over two realized records. `verify_unjoined_safe` checks an `unjoined: safe` claim.
 """
@@ -230,8 +230,17 @@ def realize(
     entry_curs_only = plan.entry_curs_only
     convention_exempt: list[str] = list(plan.convention_exempt)
 
-    for token in effective:
-        parsed = parse_adjustment(token)
+    parsed_tokens = [(token, parse_adjustment(token)) for token in effective]
+    binding: tuple[str, object] | None = None
+    for token, parsed in parsed_tokens:
+        if parsed[0] != "bind":
+            continue
+        if binding is not None and binding[1] != parsed[2]:
+            raise GeometryError(
+                f"adjustments {binding[0]!r} and {token!r} on {cell} bind two drawings, and a cell draws one: narrow one of the two records' `when:`, or have both bind one bitmap, since a `cells:` row does not override a policy record's `bind:`"
+            )
+        binding = (token, parsed[2])
+    for token, parsed in sorted(parsed_tokens, key=lambda item: item[1][0] not in ("locked", "bind")):
         if parsed[0] == "locked":
             entry_anchor = None
             continue

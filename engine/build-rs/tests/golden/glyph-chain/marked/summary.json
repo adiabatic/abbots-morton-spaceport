@@ -20,6 +20,7 @@
     "/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/runes/qsTea.yaml:policy.pad_left[0]"
   ],
   "waiting_on_absent_family": [],
+  "unmatched_allows": [],
   "notes": [
     "gates ran over 28 glyphs and 1 configurations; 5 errors, 0 flags, 578 blessed"
   ],

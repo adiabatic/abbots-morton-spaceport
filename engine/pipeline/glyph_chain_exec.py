@@ -60,11 +60,19 @@ SUMMARY_KEYS = (
     "defect_flags",
     "unused_records",
     "waiting_on_absent_family",
+    "unmatched_allows",
     "notes",
     "variation_sequences",
 )
 # The `pipeline_summary.json` fields the defect gates own, in that file's order: the ones a `--gates-only` pass rewrites in the summary a build left.
-DEFECT_SUMMARY_KEYS = ("defect_errors", "defect_flags", "unused_records", "waiting_on_absent_family", "notes")
+DEFECT_SUMMARY_KEYS = (
+    "defect_errors",
+    "defect_flags",
+    "unused_records",
+    "waiting_on_absent_family",
+    "unmatched_allows",
+    "notes",
+)
 DEFECT_KEYS = ("errors", "flags", "blessed", "unused_records", "waiting_on_absent_family")
 VARIATION_REPORT_KEYS = ("selector", "rune", "stance", "glyph", "drawn")
 RECORD_KEYS = (

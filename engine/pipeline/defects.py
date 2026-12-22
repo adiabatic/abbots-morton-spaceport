@@ -6,7 +6,9 @@
 
 The extension-band check is coarse because a join row does not say which extend record applied. A junction with a positive summed extension is checked against every band that an extend record on either rune declares at the junction's side and height, whatever its `when:`. An extension below every band, or on a junction where no record declares a band, is an error. Any other extension outside every band is a flag.
 
-E-CONTACT places a break where the font draws it: the left glyph's compiled advance less the Senior tightening's pixel, plus the kern stage's value for the pair (`kern.KernResolution.member_values`, passed as `kern`). Only an ink overlap at a break is reported; ink that touches side by side across a break is not. A break overlaps only when a kern pulls it in, and its signature names that kern (`contact:L:R:overlap:kern-2`), so an allow-list entry blesses the overlap at one value and a deeper kern of the same pair is reported again; a join's signatures are unchanged. The breaks a kern record moves that no join row records (the pairs across a ZWNJ and the ss10 overlay's pairs) are checked the same way, from the cell records `glyphs` holds and the overlay source records the stage realized (`extra_records`).
+E-CONTACT places a break where the font draws it: the left glyph's compiled advance less the Senior tightening's pixel, plus the kern stage's value for the pair (`kern.KernResolution.member_values`, passed as `kern`). Only an ink overlap at a break is reported; ink that touches side by side across a break is not. A break overlaps only when a kern pulls it in, and its signature names that kern (`contact:L:R:overlap:kern-2`), so an allow-list entry blesses the overlap at one value and a deeper kern of the same pair is reported again; a join's signatures are unchanged. The breaks a kern record moves that no join row records (the pairs across a ZWNJ and the ss10 overlay's pairs) are checked the same way, from the cell records `glyphs` holds and the overlay source records the stage realized (`extra_records`). A cosmetic copy (`cosmetic_glyphs`) takes its cell's place in the font under its set and kerns as its cell does, so each kerned break of a cell with a copy is checked with the copy in that cell's place too, on either side and on both.
+
+The allow-list signatures no finding matched are listed (`DefectReport.unmatched_allows`) and counted in a note, and are never an error: a finding may have gone with an edit to a drawing, or its letters may be outside a narrowed alphabet. They are listed because a later edit that draws the finding again would be blessed unread.
 
 E-ANCHOR is checked only here. `_check_anchors` checks the live, non-exempt sides of every realized record against the drawing that record ships. `_check_coverage_only_anchors` checks the `selectable: false` rows, which realize into no cell, against their stance's base drawing. A row's `x_off_convention` flag exempts that side alone, and a `trim` adjustment exempts the side it trimmed. An `anchor:` signature in the allow set blesses an E-ANCHOR finding like any other.
 
@@ -15,7 +17,7 @@ The dead-policy check splits unexercised records by scope. A record is exercised
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable, Mapping
 
@@ -29,6 +31,7 @@ from engine.pipeline.model import (
     ResolvedSpec,
     Unlock,
     When,
+    cosmetic_copies,
 )
 from engine.pipeline import geometry
 
@@ -47,6 +50,7 @@ class DefectReport:
     blessed: list[Defect] = field(default_factory=list)
     waiting_on_absent_family: list[str] = field(default_factory=list)
     unused_records: list[str] = field(default_factory=list)
+    unmatched_allows: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     def fail_if_broken(self) -> None:
@@ -246,6 +250,37 @@ def _check_joins(
         right_record = records.get(right)
         if left_record is not None and right_record is not None:
             _check_contact(report, allow, left_record, right_record, None, value)
+    _check_cosmetic_breaks(report, allow, records, kern, cosmetic_glyphs(spec, glyphs))
+
+
+def cosmetic_glyphs(spec: ResolvedSpec, glyphs: Mapping[CellId, GlyphRecord]) -> dict[CellId, GlyphRecord]:
+    """Return the cosmetic copy of each settled cell of `glyphs` that has one (`model.cosmetic_copies`), keyed by the cell it redraws: the cell's record under the copy's name with the cosmetic record's drawing."""
+    names = {cell: record.name for cell, record in glyphs.items()}
+    return {
+        cell: replace(glyphs[cell], name=copy, bitmap=drawn.bitmap.rows, y_offset=drawn.bitmap.y_offset)
+        for copy, (cell, drawn) in cosmetic_copies(spec, names).items()
+    }
+
+
+def _check_cosmetic_breaks(
+    report: DefectReport,
+    allow: frozenset[str],
+    records: Mapping[CellId, GlyphRecord],
+    kern: Mapping[tuple[CellId, CellId], int],
+    copies: Mapping[CellId, GlyphRecord],
+) -> None:
+    """Check each kerned break of a cell with a cosmetic copy with the copy in the cell's place: the left copy with the right glyph, the left glyph with the right copy, and the two copies."""
+    redrawn = [
+        (left, right, value) for (left, right), value in kern.items() if left in copies or right in copies
+    ]
+    for left, right, value in sorted(redrawn, key=lambda item: (repr(item[0]), repr(item[1]))):
+        for left_record, right_record in (
+            (copies.get(left), records.get(right)),
+            (records.get(left), copies.get(right)),
+            (copies.get(left), copies.get(right)),
+        ):
+            if left_record is not None and right_record is not None:
+                _check_contact(report, allow, left_record, right_record, None, value)
 
 
 def _check_band(report, allow, spec: ResolvedSpec, left: CellId, right: CellId, join, extension: int) -> None:
@@ -337,11 +372,13 @@ def check_kerned_breaks(
     allow: frozenset[str],
     records: Mapping[CellId, GlyphRecord],
     values: Mapping[tuple[CellId, CellId], int],
+    copies: Mapping[CellId, GlyphRecord] | None = None,
 ) -> DefectReport:
-    """Place each break of `values` at the left record's compiled advance plus its value and report the ink the two records share as E-CONTACT, blessed when `allow` holds its signature: the check `run_gates` makes of every kerned break, for the breaks a kern edit moves, which the review server's kern editor runs before it writes (`engine/review/kern_routes.py`)."""
+    """Place each break of `values` at the left record's compiled advance plus its value and report the ink the two records share as E-CONTACT, blessed when `allow` holds its signature: the check `run_gates` makes of every kerned break, for the breaks a kern edit moves, which the review server's kern editor runs before it writes (`engine/review/kern_routes.py`). `copies` holds the cosmetic copies by the cell each redraws (`cosmetic_glyphs`), each checked in its cell's place as `run_gates` checks it."""
     report = DefectReport()
     for (left, right), value in values.items():
         _check_contact(report, allow, records[left], records[right], None, value)
+    _check_cosmetic_breaks(report, allow, records, values, copies or {})
     return report
 
 
@@ -448,4 +485,9 @@ def run_gates(
         f"gates ran over {len(glyphs)} glyphs and {len(tables_by_config)} configurations; "
         f"{len(report.errors)} errors, {len(report.flags)} flags, {len(report.blessed)} blessed"
     )
+    report.unmatched_allows = sorted(allow - {defect.signature for defect in report.blessed})
+    if report.unmatched_allows:
+        report.notes.append(
+            f"{len(report.unmatched_allows)} of {len(allow)} allow-list signatures match no finding"
+        )
     return report

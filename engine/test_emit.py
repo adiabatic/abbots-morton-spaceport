@@ -514,6 +514,29 @@ class TestNoMatchAcrossZwnj:
             emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision([*rules, across])}, glyphs=glyphs)
 
 
+class TestNoLookaheadGap:
+    """`emit_gsub._assert_no_lookahead_gap`: a rule's line lists the classes of its set slots one after another, so a rule with a free slot before a set one would ship reading the wrong letter."""
+
+    @pytest.mark.parametrize(
+        ("slots", "refusal"),
+        [
+            ({"look2": ("qsTea",)}, "slot 2 is set and slot 1 is free"),
+            ({"look1": ("qsTea",), "look3": ("qsTea",)}, "slot 3 is set and slot 2 is free"),
+            (
+                {"look1": ("qsTea",), "look2": ("qsTea",), "look4": ("qsTea",)},
+                "slot 4 is set and slot 3 is free",
+            ),
+        ],
+    )
+    def test_a_free_slot_before_a_set_one_raises(self, spec, glyphs, slots, refusal):
+        it_ex = glyphs[CellId("qsIt", "sole", None, "baseline", ())].name
+        rule = replace(FakeRule("qsIt", None, None, None, it_ex), **slots)
+        with pytest.raises(emit_gsub.EmitError, match=refusal):
+            emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision([rule])}, glyphs=glyphs)
+        filled = replace(rule, look1=("qsTea",), look2=("qsTea",), look3=("qsTea",))
+        emit_gsub.emit_gsub(spec, {frozenset(): FakeDecision([filled])}, glyphs=glyphs)
+
+
 class TestEmitGpos:
     def test_the_gpos_text_is_the_curs_feature_then_the_kern_lookup(self, spec, glyphs):
         """The kern recompile reads the kern lookup apart from the `curs` feature it follows (engine/build-rs/src/kern_compile.rs), and no kern plan reaches the `curs` feature."""
@@ -629,6 +652,83 @@ class TestLateFormationGuardLines:
         assert guarded.index("    sub qsDay' qsUtter' qsTea uni200C by qsDay_qsUtter;") < guarded.index(
             "    ignore sub qsDay' qsUtter' qsTea qsTea;"
         )
+
+    @pytest.mark.parametrize(
+        ("plain", "refused"),
+        [
+            (("qsIt", "qsDay"), True),
+            (("qsIt", "qsPea", "qsDay"), True),
+            (("qsUtter", "qsIt"), False),
+            (("qsTea", "qsOy"), False),
+            (("qsDay", "qsEat"), False),
+        ],
+    )
+    def test_a_guarded_ligature_that_starts_inside_a_plain_one_raises(self, spec, plain, refused):
+        """The guarded lookup runs over the whole text before the plain one, so it would take the plain ligature's letters first, where settlement forms the two from the left."""
+        name = "_".join(plain)
+        guarded = [emit_gsub.FormationRow(("qsDay", "qsUtter"), (), "qsDay_qsUtter")]
+        if not refused:
+            emit_gsub._check_formation_order(spec, [(plain, name)], guarded)
+            return
+        with pytest.raises(
+            emit_gsub.EmitError,
+            match=f"the guarded formation of qsDay_qsUtter .* starts at qsDay inside the plain formation of {name} ",
+        ):
+            emit_gsub._check_formation_order(spec, [(plain, name)], guarded)
+
+    @pytest.mark.parametrize(
+        ("lookahead", "refused"),
+        [
+            ((("qsLow", "qsTea"),), True),
+            ((("qsTea",), ("qsSee",)), True),
+            ((("qsLow",),), False),
+            ((("uni200C",),), False),
+        ],
+    )
+    def test_a_guarded_ligature_that_starts_where_a_guard_blocks_another_raises(
+        self, spec, lookahead, refused
+    ):
+        """The `ignore sub` row that blocks ·Day+Utter takes both its letters, so the font would never try ·Utter+Tea at the ·Utter, where settlement leaves ·Day bare and forms it."""
+        slots = tuple(frozenset(members) for members in lookahead)
+        guarded = [
+            emit_gsub.FormationRow(("qsDay", "qsUtter"), slots, None),
+            emit_gsub.FormationRow(("qsDay", "qsUtter"), (), "day"),
+            emit_gsub.FormationRow(("qsUtter", "qsTea"), (), "tea"),
+        ]
+        if not refused:
+            emit_gsub._check_formation_order(spec, [], guarded)
+            return
+        with pytest.raises(
+            emit_gsub.EmitError, match="the guard of day .* blocks it where tea .* starts at the qsUtter"
+        ):
+            emit_gsub._check_formation_order(spec, [], guarded)
+
+    def test_a_doubled_guarded_ligature_that_blocks_before_its_own_letter_raises(self, spec):
+        def check(follower):
+            blocked = emit_gsub.FormationRow(("qsTea", "qsTea"), (frozenset({follower}),), None)
+            forms = emit_gsub.FormationRow(("qsTea", "qsTea"), (), "double")
+            emit_gsub._check_formation_order(spec, [], [blocked, forms])
+
+        check("qsLow")
+        with pytest.raises(emit_gsub.EmitError, match="the guard of double .* blocks it where double "):
+            check("qsTea")
+
+    def test_a_ligature_whose_sequence_takes_a_ligature_raises(self, spec, glyphs):
+        nested = replace(spec.runes["qsTea_qsOy"], sequence=("qsDay_qsUtter", "qsOy"))
+        fed = replace(spec, runes={**spec.runes, "qsTea_qsOy": nested})
+        with pytest.raises(
+            emit_gsub.EmitError, match="the formation of qsTea_qsOy takes qsDay_qsUtter, which is itself"
+        ):
+            emit_gsub.emit_gsub(fed, {frozenset(): FakeDecision(_rules(spec, glyphs))}, glyphs=glyphs)
+
+    def test_the_emitter_checks_the_ligatures_it_forms(self, spec, glyphs):
+        """·Tea+Oy respelled to end in the letter ·Day+Utter begins with."""
+        respelled = replace(spec.runes["qsTea_qsOy"], sequence=("qsTea", "qsDay"))
+        overlapping = replace(spec, runes={**spec.runes, "qsTea_qsOy": respelled})
+        with pytest.raises(
+            emit_gsub.EmitError, match="starts at qsDay inside the plain formation of qsTea_qsOy"
+        ):
+            emit_gsub.emit_gsub(overlapping, {frozenset(): FakeDecision(_rules(spec, glyphs))}, glyphs=glyphs)
 
     def test_utter_second_slot_releases_uniformly(self, spec, guard_verdicts):
         """The alternate ·Utter's x-height entry scope names qsDay_qsUtter beside qsUtter, so the formed ligature joins a following ·Utter wherever the unformed pair could. The ligature therefore always forms before ·Utter, and the guard emits no rows with ·Utter in the second slot."""

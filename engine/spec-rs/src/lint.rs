@@ -464,7 +464,17 @@ impl<'a> Linter<'a> {
                 );
             }
         }
-        for (position, member) in list(get(self.raw, "sequence")).iter().enumerate() {
+        let sequence = list(get(self.raw, "sequence"));
+        if sequence.len() > 2 {
+            self.error(
+                "sequence",
+                format!(
+                    "a ligature of {} letters: the tables do not support one of more than two yet",
+                    sequence.len()
+                ),
+            );
+        }
+        for (position, member) in sequence.iter().enumerate() {
             self.check_family(member, &format!("sequence[{position}]"));
         }
     }

@@ -6,7 +6,7 @@
 //!
 //! **The feature text** is `emit_gsub.emit_gsub`'s, byte for byte: the class definitions in the order rows first name them, the ZWNJ lock classes, the ss10 input substitution, the guarded and plain formation lookups, one marker lookup per stylistic set, the ZWNJ lock, the settlement outcome lookups, the settlement lookup with a `subtable;` between families, the namer dot, the cosmetic lookups, then the features. A class of one member is that member, and a class is named once for its sorted members, its name its first row's hint, suffixed `_1`, `_2`, … past a name already defined.
 //!
-//! **The checks** after the text, in `emit_gsub.emit_gsub`'s order, each an [`Failure::Emit`] with the Python emitter's message: no locked copy or lock output in a lookahead class and no glyph outside the planned set (`_assert_invariants`), no `ignore sub` line but the ones the emitter writes, and no rule that HarfBuzz could match across a ZWNJ (`_assert_no_match_across_zwnj`).
+//! **The checks** after the text, in `emit_gsub.emit_gsub`'s order, each an [`Failure::Emit`] with the Python emitter's message: no locked copy or lock output in a lookahead class and no glyph outside the planned set (`_assert_invariants`), no `ignore sub` line but the ones the emitter writes, no rule that HarfBuzz could match across a ZWNJ (`_assert_no_match_across_zwnj`), and no rule that sets a lookahead slot past a free one (`_assert_no_lookahead_gap`). Two checks come ahead of the text, right after the formation lines (`check_formation_order`, `emit_gsub._check_formation_order`): no guarded ligature starts inside a plain one's sequence, or inside a guarded one where that one's guard blocks it, and no ligature's sequence takes a ligature. Before them [`formation`] refuses a guarded sequence that begins another ligature's ([`shares_a_longer_ligature`]).
 //!
 //! **The late-formation guard.** Its verdicts are [`GuardState`]'s, quantified over every subset of the capability features, which is what `guard-sweep` prints and `kernel_exec.guard_sweep` reads. The emission asks only the verdicts formation reads ([`formation`]): for each ligature rune in the spec's order, each rune with no sequence (a letter) at the first raw slot in name order, against each letter and then the run edge, a space, a ZWNJ and the namer dot at the second, each verdict once. A verdict the guard cannot give is a [`Failure::Run`] with the engine's message, so the binary exits 1 before any file the request names is written, the chain's own among them, and a build stops with that message before it writes `kern.tsv` (`run_build.failure_text`). No fixture and no build reaches a guard that cannot answer. The Python emitter `engine/tools/scratch_build.py` runs asks every verdict first, the ligatures and the unknown token among the slots, from a `guard-sweep` process (`kernel_exec.guard_sweep`).
 
@@ -726,6 +726,82 @@ pub fn namer_dot_lookup(
     }
 }
 
+/// Refuses ligatures whose formation the font's two lookups cannot make as settlement does, reading the text from the left and forming the longest ligature that its guard allows at each letter.
+///
+/// - The guarded lookup runs over the whole text before the plain one, so a guarded ligature that starts inside a plain one's sequence takes its letters first: with ·It+Day plain and ·Day+Utter guarded, ·It·Day·Utter would be ·It and ·Day+Utter in the font and ·It+Day and ·Utter in the tables. One that starts at a plain one's first letter is [`shares_a_longer_ligature`]'s to refuse, or parts from it.
+/// - A guard's `ignore sub` row takes the letters it matches, as a row that forms a ligature does, so the guarded lookup never tries a ligature that starts inside a blocked one: with ·Utter+Tea and ·Day+Utter guarded, and ·Day+Utter blocked before ·Tea, ·Day·Utter·Tea would be three bare letters in the font and ·Day and ·Utter+Tea in the tables. A guarded ligature is refused wherever it can start inside a guarded one, itself among them, at letters the other's guard blocks, whether or not its own guard then blocks it too.
+/// - A sequence that takes a ligature forms from an earlier formation's output, which settlement never reads: it forms the text's own letters.
+fn check_formation_order(
+    view: View<'_>,
+    plain: &[(Vec<String>, String)],
+    guarded: &[FormationRow],
+) -> Result<(), String> {
+    for (name, rune) in view.runes() {
+        for part in rune.sequence.iter().flatten() {
+            let part = view.text(*part);
+            if view
+                .rune(part)
+                .and_then(|rune| rune.sequence.as_ref())
+                .is_some_and(|parts| !parts.is_empty())
+            {
+                return Err(format!(
+                    "the formation of {name} takes {part}, which is itself a ligature, and settlement forms a ligature from the text's letters alone: spell {name}'s sequence in letters"
+                ));
+            }
+        }
+    }
+    let mut formed: Vec<(&[String], &str)> = guarded
+        .iter()
+        .filter_map(|row| Some((row.sequence.as_slice(), row.ligature.as_deref()?)))
+        .collect();
+    formed.dedup();
+    for row in guarded.iter().filter(|row| row.ligature.is_none()) {
+        let name = formed
+            .iter()
+            .find(|(sequence, _)| *sequence == row.sequence.as_slice())
+            .map_or_else(|| row.sequence.join("_"), |(_, name)| (*name).to_owned());
+        for start in 1..row.sequence.len() {
+            for (inner, other) in &formed {
+                let starts_here = inner.iter().enumerate().all(|(offset, letter)| {
+                    let at = start + offset;
+                    match row.sequence.get(at) {
+                        Some(part) => part == letter,
+                        None => row
+                            .lookahead
+                            .get(at - row.sequence.len())
+                            .is_none_or(|members| members.contains(letter)),
+                    }
+                });
+                if starts_here {
+                    return Err(format!(
+                        "the guard of {name} ({}) blocks it where {other} ({}) starts at the {} inside it: the row that blocks {name} takes its letters, so the font never tries {other} there, where settlement can form it — inexpressible in the pre-marker formation lookup",
+                        row.sequence.join(" "),
+                        inner.join(" "),
+                        row.sequence[start]
+                    ));
+                }
+            }
+        }
+    }
+    for (sequence, name) in plain {
+        for (guarded, other) in &formed {
+            let overlap = (1..sequence.len()).find(|start| {
+                let shared = guarded.len().min(sequence.len() - start);
+                sequence[*start..start + shared] == guarded[..shared]
+            });
+            if let Some(start) = overlap {
+                return Err(format!(
+                    "the guarded formation of {other} ({}) starts at {} inside the plain formation of {name} ({}): the font forms every guarded ligature before any plain one, so it would form {other} where settlement forms {name} — inexpressible in the pre-marker formation lookups",
+                    guarded.join(" "),
+                    sequence[start],
+                    sequence.join(" ")
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Each (input, outcome) pair's settlement outcome lookup, by its number.
 type OutcomeNames = HashMap<(u32, u32), usize>;
 
@@ -889,6 +965,7 @@ pub fn emit(
     let fold = fold(labels, markers, inputs.tables, &early)?;
     let mut classes = Classes::default();
     let formation = formation(view, labels, &mut classes, &mut guard_verdicts(index))?;
+    check_formation_order(view, &formation.pairs, &formation.rows)?;
 
     let (outcome_names, outcome_lines) = outcome_lookups(labels, &fold);
     let settle_lines = settle_lines(labels, &mut classes, &fold, &outcome_names);
@@ -1118,6 +1195,7 @@ pub fn emit(
         &allowed,
         inputs.tables,
     )?;
+    assert_no_lookahead_gap(labels, &fold, inputs.tables)?;
 
     let mut named_glyphs: Vec<String> = named.into_iter().collect();
     named_glyphs.sort_unstable();
@@ -1308,6 +1386,30 @@ fn assert_invariants(
             return Err(format!(
                 "settlement rule {}: its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the tables' rows for it sit under a lock output the font never makes — {LOCK_CLASS_FAULT}",
                 rule_label(labels, row, tables)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `emit_gsub._assert_no_lookahead_gap`: refuses a rule that sets a lookahead slot past one it leaves free. A rule's line lists the classes of its set slots one after another, so the font would read the class past the gap one letter too early.
+fn assert_no_lookahead_gap(
+    labels: &Labels,
+    fold: &Fold,
+    tables: &[ConfigTable<'_>],
+) -> Result<(), String> {
+    let set = |slot: &Option<Box<[u32]>>| slot.as_ref().is_some_and(|members| !members.is_empty());
+    for &at in &fold.order {
+        let row = &fold.rows[at];
+        let lookahead = &row.slots[1..];
+        if let Some(free) =
+            (1..lookahead.len()).find(|&slot| set(&lookahead[slot]) && !set(&lookahead[slot - 1]))
+        {
+            return Err(format!(
+                "settlement rule {}: its lookahead slot {} is set and slot {free} is free, and the font's rule lists its set slots one after another, so it would read slot {}'s class at slot {free} — a fault in the crate's enumeration or its fold, not in a rune",
+                rule_label(labels, row, tables),
+                free + 1,
+                free + 1
             ));
         }
     }
@@ -2177,6 +2279,39 @@ mod tests {
         );
     }
 
+    /// A rule whose lookahead has a gap is refused, whichever slot is free, and a rule whose set slots run from the first is not (`TestNoLookaheadGap`).
+    #[test]
+    fn a_rule_that_leaves_a_lookahead_slot_free_before_a_set_one_is_refused() {
+        let index = mini();
+        let view = View::new(&index);
+        let none: &[&str] = &[];
+        let tea: &[&str] = &["qsTea"];
+        let answer = |look: [&[&str]; 4]| {
+            let mut labels = Labels::default();
+            let mut shipping = hand_rules(&mut labels);
+            let slots = [none, look[0], look[1], look[2], look[3]];
+            let rule = full_rule(&mut labels, "qsOy", slots, "qsIt.sole", "p1", false);
+            shipping.rules.push(rule);
+            let at = shipping.rules.len() - 1;
+            match hand_emit(&index, &mut labels, &shipping, &hand_minted(view), &[]) {
+                Err(Failure::Emit(message)) => Err(message.replace(&format!("#{at}"), "#N")),
+                Err(_) => panic!("not an emission refusal"),
+                Ok(_) => Ok(()),
+            }
+        };
+        let refusal = |set: usize, free: usize| {
+            Err(format!(
+                "settlement rule qsOy -> qsIt.sole (from default#N): its lookahead slot {set} is set and slot {free} is free, and the font's rule lists its set slots one after another, so it would read slot {set}'s class at slot {free} — a fault in the crate's enumeration or its fold, not in a rune"
+            ))
+        };
+        assert_eq!(answer([none, tea, none, none]), refusal(2, 1));
+        assert_eq!(answer([tea, none, tea, none]), refusal(3, 2));
+        assert_eq!(answer([tea, tea, none, tea]), refusal(4, 3));
+        for look in [[none; 4], [tea, none, none, none], [tea, tea, tea, tea]] {
+            assert_eq!(answer(look), Ok(()), "{look:?}");
+        }
+    }
+
     /// The four ways a settlement rule could match across a ZWNJ under HarfBuzz's skip are each refused with `emit_gsub._assert_no_match_across_zwnj`'s message (`TestNoMatchAcrossZwnj`), a lookahead member the lock does not replace listing at most five.
     #[test]
     fn a_rule_that_could_match_across_a_zwnj_is_refused() {
@@ -2397,6 +2532,111 @@ mod tests {
             ),
             "{message}"
         );
+    }
+
+    /// The mini fixture's ·Tea+Oy is plain and its ·Day+Utter guarded. A plain ligature a guarded one starts inside is refused with both names, whichever of the plain one's letters it starts at past the first; the overlaps the two lookups form as settlement does pass, and so does a guarded ligature that parts from a plain one after a shared first letter; and a ligature that takes a ligature is refused whether or not either is guarded.
+    #[test]
+    fn ligatures_the_two_formation_lookups_form_out_of_order_are_refused() {
+        let index = mini();
+        let view = View::new(&index);
+        let letters = |sequence: &[&str]| -> Vec<String> {
+            sequence.iter().map(|part| (*part).to_owned()).collect()
+        };
+        let check = |plain: &[&str], guarded: &[&str]| {
+            check_formation_order(
+                view,
+                &[(letters(plain), plain.join("_"))],
+                &[
+                    FormationRow {
+                        sequence: letters(guarded),
+                        lookahead: Vec::new(),
+                        ligature: None,
+                    },
+                    FormationRow {
+                        sequence: letters(guarded),
+                        lookahead: Vec::new(),
+                        ligature: Some(guarded.join("_")),
+                    },
+                ],
+            )
+        };
+        assert_eq!(
+            check(&["qsIt", "qsDay"], &["qsDay", "qsUtter"]),
+            Err("the guarded formation of qsDay_qsUtter (qsDay qsUtter) starts at qsDay inside the plain formation of qsIt_qsDay (qsIt qsDay): the font forms every guarded ligature before any plain one, so it would form qsDay_qsUtter where settlement forms qsIt_qsDay — inexpressible in the pre-marker formation lookups".to_owned())
+        );
+        assert!(check(&["qsIt", "qsPea", "qsDay"], &["qsDay", "qsUtter"]).is_err());
+        assert!(check(&["qsIt", "qsDay", "qsUtter"], &["qsDay", "qsUtter"]).is_err());
+        for plain in [["qsUtter", "qsIt"], ["qsTea", "qsOy"], ["qsDay", "qsEat"]] {
+            assert_eq!(check(&plain, &["qsDay", "qsUtter"]), Ok(()), "{plain:?}");
+        }
+
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mini-spec.json"
+        ))
+        .expect("readable");
+        let emitted = |sequence: &str| {
+            let respelled = text.replacen(r#"["qsTea","qsOy"]"#, sequence, 1);
+            assert_ne!(respelled, text);
+            let index = SpecIndex::new(ams_kernel::parse::parse_spec(&respelled).expect("parses"));
+            let mut labels = Labels::default();
+            let shipping = hand_rules(&mut labels);
+            let minted = hand_minted(View::new(&index));
+            hand_emit(&index, &mut labels, &shipping, &minted, &[]).err()
+        };
+        assert_eq!(
+            emitted(r#"["qsTea","qsDay"]"#),
+            Some(Failure::Emit("the guarded formation of qsDay_qsUtter (qsDay qsUtter) starts at qsDay inside the plain formation of qsTea_qsOy (qsTea qsDay): the font forms every guarded ligature before any plain one, so it would form qsDay_qsUtter where settlement forms qsTea_qsOy — inexpressible in the pre-marker formation lookups".to_owned()))
+        );
+        assert_eq!(
+            emitted(r#"["qsDay_qsUtter","qsOy"]"#),
+            Some(Failure::Emit("the formation of qsTea_qsOy takes qsDay_qsUtter, which is itself a ligature, and settlement forms a ligature from the text's letters alone: spell qsTea_qsOy's sequence in letters".to_owned()))
+        );
+    }
+
+    /// A guard's blocking row takes the letters it matches, so a guarded ligature that starts inside the blocked one there is refused with both names, a doubled ligature before a third of its letter among them; one that starts at a letter the guard does not block before, or at a ZWNJ, and a row that forms are not.
+    #[test]
+    fn a_guarded_ligature_that_starts_where_a_guard_blocks_another_is_refused() {
+        let index = mini();
+        let texts =
+            |list: &[&str]| -> Vec<String> { list.iter().map(|text| (*text).to_owned()).collect() };
+        let row = |sequence: &[&str], lookahead: &[&[&str]], ligature: Option<&str>| FormationRow {
+            sequence: texts(sequence),
+            lookahead: lookahead.iter().map(|members| texts(members)).collect(),
+            ligature: ligature.map(str::to_owned),
+        };
+        let check = |rows: &[FormationRow]| check_formation_order(View::new(&index), &[], rows);
+        let (day, tea) = (["qsDay", "qsUtter"], ["qsUtter", "qsTea"]);
+        let forming = || [row(&day, &[], Some("day")), row(&tea, &[], Some("tea"))];
+        let refusal = Err("the guard of day (qsDay qsUtter) blocks it where tea (qsUtter qsTea) starts at the qsUtter inside it: the row that blocks day takes its letters, so the font never tries tea there, where settlement can form it — inexpressible in the pre-marker formation lookup".to_owned());
+        for blocked in [
+            &[&["qsLow", "qsTea"][..]][..],
+            &[&["qsTea"], &["qsSee"]],
+            &[&["qsTea"], &["uni200C"]],
+        ] {
+            let mut rows = vec![row(&day, blocked, None)];
+            rows.extend(forming());
+            assert_eq!(check(&rows), refusal, "{blocked:?}");
+        }
+        for (lookahead, ligature) in [
+            (&["qsLow"], None),
+            (&["uni200C"], None),
+            (&["qsTea"], Some("day")),
+        ] {
+            let mut rows = vec![row(&day, &[lookahead], ligature)];
+            rows.extend(forming());
+            assert_eq!(check(&rows), Ok(()), "{lookahead:?}");
+        }
+        let doubled = |follower: &str| {
+            check(&[
+                row(&["qsTea", "qsTea"], &[&[follower]], None),
+                row(&["qsTea", "qsTea"], &[], Some("double")),
+            ])
+        };
+        assert!(doubled("qsTea").is_err_and(|message| message.starts_with(
+            "the guard of double (qsTea qsTea) blocks it where double (qsTea qsTea) starts at the qsTea"
+        )));
+        assert_eq!(doubled("qsLow"), Ok(()));
     }
 
     /// A tag names a marker rune and a subset of its marker features other than the one its own configuration sets (`test_a_tag_the_marker_features_do_not_give_another_configuration_is_refused`), and is spelled as the copy it names before the configuration's own renaming (`test_a_marker_tag_is_spelled_as_the_copy_it_names`).

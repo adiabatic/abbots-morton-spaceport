@@ -5,7 +5,7 @@
 //! 1. The starting drawing is the plan's bitmap binding, a named sibling of the stance, or the base drawing, every row padded with blanks to the drawing's width.
 //! 2. A live side's stub columns are inked (`inks_when: joined`) or blanked (`unjoined`) on the side's anchor row; a column past the drawing's width widens every row first. A stub row outside the drawing is an error.
 //! 3. The anchors start at the plan's x on each live side's height, read from the registry (`registry.heights`). `geometry.py` reads its own copy of that table (`geometry.HEIGHT_Y`), which places every height where `glyph_data/script.yaml`'s registry does; a registry that placed one elsewhere would be drawn differently there.
-//! 4. The cell's adjustment tokens (`model.parse_adjustment`'s grammar) apply in order: `locked` drops the entry anchor; `bind-<bitmap>` swaps in the named sibling (padded) and re-places both anchors by convention, the entry on the leftmost ink of its row and the exit one past the rightmost; `ext-N` on the exit inks N pixels past the row's rightmost ink, widening the drawing, and moves the exit anchor right by N; `ext-N` on the entry inserts N blank columns at the left of every row, inks the N pixels left of the row's ink, and moves the exit anchor and the coverage-only entry anchor right by N; `con-N` blanks the side's N outermost ink pixels on the anchor row and moves that anchor inward by N; `trim-N` blanks them and leaves the anchor, exempting the side from the anchor convention. An adjustment on a side with no anchor, a convention anchor or an extension on a row without ink, and removing more ink than the row holds are errors.
+//! 4. The cell's adjustment tokens (`model.parse_adjustment`'s grammar) apply, `locked` and `bind` first and then the rest, each group in token order, so an extension, a contraction or a trim on either side redraws the bound drawing and is not lost to it: `locked` drops the entry anchor; `bind-<bitmap>` swaps in the named sibling (padded) and re-places both anchors by convention, the entry on the leftmost ink of its row and the exit one past the rightmost; `ext-N` on the exit inks N pixels past the row's rightmost ink, widening the drawing, and moves the exit anchor right by N; `ext-N` on the entry inserts N blank columns at the left of every row, inks the N pixels left of the row's ink, and moves the exit anchor and the coverage-only entry anchor right by N; `con-N` blanks the side's N outermost ink pixels on the anchor row and moves that anchor inward by N; `trim-N` blanks them and leaves the anchor, exempting the side from the anchor convention. Binds of two different drawings on one cell, an adjustment on a side with no anchor, a convention anchor or an extension on a row without ink, and removing more ink than the row holds are errors.
 //!
 //! The record carries the name it is given, the drawing's rows, its `y_offset`, the anchors, the plan's `entry_curs_only`, `exit_ink_y` and `safety_checks`, the plan's `convention_exempt` with the trimmed sides after it (no side twice), and `repr(cell)` as its provenance. An error is the message `geometry.GeometryError` carries, or `model.parse_adjustment`'s for a token outside the grammar. A count is a positive decimal with no sign and no leading zero, as settlement writes one; any other is outside the grammar.
 
@@ -255,8 +255,28 @@ pub fn realize(
     }
     let mut entry_curs_only = plan.entry_curs_only;
     let mut convention_exempt: Vec<&str> = plan.convention_exempt.clone();
+    let mut adjustments = Vec::with_capacity(cell.adjustments.len());
     for token in &cell.adjustments {
-        let adjustment = parse_adjustment(token)?;
+        adjustments.push((token, parse_adjustment(token)?));
+    }
+    let mut binding: Option<(&str, &str)> = None;
+    for (token, adjustment) in &adjustments {
+        let Adjustment::Bind { bitmap, .. } = adjustment else {
+            continue;
+        };
+        match binding {
+            Some((first, held)) if held != *bitmap => {
+                return Err(format!(
+                    "adjustments '{first}' and '{token}' on {shown} bind two drawings, and a cell draws one: narrow one of the two records' `when:`, or have both bind one bitmap, since a `cells:` row does not override a policy record's `bind:`"
+                ));
+            }
+            _ => binding = Some((token.as_str(), *bitmap)),
+        }
+    }
+    adjustments.sort_by_key(|(_, adjustment)| {
+        !matches!(adjustment, Adjustment::Locked | Adjustment::Bind { .. })
+    });
+    for (token, adjustment) in adjustments {
         match adjustment {
             Adjustment::Locked => entry_anchor = None,
             Adjustment::Bind { bitmap: bound, .. } => {
@@ -523,6 +543,31 @@ mod tests {
         assert_eq!(
             drawn(&realized(b, x, &["ex-bind-cut"]).expect("drawn")),
             (boxed("## ", "# #", "###"), Some((0, 0)), Some((2, 5)))
+        );
+        assert_eq!(
+            drawn(&realized(x, None, &["en-bind-cut"]).expect("drawn")),
+            (boxed("## ", "# #", "###"), Some((0, 5)), None)
+        );
+        let bound_and_extended = (boxed(" ## ", " # #", "####"), Some((0, 0)), Some((3, 5)));
+        for tokens in [["en-ext-1", "ex-bind-cut"], ["ex-bind-cut", "en-ext-1"]] {
+            assert_eq!(
+                drawn(&realized(b, x, &tokens).expect("drawn")),
+                bound_and_extended,
+                "{tokens:?}"
+            );
+        }
+        let bound_and_trimmed = realized(b, x, &["en-trim-1", "ex-bind-cut"]).expect("drawn");
+        assert_eq!(
+            drawn(&bound_and_trimmed),
+            (boxed("## ", "# #", " ##"), Some((0, 0)), Some((2, 5)))
+        );
+        assert_eq!(
+            drawn(&realized(b, x, &["en-bind-cut", "ex-bind-cut"]).expect("drawn")),
+            drawn(&realized(b, x, &["ex-bind-cut"]).expect("drawn"))
+        );
+        assert_eq!(
+            realized(b, x, &["en-bind-open", "ex-bind-cut"]),
+            Err("adjustments 'en-bind-open' and 'ex-bind-cut' on CellId(rune='qsMay', stance='loop', entry='baseline', exit='x-height', adjustments=('en-bind-open', 'ex-bind-cut')) bind two drawings, and a cell draws one: narrow one of the two records' `when:`, or have both bind one bitmap, since a `cells:` row does not override a policy record's `bind:`".to_owned())
         );
         assert_eq!(
             drawn(&realized(b, None, &["locked"]).expect("drawn")).1,

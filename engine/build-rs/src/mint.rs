@@ -456,6 +456,50 @@ mod tests {
         );
     }
 
+    /// A record redraws its own stance's cells alone: with a record for each of a rune's two stances each cell takes its own stance's, and with one record the other stance's cell has no copy.
+    #[test]
+    fn a_cosmetic_record_redraws_its_own_stance() {
+        let index = crate::fixture::index();
+        let drawn = |stance: &str, row: &str| CosmeticRecord {
+            feature: "ss06".to_owned(),
+            stance: stance.to_owned(),
+            bitmap: vec![row.to_owned()],
+            y_offset: 0,
+        };
+        let cells: Records = ["loop", "flat"]
+            .iter()
+            .map(|stance| {
+                (
+                    make_cell("qsMay", stance, None, None),
+                    plain(&format!("qsMay.{stance}"), &["###"]),
+                )
+            })
+            .collect();
+        let copied = |records: Vec<CosmeticRecord>| -> Vec<(String, String)> {
+            let extras = Extras {
+                cosmetic: vec![("qsMay".to_owned(), records)],
+                ..Extras::default()
+            };
+            mint_cosmetic(View::new(&index), &extras, &cells)
+                .0
+                .into_iter()
+                .map(|(_, record)| (record.name, record.bitmap.concat()))
+                .collect()
+        };
+        let named = |name: &str, row: &str| (name.to_owned(), row.to_owned());
+        assert_eq!(
+            copied(vec![drawn("loop", "#  "), drawn("flat", "  #")]),
+            [
+                named("qsMay.flat.ss06", "  #"),
+                named("qsMay.loop.ss06", "#  ")
+            ]
+        );
+        assert_eq!(
+            copied(vec![drawn("flat", "  #")]),
+            [named("qsMay.flat.ss06", "  #")]
+        );
+    }
+
     /// A variation sequence names a settled cell's own glyph, and draws a stance with no unjoined cell by its base drawing, under the cell's label with no anchor; a selector for another font and a rune the spec does not model mint nothing.
     #[test]
     fn a_variation_sequence_names_a_settled_cell_or_draws_its_base() {

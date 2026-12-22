@@ -1,13 +1,13 @@
 """Defect-gate tests over the fixture spec, with small duck-typed stand-ins for the decision and join tables."""
 
 import textwrap
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pytest
 
 from engine.pipeline import defects, geometry, surface
 from engine.pipeline.fixtures import mini_spec
-from engine.pipeline.model import CellId, CellPlan, GlyphRecord
+from engine.pipeline.model import Bitmap, CellId, CellPlan, CosmeticRecord, FeatureInfo, GlyphRecord
 from engine.test_spec_load import load_tmp_spec
 
 
@@ -361,6 +361,60 @@ class TestKernedContact:
 
         assert errors(-2) == []
         assert errors(-4) == ["contact:l:r:overlap:kern-4"]
+
+    def test_a_cosmetic_copy_is_checked_in_its_cell_s_place(self, spec):
+        """The copies' bars reach both edges of cells whose own bars stand clear of each other, so the kern that leaves the cells apart puts the copies' ink into it. The review server's check of the breaks an edit moves finds the same."""
+        left_cell, right_cell, _glyphs = self._pair()
+        glyphs = {
+            left_cell: GlyphRecord(name="l", bitmap=("#  ",), y_offset=0),
+            right_cell: GlyphRecord(name="r", bitmap=("  #",), y_offset=0),
+        }
+        registry = replace(
+            spec.registry,
+            features={**spec.registry.features, "ss06": FeatureInfo(kind="taste", overlay="cosmetic")},
+        )
+        runes = dict(spec.runes)
+        for cell in glyphs:
+            drawn = CosmeticRecord(cell.rune, "ss06", cell.stance, Bitmap(("###",), 0))
+            runes[cell.rune] = replace(runes[cell.rune], cosmetic=(drawn,))
+        redrawn = replace(spec, registry=registry, runes=runes)
+        expected = {
+            -2: ["contact:l.ss06:r.ss06:overlap:kern-2"],
+            -4: [
+                "contact:l.ss06:r:overlap:kern-4",
+                "contact:l:r.ss06:overlap:kern-4",
+                "contact:l.ss06:r.ss06:overlap:kern-4",
+            ],
+        }
+        for value, signatures in expected.items():
+            kern = {(left_cell, right_cell): value}
+            for one, wanted in ((spec, []), (redrawn, signatures)):
+                report = defects.run_gates(one, _tables(rules=[_cite_all_policy(one)]), glyphs, kern=kern)
+                moved = defects.check_kerned_breaks(
+                    frozenset(), glyphs, kern, defects.cosmetic_glyphs(one, glyphs)
+                )
+                assert [d.signature for d in report.errors if d.code == "E-CONTACT"] == wanted
+                assert [d.signature for d in moved.errors] == wanted
+
+    def test_a_signature_that_matches_no_finding_is_listed_and_is_no_error(self, spec):
+        left_cell, right_cell, glyphs = self._pair()
+        found = "contact:l:r:overlap:kern-2"
+
+        def gated(*allow):
+            return defects.run_gates(
+                spec,
+                _tables(rules=[_cite_all_policy(spec)]),
+                glyphs,
+                allow=frozenset(allow),
+                kern={(left_cell, right_cell): -2},
+            )
+
+        report = gated("contact:z:z:overlap", found, "contact:a:a:overlap")
+        assert report.unmatched_allows == ["contact:a:a:overlap", "contact:z:z:overlap"]
+        assert report.notes[1:] == ["2 of 3 allow-list signatures match no finding"]
+        assert not report.errors and not report.flags
+        for clean in (gated(), gated(found)):
+            assert clean.unmatched_allows == [] and len(clean.notes) == 1
 
 
 class TestDeadPolicy:

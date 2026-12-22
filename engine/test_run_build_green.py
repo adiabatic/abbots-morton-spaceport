@@ -1591,6 +1591,7 @@ class TestGatesOnly:
             "defect_flags": ["W-CONTACT qsAh~qsBay: grazes"],
             "unused_records": ["qsAh", "qsZoo"],
             "waiting_on_absent_family": ["qsNo"],
+            "unmatched_allows": ["contact:qsAh:qsBay:y1"],
             "notes": ["blessed one signature"],
         }
         ran = self._reuse(monkeypatch, {})
@@ -1613,6 +1614,7 @@ class TestGatesOnly:
             "defect_flags": ["W-CONTACT qsAh~qsBay: grazes"],
             "unused_records": ["qsAh", "qsZoo"],
             "waiting_on_absent_family": ["qsNo"],
+            "unmatched_allows": ["contact:qsAh:qsBay:y1"],
         }
         summary = tmp_path / "pipeline_summary.json"
         os.utime(summary, ns=(LONG_AGO_NS, LONG_AGO_NS))
@@ -1937,6 +1939,8 @@ class TestKernOnly:
                 raise error
             summary = {
                 "defect_errors": [],
+                "unmatched_allows": ["contact:qsAh:qsBay:y1"],
+                "notes": ["1 of 1 allow-list signatures match no finding"],
                 "font": str(out_dir / "Senior-Regular.otf"),
                 "bold_font": str(out_dir / run_build.BOLD_FONT),
             }
@@ -2039,8 +2043,9 @@ class TestKernOnly:
         assert record is not None and record["fingerprint"] == "fp-prior"
 
     def test_a_passing_chain_replaces_the_build_s_files_and_carries_the_record_forward(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, tmp_path, capsys
     ):
+        """The published summary lists the allow-list signatures no finding matched and passes; what the run prints of it holds their count and not the list."""
         out, files, store = self._world(monkeypatch, tmp_path)
         record_bytes = (out / fingerprint.STAGE_A_FILENAME).read_bytes()
         ran: list = []
@@ -2053,6 +2058,10 @@ class TestKernOnly:
         published = json.loads(files["pipeline"].read_text())
         assert published["font"] == str(out / "Senior-Regular.otf")
         assert published["bold_font"] == str(out / run_build.BOLD_FONT)
+        assert published["unmatched_allows"] == ["contact:qsAh:qsBay:y1"]
+        printed = capsys.readouterr().out
+        assert "1 of 1 allow-list signatures match no finding" in printed
+        assert "contact:qsAh:qsBay:y1" not in printed
         report = (out / run_build.after_tables_exec.READBACK_SUMMARY).read_text()
         assert report == self._report(out / "Senior-Regular.otf")
         assert (out / fingerprint.STAGE_A_FILENAME).read_bytes() == record_bytes

@@ -19,9 +19,11 @@ import pytest
 from engine.pipeline import kern, kern_inventory, kernel_exec, spec_load
 from engine.review import kern_routes, store_lock
 from engine.test_kern import (
+    LIGATURE_BARE,
     LIGATURE_FULL,
     NO_FLIPPED,
     NO_LOOP,
+    REGISTRY,
     TEA_FULL,
     TEA_HALF,
     UTTER,
@@ -574,6 +576,33 @@ class TestTheWrites:
         assert [issue[0] for issue in reply["issues"]] == [code] and says in reply["issues"][0][1]
         assert str(tmp_path / "runes") + "/qsNo.yaml" in reply["issues"][0][1] or code == "E-CONTACT"
         assert block(tree) == "" and not tree.routes.journal.path.exists()
+
+    def test_an_edit_that_overlaps_a_cosmetic_copy_alone_is_refused(self, tmp_path):
+        """·Day+Utter's bare stance has its ink at the left of a wide drawing, so a deep kern leaves it clear of ·Tea; its cosmetic copy fills the drawing, so the same kern overlaps it under the set."""
+        rows = {"default": [(LIGATURE_BARE, TEA_FULL, "break")]}
+        pair = ("qsDay_qsUtter[bare]", "qsTea[full]")
+        for name, cosmetic in (("plain", False), ("redrawn", True)):
+            (tmp_path / name).mkdir()
+            tree = Tree(tmp_path / name, rows=rows)
+            if cosmetic:
+                tree.routes.registry.write_text(
+                    REGISTRY.replace(
+                        "features:\n",
+                        "features:\n  ss06: {kind: taste, description: test cosmetic, overlay: cosmetic}\n",
+                    )
+                )
+                rune = tree.routes.runes_dir / "qsDay_qsUtter.yaml"
+                drawing = json.dumps(["####"] * 6)
+                rune.write_text(
+                    f"{rune.read_text()}cosmetic:\n- {{feature: ss06, stance: bare, bitmap: {drawing}}}\n"
+                )
+            status, reply = facing(tree, pair, -3)
+            if not cosmetic:
+                assert (status, list(live(reply).values())) == (200, [-3])
+                continue
+            assert (status, reply["status"]) == (422, "refused")
+            assert [issue[0] for issue in reply["issues"]] == ["E-CONTACT"]
+            assert "contact:qsDay_qsUtter.bare.ss06:qsTea.full:overlap:kern-3" in reply["issues"][0][1]
 
     def test_a_blessed_contact_is_written(self, tmp_path):
         tree = Tree(tmp_path)

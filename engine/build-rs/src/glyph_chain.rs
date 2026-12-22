@@ -25,7 +25,7 @@
 //!
 //! - `kern_tsv`, `kern.tsv`, and `kern_classes`, `kern-classes.json` ([`crate::kern_stage`]);
 //! - `glyph_facts`, `Senior.glyph-facts.json` ([`crate::glyph_facts`]), whose check against the compiled font's glyph order is the compile's;
-//! - `summary`, the fields of `pipeline_summary.json` the chain's first half decides, in that file's key order, indented by two spaces with a trailing newline as `run_build` writes the file: `configs`, `rules_per_config` (each configuration's rule count), `settled_cell_glyphs`, `total_glyphs` (every minted glyph, distinct by cell: the settled cells, the raw glyphs and copies, the cosmetic copies, the variation glyphs and the namer dot's), `kern_facing_pairs`, the defect fields (`defect_errors`, `defect_flags`, `unused_records`, `waiting_on_absent_family`, `notes`) and `variation_sequences`. The file's other fields (`gsub_rule_count`, `kern_rules`, `font`, `bold_font`) come from emission and the compile;
+//! - `summary`, the fields of `pipeline_summary.json` the chain's first half decides, in that file's key order, indented by two spaces with a trailing newline as `run_build` writes the file: `configs`, `rules_per_config` (each configuration's rule count), `settled_cell_glyphs`, `total_glyphs` (every minted glyph, distinct by cell: the settled cells, the raw glyphs and copies, the cosmetic copies, the variation glyphs and the namer dot's), `kern_facing_pairs`, the defect fields (`defect_errors`, `defect_flags`, `unused_records`, `waiting_on_absent_family`, `unmatched_allows`, `notes`) and `variation_sequences`. The file's other fields (`gsub_rule_count`, `kern_rules`, `font`, `bold_font`) come from emission and the compile;
 //! - with an emission the request asks for that does not refuse, each emitted text the emission's `outputs` names a path for, in [`crate::emit::EMITTED`]'s order;
 //! - with a compile the request asks for that does not refuse, Regular, Bold and the feature file, as [`crate::compile::write_files`] writes a compile's files, replacing every one of them or none.
 //!
@@ -49,7 +49,7 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 use ams_kernel::fold::JoinTable;
-use ams_kernel::hash::HashSet;
+use ams_kernel::hash::{HashMap, HashSet};
 use ams_kernel::index::SpecIndex;
 use ams_kernel::kern_input::{GlyphRecord, KernPayload};
 use serde_json::{Map, Value};
@@ -716,7 +716,7 @@ fn summary_json(tables: &[Table], minted: &Minted, facing_pairs: usize, report: 
     ] {
         every.extend(records.iter().map(|(cell, _)| cell));
     }
-    let [errors, flags, unused, waiting, notes] = defects::summary_lines(report);
+    let [errors, flags, unused, waiting, unmatched, notes] = defects::summary_lines(report);
     let lines = |lines: Vec<String>| Json::List(lines.into_iter().map(Json::Str).collect());
     Json::Object(vec![
         (
@@ -742,6 +742,7 @@ fn summary_json(tables: &[Table], minted: &Minted, facing_pairs: usize, report: 
         ("defect_flags".to_owned(), lines(flags)),
         ("unused_records".to_owned(), lines(unused)),
         ("waiting_on_absent_family".to_owned(), lines(waiting)),
+        ("unmatched_allows".to_owned(), lines(unmatched)),
         ("notes".to_owned(), lines(notes)),
         (
             "variation_sequences".to_owned(),
@@ -913,6 +914,16 @@ pub fn stages(
     {
         extra_records.push((cell.clone(), glyph.record.clone()));
     }
+    let copies: HashMap<&str, &GlyphRecord> = minted
+        .cosmetic
+        .iter()
+        .map(|(_, record)| (record.name.as_str(), record))
+        .collect();
+    let cosmetic: Vec<(&Cell, &GlyphRecord)> = minted
+        .cosmetic_sources
+        .iter()
+        .map(|(copy, source)| (source, copies[copy.as_str()]))
+        .collect();
     let report = defects::run_gates(
         view,
         &Inputs {
@@ -923,6 +934,7 @@ pub fn stages(
             kern_cells: &resolved.cells,
             member_values: &resolved.member_values,
             extra_records: &extra_records,
+            cosmetic: &cosmetic,
         },
     )?;
     timings.record("defect_gates", gating);

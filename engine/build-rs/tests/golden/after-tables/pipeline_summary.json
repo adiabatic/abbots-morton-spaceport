@@ -207,6 +207,7 @@
     "qsPea.full.entries.baseline.scope (partners: qsAwe, qsEt)",
     "qsSee.straightest.exits.baseline.scope (partners: qsOoze)"
   ],
+  "unmatched_allows": [],
   "notes": [
     "gates ran over 117 glyphs and 2 configurations; 159 errors, 0 flags, 0 blessed"
   ],

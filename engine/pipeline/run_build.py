@@ -1633,6 +1633,11 @@ def tables_inputs() -> str:
     return inputs
 
 
+def _printed_summary(summary: Mapping) -> dict:
+    """The `pipeline_summary.json` a run prints: the file's fields but `unmatched_allows`, which lists every allow-list signature no finding matched and which `notes` counts."""
+    return {key: value for key, value in summary.items() if key != "unmatched_allows"}
+
+
 def full_run(
     *,
     started: float,
@@ -1689,7 +1694,7 @@ def full_run(
             reuse=reuse,
         )
         console.timing("run_total", time.perf_counter() - start, rss_token(process_peak_rss_bytes()))
-        console.say(json.dumps(summary, indent=2))
+        console.say(json.dumps(_printed_summary(summary), indent=2))
         defect_failure = _defect_gate_failure(summary)
         if defect_failure is not None:
             raise SystemExit(defect_failure)
@@ -1865,7 +1870,7 @@ def kern_only_run(*, started: float) -> None:
 
     The glyph chain runs into `kern_only_staging()`, a directory of this pass's own, and its files replace the build's only once read-back and the kern inventory's position check have passed (`_publish_kern_only`). So a kern error, an emission or compile error, a read-back divergence, a sidecar that does not cover the font, or any other refusal of the build crate's (`after_tables_exec.REFUSED`), or an inventory the position check refuses, is recorded red, with a message and no traceback, and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. The run_build key is taken before the pass reads anything it covers and again under the lock the pass publishes under (`kern_only_publication`), and when it has moved, the staged font may be of neither state of the sources, so the pass publishes nothing and stops red, naming what moved; it does the same when the Stage A record no longer stands, as when a full build has begun meanwhile. Neither stop says anything against a green, so its red is recorded as `OVERTAKEN_STATUS` and leaves the record, the marked one the pass was restoring included: after a moved kern line the next pass is a kern-only rebuild again. An input edited and put back between the two looks is not seen.
 
-    The defect gates' findings do not hold the publish back: a kern edit that makes two letters touch is published with its red, as a full build leaves the font its gates reject, so whoever is kerning can look at it. The publish marks the green record first, so no later pass takes the rejected font for the last green build's: with the edit reverted the next cycle plans a kern-only rebuild, which puts that build's font back. Once published, the gate is evaluated over the new summary and the standing Manual-pin summary; run_build's green is recorded only when no input but kern lines and font-data lines moved since the last green, or none did and the pass replaced files (`artifact_cycle.kern_only_rebuild`), and otherwise the pass says which input kept it from recording one. It lives here, inside the tables' stamp like `full_run`, because it writes build artifacts.
+    The defect gates' findings do not hold the publish back: a kern edit that makes two letters overlap is published with its red, as a full build leaves the font its gates reject, so whoever is kerning can look at it. Letters a kern only brings to touch, side by side with no shared pixel, are no finding (`defects.py`), so they turn nothing red. The publish marks the green record first, so no later pass takes the rejected font for the last green build's: with the edit reverted the next cycle plans a kern-only rebuild, which puts that build's font back. Once published, the gate is evaluated over the new summary and the standing Manual-pin summary; run_build's green is recorded only when no input but kern lines and font-data lines moved since the last green, or none did and the pass replaced files (`artifact_cycle.kern_only_rebuild`), and otherwise the pass says which input kept it from recording one. It lives here, inside the tables' stamp like `full_run`, because it writes build artifacts.
     """
     from engine.pipeline import run_build_gates
     from engine.tools.artifact_cycle import (
@@ -1967,7 +1972,7 @@ def kern_only_run(*, started: float) -> None:
             )
         summary = _publish_kern_only(staging, staged)
         console.timing("run_total", time.perf_counter() - start, rss_token(process_peak_rss_bytes()))
-        console.say(json.dumps(summary, indent=2))
+        console.say(json.dumps(_printed_summary(summary), indent=2))
         gate = evaluate_run_build_gate(summary, prior_pins)
         run_build_gates._record_cli_check(gate, started)
         if not gate.ok:

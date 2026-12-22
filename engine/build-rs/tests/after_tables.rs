@@ -419,6 +419,7 @@ fn a_run_writes_what_the_three_processes_write_in_the_build_s_order() {
             "defect_flags",
             "unused_records",
             "waiting_on_absent_family",
+            "unmatched_allows",
             "notes",
             "variation_sequences",
             "font",

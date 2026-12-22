@@ -13,7 +13,7 @@ Lookups are defined in the order they must apply, because definition order fixes
 
 The rules are read by duck typing against `table.Rule`: `input_glyph`, `backtrack`, `look1` to `look4` (tuples of glyph labels or None), `outcome`, `joint`, and `provenance`. `look3` and `look4` are read with `getattr`, so tables without them still work. A live `look3` compiles to a third lookahead class after `look2`, the raw third slot a depth-3 record reads, and a live `look4` to a fourth. The rule lists of all configurations in `tables_by_config` are folded into one by exact-duplicate union, after each configuration's raw labels are renamed to its marker copies (`model.raw_rename_map`). Two rules with the same window key and different outcomes raise EmitError.
 
-Before returning, `emit_gsub` asserts that no locked copy or ZWNJ lock output appears in a raw lookahead class, that every glyph a rule names is in the planned glyph set, that the only `ignore sub` rows are the namer-dot lookup's ZWNJ guard and mid-word row and the generated late-formation guard rows, and that every emitted row and every table rule are matched to each other (`_assert_fold_sources`). It also asserts that no settlement rule can match across a ZWNJ under HarfBuzz's skip (`_assert_no_match_across_zwnj`): every rule's input is a lock input or a lock output, every lookahead member is a boundary glyph or a lock input, a rule whose input is a lock output has no backtrack unless it names `uni200C`, and every class that names `space` or `periodcentered` names `uni200C` too.
+Before returning, `emit_gsub` asserts that no locked copy or ZWNJ lock output appears in a raw lookahead class, that every glyph a rule names is in the planned glyph set, that the only `ignore sub` rows are the namer-dot lookup's ZWNJ guard and mid-word row and the generated late-formation guard rows, and that every emitted row and every table rule are matched to each other (`_assert_fold_sources`). It also asserts that no settlement rule can match across a ZWNJ under HarfBuzz's skip (`_assert_no_match_across_zwnj`): every rule's input is a lock input or a lock output, every lookahead member is a boundary glyph or a lock input, a rule whose input is a lock output has no backtrack unless it names `uni200C`, and every class that names `space` or `periodcentered` names `uni200C` too. No rule sets a lookahead slot past a free one (`_assert_no_lookahead_gap`), no guarded ligature starts inside a plain one's sequence, or inside a guarded one where that one's guard blocks it, and no ligature's sequence takes a ligature (`_check_formation_order`), and no guarded sequence begins another ligature's (`_refuse_a_shared_longer_ligature`).
 
 Besides the FEA text, the plan holds a structured copy of every stage: the ss10 input map, the guarded formation rows and plain ligatures, the per-feature marker substitutions, the settlement rows, the namer-dot stage and its mid-word class, the calt lookup order, and the cosmetic substitutions. Each structured row is recorded where its FEA line is appended, so the two are always in the same order. Read-back checks the compiled font against the crate's copy of it (engine/build-rs/src/readback.rs). Nothing is parsed back out of the FEA text.
 
@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+from typing import Collection, Iterable, Mapping
 
 from engine.pipeline import kernel_exec
 from engine.pipeline.model import (
@@ -278,6 +278,39 @@ def _refuse_a_shared_longer_ligature(
                 raise EmitError(
                     f"the guarded formation of {short} ({' '.join(shorter)}) begins the plain one of {long} ({' '.join(longer)}): the guarded lookup runs first, so {short} would form where settlement forms {long} — inexpressible in the pre-marker formation lookup"
                 )
+
+
+def _check_formation_order(
+    spec: ResolvedSpec, plain: Iterable[tuple[tuple[str, ...], str]], guarded: Collection[FormationRow]
+) -> None:
+    """Raise EmitError for ligatures whose formation the font's two lookups cannot make as settlement does, reading the text from the left and forming the longest ligature that its guard allows at each letter. The guarded lookup runs over the whole text before the plain one, so a guarded ligature that starts inside a plain one's sequence takes its letters first; one that starts at the plain one's first letter is `_refuse_a_shared_longer_ligature`'s to refuse, or parts from it. A guard's `ignore sub` row takes the letters it matches, as a row that forms a ligature does, so the guarded lookup never tries a ligature that starts inside a blocked one: a guarded ligature is refused wherever it can start inside a guarded one, itself among them, at letters the other's guard blocks, whether or not its own guard then blocks it too. A sequence that takes a ligature forms from an earlier formation's output, which settlement never reads: it forms the text's own letters."""
+    for name, rune in spec.runes.items():
+        for part in rune.sequence or ():
+            if part in spec.runes and spec.runes[part].sequence:
+                raise EmitError(
+                    f"the formation of {name} takes {part}, which is itself a ligature, and settlement forms a ligature from the text's letters alone: spell {name}'s sequence in letters"
+                )
+    formed = list(dict.fromkeys((row.sequence, row.ligature) for row in guarded if row.ligature is not None))
+    names = dict(formed)
+    for row in guarded:
+        if row.ligature is not None:
+            continue
+        name = names.get(row.sequence, "_".join(row.sequence))
+        window = [frozenset({part}) for part in row.sequence] + list(row.lookahead)
+        for start in range(1, len(row.sequence)):
+            for other_sequence, other in formed:
+                if all(letter in members for letter, members in zip(other_sequence, window[start:])):
+                    raise EmitError(
+                        f"the guard of {name} ({' '.join(row.sequence)}) blocks it where {other} ({' '.join(other_sequence)}) starts at the {row.sequence[start]} inside it: the row that blocks {name} takes its letters, so the font never tries {other} there, where settlement can form it — inexpressible in the pre-marker formation lookup"
+                    )
+    for sequence, name in plain:
+        for other_sequence, other in formed:
+            for start in range(1, len(sequence)):
+                shared = min(len(other_sequence), len(sequence) - start)
+                if sequence[start : start + shared] == other_sequence[:shared]:
+                    raise EmitError(
+                        f"the guarded formation of {other} ({' '.join(other_sequence)}) starts at {sequence[start]} inside the plain formation of {name} ({' '.join(sequence)}): the font forms every guarded ligature before any plain one, so it would form {other} where settlement forms {name} — inexpressible in the pre-marker formation lookups"
+                    )
 
 
 def _lock_input_members(spec: ResolvedSpec) -> list[str]:
@@ -650,6 +683,17 @@ def _rule_label(rule) -> str:
     return f"{rule.input_glyph} -> {rule.outcome}" + (f" (from {sources})" if sources else "")
 
 
+def _assert_no_lookahead_gap(rules: Iterable) -> None:
+    """Raise EmitError for a rule that sets a lookahead slot past one it leaves free. A rule's line lists the classes of its set slots one after another, so the font would read the class past the gap one letter too early."""
+    for rule in rules:
+        look = (rule.look1, rule.look2, getattr(rule, "look3", None), getattr(rule, "look4", None))
+        for free in range(1, len(look)):
+            if look[free] and not look[free - 1]:
+                raise EmitError(
+                    f"settlement rule {_rule_label(rule)}: its lookahead slot {free + 1} is set and slot {free} is free, and the font's rule lists its set slots one after another, so it would read slot {free + 1}'s class at slot {free} — a fault in the crate's enumeration or its fold, not in a rune"
+                )
+
+
 _LOCK_CLASS_FAULT = "the ZWNJ lock's input class is every rune and every marker copy (`_lock_input_members`), so this is a fault in the emitter or the crate, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither"
 
 
@@ -754,6 +798,7 @@ def emit_gsub(
     formation_guarded, formation_plain, formation_ignores, guarded_rows, plain_pairs = _formation_lines(
         spec, registry, guard_verdicts
     )
+    _check_formation_order(spec, plain_pairs, guarded_rows)
     grouped_rules = _ordered_settle_rules(rules, marker_names)
     outcome_lookups, outcome_blocks = _settle_outcome_lookups(grouped_rules)
     settle_lines = _settle_lines(grouped_rules, registry, outcome_lookups)
@@ -875,6 +920,7 @@ def emit_gsub(
     _assert_fold_sources(grouped_rules, tables_by_config)
     _assert_invariants(rules, frozenset(named_glyphs), fea, locked_set, allowed_ignores)
     _assert_no_match_across_zwnj(grouped_rules, frozenset(lock_inputs), locked_set)
+    _assert_no_lookahead_gap(grouped_rules)
 
     return GsubPlan(
         fea_text=fea,

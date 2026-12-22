@@ -9,11 +9,11 @@
 //! - **E-UNREALIZED**: a join must close, its two strokes meeting with no blank pixel between them and no overlap. The junction gap ([`crate::geometry::junction_gap`]) at the junction's height must be 0. Signature `unrealized:<left glyph>:<right glyph>:<height>`; message `<left cell> -> <right cell> at <height>: gap <gap>, want 0`, or `<left cell> -> <right cell>: <why>` when the gap cannot be read. An error.
 //! - **E-EXTENSION-BAND**, for a positive extension: the pixels a junction carries come from extend records, each authored with the band of lengths it allows, and a join row does not say which record applied, so the check is against every band that could have. Every extend record of the left rune whose `exit` is the height and of the right rune whose `entry` is, gives a band, its `ok` or `(by, by)`. With no band the finding is `band:<left cell>:<right cell>:<height>`, `<left cell> -> <right cell>: junction carries extension <n> but neither rune declares an extend at that side and height`, an error; with an extension outside every band it is `band:<left cell>:<right cell>:<height>:<n>`, `<left cell> -> <right cell>: extension <n> outside every authored band <bands>`, an error below every band's low end and otherwise a flag. `<bands>` is every band, a repeated one included, sorted ascending and written `[(low, high), …]`, as `[(1, 1), (2, 3)]`.
 //!
-//! **E-CONTACT**: two glyphs the font sets side by side must not share ink, which would merge them, and two joined glyphs must touch only at their junction row. It overlays the row's two glyphs ([`crate::geometry::ink_cells`]). A join places the right glyph's entry anchor on the left's exit anchor; a break places it at the left glyph's compiled advance (its `advance_width`, or its drawing's width plus 2 less the Senior tightening's pixel) plus the kern stage's value for the pair. Shared ink is `contact:<left glyph>:<right glyph>:overlap`, with `:kern<value>` (signed) after it for a kerned break, message `<left glyph> + <right glyph>: ink overlap at <the first four shared pixels>`. On a join, each row other than the junction's where the left glyph's ink sits directly left of the right glyph's is `contact:<left glyph>:<right glyph>:y<row>`, `<left glyph> + <right glyph>: off-anchor ink contact at y=<row> (junction is y=<junction>)`, in ascending row order. Errors. After the rows, every break the kern stage moves that no join row checked, in the order of the two cells' `repr`s, is overlaid the same way, its records from the settled cells or else from the kern stage's realized overlay sources and kern glyphs.
+//! **E-CONTACT**: two glyphs the font sets side by side must not share ink, which would merge them, and two joined glyphs must touch only at their junction row. It overlays the row's two glyphs ([`crate::geometry::ink_cells`]). A join places the right glyph's entry anchor on the left's exit anchor; a break places it at the left glyph's compiled advance (its `advance_width`, or its drawing's width plus 2 less the Senior tightening's pixel) plus the kern stage's value for the pair. Shared ink is `contact:<left glyph>:<right glyph>:overlap`, with `:kern<value>` (signed) after it for a kerned break, message `<left glyph> + <right glyph>: ink overlap at <the first four shared pixels>`. On a join, each row other than the junction's where the left glyph's ink sits directly left of the right glyph's is `contact:<left glyph>:<right glyph>:y<row>`, `<left glyph> + <right glyph>: off-anchor ink contact at y=<row> (junction is y=<junction>)`, in ascending row order. Errors. After the rows, every break the kern stage moves that no join row checked, in the order of the two cells' `repr`s, is overlaid the same way, its records from the settled cells or else from the kern stage's realized overlay sources and kern glyphs. A cosmetic copy ([`crate::mint`]) takes its cell's place in the font under its set and kerns as its cell does, so last, for each break the kern stage moves whose left or right cell has a copy, in the same order, the copies are overlaid at the break's value: the left copy with the right glyph, the left glyph with the right copy, and the two copies, those of them there are, each under the copy's name.
 //!
 //! **Dead policy** reports no defect: it lists the records and unlocks no settlement fired, so a stale one is found, telling apart those that only wait for a letter the alphabet lacks. A record is exercised when its provenance (`file:path`) is cited: by a table's cited provenance or by one of its rules' provenance. For each rune in order, its refuse, prefer, extend, contract and resolve records, then for each stance its scoped entry rows, its scoped exit rows and its unlocks: an unexercised record or unlock whose `when:` has a family-constrained condition (left, right and each `then:` hop; a condition's families are its `family` and the members of each `class` it names, a registry predicate class or else the rune's own group) naming no modeled rune waits on an absent family, `<label> (partners: <the unmodeled families of those conditions, sorted, joined by ", ">)`; any other is unused, `<label>`. A record's label is its provenance, or `<rune>.policy.<kind>` without one; an unlock's its provenance or `<rune>.<stance>.unlocks.<feature>`. A scoped row whose provenance is not cited, labeled `<rune>.<stance>.<entries|exits>.<height>.scope`, waits on an absent family when every one of its conditions names families and none a modeled one, and is otherwise unused unless its label is cited.
 //!
-//! **The summary's fields**, the `pipeline_summary.json` fields the gates own, which a `--gates-only` pass rewrites alone (`run_build_gates.run_gates_only`): the errors and the flags each as `<code> <signature>: <message>` in report order, the unused records and the records waiting on an absent family sorted, and one note, `gates ran over <glyphs> glyphs and <configurations> configurations; <errors> errors, <flags> flags, <blessed> blessed`.
+//! **The summary's fields**, the `pipeline_summary.json` fields the gates own, which a `--gates-only` pass rewrites alone (`run_build_gates.run_gates_only`): the errors and the flags each as `<code> <signature>: <message>` in report order, the unused records and the records waiting on an absent family sorted, the allow-list's signatures no finding matched sorted (`unmatched_allows`), and the notes: `gates ran over <glyphs> glyphs and <configurations> configurations; <errors> errors, <flags> flags, <blessed> blessed`, and, when any signature went unmatched, `<unmatched> of <signatures> allow-list signatures match no finding`. An unmatched signature is never an error: its finding may have gone with an edit to a drawing, or its letters may be outside a narrowed alphabet. It is listed because a later edit that draws the finding again would be blessed unread.
 
 use std::collections::BTreeSet;
 
@@ -44,6 +44,7 @@ pub struct Report {
     pub blessed: Vec<Defect>,
     pub waiting_on_absent_family: Vec<String>,
     pub unused_records: Vec<String>,
+    pub unmatched_allows: Vec<String>,
     pub notes: Vec<String>,
 }
 
@@ -59,7 +60,7 @@ impl Report {
     }
 }
 
-/// What the gates read beside the spec: the tables and their join tables, the settled cells' glyphs, the allow-list, the kern stage's member values over `kern_cells` (`(left, right)` as indexes into it) and the records of the cells such a break names that are not settled cells.
+/// What the gates read beside the spec: the tables and their join tables, the settled cells' glyphs, the allow-list, the kern stage's member values over `kern_cells` (`(left, right)` as indexes into it), the records of the cells such a break names that are not settled cells, and each cosmetic copy beside the settled cell it redraws.
 pub struct Inputs<'a> {
     pub tables: &'a [Table],
     pub joins: &'a [JoinTable],
@@ -68,6 +69,7 @@ pub struct Inputs<'a> {
     pub kern_cells: &'a [Cell],
     pub member_values: &'a [((usize, usize), i64)],
     pub extra_records: &'a [(Cell, GlyphRecord)],
+    pub cosmetic: &'a [(&'a Cell, &'a GlyphRecord)],
 }
 
 /// Runs every gate, as the module docstring says.
@@ -86,6 +88,26 @@ pub fn run_gates(view: View<'_>, inputs: &Inputs<'_>) -> Result<Report, String> 
         report.flags.len(),
         report.blessed.len()
     ));
+    let matched: HashSet<&str> = report
+        .blessed
+        .iter()
+        .map(|defect| defect.signature.as_str())
+        .collect();
+    let mut unmatched: Vec<String> = inputs
+        .allow
+        .iter()
+        .filter(|signature| !matched.contains(signature.as_str()))
+        .cloned()
+        .collect();
+    unmatched.sort();
+    if !unmatched.is_empty() {
+        report.notes.push(format!(
+            "{} of {} allow-list signatures match no finding",
+            unmatched.len(),
+            inputs.allow.len()
+        ));
+    }
+    report.unmatched_allows = unmatched;
     Ok(report)
 }
 
@@ -355,6 +377,33 @@ fn check_joins(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Resu
     for (_, _, left, right, value) in pending {
         if let (Some(left), Some(right)) = (records.get(left), records.get(right)) {
             check_contact(report, inputs.allow, left, right, None, value);
+        }
+    }
+    let copies: HashMap<&Cell, &GlyphRecord> = inputs.cosmetic.iter().copied().collect();
+    let mut redrawn: Vec<(String, String, &Cell, &Cell, i64)> = kern
+        .iter()
+        .map(|((left, right), value)| {
+            (
+                &inputs.kern_cells[*left],
+                &inputs.kern_cells[*right],
+                *value,
+            )
+        })
+        .filter(|(left, right, _)| copies.contains_key(left) || copies.contains_key(right))
+        .map(|(left, right, value)| (repr_cell(left), repr_cell(right), left, right, value))
+        .collect();
+    redrawn.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    for (_, _, left, right, value) in redrawn {
+        let (left_copy, right_copy) = (copies.get(left).copied(), copies.get(right).copied());
+        let (left, right) = (records.get(left).copied(), records.get(right).copied());
+        for (left, right) in [
+            (left_copy, right),
+            (left, right_copy),
+            (left_copy, right_copy),
+        ] {
+            if let (Some(left), Some(right)) = (left, right) {
+                check_contact(report, inputs.allow, left, right, None, value);
+            }
         }
     }
     Ok(())
@@ -698,8 +747,8 @@ fn check_dead_policy(view: View<'_>, report: &mut Report, tables: &[Table]) {
     }
 }
 
-/// The summary's defect fields, as the module docstring says: the errors, the flags, the unused records, the records waiting on an absent family, and the notes.
-pub fn summary_lines(report: &Report) -> [Vec<String>; 5] {
+/// The summary's defect fields, as the module docstring says: the errors, the flags, the unused records, the records waiting on an absent family, the allow-list's unmatched signatures, and the notes.
+pub fn summary_lines(report: &Report) -> [Vec<String>; 6] {
     let line =
         |defect: &Defect| format!("{} {}: {}", defect.code, defect.signature, defect.message);
     let mut unused = report.unused_records.clone();
@@ -711,6 +760,7 @@ pub fn summary_lines(report: &Report) -> [Vec<String>; 5] {
         report.flags.iter().map(line).collect(),
         unused,
         waiting,
+        report.unmatched_allows.clone(),
         report.notes.clone(),
     ]
 }
@@ -831,6 +881,7 @@ mod tests {
                 kern_cells: &kern_cells,
                 member_values: &[((1, 0), -2), ((2, 1), -3)],
                 extra_records: &[],
+                cosmetic: &[],
             },
         )
         .expect("the gates run");
@@ -884,6 +935,7 @@ mod tests {
                 kern_cells: &[],
                 member_values: &[],
                 extra_records: &[],
+                cosmetic: &[],
             },
         )
         .expect("the gates run");
@@ -918,10 +970,12 @@ mod tests {
             format!("{left}: exit anchor x=4 but rightmost ink + 1 at y=5 is 3")
         );
         assert!(report.unused_records.is_empty());
-        let [errors, flags, unused, waiting, notes] = summary_lines(&report);
+        let [errors, flags, unused, waiting, unmatched, notes] = summary_lines(&report);
         assert_eq!(errors.len(), report.errors.len());
         assert!(errors[0].starts_with("E-"));
-        assert!(flags.is_empty() && unused.is_empty() && waiting.is_empty());
+        assert!(
+            flags.is_empty() && unused.is_empty() && waiting.is_empty() && unmatched.is_empty()
+        );
         assert_eq!(notes, report.notes);
     }
 
@@ -949,6 +1003,7 @@ mod tests {
                 kern_cells: &[],
                 member_values: &[],
                 extra_records: &[],
+                cosmetic: &[],
             },
         )
         .expect("the gates run");
@@ -988,6 +1043,7 @@ mod tests {
                 kern_cells: &[],
                 member_values: &[],
                 extra_records: &[],
+                cosmetic: &[],
             },
         )
         .expect_err("refused");
@@ -995,5 +1051,194 @@ mod tests {
             refusal,
             "qsNo.bare entry top (selectable: false) names a height the registry does not declare"
         );
+    }
+
+    fn contacts(defects: &[Defect]) -> Vec<&str> {
+        defects
+            .iter()
+            .filter(|defect| defect.code == "E-CONTACT")
+            .map(|defect| defect.signature.as_str())
+            .collect()
+    }
+
+    /// Two bars one pixel wide, each standing at the left of its glyph, so a break between them overlaps at a kern of -2.
+    fn bars(names: [&str; 2]) -> [GlyphRecord; 2] {
+        names.map(|name| record(name, &["#"], None, None))
+    }
+
+    /// A kerned break whose cells are not settled is overlaid from the kern stage's own records, which a settled cell's record replaces, and one with a cell that has no record is passed over.
+    #[test]
+    fn a_kerned_break_of_unsettled_cells_reads_the_kern_stage_s_records() {
+        let index = fixture::index();
+        let (settled, overlay) = (
+            cell("qsMay", "loop", None, None),
+            cell("qsNo", "bare", None, None),
+        );
+        let absent = cell("qsNo", "bare", Some("baseline"), None);
+        let [may, no] = bars(["may", "no"]);
+        let gated = |extra: &[(Cell, GlyphRecord)]| {
+            run_gates(
+                View::new(&index),
+                &Inputs {
+                    tables: &[],
+                    joins: &[],
+                    glyphs: &vec![(settled.clone(), may.clone())],
+                    allow: &HashSet::default(),
+                    kern_cells: &[settled.clone(), overlay.clone(), absent.clone()],
+                    member_values: &[((0, 1), -2), ((1, 0), -3), ((1, 2), -2), ((1, 1), -1)],
+                    extra_records: extra,
+                    cosmetic: &[],
+                },
+            )
+            .expect("the gates run")
+        };
+        let blank = record("stale", &[" "], None, None);
+        assert_eq!(
+            contacts(&gated(&[(settled.clone(), blank), (overlay.clone(), no.clone())]).errors),
+            ["contact:may:no:overlap:kern-2"]
+        );
+        assert!(contacts(&gated(&[]).errors).is_empty());
+    }
+
+    /// Under its set a cosmetic copy stands where its cell does at a kerned break, on either side, so a drawing that reaches further than its cell's is an overlap named by the copy, though the cells' own glyphs are clear; the check blesses by the copy's signature, and an unkerned break and a break of cells with no copy are left to the cells' own check.
+    #[test]
+    fn a_cosmetic_copy_is_overlaid_at_its_cell_s_kerned_breaks() {
+        let index = fixture::index();
+        let (may, no) = (
+            cell("qsMay", "loop", None, None),
+            cell("qsNo", "bare", None, None),
+        );
+        // The bars stand in a cell three pixels wide, clear of each other at -2; the copies' ink reaches both edges.
+        let glyphs = vec![
+            (may.clone(), record("may", &["#  "], None, None)),
+            (no.clone(), record("no", &["  #"], None, None)),
+        ];
+        let copies = [
+            (&may, &record("may.ss06", &["###"], None, None)),
+            (&no, &record("no.ss06", &["###"], None, None)),
+        ];
+        let gated =
+            |allow: &[&str], values: &[((usize, usize), i64)], copies: &[(&Cell, &GlyphRecord)]| {
+                run_gates(
+                    View::new(&index),
+                    &Inputs {
+                        tables: &[],
+                        joins: &[],
+                        glyphs: &glyphs,
+                        allow: &allow.iter().map(|text| (*text).to_owned()).collect(),
+                        kern_cells: &[may.clone(), no.clone()],
+                        member_values: values,
+                        extra_records: &[],
+                        cosmetic: copies,
+                    },
+                )
+                .expect("the gates run")
+            };
+        let both = "contact:may.ss06:no.ss06:overlap:kern-2";
+        assert_eq!(
+            contacts(&gated(&[], &[((0, 1), -2)], &copies).errors),
+            [both]
+        );
+        assert_eq!(
+            contacts(&gated(&[], &[((0, 1), -4)], &copies).errors),
+            [
+                "contact:may.ss06:no:overlap:kern-4",
+                "contact:may:no.ss06:overlap:kern-4",
+                "contact:may.ss06:no.ss06:overlap:kern-4",
+            ]
+        );
+        assert_eq!(
+            contacts(&gated(&[], &[((0, 1), -4)], &copies[1..]).errors),
+            ["contact:may:no.ss06:overlap:kern-4"]
+        );
+        let blessed = gated(&[both], &[((0, 1), -2)], &copies);
+        assert_eq!(contacts(&blessed.blessed), [both]);
+        assert!(contacts(&blessed.errors).is_empty());
+        for (values, copies) in [(&[][..], &copies[..]), (&[((0, 1), -4)][..], &[][..])] {
+            assert!(contacts(&gated(&[], values, copies).errors).is_empty());
+        }
+    }
+
+    /// An exit whose ink is drawn at another row than its anchor's is held to the ink at that row, where the anchor's own row has none or ends elsewhere.
+    #[test]
+    fn an_exit_anchor_is_held_to_the_row_its_ink_is_on() {
+        let index = fixture::index();
+        let mut lifted = record("lifted", &["## ", "###"], None, Some((2, 0)));
+        let gated = |record: &GlyphRecord| {
+            run_gates(
+                View::new(&index),
+                &Inputs {
+                    tables: &[],
+                    joins: &[],
+                    glyphs: &vec![(
+                        cell("qsMay", "loop", None, Some("baseline")),
+                        record.clone(),
+                    )],
+                    allow: &HashSet::default(),
+                    kern_cells: &[],
+                    member_values: &[],
+                    extra_records: &[],
+                    cosmetic: &[],
+                },
+            )
+            .expect("the gates run")
+            .errors
+            .into_iter()
+            .filter(|defect| defect.signature == "anchor:lifted:exit")
+            .map(|defect| defect.message)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(gated(&lifted).len(), 1);
+        lifted.exit_ink_y = Some(1);
+        assert!(gated(&lifted).is_empty());
+        lifted.exit = Some((3, 0));
+        let [message] = &gated(&lifted)[..] else {
+            panic!("one finding");
+        };
+        assert!(
+            message.ends_with("exit anchor x=3 but rightmost ink + 1 at y=1 is 2"),
+            "{message}"
+        );
+    }
+
+    /// The allow-list's signatures no finding matched are listed sorted and counted in a note, and are neither an error nor a flag; a list whose every signature blesses a finding, and an empty one, add no note.
+    #[test]
+    fn a_signature_that_matches_no_finding_is_listed_and_never_an_error() {
+        let index = fixture::index();
+        let glyphs = glyphs();
+        let gated = |allow: &[&str]| {
+            run_gates(
+                View::new(&index),
+                &Inputs {
+                    tables: &[],
+                    joins: &[],
+                    glyphs: &glyphs,
+                    allow: &allow.iter().map(|text| (*text).to_owned()).collect(),
+                    kern_cells: &[],
+                    member_values: &[],
+                    extra_records: &[],
+                    cosmetic: &[],
+                },
+            )
+            .expect("the gates run")
+        };
+        let found = "anchor:qsMay.flat.en-y0:entry";
+        let bare = gated(&[]);
+        let listed = gated(&["contact:z:z:overlap", found, "contact:a:a:overlap"]);
+        assert_eq!(
+            listed.unmatched_allows,
+            ["contact:a:a:overlap", "contact:z:z:overlap"]
+        );
+        assert_eq!(summary_lines(&listed)[4], listed.unmatched_allows);
+        assert_eq!(
+            listed.notes[1..],
+            ["2 of 3 allow-list signatures match no finding"]
+        );
+        assert_eq!(listed.errors.len() + 1, bare.errors.len());
+        assert_eq!(listed.flags, bare.flags);
+        for clean in [bare, gated(&[found])] {
+            assert!(clean.unmatched_allows.is_empty());
+            assert_eq!(clean.notes.len(), 1);
+        }
     }
 }

@@ -195,6 +195,34 @@ class TestExtensions:
         assert record.bitmap == spec.runes["qsMay"].stances["loop"].bitmaps["pulled-back-stubless"].rows
         assert record.entry == (2, 5)
 
+    def test_an_extension_is_drawn_on_the_bound_bitmap_whichever_side_binds(self, spec):
+        """·May entered at the baseline after an extended join, its x-height exit declined: settlement writes the entry's extension before the exit's bind, and the drawing keeps both."""
+        bound = _realize(spec, "qsMay", "loop", "baseline", None, ["ex-bind-pulled-back"])
+        record = _realize(spec, "qsMay", "loop", "baseline", None, ["en-ext-1", "ex-bind-pulled-back"])
+        baseline = len(bound.bitmap) - 1 + bound.y_offset
+        assert record.bitmap == tuple(
+            ("#" if index == baseline else " ") + row for index, row in enumerate(bound.bitmap)
+        )
+        assert record.entry == bound.entry == (0, 0)
+
+    def test_binds_of_two_bitmaps_on_one_cell_are_refused(self, spec):
+        with pytest.raises(
+            geometry.GeometryError,
+            match="'en-bind-pulled-back-stubless' and 'ex-bind-pulled-back' on .* bind two drawings",
+        ):
+            _realize(
+                spec,
+                "qsMay",
+                "loop",
+                "x-height",
+                None,
+                ["en-bind-pulled-back-stubless", "ex-bind-pulled-back"],
+            )
+        twice = _realize(
+            spec, "qsMay", "loop", "x-height", None, ["en-bind-pulled-back", "ex-bind-pulled-back"]
+        )
+        assert twice.bitmap == spec.runes["qsMay"].stances["loop"].bitmaps["pulled-back"].rows
+
     def test_locked_drops_the_entry(self, spec):
         record = _realize(spec, "qsIt", "sole", "x-height", "baseline", ["locked"])
         assert record.entry is None

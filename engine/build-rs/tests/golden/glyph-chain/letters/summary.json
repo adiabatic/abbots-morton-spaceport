@@ -36,6 +36,7 @@
     "qsPea.full.entries.x-height.scope (partners: qsDay_qsUtter, qsMay, qsUtter)",
     "qsPea.half.entries.x-height.scope (partners: qsDay_qsUtter, qsMay, qsUtter)"
   ],
+  "unmatched_allows": [],
   "notes": [
     "gates ran over 20 glyphs and 1 configurations; 7 errors, 0 flags, 2 blessed"
   ],

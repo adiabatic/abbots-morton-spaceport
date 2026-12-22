@@ -1049,7 +1049,8 @@ class KernRoutes:
         }
         records = {**resolution.realized, **context.glyphs}
         allow = defects.read_allow(self.allow_path) if self.allow_path.is_file() else frozenset()
-        report = defects.check_kerned_breaks(allow, records, moved)
+        copies = defects.cosmetic_glyphs(spec, context.glyphs)
+        report = defects.check_kerned_breaks(allow, records, moved, copies)
         if report.errors:
             raise Refused(
                 "refused",

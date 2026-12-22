@@ -200,6 +200,7 @@ def _gates_as_python_does(
         tuple(report.unused_records),
         tuple(report.waiting_on_absent_family),
     )
+    assert chain.summary["unmatched_allows"] == report.unmatched_allows
     assert chain.summary["notes"] == report.notes
 
 
@@ -236,6 +237,11 @@ def test_the_reviewed_allow_list_blesses_what_it_names(builds):
     chain = _chain(spec, builds["kernable"], allow=allow)
     assert chain.blessed and not chain.errors
     assert chain.summary["notes"][0].endswith(f"{len(chain.blessed)} blessed")
+    blessed = {defect.signature for defect in chain.blessed}
+    assert chain.summary["unmatched_allows"] == sorted(allow - blessed)
+    assert chain.summary["notes"][1:] == [
+        f"{len(allow - blessed)} of {len(allow)} allow-list signatures match no finding"
+    ]
     _gates_as_python_does(spec, builds["kernable"], chain, fixtures.kern_resolution(spec, chain), allow)
 
 
@@ -245,7 +251,7 @@ def test_the_mini_fixture_s_live_isolated_exit_refuses_the_kern_stage(builds):
 
 
 def test_cosmetic_sets_variation_sequences_and_kern_records_reach_the_answer(builds):
-    """A cosmetic set redraws ·It's and ·Pea's unjoined cells; the variation sequences select a settled cell, a cell drawn for them and a base drawing, skip a font other than Senior and a rune the spec does not model; and kern records move breaks, one deep enough to overlap, which E-CONTACT reports at its kern."""
+    """A cosmetic set redraws ·It's and ·Pea's unjoined cells; the variation sequences select a settled cell, a cell drawn for them and a base drawing, skip a font other than Senior and a rune the spec does not model; and kern records move breaks, one deep enough to overlap, which E-CONTACT reports at its kern, for the cells' own glyphs and for their cosmetic copies."""
     spec = kernable_spec()
     registry = dataclasses.replace(
         spec.registry,
@@ -281,7 +287,9 @@ def test_cosmetic_sets_variation_sequences_and_kern_records_reach_the_answer(bui
     drawn = {entry["drawn"] for entry in chain.summary["variation_sequences"]}
     assert drawn == {"settled cell", "unjoined cell", "base drawing"}
     assert set(chain.variation_sequences) == {0xFE00, 0xFE01}
-    assert any(":overlap:kern-2" in defect.signature for defect in chain.errors)
+    overlaps = {defect.signature for defect in chain.errors if ":overlap:kern-2" in defect.signature}
+    assert any(".ss06" in signature for signature in overlaps)
+    assert any(".ss06" not in signature for signature in overlaps)
     _mints_as_python_does(spec, builds["kernable"], chain)
     resolution = _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
     _gates_as_python_does(spec, builds["kernable"], chain, resolution)
@@ -471,6 +479,7 @@ ANSWER = {
         "defect_flags": [],
         "unused_records": [],
         "waiting_on_absent_family": [],
+        "unmatched_allows": [],
         "notes": [],
         "variation_sequences": [],
     },

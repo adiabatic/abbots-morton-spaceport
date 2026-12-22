@@ -905,3 +905,25 @@ fn a_file_the_reader_refuses_is_one_issue_and_the_others_still_load() {
             .any(|issue| issue.message.contains("must be a YAML mapping"))
     );
 }
+
+/// A ligature of three letters is refused at its rune's `sequence`, since the settlement tables model every adjacent pair of a sequence as a ligature of its own; the same store with a ligature of two loads.
+#[test]
+fn a_ligature_of_more_than_two_letters_is_refused() {
+    let store = |sequence: &str| {
+        let registry = format!("{MINIMAL_REGISTRY}  qsDay_qsIt: {{sequence: {sequence}}}\n");
+        let ligature = LIGATURE.replace("[qsDay, qsIt]", sequence);
+        Store::new(
+            &[("qsIt", MINIMAL_RUNE), ("qsDay_qsIt", &ligature)],
+            &registry,
+        )
+    };
+    store("[qsDay, qsIt]").spec();
+    let issue = store("[qsDay, qsIt, qsIt]").issue("do not support");
+    assert_eq!(issue.path, "sequence");
+    assert_eq!(issue.line, Some(2));
+    assert_eq!(
+        issue.message,
+        "a ligature of 3 letters: the tables do not support one of more than two yet"
+    );
+    assert!(issue.file.ends_with("qsDay_qsIt.yaml"), "{}", issue.file);
+}
