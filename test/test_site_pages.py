@@ -98,3 +98,60 @@ def test_marking_quikscript_keeps_the_text_and_the_marks_that_touch_it():
         assert.equal(p.textContent, text);
         assert.deepEqual(p.children.map((span) => span.textContent), ['\u2018\ue650\ufe00 \u00b7\ue651\u2019,', '\ue652.']);
     """)
+
+
+def test_two_tabs_keep_each_others_highlights():
+    """Each tab adds its mark to what the others have kept, draws theirs as they come, and forgets one that another tab takes off."""
+    run_in_node("""
+        const cells = {
+          'the-manual.html': ['.pairings td', '.word-list dt', '.passage span[data-expect]'],
+          'tables.html': ['.matrix td', '.matrix tr td'],
+        };
+        for (const [page, selectors] of Object.entries(cells)) {
+          const storage = makeStorage();
+          const [one, two] = [openTab(page, { storage }), openTab(page, { storage })];
+          const at = (tab, i) => tab.all(selectors[i % selectors.length])[i];
+          const on = (tab) => tab.all('.highlighted').length;
+          at(one, 0).click();
+          at(two, 1).click();
+          at(two, 2).click();
+          await settle();
+          assert.deepEqual([on(one), on(two)], [3, 3], page);
+          assert.equal(JSON.parse([...storage.values.values()][0]).length, 3, page);
+          at(two, 0).click();
+          await settle();
+          assert.ok(!at(one, 0).classList.contains('highlighted'), page);
+          assert.equal(on(openTab(page, { storage })), 2, page);
+          one.document.fire('keydown', { key: 'Escape' });
+          await settle();
+          assert.deepEqual([on(one), on(two)], [0, 0], page);
+        }
+    """)
+
+
+def test_highlights_can_be_made_and_cleared_where_storage_is_blocked():
+    """The page cannot keep the marks, and its handlers throw as they try, but each mark shows, and clearing takes them all off and out of the URL."""
+    run_in_node("""
+        const { blockedStorage } = await import('./test/site_page.mjs');
+        const marks = {
+          'the-manual.html': ['.pairings td', '.word-list dt', '.passage span[data-expect]'],
+          'tables.html': ['.matrix td'],
+        };
+        const press = (act) => assert.throws(act, { name: 'SecurityError' });
+        for (const [page, selectors] of Object.entries(marks)) {
+          const tab = openTab(page, { storage: blockedStorage(), hash: page === 'tables.html' ? '#letter=Bay&col=Tea' : '' });
+          const clearings = [() => tab.document.fire('keydown', { key: 'Escape' })];
+          if (page === 'tables.html') clearings.push(() => tab.$('#clear-highlights').click());
+          for (const clear of clearings) {
+            for (const [i, selector] of selectors.entries()) {
+              press(() => tab.$(selector).click());
+              assert.ok(tab.$(selector).classList.contains('highlighted'), `${page}: ${selector}`);
+              assert.equal(tab.all('.highlighted').length, i + 1, page);
+            }
+            press(clear);
+            await settle();
+            assert.equal(tab.all('.highlighted').length, 0, page);
+            assert.equal(tab.location.hash, page === 'tables.html' ? '#letter=Bay' : '', page);
+          }
+        }
+    """)

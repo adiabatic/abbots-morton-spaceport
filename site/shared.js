@@ -202,26 +202,39 @@ export function wipeSettings() {
   for (const key of Object.values(STORAGE_KEYS)) localStorage.removeItem(key);
 }
 
-export function openHighlights(storageKey) {
+// The marks kept under one key, shared by every open tab. `highlighted` is the live set. `set` and `clear` read what the other tabs have kept before they write, and `onChange` is called when another tab's write changes the set, so the page can draw it.
+export function openHighlights(storageKey, onChange) {
   if (!Object.values(STORAGE_KEYS).includes(storageKey)) throw new Error(`${storageKey} is not in STORAGE_KEYS`);
 
-  function load() {
-    try {
-      return new Set(JSON.parse(localStorage.getItem(storageKey)) || []);
-    } catch {
-      return new Set();
-    }
-  }
+  const highlighted = new Set();
 
-  const highlighted = load();
+  function read() {
+    let kept;
+    try {
+      kept = new Set(JSON.parse(localStorage.getItem(storageKey)) || []);
+    } catch {
+      return; // Storage is blocked or holds something else: the page goes on with the marks it has.
+    }
+    highlighted.clear();
+    for (const path of kept) highlighted.add(path);
+  }
 
   function save() {
     localStorage.setItem(storageKey, JSON.stringify([...highlighted]));
   }
 
+  read();
+  window.addEventListener('storage', (event) => {
+    // A `clear()` of the whole storage names no key.
+    if (event.key !== storageKey && event.key !== null) return;
+    read();
+    onChange();
+  });
+
   return {
     highlighted,
     set(path, on) {
+      read();
       if (on) highlighted.add(path);
       else highlighted.delete(path);
       save();
@@ -234,95 +247,58 @@ export function openHighlights(storageKey) {
 }
 
 export function initHighlights(opts = {}) {
-  const store = openHighlights(opts.storageKey);
-  const { highlighted } = store;
-  const tables = document.querySelectorAll(opts.tableSelector || '.pairings');
-  const wordLists = opts.wordListSelector ? document.querySelectorAll(opts.wordListSelector) : [];
-  const passages = opts.passageSelector ? document.querySelectorAll(opts.passageSelector) : [];
+  const tableSelector = opts.tableSelector || '.pairings';
+  const spanSelector = 'span[data-expect], span[data-expect-noncanonically]';
+  const tables = [...document.querySelectorAll(tableSelector)];
+  const wordLists = opts.wordListSelector ? [...document.querySelectorAll(opts.wordListSelector)] : [];
+  const passages = opts.passageSelector ? [...document.querySelectorAll(opts.passageSelector)] : [];
 
-  function defaultCellPath(td) {
-    const table = td.closest(opts.tableSelector || '.pairings');
-    const tableIndex = [...tables].indexOf(table);
-    const row = td.parentElement;
-    const rowIndex = [...table.rows].indexOf(row);
-    const cellIndex = [...row.cells].indexOf(td);
-    return `${tableIndex}-${rowIndex}-${cellIndex}`;
+  // A path names a table's cell by its table, row and column, a word list's term (`dt-`) by its list and place, and a passage's word (`span-`) likewise.
+  function elementAt(path) {
+    const [kind, ...rest] = path.split('-');
+    if (kind === 'dt') return wordLists[rest[0]]?.querySelectorAll('dt')[rest[1]];
+    if (kind === 'span') return passages[rest[0]]?.querySelectorAll(spanSelector)[rest[1]];
+    return tables[kind]?.rows[rest[0]]?.cells[rest[1]];
   }
 
-  for (const path of highlighted) {
-    if (path.startsWith('dt-')) continue;
-    const [ti, ri, ci] = path.split('-').map(Number);
-    const td = tables[ti]?.rows[ri]?.cells[ci];
-    if (td) td.classList.add('highlighted');
+  function draw() {
+    for (const el of document.querySelectorAll('.highlighted')) el.classList.remove('highlighted');
+    for (const path of store.highlighted) elementAt(path)?.classList.add('highlighted');
   }
 
-  for (const table of tables) {
+  const store = openHighlights(opts.storageKey, draw);
+  draw();
+
+  function toggle(el, path) {
+    store.set(path, el.classList.toggle('highlighted'));
+  }
+
+  for (const [ti, table] of tables.entries()) {
     table.addEventListener('click', (e) => {
       const td = e.target.closest('td');
       if (!td || td.isContentEditable) return;
-      td.classList.toggle('highlighted');
-      const path = defaultCellPath(td);
-      store.set(path, td.classList.contains('highlighted'));
+      const row = td.parentElement;
+      toggle(td, `${ti}-${[...table.rows].indexOf(row)}-${[...row.cells].indexOf(td)}`);
     });
   }
 
-  if (wordLists.length > 0) {
-    function dtPath(dt) {
-      const dl = dt.closest(opts.wordListSelector);
-      const dlIndex = [...wordLists].indexOf(dl);
-      const dtIndex = [...dl.querySelectorAll('dt')].indexOf(dt);
-      return `dt-${dlIndex}-${dtIndex}`;
-    }
-
-    for (const path of highlighted) {
-      if (!path.startsWith('dt-')) continue;
-      const [, di, dti] = path.split('-').map(Number);
-      const dt = wordLists[di]?.querySelectorAll('dt')[dti];
-      if (dt) dt.classList.add('highlighted');
-    }
-
-    for (const dl of wordLists) {
-      dl.addEventListener('click', (e) => {
-        const dt = e.target.closest('dt');
-        if (!dt) return;
-        dt.classList.toggle('highlighted');
-        const path = dtPath(dt);
-        store.set(path, dt.classList.contains('highlighted'));
-      });
-    }
+  for (const [di, dl] of wordLists.entries()) {
+    dl.addEventListener('click', (e) => {
+      const dt = e.target.closest('dt');
+      if (dt) toggle(dt, `dt-${di}-${[...dl.querySelectorAll('dt')].indexOf(dt)}`);
+    });
   }
 
-  if (passages.length > 0) {
-    function spanPath(span) {
-      const passage = span.closest(opts.passageSelector);
-      const pi = [...passages].indexOf(passage);
-      const si = [...passage.querySelectorAll('span[data-expect], span[data-expect-noncanonically]')].indexOf(span);
-      return `span-${pi}-${si}`;
-    }
-
-    for (const path of highlighted) {
-      if (!path.startsWith('span-')) continue;
-      const [, pi, si] = path.split('-').map(Number);
-      const span = passages[pi]?.querySelectorAll('span[data-expect], span[data-expect-noncanonically]')[si];
-      if (span) span.classList.add('highlighted');
-    }
-
-    for (const passage of passages) {
-      passage.addEventListener('click', (e) => {
-        const span = e.target.closest('span[data-expect], span[data-expect-noncanonically]');
-        if (!span) return;
-        span.classList.toggle('highlighted');
-        const path = spanPath(span);
-        store.set(path, span.classList.contains('highlighted'));
-      });
-    }
+  for (const [pi, passage] of passages.entries()) {
+    passage.addEventListener('click', (e) => {
+      const span = e.target.closest(spanSelector);
+      if (span) toggle(span, `span-${pi}-${[...passage.querySelectorAll(spanSelector)].indexOf(span)}`);
+    });
   }
 
   function clearAllHighlights() {
-    for (const el of document.querySelectorAll('.highlighted')) {
-      el.classList.remove('highlighted');
-    }
-    store.clear();
+    for (const el of document.querySelectorAll('.highlighted')) el.classList.remove('highlighted');
+    store.clear(); // Last, since it throws where the browser blocks storage.
   }
 
   return { clearAllHighlights };

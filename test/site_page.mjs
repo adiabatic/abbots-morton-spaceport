@@ -207,6 +207,14 @@ export function makeStorage(entries = {}) {
   return { values, tabs: [] };
 }
 
+// Storage as a page finds it where the browser blocks it: every use throws.
+export function blockedStorage() {
+  const refuse = () => {
+    throw new DOMException('The operation is insecure.', 'SecurityError');
+  };
+  return { values: { get: refuse, set: refuse, delete: refuse, clear: refuse }, tabs: [] };
+}
+
 export function openTab(page, { hash = '', storage = makeStorage(), fonts = {} } = {}) {
   const window = new Target();
   const { document, scripts } = parse(fs.readFileSync(new URL(page, SITE), 'utf8'), window);
