@@ -21,7 +21,7 @@
 //!
 //! Every configuration's head and head file are read first and held to their form, the stamp and each other ([`crate::tables::read_gate_table`]); a table the build never committed fails the run there. The kernels read the rules from the settlement tables (`settlement-<config>.tsv`), and each is told the hash of the ones its head lines hold (`--settlement-sha256=`), so that one refuses a table of any other bytes before it checks anything: only the replay holds the rules' outcomes to anything, and a run whose replay has no text to walk would otherwise pass one edited there. Two sequences run at once:
 //!
-//! 1. **The replay**, over the texts [`narrow::families`] picks from the record the last replay left, none of them when nothing moved since. A window the rules and the engine settle differently, or one the engine refuses, is a finding. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran. With `every_set`, a second kernel then replays the combinations of the sets that no configuration is (`--rules=every-set`): it settles each one's texts by the dump, with the sets on, and holds them to the one table, over the texts that name a letter each of its sets changes, since a smaller combination answers for the rest. A rule that only a combination needs may be reached by no text of `max_length`, so the table's own walk of its rows (**The walks**) is a part of its check and not a repeat of this one. The record names those combinations, and one that names others is no base for a narrowed walk. **The witnesses** follow a replay that found nothing, that table's certificates among them: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
+//! 1. **The replay**, over the texts [`narrow::families`] picks from the record the last replay left, none of them when nothing moved since. A window the rules and the engine settle differently, or one the engine refuses, is a finding. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran. With `every_set`, a second kernel then replays the combinations of the sets that no configuration is (`--rules=every-set`): it settles each one's texts by the dump, with the sets on, and holds them to the one table, over the texts that name a letter each of its sets changes, since a smaller combination answers for the rest. A combination with no such text is an error on a walk of every text, which would check nothing of it, and is answered for by the last full walk on one narrowed to some families. A rule that only a combination needs may be reached by no text of `max_length`, so the table's own walk of its rows (**The walks**) is a part of its check and not a repeat of this one. That walk holds the shipped order to the table, and not the table to the rune files, so a mistake in deriving the table's spec that shows only under a combination, in a text longer than `max_length`, is outside these gates: `ams-build check-sets`, which every build runs over the derived spec before its tables ([`crate::set_projection`]), and the deep sweep at length 5, when it covers the combinations, answer for it. The record names those combinations, and one that names others is no base for a narrowed walk. **The witnesses** follow a replay that found nothing, that table's certificates among them: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
 //! 2. **The walks**, one a table, once the caller has the shipped order, up to `threads.walks` at once, taken up in the order of the tables. The first in that order whose rows the shipped order answers differently is the finding, and `emitted_order_summary.json` lists the ones before it. No walk is taken up once an earlier one has ended without passing; one that is under way by then runs to its end, and only its lines tell of it, and in a whole build its kernel's peaks ([`crate::run_build`]).
 //!
 //! The last two summaries are left in place when the file there already holds the same bytes, and counted ([`crate::kern_inventory::replace_output`]). A stage whose kernel fails or answers what it was not asked writes no summary: only a check that ran is recorded. An answer passes only when its counts are the ones the request implies ([`Gates::counted_texts`], [`witnessed`], [`walked`]).
@@ -881,20 +881,25 @@ impl<'a> Gates<'a> {
         Ok(())
     }
 
-    /// Holds one configuration's replay counts to how many texts a walk of the ones that name a rune of each of `groups` takes and leaves out ([`narrow::Symbols::split`]). Any walk meets a text and settles a window. Which texts it took is the kernel's word.
+    /// Holds one configuration's replay counts to how many texts a walk of the ones that name a rune of each of `groups` takes and leaves out ([`narrow::Symbols::split`]). A walk meets a text and settles a window, but for a combination's on a walk `narrowed` to some families, which may have no text of its own among theirs. Which texts it took is the kernel's word.
     fn counted_texts(
         &self,
         config: &str,
         counts: &[(&'static str, u64)],
         groups: &[&[String]],
+        narrowed: bool,
     ) -> Result<(), String> {
         let [(_, texts), (_, windows), (_, skipped)] = *counts else {
             unreachable!("three counts were read")
         };
         let longest = self.request.max_length;
         let split = self.symbols.split(longest, groups);
-        // A combination may have no text of its own among the families', and a longest text shorter than its sets are many has none at all.
-        let empty = !groups.is_empty() && texts == 0 && windows == 0;
+        let empty = texts == 0 && windows == 0;
+        if empty && !narrowed && split == Some((texts, skipped)) {
+            return Err(format!(
+                "no text of up to {longest} symbols names a letter of every set of {config}, so a full walk checks nothing of it"
+            ));
+        }
         if (empty || (texts > 0 && windows > 0)) && split == Some((texts, skipped)) {
             return Ok(());
         }
@@ -904,11 +909,7 @@ impl<'a> Gates<'a> {
         );
         Err(format!(
             "replay-strings answered {config} with texts={texts} windows={windows} skipped={skipped} on a {} walk, over {} symbols up to length {}, which come to {wanted}",
-            if groups.is_empty() {
-                "full"
-            } else {
-                "narrowed"
-            },
+            if narrowed { "narrowed" } else { "full" },
             self.symbols.count(),
             self.request.max_length
         ))
@@ -991,7 +992,7 @@ impl<'a> Gates<'a> {
                     read.0, read.1
                 )));
             }
-            self.counted_texts(config, &counts, &groups)?;
+            self.counted_texts(config, &counts, &groups, families.is_some())?;
             counted.push((config.clone(), counts));
         }
         self.log.forward(&answer.lines)?;

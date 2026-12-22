@@ -108,34 +108,7 @@ impl Bench {
         let derived = ams_kernel::every_set::derive(&mini()).expect("derives");
         bench.stand.write("derived", &(derived.dump() + "\n"));
         bench.set_up();
-        let index = mini();
-        let answers = COMBINATIONS.map(|config| {
-            let combinations = ams_kernel::every_set::combinations(&index);
-            let (_, sets) = combinations
-                .iter()
-                .find(|(token, _)| token == config)
-                .expect("a combination");
-            let groups = ams_kernel::every_set::text_groups(&index, sets).expect("groups");
-            let groups: Vec<Value> = groups
-                .iter()
-                .map(|runes| {
-                    let families: Vec<&str> = runes.iter().map(|rune| index.resolve(*rune)).collect();
-                    json!({"families": families, "positions": places(&families)})
-                })
-                .collect();
-            let of = |group: &Value| -> Vec<usize> {
-                let held = group["positions"].as_array().expect("a list").iter();
-                held.map(|place| place.as_u64().expect("a place") as usize).collect()
-            };
-            let held: Vec<Vec<usize>> = groups.iter().map(of).collect();
-            // Every text of one symbol and of two, counted one at a time.
-            let all = (0..12).map(|first| vec![first]).chain((0..144).map(|both| vec![both / 12, both % 12]));
-            let names_each = |text: &Vec<usize>| held.iter().all(|group| text.iter().any(|place| group.contains(place)));
-            let texts = all.filter(names_each).count() as u64;
-            let row = json!({"config": config, "texts": texts, "windows": 5.min(texts), "skipped": TEXTS - texts, "symbols": 12, "groups": groups});
-            format!("{row}\n")
-        });
-        bench.put("answer.replay-strings.every-set", &answers.concat());
+        bench.combine(2, &[]);
         let row =
             json!({"config": EVERY_SET, "rules": 1, "witnessed": 1, "guards": 0, "failures": []});
         let witnesses = bench.seen("answer.witness-rules") + &format!("{row}\n");
@@ -146,6 +119,41 @@ impl Bench {
         let mut request = bench.request();
         request["every_set"] = json!(true);
         (bench, request)
+    }
+
+    /// Answers the combinations' replay over the texts of up to `longest` symbols, one or two, that name a letter of each set and one of `families`, if any.
+    fn combine(&self, longest: u64, families: &[&str]) {
+        let index = mini();
+        let answers = COMBINATIONS.map(|config| {
+            let combinations = ams_kernel::every_set::combinations(&index);
+            let (_, sets) = combinations
+                .iter()
+                .find(|(token, _)| token == config)
+                .expect("a combination");
+            let groups = ams_kernel::every_set::text_groups(&index, sets).expect("groups");
+            let groups: Vec<Value> = groups
+                .iter()
+                .map(|runes| runes.iter().map(|rune| index.resolve(*rune)).collect())
+                .chain((!families.is_empty()).then(|| families.to_vec()))
+                .map(|families: Vec<&str>| json!({"families": families, "positions": places(&families)}))
+                .collect();
+            let of = |group: &Value| -> Vec<usize> {
+                let held = group["positions"].as_array().expect("a list").iter();
+                held.map(|place| place.as_u64().expect("a place") as usize).collect()
+            };
+            let held: Vec<Vec<usize>> = groups.iter().map(of).collect();
+            // Every text of one symbol and of two, counted one at a time.
+            let pairs = if longest == 1 { 0 } else { 144 };
+            let all: Vec<Vec<usize>> = (0..12)
+                .map(|first| vec![first])
+                .chain((0..pairs).map(|both| vec![both / 12, both % 12]))
+                .collect();
+            let names_each = |text: &&Vec<usize>| held.iter().all(|group| text.iter().any(|place| group.contains(place)));
+            let texts = all.iter().filter(names_each).count();
+            let row = json!({"config": config, "texts": texts, "windows": 5.min(texts), "skipped": all.len() - texts, "symbols": 12, "groups": groups});
+            format!("{row}\n")
+        });
+        self.put("answer.replay-strings.every-set", &answers.concat());
     }
 
     /// Builds the tables under `stamp`, over eight rows and a segment of `moved`.
@@ -830,6 +838,36 @@ fn what_is_wrong_with_the_table_every_set_is_told() {
     let mut named = bench.request();
     named["configs"] = json!(["default", "ss03", EVERY_SET]);
     assert!(bench.failure(&named).contains("which is no configuration"));
+}
+
+/// A combination none of whose own texts names a moved rune passes a replay narrowed to it, by the last full one's answer. A full replay with no text for a combination checks nothing of it, and fails.
+#[test]
+fn a_combination_with_no_text_passes_a_narrowed_replay_alone() {
+    let (bench, mut request) = Bench::every_set("every-set-empty");
+    assert_eq!(bench.answer(&request).0["refused"], Value::Null);
+    request["runes"] = digests(&["qsSee"]);
+    let see = json!([{"families": ["qsSee"], "positions": places(&["qsSee"])}]);
+    // One text of ·See alone, and it on either side of each of the twelve symbols.
+    bench.replay_of(1 + 23, TEXTS - 24, &see);
+    bench.combine(2, &["qsSee"]);
+    let (answer, _) = bench.answer(&request);
+    assert_eq!(answer["refused"], Value::Null, "{answer}");
+    let record = bench.summary(SUMMARIES[0]).expect("there");
+    assert_eq!(record["families"], json!(["qsSee"]));
+    // ·Tea and ·It have a set each, and with ·See they are three letters.
+    assert_eq!(record["combinations"]["ss02+ss04"]["texts"], 0);
+    assert_eq!(record["combinations"]["ss02"]["texts"], 2);
+
+    std::fs::remove_file(bench.stand.tables.join(SUMMARIES[0])).expect("there");
+    request["max_length"] = json!(1);
+    bench.replay(12, 0);
+    bench.combine(1, &[]);
+    let failure = bench.failure(&request);
+    assert!(
+        failure.contains("no text of up to 1 symbols names a letter of every set of ss02+ss04, so a full walk checks nothing of it"),
+        "{failure}"
+    );
+    assert!(bench.summary(SUMMARIES[0]).is_none());
 }
 
 /// `--plan` answers the texts a replay would walk, starts no kernel and writes nothing.
