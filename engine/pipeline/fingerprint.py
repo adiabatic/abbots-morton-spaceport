@@ -8,7 +8,7 @@ run_build records the Stage A components (`data`, `pipeline_code`) in `engine/ou
 
 The human-reviewed contact allow-list has a prose-insensitive digest, like the rune files below. It is in no component, not even `data`. Only the defect gate reads it, so its digest (`contact_allow_digest`, under `CONTACT_ALLOW_LABEL`) is only in the artifact cycle's run_build skip key. Changing a signature re-runs that gate and nothing else. Each entry's `why` is left out of the digest.
 
-`rune_file_digest` hashes a rune's parsed document instead of its bytes, with the prose removed: YAML comments and formatting, the ductus text, `notes`, and every `why`, refuse records' included. No build step reads any of these, so editing them should not make the corpus stale or re-run a cycle. It also drops the `kern` block whole. The digest keeps every geometric and policy field, the ductus keys (motion names, which the lints check), and the presence of every prose field, because the schema requires `why` on some records.
+`rune_file_digest` hashes a rune's parsed document instead of its bytes, with the prose removed: YAML comments and formatting, the ductus text, `notes`, and every `why`, refuse records' included. No build step reads any of these, so editing them should not make the corpus stale or re-run a cycle. It also drops the `kern` block whole. The digest keeps every geometric and policy field, the ductus keys (motion names, which the lints check), the presence of every prose field, because the schema requires `why` on some records, and whether a `why` is blank, because the loader refuses a blank one where it is mandatory.
 
 The full font compile reads the non-Quikscript part of the font beside the runes (`font_sources.font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. Of the build's keys they reach the run_build skip key alone, one line per file (`font_data_lines`, labeled `<label>#font`), and a moved font-data line, like a moved kern line, makes the cycle recompile the font over the tables on disk (`artifact_cycle.kern_only_rebuild`). glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to what it says, the angle parentheses and `space` among its records, rebuilds the tables. Its font-data line covers the one thing its data line cannot see and no table reads, which of its glyph records share a bitmap through an alias (`shared_bitmaps_digest`), so writing an alias out recompiles the font and nothing else. The review corpus's `font_inputs` component holds the font-data lines, so a Latin glyph edit rebuilds the corpus.
 
@@ -380,8 +380,9 @@ POLICY_PROSE_KINDS = ("prefer", "extend", "contract", "pad_left", "resolve", "re
 
 
 def _without_prose(record: object, key: str) -> object:
-    if isinstance(record, dict) and isinstance(record.get(key), str):
-        return {**record, key: None}
+    """Return the record with its prose at `key` left out: what it says, and not whether it is there or says nothing, since the spec loader refuses a resolve or a `word:` condition whose `why` is blank."""
+    if isinstance(record, dict) and isinstance(prose := record.get(key), str):
+        return {**record, key: None if prose.strip() else ""}
     return record
 
 

@@ -780,7 +780,7 @@ def test_data_value_ignores_notes_prose_but_not_notes_presence(tmp_path):
 
 
 def test_data_value_ignores_every_why_but_not_why_presence(tmp_path):
-    """No `why` in a rune changes `data_value` or `tables_value`, a refusal's included: the crate uses a refuse `why` only in rankings, which the fixpoint never requests. Removing a `why` still moves `data_value`, because the schema requires a `why` on an absolute prefer and a missing one is a load failure."""
+    """No `why` in a rune changes `data_value` or `tables_value`, a refusal's included: the crate uses a refuse `why` only in rankings, which the fixpoint never requests. Removing a `why` still moves `data_value`, because the schema requires a `why` on an absolute prefer and a missing one is a load failure. Blanking one moves it too, because the loader refuses a resolve with a blank `why`."""
     root = _fake_repo(tmp_path)
     before = _data_after(root, PROSE_RUNE)
     tables = fingerprint.tables_value(root)
@@ -790,6 +790,9 @@ def test_data_value_ignores_every_why_but_not_why_presence(tmp_path):
     assert fingerprint.tables_value(root) == tables
     assert _data_after(root, PROSE_RUNE.replace(", why: nicer to write}", "}")) != before
     assert _data_after(root, PROSE_RUNE.replace(", why: two verticals render thick}", "}")) != before
+    blank = _data_after(root, PROSE_RUNE.replace("why: nicer to write", 'why: ""'))
+    assert blank != before
+    assert _data_after(root, PROSE_RUNE.replace("why: nicer to write", 'why: "  "')) == blank
 
 
 def test_data_value_tracks_semantic_edits(tmp_path):
