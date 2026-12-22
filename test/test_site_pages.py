@@ -284,3 +284,18 @@ def test_the_manuals_open_control_panel_has_no_fixed_height():
         gear.click();
         assert.ok(!panel.classList.contains('collapsed') && panel.style.maxHeight === 'none');
     """)
+
+
+def test_clearing_the_tables_highlights_lets_go_of_the_cell_a_link_named():
+    """A link to one cell flashes and marks it, so the URL must let go of the cell when the marks are cleared, or a reload marks it again."""
+    run_in_node("""
+        const storage = makeStorage();
+        const tab = openTab('tables.html', { storage, hash: '#letter=Bay&row=Tea&col=Pea' });
+        const cell = tab.$('.matrix td.flashing');
+        assert.equal(cell.title, '·Pea·Bay·Tea');
+        tab.$('#clear-highlights').click();
+        await settle();
+        assert.ok(!cell.classList.contains('flashing'));
+        assert.equal(tab.location.hash, '#letter=Bay');
+        assert.equal(openTab('tables.html', { storage, hash: tab.location.hash }).all('.flashing, .highlighted').length, 0);
+    """)
