@@ -160,11 +160,14 @@ pub fn unformed_formation_windows(
             for boundary in right_boundaries {
                 if guard.formation_blocked(*name, second, *boundary)? {
                     return Err(SettleError::Plain(format!(
-                        "{} yields to its letters before {} at the end of a word, where {} then forms, and the tables have no window for that: refuse the join that {} makes there, or drop one of the two ligatures",
+                        "{} yields to its letters before {} at the end of a word, where {} then forms, and the tables have no window for that: refuse {}'s join before {}, with a `refuse:` in {}.yaml whose `right: family:` names {}, or drop one of the two ligatures",
                         index.resolve(*name),
                         index.resolve(liga_sequence[1]),
                         index.resolve(*liga_name),
-                        index.resolve(*liga_name)
+                        index.resolve(pair.1),
+                        index.resolve(liga_sequence[1]),
+                        index.resolve(pair.1),
+                        index.resolve(liga_sequence[1])
                     )));
                 }
             }
@@ -1009,7 +1012,7 @@ mod tests {
         let index = ligatures(&[(&["qsPea", "qsTea"], "{}"), (&["qsTea", "qsMay"], "{}")]);
         assert_eq!(
             refusal(&index),
-            "qsPea_qsTea yields to its letters before qsMay at the end of a word, where qsTea_qsMay then forms, and the tables have no window for that: refuse the join that qsTea_qsMay makes there, or drop one of the two ligatures"
+            "qsPea_qsTea yields to its letters before qsMay at the end of a word, where qsTea_qsMay then forms, and the tables have no window for that: refuse qsTea's join before qsMay, with a `refuse:` in qsTea.yaml whose `right: family:` names qsMay, or drop one of the two ligatures"
         );
     }
 
@@ -1062,6 +1065,33 @@ mod tests {
     }
 
     /// The copies of a letter form what the letter forms, under the same followers.
+    /// ·Pea·Tea yields before ·May at the end of a word, until ·Tea's own join before ·May is refused, as the refusal says to.
+    #[test]
+    fn the_join_the_end_of_word_refusal_names_is_the_one_to_refuse() {
+        use crate::every_set::fixture::{Letter, family, index_of, rule};
+        let spec = |policy: Vec<(&'static str, Vec<String>)>| {
+            let joining = |name| Letter::new(name, &["baseline"], &["baseline"]);
+            let mut letters = vec![joining("qsPea"), joining("qsTea"), joining("qsMay")];
+            letters[1].policy = policy;
+            for (name, sequence) in [
+                ("qsPea_qsTea", &["qsPea", "qsTea"]),
+                ("qsTea_qsMay", &["qsTea", "qsMay"]),
+            ] {
+                let mut ligature = Letter::new(name, &["baseline"], &[]);
+                ligature.sequence = Some(sequence);
+                letters.push(ligature);
+            }
+            index_of(&letters)
+        };
+        assert!(refusal(&spec(Vec::new())).contains("refuse qsTea's join before qsMay"));
+        let refuse = rule(
+            "refuse",
+            &[("right", &family(&["qsMay"]))],
+            &[("exit", "\"baseline\"")],
+        );
+        assert!(WindowOptions::new(&spec(vec![("refuse", vec![refuse])])).is_ok());
+    }
+
     #[test]
     fn a_pair_and_its_unformed_windows_stand_under_every_copy_of_its_letters() {
         use crate::every_set::fixture::{busy_letters, index_of};
