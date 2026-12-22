@@ -1,19 +1,22 @@
 //! One unit of the font-versus-settlement sweep: texts of one acceptance configuration, each shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]). The sweep driver runs it through the `sweep-font` subcommand, one process a unit, and merges its [`UnitResult`] with its configuration's other units' ([`crate::sweep_run::merge_unit_results`]).
 //!
-//! A unit is one of three kinds ([`Kind`]), which [`Facts::kind`] decides from the unit's features. A settlement configuration's unit expects the walk's names. A cosmetic configuration's, whose features hold a cosmetic set that its settlement features leave out, settles under its settlement features and expects the walk's names with each redrawn cell's name replaced by its cosmetic copy's (`model.cosmetic_renames`), and every check runs on it as on a settlement configuration's. The isolated overlay's settles nothing: each text's expected names are its symbols' overlay labels, which the facts carry ([`Overlay`]), one a symbol, and it gets the split-buffer, name and isolated-position checks alone ([`Unit::walk_unit`]). The sweep driver gives a cosmetic configuration's unit `conform.COSMETIC_MAX_LENGTH` and the overlay's `conform.OVERLAY_MAX_LENGTH` as their maximum lengths, whatever maximum length the run sweeps to ([`crate::sweep_run::unit_arguments`]), so a unit reads neither constant.
+//! A unit is one of three kinds ([`Kind`]), which [`Facts::kind`] decides from the unit's features. A settlement configuration's unit expects the walk's names. A cosmetic configuration's, whose features hold a cosmetic set that its settlement features leave out, settles under its settlement features and expects the walk's names with each redrawn cell's name replaced by its cosmetic copy's (`model.cosmetic_renames`), and every check runs on it as on a settlement configuration's. The isolated overlay's settles nothing: each text's expected names are its symbols' overlay labels, which the facts carry ([`Overlay`]), one a symbol, the namer dot's aside ([`Dots`]), and it gets the split-buffer, name and isolated-position checks alone ([`Unit::walk_unit`]). The sweep driver gives a cosmetic configuration's unit `conform.COSMETIC_MAX_LENGTH` and the overlay's `conform.OVERLAY_MAX_LENGTH` as their maximum lengths, whatever maximum length the run sweeps to ([`crate::sweep_run::unit_arguments`]), so a unit reads neither constant.
 //!
 //! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes the texts of each length in sweep order ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`ams_kernel::walk::Walk::with_horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); The result does not depend on where the walk releases, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
 //!
-//! The per-text checks are the sweeps' only ones, here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, its segments of up to [`SEGMENT_MEMO_LENGTH`] symbols shaped once a unit ([`SegmentMemo`]), then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last two, each stopping at its first divergence. A divergence is counted by kind, and the first [`EXEMPLAR_LIMIT`] kept in full ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
+//! The per-text checks are the sweeps' only ones, here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, its segments of up to [`SEGMENT_MEMO_LENGTH`] symbols shaped once a unit ([`SegmentMemo`]), then [`check_glyph_names`], then [`check_heights`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last three, each stopping at its first divergence. A divergence is counted by kind, and the first [`EXEMPLAR_LIMIT`] kept in full ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
 //!
 //! Everything the checks read that is neither settlement nor shaping comes from the facts file `ams-build sweep-facts` writes ([`Facts`], `engine/build-rs/src/sweep_facts.rs`): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]; the overlay's features and each symbol's overlay label; and each cosmetic configuration's features and renames. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], the name the build gives such a cell's glyph. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, so there the fallback is reached only by a cell the font has no glyph for, which diverges by name.
+//!
+//! The namer dot's expected name is the glyph the font draws there, which the settlement does not say and the spec does: `periodcentered.lowered` when the next token of the formed text is a letter of a rune in the registry's [`SHORTS_CLASS`], so not across a ZWNJ, and `periodcentered` otherwise ([`Dots`]). The kern inventory's texts expect the same glyphs (`ams_kernel::kern_ladder::GlyphSettle`), and so does the overlay, whose copies the font lowers the dot before as it does before the letters.
 
 use std::collections::BTreeSet;
 
 use ams_kernel::emit::json_string;
 use ams_kernel::engine::EngineModes;
-use ams_kernel::hash::HashMap;
+use ams_kernel::hash::{HashMap, HashSet};
 use ams_kernel::index::SpecIndex;
+use ams_kernel::kern_breaks::{NAMER_DOT_GLYPH, NAMER_DOT_LOWERED_GLYPH, SHORTS_CLASS};
 use ams_kernel::model::Sym;
 use ams_kernel::replay::symbol_at;
 use ams_kernel::types::{RightToken, SettledId, TokenKind, cell_label};
@@ -439,8 +442,6 @@ pub const SENTINEL: u32 = u32::MAX;
 pub struct Names {
     texts: Vec<String>,
     ids: HashMap<String, u32>,
-    /// The id `periodcentered.lowered`'s slots compare under, `periodcentered`'s, when the font holds it.
-    lowered: Option<(u32, u32)>,
 }
 
 impl Names {
@@ -448,14 +449,9 @@ impl Names {
         let mut names = Self {
             texts: Vec::with_capacity(glyphs.len()),
             ids: HashMap::default(),
-            lowered: None,
         };
         for glyph in glyphs {
             names.intern(glyph);
-        }
-        if let Some(&lowered) = names.ids.get("periodcentered.lowered") {
-            let plain = names.intern("periodcentered");
-            names.lowered = Some((lowered, plain));
         }
         names
     }
@@ -478,19 +474,43 @@ impl Names {
         self.intern(text)
     }
 
-    /// A shaped glyph's id as it is compared, away from a ZWNJ slot: `periodcentered.lowered` compares as `periodcentered`.
-    fn actual(&self, gid: u32) -> u32 {
-        match self.lowered {
-            Some((lowered, plain)) if lowered == gid => plain,
-            _ => gid,
-        }
-    }
-
     pub fn text(&self, id: u32) -> &str {
         if id == SENTINEL {
             ZWNJ_SENTINEL
         } else {
             &self.texts[id as usize]
+        }
+    }
+}
+
+/// The namer dot's two glyphs as [`Names`] ids, and the runes whose letters the font lowers it before.
+struct Dots {
+    plain: u32,
+    lowered: u32,
+    shorts: HashSet<Sym>,
+}
+
+impl Dots {
+    fn new(index: &SpecIndex, names: &mut Names) -> Self {
+        let shorts = index
+            .registry()
+            .predicate_classes
+            .iter()
+            .filter(|(class, _)| index.resolve(*class) == SHORTS_CLASS)
+            .flat_map(|(_, members)| members.iter().copied())
+            .collect();
+        Self {
+            plain: names.expected(NAMER_DOT_GLYPH),
+            lowered: names.expected(NAMER_DOT_LOWERED_GLYPH),
+            shorts,
+        }
+    }
+
+    /// The expected name of a dot whose next token is `next`, as the module docs say.
+    fn before(&self, next: Option<RightToken>) -> u32 {
+        match next.and_then(RightToken::rune) {
+            Some(rune) if self.shorts.contains(&rune) => self.lowered,
+            _ => self.plain,
         }
     }
 }
@@ -698,13 +718,7 @@ pub fn check_glyph_names(
     let actual: Vec<u32> = shaped
         .iter()
         .zip(hidden)
-        .map(|(glyph, hidden)| {
-            if *hidden {
-                SENTINEL
-            } else {
-                names.actual(glyph.id)
-            }
-        })
+        .map(|(glyph, hidden)| if *hidden { SENTINEL } else { glyph.id })
         .collect();
     let dropped: (Vec<u32>, Vec<u32>);
     let (actual, expected) = if actual.len() == expected.len() {
@@ -734,6 +748,21 @@ pub fn check_glyph_names(
         if want != got {
             sink.append("name", index, || {
                 (names.text(*want).to_owned(), names.text(*got).to_owned())
+            });
+            return;
+        }
+    }
+}
+
+/// Every slot must sit at the height its glyph is drawn at, with no y offset (`height`): a join puts an exit on an entry of the same height, so no attachment moves a glyph up or down, and nothing else in the font does.
+pub fn check_heights(shaped: &[Glyph], glyphs: &[String], sink: &mut Divergences<'_>) {
+    for (index, glyph) in shaped.iter().enumerate() {
+        if glyph.y_offset != 0 {
+            sink.append("height", index as i64, || {
+                (
+                    format!("y offset 0 ({})", glyphs[glyph.id as usize]),
+                    format!("y offset {}", glyph.y_offset),
+                )
             });
             return;
         }
@@ -1182,6 +1211,7 @@ pub struct Unit<'i, 'f> {
     expected_of: Vec<Option<u32>>,
     renames: Option<&'f HashMap<String, String>>,
     overlay: Option<Vec<u32>>,
+    dots: Dots,
 }
 
 /// What a unit's sweep carries from one text to the next: the result so far, the buffers each text reuses, the walk's settle count at the last release of the engine's memos, and the texts shaped since the last progress line.
@@ -1264,6 +1294,7 @@ impl<'i, 'f> Unit<'i, 'f> {
         );
         walk.with_horizon(horizon);
         let mut names = Names::new(&facts.glyphs);
+        let dots = Dots::new(index, &mut names);
         let (renames, overlay) = match kind {
             Kind::Settlement => (None, None),
             Kind::Cosmetic(renames) => (Some(renames), None),
@@ -1283,6 +1314,7 @@ impl<'i, 'f> Unit<'i, 'f> {
             expected_of: Vec::new(),
             renames,
             overlay,
+            dots,
         })
     }
 
@@ -1296,12 +1328,17 @@ impl<'i, 'f> Unit<'i, 'f> {
     }
 
     /// The expected name of one formed token of the last text walked: a boundary's own label, or a settled letter's minted name, else its cell label, each renamed by the unit's cosmetic renames.
-    fn expected(&mut self, token: RightToken, settled: Option<SettledId>) -> u32 {
+    fn expected(
+        &mut self,
+        token: RightToken,
+        next: Option<RightToken>,
+        settled: Option<SettledId>,
+    ) -> u32 {
         let Some(id) = settled else {
             return match token.kind() {
                 TokenKind::Space => self.named("space"),
                 TokenKind::Zwnj => self.named("uni200C"),
-                TokenKind::NamerDot => self.named("periodcentered"),
+                TokenKind::NamerDot => self.dots.before(next),
                 kind => unreachable!("a formed text holds no {} token", kind.as_str()),
             };
         };
@@ -1420,7 +1457,8 @@ impl<'i, 'f> Unit<'i, 'f> {
         sweeping.expected.clear();
         for (at, token) in sweeping.formed.iter().enumerate() {
             let settled = self.walk.stream()[at];
-            let name = self.expected(*token, settled);
+            let next = sweeping.formed.get(at + 1).copied();
+            let name = self.expected(*token, next, settled);
             sweeping.expected.push(name);
         }
         let (text, shaped, result) = (&sweeping.text, &mut sweeping.shaped, &mut sweeping.result);
@@ -1458,6 +1496,7 @@ impl<'i, 'f> Unit<'i, 'f> {
                 &mut sink,
                 &mut modes,
             );
+            check_heights(shaped, &self.facts.glyphs, &mut sink);
             if let Some(anchors) = &self.facts.anchors {
                 check_join_gaps(shaped, anchors, &self.facts.glyphs, &mut sink);
             }
@@ -1492,9 +1531,16 @@ impl<'i, 'f> Unit<'i, 'f> {
                 .map(|position| self.facts.alphabet[*position]),
         );
         sweeping.expected.clear();
-        sweeping
-            .expected
-            .extend(positions.iter().map(|position| labels[*position]));
+        for (at, position) in positions.iter().enumerate() {
+            sweeping
+                .expected
+                .push(match self.alphabet[*position].kind() {
+                    TokenKind::NamerDot => self
+                        .dots
+                        .before(positions.get(at + 1).map(|next| self.alphabet[*next])),
+                    _ => labels[*position],
+                });
+        }
         let (text, shaped, result) = (&sweeping.text, &mut sweeping.shaped, &mut sweeping.result);
         result.sequences += 1;
         self.shaper.shape(text, &self.features, shaped)?;
@@ -1754,7 +1800,7 @@ mod tests {
         );
     }
 
-    /// The names comparison: a ZWNJ slot and an expected ZWNJ name compare as the sentinel, `periodcentered.lowered` as `periodcentered`, a count that differs only by ZWNJ slots compares with them dropped and records the mode, any other count difference is a length divergence, and the first differing name is a name divergence at its index.
+    /// The names comparison: a ZWNJ slot and an expected ZWNJ name compare as the sentinel, the namer dot's two glyphs each as itself, a count that differs only by ZWNJ slots compares with them dropped and records the mode, any other count difference is a length divergence, and the first differing name is a name divergence at its index.
     #[test]
     fn the_names_compare_after_normalization() {
         let facts = facts();
@@ -1765,7 +1811,8 @@ mod tests {
         assert_eq!(hidden, vec![false, true, false]);
         let a = names.expected("a");
         let zwnj = names.expected("uni200C");
-        let dot = names.expected("periodcentered");
+        let dot = names.expected("periodcentered.lowered");
+        let plain = names.expected("periodcentered");
         assert_eq!(zwnj, SENTINEL);
         let check = |expected: &[u32]| {
             let mut result = UnitResult::default();
@@ -1794,6 +1841,15 @@ mod tests {
             .iter()
             .position(|text| text == "b")
             .expect("b is a glyph") as u32;
+        let (raised, _) = check(&[a, zwnj, plain]);
+        assert_eq!(
+            (
+                raised.exemplars[0].kind,
+                &*raised.exemplars[0].expected,
+                &*raised.exemplars[0].got
+            ),
+            ("name", "periodcentered", "periodcentered.lowered")
+        );
         let (named, _) = check(&[a, b, dot]);
         assert_eq!(named.by_kind, vec![("name", 1)]);
         assert_eq!(
@@ -1804,6 +1860,40 @@ mod tests {
             ),
             (1, "b", "<zwnj>")
         );
+    }
+
+    /// A slot with a y offset, up or down, is a height divergence at its place, the first such slot alone; slots with none raise nothing.
+    #[test]
+    fn a_slot_off_its_height_is_a_divergence() {
+        let facts = facts();
+        let text = [0x61, 0x62, 0x62];
+        let check = |offsets: [i32; 3]| {
+            let mut result = UnitResult::default();
+            let mut shaped = [slot(2, 0, 300, 0), slot(3, 1, 400, 0), slot(3, 2, 400, 0)];
+            for (glyph, offset) in shaped.iter_mut().zip(offsets) {
+                glyph.y_offset = offset;
+            }
+            let mut sink = sink_for(&mut result, &text, &[1, 2, 2]);
+            check_heights(&shaped, &facts.glyphs, &mut sink);
+            result
+        };
+        assert!(check([0, 0, 0]).by_kind.is_empty());
+        for (offsets, position, got) in [
+            ([0, -50, 0], 1, "y offset -50"),
+            ([0, 0, 50], 2, "y offset 50"),
+            ([0, 50, 50], 1, "y offset 50"),
+        ] {
+            let found = check(offsets);
+            assert_eq!(found.by_kind, vec![("height", 1)]);
+            assert_eq!(
+                (
+                    found.exemplars[0].position,
+                    &*found.exemplars[0].expected,
+                    &*found.exemplars[0].got
+                ),
+                (position, "y offset 0 (b)", got)
+            );
+        }
     }
 
     /// A join whose exit and entry meet at one height must meet at one point; a gap names both points and both glyphs, and a pair at two heights is no join.
@@ -1834,6 +1924,31 @@ mod tests {
                 "entry (350, 0) (a -> b)"
             )
         );
+    }
+
+    /// The height a pair meets at is where its slots put the two anchors, y offsets included: a slot moved off its height makes no gap with its neighbor whatever its advance, and a slot moved onto it does.
+    #[test]
+    fn a_join_gap_is_judged_where_the_slots_put_the_anchors() {
+        let facts = facts();
+        let mut anchors = facts.anchors.clone().expect("the fixture has anchors");
+        let kinds = |anchors: &[Anchors], y_offset: i32| {
+            let mut result = UnitResult::default();
+            let mut second = slot(3, 1, 400, 0);
+            second.y_offset = y_offset;
+            let mut sink = sink_for(&mut result, &[0x61, 0x62], &[1, 2]);
+            check_join_gaps(
+                &[slot(2, 0, 350, 0), second],
+                anchors,
+                &facts.glyphs,
+                &mut sink,
+            );
+            result.by_kind
+        };
+        assert_eq!(kinds(&anchors, 0), vec![("gap", 1)]);
+        assert!(kinds(&anchors, 50).is_empty());
+        anchors[3].entry = Some((0, -50));
+        assert!(kinds(&anchors, 0).is_empty());
+        assert_eq!(kinds(&anchors, 50), vec![("gap", 1)]);
     }
 
     /// A break's advance is the glyph's `hmtx` advance plus the kern before the next glyph that is not a ZWNJ slot; a join is skipped; a pair whose sides are no facing pair is a kern-side divergence, and a wrong advance a kern divergence; a boundary glyph with no side kerns by nothing.
@@ -1881,6 +1996,27 @@ mod tests {
         );
         let spaced = [slot(2, 0, 300, 0), slot(0, 1, 100, 0)];
         assert!(check(&[0x61, 0x20], &spaced, None).by_kind.is_empty());
+        let mut apart = facts.anchors.clone().expect("the fixture has anchors");
+        apart[3].entry = Some((0, 250));
+        assert_eq!(
+            check(&[0x61, 0x62], &joined, Some(&apart)).by_kind,
+            vec![("kern", 1)],
+            "an exit and an entry at two heights are no join, so the pair kerns"
+        );
+        let wide = check(
+            &[0x62, 0x61],
+            &[slot(3, 0, 400, 0), slot(2, 1, 350, 0)],
+            None,
+        );
+        assert_eq!(wide.by_kind, vec![("kern", 1)], "the last slot is checked");
+        assert_eq!(
+            (
+                wide.exemplars[0].position,
+                &*wide.exemplars[0].expected,
+                &*wide.exemplars[0].got
+            ),
+            (1, "advance 300 (a: hmtx plus kern 0)", "advance 350")
+        );
     }
 
     /// Every break the kern assignment reaches: a facing pair whose kern is 0 advances by its `hmtx` advance alone; the kern across a ZWNJ is checked as at any other break; a space ends the kern, so the letter before it advances by its `hmtx` advance; a ZWNJ at the end of the run leaves the slot before it unkerned; and a letter the assignment gives no side on its face is a kern-side divergence.
@@ -1955,7 +2091,7 @@ mod tests {
             values: HashMap::default(),
         };
         kern.values.insert((0, 5), -50);
-        kern.values.insert((4, 3), 0);
+        kern.values.insert((4, 3), -100);
         let dotted = [slot(2, 0, 250, 0), slot(5, 1, 200, 0), slot(2, 2, 300, 0)];
         assert_eq!(
             kern_after(&dotted, 0, Some(1), &kern, &facts.boundary),
@@ -1963,7 +2099,7 @@ mod tests {
         );
         assert_eq!(
             kern_after(&dotted, 1, Some(2), &kern, &facts.boundary),
-            Some(0)
+            Some(-100)
         );
         let space = [slot(2, 0, 300, 0), slot(0, 1, 100, 0)];
         assert_eq!(
@@ -2039,6 +2175,12 @@ mod tests {
                 &*moved.exemplars[0].got
             ),
             (1, "b (split halves)", "b (full)")
+        );
+        let mut raised = slot(3, 0, 400, 0);
+        raised.y_offset = 50;
+        assert_eq!(
+            check(&[&[slot(2, 0, 300, 0)], &[raised]]).by_kind,
+            vec![("split", 1)]
         );
         let short = check(&[&[slot(2, 0, 300, 0)], &[]]);
         assert_eq!(short.by_kind, vec![("split-length", 1)]);
@@ -2350,6 +2492,27 @@ mod tests {
             facts.kind(&plan(&["ss10"], &["ss10"], None), &list),
             Ok(Kind::Settlement)
         );
+    }
+
+    /// Under the overlay a slot moved sideways or up is an overlay-position divergence that gives the offset, its advance being right.
+    #[test]
+    fn an_overlay_slot_moved_off_its_origin_diverges() {
+        let facts = facts();
+        for offset in [(50, 0), (0, 50)] {
+            let mut moved = slot(3, 0, 400, offset.0);
+            moved.y_offset = offset.1;
+            let mut result = UnitResult::default();
+            let mut sink = sink_for(&mut result, &[0x62], &[2]);
+            check_isolated_positions(&[moved], &[false], &facts, &mut sink);
+            assert_eq!(result.by_kind, vec![("overlay-position", 1)]);
+            assert_eq!(
+                (&*result.exemplars[0].expected, &*result.exemplars[0].got),
+                (
+                    "offset (0, 0) advance 400 (b)",
+                    &*format!("offset ({}, {}) advance 400", offset.0, offset.1)
+                )
+            );
+        }
     }
 
     /// Under the overlay each slot sits at zero offset with its `hmtx` advance plus its kern, a ZWNJ slot at zero advance; a slot anywhere else, or at another advance, is an overlay-position divergence naming the glyph, and given the kern assignment a pair with no facing sides is a kern-side divergence first.

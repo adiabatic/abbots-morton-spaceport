@@ -548,6 +548,46 @@ fn each_perturbation_raises_its_kinds_in_each_cosmetic_configuration() {
     }
 }
 
+/// A font whose exits at (250, 300) are drawn a pixel higher than the entries they join lifts every slot such an exit joins, which is a height divergence; its facts still give the exits as built, and the names are the ones expected.
+#[test]
+fn a_join_that_lifts_a_letter_diverges_by_height() {
+    let _one = one_unit();
+    let build = mini_build("lifted");
+    let facts = build.write_facts("facts", &build.facts["built"]);
+    let mut font = std::fs::read(build.font("built")).expect("readable");
+    let word = |font: &[u8], at: usize| {
+        u32::from_be_bytes(font[at..at + 4].try_into().expect("four bytes")) as usize
+    };
+    let record = (12..)
+        .step_by(16)
+        .find(|at| &font[*at..*at + 4] == b"GPOS")
+        .expect("the font has a GPOS table");
+    let (start, length) = (word(&font, record + 8), word(&font, record + 12));
+    // An anchor of format 1, its x and its y.
+    let anchor = [0, 1, 0x00, 0xFA, 0x01, 0x2C];
+    let mut lifted = 0;
+    for at in start..start + length - anchor.len() {
+        if font[at..at + anchor.len()] == anchor {
+            font[at + 4..at + 6].copy_from_slice(&350u16.to_be_bytes());
+            lifted += 1;
+        }
+    }
+    assert!(lifted > 0, "the font holds an anchor at (250, 300)");
+    let path = build.directory.join("lifted.otf");
+    std::fs::write(&path, font).expect("writable");
+    let (swept, _) = sweep(
+        &build,
+        &facts,
+        &path,
+        &Unit::of("default").listed(&["\u{E650}\u{E650}".to_owned()]),
+    );
+    assert_eq!(swept["divergences_by_kind"]["height"], 1, "{swept}");
+    assert!(
+        swept["divergences_by_kind"].get("name").is_none(),
+        "{swept}"
+    );
+}
+
 /// With every cosmetic copy's name spelled wrong in the renames the facts carry, each cosmetic configuration diverges by name and by nothing else, expecting the wrong name where the font shapes the copy.
 #[test]
 fn a_wrong_cosmetic_rename_diverges_by_name() {

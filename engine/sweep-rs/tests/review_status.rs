@@ -380,7 +380,7 @@ fn freshness_that_cannot_be_compared_fails_with_every_component_unknown() {
     assert_eq!(status["ready"], false);
 }
 
-/// Holds the exclusive `flock` on `path` with `pid` written in it for as long as the returned file is open, as a cycle pass holds its pass lock.
+/// Holds the exclusive `flock` on `path` with `pid` written in it, as a cycle pass holds its pass lock, until [`release_pass_lock`].
 fn hold_pass_lock(path: &Path, pid: &str) -> std::fs::File {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let file = std::fs::OpenOptions::new()
@@ -397,6 +397,14 @@ fn hold_pass_lock(path: &Path, pid: &str) -> std::fs::File {
     std::os::unix::fs::FileExt::write_all_at(&file, format!("{pid}\n").as_bytes(), 0)
         .expect("the pid is written");
     file
+}
+
+/// Lets go of the lock [`hold_pass_lock`] took. Closing the file is not enough: the lock lives until every copy of the descriptor is closed, and a process that another test's thread is starting holds a copy until it runs its program.
+fn release_pass_lock(held: std::fs::File) {
+    #[allow(unsafe_code)]
+    // SAFETY: `flock` reads only the descriptor, which `held` keeps open for the call.
+    let released = unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_UN) };
+    assert_eq!(released, 0, "the lock is let go");
 }
 
 /// A component that moved fails the freshness row, naming it, with the cycle as the remedy, and while a pass holds the pass lock the remedy is to wait for it.
@@ -421,13 +429,13 @@ fn a_moved_component_fails_freshness_and_a_running_pass_names_waiting_for_it() {
     );
     let held = hold_pass_lock(&checkout.root.join("var/cycle/pass.lock"), "4242");
     let status = status_of(&request);
-    drop(held);
+    release_pass_lock(held);
     let waiting = json!("wait for the running pass (pid 4242) to finish");
     assert_eq!(row(&status, "freshness")["remedy"], waiting);
     checkout.write_store(OTHER_STAMP, &[]);
     let held = hold_pass_lock(&checkout.root.join("var/cycle/pass.lock"), "4242");
     let status = checkout.status();
-    drop(held);
+    release_pass_lock(held);
     assert_eq!(row(&status, "verdict_store")["remedy"], waiting);
 }
 

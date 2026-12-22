@@ -1,4 +1,6 @@
-//! `ams-sweep check-inventory` through its command line, over the mini font `tests/fixtures/make_sweep_run.py` writes (`tests/fixtures/sweep-run/Senior.otf`): an inventory whose text names a glyph the font does not set there gets one problem, in the answer's words, naming what HarfBuzz gives; the same text naming that glyph, or under the overlay its letter's copy, gets none; a position moved a pixel is a problem again; and a file or a flag the subcommand cannot read is refused.
+//! `ams-sweep check-inventory` through its command line, over the mini font `tests/fixtures/make_sweep_run.py` writes (`tests/fixtures/sweep-run/Senior.otf`): an inventory whose text names a glyph the font does not set there gets one problem, in the answer's words, naming what HarfBuzz gives; the same text naming that glyph, or under the overlay its letter's copy, gets none; a position moved a pixel is a problem again; and a file or a flag the subcommand cannot read is refused. Over the mini build ([`mini`]), whose letters kern and join, a text's positions are the ones without the kern lookup and with each join's attachment.
+
+mod mini;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -33,11 +35,15 @@ fn inventory(name: &str, config: &str, x: i64) -> Value {
 }
 
 fn check(directory: &Path, document: &Value, flags: &[String]) -> Output {
+    check_over(&font(), directory, document, flags)
+}
+
+fn check_over(font: &Path, directory: &Path, document: &Value, flags: &[String]) -> Output {
     let path = directory.join("kern-inventory.json");
     std::fs::write(&path, document.to_string()).expect("writable");
     let mut line = vec![
         "check-inventory".to_owned(),
-        font().to_str().expect("Unicode").to_owned(),
+        font.to_str().expect("Unicode").to_owned(),
         path.to_str().expect("Unicode").to_owned(),
     ];
     line.extend(flags.iter().cloned());
@@ -88,6 +94,44 @@ fn a_text_harfbuzz_sets_otherwise_is_named_and_one_it_sets_alike_passes() {
             "texts[0] ·Pea under default: HarfBuzz gives [('{given}', 0)], the inventory [(['{given}'], 1)]"
         )]
     );
+}
+
+/// The inventory's positions are the ink's, before any kern: ·It ends 2 pixels before ·Pea though the font's kern draws the two a pixel closer, and a joined ·Pea sits where its entry meets the exit before it, a pixel left of the advance there.
+#[test]
+fn a_text_s_positions_leave_the_kern_out_and_the_joins_in() {
+    let directory = scratch("positions");
+    let build = mini::build("mini", &directory);
+    let pair = |points: [u32; 2], names: [&str; 2], x: i64| {
+        json!({
+            "configs": ["default"],
+            "runes": [{"name": "qsPea"}],
+            "glyphs": [{"name": names[0], "rune": 0}, {"name": names[1], "rune": 0}],
+            "texts": [{"cp": points, "config": 0, "glyphs": [0, 1], "x": [0, x], "zwnj": [], "notation": "the pair"}],
+        })
+    };
+    for (points, names, x) in [
+        ([0xE670, PEA], ["qsIt.sole", "qsPea.full"], 2),
+        ([PEA, PEA], ["qsPea.half.ex-y6", "qsPea.full.en-y6"], 4),
+    ] {
+        let found = |x: i64| {
+            problems(&check_over(
+                build.font("built"),
+                &directory,
+                &pair(points, names, x),
+                &[],
+            ))
+        };
+        assert_eq!(found(x), Vec::<String>::new());
+        assert_eq!(
+            found(x - 1),
+            [format!(
+                "texts[0] the pair under default: HarfBuzz gives [('{0}', 0), ('{1}', {x})], the inventory [(['{0}'], 0), (['{1}'], {2})]",
+                names[0],
+                names[1],
+                x - 1
+            )]
+        );
+    }
 }
 
 /// Under an overlay configuration the inventory expects each letter's copy, which `--copies=` names, and the font draws ·Pea's copy under ss10.

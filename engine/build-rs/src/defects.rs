@@ -6,6 +6,10 @@
 //!
 //! **E-ANCHOR.** A cursive join puts the left glyph's exit anchor on the right glyph's entry anchor, so an anchor that is not on the edge of its row's ink opens a gap or an overlap at every join through it. For each settled cell's glyph, its entry anchor unless the entry is exempt from the convention must sit on the leftmost ink of its row (`anchor:<glyph>:entry:off<±n>`, `n` the anchor's x less the ink's, or `anchor:<glyph>:entry:no-ink` for a row with none; `<cell>: entry anchor x=<x> but leftmost ink at y=<y> is <x'|absent>`), and its exit anchor unless exempt one past the rightmost ink of its row, read at the exit's `exit_ink_y` when it has one (`anchor:<glyph>:exit:` with the same ending; `<cell>: exit anchor x=<x> but rightmost ink + 1 at y=<y> is <x'|absent>`). A coverage-only entry (`selectable: false`) is never settled into a cell, but its anchor still reaches the font, so for each rune, stance and declared entry row that is not selectable and not exempt, the row's x must be the leftmost ink of the stance's base drawing at its height (`anchor:<rune>.<stance>.en-<height>:coverage-only:` with the same ending; `<rune>.<stance> entry <height> (selectable: false) anchor x=<x> but leftmost ink at y=<y> is <x'|absent>`); a row at a height the registry does not declare is an error of the run. Errors.
 //!
+//! **E-ADJUSTMENT.** An adjustment token in a glyph's name says the drawing is so many pixels longer or shorter on one side, and a glyph that carries the name without the pixels closes its join all the same, since its ink and its anchor fall short together: no other gate, nor any check that compares names and anchors, sees that. So each settled cell that carries an `ext`, `con` or `trim` token is realized once with its `locked` and `bind` tokens alone, the others are applied to that drawing in the cell's own order ([`with_token`]), and the glyph must be the result: the same ink, the same width, which sets its advance, and the same anchors. An extension adds its pixels past the side's outermost ink on the anchor's row, widening the drawing where they pass its edge, and moves the anchor out by them; a contraction removes the side's outermost pixels and moves the anchor in; and a trim removes them and leaves the anchor. The tokens are applied together because the order matters: over a one-pixel stroke end, an extension and then a contraction on one side leave other ink than the two the other way around.
+//!
+//! The message names the token at fault where the glyph shows it ([`fault_of`]): `<glyph>: draws the same as <glyph without the token>, so '<token>' is lost`, or `<glyph>: draws '<token>' as <n> pixels`. Otherwise it is `<glyph>: is not <glyph without its tokens> with '<token>' and nothing else changed`, with every token listed when there are several. A cell whose tokens cannot be applied is reported as `<glyph>: cannot be held to its name: <why>`, and the run goes on. Signature `adjustment:<glyph>:<token>`, the tokens joined with `+` when the message names several. Always an error, which no allow-list signature blesses, since no drawing makes the name true.
+//!
 //! **The join rows** are what settlement decided two cells do at their junction, so the drawings must realize each one. They are read configuration by configuration in table order and row by row, each row's two cells found among the settled cells by glyph name, by their label with heights named, or by their label with heights as y values, the last cell to carry a spelling taking it. A row is skipped when its two cells, its junction (none for `break`) and its extension repeat an earlier row's, or when either cell is not a settled cell. For a join:
 //!
 //! - **E-UNREALIZED**: a join must close, its two strokes meeting with no blank pixel between them and no overlap. The junction gap ([`crate::geometry::junction_gap`]) at the junction's height must be 0. Signature `unrealized:<left glyph>:<right glyph>:<height>:gap<±gap>`, message `<left cell> -> <right cell> at <height>: gap <gap>, want 0`; or, when the gap cannot be read, `unrealized:<left glyph>:<right glyph>:<height>:unread:gap<±n>`, `n` the smallest gap of any row ([`crate::geometry::nearest_gap`]) and `:gap<±n>` left out when there is none, `<left cell> -> <right cell>: <why>`. An error.
@@ -25,10 +29,12 @@ use ams_kernel::kern_input::GlyphRecord;
 use ams_kernel::model::{Condition, Provenance, Rune, When};
 
 use crate::geometry::{
-    ink_cells, ink_span, junction_gap, nearest_gap, reach_apart, reaching_ink, verify_unjoined_safe,
+    Adjustment, ink_cells, ink_span, junction_gap, nearest_gap, parse_adjustment, reach_apart,
+    reaching_ink, realize, verify_unjoined_safe,
 };
 use crate::mint::Records;
 use crate::pyjson::repr_pairs;
+use crate::surface::resolve_cell;
 use crate::tables::Table;
 use crate::view::{Cell, View, repr_cell};
 
@@ -82,6 +88,7 @@ pub fn run_gates(view: View<'_>, inputs: &Inputs<'_>) -> Result<Report, String> 
     check_dangle(view, &mut report, inputs)?;
     check_anchors(&mut report, inputs);
     check_coverage_only_anchors(view, &mut report, inputs.allow)?;
+    check_adjustments(view, &mut report, inputs.glyphs);
     check_joins(view, &mut report, inputs)?;
     check_dead_policy(view, &mut report, inputs.tables);
     report.notes.push(format!(
@@ -264,6 +271,196 @@ fn check_coverage_only_anchors(
         }
     }
     Ok(())
+}
+
+/// What a glyph draws and where it joins: its ink pixels, its drawing's width, its entry and exit anchors, and its coverage-only entry anchor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Drawing {
+    ink: BTreeSet<(i64, i64)>,
+    width: i64,
+    entry: Option<(i64, i64)>,
+    exit: Option<(i64, i64)>,
+    entry_curs_only: Option<(i64, i64)>,
+}
+
+impl Drawing {
+    fn of(record: &GlyphRecord) -> Self {
+        let columns = record.bitmap.iter().map(|row| row.chars().count()).max();
+        Self {
+            ink: ink_cells(record, 0),
+            width: i64::try_from(columns.unwrap_or(0)).expect("a width fits an i64"),
+            entry: record.entry,
+            exit: record.exit,
+            entry_curs_only: record.entry_curs_only,
+        }
+    }
+}
+
+/// `plain` with one `ext`, `con` or `trim` token's change, drawn as `by` pixels, as the module docstring's **E-ADJUSTMENT** says, and `None` when the side has no anchor or its row too little ink. An entry extension keeps its anchor on the leftmost column, so the rest of the drawing moves right by the pixels.
+fn with_token(plain: &Drawing, adjustment: &Adjustment<'_>, by: usize) -> Option<Drawing> {
+    let (entry, gains, follows) = match *adjustment {
+        Adjustment::Extend { entry, .. } => (entry, true, true),
+        Adjustment::Contract { entry, .. } => (entry, false, true),
+        Adjustment::Trim { entry, .. } => (entry, false, false),
+        Adjustment::Locked | Adjustment::Bind { .. } => return None,
+    };
+    let pixels = i64::try_from(by).ok()?;
+    let shift = if gains && entry { pixels } else { 0 };
+    let moved = |point: Option<(i64, i64)>| point.map(|(x, y)| (x + shift, y));
+    let mut drawing = Drawing {
+        ink: plain.ink.iter().map(|(x, y)| (x + shift, *y)).collect(),
+        width: plain.width + shift,
+        entry: moved(plain.entry),
+        exit: moved(plain.exit),
+        entry_curs_only: moved(plain.entry_curs_only),
+    };
+    let anchor = if entry {
+        &mut drawing.entry
+    } else {
+        &mut drawing.exit
+    };
+    let (x, y) = (*anchor)?;
+    let mut row: Vec<i64> = drawing
+        .ink
+        .iter()
+        .filter(|(_, at)| *at == y)
+        .map(|(column, _)| *column)
+        .collect();
+    let outward = if entry { -1 } else { 1 };
+    row.sort_unstable_by_key(|column| -outward * column);
+    if gains {
+        let edge = *row.first()?;
+        drawing
+            .ink
+            .extend((1..=pixels).map(|step| (edge + outward * step, y)));
+        if !entry {
+            drawing.width = drawing.width.max(edge + pixels + 1);
+        }
+    } else {
+        for column in row.get(..by)? {
+            drawing.ink.remove(&(*column, y));
+        }
+    }
+    if follows {
+        let step = if gains { outward } else { -outward };
+        *anchor = Some((x + step * pixels, y));
+    }
+    Some(drawing)
+}
+
+/// How many pixels an `ext`, `con` or `trim` token names, and `None` for a `locked` or `bind` token.
+fn pixels_of(adjustment: &Adjustment<'_>) -> Option<usize> {
+    match *adjustment {
+        Adjustment::Extend { by, .. }
+        | Adjustment::Contract { by, .. }
+        | Adjustment::Trim { by, .. } => Some(by),
+        Adjustment::Locked | Adjustment::Bind { .. } => None,
+    }
+}
+
+/// What is wrong with a glyph under its cell's tokens: the tokens at fault, and what the message says after the glyph's name. `None` for a glyph that draws what its name says, and an error when the cell's tokens cannot be applied.
+///
+/// A glyph that draws none of its tokens has lost them all. Failing that, a token is known to be at fault when drawing it as some other count of pixels, 0 for a lost one, gives the glyph, and drawing no other token so does. Any other glyph is held against all its tokens.
+fn fault_of<'c>(
+    view: View<'_>,
+    cell: &'c Cell,
+    record: &GlyphRecord,
+) -> Result<Option<(Vec<&'c str>, String)>, String> {
+    let mut held = cell.clone();
+    held.adjustments.clear();
+    let mut tokens: Vec<(&str, Adjustment<'_>, usize)> = Vec::new();
+    for token in &cell.adjustments {
+        let adjustment = parse_adjustment(token)?;
+        match pixels_of(&adjustment) {
+            Some(by) => tokens.push((token, adjustment, by)),
+            None => held.adjustments.push(token.clone()),
+        }
+    }
+    if tokens.is_empty() {
+        return Ok(None);
+    }
+    let plain = realize(
+        view,
+        &held,
+        &resolve_cell(view, &held)?,
+        &view.label(&held)?,
+    )?;
+    let (drawn, bare) = (Drawing::of(record), Drawing::of(&plain));
+    let mut wanted = bare.clone();
+    for (token, adjustment, by) in &tokens {
+        wanted = with_token(&wanted, adjustment, *by).ok_or_else(|| {
+            format!("'{token}' finds no anchor on its side or too little ink on the anchor's row")
+        })?;
+    }
+    if drawn == wanted {
+        return Ok(None);
+    }
+    let all: Vec<&str> = tokens.iter().map(|(token, ..)| *token).collect();
+    let listed = all
+        .iter()
+        .map(|token| format!("'{token}'"))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    if drawn == bare {
+        let verb = if all.len() == 1 { "is" } else { "are" };
+        return Ok(Some((
+            all,
+            format!("draws the same as {}, so {listed} {verb} lost", plain.name),
+        )));
+    }
+    let drawn_with = |at: usize, count: usize| {
+        let mut drawing = bare.clone();
+        for (index, (_, adjustment, by)) in tokens.iter().enumerate() {
+            drawing = with_token(&drawing, adjustment, if index == at { count } else { *by })?;
+        }
+        Some(drawing)
+    };
+    let most = usize::try_from(drawn.width).unwrap_or(0);
+    let found: Vec<(usize, usize)> = (0..tokens.len())
+        .flat_map(|at| (0..=most).map(move |count| (at, count)))
+        .filter(|(at, count)| drawn_with(*at, *count).as_ref() == Some(&drawn))
+        .collect();
+    if let Some(&(at, count)) = found.first()
+        && found.iter().all(|(other, _)| *other == at)
+    {
+        let token = tokens[at].0;
+        let mut without = cell.clone();
+        without.adjustments.retain(|other| other != token);
+        let message = match count {
+            0 => format!(
+                "draws the same as {}, so '{token}' is lost",
+                view.label(&without)?
+            ),
+            1 => format!("draws '{token}' as 1 pixel"),
+            _ => format!("draws '{token}' as {count} pixels"),
+        };
+        return Ok(Some((vec![token], message)));
+    }
+    Ok(Some((
+        all,
+        format!(
+            "is not {} with {listed} and nothing else changed",
+            plain.name
+        ),
+    )))
+}
+
+fn check_adjustments(view: View<'_>, report: &mut Report, glyphs: &Records) {
+    for (cell, record) in glyphs {
+        let (tokens, message) = match fault_of(view, cell, record) {
+            Ok(None) => continue,
+            Ok(Some(fault)) => fault,
+            Err(why) => (
+                cell.adjustments.iter().map(String::as_str).collect(),
+                format!("cannot be held to its name: {why}"),
+            ),
+        };
+        report.errors.push(Defect {
+            code: "E-ADJUSTMENT",
+            signature: format!("adjustment:{}:{}", record.name, tokens.join("+")),
+            message: format!("{}: {message}", record.name),
+        });
+    }
 }
 
 /// The label `defects._cell_label` gives a cell: its heights by name.
@@ -1037,6 +1234,261 @@ mod tests {
             report.notes,
             ["gates ran over 3 glyphs and 1 configurations; 7 errors, 0 flags, 1 blessed"]
         );
+    }
+
+    /// `cell` with `tokens`, and the glyph it is realized as.
+    fn drawn(view: View<'_>, mut cell: Cell, tokens: &[&str]) -> (Cell, GlyphRecord) {
+        cell.adjustments = tokens.iter().map(|token| (*token).to_owned()).collect();
+        let plan = resolve_cell(view, &cell).expect("the cell resolves");
+        let label = view.label(&cell).expect("the cell has a label");
+        let record = realize(view, &cell, &plan, &label).expect("the cell is drawn");
+        (cell, record)
+    }
+
+    /// ·May's loop entering at the baseline and exiting at the x-height with `tokens`.
+    fn adjusted(view: View<'_>, tokens: &[&str]) -> (Cell, GlyphRecord) {
+        let bare = cell("qsMay", "loop", Some("baseline"), Some("x-height"));
+        drawn(view, bare, tokens)
+    }
+
+    /// The errors E-ADJUSTMENT gives a glyph, with every signature it gives on the allow-list.
+    fn adjustment_errors(view: View<'_>, glyph: (Cell, GlyphRecord)) -> Vec<String> {
+        let allow: HashSet<String> = glyph
+            .0
+            .adjustments
+            .iter()
+            .map(|token| format!("adjustment:{}:{token}", glyph.1.name))
+            .collect();
+        let report = run_gates(
+            view,
+            &Inputs {
+                tables: &[],
+                joins: &[],
+                glyphs: &vec![glyph],
+                allow: &allow,
+                kern_cells: &[],
+                member_values: &[],
+                extra_records: &[],
+                cosmetic: &[],
+            },
+        )
+        .expect("the gates run");
+        lines(&report.errors)
+            .into_iter()
+            .filter(|line| line.starts_with("E-ADJUSTMENT "))
+            .collect()
+    }
+
+    /// The one error line E-ADJUSTMENT gives `glyph` against `tokens`, saying `message` after its name.
+    fn fault(glyph: &str, tokens: &str, message: &str) -> [String; 1] {
+        [format!(
+            "E-ADJUSTMENT adjustment:{glyph}:{tokens}: {glyph}: {message}"
+        )]
+    }
+
+    /// A glyph drawn with each token of its name passes; one that draws what it would without a token, ink and anchor both, has lost it; one drawn a pixel other than its token says draws it as that many; one with its anchor left behind, a pixel added elsewhere, a wider drawing or a moved coverage-only anchor is not the tokens' change alone; and the allow-list blesses none of them.
+    #[test]
+    fn a_glyph_draws_every_adjustment_its_name_carries() {
+        let index = fixture::index();
+        let view = View::new(&index);
+        let sound: [&[&str]; 8] = [
+            &[],
+            &["en-ext-1"],
+            &["ex-ext-2"],
+            &["en-con-1"],
+            &["ex-con-1"],
+            &["en-trim-1"],
+            &["en-ext-1", "ex-con-1"],
+            &["en-trim-1", "ex-bind-cut"],
+        ];
+        for tokens in sound {
+            assert_eq!(
+                adjustment_errors(view, adjusted(view, tokens)),
+                [""; 0],
+                "{tokens:?}"
+            );
+        }
+        let bare = "qsMay.loop.en-y0.ex-y5";
+        let drawn_as = |tokens: &[&str], other: &[&str]| {
+            let (cell, named) = adjusted(view, tokens);
+            let mut record = adjusted(view, other).1;
+            record.name = named.name;
+            adjustment_errors(view, (cell, record))
+        };
+        for token in ["en-ext-1", "ex-ext-2", "en-con-1", "ex-con-1", "en-trim-1"] {
+            assert_eq!(
+                drawn_as(&[token], &[]),
+                fault(
+                    &format!("{bare}.{token}"),
+                    token,
+                    &format!("draws the same as {bare}, so '{token}' is lost")
+                )
+            );
+        }
+        let both = format!("{bare}.en-ext-1.ex-con-1");
+        assert_eq!(
+            drawn_as(&["en-ext-1", "ex-con-1"], &["en-ext-1"]),
+            fault(
+                &both,
+                "ex-con-1",
+                &format!("draws the same as {bare}.en-ext-1, so 'ex-con-1' is lost")
+            )
+        );
+        assert_eq!(
+            drawn_as(&["en-ext-1", "ex-con-1"], &[]),
+            fault(
+                &both,
+                "en-ext-1+ex-con-1",
+                &format!("draws the same as {bare}, so 'en-ext-1' and 'ex-con-1' are lost")
+            )
+        );
+        assert_eq!(
+            drawn_as(&["en-ext-1", "ex-con-1"], &["en-ext-1", "ex-con-2"]),
+            fault(&both, "ex-con-1", "draws 'ex-con-1' as 2 pixels")
+        );
+        assert_eq!(
+            drawn_as(&["en-ext-1", "ex-con-1"], &["en-ext-2", "ex-con-2"]),
+            fault(
+                &both,
+                "en-ext-1+ex-con-1",
+                &format!("is not {bare} with 'en-ext-1' and 'ex-con-1' and nothing else changed")
+            )
+        );
+        assert_eq!(
+            drawn_as(&["ex-con-1", "ex-con-2"], &["ex-con-2"]),
+            fault(
+                &format!("{bare}.ex-con-1.ex-con-2"),
+                "ex-con-1+ex-con-2",
+                &format!("is not {bare} with 'ex-con-1' and 'ex-con-2' and nothing else changed")
+            ),
+            "the first lost and the second drawn as 1 pixel leave one drawing"
+        );
+        assert_eq!(
+            drawn_as(&["ex-ext-2"], &["ex-ext-1"]),
+            fault(
+                &format!("{bare}.ex-ext-2"),
+                "ex-ext-2",
+                "draws 'ex-ext-2' as 1 pixel"
+            )
+        );
+        let other = |token: &str| {
+            fault(
+                &format!("{bare}.{token}"),
+                token,
+                &format!("is not {bare} with '{token}' and nothing else changed"),
+            )
+        };
+        assert_eq!(drawn_as(&["en-con-1"], &["en-trim-1"]), other("en-con-1"));
+        let changes: [fn(&mut GlyphRecord); 4] = [
+            |record| record.exit = record.exit.map(|(x, y)| (x - 2, y)),
+            |record| record.bitmap[5] = "#### ".to_owned(),
+            |record| record.bitmap.iter_mut().for_each(|row| row.push(' ')),
+            |record| record.entry_curs_only = Some((0, 5)),
+        ];
+        for change in changes {
+            let (cell, mut record) = adjusted(view, &["ex-ext-2"]);
+            change(&mut record);
+            assert_eq!(adjustment_errors(view, (cell, record)), other("ex-ext-2"));
+        }
+    }
+
+    /// A coverage-only entry anchor moves right with the drawing under an entry extension and stays under every other token, so a glyph that left it behind is not the extension's change alone.
+    #[test]
+    fn a_coverage_only_anchor_moves_with_an_entry_extension() {
+        let dump = fixture::spec_dump().replacen(
+            r#""entries":{"baseline":"#,
+            &format!(
+                r#""entries":{{"y3":{},"baseline":"#,
+                ams_kernel::index::fixtures::row("y3", &[("selectable", "false")])
+            ),
+            1,
+        );
+        let dump = dump.replacen(r#""heights":{"#, r#""heights":{"y3":3,"#, 1);
+        let index = ams_kernel::index::fixtures::index_of(&dump);
+        let view = View::new(&index);
+        for (tokens, x) in [
+            (&["en-ext-2"][..], 2),
+            (&["ex-ext-2"], 0),
+            (&["en-con-1"], 0),
+        ] {
+            let glyph = adjusted(view, tokens);
+            assert_eq!(glyph.1.entry_curs_only, Some((x, 3)), "{tokens:?}");
+            assert_eq!(adjustment_errors(view, glyph), [""; 0], "{tokens:?}");
+        }
+        let (cell, mut record) = adjusted(view, &["en-ext-2"]);
+        record.entry_curs_only = Some((0, 3));
+        let bare = "qsMay.loop.en-y0.ex-y5";
+        assert_eq!(
+            adjustment_errors(view, (cell, record)),
+            fault(
+                &format!("{bare}.en-ext-2"),
+                "en-ext-2",
+                &format!("is not {bare} with 'en-ext-2' and nothing else changed")
+            )
+        );
+    }
+
+    /// Tokens that meet on one row are applied in the cell's order, over ·May's flat stance entering and exiting at the x-height with that row drawn `# #`, a one-pixel stroke at each end, or `#  `, one pixel in all: an extension with a contraction or a trim on one side, and one on each side, each draw what `realize` does, though leaving the extension out would give the contraction another pixel to remove or none.
+    #[test]
+    fn adjustments_that_meet_on_one_row_are_held_in_their_order() {
+        for top in ["# #", "#  "] {
+            let dump = fixture::spec_dump().replacen(
+                r###"["## ","   ""###,
+                &format!(r#"["{top}","   ""#),
+                1,
+            );
+            let index = ams_kernel::index::fixtures::index_of(&dump);
+            let view = View::new(&index);
+            let bare = cell("qsMay", "flat", Some("x-height"), Some("x-height"));
+            assert_eq!(drawn(view, bare.clone(), &[]).1.bitmap[0], top);
+            for tokens in [
+                ["ex-ext-1", "ex-con-1"],
+                ["ex-ext-2", "ex-con-1"],
+                ["ex-ext-2", "ex-con-2"],
+                ["ex-ext-1", "ex-trim-1"],
+                ["ex-ext-2", "ex-trim-2"],
+                ["en-ext-1", "en-con-1"],
+                ["en-ext-2", "en-con-2"],
+                ["en-ext-2", "en-trim-2"],
+                ["en-ext-1", "ex-con-1"],
+                ["en-ext-1", "ex-trim-1"],
+                ["en-con-1", "ex-ext-1"],
+            ] {
+                // The contraction leaves the one-pixel row no ink to extend, which `realize` refuses.
+                if top == "#  " && tokens == ["en-con-1", "ex-ext-1"] {
+                    continue;
+                }
+                let glyph = drawn(view, bare.clone(), &tokens);
+                assert_eq!(
+                    adjustment_errors(view, glyph),
+                    [""; 0],
+                    "{tokens:?} over {top:?}"
+                );
+            }
+        }
+    }
+
+    /// A cell whose tokens cannot be applied, here a contraction of more ink than the row holds and an extension on a side the cell declines, is an error that names the glyph, and the gates run to their end.
+    #[test]
+    fn an_adjustment_that_cannot_be_applied_is_an_error_naming_the_glyph() {
+        let index = fixture::index();
+        let view = View::new(&index);
+        for (exit, token) in [(Some("x-height"), "ex-con-4"), (None, "ex-ext-1")] {
+            let (mut cell, record) =
+                drawn(view, cell("qsMay", "loop", Some("baseline"), exit), &[]);
+            cell.adjustments.push(token.to_owned());
+            let name = record.name.clone();
+            assert_eq!(
+                adjustment_errors(view, (cell, record)),
+                fault(
+                    &name,
+                    token,
+                    &format!(
+                        "cannot be held to its name: '{token}' finds no anchor on its side or too little ink on the anchor's row"
+                    )
+                )
+            );
+        }
     }
 
     /// A join's gap is read at its height, an exercised unlock is no unused record, and the summary's fields sort the lists the report keeps in order.

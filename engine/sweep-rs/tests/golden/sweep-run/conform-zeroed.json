@@ -503,9 +503,9 @@
         },
         {
           "text": "\u00b7\ue670",
-          "position": 1,
-          "expected": "qsIt.sole",
-          "got": "qsIt.ss04",
+          "position": 0,
+          "expected": "periodcentered.lowered",
+          "got": "periodcentered",
           "kind": "name",
           "length": 2,
           "rank": 21

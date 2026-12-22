@@ -449,6 +449,12 @@ mod tests {
             shaped(&[("qsTea.full", 0, 0), ("space", 100, 0), ("qsNo", 100, 0)]),
             shaped(&[("qsTea.full", 0, 0), ("space", 100, 50), ("qsIt", 100, 0)]),
             shaped(&[("qsTea.full", 0, 0), ("qsIt", 100, 0)]),
+            shaped(&[
+                ("qsTea.full", 0, 0),
+                ("space", 100, 0),
+                ("qsIt", 100, 0),
+                ("qsIt", 150, 0),
+            ]),
         ] {
             assert!(problem(0, &expected, &shaped).is_some(), "{shaped:?}");
         }

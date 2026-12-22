@@ -8,7 +8,7 @@
     "divergence_exemplars": [
       "ss04 E670 position 0 [name] expected qsIt.sole got qsIt.ss04",
       "ss04 0020:E670 position 1 [name] expected qsIt.sole got qsIt.ss04",
-      "ss04 00B7:E670 position 1 [name] expected qsIt.sole got qsIt.ss04",
+      "ss04 00B7:E670 position 0 [name] expected periodcentered.lowered got periodcentered",
       "ss04 200C:E670 position 1 [name] expected qsIt.sole.locked got qsIt.ss04.noentry",
       "ss04 E650:E670 position 0 [name] expected qsPea.half.ex-y5 got qsPea.full",
       "ss04 E650:E670 position 0 [kern-side] expected a facing pair in kern-classes.json for qsPea.full | qsIt.ss04 got no facing pair of their sides",
@@ -101,9 +101,9 @@
         },
         {
           "text": "\u00b7\ue670",
-          "position": 1,
-          "expected": "qsIt.sole",
-          "got": "qsIt.ss04",
+          "position": 0,
+          "expected": "periodcentered.lowered",
+          "got": "periodcentered",
           "kind": "name",
           "length": 2,
           "rank": 21

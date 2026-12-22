@@ -375,6 +375,29 @@ fn a_failing_unit_kills_every_unit_and_exits_naming_it() {
     assert!(!directory.join("summary.json").exists());
 }
 
+/// A unit that answers as it should and exits 0 but writes a line to its stderr that is no progress line fails the run with that line, and no summary is written.
+#[test]
+fn a_unit_that_complains_on_a_clean_exit_fails_the_run() {
+    let _one = one_driver();
+    let directory = scratch("complaining-unit");
+    let program = stand_in(
+        &directory,
+        "unit",
+        &format!("echo 'a complaint' >&2\n{ANSWERER}"),
+    );
+    let request = stand_in_request(&directory, &program, 1, 1);
+    let (status, stdout, stderr) =
+        Driver::start(&request, None, &[("SWEEP_RUN_SIZE", "1".to_owned())])
+            .finish(Duration::from_secs(10));
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "ams-sweep: unit 1 of 9 (ss10, swept whole): the sweep binary wrote to stderr on a clean exit: a complaint\n"
+    );
+    assert!(!directory.join("summary.json").exists());
+}
+
 /// A unit's process killed from outside is that unit failing, with the negative signal number `Popen` gives and the unit named.
 #[test]
 fn a_unit_killed_from_outside_is_that_unit_failing() {
