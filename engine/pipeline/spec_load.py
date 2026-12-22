@@ -379,15 +379,16 @@ def spec_structure_digest(spec: ResolvedSpec) -> str:
 
 
 def capability_features(spec: ResolvedSpec) -> list[str]:
-    """Return every feature tag any stance unlocks, sorted: all the capability routes a settlement can take. No single rune's digest covers this set, so the stamps that depend on it hash it whole."""
-    return sorted(
-        {
-            unlock.feature
-            for rune in spec.runes.values()
-            for stance in rune.stances.values()
-            for unlock in stance.surface.unlocks
-        }
-    )
+    """Return every feature tag a settlement can read, sorted: the ones a stance's unlocks are gated on and the ones an unlock's or a policy record's `when:` names. The late-formation guard quantifies over the same ones (`capability_features` in `engine/kernel-rs/src/guard.rs`). No single rune's digest covers this set, so the stamps that depend on it hash it whole."""
+    features: set[str] = set()
+    for rune in spec.runes.values():
+        unlocks = [unlock for stance in rune.stances.values() for unlock in stance.surface.unlocks]
+        features.update(unlock.feature for unlock in unlocks)
+        policy = rune.policy
+        records = (*policy.refuse, *policy.prefer, *policy.extend, *policy.contract, *policy.resolve)
+        whens = [unlock.when for unlock in unlocks] + [record.when for record in records]
+        features.update(when.feature for when in whens if when is not None and when.feature is not None)
+    return sorted(features)
 
 
 def rune_closure(spec: ResolvedSpec) -> dict[str, frozenset[str]]:

@@ -1,6 +1,6 @@
 //! The late-formation guard, the only place its verdict is computed: whether a ligature yields to its components in one window because the trailing component, left unformed, would join toward the follower while the formed ligature could not. The trail side is settled at ranking grain: a full [`Engine::transition_trace`] with the lead's default stance, unjoined, as its left, so follower prefers and the runes' prefers count as well as candidacy. The ligature side is checked more generously, at candidacy grain with the run edge as its left.
 //!
-//! The verdict depends only on the ligature and the two raw slots past its sequence, which is why it can compile into the formation lookup the font ships. That lookup runs before the stylistic-set marker substitutions and so cannot see the configuration, so the verdict is quantified over the powerset of capability-unlock features and blocks only where every configuration blocks. The engines that compute it have `simulated_prospect` and `follower_prefer_slots` off and read every prefer slot past the verdict's two raw slots as the end of the text: `follower_prefer_deep_slot` is [`EDGE`], and the trace's third and fourth slots are `EDGE`. When the two raw slots form a ligature, the checks face that ligature as the follower with the text ending after it, so the slot after it is `EDGE` for candidacy and prefers alike. Otherwise the trail's and the ligature's candidacy reads past the two raw slots (refusals, unlocks and the lookahead closure) stay `UNKNOWN`, as in settlement; a follower prefer's own enumeration of the follower's candidates reads `follower_prefer_deep_slot` there too. A condition that needs a letter in an `EDGE` slot never fires there, so a prefer, own or follower, cannot change a formation verdict by reading text the formation lookup cannot see. The lookup cannot express a verdict that depends on the slot after a formed follower either, so `engine/test_settle.py` checks that each formed follower's verdict is the same for every token there, with the follower ligature held formed. Making the guard follow either flag is a separate reviewed change, so the modes are pinned here ([`GUARD_MODES`]) instead of read from the engine defaults.
+//! The verdict depends only on the ligature and the two raw slots past its sequence, which is why it can compile into the formation lookup the font ships. That lookup runs before the stylistic-set marker substitutions and so cannot see the configuration, so the verdict is quantified over the powerset of the capability features, every set an unlock or a policy record reads, and blocks only where every configuration blocks. The engines that compute it have `simulated_prospect` and `follower_prefer_slots` off and read every prefer slot past the verdict's two raw slots as the end of the text: `follower_prefer_deep_slot` is [`EDGE`], and the trace's third and fourth slots are `EDGE`. When the two raw slots form a ligature, the checks face that ligature as the follower with the text ending after it, so the slot after it is `EDGE` for candidacy and prefers alike. Otherwise the trail's and the ligature's candidacy reads past the two raw slots (refusals, unlocks and the lookahead closure) stay `UNKNOWN`, as in settlement; a follower prefer's own enumeration of the follower's candidates reads `follower_prefer_deep_slot` there too. A condition that needs a letter in an `EDGE` slot never fires there, so a prefer, own or follower, cannot change a formation verdict by reading text the formation lookup cannot see. The lookup cannot express a verdict that depends on the slot after a formed follower either, so `engine/test_settle.py` checks that each formed follower's verdict is the same for every token there, with the follower ligature held formed. Making the guard follow either flag is a separate reviewed change, so the modes are pinned here ([`GUARD_MODES`]) instead of read from the engine defaults.
 //!
 //! [`GuardState`] is per-spec state, built once and kept, and it holds the powerset's engines itself. Python's `settle.form_ligatures` reads the verdicts from the complete sweep, which `kernel_exec.guard_sweep` memoizes per spec. No verdict reads a fired delta, so the engines have no trace memo: nothing is journaled and [`Engine::candidates`] runs uncached. [`GuardState::under`] and [`sweep_under`] compute the same guard for one named configuration instead of the powerset. The font does not use them; the engine suite uses them to check, per configuration, where that configuration's verdicts differ from the quantified ones.
 //!
@@ -43,7 +43,7 @@ const GUARD_MODES: EngineModes = EngineModes {
 };
 
 impl<'i> GuardState<'i> {
-    /// The guard's engines for one spec, in [`GUARD_MODES`]: one per subset of the capability-unlock features, in `itertools.combinations` order over the name-sorted features, smallest subsets first.
+    /// The guard's engines for one spec, in [`GUARD_MODES`]: one per subset of the capability features ([`capability_features`]), in `itertools.combinations` order over the name-sorted features, smallest subsets first.
     pub fn new(index: &'i SpecIndex) -> Self {
         let original = index.original();
         let features = capability_features(original);
@@ -229,16 +229,34 @@ impl<'i> GuardState<'i> {
     }
 }
 
-/// Every feature some capability unlock is gated on, sorted by name: the features the verdict is quantified over. The sort is on the resolved text, because symbol order is the order the dump happened to mention them in.
+/// Every feature settlement reads, sorted by name: the ones some unlock is gated on and the ones an unlock's or a policy record's `when:` names. The verdict is quantified over them, and `spec_load.capability_features` lists the same ones for the stamps. The sort is on the resolved text, because symbol order is the order the dump happened to mention them in.
 fn capability_features(index: &SpecIndex) -> Vec<Sym> {
     let mut seen: HashSet<Sym> = HashSet::default();
     let mut features: Vec<Sym> = Vec::new();
     for (_, rune) in index.runes() {
-        for (_, stance) in &rune.stances {
-            for unlock in &stance.surface.unlocks {
-                if seen.insert(unlock.feature) {
-                    features.push(unlock.feature);
-                }
+        let policy = &rune.policy;
+        let unlocks = rune
+            .stances
+            .iter()
+            .flat_map(|(_, stance)| &stance.surface.unlocks);
+        let records = [
+            &policy.refuse,
+            &policy.prefer,
+            &policy.extend,
+            &policy.contract,
+            &policy.resolve,
+        ]
+        .into_iter()
+        .flatten();
+        let read = unlocks
+            .flat_map(|unlock| {
+                let when = unlock.when.as_ref().and_then(|when| when.feature);
+                [Some(unlock.feature), when]
+            })
+            .chain(records.map(|record| record.when.feature));
+        for feature in read.flatten() {
+            if seen.insert(feature) {
+                features.push(feature);
             }
         }
     }
@@ -487,6 +505,52 @@ mod tests {
         );
     }
 
+    /// A set that only a refuse names, and no unlock, decides the verdict as an unlock's set does: under it the trail refuses the follower the ligature cannot reach either, so the ligature forms.
+    #[test]
+    fn a_set_only_a_policy_record_names_is_quantified_over() {
+        let baseline = object(&[row("baseline", &[])]);
+        let refuse = fixtures::record(&[
+            ("kind", "\"refuse\""),
+            ("exit", "\"baseline\""),
+            ("when", &fixtures::when(&[("feature", "\"ss03\"")])),
+        ]);
+        let policy = fixtures::policy(&[("refuse", &fixtures::seq(&[&refuse]))]);
+        let index = spec_of(&[
+            rune(
+                "qsPea",
+                &[stance("half", &baseline, &baseline, &[])],
+                &[("codepoint", "58960")],
+            ),
+            rune(
+                "qsTea",
+                &[stance("plain", &baseline, &baseline, &[])],
+                &[("codepoint", "58962"), ("policy", &policy)],
+            ),
+            rune(
+                "qsMay",
+                &[stance("plain", &baseline, "{}", &[])],
+                &[("codepoint", "58981")],
+            ),
+            rune(
+                "qsPea_qsTea",
+                &[stance("joined", "{}", "{}", &[])],
+                &[("sequence", &fixtures::names(&["qsPea", "qsTea"]))],
+            ),
+        ]);
+        let ss03 = fixtures::sym(&index, "ss03");
+        let liga = fixtures::sym(&index, "qsPea_qsTea");
+        let may = letter(&index, "qsMay");
+        assert_eq!(capability_features(&index), [ss03]);
+        let blocked = |mut state: GuardState<'_>| {
+            state
+                .formation_blocked(liga, may, UNKNOWN)
+                .expect("the verdict computes")
+        };
+        assert!(blocked(GuardState::under(&index, Vec::new())));
+        assert!(!blocked(GuardState::under(&index, vec![ss03])));
+        assert!(!blocked(GuardState::new(&index)));
+    }
+
     #[test]
     fn the_quantified_sweep_blocks_exactly_where_every_configuration_sweep_blocks() {
         let index = alphabet_unlocking_the_ligature_exit();
@@ -718,7 +782,7 @@ mod tests {
     }
 
     #[test]
-    fn the_quantified_features_are_the_unlock_features_in_sorted_name_order() {
+    fn the_quantified_features_are_the_ones_settlement_reads_in_sorted_name_order() {
         let baseline = object(&[row("baseline", &[])]);
         let unlocks = fixtures::seq(&[&unlock("ss05"), &unlock("ss03")]);
         let pea = rune(
