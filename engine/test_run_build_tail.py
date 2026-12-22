@@ -11,20 +11,19 @@ import stat
 import subprocess
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from engine.pipeline import (
-    compile_exec,
+    after_tables_exec,
     conform,
-    emit_exec,
+    emit_gpos,
     fixtures,
     glyph_chain_exec,
     kernel_exec,
     output_sink,
-    readback_exec,
+    readback,
     row_delta,
     run_build,
     run_build_gates,
@@ -32,8 +31,9 @@ from engine.pipeline import (
 )
 from engine.pipeline import table as table_module
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths
+from engine.tools import calibrate_budgets, cycle_paths
 from engine.tools import cycle_timings as ct
+from engine.tools.peak_rss import ReapedPeaks
 
 SPEC = fixtures.mini_spec()
 STAMP = "tail-test"
@@ -48,160 +48,53 @@ RED_WITNESSES = {**GREEN_WITNESSES, "pass": False, "failures": ["default rule 0:
 RED_EMITTED = {**GREEN_EMITTED, "pass": False, "error": "default: row (qsPea, …) answered by rule 3"}
 
 
-def _crate_answer(
-    configs, emit=None, piped=(), refused=None, compile=None, compile_refused=None, **summary
-) -> SimpleNamespace:
-    """What the build crate's glyph chain answers over `configs` when it mints nothing (`emit_exec.Ran`): no glyph in any group, empty texts, a summary whose fields `summary` replaces, with `emit` an emission of empty texts, one through each pipe `piped` names, with the contexts `emit` asks for, or the refusal `refused`, and with `compile` the compile's answer: no font when the emission refused, the refusal `compile_refused`, or the fonts written."""
-    decided = {
-        "configs": list(configs),
-        "rules_per_config": {config: 0 for config in configs},
-        "settled_cell_glyphs": 0,
-        "total_glyphs": 0,
-        "kern_facing_pairs": 0,
-        **{key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS},
-        "variation_sequences": [],
-        **summary,
-    }
-    chain = SimpleNamespace(
-        glyphs={group: {} for group in glyph_chain_exec.GLYPH_GROUPS},
-        ss10_copies={},
-        cosmetic_substitutions={},
-        variation_sequences={},
-        texts={file: "" for file in glyph_chain_exec.ANSWERABLE},
-        summary=decided,
-    )
-    emission = None
-    if refused is not None:
-        emission = emit_exec.Emission(refused=refused)
-    elif emit is not None:
-        emission = emit_exec.Emission(
-            texts={name: "" for name in emit["answered"]},
-            contexts={config: "" for config in configs} if emit["contexts"] else {},
-            piped={name: b"" for name in piped},
-        )
-    compiled = None
-    if compile is not None:
-        if refused is not None:
-            compiled = compile_exec.ChainCompile(skipped=True)
-        elif compile_refused is not None:
-            compiled = compile_exec.ChainCompile(refused=compile_refused)
-        else:
-            compiled = compile_exec.ChainCompile(compiled=compile_exec.Compiled(()))
-    return SimpleNamespace(
-        chain=chain,
-        emission=emission,
-        stderr="",
-        peaks=run_build.ReapedPeaks(None, None),
-        compiled=compiled,
-    )
-
-
-def _answer(report: dict, coverage: str | None = None, resident: int | None = None) -> readback_exec.Answer:
-    """The answer the build crate's read-back gives for `report`, with the coverage message `coverage` and the process's resident peak `resident`."""
-    return readback_exec.Answer(
-        json.dumps(report, indent=2) + "\n", report, coverage, run_build.ReapedPeaks(resident, None)
-    )
-
-
-# The intent the stubbed `font_intent.senior` answers, which the chain must hand read-back as it is.
-INTENT = run_build.font_intent.FontIntent({".notdef": 350}, {0x20: "space"}, {})
-
-
-@dataclasses.dataclass(frozen=True)
-class IntentCall:
-    """What the stubbed `font_intent.senior` was handed."""
-
-    runes: list
-    sources: object
-    codepoints: dict
-
-
-def _stub_readback(
-    monkeypatch,
-    events,
-    report: dict,
-    message: str | None = None,
-    refusal: str | None = None,
-    failure: Exception | None = None,
-    on_call=None,
-):
-    """Stubs the build crate's read-back to answer `report` and the coverage message `message`, to refuse with `refusal`, or to fail with `failure`, recording what it was handed in `events` and calling `on_call` first."""
-
-    def verify(font, plan, *, bold=None, variation_sequences=None, coverage=None, intent=None):
-        if on_call is not None:
-            on_call()
-        events.append(SimpleNamespace(font=font, plan=plan, bold=bold, coverage=coverage, intent=intent))
-        if refusal is not None:
-            raise readback_exec.ReadbackRunError(refusal)
-        if failure is not None:
-            raise failure
-        return _answer(report, message, 120_000_000)
-
-    monkeypatch.setattr(run_build.readback_exec, "verify", verify)
+# The `[t] readback` line the stubbed run prints: the commit it is handed, the settlement lookup's figures and the process's peak so far.
+READBACK_TAIL = "settle_format2=2298 settle_format3=927 subtable_offset_headroom=27997 gsub_lookups=549 settle_rules=29214 largest_group_rule_bytes=33542 rss_gb=0.42"
 
 
 def _stub_chain(
-    monkeypatch,
-    events,
-    *,
-    on_readback=None,
-    readback_pass=True,
-    refused=None,
-    compile_refused=None,
-    **summary,
+    monkeypatch, events, *, on_readback=None, readback_pass=True, refused: Exception | None = None, **summary
 ):
-    """Stubs the glyph chain: the build crate mints nothing and answers a summary whose fields `summary` replaces and an emission of empty texts, or the emission's refusal `refused`, having waited for each configuration's pack, and its compile, unless the emission or the compile (`compile_refused`) refuses, writes a placeholder file at Regular's path; every other stage returns an empty value, and the read-back calls `on_readback` and passes or fails according to `readback_pass`."""
+    """Stubs the after-tables run (`after_tables_exec.run`) by what `run_build` sees of it: each call is recorded in `events`; a run that raises `refused` hands None over in the shipped order's place, as one that stops before its emission does; any other writes a placeholder font (`compile` in `events`), hands over an order over every configuration, calls `on_readback`, prints its `[t] readback` line, and raises a read-back failure or returns a summary whose fields `summary` replaces, which it writes."""
+    monkeypatch.setattr(run_build, "record_pool", lambda unit, **record: events.append((unit, record)))
 
-    def crate(
-        spec,
-        tables_dir,
-        configs,
-        inputs,
-        *,
-        answered=(),
-        ready=None,
-        timings=False,
-        emit=None,
-        compile=None,
-        piped=(),
-    ):
-        for config in configs:
-            if ready is not None:
-                ready(config)
-        if compile is not None and refused is None and compile_refused is None:
-            events.append("compile")
-            Path(compile["outputs"]["regular"]).write_bytes(b"not a font")
-        return _crate_answer(configs, emit, piped, refused, compile, compile_refused, **summary)
+    def run(spec, tables_dir, configs, inputs, out_dir, *, namer_dots, allow, commit, inventory, ship, say):
+        events.append(
+            SimpleNamespace(
+                tables_dir=tables_dir,
+                configs=list(configs),
+                inputs=inputs,
+                out_dir=out_dir,
+                namer_dots=namer_dots,
+                allow=allow,
+                inventory=inventory,
+            )
+        )
+        if refused is not None:
+            if ship is not None:
+                ship(None)
+            raise refused
+        events.append("compile")
+        (out_dir / "Senior-Regular.otf").write_bytes(b"not a font")
+        if ship is not None:
+            ship(run_build.ShippedOrder(b"", dict.fromkeys(configs, b"")))
+        if on_readback is not None:
+            on_readback()
+        say(f"[t] readback 0.1s {'' if commit is None else f'commit={commit} '}{READBACK_TAIL}")
+        if not readback_pass:
+            raise readback.ReadbackError(
+                f"1 read-back divergence(s) between the compiled font and the plan; see {out_dir}"
+            )
+        decided = {
+            "configs": list(configs),
+            **{key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS},
+            "font": str(out_dir / "Senior-Regular.otf"),
+            **summary,
+        }
+        (out_dir / "pipeline_summary.json").write_text(json.dumps(decided, indent=2) + "\n")
+        return after_tables_exec.Answer(decided, (), ReapedPeaks(450_000_000, 160_000_000))
 
-    monkeypatch.setattr(run_build, "crate_glyph_chain", crate)
-    sources = run_build.font_intent.FontSources({}, {}, {})
-    monkeypatch.setattr(run_build.font_intent, "load_sources", lambda: sources)
-
-    def senior(runes, font_sources, codepoints):
-        events.append(IntentCall(list(runes), font_sources, dict(codepoints)))
-        return INTENT
-
-    monkeypatch.setattr(run_build.font_intent, "senior", senior)
-    monkeypatch.setattr(
-        run_build.glyph_facts,
-        "publish",
-        lambda out_dir, text: events.append("glyph_facts") or out_dir / "facts",
-    )
-    monkeypatch.setattr(
-        run_build.kern_inventory,
-        "write_inventory",
-        lambda *_args, **_kwargs: run_build.kern_inventory.InventoryOutcome(kept=True),
-    )
-    _stub_readback(
-        monkeypatch,
-        events,
-        {
-            "pass": readback_pass,
-            "divergences": [] if readback_pass else ["a divergence"],
-            "divergence_count": 0 if readback_pass else 1,
-        },
-        on_call=on_readback,
-    )
+    monkeypatch.setattr(after_tables_exec, "run", run)
 
 
 def _stub_gates(
@@ -281,29 +174,6 @@ class TestTheBranches:
         assert summary["configs"] == list(CONFIGS)
         assert not barrier.broken
 
-    def test_a_build_whose_summaries_come_out_the_same_leaves_the_glyph_chains_summaries_in_place(
-        self, monkeypatch, tmp_path
-    ):
-        """A second build over the same tables writes the same `pipeline_summary.json` and `readback_summary.json`, so both stay in place, each keeping its inode and its modification time, here set long ago so that any write would move it."""
-        events: list = []
-        _stub_chain(monkeypatch, events)
-        _stub_gates(monkeypatch, events)
-        summaries = [tmp_path / "pipeline_summary.json", tmp_path / "readback_summary.json"]
-
-        def build() -> None:
-            _summary, gates = _run(tmp_path)
-            try:
-                gates.join()
-            finally:
-                gates.close()
-
-        build()
-        for path in summaries:
-            os.utime(path, ns=(1_000_000_000, 1_000_000_000))
-        kept = [(path.stat().st_ino, 1_000_000_000) for path in summaries]
-        build()
-        assert [(path.stat().st_ino, path.stat().st_mtime_ns) for path in summaries] == kept
-
     def test_the_witness_stage_starts_after_the_replay_has_returned(self, monkeypatch, tmp_path):
         """The witness stage waits for the replay, so a table the replay finds incomplete fails on that finding, even though the walk runs beside both."""
         events: list = []
@@ -344,60 +214,38 @@ class TestTheBranches:
         gates.close()
         assert "emitted:done" in events
 
-    def test_a_build_writes_the_kern_inventory_once_read_back_has_passed_for_the_tables_it_built(
-        self, monkeypatch, tmp_path
-    ):
-        """The build hands the kern inventory its tables, their stamp and the namer dot's drawings after read-back (`kern_inventory.write_inventory`, which keeps a file already stamped for them, and otherwise has the build binary put the document in place), and a build whose read-back fails writes none. The position check is the gates' (`run_build_gates.kern_inventory_check_failure`), so the build runs no sweep binary."""
+    def test_a_build_s_run_is_asked_for_over_the_tables_it_built(self, monkeypatch, tmp_path):
+        """The build hands the after-tables run its tables, their stamp, the namer dot's drawings and the reviewed allow-list, and asks for the kern inventory; and it records the process's resident peak as the `after-tables` pool's one observation, the row `make job-costs` reads it under, only once the run has passed."""
         events: list = []
-        written: list = []
         _stub_chain(monkeypatch, events)
-
-        def write_inventory(spec, tables_dir, configs, inputs, out_dir, *, namer_dots):
-            written.append((tables_dir, tuple(configs), inputs, out_dir, namer_dots, list(events)))
-            return run_build.kern_inventory.InventoryOutcome(kept=True)
-
-        monkeypatch.setattr(run_build.kern_inventory, "write_inventory", write_inventory)
         _stub_gates(monkeypatch, events)
         _summary, gates = _run(tmp_path)
         gates.join()
         gates.close()
-        assert written == [
-            (tmp_path, tuple(CONFIGS), STAMP, tmp_path, run_build.namer_dot_glyphs(), written[0][5])
-        ]
-        assert "compile" in written[0][5]
-        written.clear()
+        (call,) = [event for event in events if isinstance(event, SimpleNamespace)]
+        assert (call.tables_dir, call.out_dir, call.configs) == (tmp_path, tmp_path, list(CONFIGS))
+        assert (call.inputs, call.inventory) == (STAMP, True)
+        assert call.namer_dots == glyph_chain_exec.namer_dot_glyphs()
+        assert call.allow == run_build.defects.read_allow(run_build.CONTACT_ALLOW_YAML)
+        ((unit, record),) = [event for event in events if isinstance(event, tuple)]
+        assert unit in {name for entry in calibrate_budgets.UNITS for name in entry.pool_units}
+        assert (record["width"], list(record["worker_peaks"].values())) == (1, [450_000_000])
+        events.clear()
         _stub_chain(monkeypatch, events, readback_pass=False)
-        monkeypatch.setattr(
-            run_build.kern_inventory, "write_inventory", lambda *args, **kwargs: written.append(args)
-        )
-        with pytest.raises(run_build.readback.ReadbackError):
+        _stub_gates(monkeypatch, events)
+        with pytest.raises(readback.ReadbackError):
             _run(tmp_path)
-        assert written == []
+        assert not [event for event in events if isinstance(event, tuple)]
 
 
 class TestTheReadbackRecord:
     @pytest.mark.parametrize("passed", [True, False])
-    def test_the_readback_line_carries_the_commit_and_the_figures_even_when_read_back_fails(
+    def test_the_readback_line_is_printed_and_kept_even_when_read_back_fails(
         self, monkeypatch, tmp_path, capsys, passed
     ):
-        """The `[t] readback` line ends with the commit `run` took before the build, the settlement lookup's figures from the read-back report and the read-back process's resident peak, and is kept for run_build's check line. A failed read-back prints the line before it raises, so a build that falls through the headroom floor still records its figures."""
+        """The run's `[t] readback` line, with the commit `run` took before the build, the settlement lookup's figures and the process's peak, is printed and kept for run_build's check line, whether the run then passes or raises, so a build that falls through the headroom floor still records its figures."""
         events: list = []
-        _stub_chain(monkeypatch, events)
-        report = {
-            "pass": passed,
-            "checked": {
-                "gsub_budget": {
-                    "lookups": 549,
-                    "subtable_offset_headroom": 27_997,
-                    "largest_group_rule_bytes": 33_542,
-                },
-                "settle_rules": 29_214,
-                "settle_subtable_formats": {"format2": 2_298, "format3": 927},
-            },
-            "divergences": [] if passed else ["gsub budget: under the floor"],
-            "divergence_count": 0 if passed else 1,
-        }
-        _stub_readback(monkeypatch, events, report)
+        _stub_chain(monkeypatch, events, readback_pass=passed)
         monkeypatch.setattr(run_build, "head_commit", lambda root=run_build.REPO_ROOT: "95521363")
         _stub_gates(monkeypatch, events)
         if passed:
@@ -405,7 +253,7 @@ class TestTheReadbackRecord:
             gates.join()
             gates.close()
         else:
-            with pytest.raises(run_build.readback.ReadbackError):
+            with pytest.raises(readback.ReadbackError):
                 _run(tmp_path)
         (line,) = [
             phase for phase in ct.parse_inner_timings(capsys.readouterr().out) if phase["label"] == "readback"
@@ -420,212 +268,35 @@ class TestTheReadbackRecord:
             "gsub_lookups": 549,
             "settle_rules": 29_214,
             "largest_group_rule_bytes": 33_542,
-            "rss_gb": 0.12,
+            "rss_gb": 0.42,
         }
         assert ct.parse_inner_timings(run_build._build_phase_lines[-1])[0]["commit"] == "95521363"
 
 
 class TestWhatARedChainLeaves:
-    """The build crate reads the font data before its stages run, so a font-data error it refuses stops the chain with nothing written, as a kern error stops it; the chain writes `kern.tsv` before it raises the emission's refusal, so a refused emission leaves `kern.tsv` written and nothing else, the crate having written no emitted text and compiled nothing; and a refused compile leaves `kern.tsv` written and no font, once the shipped order is handed on. A chain that stops before its emission hands over the shipped order runs no shipped-order walk, and the build does not wait on one."""
-
-    def _chain(self, tmp_path):
-        return run_build._run_glyph_chain(SPEC, TABLES, tmp_path, None, STAMP)
-
-    def test_a_font_data_error_writes_nothing(self, monkeypatch, tmp_path):
+    def test_a_chain_that_hands_no_order_over_runs_no_walk(self, monkeypatch, tmp_path):
+        """A run that refuses before its emission gives the shipped order leaves the walks none: the branch's walk stage ends without walking, and `run` raises the run's refusal once the branch is done instead of waiting on a handoff that never comes."""
         events: list = []
-        _stub_chain(monkeypatch, events)
-
-        def crate(spec, tables_dir, configs, inputs, **rest):
-            assert rest["compile"]["glyph_files"] and rest["emit"]["midword"] is None
-            raise glyph_chain_exec.GlyphChainError("glyph_data/latin.yaml:3: a glyph file that does not read")
-
-        monkeypatch.setattr(run_build, "crate_glyph_chain", crate)
-        with pytest.raises(glyph_chain_exec.GlyphChainError, match="a glyph file that does not read"):
-            self._chain(tmp_path)
-        assert list(tmp_path.iterdir()) == []
-
-    def test_a_refused_compile_leaves_kern_tsv_written_and_no_font(self, monkeypatch, tmp_path):
-        events: list = []
-        _stub_chain(monkeypatch, events, compile_refused="the feature text: 3:7: unknown glyph qsMissing")
-        with pytest.raises(compile_exec.FontCompileError, match="unknown glyph qsMissing"):
-            self._chain(tmp_path)
-        assert [path.name for path in tmp_path.iterdir()] == ["kern.tsv"]
-        assert "compile" not in events
-        assert run_build.failure_text(compile_exec.FontCompileError("x")) == "FontCompileError: x"
-
-    @pytest.mark.parametrize(
-        ("refused", "raised"),
-        [
-            (("KernPlanError", "qsTea.half has an entry anchor"), run_build.emit_gpos.KernPlanError),
-            (("EmitError", "feature fold conflict at ('qsTea',)"), run_build.emit_gsub.EmitError),
-        ],
-    )
-    def test_a_refused_emission_leaves_kern_tsv_written(self, monkeypatch, tmp_path, refused, raised):
-        events: list = []
-        _stub_chain(monkeypatch, events, refused=refused)
-        with pytest.raises(raised, match=refused[1][:20]):
-            self._chain(tmp_path)
-        assert [path.name for path in tmp_path.iterdir()] == ["kern.tsv"]
-
-    @pytest.mark.parametrize("stop", ["refusal", "crate"])
-    def test_a_chain_that_stops_before_its_emission_hands_over_the_order_runs_no_walk(
-        self, monkeypatch, tmp_path, stop
-    ):
-        """A refused emission, or a crate that fails before it answers, leaves the walks no order: the branch's walk stage ends without walking, and `run` raises the chain's failure once the branch is done instead of waiting on a handoff that never comes."""
-        events: list = []
-        _stub_chain(monkeypatch, events, refused=("KernPlanError", "qsTea.half has an entry anchor"))
+        _stub_chain(monkeypatch, events, refused=emit_gpos.KernPlanError("qsTea.half has an entry anchor"))
         _stub_gates(monkeypatch, events)
-        raised: type[BaseException] = run_build.emit_gpos.KernPlanError
-        if stop == "crate":
-
-            def crate(spec, tables_dir, configs, inputs, **rest):
-                raise glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes")
-
-            monkeypatch.setattr(run_build, "crate_glyph_chain", crate)
-            raised = glyph_chain_exec.GlyphChainError
-        with pytest.raises(raised):
+        with pytest.raises(emit_gpos.KernPlanError):
             _run(tmp_path)
         assert "replay:done" in events and "witnesses:done" in events
         assert "emitted:start" not in events
 
-
-class TestTheReadBack:
-    """After the compile the chain reads the fonts back in the build crate (`readback_exec.verify`), handing it the plan's bytes as the emission piped them, Regular, Bold, the variation sequences, the sidecar with the runes, and the build's intent, which it computes after the compile from the glyphs the chain minted, the glyph files as `font_intent.load_sources` reads them and the runes' code points (`font_intent.senior`), never from the font, then writes `readback_summary.json`, raises `ReadbackError` on a report that does not pass, writes `kern-classes.json`, raises `GlyphFactsError` from the coverage message, and writes the sidecar, in that order. A font the crate refuses, or a binary that gives no answer, stops the chain with a summary that does not pass in place of any earlier one, and nothing else after the compile written."""
-
-    def _chain(self, tmp_path):
-        return run_build._run_glyph_chain(SPEC, TABLES, tmp_path, None, STAMP)
-
-    def _written(self, tmp_path) -> list[str]:
-        return sorted(path.name for path in tmp_path.iterdir() if path.is_file())
-
-    def test_a_passing_report_writes_the_summary_the_classes_and_the_sidecar(self, monkeypatch, tmp_path):
-        events: list = []
-        _stub_chain(monkeypatch, events)
-        self._chain(tmp_path)
-        (call,) = [event for event in events if isinstance(event, SimpleNamespace)]
-        assert (call.font, call.plan, call.bold, call.coverage, call.intent) == (
-            tmp_path / "Senior-Regular.otf",
-            b"",
-            tmp_path / run_build.BOLD_FONT,
-            ("", SPEC.runes),
-            INTENT,
-        )
-        (computed,) = [event for event in events if isinstance(event, IntentCall)]
-        assert computed.runes == [] and computed.sources == run_build.font_intent.FontSources({}, {}, {})
-        assert computed.codepoints == {name: rune.codepoint for name, rune in SPEC.runes.items()}
-        assert events.index("compile") < events.index(computed) < events.index(call)
-        assert events.index(call) < events.index("glyph_facts")
-        report = json.loads((tmp_path / "readback_summary.json").read_text())
-        assert report["pass"] is True
-        assert {"readback_summary.json", "kern-classes.json", "pipeline_summary.json"} <= set(
-            self._written(tmp_path)
-        )
-
-    def test_the_chain_removes_a_layout_base_a_checkout_still_holds(self, monkeypatch, tmp_path):
-        """A `Senior-Regular.layout-base.json` beside the fonts is a file nothing writes or reads, so the chain removes it once it has compiled the fonts, and a chain whose compile refuses leaves it."""
-        events: list = []
-        leftover = tmp_path / run_build.LAYOUT_BASE_LEFTOVER
-        leftover.write_text("{}\n")
-        _stub_chain(monkeypatch, events, compile_refused="the feature text: 3:7: unknown glyph qsMissing")
-        with pytest.raises(compile_exec.FontCompileError):
-            self._chain(tmp_path)
-        assert leftover.is_file()
-        _stub_chain(monkeypatch, events)
-        self._chain(tmp_path)
-        assert not leftover.exists()
-
-    def test_a_failing_report_writes_the_summary_and_nothing_after_it(self, monkeypatch, tmp_path):
-        events: list = []
-        _stub_chain(monkeypatch, events, readback_pass=False)
-        with pytest.raises(
-            run_build.readback.ReadbackError,
-            match=r"^1 read-back divergence\(s\) between the compiled font and the plan; see ",
-        ):
-            self._chain(tmp_path)
-        assert "readback_summary.json" in self._written(tmp_path)
-        assert "kern-classes.json" not in self._written(tmp_path)
-        assert "glyph_facts" not in events
-
-    def test_a_sidecar_that_does_not_cover_the_font_is_raised_after_the_classes_are_written(
+    def test_an_allow_list_that_does_not_read_stops_the_chain_before_the_crate_runs(
         self, monkeypatch, tmp_path
     ):
-        events: list = []
-        _stub_chain(monkeypatch, events)
-        message = (
-            "the glyph-facts sidecar does not cover the font: facts for 1 glyph(s) the font lacks, ['qsGone']"
-        )
-        _stub_readback(monkeypatch, events, {"pass": True, "divergences": [], "divergence_count": 0}, message)
-        with pytest.raises(run_build.glyph_facts.GlyphFactsError) as raised:
-            self._chain(tmp_path)
-        assert str(raised.value) == message
-        assert isinstance(raised.value, run_build.readback.ReadbackError)
-        assert {"readback_summary.json", "kern-classes.json"} <= set(self._written(tmp_path))
-        assert "glyph_facts" not in events and "pipeline_summary.json" not in self._written(tmp_path)
-
-    def test_a_font_the_crate_refuses_leaves_a_summary_that_says_so(self, monkeypatch, tmp_path):
-        events: list = []
-        _stub_chain(monkeypatch, events)
-        refusal = "Senior-Regular.otf: its GSUB table holds FeatureVariations"
-        _stub_readback(monkeypatch, events, {}, refusal=refusal)
-        (tmp_path / "readback_summary.json").write_text('{\n  "pass": true\n}\n')
-        with pytest.raises(readback_exec.ReadbackRunError, match="FeatureVariations"):
-            self._chain(tmp_path)
-        report = json.loads((tmp_path / "readback_summary.json").read_text())
-        assert report == {
-            "pass": False,
-            "font": str(tmp_path / "Senior-Regular.otf"),
-            "refused": refusal,
-            "checked": {},
-            "divergences": [],
-            "divergence_count": 0,
-        }
-        assert "kern-classes.json" not in self._written(tmp_path)
-        assert "glyph_facts" not in events
-        assert (
-            run_build.failure_text(readback_exec.ReadbackRunError("a refusal"))
-            == "ReadbackRunError: a refusal"
-        )
-
-    def test_a_binary_that_gives_no_answer_leaves_a_summary_that_says_so(self, monkeypatch, tmp_path):
-        events: list = []
-        _stub_chain(monkeypatch, events)
-        failure = run_build.build_exec.RunError("the build binary exited -11 on readback: ")
-        _stub_readback(monkeypatch, events, {}, failure=failure)
-        with pytest.raises(run_build.build_exec.RunError, match="exited -11"):
-            self._chain(tmp_path)
-        report = json.loads((tmp_path / "readback_summary.json").read_text())
-        assert (report["pass"], report["error"], "refused" in report) == (False, str(failure), False)
-        assert "kern-classes.json" not in self._written(tmp_path)
-
-
-class TestTheGlyphChainCollect:
-    def test_one_collect_follows_the_glyph_chain_and_records_the_level_it_leaves(
-        self, monkeypatch, tmp_path, capsys
-    ):
-        """`run` collects the glyph chain's cyclic garbage once, on the calling thread, after the chain has returned and before `run` returns, and its `[t] glyph_chain_collect` line carries the resident set the collect leaves, the level the process carries for the rest of the run."""
+        """The contact allow-list is read before the run is spawned, and a failure there leaves the walks no order either, so the build ends."""
         events: list = []
         _stub_chain(monkeypatch, events)
         _stub_gates(monkeypatch, events)
-        caller = threading.current_thread()
-        monkeypatch.setattr(
-            run_build.gc,
-            "collect",
-            lambda *_: events.append(("collect", threading.current_thread() is caller)) or 0,
-        )
-        monkeypatch.setattr(run_build, "current_rss_bytes", lambda: 451_000_000)
-        _summary, gates = _run(tmp_path)
-        collected = [event for event in events if isinstance(event, tuple)]
-        try:
-            gates.join()
-        finally:
-            gates.close()
-        assert collected == [("collect", True)] and events.index("compile") < events.index(collected[0])
-        (line,) = [
-            phase
-            for phase in ct.parse_inner_timings(capsys.readouterr().out)
-            if phase["label"] == "glyph_chain_collect"
-        ]
-        assert line["rss_now_gb"] == 0.45
+        allow = tmp_path / "contact-allow.yaml"
+        allow.write_text("- why: no signature\n")
+        monkeypatch.setattr(run_build, "CONTACT_ALLOW_YAML", allow)
+        with pytest.raises(KeyError, match="signature"):
+            _run(tmp_path)
+        assert "compile" not in events and "emitted:start" not in events
 
 
 class TestTheReplayScope:
@@ -679,21 +350,7 @@ class TestTheFirstRed:
         events: list = []
         _stub_chain(monkeypatch, events, readback_pass=False)
         _stub_gates(monkeypatch, events)
-        with pytest.raises(run_build.readback.ReadbackError):
-            _run(tmp_path)
-
-    def test_a_red_readback_names_the_total_count_rather_than_the_trimmed_list_length(
-        self, monkeypatch, tmp_path
-    ):
-        events: list = []
-        _stub_chain(monkeypatch, events, readback_pass=False)
-        _stub_readback(
-            monkeypatch,
-            events,
-            {"pass": False, "divergences": ["a divergence", "… and 199 more"], "divergence_count": 200},
-        )
-        _stub_gates(monkeypatch, events)
-        with pytest.raises(run_build.readback.ReadbackError, match=r"^200 read-back divergence\(s\)"):
+        with pytest.raises(readback.ReadbackError):
             _run(tmp_path)
 
     def test_a_red_replay_beats_a_red_walk_at_the_join(self, monkeypatch, tmp_path):
@@ -1345,26 +1002,26 @@ class TestThePacking:
         assert sorted(walked) == sorted(CONFIGS)
 
     def test_the_glyph_chain_waits_for_every_pack_before_the_crate_reads_a_head(self, monkeypatch, tmp_path):
-        """The packs are released one at a time in reverse order, and the build crate's glyph chain (`run_build.crate_glyph_chain`, handed `Packing.wait` as `run` hands it) must find every configuration's pack released and its windows head and head file committed when it starts, since it reads the tables through them."""
+        """The packs are released one at a time in reverse order, and the build crate's after-tables run (`run_build._run_glyph_chain`, handed `Packing.wait` as `run` hands it) must find every configuration's pack released and its windows head and head file committed when it starts, since it reads the tables through them."""
         release = {config: threading.Event() for config in CONFIGS}
         _gated_pack(monkeypatch, release)
         packing = run_build.Packing(len(CONFIGS))
         run_build.build_tables(SPEC, tmp_path, inputs=STAMP, packing=packing)
         started: list = []
 
-        def chain(spec, request, timings=False):
+        def chain(spec, tables_dir, configs, inputs, out_dir, **_rest):
             for config in CONFIGS:
                 assert release[config].is_set(), f"the crate started before {config}'s pack was released"
                 assert table_module.windows_head_path(tmp_path, config).is_file()
                 assert table_module.windows_head_file(tmp_path, config).is_file()
-            started.append([entry["config"] for entry in request["tables"]])
-            return SimpleNamespace(chain="ran", stderr="", peaks=None)
+            started.append(list(configs))
+            return "ran"
 
-        monkeypatch.setattr(glyph_chain_exec, "run", chain)
+        monkeypatch.setattr(after_tables_exec, "run", chain)
         answers: list = []
         runner = threading.Thread(
             target=lambda: answers.append(
-                run_build.crate_glyph_chain(SPEC, tmp_path, list(CONFIGS), STAMP, ready=packing.wait)
+                run_build._run_glyph_chain(SPEC, TABLES, tmp_path, None, STAMP, ready=packing.wait)
             )
         )
         runner.start()
@@ -1374,7 +1031,7 @@ class TestThePacking:
         runner.join(timeout=300)
         packing.close()
         assert not runner.is_alive()
-        assert [answer.chain for answer in answers] == ["ran"] and started == [list(CONFIGS)]
+        assert answers == ["ran"] and started == [list(CONFIGS)]
 
     def test_every_walk_runs_in_one_wave_at_the_cores_not_the_builds_width(self, monkeypatch, tmp_path):
         """With the memory-derived width set to one and every pack already on disk, as many walkers as `_core_bound_threads` allows call `kernel_exec.replay_emitted` at the same time: the walk pool is sized from the configuration count and the cores, not from the table build's width. Each stub walker waits until that many walkers are inside, so a pool sized at the build's width fails on the wait's timeout instead of hanging."""

@@ -1,4 +1,4 @@
-//! `ams-build kern-inventory` through its command line, over hand-written alphabets with canned settlements and kernel builds of fixture alphabets: the answer each case gives and the document it writes, held byte for byte to its goldens; the kern request it builds in memory, held to its golden; what each case's document says of its witnesses, its texts and its rune pairs; the keep check and the rename that puts a rebuilt document in place; its timings; and the inputs it refuses.
+//! `ams-build kern-inventory` through its command line, over hand-written alphabets with canned settlements and kernel builds of fixture alphabets: the answer each case gives and the document it writes, held byte for byte to its goldens; the kern request it builds in memory, held to its golden; what each case's document says of its witnesses, its texts and its rune pairs; the rename that puts a document in place; its timings; and the inputs it refuses.
 //!
 //! Each case under `tests/fixtures/kern-inventory/<case>/` holds a spec's dump (`spec.json`, `kernel_io.write_spec`), the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them), each configuration's head line and join table (`head-<config>.txt`, `joins-<config>.tsv`; `case.json` names the configurations), the Manual pages under `site/` (either absent for a missing page), the glyph-name map that types the marks (`glyph-names.yaml`) and, for a case that settles from canned answers, `answers.json` (`kernel_io.settle_answers_json`). The `world-*` cases, `mixed` and `two-rune-pairs` are `engine/test_kern.py`'s alphabet loaded through the loader, with the join rows, beside lists and reachable cells each case's test names, settled from canned answers that list the texts the test lets settle and refuse the rest; the `marked*` cases are `engine/test_kern_glyphs.py`'s alphabet with its marks typed (`marked-unnamed` types only `period`), settled from canned answers or, for `marked-kernel`, through the kernel over its own `default` tables (`run_build.build_tables`); `mini` and `mini-kernable` are `engine/pipeline/fixtures.py`'s mini alphabet and `engine/test_glyph_chain_exec.py`'s `kernable_spec`, settled through the kernel over their own tables. `tests/fixtures/kern-inventory/shapes.json` holds `world-rep-member`'s document with the ways the shape check's cases break it and the errors each gives (`src/kern_inventory/inventory_shape.rs`).
 //!
@@ -779,17 +779,18 @@ fn the_kernel_settles_the_manual_s_words_and_every_witness() {
     );
 }
 
-/// A target that holds an inventory of this stamp is kept as it is, unwritten, and nothing is settled; a page edit moves the stamp, and so does an edit to the glyph-name map, and the inventory is rebuilt under the new stamp and renamed over the old file, a new inode at the target, leaving no staging file.
+/// A target that already holds the document's bytes is left in place; a page edit moves the stamp, and so does an edit to the glyph-name map, and the inventory is written under the new stamp and renamed over the old file, a new inode at the target, leaving no staging file.
 #[test]
-fn a_kept_inventory_is_left_as_it_is_and_a_stale_one_rebuilt() {
+fn a_document_with_the_same_bytes_is_left_in_place_and_another_renamed_over_it() {
     let case = "world-manual";
     let mut run = Run::new(case, "keep");
     assert!(run.run(case, &[]).status.success());
     let built = std::fs::metadata(run.target()).expect("built");
     let output = run.run(case, &[]);
+    let answer: Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert_eq!(
-        text(&output.stdout),
-        "{\"format\":\"ams-kern-inventory-answer/1\",\"state\":\"kept\"}\n"
+        (&answer["state"], &answer["file"]),
+        (&json!("built"), &json!("kept"))
     );
     let kept = std::fs::metadata(run.target()).expect("kept");
     assert_eq!(built.modified().ok(), kept.modified().ok());

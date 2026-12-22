@@ -1,6 +1,6 @@
 """The driver's gate half, the code the table build and the font compile never run: the gates that check the tables and the Senior-Regular.otf a build has written under engine/out/build, and the command line `uv run python -m engine.pipeline.run_build` hands to `main`.
 
-It holds the Manual-pin gate (`run_manual_pin_gate`), the conformance sweep (`run_font_conformance`, whose facts the build binary writes and whose units the sweep binary's driver runs, through `engine/tools/sweep_run_exec.py`), the `--gates-only` rerun (`run_gates_only`), the check line and green settlement each invocation leaves when it finishes, stops at a gate, refuses or, as a bare run or a `--gates-only` pass, raises (`_record_cli_check`, `_settle_green`, `_exit_red` for a refusal or a stop before the build gate is evaluated, and `_recording_failure` for an exception raised past the run's own handlers; a child of the artifact cycle prints its check line for the cycle instead), and the Stage A record a build or a `--gates-only` pass deletes immediately before its first write under engine/out/build and writes back only once its gates pass (`_retract_stage_a`, `_settle_stage_a`). `main` parses the command line and runs `--gates-only` and `--conform-only` itself. A bare run goes to `run_build.full_run`, which builds the tables and the font and then calls these gates.
+It holds the Manual-pin gate (`run_manual_pin_gate`), the conformance sweep (`run_font_conformance`, whose facts the build binary writes and whose units the sweep binary's driver runs, through `engine/tools/sweep_run_exec.py`), the `--gates-only` rerun (`run_gates_only`), the check line and green settlement each invocation leaves when it finishes, stops at a gate, refuses or raises (`_record_cli_check`, `_settle_green`, `_exit_red` for a refusal or a stop before the build gate is evaluated, and `_recording_failure` for an exception raised past a run's own handlers; a child of the artifact cycle prints its check line for the cycle instead), and the Stage A record a build or a `--gates-only` pass deletes immediately before its first write under engine/out/build and writes back only once its gates pass (`_retract_stage_a`, `_settle_stage_a`). `main` parses the command line and runs `--gates-only` and `--conform-only` here (`run_gates_only`, `run_conform_only`). A bare run goes to `run_build.full_run`, which builds the tables and the font and then calls these gates.
 
 `fingerprint.GATE_SIDE_CODE_MODULES` names this module, so it is in `pipeline_code_paths` and the run_build skip key but not in the tables' stamp (`fingerprint.table_code_paths`): an edit here re-runs the gates over the tables and font on disk instead of forcing a full build, and engine/test_build_code_closure.py checks that the build never reaches it. It reaches the build's own helpers through the `run_build` module object at call time rather than importing their names, so a test that patches one on `run_build` patches what this module calls. The `out_dir` defaults and `load_default_spec` are bound when this module is imported, so a test patches those on this module or passes `out_dir`. `run_build.full_run` loads the spec through `run_build.load_default_spec`, so a test that drives the full run patches that binding instead.
 """
@@ -180,13 +180,18 @@ def _exit_red(
 
 
 @contextmanager
-def _recording_failure(started: float) -> Iterator[None]:
-    """Record an exception a bare run or a `--gates-only` pass raises past its own handlers as a FAILED red naming the exception's type and message (`_record_red`), then let it propagate with its traceback, which names where it was raised. `main` runs both under it, so such a run that fails leaves a check line unless it is interrupted or killed, whatever it failed on: a contact allow-list or a rune that does not load, say. A SystemExit passes through untouched, because the run records its line before each exit it takes."""
+def _recording_failure(record: Callable[[str], None]) -> Iterator[None]:
+    """Hand an exception a run raises past its own handlers to `record`, which leaves a FAILED red, as the exception's type and message, then let it propagate with its traceback, which names where it was raised. `main` runs a bare run, a `--gates-only` pass and a `--kern-only` pass under it (`_build_red`), and `run_conform_only` its sweep, so a run that fails leaves a check line unless it is interrupted or killed, whatever it failed on: a contact allow-list or a rune that does not load, say. A SystemExit passes through untouched, because the run records its line before each exit it takes."""
     try:
         yield
     except Exception as error:
-        _record_red(f"{type(error).__name__}: {error}", started, status="FAILED")
+        record(f"{type(error).__name__}: {error}")
         raise
+
+
+def _build_red(started: float) -> Callable[[str], None]:
+    """What `_recording_failure` records a run_build failure with: `_record_red`, timed from `started`."""
+    return lambda message: _record_red(message, started, status="FAILED")
 
 
 @dataclass(frozen=True)
@@ -225,8 +230,8 @@ def gates_only_base(out_dir: Path, inputs: str) -> GatesOnlyBase | str:
 
 
 def kern_inventory_check_failure(out_dir: Path, inputs: str, spec: ResolvedSpec) -> str | None:
-    """Return why the kern inventory a build wrote under `out_dir` fails the position check, or None when it passes: every text shaped with HarfBuzz over the Senior-Regular.otf beside it with `kern` off, each glyph's name and pen position held to the inventory's (`check_inventory_exec.check_positions`, the first three texts that differ named by `disagreement`). A build writes the inventory over the tables stamped `inputs` (`kern_inventory.write_inventory`), so the inventory is due: one that is missing, does not read as an inventory, or is stamped for other tables fails too, naming the build that writes it. Its Manual pages' digest is not held, since a page edit leaves the inventory's texts settled over these tables and the font. A full build and a `--gates-only` pass run it after the Manual-pin gate and report a failure on the same `build` check line."""
-    from engine.pipeline import kern, kern_inventory
+    """Return why the kern inventory a run wrote under `out_dir` fails the position check, or None when it passes: every text shaped with HarfBuzz over the Senior-Regular.otf beside it with `kern` off, each glyph's name and pen position held to the inventory's (`check_inventory_exec.check_positions`, the first three texts that differ named by `disagreement`). A run writes the inventory over the tables stamped `inputs` (`run_build._run_glyph_chain`), so the inventory is due: one that is missing, does not read as an inventory, or is stamped for other tables fails too, naming the build that writes it, and so does a missing font. A check binary that refuses either file, does not build or gives no answer fails the check with its message. Its Manual pages' digest is not held, since a page edit leaves the inventory's texts settled over these tables and the font. A full build and a `--gates-only` pass run it after the Manual-pin gate, and a `--kern-only` pass over its staged files before it publishes them, and report a failure on the same `build` check line."""
+    from engine.pipeline import kern_inventory
     from engine.tools import check_inventory_exec
 
     path = out_dir / kern_inventory.KERN_INVENTORY_JSON
@@ -244,13 +249,18 @@ def kern_inventory_check_failure(out_dir: Path, inputs: str, spec: ResolvedSpec)
         return f"no kern inventory at {path} to check against the font, which the build writes over these tables; run `uv run python -m engine.pipeline.run_build`"
     if document["stamp"].get("tables") != inputs:
         return f"the kern inventory at {path} is stamped for other tables than the ones on disk, so it was not checked against the font; run `uv run python -m engine.pipeline.run_build`"
-    problems = check_inventory_exec.check_positions(
-        font,
-        path,
-        check_inventory_exec.letter_copies(spec),
-        kern.overlay_configs(spec),
-        texts=len(document["texts"]),
-    )
+    if not font.is_file():
+        return f"no compiled font at {font} to check the kern inventory against; run `uv run python -m engine.pipeline.run_build`"
+    try:
+        problems = check_inventory_exec.check_positions(
+            font,
+            path,
+            check_inventory_exec.letter_copies(spec),
+            kern.overlay_configs(spec),
+            texts=len(document["texts"]),
+        )
+    except (sweep_binary.SweepRunError, sweep_binary.SweepBuildError) as error:
+        return f"the kern inventory's position check failed: {error}"
     return check_inventory_exec.disagreement(problems, font) if problems else None
 
 
@@ -404,6 +414,60 @@ def _settle_green(
     print(f"{label}: green — fingerprint recorded in {where}", flush=True)
 
 
+def run_conform_only(max_length: int, jobs: int, started: float) -> None:
+    """Run `--conform-only`: gate:conform's sweep at `max_length`, `jobs` units at a time (`run_font_conformance`), over the font and tables on disk, then its check line, timed from `started`, and its green. A refusal, a sweep that failed and an exception raised past both, such as a rune that does not load, each clear a green over the same content and leave a red `conform` check line; the exception then propagates with its traceback (`_recording_failure`)."""
+    from engine.tools.artifact_cycle import (
+        conform_skip_files,
+        conform_skip_fingerprint,
+        evaluate_conform_gate,
+    )
+    from engine.tools.cycle_paths import CONFORM_GREEN
+
+    before: str | None = None
+
+    def conform_key() -> str | None:
+        return conform_skip_fingerprint(run_build.REPO_ROOT, max_length)
+
+    def record_red(message: str, status: str = "FAILED") -> None:
+        _settle_green(CONFORM_GREEN, before, False, conform_key, "gate:conform")
+        _record_cli_check(_failed_check("conform", message, status), started)
+
+    with _recording_failure(record_red):
+        before = conform_key()
+        console.phase("run_font_conformance")
+        start = time.perf_counter()
+        try:
+            conformance = run_font_conformance(max_length=max_length, jobs=jobs)
+        except SystemExit as refusal:
+            record_red(str(refusal), REFUSED_STATUS)
+            raise
+        except sweep_facts_exec.SweepFactsRunError as refused:
+            message = f"the sweep's facts were refused: {refused}"
+            record_red(message, REFUSED_STATUS)
+            raise SystemExit(message) from None
+        except sweep_binary.SweepRunError as failed:
+            message = f"the conformance sweep failed: {failed}"
+            record_red(message)
+            raise SystemExit(message) from None
+    print(
+        f"[t] run_font_conformance {time.perf_counter() - start:.1f}s {rss_token(process_peak_rss_bytes())}",
+        flush=True,
+    )
+    print(json.dumps(conformance, indent=2))
+    result = evaluate_conform_gate(conformance)
+    _settle_green(
+        CONFORM_GREEN,
+        before,
+        result.ok,
+        conform_key,
+        "gate:conform",
+        files_of=lambda: conform_skip_files(run_build.REPO_ROOT, max_length),
+    )
+    _record_cli_check(result, started)
+    if not result.ok:
+        raise SystemExit("font conformance failed; see conform_summary.json")
+
+
 def main(argv: list[str] | None = None) -> None:
     from engine.tools.artifact_cycle import conform_job_budget, conform_job_derivation
 
@@ -428,7 +492,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--kern-only",
         action="store_true",
-        help="recompile the font over the tables already on disk after an edit that moved only runes' kern blocks: the kern stage, the defect gates, the GSUB and GPOS emission, the compile and read-back, keeping the prior green build's Manual-pin summary; refuses as --gates-only does, and records run_build's green when everything that moved since the last green build is a kern block",
+        help="recompile the font over the tables already on disk after an edit that moved only runes' kern blocks: the kern stage, the defect gates, the GSUB and GPOS emission, the compile, read-back, the kern inventory (kept while it holds) and its position check, keeping the prior green build's Manual-pin summary; refuses as --gates-only does, and records run_build's green when everything that moved since the last green build is a kern block",
     )
     parser.add_argument(
         "--fresh-tables",
@@ -477,65 +541,20 @@ def main(argv: list[str] | None = None) -> None:
     run_build._build_phase_lines.clear()
 
     if args.gates_only:
-        with _recording_failure(started):
+        with _recording_failure(_build_red(started)):
             run_gates_only(out_dir=run_build.OUT_DIR)
         return
 
     if args.kern_only:
-        with _recording_failure(started):
+        with _recording_failure(_build_red(started)):
             run_build.kern_only_run(started=started)
         return
 
     if args.conform_only:
-        from engine.tools.artifact_cycle import (
-            conform_skip_files,
-            conform_skip_fingerprint,
-            evaluate_conform_gate,
-        )
-        from engine.tools.cycle_paths import CONFORM_GREEN
-
-        def conform_key() -> str | None:
-            return conform_skip_fingerprint(run_build.REPO_ROOT, args.conform_max_length)
-
-        before = conform_key()
-        console.phase("run_font_conformance")
-        start = time.perf_counter()
-        try:
-            conformance = run_font_conformance(max_length=args.conform_max_length, jobs=jobs)
-        except SystemExit as refusal:
-            _settle_green(CONFORM_GREEN, before, False, conform_key, "gate:conform")
-            _record_cli_check(_failed_check("conform", str(refusal), REFUSED_STATUS), started)
-            raise
-        except sweep_facts_exec.SweepFactsRunError as refused:
-            message = f"the sweep's facts were refused: {refused}"
-            _settle_green(CONFORM_GREEN, before, False, conform_key, "gate:conform")
-            _record_cli_check(_failed_check("conform", message, REFUSED_STATUS), started)
-            raise SystemExit(message) from None
-        except sweep_binary.SweepRunError as failed:
-            message = f"the conformance sweep failed: {failed}"
-            _settle_green(CONFORM_GREEN, before, False, conform_key, "gate:conform")
-            _record_cli_check(_failed_check("conform", message), started)
-            raise SystemExit(message) from None
-        print(
-            f"[t] run_font_conformance {time.perf_counter() - start:.1f}s {rss_token(process_peak_rss_bytes())}",
-            flush=True,
-        )
-        print(json.dumps(conformance, indent=2))
-        result = evaluate_conform_gate(conformance)
-        _settle_green(
-            CONFORM_GREEN,
-            before,
-            result.ok,
-            conform_key,
-            "gate:conform",
-            files_of=lambda: conform_skip_files(run_build.REPO_ROOT, args.conform_max_length),
-        )
-        _record_cli_check(result, started)
-        if not result.ok:
-            raise SystemExit("font conformance failed; see conform_summary.json")
+        run_conform_only(args.conform_max_length, jobs, started)
         return
 
-    with _recording_failure(started):
+    with _recording_failure(_build_red(started)):
         run_build.full_run(
             started=started,
             kernel_threads=args.kernel_threads,

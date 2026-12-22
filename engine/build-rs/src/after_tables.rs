@@ -1,16 +1,16 @@
-//! `ams-build after-tables`: everything a build does once its tables are written, in one process (`run_build._run_glyph_chain`, which runs the same steps through three processes of this binary and the Python between them): the glyph chain with its emission and its compile of Senior Regular and Bold ([`crate::glyph_chain::stages`], the stages `ams-build glyph-chain` runs, minting once), the files the chain's caller writes, read-back of the two fonts from their files against the emission's plan and the build's intent ([`read_back`]), and the kern inventory over the cells the chain minted ([`crate::kern_inventory`]). `engine/tools/after_tables_parity.py` holds it to `run_build._run_glyph_chain`: the same files byte for byte, the same lines, the same refusal with the same files written before it.
+//! `ams-build after-tables`: everything a build does once its tables are written, in one process, which a build, a `--kern-only` pass and the accept's remake run (`run_build._run_glyph_chain`, through `engine/pipeline/after_tables_exec.py`): the glyph chain with its emission and its compile of Senior Regular and Bold ([`crate::glyph_chain::stages`], the stages `ams-build glyph-chain` runs, minting once), the chain's own files, read-back of the two fonts from their files against the emission's plan and the build's intent ([`read_back`]), and the kern inventory over the cells the chain minted ([`crate::kern_inventory`]).
 //!
 //! # The request
 //!
 //! `ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]` reads an `ams-spec/1` dump and one JSON object, [`REQUEST_FORMAT`], holding exactly these fields, no object in it holding a key twice:
 //!
-//! - `chain`: the glyph chain's request ([`crate::glyph_chain`], whose docs give its fields; `glyph_chain_exec.request_document` writes it), with every `outputs` path null and `answered` empty, since this run writes the chain's files itself, and with both an `emit` and a `compile`. The `emit` answers the plan (`answered` lists `plan`), and, exactly when `ship` names a path, the shipped order too (`emitted_order`) with `contexts` true; its `outputs` may name `behavior_classes.json`'s place, as a build's does. The `compile` names Bold's path, which read-back reads.
+//! - `chain`: the glyph chain's request ([`crate::glyph_chain`], whose docs give its fields; `glyph_chain_exec.request_document` writes it, and `after_tables_exec.request_document` the rest), with every `outputs` path null and `answered` empty, since this run writes the chain's files itself, and with both an `emit` and a `compile`. The `emit` answers the plan (`answered` lists `plan`), and, exactly when `ship` names a path, the shipped order too (`emitted_order`) with `contexts` true; its `outputs` may name `behavior_classes.json`'s place, as a build's does. The `compile` names Bold's path, which read-back reads.
 //! - `outputs`: `{"kern_tsv", "readback_summary", "kern_classes", "glyph_facts", "pipeline_summary"}`, each the path of that file: `kern.tsv`, `readback_summary.json`, `kern-classes.json`, the glyph-facts sidecar and `pipeline_summary.json`.
-//! - `leftover`: null, or the path of a file to remove once the fonts are compiled (`run_build.LAYOUT_BASE_LEFTOVER`), whether or not it exists.
+//! - `leftover`: null, or the path of a file to remove once the fonts are compiled (`after_tables_exec.LAYOUT_BASE_LEFTOVER`), whether or not it exists.
 //! - `ship`: null, or the path the shipped order and each configuration's label context are written at ([`Shipped`]), a file or a pipe the caller hands the binary (`/dev/fd/<number>`).
 //! - `commit`: null, or the commit the `[t] readback` line names (`run_build.head_commit`).
 //! - `root`: the checkout the glyph files lie under, which a refusal of the intent's sources names a glyph file relative to.
-//! - `inventory`: null for a run that writes no kern inventory, as a `--kern-only` pass runs, or the kern inventory request's `inventory` section, `{"pages", "glyph_names", "target"}` ([`crate::kern_inventory`]).
+//! - `inventory`: null for a run that writes no kern inventory, as the accept's remake runs, or the kern inventory request's `inventory` section, `{"pages", "glyph_names", "target"}` ([`crate::kern_inventory`]).
 //!
 //! **One rule holds every path the run touches: what it writes, stages, appends to, removes or hands over is a file of its own**, distinct from every other such file, from every file the run reads, and from the run's own stdout and stderr. The run refuses a request that breaks it before it writes or removes anything ([`distinct_files`]).
 //!
@@ -23,16 +23,16 @@
 //!
 //! # The run
 //!
-//! Four phases, in `run_build._run_glyph_chain`'s order. A phase's refusal ends the run with what was written before it and nothing after.
+//! Four phases. A phase's refusal ends the run with what was written before it and nothing after.
 //!
 //! - **`glyph_chain`.** Every stage of the chain runs before any file is written, so a spec, a table or a glyph file the chain refuses, a stage's own error, and the kern stage's refusal write nothing. Then, as `glyph-chain`'s entry writes them, the texts the `emit` names a path for, unless the emission refused, and the two fonts and the feature file, unless the emission or the compile refused ([`crate::compile::write_files`]). Then `kern.tsv`; then the emission's refusal; then the shipped order is handed over (written at `ship`); then the compile's refusal; then `leftover` is removed.
 //! - **`font_intent`.** The build's intent, computed from the records the chain minted (the groups a compile request lists, a later group's glyph replacing an earlier one's under the same cell in that cell's place), the glyph files and the glyph-name map the `compile` names, each rune's code point from the spec, and `root`, by read-back's own reading of those files.
 //! - **`readback`.** Regular and Bold are read from the files the compile wrote and held to the plan's text as the emission serialized it, to the intent, and the sidecar's text to the font's glyph order. A refusal writes `readback_summary.json` with the summary that names it (`readback_exec.failure_summary`); otherwise the report is written there, and a report that does not pass ends the run. Then `kern-classes.json`, the coverage check's refusal, and the sidecar.
-//! - **`kern_inventory`**, when the request has an `inventory`: the keep check ([`crate::kern_inventory::Sources::kept`]) leaves a document already stamped for these tables, Manual pages and glyph-name map; otherwise the document is built over the chain's minted cells, ss10 copies, tables and join tables ([`crate::kern_inventory::write`], after the late-formation guard's whole sweep), its witnesses settled through the kernel's walks in the engine's default modes less the ones the two mode flags turn off, and put in place.
+//! - **`kern_inventory`**, when the request has an `inventory`: the keep check ([`crate::kern_inventory::Sources::kept`]) leaves a document stamped for these tables, Manual pages and glyph-name map that holds the inventory's shape and lists the facing pairs the chain's kern stage resolved; otherwise the document is built over the chain's minted cells, ss10 copies, tables and join tables ([`crate::kern_inventory::write`], after the late-formation guard's whole sweep), its witnesses settled through the kernel's walks in the engine's default modes less the ones the two mode flags turn off, and put in place.
 //!
 //! Then `pipeline_summary.json`: the chain's summary fields with the emission's `gsub_rule_count` after `total_glyphs` and `kern_rules` after `kern_facing_pairs`, and `font` and `bold_font`, the two paths the `compile` names, after them, indented by two spaces with a trailing newline.
 //!
-//! Before read-back the run drops everything the chain made but what the later phases read: the plan's text, the sidecar's and `kern-classes.json`'s texts, the summary, the variation sequences, the intent's sources, and, when the request has an `inventory`, the settled cells' records, the ss10 copies, the tables and the join tables. A run with no `inventory` keeps none of those four: its chain drops the tables and the join tables before its compile, as `glyph-chain` does.
+//! Before read-back the run drops everything the chain made but what the later phases read: the plan's text, the sidecar's and `kern-classes.json`'s texts, the summary, the variation sequences, the intent's sources, and, when the request has an `inventory`, the settled cells' records, the ss10 copies, the tables, the join tables and the facing pairs' names. A run with no `inventory` keeps none of those five: its chain drops the tables and the join tables before its compile, as `glyph-chain` does.
 //!
 //! `kern.tsv`, `readback_summary.json`, `kern-classes.json`, the sidecar and `pipeline_summary.json` are each written in place unless the file there already holds the same bytes, and counted when [`crate::kern_inventory::OUTPUT_COUNTS_ENV`] names a file, as `output_sink.write_output(…, keep_if_equal=True)` writes and counts them ([`write_output`]); the inventory is put in place and counted as `ams-build kern-inventory` does it, but for its staging file, which this run makes exclusively and never writes through what stands at its path ([`crate::kern_inventory::put_fresh`]); the chain's own files are written as `glyph-chain` writes them, uncounted.
 //!
@@ -46,14 +46,14 @@
 //!
 //! # The lines
 //!
-//! On stderr, each written whole as it happens: every `[warn] the feature text: <warning>` of the feature compiler, and with `--timings` the lines `run_build._run_glyph_chain` prints, in `engine/tools/console.py`'s format: `[phase] <name>` as each phase starts; the chain's own `[t]` lines after its stages ([`crate::glyph_chain`]); `[t] glyph_chain <secs>s facing_pairs=<n> kern_rules=<n> rss_gb=<peak>` (no kern rule for a refused emission); `[t] font_intent <secs>s`; `[t] readback <secs>s` with the commit, the settlement lookup's figures and the peak, written before a report that does not pass ends the run; and `[t] kern_inventory <secs>s kept=true`, or `facing_pairs=<n> texts=<n> settled=<n>`, each source's count and the peak. A peak is this process's resident peak when the line is written ([`crate::peak`]), left out where it cannot be read.
+//! On stderr, each written whole as it happens: every `[warn] the feature text: <warning>` of the feature compiler, and with `--timings` the build's console lines, in `engine/tools/console.py`'s format: `[phase] <name>` as each phase starts; the chain's own `[t]` lines after its stages ([`crate::glyph_chain`]); `[t] glyph_chain <secs>s facing_pairs=<n> kern_rules=<n> rss_gb=<peak>` (no kern rule for a refused emission); `[t] font_intent <secs>s`; `[t] readback <secs>s` with the commit, the settlement lookup's figures and the peak, written before a report that does not pass ends the run; and `[t] kern_inventory <secs>s kept=true`, or `facing_pairs=<n> texts=<n> settled=<n>`, each source's count and the peak. A peak is this process's resident peak when the line is written ([`crate::peak`]), the highest of every phase so far and no phase's own, left out where it cannot be read.
 //!
 //! # The answer
 //!
 //! One line of compact JSON on stdout, `{"format": "ams-after-tables/1", "phases", …}` ([`ANSWER_FORMAT`]): `phases` lists each phase that ran to its `[t]` line, in order, `{"name", "seconds", "resident", "footprint"}`, its seconds, and this process's resident peak and peak footprint in bytes at its end, each null where it cannot be read; then one of:
 //!
 //! - `summary`: the object `pipeline_summary.json` holds, for a run that wrote everything;
-//! - `refused`: `{"class", "message"}`, the exception `run_build._run_glyph_chain` raises for the refusal and its message, and for `KernError` `issues` after them, the authoring errors as `[code, message]` pairs. The classes: `GlyphChainError` (the chain refuses the spec, a table, a glyph file, or a stage fails; or one of its own files cannot be written), `KernError` and `KernInternalError` (the kern stage's, the chain's or the inventory's), `KernPlanError` and `EmitError` (the emission's), `FontCompileError`, `FontSourceError` (the intent's sources), `ReadbackRunError` (read-back refuses the font, the plan, the sidecar or the intent), `ReadbackError` (the report does not pass), `GlyphFactsError` (the sidecar does not cover the font), `KernInventoryRefusal` (the inventory refuses its input: a page reference, a formation question the guard cannot answer, a file it cannot read or write) and `KernInventoryError` (the inventory cannot be built).
+//! - `refused`: `{"class", "message"}`, the exception `after_tables_exec.run` raises for the refusal and its message, and for `KernError` `issues` after them, the authoring errors as `[code, message]` pairs. The classes: `GlyphChainError` (the chain refuses the spec, a table, a glyph file, or a stage fails; or one of its own files cannot be written), `KernError` and `KernInternalError` (the kern stage's, the chain's or the inventory's), `KernPlanError` and `EmitError` (the emission's), `FontCompileError`, `FontSourceError` (the intent's sources), `ReadbackRunError` (read-back refuses the font, the plan, the sidecar or the intent), `ReadbackError` (the report does not pass), `GlyphFactsError` (the sidecar does not cover the font), `KernInventoryRefusal` (the inventory refuses its input: a page reference, a formation question the guard cannot answer, a file it cannot read or write) and `KernInventoryError` (the inventory cannot be built).
 //!
 //! The exit status is 0 either way.
 //!
@@ -691,7 +691,7 @@ fn remove_stale_order(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The shipped settlement order and each configuration's label context, in table order, as the emission wrote them: what the shipped-order walks read (`run_build.ShippedOrder`).
+/// The shipped settlement order and each configuration's label context, in table order, as the emission wrote them: what the shipped-order walks read (`after_tables_exec.ShippedOrder`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shipped {
     pub order: String,
@@ -748,7 +748,7 @@ pub struct Phase {
     pub footprint: Option<u64>,
 }
 
-/// A refusal: the exception `run_build._run_glyph_chain` raises for it, its message, and for the kern stage's authoring errors each `(code, message)`.
+/// A refusal: the exception `after_tables_exec.run` raises for it, its message, and for the kern stage's authoring errors each `(code, message)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub class: &'static str,
@@ -891,12 +891,14 @@ pub fn write_output(path: &str, text: &str) -> Result<FileOutcome, String> {
     Ok(outcome)
 }
 
-/// What the kern inventory reads of the chain: the settled cells' records, each letter's ss10 copy, and each configuration's tables and join table.
+/// What the kern inventory reads of the chain: the settled cells' records, each letter's ss10 copy, each configuration's tables and join table, and the kern stage's facing pairs.
 struct Minting {
     cells: Records,
     ss10_copies: Vec<(String, String)>,
     tables: Vec<Table>,
     joins: Vec<JoinTable>,
+    /// The facing pairs the kern stage resolved, in its order, each the names of its leading and its following side, which the keep check holds a kept document to.
+    facing: Vec<(String, String)>,
 }
 
 /// What the phases after the chain read of it, the rest of what the chain made dropped: the plan's text as the emission serialized it, the sidecar's and `kern-classes.json`'s texts, `pipeline_summary.json`'s object, the variation sequences in the chain's order, the spec's runes, the intent's sources, and, for a request with an `inventory` and no other, what the kern inventory reads.
@@ -1134,6 +1136,15 @@ fn chain_phase(
         ss10_copies,
         tables,
         joins,
+        facing: resolved
+            .sides
+            .pairs
+            .iter()
+            .map(|(leading, following, _)| {
+                let name = |side: &usize| resolved.sides.names[*side].clone();
+                (name(leading), name(following))
+            })
+            .collect(),
     });
     Ok(Ok(Carried {
         plan: plan.expect("a parsed request answers the plan"),
@@ -1237,6 +1248,7 @@ fn later_phases(
             ss10_copies,
             tables,
             joins,
+            facing,
         } = minting.expect("the chain keeps what the inventory reads when the request has one");
         lines.phase("kern_inventory")?;
         let start = Instant::now();
@@ -1244,7 +1256,7 @@ fn later_phases(
             Ok(sources) => sources,
             Err(message) => return refused("KernInventoryRefusal", message),
         };
-        let built = if sources.kept(&section.target) {
+        let built = if sources.kept(&section.target, &facing) {
             None
         } else {
             let view = View::new(index);
@@ -1293,7 +1305,7 @@ fn later_phases(
         let (seconds, resident) = end_phase(done, "kern_inventory", start);
         let tokens = match built {
             None => "kept=true".to_owned(),
-            // `kern_inventory.InventoryOutcome.tokens`: the sources' counts after one space whether or not there is one, then the peak after another.
+            // The sources' counts come after one space whether or not there is one, then the peak after another.
             Some(counts) => {
                 let sources: Vec<String> = counts
                     .sources
@@ -1475,11 +1487,16 @@ mod tests {
         path.to_str().expect("Unicode").to_owned()
     }
 
+    /// Where the unit test `name` stages its run.
+    fn scratch(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-scratch/after-tables-unit")
+            .join(name)
+    }
+
     /// A scratch directory holding the `mini-kernable` fixture's spec, its tables as a build leaves them and a glyph store of two letters under `in/`, and the request of a run that writes under `out/`, ships its order, removes a leftover and, with `inventory`, builds the fixture's inventory.
     fn staged(name: &str, inventory: bool) -> (PathBuf, Request) {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-scratch/after-tables-unit")
-            .join(name);
+        let directory = scratch(name);
         let _ = std::fs::remove_dir_all(&directory);
         let (input, out) = (directory.join("in"), directory.join("out"));
         std::fs::create_dir_all(&input).expect("makeable");
@@ -1685,7 +1702,7 @@ mod tests {
         assert_eq!(labels, ["[phase] font_intent", "[phase] readback"]);
     }
 
-    /// The order a run writes its files in, as `run_build._run_glyph_chain` leaves them: the emission's file and the fonts, which `glyph-chain`'s process writes before the build writes `kern.tsv`; the shipped order's hand-off and the leftover's removal; then the build's own writes. `engine/tools/after_tables_parity.py` holds the Python to the same order (`WRITE_ORDER`), and `engine/test_after_tables_parity.py` the two lists to each other.
+    /// The order a run writes its files in: the emission's file, the fonts and the feature file; `kern.tsv`; the shipped order's hand-off and the leftover's removal; then read-back's files, the inventory and the summary.
     const WRITE_ORDER: [&str; 12] = [
         "behavior_classes.json",
         "Senior-Regular.otf",
@@ -1762,6 +1779,37 @@ mod tests {
                 |line| line.starts_with("[t] readback ") && line.contains(" settle_format2=")
             ),
             "{lines}"
+        );
+    }
+
+    /// A report lists the first divergences and a line counting the rest, and the refusal's message counts every one: here Bold is Regular's file, whose every glyph is a divergence.
+    #[test]
+    fn a_red_read_back_counts_the_divergences_its_report_leaves_out() {
+        let name = "doctored-bold";
+        let out = scratch(name).join("out");
+        let (directory, result, _, _) = doctored(name, &|_| {
+            std::fs::copy(out.join("Senior-Regular.otf"), out.join("Senior-Bold.otf"))
+                .expect("copyable");
+        });
+        assert_eq!(directory.join("out"), out);
+        let summary = directory.join("out/readback_summary.json");
+        let report: Value =
+            serde_json::from_str(&std::fs::read_to_string(&summary).expect("written"))
+                .expect("JSON");
+        let listed = report["divergences"].as_array().expect("a list");
+        let count = report["divergence_count"].as_u64().expect("a count");
+        let left_out = count - (listed.len() as u64 - 1);
+        assert_eq!(
+            listed.last().and_then(Value::as_str),
+            Some(format!("\u{2026} and {left_out} more").as_str())
+        );
+        let refusal = result.expect_err("the report does not pass");
+        assert!(
+            refusal
+                .message
+                .starts_with(&format!("{count} read-back divergence(s) between ")),
+            "{}",
+            refusal.message
         );
     }
 

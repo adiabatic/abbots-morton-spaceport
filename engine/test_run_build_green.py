@@ -401,7 +401,7 @@ def test_a_kern_inventory_that_fails_its_check_is_the_builds_red(monkeypatch, tm
 def test_the_kern_inventory_s_refusal_is_a_red_build_with_its_class_and_message(
     monkeypatch, tmp_path, raised, said
 ):
-    """The build binary's refusal of the kern inventory's input (its exit 1, here a Manual page's reference) or of a witness is an error of the sources: the run records it red on the `build` check line with its class and message and exits with them, with no traceback."""
+    """The build binary's refusal of the kern inventory's input (here a Manual page's reference) or of a witness is an error of the sources: the run records it red on the `build` check line with its class and message and exits with them, with no traceback."""
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
@@ -416,17 +416,38 @@ def test_the_kern_inventory_s_refusal_is_a_red_build_with_its_class_and_message(
     assert [(check["outcome"], check["failures"]) for check in _checks()] == [("red", [said])]
 
 
-def test_a_kern_inventory_binary_that_cannot_answer_propagates(monkeypatch, tmp_path):
-    """A build binary killed by a signal, or one that answers outside its specification, is no error of the sources: `KernInventoryRunError` propagates with its traceback, recorded red by `run_build_gates._recording_failure`."""
+@pytest.mark.parametrize("refusal", run_build.after_tables_exec.REFUSED, ids=lambda refusal: refusal.__name__)
+def test_whatever_the_after_tables_run_refuses_is_a_red_build_with_its_message(
+    monkeypatch, tmp_path, refusal
+):
+    """Every class the run's refusals are raised as (`after_tables_exec.REFUSED`) is recorded red on the `build` check line with the message the run exits with, and no traceback."""
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    _stub_full_run(monkeypatch, tmp_path)
+    error = refusal([("E-KERN", "why")] if refusal is run_build.kern.KernError else "why")
+
+    def run(spec, inputs, **rest):
+        raise error
+
+    monkeypatch.setattr(run_build, "run", run)
+    with pytest.raises(SystemExit) as stopped:
+        run_build_gates.main([])
+    said = str(stopped.value)
+    assert said.endswith("why") and said == run_build.failure_text(error)
+    assert [(check["outcome"], check["failures"]) for check in _checks()] == [("red", [said])]
+
+
+def test_a_build_binary_that_cannot_answer_propagates(monkeypatch, tmp_path):
+    """A build binary killed by a signal, or one that answers outside its specification, is no error of the sources: `after_tables_exec.AfterTablesRunError` propagates with its traceback, recorded red by `run_build_gates._recording_failure`."""
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
 
     def run(spec, inputs, **rest):
-        raise run_build.kern_inventory.KernInventoryRunError("the build binary exited -9 on kern-inventory: ")
+        raise run_build.after_tables_exec.AfterTablesRunError("the build binary exited -9 on after-tables: ")
 
     monkeypatch.setattr(run_build, "run", run)
-    with pytest.raises(run_build.kern_inventory.KernInventoryRunError):
+    with pytest.raises(run_build.after_tables_exec.AfterTablesRunError):
         run_build_gates.main([])
     assert [check["outcome"] for check in _checks()] == ["red"]
 
@@ -480,6 +501,36 @@ def test_a_bare_run_that_raises_before_its_handlers_files_the_exception_and_clea
     assert [(check["outcome"], check["status"], check["failures"]) for check in _checks()] == [
         ("red", "FAILED", ["KeyError: 'stance'"])
     ]
+    assert ac.read_green_record(store) is None
+
+
+def test_a_bare_run_over_an_allow_list_that_does_not_read_files_the_exception_and_clears_a_matching_green(
+    monkeypatch, tmp_path
+):
+    """A contact allow-list entry with no signature raises KeyError as the glyph chain's caller reads the list (`run_build._run_glyph_chain`), before the build crate runs, and `run_build.full_run` handles no such error. `main` records it as a FAILED red naming it on the `build` check line and clears the green over the same content before it propagates with its traceback."""
+    store = tmp_path / "build-green.json"
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    ac.record_green(store, "fp-live")
+    _stub_full_run(monkeypatch, tmp_path)
+    allow = tmp_path / "contact-allow.yaml"
+    allow.write_text("- why: no signature\n")
+    monkeypatch.setattr(run_build, "CONTACT_ALLOW_YAML", allow)
+    monkeypatch.setattr(
+        run_build.after_tables_exec,
+        "run",
+        lambda *_args, **_rest: pytest.fail("the build crate ran over an allow-list that does not read"),
+    )
+    monkeypatch.setattr(
+        run_build,
+        "run",
+        lambda spec, inputs, **_rest: run_build._run_glyph_chain(spec, {}, tmp_path, None, inputs),
+    )
+    with pytest.raises(KeyError):
+        run_build_gates.main([])
+    assert [
+        (check["check"], check["outcome"], check["status"], check["failures"]) for check in _checks()
+    ] == [("build", "red", "FAILED", ["KeyError: 'signature'"])]
     assert ac.read_green_record(store) is None
 
 
@@ -545,7 +596,7 @@ def test_a_full_run_writes_the_stage_a_record_only_once_its_gates_pass(monkeypat
     assert fingerprint.read_stage_a(tmp_path) == (STAGE_A if stop is None else None)
 
 
-@pytest.mark.parametrize("raised", [KeyboardInterrupt, run_build.readback.ReadbackError])
+@pytest.mark.parametrize("raised", [KeyboardInterrupt, run_build.after_tables_exec.readback.ReadbackError])
 def test_a_full_run_stopped_inside_the_build_leaves_no_stage_a_record(monkeypatch, tmp_path, raised):
     """The build rewrites the tables and Senior-Regular.otf before `run` returns, so a Ctrl-C, or an error the run's handlers catch (here a read-back divergence), can stop it over half-rewritten artifacts. The Stage A record is already gone when the build starts, so neither stop leaves one to vouch for what the build left."""
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
@@ -686,6 +737,39 @@ def test_a_conform_only_refusal_files_why_and_clears_a_matching_green_unless_a_c
         [],
     )
     assert (gate.outcome, gate.status, gate.failures) == ("red", ct.REFUSED_STATUS, [reason])
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_an_error_outside_the_conform_sweep_is_filed_and_clears_a_matching_green_unless_a_cycle_owns_it(
+    monkeypatch, tmp_path, capsys, cycle
+):
+    """A rune that does not load stops `--conform-only` before its sweep. The exception propagates with its traceback once it is recorded as a FAILED red on the `conform` check line, with the conform green over the same content cleared; a cycle's child prints the line for the cycle to file and leaves the green."""
+    store = tmp_path / "conform-green.json"
+    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
+    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    ac.record_green(store, "fp-conform")
+    green = store.read_bytes()
+    monkeypatch.setattr(run_build, "tables_inputs", lambda: "fp")
+
+    def load():
+        raise ValueError("qsNo.yaml: no such stance")
+
+    monkeypatch.setattr(run_build_gates, "load_default_spec", load)
+    if cycle:
+        monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
+    with pytest.raises(ValueError, match="no such stance"):
+        run_build_gates.main(["--conform-only"])
+    reason = "ValueError: qsNo.yaml: no such stance"
+    if not cycle:
+        assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
+            ("conform", "FAILED", [reason])
+        ]
+        assert ac.read_green_record(store) is None
+        return
+    assert _checks() == []
+    assert store.read_bytes() == green
+    reported = ac._reported_red(capsys.readouterr().out, "conform")
+    assert reported is not None and (reported.status, reported.failures) == ("FAILED", [reason])
 
 
 @pytest.mark.parametrize("passed", [True, False])
@@ -1218,9 +1302,7 @@ class TestGatesOnly:
         monkeypatch.setattr(
             run_build.glyph_chain_exec,
             "run",
-            lambda spec, request, timings=False: pytest.fail(
-                "the build crate ran over an allow-list that does not read"
-            ),
+            lambda spec, request: pytest.fail("the build crate ran over an allow-list that does not read"),
         )
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
@@ -1544,7 +1626,7 @@ class TestGatesOnly:
 
 
 class TestKernOnly:
-    """`--kern-only` recompiles the font over the build on disk after an edit that moved only kern blocks. It stands on a Stage A record that matches the sources, which it carries forward and never writes, and it runs the glyph chain beside engine/out/build, replacing the build's files only once read-back has passed."""
+    """`--kern-only` recompiles the font over the build on disk after an edit that moved only kern blocks. It stands on a Stage A record that matches the sources, which it carries forward and never writes, and it runs the glyph chain beside engine/out/build, replacing the build's files only once read-back and the kern inventory's position check have passed."""
 
     def _world(self, monkeypatch, tmp_path, *, stage_a=True):
         """A build under `tmp_path / "build"`: a font, the two summaries, and a Stage A record matching the sources when `stage_a` is set. The green before the kern edit is recorded, and the sources now differ from it in one kern line."""
@@ -1570,7 +1652,9 @@ class TestKernOnly:
         )
         monkeypatch.setattr(run_build, "load_default_spec", lambda: object())
         monkeypatch.setattr(run_build, "head_commit", lambda: None)
-        monkeypatch.setattr(run_build, "_collect_glyph_chain", lambda: None)
+        monkeypatch.setattr(
+            run_build_gates, "kern_inventory_check_failure", lambda out_dir, inputs, spec: None
+        )
         monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: None)
         store = tmp_path / "build-green.json"
         monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
@@ -1582,11 +1666,11 @@ class TestKernOnly:
         return out, files, store
 
     def _chain(self, monkeypatch, ran, *, error=None):
-        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp and the build's directory as the one the build crate reads the tables from, and the chain compiles the font whole."""
+        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp and the build's directory as the one the build crate reads the tables from, and asks for the kern inventory and no shipped order."""
 
-        def chain(spec, tables, out_dir, commit, inputs, *, tables_dir=None):
+        def chain(spec, tables, out_dir, commit, inputs, *, tables_dir=None, inventory=False, ship=None):
             ran.append(out_dir)
-            assert (inputs, tables_dir) == ("fp", run_build.OUT_DIR)
+            assert (inputs, tables_dir, inventory, ship) == ("fp", run_build.OUT_DIR, True, None)
             (out_dir / "Senior-Regular.otf").write_bytes(b"new font")
             (out_dir / "kern-classes.json").write_text("new classes\n")
             if error is not None:
@@ -1597,7 +1681,7 @@ class TestKernOnly:
                 "bold_font": str(out_dir / run_build.BOLD_FONT),
             }
             (out_dir / "pipeline_summary.json").write_text(json.dumps(summary))
-            return summary
+            return SimpleNamespace(summary=summary)
 
         monkeypatch.setattr(run_build, "_run_glyph_chain", chain)
 
@@ -1626,16 +1710,30 @@ class TestKernOnly:
         "error",
         [
             run_build.kern.KernError([("E-KERN-UNMATCHED", "qsNo.yaml:kern[0] matches no break")]),
-            run_build.readback.ReadbackError("1 read-back divergence(s)"),
-            run_build.glyph_facts.GlyphFactsError("the glyph-facts sidecar does not cover the font"),
+            run_build.after_tables_exec.readback.ReadbackError("1 read-back divergence(s)"),
+            run_build.after_tables_exec.glyph_facts.GlyphFactsError(
+                "the glyph-facts sidecar does not cover the font"
+            ),
             run_build.readback_exec.ReadbackRunError(
                 "Senior-Regular.otf: its GSUB table holds FeatureVariations"
             ),
-            run_build.emit_gpos.KernPlanError("qsTea.half has an entry anchor"),
+            run_build.after_tables_exec.emit_gpos.KernPlanError("qsTea.half has an entry anchor"),
             run_build.emit_gsub.EmitError("feature fold conflict at ('qsTea',)"),
             run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes"),
+            run_build.kern_inventory.KernInventoryRefusal("site/index.html:4: &T is no whole reference"),
+            run_build.kern_inventory.KernInventoryError("the kern glyph period has no code point"),
         ],
-        ids=["kern-error", "readback", "coverage", "readback-refusal", "kern-plan", "emit", "crate-refusal"],
+        ids=[
+            "kern-error",
+            "readback",
+            "coverage",
+            "readback-refusal",
+            "kern-plan",
+            "emit",
+            "crate-refusal",
+            "inventory-refusal",
+            "inventory",
+        ],
     )
     def test_a_failed_chain_changes_nothing_under_the_build_and_leaves_the_next_pass_a_kern_only_rebuild(
         self, monkeypatch, tmp_path, error
@@ -1656,9 +1754,9 @@ class TestKernOnly:
     def test_a_binary_failure_in_the_chain_propagates_and_changes_nothing_under_the_build(
         self, monkeypatch, tmp_path
     ):
-        """A binary that cannot answer, as a missing or broken one cannot (`glyph_chain_exec.GlyphChainAnswerError`), is no error of the sources: the pass does not report it red itself but lets it propagate with its traceback, as a full build does, for `run_build_gates.main` to record (`_recording_failure`). The chain ran beside the build, so nothing under it changes."""
-        failure = run_build.glyph_chain_exec.GlyphChainAnswerError(
-            "the build binary exited -9 on glyph-chain: "
+        """A binary that cannot answer, as a missing or broken one cannot (`after_tables_exec.AfterTablesRunError`), is no error of the sources: the pass does not report it red itself but lets it propagate with its traceback, as a full build does, for `run_build_gates.main` to record (`_recording_failure`). The chain ran beside the build, so nothing under it changes."""
+        failure = run_build.after_tables_exec.AfterTablesRunError(
+            "the build binary exited -9 on after-tables: "
         )
         out, _files, store = self._world(monkeypatch, tmp_path)
         ran: list = []
@@ -1692,19 +1790,52 @@ class TestKernOnly:
         record = ac.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-now"
 
-    def test_a_passing_chain_leaves_the_kern_inventory_in_place(self, monkeypatch, tmp_path):
-        """A kern-only pass hands the glyph chain no stamp for the kern inventory, which depends on no kern block (engine/pipeline/kern_inventory.py), so the chain writes none into the staging directory, and the publish, which moves only what the chain wrote, leaves the build's `kern-inventory.json` as it was: the same bytes and the same file."""
+    @pytest.mark.parametrize("rewritten", [False, True])
+    def test_the_staged_run_keeps_or_replaces_the_build_s_inventory(self, monkeypatch, tmp_path, rewritten):
+        """The run is handed the build's `kern-inventory.json` beside its staged files, so its keep check can leave it. One it keeps is left as it was under the build, the same file, and one it writes anew, as after an edit to the glyph-name map, replaces the build's."""
         out, _files, _store = self._world(monkeypatch, tmp_path)
-        inventory = out / run_build.kern_inventory.KERN_INVENTORY_JSON
+        name = run_build.kern_inventory.KERN_INVENTORY_JSON
+        inventory = out / name
         inventory.write_text('{"format": "ams-kern-inventory/1"}\n')
         before = inventory.stat()
         ran: list = []
         self._chain(monkeypatch, ran)
+        chain = run_build._run_glyph_chain
+
+        def staged(spec, tables, out_dir, *rest, **named):
+            assert (out_dir / name).read_text() == '{"format": "ams-kern-inventory/1"}\n'
+            if rewritten:
+                (out_dir / name).write_text("anew\n")
+            return chain(spec, tables, out_dir, *rest, **named)
+
+        monkeypatch.setattr(run_build, "_run_glyph_chain", staged)
         run_build.kern_only_run(started=time.perf_counter())
         assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
         after = inventory.stat()
-        assert inventory.read_text() == '{"format": "ams-kern-inventory/1"}\n'
-        assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+        same = (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+        assert same is not rewritten
+        assert (inventory.read_text() == "anew\n") is rewritten
+
+    def test_an_inventory_the_position_check_refuses_publishes_nothing(self, monkeypatch, tmp_path):
+        """The position check runs over the staged font and inventory before the publish (`run_build_gates.kern_inventory_check_failure`), so a text HarfBuzz sets otherwise is a red with the check's words and leaves the build as it was."""
+        out, _files, store = self._world(monkeypatch, tmp_path)
+        ran: list = []
+        self._chain(monkeypatch, ran)
+        asked: list = []
+        monkeypatch.setattr(
+            run_build_gates,
+            "kern_inventory_check_failure",
+            lambda out_dir, inputs, spec: asked.append((out_dir, inputs))
+            or "1 kern inventory text(s) disagree",
+        )
+        before = self._snapshot(out)
+        with pytest.raises(SystemExit, match=r"^1 kern inventory text\(s\) disagree \(nothing under "):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert asked == [(run_build.kern_only_staging(), "fp")]
+        assert self._snapshot(out) == before
+        assert [check["status"] for check in _checks()] == ["FAILED"]
+        record = ac.read_green_record(store)
+        assert record is not None and record["fingerprint"] == "fp-prior"
 
     def test_a_stage_a_input_edited_while_it_ran_publishes_nothing(self, monkeypatch, tmp_path):
         out, _files, _store = self._world(monkeypatch, tmp_path)

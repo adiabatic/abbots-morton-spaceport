@@ -1,6 +1,6 @@
-"""Run the build crate's font compile and decode what it answers: `ams-build compile` (`engine/build-rs/src/compile.rs`, whose module docs specify the request, the answer and the errors, and `engine/build-rs/src/kern_compile.rs`, the kern request's), and the compile the glyph chain runs in its own process (an `ams-build glyph-chain` request's `compile`, `engine/build-rs/src/glyph_chain.rs`). Every font this repository builds comes from it.
+"""Run the build crate's font compile and decode what it answers: `ams-build compile` (`engine/build-rs/src/compile.rs`, whose module docs specify the request, the answer and the errors, and `engine/build-rs/src/kern_compile.rs`, the kern request's). Every font this repository builds comes from the crate's compile.
 
-- A build and a `--kern-only` pass compile Senior Regular and Bold inside the glyph chain (`run_build._run_glyph_chain`): `chain_field` writes the request's `compile`, the glyph files and the glyph-name map the whole Senior is compiled with (`font_data`) and the paths of the two fonts and the `.fea` sidecar, and `decode_chain_compile` reads what the chain answers for it, which `raise_refusal` raises as `FontCompileError`.
+- A build and a `--kern-only` pass compile Senior Regular and Bold inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request names the glyph files and the glyph-name map the whole Senior is compiled with as `font_data` lists them, and whose compile refusal is raised as `FontCompileError`.
 - `request_document` writes a compile request: Senior's from the glyph chain's records (`glyph_entries`), or Mono's and Junior's from `build_family.family_glyphs`' (`family_entries`), with the layout `compiled_layout` names (Junior's feature code from its parts, `junior_features`) or Departure Mono's for Mono (`departure_layout`). `kern_request` writes a kern request, which recompiles the rune kern lookups of fonts of this build. `run` runs one request through the binary and decodes its answer.
 - `build_font` compiles Senior from glyph records and one Quikscript feature text, for the scratch build (`engine/tools/scratch_build.py`) and the tests that compile a font of their own; `with_kern` gives a font with its rune kern lookups recompiled from a kern text, for the review app's live kern preview (`kern_routes.with_live_kern`), without building the binary, waiting out a build that is relinking it, or running past `KERN_TIMEOUT_S`.
 
@@ -41,30 +41,10 @@ class Compiled:
     warnings: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class ChainCompile:
-    """What the glyph chain answers for its `compile`: `refused`, the compile's message, or the fonts written and the warnings; `skipped` when the emission refused, so nothing was compiled."""
-
-    refused: str | None = None
-    compiled: Compiled | None = None
-    skipped: bool = False
-
-
 def font_data(root: Path = REPO_ROOT) -> tuple[list[Path], Path]:
     """The glyph files the whole font is compiled with, in the order they merge, and the glyph-name map (`fingerprint.font_data_paths`)."""
     *glyph_files, names = fingerprint.font_data_paths(Path(root))
     return glyph_files, names
-
-
-def chain_field(regular: Path, bold: Path | None, fea: Path | None, root: Path = REPO_ROOT) -> dict[str, Any]:
-    """The glyph chain request's `compile` for the whole Senior: the glyph files and glyph-name map under `root` (`font_data`), Regular at `regular`, Bold at `bold`, and the `.fea` sidecar at `fea`."""
-    glyph_files, names = font_data(root)
-    return {
-        "glyph_files": [str(path) for path in glyph_files],
-        "glyph_names": str(names),
-        "outputs": {"regular": str(regular), "bold": None if bold is None else str(bold)},
-        "fea": None if fea is None else str(fea),
-    }
 
 
 def _refuse(what: str, value: object) -> build_exec.RunError:
@@ -80,29 +60,6 @@ def _fonts(value: object) -> tuple[dict[str, Any], ...]:
         if not isinstance(font, dict) or tuple(font) != FONT_KEYS:
             raise _refuse("a font", font)
     return tuple(value)
-
-
-def _warnings(value: object) -> tuple[str, ...]:
-    if not isinstance(value, list) or not all(isinstance(line, str) for line in value):
-        raise _refuse("warnings", value)
-    return tuple(value)
-
-
-def decode_chain_compile(value: object) -> ChainCompile:
-    """Decode the glyph chain's answer `compile` (glyph_chain.rs's module docs), refusing anything they do not allow."""
-    if value is None:
-        return ChainCompile(skipped=True)
-    if isinstance(value, dict) and tuple(value) == ("refused",) and isinstance(value["refused"], str):
-        return ChainCompile(refused=value["refused"])
-    if not isinstance(value, dict) or tuple(value) != ("fonts", "warnings"):
-        raise _refuse("a compile", value)
-    return ChainCompile(compiled=Compiled(_fonts(value["fonts"]), _warnings(value["warnings"])))
-
-
-def raise_refusal(compiled: ChainCompile) -> None:
-    """Raise the chain's compile refusal as `FontCompileError`."""
-    if compiled.refused is not None:
-        raise FontCompileError(compiled.refused)
 
 
 def glyph_entries(records: Iterable[Any]) -> list[dict[str, Any]]:

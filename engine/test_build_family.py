@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_family, compile_exec, fixtures, font_intent
+from engine.pipeline import build_family, compile_exec, fixtures
 from engine.pipeline.build_family import FamilyBuildError
 from engine.pipeline.model import Bitmap, CellId
 from engine.pipeline.settle import cell_label
@@ -145,7 +145,7 @@ class TestJuniorsFeatures:
         followers = sorted(glyph for glyph, letter in family.letters.items() if letter in shorts)
         assert f"@namer_short_followers = [{' '.join(followers)}];" in junior_fea
         assert "qsOwe.sole.ss06" in followers and "qsNo.flipped" in followers
-        midword = fixtures.midword_glyphs(font_intent.load_sources())
+        midword = fixtures.midword_glyphs()
         assert "a" in midword and "zero" in midword
         assert f"@namer_midword = [{' '.join(midword)}];" in junior_fea
         after_zwnj = "sub uni200C periodcentered' @namer_short_followers by periodcentered.lowered;"

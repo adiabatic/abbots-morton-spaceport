@@ -1,4 +1,4 @@
-"""Tests for the boundary between the build and the build crate's emission (`engine/pipeline/emit_exec.py`, which `run_build._run_glyph_chain` runs through `run_build.crate_glyph_chain`): the request's `emit` field, the texts that come through the pipes the build hands the binary and the ones its answer carries, the file it writes, the plan, which is byte for byte what `readback_exec.plan_text` writes for the Python emitters' plan, the emission's refusals raised as the Python emitters raise them, and an emission outside the specification refused. What the crate emits is held by its own tests (`engine/build-rs/tests/emit.rs` and the unit tests of `engine/build-rs/src/emit_gsub.rs` and `emit_gpos.rs`). The Python emitters, which the scratch build, the review app's kern routes and the tests that compile a font of their own run, and the shipped-order writers the walk's tests use (`fixtures.emitted_order_tsv`, `fixtures.emitted_context_tsv`), are held to the crate over the same builds, so none of them describes a font or an order other than the one the build ships; engine/test_emit_fixtures.py holds the crate's goldens to the Python emitters' texts.
+"""Tests that hold the Python emitters to the build crate's emission (`engine/build-rs/src/emit.rs`), which every build ships. The Python emitters (`emit_gsub`, `emit_gpos`, `readback_exec.plan_text`), which the scratch build, the review app's kern routes and the tests that compile a font of their own run, and the shipped-order writers the walk's tests use (`fixtures.emitted_order_tsv`, `fixtures.emitted_context_tsv`), write over the same builds what the crate writes, and refuse what it refuses in the same words, so none of them describes a font or an order other than the one the build ships. The crate runs as `ams-build glyph-chain`, asked for the emission and for each text at a path of the test's own. What the crate emits is held by its own tests (`engine/build-rs/tests/emit.rs` and the unit tests of `engine/build-rs/src/emit_gsub.rs` and `emit_gpos.rs`), and engine/test_emit_fixtures.py holds their goldens to the Python emitters' texts.
 
 The builds are kernel builds of the pipeline's mini fixture with ·May's x-height exit declined `safe` (`engine/test_glyph_chain_exec.py`'s `kernable_spec`), whose kern stage resolves, under every settlement configuration, and of `engine/test_kern_glyphs.py`'s marked alphabet. A case that varies what the dump leaves out (kern records) or what the emission alone reads (the mid-word glyphs, a head the fold refuses) reads the build it varies.
 """
@@ -8,21 +8,23 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-import re
 import shutil
 from collections.abc import Callable, Collection
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from engine.pipeline import (
+    after_tables_exec,
+    build_exec,
     conform,
-    emit_exec,
     emit_gpos,
     emit_gsub,
     fixtures,
     glyph_chain_exec,
+    kernel_exec,
     readback_exec,
 )
 from engine.pipeline import run_build
@@ -35,7 +37,18 @@ STAMP = "emit-exec"
 CONFIGS = conform.SETTLEMENT_CONFIGS
 MARKED_CONFIGS = ("default",)
 MIDWORD = ("A", "a", "eacute", "one")
-PIPED = ("substitution", "emitted_order", "plan")
+
+
+@dataclass(frozen=True)
+class Emitted:
+    """What the crate's chain and emission came to: the chain as decoded, the emission's refusal as `(exception name, message)` or its counts and contexts, and each text it wrote."""
+
+    chain: glyph_chain_exec.GlyphChain
+    refused: tuple[str, str] | None
+    gsub_rule_count: int
+    kern_rules: int
+    contexts: dict[str, str]
+    texts: dict[str, str]
 
 
 @pytest.fixture(scope="module")
@@ -65,25 +78,35 @@ def _emit(
     out_dir: Path,
     configs: Collection[str] = CONFIGS,
     midword: Collection[str] = MIDWORD,
-) -> emit_exec.Ran:
-    """The crate's chain and emission over `configs`' tables under `build`, asked for as a build asks for them (`run_build._run_glyph_chain`): `behavior_classes.json` written under `out_dir`, the `curs` and kern texts and the contexts in the answer, and the GSUB text, the shipped order and the plan through pipes."""
-    emit = emit_exec.emit_field(
-        midword,
-        outputs={"behavior_classes": str(out_dir / run_build.BEHAVIOR_CLASSES_JSON)},
-        answered=("cursive", "kern"),
-        contexts=True,
-    )
+) -> Emitted:
+    """The crate's chain and emission over `configs`' tables under `build`, each text written under `out_dir` as `<name>.txt` and the contexts in the answer."""
+    outputs = {name: out_dir / f"{name}.txt" for name in after_tables_exec.EMITTED}
     request = glyph_chain_exec.request_document(
         spec,
         build,
         list(configs),
         STAMP,
-        namer_dots=run_build.namer_dot_glyphs(),
+        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
         allow=(),
-        answered=glyph_chain_exec.ANSWERABLE,
-        emit=emit,
+        emit={
+            "midword": list(midword),
+            "outputs": {name: str(path) for name, path in outputs.items()},
+            "answered": [],
+            "contexts": True,
+        },
     )
-    return emit_exec.run(spec, request, piped=PIPED)
+    path = out_dir / "request.json"
+    path.write_text(json.dumps(request))
+    build_exec.ensure_built()
+    answer = json.loads(build_exec.run(["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)]))
+    emission = answer.pop("emission")
+    chain = glyph_chain_exec.decode_answer(answer)
+    texts = {name: path.read_text() for name, path in outputs.items() if path.exists()}
+    if "refused" in emission:
+        return Emitted(chain, tuple(emission["refused"]), 0, 0, {}, texts)
+    return Emitted(
+        chain, None, emission["gsub_rule_count"], emission["kern_rules"], emission["contexts"], texts
+    )
 
 
 def _python(
@@ -110,61 +133,37 @@ def _alike(
     out_dir: Path,
     configs: Collection[str] = CONFIGS,
     midword: Collection[str] = MIDWORD,
-) -> emit_exec.Emission:
-    """Run the crate's emission as a build does and hold every text, the contexts, the counts and the plan to the Python emitters' and the fixtures' over the same tables and records, the plan byte for byte as `readback_exec.plan_text` writes the Python emitters' plan."""
-    ran = _emit(spec, build, out_dir, configs, midword)
-    emission = ran.emission
-    assert emission is not None and emission.refused is None
+) -> Emitted:
+    """Run the crate's emission and hold every text, the contexts, the counts and the plan to the Python emitters' and the fixtures' over the same tables and records, the plan byte for byte as `readback_exec.plan_text` writes the Python emitters' plan."""
+    emission = _emit(spec, build, out_dir, configs, midword)
+    assert emission.refused is None and set(emission.texts) == set(after_tables_exec.EMITTED)
     tables = _tables(build, configs)
-    gsub, kern_plan, curs_glyphs = _python(spec, tables, ran.chain, midword)
-    assert list(emission.piped) == list(PIPED) and list(emission.texts) == ["cursive", "kern"]
-    assert emission.piped["substitution"].decode() == gsub.fea_text
+    gsub, kern_plan, curs_glyphs = _python(spec, tables, emission.chain, midword)
+    assert emission.texts["substitution"] == gsub.fea_text
     assert emission.texts["cursive"] == emit_gpos.emit_curs(curs_glyphs, spec=spec)
     assert emission.texts["kern"] == emit_gpos.emit_kern(kern_plan)
-    assert emission.piped["emitted_order"].decode() == fixtures.emitted_order_tsv(spec, tables)
+    assert emission.texts["emitted_order"] == fixtures.emitted_order_tsv(spec, tables)
     assert emission.contexts == {
         config: fixtures.emitted_context_tsv(spec, config, decision)
         for config, (decision, _joins) in tables.items()
     }
     assert (emission.gsub_rule_count, emission.kern_rules) == (gsub.rule_count, len(kern_plan.rules))
-    assert emission.piped["plan"].decode() == readback_exec.plan_text(
+    assert emission.texts["plan"] == readback_exec.plan_text(
         gsub, emit_gpos.cursive_registrations(curs_glyphs, spec=spec), kern_plan
     )
-    written = json.loads((out_dir / run_build.BEHAVIOR_CLASSES_JSON).read_text())
+    written = json.loads(emission.texts["behavior_classes"])
     assert written["format"] == emit_gsub.BEHAVIOR_CLASSES_FORMAT
     assert written["classes"] == sorted(set(written["classes"])) and written["classes"]
     assert ("kern:adjacent" in written["classes"]) == bool(kern_plan.rules)
     return emission
 
 
-def test_a_request_carries_the_emit_field_only_when_given():
-    spec = kernable_spec()
-    plain = glyph_chain_exec.request_document(
-        spec, Path("build"), ["default"], STAMP, namer_dots=run_build.namer_dot_glyphs(), allow=()
-    )
-    assert "emit" not in plain
-    emit = emit_exec.emit_field(MIDWORD, outputs={"behavior_classes": "classes.json"}, answered=("kern",))
-    asked = glyph_chain_exec.request_document(
-        spec, Path("build"), ["default"], STAMP, namer_dots=run_build.namer_dot_glyphs(), allow=(), emit=emit
-    )
-    assert {key: value for key, value in asked.items() if key != "emit"} == plain
-    assert asked["emit"] == {
-        "midword": list(MIDWORD),
-        "outputs": {
-            name: "classes.json" if name == "behavior_classes" else None for name in emit_exec.EMITTED
-        },
-        "answered": ["kern"],
-        "contexts": False,
-    }
-
-
-def test_the_mini_build_emits_through_pipes_and_its_answer_what_the_python_emitters_write(builds, tmp_path):
-    """The guarded formation lookup, the marker lookups of every configuration, the namer dot with its mid-word row, the settlement rows the six tables fold into, and each configuration's context agree, and the texts the build reads from pipes arrive whole."""
+def test_the_mini_build_emits_what_the_python_emitters_write(builds, tmp_path):
+    """The guarded formation lookup, the marker lookups of every configuration, the namer dot with its mid-word row, the settlement rows the six tables fold into, and each configuration's context agree."""
     emission = _alike(kernable_spec(), builds["kernable"], tmp_path)
-    plan = json.loads(emission.piped["plan"])["gsub"]
+    plan = json.loads(emission.texts["plan"])["gsub"]
     assert plan["formation_guarded_rows"] and plan["marker_lines"] and plan["namer_midword"]
     assert len(plan["settle_rules"]) == emission.gsub_rule_count > 0
-    assert len(emission.piped["emitted_order"]) > 1 << 16
 
 
 @pytest.mark.parametrize("configs", [("default",), ("ss03", "ss03+ss05"), ("ss07", "ss04", "default")])
@@ -176,7 +175,7 @@ def test_kern_records_and_no_midword_glyph_reach_the_emission_alike(builds, tmp_
     spec = _with_kern(kernable_spec(), "qsTea", _record("qsTea", -1, 0, family=("qsIt",)))
     emission = _alike(spec, builds["kernable"], tmp_path, midword=())
     assert emission.kern_rules > 0 and "feature kern {" in emission.texts["kern"]
-    assert json.loads(emission.piped["plan"])["gsub"]["namer_midword"] == []
+    assert json.loads(emission.texts["plan"])["gsub"]["namer_midword"] == []
 
 
 def test_the_marked_alphabet_emits_alike(builds, tmp_path):
@@ -187,17 +186,15 @@ def test_the_marked_alphabet_emits_alike(builds, tmp_path):
 
 
 def test_a_kern_lookup_that_could_move_a_join_is_refused_as_the_python_emitter_refuses_it(builds, tmp_path):
-    """·Tea's `half` stance enters at y8 coverage-only, so a kern record that reaches ·Tea as the follower would read a glyph with an entry anchor after the glyph it adjusts. The refusal carries the Python emitter's message, no text comes through a pipe, and `behavior_classes.json` is not written."""
+    """·Tea's `half` stance enters at y8 coverage-only, so a kern record that reaches ·Tea as the follower would read a glyph with an entry anchor after the glyph it adjusts. The refusal carries the Python emitter's message, and no text is written."""
     spec = _with_kern(kernable_spec(), "qsIt", _record("qsIt", -1, 0, family=("qsTea",)))
     ran = _emit(spec, builds["kernable"], tmp_path)
-    assert ran.emission is not None and ran.emission.refused is not None
-    with pytest.raises(emit_gpos.KernPlanError, match="selectable: true") as raised:
-        emit_exec.raise_refusal(ran.emission)
+    assert ran.refused is not None and ran.refused[0] == "KernPlanError"
+    assert "selectable: true" in ran.refused[1]
     with pytest.raises(emit_gpos.KernPlanError) as python:
         emit_gpos.kern_plan(fixtures.kern_resolution(spec, ran.chain), ran.chain.glyphs["cells"])
-    assert str(raised.value) == str(python.value)
-    assert ran.emission.piped == {}
-    assert not (tmp_path / run_build.BEHAVIOR_CLASSES_JSON).exists()
+    assert ran.refused[1] == str(python.value)
+    assert ran.texts == {}
 
 
 def _edit_head(build: Path, config: str, edit: Callable[[dict[str, Any]], None]) -> None:
@@ -238,24 +235,8 @@ def test_a_table_the_fold_refuses_is_refused_as_the_python_emitter_refuses_it(
     _edit_head(build, "ss05", edit)
     spec = kernable_spec()
     ran = _emit(spec, build, tmp_path)
-    assert ran.emission is not None and ran.emission.refused is not None
-    with pytest.raises(emit_gsub.EmitError, match=re.escape(message)) as raised:
-        emit_exec.raise_refusal(ran.emission)
+    assert ran.refused is not None and ran.refused[0] == "EmitError"
+    assert message in ran.refused[1]
     with pytest.raises(emit_gsub.EmitError) as python:
         emit_gsub._fold_rules(_tables(build, CONFIGS), spec)
-    assert str(raised.value) == str(python.value)
-
-
-def test_an_emission_outside_the_specification_is_refused():
-    texts = {name: "" for name in emit_exec.EMITTED}
-    good = {"gsub_rule_count": 1, "kern_rules": 0, "texts": texts, "contexts": {}}
-    assert emit_exec.decode_emission(good, emit_exec.EMITTED, False, ["default"]).gsub_rule_count == 1
-    for bad in (
-        {**good, "extra": 1},
-        {**good, "texts": {}},
-        {**good, "contexts": {"default": ""}},
-        {"refused": ["ValueError", "no"]},
-        {**good, "kern_rules": True},
-    ):
-        with pytest.raises(glyph_chain_exec.GlyphChainAnswerError):
-            emit_exec.decode_emission(bad, emit_exec.EMITTED, False, ["default"])
+    assert ran.refused[1] == str(python.value)

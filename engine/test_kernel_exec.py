@@ -967,7 +967,7 @@ class TestResolveKern:
 
 
 class TestKernInventory:
-    """`kern_inventory`, the kernel's `kern-inventory` subcommand, as plain data; only the tests call it, and a build writes the inventory in the build crate (`kern_inventory.write_inventory`), whose command-line tests hold the document to the witness search and the layout the kernel's `kern_ladder` and `kern_document` give (engine/build-rs/tests/kern_inventory.rs)."""
+    """`kern_inventory`, the kernel's `kern-inventory` subcommand, as plain data; only the tests call it, and a build writes the inventory in the build crate (engine/build-rs/src/kern_inventory.rs), whose command-line tests hold the document to the witness search and the layout the kernel's `kern_ladder` and `kern_document` give (engine/build-rs/tests/kern_inventory.rs)."""
 
     PEA = TestResolveKern.PEA
     TEA = TestResolveKern.TEA
@@ -1988,7 +1988,10 @@ class TestTheTableReuse:
                 "    route.staged = _stage_head_file(tables_dir, config, line)\n",
                 "    # a comment\n    route.staged = _stage_head_file(tables_dir, config, line)\n",
             ),
-            edited("    _collect_glyph_chain()\n    return summary, gates\n", "    return summary, gates\n"),
+            edited(
+                "    _record_after_tables(answer.peaks)\n    return answer.summary, gates\n",
+                "    return answer.summary, gates\n",
+            ),
         ]
         moved = [
             edited(

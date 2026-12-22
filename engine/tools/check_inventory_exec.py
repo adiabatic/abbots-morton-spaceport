@@ -10,11 +10,14 @@ import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from engine.pipeline import kern_inventory
 from engine.pipeline.model import ResolvedSpec, ss10_copy_name
 from engine.tools import sweep_binary
 
 CHECK_FORMAT = "ams-inventory-check/1"
+
+
+class CheckRunError(sweep_binary.SweepRunError):
+    """The binary answered something other than what check_inventory.rs specifies."""
 
 
 def letter_copies(spec: ResolvedSpec) -> dict[str, str]:
@@ -29,7 +32,7 @@ def letter_copies(spec: ResolvedSpec) -> dict[str, str]:
 def check_positions(
     font: Path, inventory: Path, copies: Mapping[str, str], overlay: Iterable[str], *, texts: int
 ) -> list[str]:
-    """The sweep binary's position check of the inventory at `inventory`, which holds `texts` texts, over `font`, with each letter's ss10 copy `copies` (`letter_copies`) and the overlay configurations `overlay` (`kern.overlay_configs`): each text HarfBuzz sets otherwise than the inventory says, in the binary's words. Raises `sweep_binary.SweepRunError` for the binary's failure and `kern_inventory.KernInventoryRunError` for an answer outside its specification, one that counts other than `texts` texts among them."""
+    """The sweep binary's position check of the inventory at `inventory`, which holds `texts` texts, over `font`, with each letter's ss10 copy `copies` (`letter_copies`) and the overlay configurations `overlay` (`kern.overlay_configs`): each text HarfBuzz sets otherwise than the inventory says, in the binary's words. Raises `sweep_binary.SweepRunError` for the binary's refusal or failure, and `CheckRunError`, one of those, for an answer outside its specification, one that counts other than `texts` texts among them."""
     sweep_binary.ensure_built()
     overlays = list(overlay)
     with tempfile.TemporaryDirectory() as scratch:
@@ -51,11 +54,9 @@ def check_positions(
         or not isinstance(answer["problems"], list)
         or not all(isinstance(problem, str) for problem in answer["problems"])
     ):
-        raise kern_inventory.KernInventoryRunError(
-            f"check-inventory answered {stdout[:200]!r}, which is no position check"
-        )
+        raise CheckRunError(f"check-inventory answered {stdout[:200]!r}, which is no position check")
     if answer["texts"] != texts:
-        raise kern_inventory.KernInventoryRunError(
+        raise CheckRunError(
             f"check-inventory checked {answer['texts']} texts of an inventory that holds {texts}"
         )
     return answer["problems"]

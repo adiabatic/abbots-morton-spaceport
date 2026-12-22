@@ -1453,7 +1453,7 @@ def mint_variation_glyphs(
 
 
 def emitted_order_tsv(spec: ResolvedSpec, tables_by_config: Mapping) -> str:
-    """The shipped settlement order over tables held in memory, as the build crate writes it from the tables on disk (`emitted_order_tsv` in engine/build-rs/src/emit_gsub.rs), for the tests that walk an order of their own: every configuration's rules folded and sorted as `emit_gsub.emit_gsub` folds and sorts them, one line a row in the order the settlement lookup ships them, its labels marker-renamed, its provenance column the table rules it folded from as `<configuration>#<rule index>`, under a header naming the configuration `emitted`. engine/test_emit_exec.py holds it to the crate's."""
+    """The shipped settlement order over tables held in memory, as the build crate writes it from the tables on disk (`emitted_order_tsv` in engine/build-rs/src/emit_gsub.rs), for the tests that walk an order of their own: every configuration's rules folded and sorted as `emit_gsub.emit_gsub` folds and sorts them, one line a row in the order the settlement lookup ships them, its labels marker-renamed, its provenance column the table rules it folded from as `<configuration>#<rule index>`, under a header naming the configuration `emitted`. engine/test_python_emitters.py holds it to the crate's."""
     from engine.pipeline import emit_gsub
 
     rules = emit_gsub._ordered_settle_rules(
@@ -1489,7 +1489,7 @@ def emitted_order_tsv(spec: ResolvedSpec, tables_by_config: Mapping) -> str:
 
 
 def emitted_context_tsv(spec: ResolvedSpec, config: str, decision) -> str:
-    """One configuration's label context for the shipped-order walk over a table held in memory, as the build crate writes it (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs): a `rename` record for each raw label the configuration's marker renaming changes (`model.raw_rename_map`), a `class` record for each deep class of the table's rows with its raw members, and a `foreign` record for each label the shipped lookup can name that the configuration's stream never carries, every marker rune's bare glyph and marker copies that stand for another subset of its marker features than the configuration sets, with their locked copies. engine/test_emit_exec.py holds it to the crate's."""
+    """One configuration's label context for the shipped-order walk over a table held in memory, as the build crate writes it (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs): a `rename` record for each raw label the configuration's marker renaming changes (`model.raw_rename_map`), a `class` record for each deep class of the table's rows with its raw members, and a `foreign` record for each label the shipped lookup can name that the configuration's stream never carries, every marker rune's bare glyph and marker copies that stand for another subset of its marker features than the configuration sets, with their locked copies. engine/test_python_emitters.py holds it to the crate's."""
     from engine.pipeline import emit_gsub
     from engine.pipeline.model import locked_glyph_name, raw_rename_map, relevant_marker_features
 
@@ -1622,23 +1622,33 @@ def _orthodox_letter_or_digit(codepoint: int | None) -> bool:
     return in_latin_range and chr(codepoint).isalnum()
 
 
-def midword_glyphs(sources: Any) -> tuple[str, ...]:
-    """The namer dot's mid-word glyphs the glyph files `sources` give (`font_intent.load_sources`), as the build crate takes them for a build (`midword_glyphs` in engine/build-rs/src/junior.rs), for the tests that run the Python emitters over the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A `.prop` record names its glyph less `.prop`, and a plain record whose name a `.prop` record takes is left out."""
-    from engine.pipeline import font_intent
+def _code_point(name: str, glyph_names: dict[str, int]) -> int | None:
+    """The code point the glyph name `name` stands for: a one-character name's character, `uniXXXX`'s and `uXXXXX`'s, or the glyph-name map's."""
+    if len(name) == 1:
+        return ord(name)
+    for prefix, length in (("uni", 7), ("u", 6)):
+        if name.startswith(prefix) and len(name) == length:
+            try:
+                return int(name[len(prefix) :], 16)
+            except ValueError:
+                break
+    return glyph_names.get(name)
 
-    proportional = {
-        name for key in sources.glyphs if (name := font_intent.proportional_name(key)) is not None
+
+def midword_glyphs() -> tuple[str, ...]:
+    """The namer dot's mid-word glyphs this checkout's glyph files (`compile_exec.font_data`) give, as the build crate takes them for a build (`midword_glyphs` in engine/build-rs/src/junior.rs), for the tests that run the Python emitters over the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to the crate's."""
+    import yaml
+
+    from engine.pipeline import compile_exec
+
+    glyph_files, names_path = compile_exec.font_data()
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    keys = {
+        key
+        for path in glyph_files
+        for document in yaml.load_all(path.read_text(), Loader=loader)
+        for key in (document or {}).get("glyphs") or {}
     }
-    names = set()
-    for key in sources.glyphs:
-        name = font_intent.proportional_name(key)
-        if name is None and key in proportional:
-            continue
-        names.add(key if name is None else name)
-    return tuple(
-        sorted(
-            name
-            for name in names
-            if _orthodox_letter_or_digit(font_intent.code_point(name, sources.postscript_names))
-        )
-    )
+    names = {f"{key}.".replace(".prop.", ".", 1)[:-1] for key in keys}
+    glyph_names = yaml.load(names_path.read_text(), Loader=loader)
+    return tuple(sorted(name for name in names if _orthodox_letter_or_digit(_code_point(name, glyph_names))))

@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the build crate's font compile (`engine/build-rs/src/compile.rs`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`, the glyph chain's `compile` field and its answer; the mini font, six glyphs of four mini-spec letters and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the crate's own tests' (`engine/build-rs/tests/compile.rs` and the unit tests of its compile modules)."""
+"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the build crate's font compile (`engine/build-rs/src/compile.rs`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the crate's own tests' (`engine/build-rs/tests/compile.rs` and the unit tests of its compile modules)."""
 
 import json
 from types import SimpleNamespace
@@ -12,7 +12,7 @@ from engine.pipeline import (
     compile_exec,
     emit_gpos,
     fixtures,
-    font_intent,
+    glyph_chain_exec,
     geometry,
     readback_exec,
     run_build,
@@ -143,34 +143,6 @@ class TestTheBoundary:
             },
             "kern": None,
         }
-
-    def test_the_chain_s_compile_field_names_the_glyph_files_and_the_outputs(self, tmp_path):
-        field = compile_exec.chain_field(tmp_path / "R.otf", tmp_path / "B.otf", tmp_path / "S.fea")
-        glyph_files, names = compile_exec.font_data()
-        assert field == {
-            "glyph_files": [str(path) for path in glyph_files],
-            "glyph_names": str(names),
-            "outputs": {"regular": str(tmp_path / "R.otf"), "bold": str(tmp_path / "B.otf")},
-            "fea": str(tmp_path / "S.fea"),
-        }
-
-    def test_the_chain_s_compile_answer_decodes_and_refuses_what_glyph_chain_rs_does_not_write(self):
-        font = {"style": "Regular", "path": "R.otf", "glyphs": 3, "bytes": 9, "tables": [["head", 54]]}
-        assert compile_exec.decode_chain_compile(None).skipped
-        refused = compile_exec.decode_chain_compile({"refused": "a message"})
-        with pytest.raises(compile_exec.FontCompileError, match="^a message$"):
-            compile_exec.raise_refusal(refused)
-        written = compile_exec.decode_chain_compile({"fonts": [font], "warnings": ["w"]})
-        assert written.compiled == compile_exec.Compiled((font,), ("w",))
-        compile_exec.raise_refusal(written)
-        for answer in (
-            {"fonts": [font]},
-            {"fonts": [{"style": "Regular"}], "warnings": []},
-            {"refused": 1},
-            [],
-        ):
-            with pytest.raises(build_exec.RunError, match="not what compile.rs specifies"):
-                compile_exec.decode_chain_compile(answer)
 
     def test_a_refused_request_raises_with_the_binary_s_message_and_writes_nothing(self, tmp_path):
         records = {0: GlyphRecord(name="qsPea", bitmap=("#####",) * 6)}
@@ -329,7 +301,7 @@ def full(tmp_path_factory):
     spec = load_default_spec()
     bare, _copies, _ss10 = run_build.mint_raw_glyphs(spec)
     variation = fixtures.mint_variation_glyphs(spec, {})
-    glyphs = {**bare, **variation.glyphs, **run_build.namer_dot_glyphs()}
+    glyphs = {**bare, **variation.glyphs, **glyph_chain_exec.namer_dot_glyphs()}
     directory = tmp_path_factory.mktemp("full-font")
     regular = compile_exec.build_font(
         glyphs,
@@ -344,7 +316,6 @@ def full(tmp_path_factory):
     return SimpleNamespace(
         spec=spec,
         glyphs=glyphs,
-        sources=font_intent.load_sources(),
         variation=variation,
         regular=regular,
         bold=directory / "Senior-Bold.otf",
@@ -399,8 +370,8 @@ class TestTheFullFont:
         assert runes
         assert [name for name in runes if built["hmtx"][name] != mini["hmtx"][name]] == []
 
-    def test_the_midword_glyphs_are_the_latin_letters_and_digits(self, full):
-        midword = set(fixtures.midword_glyphs(full.sources))
+    def test_the_midword_glyphs_are_the_latin_letters_and_digits(self):
+        midword = set(fixtures.midword_glyphs())
         assert {"a", "Z", "zero", "nine", "aacute", "oslash"} <= midword
         assert not midword & {"qsPea", "periodcentered", "space", "uni200C", "hyphen", "u10450"}
 

@@ -16,6 +16,7 @@ The font compile is the build crate's (`engine/build-rs/src/compile.rs`) and its
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import re
 from collections.abc import Callable, Iterable
@@ -23,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fingerprint, run_build
+from engine.pipeline import fingerprint, glyph_chain_exec, run_build
 from engine.tools.artifact_cycle import (
     AFTER_TABLES_CRATE_FILE,
     BUILD_CRATE_ENTRY,
@@ -318,8 +319,8 @@ def test_the_build_entry_never_names_the_gate_side():
     reached, mentioned = _build_entry_reach(tree)
     assert "build_tables" in reached, "the walk from `run` never reached build_tables; the build entry moved"
     assert (
-        "crate_glyph_chain" in reached
-    ), "the walk from `run` never reached crate_glyph_chain; the defect gate a gates-only rerun shares with the build has to stay inside this walk, or a helper both entry points call could reach the gate side unchecked"
+        "_run_glyph_chain" in reached
+    ), "the walk from `run` never reached _run_glyph_chain; what a build does once its tables are written has to stay inside this walk"
     offenders = sorted(name for name in mentioned if name.split(".")[0] in bindings)
     assert offenders == [], (
         f"the build entry `{BUILD_ENTRY}` reaches the gate side through {', '.join(offenders)} (via "
@@ -877,11 +878,28 @@ def test_the_binary_s_entry_writes_the_compile_s_files_and_is_in_the_compile_key
     assert {BUILD_CRATE_ENTRY, *GLYPH_CHAIN_CRATE_FILES, *SPEC_CRATE_COMPILE_FILES} <= set(COMPILE_CODE_FILES)
 
 
+def test_the_namer_dot_s_drawings_come_from_a_module_in_the_compile_key():
+    """Both Seniors draw the namer dot from the records the request carries, which `glyph_chain_exec.namer_dot_glyphs` makes and every run is handed, so the module it is written in is in the conformance and deep-sweep keys, and run_build.py, which is not, makes none of its own."""
+    module = Path(inspect.getfile(glyph_chain_exec.namer_dot_glyphs)).relative_to(REPO_ROOT)
+    assert module.as_posix() in COMPILE_CODE_FILES
+    handed = [
+        keyword.value
+        for node in ast.walk(ast.parse((REPO_ROOT / "engine/pipeline/run_build.py").read_text()))
+        if isinstance(node, ast.Call)
+        for keyword in node.keywords
+        if keyword.arg == "namer_dots"
+    ]
+    assert [ast.unparse(value) for value in handed] == ["glyph_chain_exec.namer_dot_glyphs()"] * 2
+
+
 def test_the_after_tables_run_writes_the_compile_s_files_and_is_in_the_compile_key():
     """`ams-build after-tables` runs the glyph chain's stages and writes the files they compile itself, as the binary's entry does for `glyph-chain`, so the conformance and deep-sweep keys hash its module beside the roster; the glyph chain does not reach it, so the chain's roster does not grow by it."""
     code = _code_of(REPO_ROOT / AFTER_TABLES_CRATE_FILE)
     assert "glyph_chain::stages(" in code and "compile::write_files(" in code
     assert AFTER_TABLES_CRATE_FILE in COMPILE_CODE_FILES
+    # The modules that write the run's request, which names what the fonts are compiled from.
+    for module in ("after_tables_exec", "compile_exec", "glyph_chain_exec"):
+        assert f"engine/pipeline/{module}.py" in COMPILE_CODE_FILES, module
     assert AFTER_TABLES_CRATE_FILE not in GLYPH_CHAIN_CRATE_FILES
     assert AFTER_TABLES_CRATE_FILE not in _crate_closure("glyph_chain")
     assert len(COMPILE_CODE_FILES) == len(set(COMPILE_CODE_FILES))

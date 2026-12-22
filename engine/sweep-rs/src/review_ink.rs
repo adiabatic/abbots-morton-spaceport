@@ -8,7 +8,7 @@
 //!
 //! **Ink.** A run's ink is a piece for each glyph with a shape, in run order: its shape, its x (the pen position, which each glyph's x advance moves, plus the glyph's x offset and its shape's origin x), its y (the y offset plus the origin y), and its origin x. A text's ink is identical under a configuration ([`Fonts::ink_identical`]) when both fonts' pieces, read without their origins, are the same multiset. [`Fonts::config_diff`] gives the ink delta: the identity delta for identical ink; else, where every piece of both runs has a picture (its shape filled on the 50-unit pixel grid under nonzero winding at a placement on the grid, [`rectilinear_cells`]; a shape that draws no point is an empty picture), the pixel delta of the two runs' unions ([`picture_diff`]), with the longest tail of pieces whose after union is the before union moved by whole columns put back and that move the shift; and otherwise the outline delta, the pieces only one run has once the common prefix and the common uniformly shifted suffix are stripped. A delta's digest is `d-` and the first twelve hexadecimal digits of the SHA-1 of its `repr` ([`Delta::digest`]).
 //!
-//! **Glyph facts.** A glyph's facts (`fingerprint.glyph_facts`) are its outline, its `hmtx` advance and left side bearing, and its cursive-attachment records: for each format 1 subtable of every GPOS lookup of type 3, an extension's included, whose lookup the `kern` feature alone does not reach (`fingerprint.kern_only_lookups`, through the lookups a contextual rule of any format invokes), the entry and exit anchor of each glyph its coverage lists. [`Fonts::glyph_changes`] lists the glyphs both orders name whose outline, metrics or anchors (each glyph's distinct (entry, exit) pairs, without the lookup each sits in, sorted by `repr`) differ, sorted by name, each with the SHA-256 of the `repr` of its facts in each font; two font files with the same bytes have none.
+//! **Glyph facts.** A glyph's facts are its outline, its `hmtx` advance and left side bearing, and its cursive-attachment records: for each format 1 subtable of every GPOS lookup of type 3, an extension's included, whose lookup the `kern` feature alone does not reach (through the lookups a contextual rule of any format invokes), the entry and exit anchor of each glyph its coverage lists. [`Fonts::glyph_changes`] lists the glyphs both orders name whose outline, metrics or anchors (each glyph's distinct (entry, exit) pairs, without the lookup each sits in, sorted by `repr`) differ, sorted by name, each with the SHA-256 of the `repr` of its facts in each font; two font files with the same bytes have none.
 //!
 //! **The character map.** [`Fonts::cmap_texts`] reads each font's best character map as `TTFont.getBestCmap` picks it, the first of (3, 10), (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1) and (0, 0) the font holds, as fontTools decodes its format 4 or 12 subtable (a format 4 subtable's last segment left out, and a code a glyph index array maps to 0 kept, mapped to `.notdef`). A best subtable of any other format, and a glyph id past the order, are errors.
 
@@ -920,7 +920,7 @@ fn invoked(lookup: &read_fonts::tables::gpos::PositionLookup<'_>) -> Result<Vec<
     Ok(found)
 }
 
-/// Each glyph's cursive anchor pairs, from every cursive lookup the `kern` feature alone does not reach (`fingerprint.cursive_anchor_map`'s records, without the lookup each sits in).
+/// Each glyph's cursive anchor pairs, from every cursive lookup the `kern` feature alone does not reach, without the lookup each sits in.
 ///
 /// This walk restates part of `layout.rs`'s `JunctionClassifier`, a pin checker file, which `fingerprint.PIN_CHECKER_FILES` puts in the build's `pipeline_code` stamp; sharing the code would put the review corpus's in that stamp, so each keeps its own.
 fn cursive_anchors(
@@ -1268,7 +1268,7 @@ mod tests {
         assert_eq!(Delta::identity().digest().as_deref(), Ok("d-f923c43ec75a"));
     }
 
-    /// An outline's `repr` is that of `RecordingPen.value` made a tuple, as `fingerprint.glyph_facts` makes it.
+    /// An outline's `repr` is that of fontTools' `RecordingPen.value` made a tuple.
     #[test]
     fn an_outline_reprs_as_the_recording_pen_records_it() {
         assert_eq!(

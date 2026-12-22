@@ -7,12 +7,24 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import subprocess
+import sys
+import time
 from collections.abc import Collection
 from pathlib import Path
 
 import pytest
 
-from engine.pipeline import conform, defects, fixtures, glyph_chain_exec, kern, run_build
+from engine.pipeline import (
+    build_exec,
+    conform,
+    defects,
+    fixtures,
+    glyph_chain_exec,
+    kern,
+    kernel_exec,
+    run_build,
+)
 from engine.pipeline import table as table_module
 from engine.pipeline.model import (
     Bitmap,
@@ -33,7 +45,7 @@ STAMP = "glyph-chain-exec"
 CONFIGS = conform.SETTLEMENT_CONFIGS
 # The marked alphabet's registry registers no capability set, so its one settlement configuration is `default`.
 MARKED_CONFIGS = ("default",)
-DOTS = run_build.namer_dot_glyphs()
+DOTS = glyph_chain_exec.namer_dot_glyphs()
 
 
 def _replace_rune(spec: ResolvedSpec, name: str, **changes) -> ResolvedSpec:
@@ -95,7 +107,7 @@ def _chain(
     joins: dict[str, Path] | None = None,
     configs: tuple[str, ...] = CONFIGS,
 ) -> glyph_chain_exec.GlyphChain:
-    """The chain over `configs`' tables under `build`, every file answered, as a build asks for them."""
+    """The chain over `configs`' tables under `build`, every file answered."""
     request = glyph_chain_exec.request_document(
         spec,
         build,
@@ -408,6 +420,39 @@ def test_a_request_the_binary_refuses_raises_its_message(builds):
         glyph_chain_exec.run(kernable_spec(), request)
 
 
+@pytest.mark.parametrize(
+    "script",
+    ["", "import os\nos.close(1)\nos.close(2)\n"],
+    ids=["silent", "closes-its-pipes"],
+)
+def test_a_binary_past_its_time_limit_is_killed_and_reaped(monkeypatch, tmp_path, script):
+    """`TIMEOUT` bounds the reads and the exit alike, so a `--gates-only` pass whose binary hangs, with its pipes open or closed, ends with an error that names the limit, and the process is killed and reaped."""
+    started: list[subprocess.Popen] = []
+
+    def spawn(arguments, *, stdin):
+        started.append(
+            subprocess.Popen(
+                [sys.executable, "-S", "-c", f"{script}import time\ntime.sleep(60)"],
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        )
+        return started[-1]
+
+    monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+    monkeypatch.setattr(build_exec, "spawn", spawn)
+    monkeypatch.setattr(kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
+    monkeypatch.setattr(glyph_chain_exec, "TIMEOUT", 1)
+    began = time.monotonic()
+    with pytest.raises(
+        glyph_chain_exec.GlyphChainAnswerError, match="^the build binary gave no answer within 1 seconds"
+    ):
+        glyph_chain_exec.run(kernable_spec(), {"answered": []})
+    assert time.monotonic() - began < 30
+    assert started[0].returncode == -9
+
+
 ANSWER = {
     "format": glyph_chain_exec.ANSWER_FORMAT,
     "glyphs": {group: [] for group in glyph_chain_exec.GLYPH_GROUPS},
@@ -453,6 +498,15 @@ def test_an_answer_without_a_text_the_request_asked_for_is_refused():
     for answered in (("kern_tsv", "kern_classes", "glyph_facts"), ("kern_tsv",), ()):
         with pytest.raises(glyph_chain_exec.GlyphChainAnswerError, match="texts for other files"):
             _decode(_encoded(_with(("texts",), texts)), answered)
+
+
+def test_an_answer_with_a_field_twice_is_refused():
+    """A plain read keeps the last of two fields of one name, so a finding given first and an empty list after it would read as none."""
+    empty = b'"defect_errors":[]'
+    twice = _encoded(ANSWER).replace(empty, b'"defect_errors":["collision"],' + empty)
+    assert twice != _encoded(ANSWER)
+    with pytest.raises(glyph_chain_exec.GlyphChainAnswerError, match="holds a key twice"):
+        _decode(twice)
 
 
 def test_the_decoder_reads_the_answer_and_the_kern_stage_s_refusals():
@@ -501,6 +555,11 @@ BROKEN = {
         ("glyphs", "cells"), [{"cell": ["qsIt", "sole", None, None, []], "record": RECORD}] * 2
     ),
     "a count that is a boolean": _with(("summary", "total_glyphs"), True),
+    "a count below zero": _with(("summary", "total_glyphs"), -1),
+    "a rule count below zero": {
+        **ANSWER,
+        "summary": {**ANSWER["summary"], "configs": ["default"], "rules_per_config": {"default": -1}},
+    },
     "a finding of two fields": _with(("defects", "errors"), [["E-ANCHOR", "anchor:x:entry"]]),
     "a resolution with a key missing": _with(("resolution",), {"configs": []}),
     "no kern issue": {"format": glyph_chain_exec.ANSWER_FORMAT, "kern_issues": []},

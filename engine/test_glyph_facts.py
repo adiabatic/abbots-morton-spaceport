@@ -1,4 +1,4 @@
-"""Tests for the glyph-facts sidecar's publish (`engine/pipeline/glyph_facts.py`): where it is written and when it is left in place, and that the pin checker (`engine/sweep-rs/src/pin_check.rs`, through `pins_exec.check_texts`) reads what the build crate writes (`engine/build-rs/src/glyph_facts.rs`, whose unit tests hold what each entry records) under the format both give it."""
+"""Tests for the glyph-facts sidecar (`engine/pipeline/glyph_facts.py`): that the pin checker (`engine/sweep-rs/src/pin_check.rs`, through `pins_exec.check_texts`) reads what the build crate writes (`engine/build-rs/src/glyph_facts.rs`, whose unit tests hold what each entry records) under the format both give it."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-from fontTools.ttLib import TTFont
 
 from engine.pipeline import glyph_facts
 from engine.tools import pins_exec, sweep_binary
@@ -23,21 +22,6 @@ def _facts(glyphs: dict) -> dict:
 
 def _crate_sidecar(fixture: str) -> dict:
     return json.loads((CRATE_SIDECARS / fixture / "glyph-facts.json").read_text())
-
-
-def _rune_glyphs(rune: str) -> list[str]:
-    return [name for name in TTFont(str(MINI_FONT)).getGlyphOrder() if name.split(".", 1)[0] == rune]
-
-
-def test_the_sidecar_is_published_beside_the_senior_where_the_pin_gate_reads_it(tmp_path):
-    """The build publishes the crate's text under `FILE_NAME` in the directory it writes the Senior to, and the pin gate reads it there beside the font it checks (`manual_pins.run_gate`); the font suite reads it beside the build (`suite_fonts.glyph_facts_path`, which engine/test_build_fonts.py holds to `FILE_NAME`). A text that comes out the same leaves the file in place. Read-back's coverage check, which the build runs before it publishes, is the build crate's (engine/test_readback_exec.py holds its answer)."""
-    text = json.dumps(_facts({name: {} for name in _rune_glyphs("qsBay")}), indent=1, sort_keys=True) + "\n"
-    path = glyph_facts.publish(tmp_path, text)
-    assert path == tmp_path / glyph_facts.FILE_NAME == tmp_path / "Senior.glyph-facts.json"
-    assert path.read_text() == text
-    inode = path.stat().st_ino
-    glyph_facts.publish(tmp_path, text)
-    assert path.stat().st_ino == inode
 
 
 def test_the_checker_reads_what_the_build_crate_writes(tmp_path: Path):

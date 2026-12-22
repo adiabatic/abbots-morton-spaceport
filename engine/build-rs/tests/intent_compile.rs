@@ -1,6 +1,6 @@
-//! The build's intent as read-back computes it ([`readback_intent`'s modules](../src/readback_intent/senior.rs)) held to the fonts this crate's compile writes, through the two command lines: a store is compiled (`ams-build compile`), and the font it wrote is read back (`ams-build readback`) against the intent computed from the same store (`intent_sources`), with no divergence of the intent's: no glyph the font holds or lacks, no advance, no cmap entry and no GDEF class that differs. The intent restates the compile's rules and reads none of its structures, so this is the one place the two statements meet, and what holds the intent to the compile whatever else states the rules: `tests/intent.rs` holds it to goldens the fixture writer captures from `engine/pipeline/font_intent.py`.
+//! The build's intent as read-back computes it ([`readback_intent`'s modules](../src/readback_intent/senior.rs)) held to the fonts this crate's compile writes, through the two command lines: a store is compiled (`ams-build compile`), and the font it wrote is read back (`ams-build readback`) against the intent computed from the same store (`intent_sources`), with no divergence of the intent's: no glyph the font holds or lacks, no advance, no cmap entry and no GDEF class that differs. The intent restates the compile's rules and reads none of its structures, so this is the one place the two statements meet, and what holds the intent to the compile: `tests/intent.rs` holds it to goldens of its own.
 //!
-//! - Every case of `tests/fixtures/intent/cases.json` that is not a refusal is compiled from its own checkout and read back, the cases on which the intent follows the compile where the Python does otherwise among them (`departs-…`). [`COMPILE_REFUSES`] names the cases the compile refuses, each with its refusal's phrase: the hand-made sources of `engine/test_font_intent.py`'s advance and cmap rule tests, whose glyph names reach no code point, and of its GDEF rule test with no mark, whose composite then lacks its accent. A document that is a list, which the intent refuses, is handed to the compile too, to hold that the compile refuses it in the same words.
+//! - Every case of `tests/fixtures/intent/cases.json` that is not a refusal is compiled from its own checkout and read back. [`COMPILE_REFUSES`] names the cases the compile refuses, each with its refusal's phrase: two whose glyph names reach no code point, and one with no mark, whose composite then lacks its accent. A document that is a list, which the intent refuses, is handed to the compile too, to hold that the compile refuses it in the same words.
 //! - [`STORES`] stores from a seeded generator ([`store`]), each a few glyph files of letters, accents, combining marks, composites, Quikscript glyphs and rune records, with proportional keys, aliased bitmaps, mark anchors and adjustments, and, in about one document in twelve, a null or empty `metadata`, in whichever of the store's files the document is: one that sorts after the fixtures' `metadata.yaml` (`store.yaml`, `zzz.yaml`), where the compile keeps that file's metadata and the intent follows it, or the one that sorts before it (`aaa.yaml`), where there is no earlier metadata to keep. A store the compile refuses is passed over, and one the intent refuses is one of two proportional keys of one name, of which the compile keeps the later and the intent refuses both. [`FLOORS`] holds the generator to reaching the rules: how many stores at least compile and hold, class a glyph in GDEF, compose a glyph, and name a rune record's glyph by its proportional name.
 //!
 //! Each binary runs with its output in files and is killed past [`PROCESS_SECONDS`].
@@ -166,7 +166,7 @@ fn held<'a>(answer: &'a Value, what: &str) -> &'a Value {
     intent
 }
 
-/// Every fixture case that is not a refusal compiles, but for [`COMPILE_REFUSES`]'s, and the font the compile writes from it holds the intent computed from the same checkout, the cases on which the intent follows the compile and not the Python among them.
+/// Every fixture case that is not a refusal compiles, but for [`COMPILE_REFUSES`]'s, and the font the compile writes from it holds the intent computed from the same checkout.
 #[test]
 fn the_intent_holds_the_font_the_compile_writes_from_every_case() {
     let fixtures = intent_fixtures();
@@ -196,11 +196,11 @@ fn the_intent_holds_the_font_the_compile_writes_from_every_case() {
         }
     }
     for name in [
-        "departs-null-metadata",
-        "departs-proportional-name-unmapped",
-        "departs-proportional-rune-name",
-        "departs-proportional-rune-names-over-glyph-files",
-        "departs-proportional-rune-names-in-merged-order",
+        "rules-null-metadata",
+        "rules-proportional-name-unmapped",
+        "rules-proportional-rune-name",
+        "rules-proportional-rune-names-over-glyph-files",
+        "rules-proportional-rune-names-in-merged-order",
         "rules-long-uni-names",
         "rules-base-and-drawing",
         "rules-rune-after-the-glyph-files",

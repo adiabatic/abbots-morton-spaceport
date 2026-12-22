@@ -1,8 +1,8 @@
 """Build and run `ams-build` (`engine/build-rs`), the Rust binary of the build crate, which links the kernel crate by path and settles in process. Its `main.rs` lists the subcommands and what each reads and writes.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/glyph_chain_exec.py` runs `glyph-chain` through `spawn` and decodes its answer.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/after_tables_exec.py` runs `after-tables`, and `engine/pipeline/glyph_chain_exec.py` `glyph-chain`, through `spawn`, and each decodes its answer.
 
-The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the binary's glyph chain through it.
+The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the binary's after-tables run through it.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from engine.pipeline import kernel_exec
@@ -138,8 +138,9 @@ def spawn(
     stdin: int | None,
     pass_fds: Sequence[int] = (),
     wait_for_relink: bool = True,
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.Popen:
-    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The binary inherits the descriptors `pass_fds` names at their own numbers. Raises `RunError` for a missing binary, and, without `wait_for_relink`, `RelinkingError` at once while a build holds the lock."""
+    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The binary inherits the descriptors `pass_fds` names at their own numbers, and runs in the environment `env`, or in this process's own when it is None. Raises `RunError` for a missing binary, and, without `wait_for_relink`, `RelinkingError` at once while a build holds the lock."""
     try:
         with _RelinkLock(fcntl.LOCK_SH if wait_for_relink else fcntl.LOCK_SH | fcntl.LOCK_NB):
             return subprocess.Popen(
@@ -148,6 +149,7 @@ def spawn(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 pass_fds=tuple(pass_fds),
+                env=env,
             )
     except FileNotFoundError:
         raise _no_binary() from None

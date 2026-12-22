@@ -34,6 +34,7 @@ from engine.pipeline import (
     emit_gpos,
     emit_gsub,
     fixtures,
+    glyph_chain_exec,
     kern,
     kernel_exec,
     run_build,
@@ -249,7 +250,7 @@ def build_mini(directory: Path) -> SimpleNamespace:
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
     cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cell_glyphs)
     assert cosmetic and set(substitutions) == {"ss06"}
-    dots = run_build.namer_dot_glyphs()
+    dots = glyph_chain_exec.namer_dot_glyphs()
     resolution = kern.resolve(spec, tables, cell_glyphs, ss10_copies)
     plan = emit_gpos.kern_plan(resolution, cell_glyphs)
     curs_glyphs = {**cell_glyphs, **bare, **copies, **cosmetic}
@@ -300,7 +301,7 @@ def build_leaky(directory: Path) -> SimpleNamespace:
     cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
     curs_glyphs = {**cell_glyphs, **bare, **copies}
-    glyphs = {**curs_glyphs, **run_build.namer_dot_glyphs()}
+    glyphs = {**curs_glyphs, **glyph_chain_exec.namer_dot_glyphs()}
     plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
     gpos_fea = emit_gpos.emit_gpos(curs_glyphs, spec=spec)
     directory.mkdir(parents=True, exist_ok=True)
@@ -516,7 +517,7 @@ def test_the_facts_requests_fields_are_the_glyph_chains(mini, tmp_path):
     font, output = tmp_path / "Senior.otf", tmp_path / "facts.json"
     ours = sweep_facts_exec.request_document(mini.spec, tmp_path, TABLE_CONFIGS, STAMP, font, None, output)
     chain = glyph_chain_exec.request_document(
-        mini.spec, tmp_path, TABLE_CONFIGS, STAMP, namer_dots=run_build.namer_dot_glyphs(), allow=()
+        mini.spec, tmp_path, TABLE_CONFIGS, STAMP, namer_dots=glyph_chain_exec.namer_dot_glyphs(), allow=()
     )
     assert {key: ours[key] for key in ("inputs", "tables", "cosmetic")} == {
         key: chain[key] for key in ("inputs", "tables", "cosmetic")

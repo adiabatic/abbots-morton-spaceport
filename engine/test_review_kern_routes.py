@@ -169,11 +169,10 @@ class TestTheValues:
         glyph_names = tmp_path / kern_inventory.GLYPH_NAMES_LABEL
 
         def current() -> dict:
-            return kern_inventory.inventory_stamp(
-                "the-stamp",
-                kern_inventory.read_manual_pages(tmp_path),
-                kern_inventory.read_glyph_name_map(glyph_names),
+            manual = kern_inventory.sources_digest(
+                kern_inventory.read_manual_pages(tmp_path), kern_inventory.read_glyph_name_map(glyph_names)
             )
+            return {"tables": "the-stamp", "manual": manual}
 
         stamp = current()
         path = tree.build_out / kern_inventory.KERN_INVENTORY_JSON

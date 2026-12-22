@@ -1,4 +1,4 @@
-"""Tests for the boundary between the build and the build crate's read-back (`engine/pipeline/readback_exec.py`, which `run_build._run_glyph_chain` and the scratch build run): the request, the answer and its decoding, the refusals and failures it raises, the limit on how long it waits, the summary a caller writes when the binary gives no report, the scratch directory `verify` writes the plan into, and the figures the `[t] readback` line takes from the report (`readback.budget_figures`). What read-back checks is held by the crate's own tests (`engine/build-rs/tests/readback.rs` over the cases of `engine/build-rs/tests/fixtures/readback/`, and the unit tests of `readback.rs` and the modules it names); engine/test_mini_fonts.py reads freshly compiled mini fonts back through it, and engine/test_emit_exec.py holds the plan `plan_text` writes to the crate's emission's."""
+"""Tests for the boundary to the build crate's read-back in a process of its own (`engine/pipeline/readback_exec.py`, which the scratch build and the tests that compile a font of their own run): the request, the answer and its decoding, the refusals and failures it raises, the limit on how long it waits, the summary a caller writes when the binary gives no report, the scratch directory `verify` writes the plan into, and the message a report that does not pass is raised with (`readback.divergence_message`). What read-back checks is held by the crate's own tests (`engine/build-rs/tests/readback.rs` over the cases of `engine/build-rs/tests/fixtures/readback/`, and the unit tests of `readback.rs` and the modules it names); engine/test_mini_fonts.py reads freshly compiled mini fonts back through it, and engine/test_python_emitters.py holds the plan `plan_text` writes to the crate's emission's."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import build_exec, compile_exec, readback, readback_exec
-from engine.pipeline.font_intent import FontIntent
-from engine.tools import cycle_timings as ct
 from engine.tools.peak_rss import ReapedPeaks
 
 ENGINE = Path(__file__).resolve().parent
@@ -46,15 +44,13 @@ EMPTY_PLAN = (
 )
 
 
-def test_the_request_names_the_fonts_the_plan_the_sequences_the_coverage_and_the_intent():
-    """The request carries the intent as the crate reads it: the advances and the glyph classes as mappings, and the cmap as pairs in code point order."""
+def test_the_request_names_the_fonts_the_plan_the_sequences_and_the_coverage():
     request = readback_exec.request_document(
         Path("a.otf"),
         Path("plan.json"),
         bold=Path("b.otf"),
         variation_sequences={0xFE01: {0xE652: "qsTea.half"}},
         coverage=("{}", ("qsTea",)),
-        intent=FontIntent({".notdef": 350, "qsTea": 250}, {0xE652: "qsTea", 0x20: "space"}, {"qsTea": 1}),
     )
     assert request == {
         "format": "ams-readback/2",
@@ -63,23 +59,14 @@ def test_the_request_names_the_fonts_the_plan_the_sequences_the_coverage_and_the
         "plan": "plan.json",
         "variation_sequences": [[0xFE01, [[0xE652, "qsTea.half"]]]],
         "coverage": {"facts": "{}", "runes": ["qsTea"]},
-        "intent": {
-            "advances": {".notdef": 350, "qsTea": 250},
-            "cmap": [[0x20, "space"], [0xE652, "qsTea"]],
-            "glyph_classes": {"qsTea": 1},
-        },
+        "intent": None,
     }
     bare = readback_exec.request_document("a.otf", "plan.json")
-    assert (bare["bold"], bare["variation_sequences"], bare["coverage"], bare["intent"]) == (
-        None,
-        [],
-        None,
-        None,
-    )
+    assert (bare["bold"], bare["variation_sequences"], bare["coverage"]) == (None, [], None)
 
 
-def test_the_request_carries_the_intent_s_sources_in_its_place():
-    """A request carries what the crate computes the intent from in the intent's place, never beside it: the glyph records as a compile request carries them, the runes' code points, and the glyph files, the glyph-name map and the checkout as paths, with no glyph file for a font of runes alone."""
+def test_the_request_carries_the_intent_s_sources():
+    """A request for a read-back held to the build's intent carries what the crate computes it from, in the place of the null `intent` of one that is not: the glyph records as a compile request carries them, the runes' code points, and the glyph files, the glyph-name map and the checkout as paths, with no glyph file for a font of runes alone."""
     from engine.pipeline.model import GlyphRecord
 
     records = [GlyphRecord(name="qsTea", bitmap=("##", "#"), y_offset=-3, advance_width=4)]
@@ -99,10 +86,6 @@ def test_the_request_carries_the_intent_s_sources_in_its_place():
     here = readback_exec.intent_sources(records, codepoints, whole=True).document()
     assert here["glyph_files"] == [str(path) for path in compile_exec.font_data()[0]] and here["glyph_files"]
     assert here["glyph_names"] == str(compile_exec.font_data()[1])
-    with pytest.raises(ValueError, match="the intent or its sources, not both"):
-        readback_exec.request_document(
-            "a.otf", "plan.json", intent=FontIntent({}, {}, {}), intent_sources=alone
-        )
 
 
 def test_an_answer_to_a_request_with_sources_holds_the_computed_intent():
@@ -245,50 +228,6 @@ def test_the_crate_reads_a_font_back_and_answers_its_report(tmp_path):
     assert sorted(path.name for path in tmp_path.iterdir()) == ["Senior-Regular.otf"]
 
 
-def test_the_crate_holds_the_font_to_the_intent_it_is_handed(tmp_path):
-    """The review app's mini Senior, which holds no GDEF, read back against an intent that is the font's own but for one glyph's advance, one code point's glyph, one glyph it does not make and one GDEF class: the report counts what the intent holds and names each of the four, and an intent of another shape is refused."""
-    from fontTools.ttLib import TTFont
-
-    font = tmp_path / "Senior-Regular.otf"
-    font.write_bytes(MINI_FONT.read_bytes())
-    held = TTFont(str(font))
-    advances: dict[str, int] = {name: advance for name, (advance, _bearing) in held["hmtx"].metrics.items()}
-    best = held.getBestCmap()
-    assert best is not None
-    cmap: dict[int, str] = {int(code): str(name) for code, name in best.items()}
-    widened, extra = held.getGlyphOrder()[2], held.getGlyphOrder()[3]
-    code = min(cmap)
-    other = next(name for name in held.getGlyphOrder()[1:] if name != cmap[code])
-    intent = FontIntent(
-        {
-            **{name: advance for name, advance in advances.items() if name != extra},
-            widened: advances[widened] + 50,
-        },
-        {**cmap, code: other},
-        {widened: 3},
-    )
-    answer = readback_exec.verify(font, EMPTY_PLAN.encode(), intent=intent)
-    checked = answer.report["checked"]
-    assert (checked["advances"], checked["cmap"], checked["glyph_classes"]) == (
-        len(advances) - 1,
-        len(cmap),
-        1,
-    )
-    assert "GDEF" not in held and answer.report["divergence_count"] < 50
-    assert [
-        line
-        for line in answer.report["divergences"]
-        if line.startswith(("advance", "glyphs", "cmap", "GDEF"))
-    ] == [
-        f"advance: {widened} advances {advances[widened]} in hmtx, where the build intends {advances[widened] + 50}",
-        f"glyphs: the font holds {extra}, which the build does not make",
-        f"cmap: U+{code:04X} maps to {cmap[code]}, where the build maps it to {other}",
-        "GDEF: the font carries no GDEF table, where the build classes 1 glyph(s)",
-    ]
-    with pytest.raises(readback_exec.ReadbackRunError, match="outside 1 to 4"):
-        readback_exec.verify(font, EMPTY_PLAN.encode(), intent=FontIntent({}, {}, {widened: 5}))
-
-
 def test_a_font_the_crate_refuses_raises_its_message(tmp_path):
     """A file that is not a font the compile writes is refused with the crate's one-line message, without its `ams-build: ` prefix, and so is a plan of another format."""
     font = tmp_path / "Senior-Regular.otf"
@@ -365,31 +304,19 @@ def test_a_failure_summary_does_not_pass_and_names_the_refusal_or_the_failure():
     )
     failed = json.loads(readback_exec.failure_summary("font.otf", build_exec.RunError("exited -11")))
     assert (failed["pass"], failed["error"], "refused" in failed) == (False, "exited -11", False)
-    assert readback.budget_figures(failed) == {}
 
 
-def test_the_budget_figures_are_the_reports_own_under_the_names_the_journal_reads():
-    """`budget_figures` hands the timings journal the report's own figures, under exactly the names `cycle_timings.READBACK_TOKENS` reads, so a renamed report key cannot drop a figure from the journal unnoticed. A report with no settlement lookup gives no figure."""
-    report = {
-        "pass": True,
-        "checked": {
-            "gsub_budget": {
-                "lookups": 68,
-                "subtable_offset_headroom": 52_493,
-                "largest_group_rule_bytes": 29_764,
-            },
-            "settle_rules": 41_326,
-            "settle_subtable_formats": {"format2": 1_067, "format3": 0},
-        },
-    }
-    figures = readback.budget_figures(report)
-    assert figures == {
-        "settle_format2": 1_067,
-        "settle_format3": 0,
-        "subtable_offset_headroom": 52_493,
-        "gsub_lookups": 68,
-        "settle_rules": 41_326,
-        "largest_group_rule_bytes": 29_764,
-    }
-    assert tuple(figures) == ct.READBACK_FIGURES
-    assert readback.budget_figures({"pass": False, "checked": {}}) == {}
+def test_the_red_line_names_the_intent_s_rules_when_an_intent_line_diverges():
+    """`readback.divergence_message` keeps the line every red run prints, and adds the note that names the file stating the intent's rules only when the report counts an intent divergence. The build crate's after-tables run adds the same note to a build's message."""
+    report = {"divergence_count": 2, "checked": {"intent_divergences": 1}}
+    first = "2 read-back divergence(s) between the scratch font and the plan; see out/readback_summary.json"
+    assert readback.divergence_message(report, "the scratch font", "out/readback_summary.json") == (
+        f"{first}\n{readback.INTENT_NOTE}"
+    )
+    for checked in ({"intent_divergences": 0}, {}):
+        plain = {"divergence_count": 2, "checked": checked}
+        assert readback.divergence_message(plain, "the scratch font", "out/readback_summary.json") == first
+    crate = ENGINE / "build-rs" / "src"
+    assert f'"{readback.INTENT_NOTE}"' in (crate / "after_tables" / "read_back.rs").read_text()
+    assert (crate / "readback_intent" / "senior.rs").is_file()
+    assert "engine/build-rs/src/readback_intent/senior.rs" in readback.INTENT_NOTE

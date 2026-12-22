@@ -1,4 +1,4 @@
-"""Tests of the Python emitters (`emit_gsub`, `emit_gpos`) over the fixture spec with duck-typed decision tables. The build emits through the build crate (`engine/build-rs/src/emit.rs`), whose own tests hold its texts, its plan, its behavior classes and its shipped order; the Python emitters are what the scratch build (`engine/tools/scratch_build.py`), the review app's kern routes and the tests that compile a font of their own run, and engine/test_emit_exec.py holds their texts to the crate's."""
+"""Tests of the Python emitters (`emit_gsub`, `emit_gpos`) over the fixture spec with duck-typed decision tables. The build emits through the build crate (`engine/build-rs/src/emit.rs`), whose own tests hold its texts, its plan, its behavior classes and its shipped order; the Python emitters are what the scratch build (`engine/tools/scratch_build.py`), the review app's kern routes and the tests that compile a font of their own run, and engine/test_python_emitters.py holds their texts to the crate's."""
 
 import re
 from collections import Counter, defaultdict

@@ -5,8 +5,8 @@ gates:
   fold: {modules: [engine.pipeline.kernel_exec], crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py]}
   string-replay: {modules: [engine.pipeline.kernel_exec], crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py]}
   witness: {modules: [engine.pipeline.witness], crate: true, files: [engine/pipeline/run_build.py]}
-  shipped-order: {modules: [engine.pipeline.kernel_exec, engine.pipeline.emit_exec], crate: true, build_crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py]}
-  read-back: {modules: [engine.pipeline.readback_exec, engine.pipeline.emit_exec], crate: false, build_crate: true, readback_crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py]}
+  shipped-order: {modules: [engine.pipeline.kernel_exec, engine.pipeline.after_tables_exec], crate: true, build_crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py, engine/build-rs/src/after_tables.rs]}
+  read-back: {modules: [engine.pipeline.after_tables_exec], crate: false, build_crate: true, readback_crate: true, files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py, engine/build-rs/src/after_tables.rs, engine/build-rs/src/after_tables/read_back.rs]}
   conform: {modules: [engine.pipeline.conform, engine.tools.sweep_run_exec], crate: true, files: [engine/pipeline/run_build_gates.py, engine/sweep-rs/Cargo.toml, engine/sweep-rs/Cargo.lock, engine/sweep-rs/build.rs, engine/sweep-rs/src/hb.rs, engine/sweep-rs/src/main.rs, engine/sweep-rs/src/sweep.rs, engine/sweep-rs/src/sweep_run.rs, engine/sweep-rs/src/sweep_proc.rs, engine/sweep-rs/src/sweep_report.rs, engine/sweep-rs/src/sweep_targeted.rs, engine/build-rs/src/sweep_facts.rs, engine/build-rs/src/sweep_facts/font.rs]}
   deep-replay: {modules: [engine.tools.deep_replay], crate: true, files: []}
 rows:

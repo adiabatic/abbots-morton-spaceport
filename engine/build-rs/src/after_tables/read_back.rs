@@ -1,4 +1,4 @@
-//! Read-back inside `ams-build after-tables` ([`super`]): the build's intent computed from its sources, and the compiled Regular and Bold read from their files and held to the emission's plan and to that intent ([`crate::readback`], [`crate::readback_intent`]), with what a build writes and says of the report (`readback.divergence_message`, `readback.budget_figures`, `run_build.readback_tokens`, `readback_exec.failure_summary`).
+//! Read-back inside `ams-build after-tables` ([`super`]): the build's intent computed from its sources, and the compiled Regular and Bold read from their files and held to the emission's plan and to that intent ([`crate::readback`], [`crate::readback_intent`]), with what a build writes and says of the report.
 //!
 //! The run that calls this module compiled the fonts in the same process, so the module is the boundary that keeps read-back apart from that compile. It names read-back's modules and the JSON writer alone, and nothing of the run around it: its inputs are paths, texts and numbers ([`Glyph`], [`Subject`]), none a type of the glyph chain's or the compile's, so a record, a table or a font the compile holds in memory cannot be handed in. The fonts are read from the files the compile wrote, the plan is the serialized text the emission wrote, and the intent is computed by [`crate::readback_intent`]'s own reading of the glyph files. `engine/test_build_code_closure.py` holds the boundary: this module's closure in the crate is itself and read-back's, it shares the JSON writer alone with the glyph chain's, and no other module of the run names a module of read-back's.
 
@@ -8,9 +8,9 @@ use crate::pyjson::{Json, indented};
 use crate::readback::{self, PlanSource};
 use crate::readback_intent::{IntentSources, RawIntent};
 
-/// The line `readback.divergence_message` adds when a divergence holds the font to the build's intent (`readback.INTENT_NOTE`).
-pub const INTENT_NOTE: &str = "the summary's advance, glyphs, cmap and GDEF lines compare the font with what engine/pipeline/font_intent.py states the build intends, which restates the compile's rules";
-/// The figures `readback.budget_figures` takes from a report, in the order the `[t] readback` line carries them: each token's name and the path of its figure under the report's `checked`.
+/// The line [`divergence_message`] adds when a divergence holds the font to the build's intent, so an author who changed a compile's rule on purpose learns where the other statement of the rule lives. `readback.INTENT_NOTE` is the same line for a scratch build.
+pub const INTENT_NOTE: &str = "the summary's advance, glyphs, cmap and GDEF lines compare the font with the build's intent, which engine/build-rs/src/readback_intent/senior.rs computes by its own statement of the compile's rules";
+/// The settlement lookup's size figures a report gives, in the order the `[t] readback` line carries them, under the names the timings journal reads them by (`cycle_timings.READBACK_TOKENS`): each token's name and the path of its figure under the report's `checked`. They are the format-2 and format-3 subtable counts of the lookup's outer and nested lookups together, the subtable-offset headroom of the GSUB's tightest lookup, the GSUB lookup count, the merged rule count, and the largest packed group's rule bytes. A figure the report lacks, as when the font has no settlement lookup, is left out.
 const FIGURES: [(&str, &[&str]); 6] = [
     ("settle_format2", &["settle_subtable_formats", "format2"]),
     ("settle_format3", &["settle_subtable_formats", "format3"]),
@@ -57,7 +57,7 @@ impl Sources {
         ))
     }
 
-    /// The intent these sources give, in the form a read-back request's `intent` carries one. An error is the message `font_intent.FontSourceError` carries, or [`crate::readback_intent`]'s own for what no glyph file writes.
+    /// The intent these sources give, in the form a read-back request's `intent` carries one. An error is the message `readback.FontSourceError` carries.
     pub fn computed(&self) -> Result<Computed, String> {
         self.0.computed().map(Computed)
     }
@@ -155,7 +155,7 @@ pub fn failure_summary(font: &str, refusal: &str) -> String {
     format!("{}\n", indented(&report, 2))
 }
 
-/// The message of the `readback.ReadbackError` a build raises for a report that does not pass (`readback.divergence_message` over `the compiled font`), its summary at `summary`.
+/// The message of the `readback.ReadbackError` a build raises for a report that does not pass over the compiled font, its summary at `summary`.
 pub fn divergence_message(outcome: &Outcome, summary: &str) -> String {
     let mut message = format!(
         "{} read-back divergence(s) between the compiled font and the plan; see {summary}",
@@ -168,7 +168,7 @@ pub fn divergence_message(outcome: &Outcome, summary: &str) -> String {
     message
 }
 
-/// The `key=value` tail of the `[t] readback` line (`run_build.readback_tokens`): `commit`, when there is one, then the figures the report gives.
+/// The `key=value` tail of the `[t] readback` line: `commit`, when there is one, then the figures the report gives.
 pub fn tokens(outcome: &Outcome, commit: Option<&str>) -> String {
     let mut tokens: Vec<String> = commit
         .map(|commit| format!("commit={commit}"))

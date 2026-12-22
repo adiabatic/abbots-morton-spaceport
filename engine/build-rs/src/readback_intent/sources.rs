@@ -1,6 +1,6 @@
 //! What the build's intent is computed from ([`super::senior`]): the request's `intent_sources` ([`IntentSources`], which [`crate::readback`]'s module docs specify), and the glyph files and the glyph-name map it names, read into this module's own records.
 //!
-//! The files are the ones the font compile reads, and they are read through the same YAML reader, the spec loader's ([`ams_spec::yaml`]), under its strict YAML 1.2 rules; nothing else is shared with the compile. The records here are extracted from the YAML nodes by this module, apart from the compile's reader and its record types, and hold only what the intent's rules read, so read-back states the build's intent without reading a structure the compile made. `engine/pipeline/font_intent.py` reads the same files through PyYAML, and `engine/tools/intent_parity.py` holds the two readings' intents equal.
+//! The files are the ones the font compile reads, and they are read through the same YAML reader, the spec loader's ([`ams_spec::yaml`]), under its strict YAML 1.2 rules; nothing else is shared with the compile. The records here are extracted from the YAML nodes by this module, apart from the compile's reader and its record types, and hold only what the intent's rules read, so read-back states the build's intent without reading a structure the compile made.
 //!
 //! # The glyph files
 //!
@@ -10,11 +10,7 @@
 //!
 //! The metadata's `pixel_size`, an integer, is the one field of it the intent reads.
 //!
-//! # Where it departs from the Python
-//!
-//! - **A null or empty `metadata`.** `font_intent.load_sources` takes the last `metadata` key of any document for the font's, a null or empty one among them, and `font_intent.senior` then fails for want of a `pixel_size`. The compile keeps the earlier metadata and writes the font, so this module follows the compile.
-//!
-//! A document that is a list or a scalar is refused here as `font_intent` refuses it, and the compile refuses it in the same words ([`crate::font_data`]), so a build whose glyph file holds one stops before it compiles a font.
+//! A document that is a list or a scalar is refused here, and by the compile in the same words ([`crate::font_data`]), so a build whose glyph file holds one stops before it compiles a font.
 //!
 //! # The glyph-name map
 //!
@@ -22,9 +18,9 @@
 //!
 //! # What it refuses
 //!
-//! With the messages `font_intent.FontSourceError` carries, each naming the file by its path as the request gives it: a document that is no mapping of a glyph file's keys (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`) and a glyph-name map that is no mapping (`<path>: the glyph-name map is no mapping`). A glyph record that is neither null nor a mapping, and an `advance_width` that is a scalar other than an integer, are kept as they were read ([`Entry::Other`], [`Advance::Other`]) for [`super::senior`] to refuse where `font_intent.senior` refuses them, among the merged records alone.
+//! Each of these naming the file by its path as the request gives it: a document that is no mapping of a glyph file's keys (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`) and a glyph-name map that is no mapping (`<path>: the glyph-name map is no mapping`). A glyph record that is neither null nor a mapping, and an `advance_width` that is a scalar other than an integer, are kept as they were read ([`Entry::Other`], [`Advance::Other`]) for [`super::senior`] to refuse among the merged records alone.
 //!
-//! With a message of this module's own, `<path>:<line>: <message>`, what PyYAML reads and no writer of the glyph files produces: what the YAML reader refuses (a tag, a leading-zero integer, a directive, an alias to another document's anchor and the rest its module docs list, and any text that is not YAML), a key a mapping holds twice, a key that is not a string, a value of another type than its key's among the keys read (a null among them, and an `advance_width` that is a list or a mapping), a `glyphs` that is neither null nor a mapping, and a code point that is no integer from 0 to U+10FFFF. After the merge: glyph files that hold no `metadata`, and a `metadata` that is no mapping or holds no integer `pixel_size`. A file that cannot be read is refused with the system's error.
+//! With `<path>:<line>: <message>`, what no glyph file holds: what the YAML reader refuses (a tag, a leading-zero integer, a directive, an alias to another document's anchor and the rest its module docs list, and any text that is not YAML), a key a mapping holds twice, a key that is not a string, a value of another type than its key's among the keys read (a null among them, and an `advance_width` that is a list or a mapping), a `glyphs` that is neither null nor a mapping, and a code point that is no integer from 0 to U+10FFFF. After the merge: glyph files that hold no `metadata`, and a `metadata` that is no mapping or holds no integer `pixel_size`. A file that cannot be read is refused with the system's error.
 
 use std::collections::HashMap;
 use std::path::Path;

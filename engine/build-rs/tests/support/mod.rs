@@ -36,7 +36,7 @@ pub fn unpacked(path: &Path) -> Vec<u8> {
         .unwrap_or_else(|error| panic!("{}: {error:?}", path.display()))
 }
 
-/// The intent fixtures, `tests/fixtures/intent/cases.json`, which `tests/fixtures/make_intent_fixtures.py` writes.
+/// The intent fixtures, `tests/fixtures/intent/cases.json`, which `tests/intent.rs`'s module docs describe.
 pub fn intent_fixtures() -> serde_json::Value {
     serde_json::from_str(&read(&manifest("tests/fixtures/intent/cases.json")))
         .expect("the cases are JSON")

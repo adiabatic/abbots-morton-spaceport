@@ -180,6 +180,8 @@ FANOUTS: tuple[Fanout, ...] = (
 
 # The module-level `*_BYTES` constants no fan-out's width is divided or booked by, each with what it bounds instead.
 OTHER_BYTES_CONSTANTS: dict[str, str] = {
+    "engine/pipeline/after_tables_exec.py:SHIPPED_LINE_BYTES": "the length of the shipped order's header line",
+    "engine/pipeline/after_tables_exec.py:SHIPPED_TEXT_BYTES": "the byte count the shipped order's header may give one text",
     "engine/pipeline/geometry.py:MAX_GLYPH_NAME_BYTES": "the length of a glyph name",
     f"{KERNEL}:FEED_CHUNK_BYTES": "the buffer each pipe writer copies through",
     "engine/tools/cycle_timings.py:PASS_WRITE_CEILING_BYTES": "what a cycle pass writes to the SSD",

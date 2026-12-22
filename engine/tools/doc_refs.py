@@ -109,6 +109,22 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
         "emit_gsub.emitted_context_tsv",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's emission writes the context (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs)",
     (
+        "engine/kernel-rs/src/kern_document.rs",
+        "kern_inventory.InventoryOutcome",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the counts are the build crate's (`Summary` in engine/build-rs/src/kern_inventory.rs)",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "kern_inventory.InventoryOutcome",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the counts are the build crate's (`Summary` in engine/build-rs/src/kern_inventory.rs)",
+    (
+        "engine/pipeline/kernel_exec.py",
+        "kern_inventory.InventoryOutcome",
+    ): "the note under a constant is a string statement, which `fingerprint.code_file_digest` keeps, so editing it moves `run_build.memo_structure_stamp` and every settlement table is built again; it waits for the next edit to that code; the counts are the build crate's (`Summary` in engine/build-rs/src/kern_inventory.rs)",
+    (
+        "engine/kernel-rs/src/kern_input.rs",
+        "kern_inventory.inventory_stamp",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate makes the stamp (`Sources::read` in engine/build-rs/src/kern_inventory.rs)",
+    (
         "engine/kernel-rs/src/kern_breaks.rs",
         "kern_inventory.REACHES",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's shape check names the reaches (`REACHES` in engine/build-rs/src/kern_inventory/inventory_shape.rs)",

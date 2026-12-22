@@ -116,6 +116,15 @@ UNITS: tuple[Unit, ...] = (
         note="These pool records come from `run_build.full_run`: one record per bare run_build that joined its table-only branch, whatever its gate decided, with one observation, run_build's own process's lifetime peak footprint (`peak_rss.peak_footprint_self_bytes`), never a child's. No constant books it: it runs beside the table build's crate and the string replay's crate, and none of their widths subtracts it, so it comes out of the reserve. The build step peak is deliberately not admitted: that step's widest process is the table build's child, which the kernel-build row reads. A `--gates-only` or `--conform-only` run writes nothing here, since its process holds a different collection. The figure follows the spec and the merged rules, so read it beside the alphabet a pass ran at.",
     ),
     Unit(
+        name="after-tables",
+        constant=None,
+        source=None,
+        pool_units=("after-tables",),
+        step_names=(),
+        step_caveat="",
+        note="These pool records come from `run_build.run`: one record per bare run_build whose glyph chain passed, with one observation, the resident peak of its `ams-build after-tables` process as `peak_rss.reap_peaks_bytes` reads it at the reap (`run_build._record_after_tables`). No constant books it: it runs beside the string replay, inside the quarter's headroom REPLAY_PEAK_BYTES keeps over its highest reading, whose comment argues this process's peak against it, so a reading above that figure means the argument has to be made again. A `--kern-only` pass writes nothing here, since no replay runs beside its process. The figure follows the glyph set and the kern inventory, and a build that keeps its inventory reads lower than one that writes it.",
+    ),
+    Unit(
         name="replay-walk",
         constant="REPLAY_PEAK_BYTES",
         source=KERNEL_SOURCE,

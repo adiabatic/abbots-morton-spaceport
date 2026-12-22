@@ -1,14 +1,14 @@
 //! The build's intent as `ams-build readback` computes it from a request's `intent_sources` ([`readback`'s module docs](../src/readback.rs) specify the field, and [`readback_intent`'s modules](../src/readback_intent/senior.rs) the rules and the refusals), through the command line: for each case of `tests/fixtures/intent/cases.json`, the intent the answer holds or the refusal, and that a read-back answers the same summary whether its request carries the intent or its sources.
 //!
-//! The cases, which `tests/fixtures/make_intent_fixtures.py` writes and describes, are small checkouts: a glyph file beside the compile fixtures' metadata, or none for a font of runes alone, a glyph-name map, rune records and the runes' code points. They are the cases of `engine/test_font_intent.py`: the glyph stores that between them reach every branch of the rules, the rule tests' hand-made sources, and each refusal; four rules those leave unpinned; and the cases on which the intent follows the compile where the Python does otherwise (`departs-…`, each with its `departs`, what the Python does there). Each is written under `target/test-scratch/intent/<case>/` and read back with the read-back fixtures' `undispatched` font and plan, which the intent's computation does not read.
+//! The cases, which `cases.json` holds and is edited by hand to add to, are small checkouts: a glyph file's text (`store`) beside the compile fixtures' metadata, or none for a font of runes alone, a glyph-name map (`names`, or the file's own `glyph_names` for null), rune records in a compile request's form and the runes' code points, each with a `description` of what it is. `store-…` are the glyph stores that between them reach every branch of the rules, `rules-…` the sources that pin one rule each, and `refused-…` one for each refusal. Each is written under `target/test-scratch/intent/<case>/` and read back with the read-back fixtures' `undispatched` font and plan, which the intent's computation does not read.
 //!
-//! Each case's golden under `tests/golden/intent/` holds the whole intent, `<case>.json`, in the request's `intent` form, indented, its mappings in the records' order, or the whole refusal, `<case>.refused`, the checkout's path written `<root>`. The fixture writer writes them from the Python the computation stands beside (`font_intent.senior`), and `engine/test_intent_parity.py` holds the checked-in ones to what it writes; a `departs-…` case's golden is the crate's own, which the writer leaves alone. `tests/intent_compile.rs` holds the intent of every case that compiles, those among them, to the font this crate's compile writes from it. A change that means to move an intent writes the goldens again with
+//! Each case's golden under `tests/golden/intent/` holds the whole intent, `<case>.json`, in the request's `intent` form, indented, its mappings in the records' order, or the whole refusal, `<case>.refused`, the checkout's path written `<root>`. They are the crate's own output, and `tests/intent_compile.rs` holds the intent of every case that compiles to the font this crate's compile writes from it, so a golden that states a rule otherwise than the compile fails there. A change that means to move an intent writes the goldens again with
 //!
 //! ```text
 //! AMS_BLESS_GOLDEN=1 cargo test --manifest-path engine/build-rs/Cargo.toml --test intent
 //! ```
 //!
-//! and is checked before it is kept: every changed golden line is read against the change, as `git diff tests/golden/intent` shows them, and while the Python stands, `make_intent_fixtures.py --check` holds the goldens to it.
+//! and is checked before it is kept: every changed golden line is read against the change, as `git diff tests/golden/intent` shows them.
 
 mod support;
 
@@ -241,27 +241,18 @@ fn the_cases_refuse_and_answer_where_they_should() {
     ))
     .expect("a golden is JSON");
     assert_eq!(adjusted["glyph_classes"]["uni0301"], 3);
-    // Where the intent follows the compile and not the Python: the earlier file's pixel size stands, a glyph whose name is still proportional is mapped nowhere, and a rune record takes its proportional name.
-    for case in cases(&fixtures) {
-        let name = case["name"].as_str().expect("a name");
-        assert_eq!(
-            name.starts_with("departs-"),
-            case["departs"].is_string(),
-            "{name}"
-        );
-    }
+    // The earlier file's pixel size stands under a later null `metadata`, a glyph whose name is still proportional is mapped nowhere, and a rune record takes its proportional name.
     let sized: Value =
-        serde_json::from_str(&golden("departs-null-metadata", "json")).expect("a golden is JSON");
+        serde_json::from_str(&golden("rules-null-metadata", "json")).expect("a golden is JSON");
     assert_eq!(sized["advances"][".notdef"], 350);
-    let unmapped: Value =
-        serde_json::from_str(&golden("departs-proportional-name-unmapped", "json"))
-            .expect("a golden is JSON");
+    let unmapped: Value = serde_json::from_str(&golden("rules-proportional-name-unmapped", "json"))
+        .expect("a golden is JSON");
     assert_eq!(unmapped["advances"]["w.prop"], 250);
     assert_eq!(
         unmapped["cmap"],
         json!([[0x20, "space"], [0x77, "w"], [0x200C, "uni200C"]])
     );
-    let renamed: Value = serde_json::from_str(&golden("departs-proportional-rune-name", "json"))
+    let renamed: Value = serde_json::from_str(&golden("rules-proportional-rune-name", "json"))
         .expect("a golden is JSON");
     assert_eq!(
         renamed["cmap"],
@@ -269,7 +260,7 @@ fn the_cases_refuse_and_answer_where_they_should() {
     );
     assert!(renamed["advances"].get("a.prop").is_none());
     let over: Value = serde_json::from_str(&golden(
-        "departs-proportional-rune-names-over-glyph-files",
+        "rules-proportional-rune-names-over-glyph-files",
         "json",
     ))
     .expect("a golden is JSON");

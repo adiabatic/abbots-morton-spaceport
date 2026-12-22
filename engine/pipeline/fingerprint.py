@@ -34,7 +34,7 @@ import hashlib
 import json
 import struct
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Callable, Iterable, Mapping
 
 import yaml
 
@@ -119,7 +119,7 @@ GATE_SIDE_TOOLS_MODULES = tuple(
 GATE_SIDE_CRATE = "engine/sweep-rs"
 # The spec loader's crate, as a repo-relative directory: every build loads the rune files through its binary (`spec_load`), so it is build-side code, in the tables' stamp (`table_code_paths`) and out of the table build's roster (`run_build.table_build_code_paths`), since it reaches the table build only through the dump, whose digest the table-reuse key holds.
 SPEC_CRATE = "engine/spec-rs"
-# The build crate, as a repo-relative directory: every build runs its glyph chain over the tables the table build wrote (`run_build.crate_glyph_chain`), so it is build-side code, in the tables' stamp (`table_code_paths`) and out of the table build's roster (`run_build.table_build_code_paths`), since nothing it does reaches a table.
+# The build crate, as a repo-relative directory: every build makes its after-tables run over the tables the table build wrote (`run_build._run_glyph_chain`), so it is build-side code, in the tables' stamp (`table_code_paths`) and out of the table build's roster (`run_build.table_build_code_paths`), since nothing it does reaches a table.
 BUILD_CRATE = "engine/build-rs"
 # The build crate's facts modules, relative to it: `ams-build sweep-facts` (`engine/build-rs/src/sweep_facts.rs` and its font reader), which writes the facts the conformance sweep's units read, runs in no build, and reaches only modules the glyph chain runs. The binary's entry dispatches to it and stays build-side. They are gate-side (`gate_side_paths`), so an edit to them reruns the gates over the tables and font on disk instead of forcing a build, and the sweeps' keys hash them (`artifact_cycle.SWEEP_CODE_FILES`), so it reruns gate:conform and makes the deep sweep due. engine/test_build_code_closure.py checks that no build-side module of the crate names them.
 SWEEP_FACTS_FILES = ("src/sweep_facts.rs", "src/sweep_facts/font.rs")
@@ -194,7 +194,7 @@ def build_crate_paths(repo_root: Path) -> list[Path]:
 
 
 def pipeline_code_paths(repo_root: Path) -> list[Path]:
-    """Return the code the `pipeline_code` component hashes: engine/pipeline, the kernel crate's manifest, lock, and sources, the spec loader's crate every build loads the rune files through (`spec_crate_paths`, which `spec_load` runs through `spec_exec`), the build crate whose glyph chain every build runs (`build_crate_paths`, which `run_build` runs through `glyph_chain_exec` and `build_exec`), the gates' checks the sweep crate runs, the pin checker and the kern inventory's position check, which are the modules that run and decode them (engine/tools/pins_exec.py, engine/tools/check_inventory_exec.py) and their files in the sweep crate (`pin_checker_paths`), and the modules that write the conformance sweep's facts and run its driver (engine/tools/sweep_facts_exec.py, engine/tools/sweep_run_exec.py), the tools modules among them being `GATE_SIDE_TOOLS_MODULES`. The build crate holds the font compile (`engine/build-rs/src/compile.rs`), which the glyph chain runs in its own process, and engine/pipeline the boundary that names its inputs (`compile_exec`), so an edit to either changes Senior-Regular.otf and moves this component, and `table_code_paths` keeps them as well, as it keeps the spec crate. The checks, the sweep's runners and the build crate's facts modules are gate-side (`gate_side_paths`), so `table_code_paths` leaves them out. Whole trees are hashed instead of a list of imported modules, because such a list goes stale when an import or a Rust module is added, and over-invalidating is the safe error."""
+    """Return the code the `pipeline_code` component hashes: engine/pipeline, the kernel crate's manifest, lock, and sources, the spec loader's crate every build loads the rune files through (`spec_crate_paths`, which `spec_load` runs through `spec_exec`), the build crate whose after-tables run every build makes (`build_crate_paths`, which `run_build` runs through `after_tables_exec` and `build_exec`), the gates' checks the sweep crate runs, the pin checker and the kern inventory's position check, which are the modules that run and decode them (engine/tools/pins_exec.py, engine/tools/check_inventory_exec.py) and their files in the sweep crate (`pin_checker_paths`), and the modules that write the conformance sweep's facts and run its driver (engine/tools/sweep_facts_exec.py, engine/tools/sweep_run_exec.py), the tools modules among them being `GATE_SIDE_TOOLS_MODULES`. The build crate holds the font compile (`engine/build-rs/src/compile.rs`), which that run runs in its own process, and engine/pipeline the boundary that names its inputs (`after_tables_exec`, `compile_exec`), so an edit to either changes Senior-Regular.otf and moves this component, and `table_code_paths` keeps them as well, as it keeps the spec crate. The checks, the sweep's runners and the build crate's facts modules are gate-side (`gate_side_paths`), so `table_code_paths` leaves them out. Whole trees are hashed instead of a list of imported modules, because such a list goes stale when an import or a Rust module is added, and over-invalidating is the safe error."""
     root = Path(repo_root)
     kernel = root / "engine" / "kernel-rs"
     return (
@@ -382,116 +382,6 @@ def font_content_digest(path: Path) -> str:
         digest = raw_digest if lines is None else digest_lines(lines)
         _FONT_DIGESTS[raw_digest] = digest
     return digest
-
-
-KERN_FEATURE_TAG = "kern"
-
-
-def _referenced_lookups(lookup: Any) -> list[int]:
-    """The lookup indices a contextual lookup's rules invoke, in any of the three formats of a (chained) contextual GSUB or GPOS subtable."""
-    found: list[int] = []
-    for subtable in lookup.SubTable or []:
-        subtable = getattr(subtable, "ExtSubTable", subtable)
-        holders: list[Any] = [subtable]
-        for set_name, rule_name in (
-            ("ChainPosRuleSet", "ChainPosRule"),
-            ("ChainPosClassSet", "ChainPosClassRule"),
-            ("PosRuleSet", "PosRule"),
-            ("PosClassSet", "PosClassRule"),
-            ("ChainSubRuleSet", "ChainSubRule"),
-            ("ChainSubClassSet", "ChainSubClassRule"),
-            ("SubRuleSet", "SubRule"),
-            ("SubClassSet", "SubClassRule"),
-        ):
-            for rule_set in getattr(subtable, set_name, None) or []:
-                if rule_set is not None:
-                    holders.extend(getattr(rule_set, rule_name, None) or [])
-        for holder in holders:
-            for records in (
-                getattr(holder, "PosLookupRecord", None),
-                getattr(holder, "SubstLookupRecord", None),
-            ):
-                found.extend(record.LookupListIndex for record in records or [])
-    return found
-
-
-def kern_only_lookups(table: Any) -> frozenset[int]:
-    """The GPOS lookups only the `kern` feature reaches, directly or through the value lookups its contextual rules invoke: what a shaper with `kern` off never applies."""
-    lookups: list[Any] = list(table.LookupList.Lookup if table.LookupList else ())
-    records: list[Any] = list(table.FeatureList.FeatureRecord if table.FeatureList else ())
-
-    def reached(roots: list[int]) -> set[int]:
-        seen: set[int] = set()
-        queue = list(roots)
-        while queue:
-            index = queue.pop()
-            if index in seen or not 0 <= index < len(lookups):
-                continue
-            seen.add(index)
-            queue.extend(_referenced_lookups(lookups[index]))
-        return seen
-
-    kern_roots = [
-        i
-        for record in records
-        if record.FeatureTag == KERN_FEATURE_TAG
-        for i in record.Feature.LookupListIndex
-    ]
-    other_roots = [
-        i
-        for record in records
-        if record.FeatureTag != KERN_FEATURE_TAG
-        for i in record.Feature.LookupListIndex
-    ]
-    return frozenset(reached(kern_roots) - reached(other_roots))
-
-
-def cursive_anchor_map(font) -> dict[str, list]:
-    """Return, per glyph, one (lookup index, entry, exit) triple for each GPOS cursive-attachment record that names it, with anchors as [x, y] or None. Outside its charstring and advance, GPOS is the only table that changes how a compiled glyph renders, so the per-glyph digest includes it. The lookup index counts only the lookups outside the `kern` feature's reach (`kern_only_lookups`), so where the kern lookups sit in the lookup list moves no glyph's facts."""
-    anchors: dict[str, list] = {}
-    if "GPOS" not in font:
-        return anchors
-    table = font["GPOS"].table  # pyright: ignore[reportAttributeAccessIssue]
-    lookup_list = table.LookupList
-    if lookup_list is None:
-        return anchors
-    dropped = kern_only_lookups(table)
-    kept = [
-        (position, lookup) for position, lookup in enumerate(lookup_list.Lookup) if position not in dropped
-    ]
-    for index, (_position, lookup) in enumerate(kept):
-        for subtable in lookup.SubTable:
-            if lookup.LookupType == 9:
-                subtable = subtable.ExtSubTable
-            if getattr(subtable, "LookupType", lookup.LookupType) != 3:
-                continue
-            glyphs = subtable.Coverage.glyphs
-            for name, record in zip(glyphs, subtable.EntryExitRecord):
-                entry = record.EntryAnchor
-                exit_anchor = record.ExitAnchor
-                anchors.setdefault(name, []).append(
-                    (
-                        index,
-                        None if entry is None else [entry.XCoordinate, entry.YCoordinate],
-                        None if exit_anchor is None else [exit_anchor.XCoordinate, exit_anchor.YCoordinate],
-                    )
-                )
-    return anchors
-
-
-def glyph_facts(font, names: Iterable[str] | None = None) -> dict[str, tuple]:
-    """Return, for each glyph `names` lists (every glyph of the font, sorted, when it is None), what decides how the compiled glyph renders apart from GSUB: its decomposed outline (`DecomposingRecordingPen`, so a change inside a subroutine still shows), its `hmtx` advance and left sidebearing, and its cursive-attachment records (`cursive_anchor_map`, None for a glyph none names), as one (outline, metrics, anchors) tuple. The review corpus build compares the same facts between the accepted font and an edit's in the sweep binary (`glyph_changes` in `engine/sweep-rs/src/review_ink.rs`)."""
-    from fontTools.pens.recordingPen import DecomposingRecordingPen
-
-    glyph_set = font.getGlyphSet()
-    metrics = font["hmtx"].metrics
-    anchors = cursive_anchor_map(font)
-    facts: dict[str, tuple] = {}
-    for name in sorted(glyph_set.keys()) if names is None else names:
-        pen = DecomposingRecordingPen(glyph_set)
-        glyph_set[name].draw(pen)
-        facts[name] = (tuple(pen.value), metrics.get(name), anchors.get(name))
-    return facts
 
 
 KERN_KEY = "kern"  # the rune file's kern block, which `rune_file_digest` leaves out and `rune_kern_digest` hashes alone
@@ -764,7 +654,7 @@ def loader_data_digest(path: Path) -> str:
 
 
 def yaml_data_digest(path: Path) -> str:
-    """Return the digest of a YAML file's parsed documents in order as PyYAML reads them, key order kept, so only comments and formatting leave it: the font data's lines, which the build's intent reads through PyYAML (`font_intent.load_sources`) and the compile through the spec crate's YAML reader. Each file is parsed as a stream, so a file of several documents hashes each in order."""
+    """Return the digest of a YAML file's parsed documents in order as PyYAML reads them, key order kept, so only comments and formatting leave it: the font data's lines, whose files the compile and the build's intent read through the spec crate's YAML reader. Each file is parsed as a stream, so a file of several documents hashes each in order."""
     return _projected_digest(path, lambda documents: documents, _load_yaml_stream)
 
 

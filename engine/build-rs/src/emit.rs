@@ -1,4 +1,4 @@
-//! The emission, the glyph chain's second half up to the compile, which every build and `--kern-only` pass asks for (`run_build._run_glyph_chain`, through `engine/pipeline/emit_exec.py`): the GSUB text and its plan ([`crate::emit_gsub`]), the `curs` feature and the kern lookup ([`crate::emit_gpos`]), the behavior classes, and the shipped settlement order with each configuration's label context, over the tables the chain reads and the glyphs it mints. A request asks for it with its `emit` field ([`crate::glyph_chain`]).
+//! The emission, the glyph chain's second half up to the compile, which every build and `--kern-only` pass asks for (`engine/pipeline/after_tables_exec.py` writes the request): the GSUB text and its plan ([`crate::emit_gsub`]), the `curs` feature and the kern lookup ([`crate::emit_gpos`]), the behavior classes, and the shipped settlement order with each configuration's label context, over the tables the chain reads and the glyphs it mints. A request asks for it with its `emit` field ([`crate::glyph_chain`]).
 //!
 //! # The request's `emit`
 //!
@@ -29,7 +29,7 @@
 //!
 //! # The answer's `emission`
 //!
-//! After the chain's fields, `"emission"` holds either `{"refused": [error, message]}`, where `error` is `EmitError` or `KernPlanError` and `message` that Python exception's text, with no emission output written, or `{"gsub_rule_count", "kern_rules", "texts", "contexts"}`: the settlement row count and the kern rule count `pipeline_summary.json` records, the texts `answered` names (`{name: text}` in its order), and, when the request asks for them, each configuration's context ([`emit_gsub::emitted_context_tsv`]) in table order, `{}` otherwise. A refusal comes in `run_build._run_glyph_chain`'s order: the kern lookup's plan first, then the GSUB emission, then its behavior classes. The chain's own files are written either way.
+//! After the chain's fields, `"emission"` holds either `{"refused": [error, message]}`, where `error` is `EmitError` or `KernPlanError` and `message` that Python exception's text, with no emission output written, or `{"gsub_rule_count", "kern_rules", "texts", "contexts"}`: the settlement row count and the kern rule count `pipeline_summary.json` records, the texts `answered` names (`{name: text}` in its order), and, when the request asks for them, each configuration's context ([`emit_gsub::emitted_context_tsv`]) in table order, `{}` otherwise. A refusal comes in this order: the kern lookup's plan first, then the GSUB emission, then its behavior classes. The chain's own files are written either way.
 
 use std::fmt::Write as _;
 

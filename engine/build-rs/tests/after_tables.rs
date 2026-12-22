@@ -500,7 +500,7 @@ fn a_run_writes_what_the_three_processes_write_in_the_build_s_order() {
     );
 }
 
-/// A second run over the same outputs keeps every file but the shipped order, which it hands over again: each of the five counted files is counted `kept` where the first run counted it `changed`, the inventory is kept by its stamp and counts nothing, and no file is written anew. Without `--timings` a run writes nothing on stderr.
+/// A second run over the same outputs keeps every file but the shipped order, which it hands over again: each of the five counted files is counted `kept` where the first run counted it `changed`, the inventory is kept and counts nothing, and no file is written anew. Without `--timings` a run writes nothing on stderr.
 #[test]
 fn a_second_run_keeps_and_counts_what_the_first_wrote() {
     let run = Run::whole("kept");
@@ -541,10 +541,110 @@ fn a_second_run_keeps_and_counts_what_the_first_wrote() {
     assert_eq!(answer(&second)["summary"], answer(&first)["summary"]);
 }
 
-/// A run with no `ship` and no `inventory`, as a `--kern-only` pass's is, hands over no order, writes no inventory and runs three phases.
+/// The inventory is kept only when it is stamped for the run's tables, pages and glyph-name map and holds what the run resolved: one emptied by hand under a stamp that still holds, whose shape holds too, one that breaks the shape, an edited glyph-name map and an edited page are each answered with a whole inventory, renamed over the one there, and the `[t] kern_inventory` line counts its texts in place of `kept=true`.
+#[test]
+fn an_inventory_that_does_not_hold_is_written_anew() {
+    let mut run = Run::whole("inventory-anew");
+    let target = run.out("kern-inventory.json");
+    assert!(run.run(&[]).status.success());
+    let whole = read(&target);
+    let inode = || {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(&target).expect("written").ino()
+    };
+    let line = |output: &Output| -> String {
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stderr)
+            .lines()
+            .find(|line| line.starts_with("[t] kern_inventory "))
+            .expect("the line")
+            .to_owned()
+    };
+    let mut emptied: Value = serde_json::from_str(&whole).expect("JSON");
+    for list in ["pairs", "joined", "texts", "rune_pairs"] {
+        assert!(!emptied[list].as_array().expect("a list").is_empty());
+        emptied[list] = json!([]);
+    }
+    let mut broken: Value = serde_json::from_str(&whole).expect("JSON");
+    broken["texts"][0]["x"] = json!([]);
+    for doctored in [emptied, broken] {
+        std::fs::write(&target, format!("{doctored}\n")).expect("writable");
+        let before = inode();
+        let printed = line(&run.run(&["--timings"]));
+        assert!(printed.contains(" facing_pairs="), "{printed}");
+        assert!(read(&target) == whole && inode() != before);
+        assert!(line(&run.run(&["--timings"])).ends_with("s kept=true"));
+    }
+    let retyped = run.input("retyped.yaml");
+    let edited = run.input("edited.html");
+    let fixture = manifest(FIXTURE);
+    std::fs::write(
+        &retyped,
+        read(&fixture.join("glyph-names.yaml")) + "# retyped\n",
+    )
+    .expect("writable");
+    std::fs::write(&edited, read(&fixture.join(PAGES[0])) + "<p></p>\n").expect("writable");
+    let mut manual = vec![stamp(&whole)];
+    for (field, path) in [("glyph_names", &retyped), ("page", &edited)] {
+        if field == "page" {
+            run.request["inventory"]["pages"][0]["path"] = json!(path_text(path));
+        } else {
+            run.request["inventory"][field] = json!(path_text(path));
+        }
+        let printed = line(&run.run(&["--timings"]));
+        assert!(printed.contains(" facing_pairs="), "{field}: {printed}");
+        let moved = stamp(&read(&target));
+        assert!(!manual.contains(&moved), "{field}");
+        manual.push(moved);
+        assert!(line(&run.run(&["--timings"])).ends_with("s kept=true"));
+    }
+}
+
+/// An inventory stamped for other tables, which the ordinary build finds in place, is passed over without being parsed into memory: with a list of four million numbers in it, which takes 128 MB and more parsed and 8 MB as it lies, the run's resident peak rises from read-back's end to the inventory's by less than half of that, and the inventory is written anew. A damaged one is written anew too.
+#[test]
+fn an_inventory_for_other_tables_is_not_parsed() {
+    let run = Run::whole("inventory-unparsed");
+    let target = run.out("kern-inventory.json");
+    assert!(run.run(&[]).status.success());
+    let whole = read(&target);
+    let held = format!("\"tables\":\"{STAMP}\"");
+    assert_eq!(whole.matches(&held).count(), 1);
+    let stale = whole
+        .replace(&held, "\"tables\":\"other-tables\"")
+        .replacen(
+            '{',
+            &format!("{{\"padding\":[0{}],", ",0".repeat(4_000_000)),
+            1,
+        );
+    std::fs::write(&target, stale).expect("writable");
+    let answered = answer(&run.run(&[]));
+    let resident = |name: &str| -> u64 {
+        let phase = phases(&answered).iter().position(|phase| *phase == name);
+        answered["phases"][phase.expect("a phase")]["resident"]
+            .as_u64()
+            .expect("bytes")
+    };
+    let rise = resident("kern_inventory") - resident("readback");
+    assert!(rise < 64_000_000, "{rise}");
+    assert!(read(&target) == whole);
+    std::fs::write(&target, &whole[..whole.len() / 2]).expect("writable");
+    assert!(run.run(&[]).status.success());
+    assert!(read(&target) == whole);
+}
+
+/// The digest an inventory's stamp carries of its sources besides the tables.
+fn stamp(document: &str) -> String {
+    let document: Value = serde_json::from_str(document).expect("JSON");
+    document["stamp"]["manual"]
+        .as_str()
+        .expect("a digest")
+        .to_owned()
+}
+
+/// A run with no `ship` and no `inventory`, as the accept's remake makes, hands over no order, writes no inventory and runs three phases.
 #[test]
 fn a_run_with_no_ship_and_no_inventory_writes_neither() {
-    let mut run = Run::whole("kern-only");
+    let mut run = Run::whole("no-ship-no-inventory");
     run.request["ship"] = Value::Null;
     run.request["inventory"] = Value::Null;
     run.request["commit"] = Value::Null;

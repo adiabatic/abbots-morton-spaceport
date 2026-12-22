@@ -19,6 +19,7 @@ from engine.pipeline import kern, manual_pins, run_build, spec_load
 from engine.review import store_lock
 from engine.review.landing import clone_tree
 from engine.tools import fault_kit, pins_exec, write_meter
+from engine.tools.artifact_cycle import AFTER_TABLES_CRATE_FILE
 from engine.tools.write_meter import Member, WriteReading
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -132,12 +133,12 @@ def test_a_crate_change_selects_only_crate_backed_gates_rows(tmp_path):
 
 
 def _build_crate_kit(tmp_path: Path):
-    """The selection kit with read-back and the shipped-order walk made build-crate gates and read-back a read-back-crate gate, as the manifest makes them: read-back's modules hold a stand-in for the emission's runner, which imports the glyph chain's, and three rows: 06 a build-crate fault the shipped-order walk catches, 08 one only read-back catches, and 13 a kernel fault the fold catches."""
+    """The selection kit with read-back and the shipped-order walk made build-crate gates and read-back a read-back-crate gate, as the manifest makes them: read-back's modules hold a stand-in for the after-tables run's runner, which imports the glyph chain's, and three rows: 06 a build-crate fault the shipped-order walk catches, 08 one only read-back catches, and 13 a kernel fault the fold catches."""
     tree = tmp_path / "tree"
     (tree / "engine" / "pipeline").mkdir(parents=True)
     modules = {
         **MODULES,
-        "emit_exec.py": "from engine.pipeline import glyph_chain_exec\n",
+        "after_tables_exec.py": "from engine.pipeline import glyph_chain_exec\n",
         "glyph_chain_exec.py": "",
         "kernel_exec.py": "",
     }
@@ -145,14 +146,14 @@ def _build_crate_kit(tmp_path: Path):
         (tree / "engine" / "pipeline" / name).write_text(source)
     gates = {
         "read-back": {
-            "modules": ["engine.pipeline.readback_exec", "engine.pipeline.emit_exec"],
+            "modules": ["engine.pipeline.readback_exec", "engine.pipeline.after_tables_exec"],
             "crate": False,
             "build_crate": True,
             "readback_crate": True,
             "files": [],
         },
         "shipped-order": {
-            "modules": ["engine.pipeline.kernel_exec", "engine.pipeline.emit_exec"],
+            "modules": ["engine.pipeline.kernel_exec", "engine.pipeline.after_tables_exec"],
             "crate": True,
             "build_crate": True,
             "files": [],
@@ -191,7 +192,7 @@ def _build_crate_kit(tmp_path: Path):
         ("engine/build-rs/src/main.rs", ["06", "08"]),
         ("engine/build-rs/Cargo.toml", ["06", "08"]),
         ("engine/build-rs/Cargo.lock", ["06", "08"]),
-        ("engine/pipeline/emit_exec.py", ["06", "08"]),
+        ("engine/pipeline/after_tables_exec.py", ["06", "08"]),
         ("engine/pipeline/glyph_chain_exec.py", ["06", "08"]),
         ("engine/build-rs/src/readback.rs", ["08"]),
         ("engine/build-rs/src/readback_settle.rs", ["08"]),
@@ -231,9 +232,14 @@ def test_rows_that_patch_either_crate_run_after_the_python_rows():
     assert [row.id for row in fault_kit.run_order(rows)] == ["02", "01"]
     for name in ("read-back", "shipped-order"):
         gate = manifest.gates[name]
-        assert gate.build_crate and "engine.pipeline.emit_exec" in gate.modules, name
+        assert gate.build_crate and "engine.pipeline.after_tables_exec" in gate.modules, name
+        assert AFTER_TABLES_CRATE_FILE in gate.files, name
     readback = manifest.gates["read-back"]
-    assert readback.readback_crate and "engine.pipeline.readback_exec" in readback.modules
+    assert readback.readback_crate
+    assert "engine/build-rs/src/after_tables/read_back.rs" in readback.files
+    for path in ("engine/pipeline/readback_exec.py", "engine/build-rs/src/after_tables/read_back.rs"):
+        covered = {row.id for row in fault_kit.select(manifest, "auto", frozenset([path]), REPO_ROOT).rows}
+        assert {"05", "07", "08", "15"} <= covered, path
     assert not manifest.gates["shipped-order"].readback_crate
 
 

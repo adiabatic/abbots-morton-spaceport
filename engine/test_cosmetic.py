@@ -11,6 +11,7 @@ from engine.pipeline import (
     emit_gpos,
     emit_gsub,
     fixtures,
+    glyph_chain_exec,
     kern,
     kernel_exec,
     kernel_io,
@@ -170,7 +171,7 @@ def built(tmp_path_factory):
     cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
     cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cell_glyphs)
-    dots = run_build.namer_dot_glyphs()
+    dots = glyph_chain_exec.namer_dot_glyphs()
     curs_glyphs = {**cell_glyphs, **bare, **copies, **cosmetic}
     plan = emit_gsub.emit_gsub(
         spec,

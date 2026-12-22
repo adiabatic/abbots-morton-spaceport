@@ -1,4 +1,4 @@
-//! Read-back of the font against the build's intent ([`crate::readback`], whose module docs say what each check establishes): the glyphs the font holds and each one's advance, the cmap's mapping of code points to glyphs, and GDEF's glyph classes, mark attachment classes and mark glyph sets, each held to the build's intent, which is computed from the glyph chain's records and the glyph files apart from the font and its compile. The request carries the intent itself (`intent`, which `engine/pipeline/font_intent.py` computes), or what it is computed from (`intent_sources`, [`sources`]), from which this module computes it by the same rules ([`senior`], [`IntentSources::computed`]) and then reads it as it reads a given one ([`IntentSources::intent`]).
+//! Read-back of the font against the build's intent ([`crate::readback`], whose module docs say what each check establishes): the glyphs the font holds and each one's advance, the cmap's mapping of code points to glyphs, and GDEF's glyph classes, mark attachment classes and mark glyph sets, each held to the build's intent, which is computed from the glyph chain's records and the glyph files apart from the font and its compile. A build's intent is computed from its sources ([`sources`], a read-back request's `intent_sources`) by the compile's rules, stated apart from the compile ([`senior`], [`IntentSources::computed`]), and then read as one a request carries itself (`intent`) is, as the requests of the crate's own tests do ([`IntentSources::intent`]).
 //!
 //! Each check reports a divergence per glyph or code point, in glyph order or code point order, and a glyph the build makes that the font lacks after the font's own glyphs, in name order.
 
@@ -123,7 +123,7 @@ impl RawIntent {
 }
 
 impl IntentSources {
-    /// The intent computed from these sources, in the form a request's `intent` carries one: the glyph-name map and, for the whole Senior, the glyph files are read ([`sources`]) and the rules applied ([`senior::senior`]). An error is the message `font_intent.FontSourceError` carries, or this module's own for what no glyph file writes.
+    /// The intent computed from these sources, in the form a request's `intent` carries one: the glyph-name map and, for the whole Senior, the glyph files are read ([`sources`]) and the rules applied ([`senior::senior`]). An error is the message `readback.FontSourceError` carries.
     pub fn computed(&self) -> Result<Value, String> {
         let glyph_files = self
             .glyph_files

@@ -8,7 +8,7 @@ The rules are grouped to keep their count down: the leading sides whose rows (ea
 
 `kern_plan` refuses a lookup that could move a join (`KernPlanError`): a glyph in an input class with an exit anchor, or a glyph in a lookahead class with an entry anchor, which a `selectable: false` entry row gives every cell of its stance (`model.GlyphRecord.entry_curs_only`).
 
-The build emits through the build crate's port of this module (`engine/build-rs/src/emit_gpos.rs`, which `engine/build-rs/src/emit.rs` runs in the glyph chain's process), and read-back, which runs in the crate too (engine/build-rs/src/readback.rs), takes the crate's plan of this module's `KernPlan` and registrations. The review app's kern routes plan and write the kern lookup here (`kern_plan`, `emit_kern`) to splice an edit's lookup into the built font, `engine/tools/scratch_build.py` emits a candidate's GPOS here, and the tests that compile a font of their own do too; `engine/test_emit_exec.py` holds its texts to the crate's.
+The build emits through the build crate's port of this module (`engine/build-rs/src/emit_gpos.rs`, which `engine/build-rs/src/emit.rs` runs in the after-tables run's process), and read-back, which runs in the crate too (engine/build-rs/src/readback.rs), takes the crate's plan of this module's `KernPlan` and registrations. The review app's kern routes plan and write the kern lookup here (`kern_plan`, `emit_kern`) to splice an edit's lookup into the built font, `engine/tools/scratch_build.py` emits a candidate's GPOS here, and the tests that compile a font of their own do too; `engine/test_python_emitters.py` holds its texts to the crate's.
 """
 
 from __future__ import annotations

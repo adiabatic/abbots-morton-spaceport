@@ -235,7 +235,7 @@ def _cell_glyph(cell: CellId, record: GlyphRecord) -> dict[str, Any]:
 def inventory_section(
     words: Sequence[Sequence[int]], marks: Mapping[str, int], stamp: Mapping[str, str]
 ) -> dict[str, Any]:
-    """Returns the kern request's inventory section, what `kern-inventory` reads beside the kern stage's inputs: the Manual's words as code point lists, each kern glyph's code point in the order of `marks`, which the crate requires to be the spec's kern glyphs in their order, and the stamp the document carries, its `tables` and `manual` (`kern_inventory.inventory_stamp`)."""
+    """Returns the kern request's inventory section, what `kern-inventory` reads beside the kern stage's inputs: the Manual's words as code point lists, each kern glyph's code point in the order of `marks`, which the crate requires to be the spec's kern glyphs in their order, and the stamp the document carries, its `tables`, the tables' stamp, and `manual`, the digest of its other sources (`kern_inventory.sources_digest`)."""
     return {
         "words": [list(word) for word in words],
         "marks": dict(marks),

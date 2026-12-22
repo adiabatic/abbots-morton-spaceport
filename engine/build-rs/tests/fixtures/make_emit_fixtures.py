@@ -211,7 +211,7 @@ def goldens(fixture: Fixture, scratch: Path) -> dict[str, str]:
     stage(fixture, build)
     spec = spec_of(fixture)
     request = glyph_chain_exec.request_document(
-        spec, build, fixture.configs, fixture.stamp, namer_dots=run_build.namer_dot_glyphs(), allow=()
+        spec, build, fixture.configs, fixture.stamp, namer_dots=glyph_chain_exec.namer_dot_glyphs(), allow=()
     )
     extras = json.loads(fixture.extras.read_text())
     request.update({key: extras[key] for key in EXTRAS_KEYS})
@@ -296,7 +296,12 @@ def narrowed_dump(fixture: Fixture) -> None:
     fixture.tables.mkdir(parents=True, exist_ok=True)
     kernel_io.write_spec(spec, fixture.dump)
     request = glyph_chain_exec.request_document(
-        spec, fixture.tables, ("default",), fixture.stamp, namer_dots=run_build.namer_dot_glyphs(), allow=()
+        spec,
+        fixture.tables,
+        ("default",),
+        fixture.stamp,
+        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
+        allow=(),
     )
     fixture.extras.write_text(json.dumps({key: request[key] for key in EXTRAS_KEYS}, indent=1) + "\n")
 
