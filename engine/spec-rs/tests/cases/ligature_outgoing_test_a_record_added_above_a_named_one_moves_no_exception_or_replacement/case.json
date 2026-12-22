@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_a_record_added_above_a_named_one_moves_no_exception_or_replacement",
+ "omissions": false
+}

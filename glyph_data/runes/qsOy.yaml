@@ -67,7 +67,8 @@ policy:
   - sole
   refuse: []
   prefer:
-  - cell: {exit: none}
+  - id: withhold-before-tea-or-it
+    cell: {exit: none}
     over: {exit: baseline}
     when:
       right:

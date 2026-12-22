@@ -293,8 +293,8 @@ mod tests {
                     "qsPea_qsTea",
                     "wide",
                     None,
-                    &["surface.exits.baseline", "policy.prefer[0]"],
-                    &[("policy.prefer[0]", "policy.prefer[1]")],
+                    &["surface.exits.baseline", "policy.prefer.one"],
+                    &[("policy.prefer.one", "policy.prefer.two")],
                 ),
             ],
         );
@@ -313,11 +313,14 @@ mod tests {
         assert_eq!(request.mappings[1].source, None);
         assert_eq!(
             request.mappings[1].exceptions,
-            ["surface.exits.baseline", "policy.prefer[0]"]
+            ["surface.exits.baseline", "policy.prefer.one"]
         );
         assert_eq!(
             request.mappings[1].replacements,
-            [("policy.prefer[0]".to_owned(), "policy.prefer[1]".to_owned())]
+            [(
+                "policy.prefer.one".to_owned(),
+                "policy.prefer.two".to_owned()
+            )]
         );
     }
 
@@ -357,19 +360,19 @@ mod tests {
                 "qsPea_qsTea",
                 "joined",
                 None,
-                &["policy.refuse[0]", "policy.refuse[0]"],
+                &["policy.refuse.one", "policy.refuse.one"],
                 &[],
             )],
         );
         assert_eq!(
             refusal(&excepted),
-            "at mappings.0.exceptions.1: the exception policy.refuse[0] is named twice"
+            "at mappings.0.exceptions.1: the exception policy.refuse.one is named twice"
         );
         let numbered = good.replace(
             r#""replacements":{}"#,
-            r#""replacements":{"policy.refuse[0]":0}"#,
+            r#""replacements":{"policy.refuse.one":0}"#,
         );
-        assert!(refusal(&numbered).contains("replacements.policy.refuse[0]"));
+        assert!(refusal(&numbered).contains("replacements.policy.refuse.one"));
     }
 
     #[test]

@@ -23,18 +23,20 @@ stances:
           unjoined: safe
     outgoing:
       replacements:
-        policy.refuse[0]: policy.refuse[0]
+        policy.refuse.source-rule: policy.refuse.local-rule
 sequence:
 - qsDay
 - qsIt
 policy:
   refuse:
-  - exit: baseline
+  - id: local-rule
+    exit: baseline
     when:
       right:
         family: qsMay
   prefer:
-  - cell:
+  - id: local-yield
+    cell:
       exit: none
     over:
       exit: baseline

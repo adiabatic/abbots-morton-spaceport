@@ -690,6 +690,15 @@ impl Inheritance<'_> {
             let replacements: Vec<(&str, &Value)> =
                 items(declaration.and_then(|declaration| get(declaration, "replacements")))
                     .collect();
+            if refuse_positions(
+                context,
+                &path,
+                (&exceptions, &replacements),
+                (source_rune, source),
+                rune,
+            ) {
+                continue;
+            }
             let mut used: Vec<String> = Vec::new();
             let excepted = |key: &str, used: &mut Vec<String>| -> bool {
                 let Some((_, reason)) = exceptions.iter().find(|(name, _)| *name == key) else {
@@ -771,8 +780,11 @@ impl Inheritance<'_> {
                 exits.insert(height.to_string(), SurfaceRow { scope, ..local });
             }
             let mut unlocks = stance.surface.unlocks.clone();
-            for (index, unlock) in source.surface.unlocks.iter().enumerate() {
-                if unlock.exit.is_none() || unlock.entry.is_some() || unlock.pairing.is_some() {
+            for unlock in &source.surface.unlocks {
+                let Some(height) = &unlock.exit else {
+                    continue;
+                };
+                if unlock.entry.is_some() || unlock.pairing.is_some() {
                     continue;
                 }
                 if let Some(when) = &unlock.when
@@ -780,7 +792,7 @@ impl Inheritance<'_> {
                 {
                     continue;
                 }
-                let key = format!("surface.unlocks[{index}]");
+                let key = format!("surface.unlocks.{}.{height}", unlock.feature);
                 if !excepted(&key, &mut used) {
                     let when = unlock
                         .when
@@ -798,10 +810,12 @@ impl Inheritance<'_> {
                     else {
                         continue;
                     };
-                    let key = format!("policy.{kind}[{index}]");
-                    if excepted(&key, &mut used) {
+                    let named = record.id.as_ref().map(|id| format!("policy.{kind}.{id}"));
+                    if let Some(key) = &named
+                        && excepted(key, &mut used)
+                    {
                         if projected.bind.is_some()
-                            && !replacements.iter().any(|(name, _)| *name == key)
+                            && !replacements.iter().any(|(name, _)| name == key)
                         {
                             context.error(
                                 &format!("{path}.replacements"),
@@ -811,6 +825,12 @@ impl Inheritance<'_> {
                         continue;
                     }
                     if projected.bind.is_some() {
+                        let key = named.unwrap_or_else(|| {
+                            format!(
+                                "{}'s policy.{kind}[{index}] (give it an id: to name it by)",
+                                source_rune.name
+                            )
+                        });
                         context.error(&path, format!("{key} binds a component bitmap; declare an exception and a ligature-local policy"));
                         continue;
                     }
@@ -835,11 +855,8 @@ impl Inheritance<'_> {
             }
             for (key, replacement) in &replacements {
                 let replacement = replacement.as_str().unwrap_or_default();
-                let parsed = parse_replacement(replacement);
-                let usable = used.iter().any(|seen| seen == key)
-                    && key.starts_with("policy.")
-                    && parsed.is_some();
-                let Some((kind, index)) = parsed.filter(|_| usable) else {
+                let usable = used.iter().any(|seen| seen == key) && key.starts_with("policy.");
+                let Some((kind, id)) = parse_replacement(replacement).filter(|_| usable) else {
                     context.error(
                         &format!("{path}.replacements"),
                         format!("{} must name an excepted source policy and point to a local policy record", str_repr(key)),
@@ -847,12 +864,16 @@ impl Inheritance<'_> {
                     continue;
                 };
                 let local_records = rune.policy.records(kind);
-                let applies = key.starts_with(&format!("policy.{kind}["))
-                    && index < local_records.len()
-                    && local_records[index]
-                        .stance
-                        .as_deref()
-                        .is_none_or(|stance| stance == stance_name);
+                let local = local_records
+                    .iter()
+                    .find(|record| record.id.as_deref() == Some(id));
+                let applies = key.starts_with(&format!("policy.{kind}."))
+                    && local.is_some_and(|record| {
+                        record
+                            .stance
+                            .as_deref()
+                            .is_none_or(|stance| stance == stance_name)
+                    });
                 if !applies {
                     context.error(
                         &format!("{path}.replacements"),
@@ -893,22 +914,88 @@ impl Inheritance<'_> {
     }
 }
 
-/// `re.fullmatch(r"policy\.(refuse|prefer|extend|contract)\[(\d+)\]", replacement)`: the kind and the index, over ASCII digits, the only ones the schema's pattern lets through.
-fn parse_replacement(replacement: &str) -> Option<(&'static str, usize)> {
-    let rest = replacement.strip_prefix("policy.")?;
-    let kind = RECORD_KINDS
-        .iter()
-        .find(|kind| rest.starts_with(&format!("{kind}[")))?;
-    let digits = rest[kind.len() + 1..].strip_suffix(']')?;
-    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
-        return None;
+/// The kind and the id a replacement names its record by, `policy.<kind>.<id>`.
+fn parse_replacement(replacement: &str) -> Option<(&'static str, &str)> {
+    let (kind, id) = replacement.strip_prefix("policy.")?.split_once('.')?;
+    let kind = RECORD_KINDS.iter().find(|known| **known == kind)?;
+    Some((kind, id))
+}
+
+/// A path that names an entry by its place in a list, `policy.<kind>[<index>]` or `surface.unlocks[<index>]`: the list's path and the index.
+fn positional(path: &str) -> Option<(&str, usize)> {
+    let (list, index) = path.strip_suffix(']')?.split_once('[')?;
+    let index = index.parse().ok()?;
+    Some((list, index))
+}
+
+/// One entry of a declaration's `exceptions` or `replacements`: the path it names and what it gives for it.
+type Named<'a> = (&'a str, &'a Value);
+
+/// Refuses every exception and replacement of one `outgoing:` declaration that names an entry by its place in a list, since an entry added above it would move it to another, and says what to write instead. Whether it refused any.
+fn refuse_positions(
+    context: &FileContext,
+    path: &str,
+    (exceptions, replacements): (&[Named<'_>], &[Named<'_>]),
+    (source, source_stance): (&Rune, &Stance),
+    ligature: &Rune,
+) -> bool {
+    let stated = |key: &str, written: &str, owner: &Rune| -> bool {
+        let Some((list, index)) = positional(written) else {
+            return false;
+        };
+        let instead = if list == "surface.unlocks" {
+            let unlock = source_stance.surface.unlocks.get(index);
+            match unlock.and_then(|unlock| Some((&unlock.feature, unlock.exit.as_ref()?))) {
+                Some((feature, height)) => {
+                    format!(
+                        "write {list}.{feature}.{height}, which names every {feature} unlock of that exit"
+                    )
+                }
+                None => format!(
+                    "{}.{} unlocks no exit there; write {list}.<feature>.<height> for the one you mean",
+                    source.name, source_stance.name
+                ),
+            }
+        } else {
+            let record = list
+                .strip_prefix("policy.")
+                .filter(|kind| RECORD_KINDS.contains(kind))
+                .and_then(|kind| owner.policy.records(kind).get(index));
+            match record.map(|record| &record.id) {
+                Some(Some(id)) => format!("write {list}.{id}"),
+                Some(None) => {
+                    format!(
+                        "give that record of {} an id: and write {list}.<id>",
+                        owner.name
+                    )
+                }
+                None => format!(
+                    "{} has no such record; write {list}.<id> with the id: of the one you mean",
+                    owner.name
+                ),
+            }
+        };
+        context.error(
+            &format!("{path}.{key}"),
+            format!("{written} names a record by its place in the list, and a record added above it would move it: {instead}"),
+        );
+        true
+    };
+    let mut refused = false;
+    for (key, _) in exceptions {
+        refused |= stated("exceptions", key, source);
     }
-    let index = digits.chars().fold(0usize, |index, ch| {
-        index
-            .saturating_mul(10)
-            .saturating_add(ch as usize - '0' as usize)
-    });
-    Some((kind, index))
+    for (key, replacement) in replacements {
+        if !exceptions.iter().any(|(excepted, _)| excepted == key) {
+            refused |= stated("replacements", key, source);
+        }
+        refused |= stated(
+            "replacements",
+            replacement.as_str().unwrap_or_default(),
+            ligature,
+        );
+    }
+    refused
 }
 
 /// Ligature outgoing inheritance: each ligature stance takes its trailing component's outgoing records, less the exceptions its `outgoing:` declaration names, and records the trailing stance its kern records come from.

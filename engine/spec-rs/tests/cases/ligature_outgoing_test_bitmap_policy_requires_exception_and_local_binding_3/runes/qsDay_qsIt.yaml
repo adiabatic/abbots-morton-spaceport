@@ -23,9 +23,9 @@ stances:
           unjoined: safe
     outgoing:
       exceptions:
-        policy.contract[0]: The combined drawing uses its own binding.
+        policy.contract.source-rule: The combined drawing uses its own binding.
       replacements:
-        policy.contract[0]: policy.contract[0]
+        policy.contract.source-rule: policy.contract.source-rule
     bitmaps:
       shortened:
         bitmap:
@@ -40,7 +40,8 @@ sequence:
 - qsIt
 policy:
   contract:
-  - exit: baseline
+  - id: source-rule
+    exit: baseline
     bind: shortened
     when:
       right:

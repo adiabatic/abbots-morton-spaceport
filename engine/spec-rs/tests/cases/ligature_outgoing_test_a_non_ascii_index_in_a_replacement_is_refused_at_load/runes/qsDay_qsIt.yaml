@@ -23,20 +23,22 @@ stances:
           unjoined: safe
     outgoing:
       exceptions:
-        policy.refuse[0]: The combined stroke refuses a different follower.
+        policy.refuse.source-rule: The combined stroke refuses a different follower.
       replacements:
-        policy.refuse[0]: "policy.refuse[\u0660]"
+        policy.refuse.source-rule: "policy.refuse[\u0660]"
 sequence:
 - qsDay
 - qsIt
 policy:
   refuse:
-  - exit: baseline
+  - id: local-rule
+    exit: baseline
     when:
       right:
         family: qsMay
   prefer:
-  - cell:
+  - id: local-yield
+    cell:
       exit: none
     over:
       exit: baseline

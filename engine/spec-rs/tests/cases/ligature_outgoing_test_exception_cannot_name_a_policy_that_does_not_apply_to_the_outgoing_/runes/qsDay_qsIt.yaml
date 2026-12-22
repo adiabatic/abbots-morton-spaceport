@@ -23,7 +23,7 @@ stances:
           unjoined: safe
     outgoing:
       exceptions:
-        policy.refuse[0]: This is an incoming policy.
+        policy.refuse.source-rule: This is an incoming policy.
 sequence:
 - qsDay
 - qsIt

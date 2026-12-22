@@ -812,7 +812,7 @@ mod tests {
     /// Every stance of every ligature maps, in the spec's rune and stance order, but one whose declaration is a blanket exception; one that names no stance maps with no source; and the exceptions' keys and the replacements come over as the file states them.
     #[test]
     fn the_mappings_are_each_ligature_stance_without_a_blanket_exception() {
-        let day_utter = "stances:\n  half:\n    outgoing:\n      stance: null\n  full:\n    outgoing:\n      stance: mono\n      exceptions:\n        surface.exits.baseline: why\n        policy.prefer[0]: why\n      replacements:\n        policy.prefer[0]: policy.prefer[1]\n";
+        let day_utter = "stances:\n  half:\n    outgoing:\n      stance: null\n  full:\n    outgoing:\n      stance: mono\n      exceptions:\n        surface.exits.baseline: why\n        policy.prefer.one: why\n      replacements:\n        policy.prefer.one: policy.prefer.two\n";
         let plain = |ligature: &str, stance: &str| Mapping {
             ligature: ligature.to_owned(),
             stance: stance.to_owned(),
@@ -825,10 +825,10 @@ mod tests {
                 plain("qsTea_qsOy", "sole"),
                 Mapping {
                     source: Some("mono".to_owned()),
-                    exceptions: texts(&["surface.exits.baseline", "policy.prefer[0]"]),
+                    exceptions: texts(&["surface.exits.baseline", "policy.prefer.one"]),
                     replacements: vec![(
-                        "policy.prefer[0]".to_owned(),
-                        "policy.prefer[1]".to_owned()
+                        "policy.prefer.one".to_owned(),
+                        "policy.prefer.two".to_owned()
                     )],
                     ..plain("qsDay_qsUtter", "full")
                 },

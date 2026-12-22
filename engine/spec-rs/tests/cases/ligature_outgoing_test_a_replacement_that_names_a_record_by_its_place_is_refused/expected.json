@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:27 at stances.sole.outgoing.replacements: policy.refuse[0] names a record by its place in the list, and a record added above it would move it: write policy.refuse.local-rule",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.replacements",
+    "line": 27,
+    "message": "policy.refuse[0] names a record by its place in the list, and a record added above it would move it: write policy.refuse.local-rule"
+   }
+  ]
+ }
+}

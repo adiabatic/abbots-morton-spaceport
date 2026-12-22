@@ -309,12 +309,12 @@ def test_a_boundary_sensitive_local_refusal_is_reported_at_that_boundary():
 
 
 def test_explicit_policy_replacement_preserves_the_local_yield():
-    source = _yield("A")
-    local = _yield("C")
+    source = replace(_yield("A"), id="source-rule")
+    local = replace(_yield("C"), id="local-rule")
     declaration = {
         "stance": "hook",
-        "exceptions": {"policy.prefer[0]": "The ligature yields before another follower."},
-        "replacements": {"policy.prefer[0]": "policy.prefer[0]"},
+        "exceptions": {"policy.prefer.source-rule": "The ligature yields before another follower."},
+        "replacements": {"policy.prefer.source-rule": "policy.prefer.local-rule"},
     }
     spec, raw = _scenario(source_prefer=(source,), local_prefer=(local,), outgoing=declaration)
     assert check(spec, raw).mappings == 1
@@ -326,13 +326,20 @@ def test_explicit_policy_replacement_preserves_the_local_yield():
 def test_replacement_local_groups_are_distinct_from_inherited_source_groups():
     condition = When(right=Condition(klass=("followers",)))
     preference = PolicyRecord(
-        "prefer", cell={"exit": "none"}, over={"exit": "baseline"}, mode="absolute", when=condition
+        "prefer",
+        id="yields-to-followers",
+        cell={"exit": "none"},
+        over={"exit": "baseline"},
+        mode="absolute",
+        when=condition,
     )
     refusal = PolicyRecord("refuse", exit="baseline", when=condition)
     declaration = {
         "stance": "hook",
-        "exceptions": {"policy.prefer[0]": "The ligature yields to its local follower group."},
-        "replacements": {"policy.prefer[0]": "policy.prefer[0]"},
+        "exceptions": {
+            "policy.prefer.yields-to-followers": "The ligature yields to its local follower group."
+        },
+        "replacements": {"policy.prefer.yields-to-followers": "policy.prefer.yields-to-followers"},
     }
     inherited_refusal = replace(refusal, stance="joined", when=When(right=Condition(klass=("B.followers",))))
     spec, raw = _scenario(

@@ -33,7 +33,8 @@ stances:
         - ' '
 policy:
   contract:
-  - exit: baseline
+  - id: source-rule
+    exit: baseline
     bind: shortened
     when:
       right:

@@ -23,7 +23,7 @@ stances:
           unjoined: safe
     outgoing:
       exceptions:
-        policy.refuse[99]: A stale reference.
+        policy.refuse.missing: A stale reference.
 sequence:
 - qsDay
 - qsIt

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_an_exception_that_names_a_record_by_its_place_is_refused",
+ "omissions": false
+}

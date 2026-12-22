@@ -1,6 +1,6 @@
 //! The build-time check that each ligature stance keeps the outgoing joins of the trailing-component stance it maps to (its `outgoing:` declaration), which `ligature-outgoing` runs ([`Check`]) and a bare `run_build` run runs before its tables (`check` in engine/build-rs/src/outgoing.rs, whose module doc says which builds run it). The check settles both versions of each stance in the engine, so a local record that drops a join, moves it to another height, or joins where the source yields fails such a build before its tables are built. Both versions are settled after a boundary with no entry requirement, so incoming requirements and the unformed trailing component's internal left neighbor do not affect the result, and a formation guard that leaves the ligature unformed to keep an exit the ligature omits does not satisfy the check. Under the isolated overlay the ss10 input substitution runs before formation, so `checked_configurations` in engine/build-rs/src/outgoing.rs leaves those configurations out of the request.
 //!
-//! **Projections.** For each mapped stance the check settles two single-stance versions of the ligature ([`Check::pair`]). The actual projection is the ligature as authored: its one stance, and the policy records that can apply to that stance ([`projected_policy`]). The expected projection is the same stance carrying the source stance's outgoing stroke instead of the ligature's own policy: each source exit row's scope (on the ligature's own row where it has one, on the source's row where it has none), each source exit unlock with no left, word-position or self-entry condition and no entry or pairing that the stance does not already carry, and each source policy record that projects onto the exit side ([`outgoing_policy_record`], the rule `outgoing_policy_record` in engine/spec-rs/src/resolve.rs applies when spec loading carries a trailing component's records into a ligature), restanced to the ligature stance. A declared exception drops the exit row, unlock or record it names, and a declared replacement puts the local record it names, as authored, where the excepted record would be. A class the source's rune-local groups define is renamed `<source>.<group>` and its members carried in the expected projection's groups, updating a group of that name the ligature already holds in place and appending one it does not, in the order the exit scopes, the policy records and then the unlocks name them; an excepted unlock's classes are renamed and carried even though the unlock is dropped. Both projections drop the stance's entry requirement and have a policy order of that stance alone. Each projection is the spec with the ligature replaced, written as a dump ([`crate::emit`]) and parsed again ([`crate::parse`]), so its symbols are minted in the order a dump of it mints them and it settles as `settle-cases` settles that dump.
+//! **Projections.** For each mapped stance the check settles two single-stance versions of the ligature ([`Check::pair`]). The actual projection is the ligature as authored: its one stance, and the policy records that can apply to that stance ([`projected_policy`]). The expected projection is the same stance carrying the source stance's outgoing stroke instead of the ligature's own policy: each source exit row's scope (on the ligature's own row where it has one, on the source's row where it has none), each source exit unlock with no left, word-position or self-entry condition and no entry or pairing that the stance does not already carry, and each source policy record that projects onto the exit side ([`outgoing_policy_record`], the rule `outgoing_policy_record` in engine/spec-rs/src/resolve.rs applies when spec loading carries a trailing component's records into a ligature), restanced to the ligature stance. A declared exception drops the exit row (`surface.exits.<height>`), the unlocks of one feature and height (`surface.unlocks.<feature>.<height>`) or the record (`policy.<kind>.<id>`) it names, and a declared replacement puts the local record with the id it names (`policy.<kind>.<id>`), as authored, where the excepted record would be. A class the source's rune-local groups define is renamed `<source>.<group>` and its members carried in the expected projection's groups, updating a group of that name the ligature already holds in place and appending one it does not, in the order the exit scopes, the policy records and then the unlocks name them; an excepted unlock's classes are renamed and carried even though the unlock is dropped. Both projections drop the stance's entry requirement and have a policy order of that stance alone. Each projection is the spec with the ligature replaced, written as a dump ([`crate::emit`]) and parsed again ([`crate::parse`]), so its symbols are minted in the order a dump of it mints them and it settles as `settle-cases` settles that dump.
 //!
 //! **Windows.** The right-hand windows ([`right_windows`]) are every pair of tokens from the spec's runes, in rune order, and the four boundaries (the edge, the space, the ZWNJ and the namer dot), followed by the edge twice; then, for each rune's policy records (refuse, prefer, extend, contract, resolve, each in declaration order) with a right condition, every window that satisfies one of the condition's `then:` chains ([`condition_paths`], each slot drawn from the tokens its condition names, [`condition_tokens`]), both as it is when it fills at least three slots and shifted one slot right behind the rune itself when it fills at most three, padded with the edge and kept the first time it is met among these chain windows. A chain window that equals a pair window is settled and counted again. Each window is settled after each of the four boundaries as the left, the left innermost.
 //!
@@ -262,8 +262,10 @@ impl<'i> Check<'i> {
             let exceptions: HashSet<String> = declaration.exceptions.iter().cloned().collect();
             let mut replacements = HashMap::default();
             for (kind, name) in KINDS.iter().enumerate() {
-                for record in 0..records(&source.policy, kind).len() {
-                    let path = format!("policy.{name}[{record}]");
+                for record in records(&source.policy, kind) {
+                    let Some(path) = policy_path(record, name, |id| index.resolve(id)) else {
+                        continue;
+                    };
                     if !exceptions.contains(&path) {
                         continue;
                     }
@@ -274,11 +276,10 @@ impl<'i> Check<'i> {
                     else {
                         continue;
                     };
-                    let local_index = replacement_index(local, name)
-                        .filter(|local_index| *local_index < records(&rune.policy, kind).len())
+                    let local_index = replacement_index(local, name, records(&rune.policy, kind), |id| index.resolve(id))
                         .ok_or_else(|| {
                             at(format!(
-                                "{path}'s replacement {local} is not policy.{name}[<index>] naming one of {}'s {} {name} records",
+                                "{path}'s replacement {local} is not policy.{name}.<id> naming one of {}'s {} {name} records",
                                 declaration.ligature,
                                 records(&rune.policy, kind).len()
                             ))
@@ -691,9 +692,9 @@ impl<'i> Check<'i> {
         }
         let mut inherited: [Vec<PolicyRecord>; 5] = Default::default();
         for (kind, name) in KINDS.iter().enumerate() {
-            for (position, record) in records(&source_rune.policy, kind).iter().enumerate() {
-                let path = format!("policy.{name}[{position}]");
-                if mapping.exceptions.contains(&path) {
+            for record in records(&source_rune.policy, kind) {
+                let path = policy_path(record, name, |id| spec.symbols.resolve(id));
+                if let Some(path) = path.filter(|path| mapping.exceptions.contains(path)) {
                     if let Some(local) = mapping.replacements.get(&path) {
                         inherited[kind].push(records(&rune.policy, kind)[*local].clone());
                     }
@@ -707,8 +708,11 @@ impl<'i> Check<'i> {
             }
         }
         let mut unlocks = stance.surface.unlocks.clone();
-        for (position, unlock) in source.surface.unlocks.iter().enumerate() {
-            if unlock.exit.is_none() || unlock.entry.is_some() || unlock.pairing.is_some() {
+        for unlock in &source.surface.unlocks {
+            let Some(height) = unlock.exit else {
+                continue;
+            };
+            if unlock.entry.is_some() || unlock.pairing.is_some() {
                 continue;
             }
             if unlock.when.as_ref().is_some_and(|when| {
@@ -720,11 +724,12 @@ impl<'i> Check<'i> {
                 when: unlock.when.as_ref().map(|when| renamer.when(when)),
                 ..unlock.clone()
             };
-            if !mapping
-                .exceptions
-                .contains(&format!("surface.unlocks[{position}]"))
-                && !unlocks.contains(&inherited_unlock)
-            {
+            let path = format!(
+                "surface.unlocks.{}.{}",
+                spec.symbols.resolve(unlock.feature),
+                spec.symbols.resolve(height)
+            );
+            if !mapping.exceptions.contains(&path) && !unlocks.contains(&inherited_unlock) {
                 unlocks.push(inherited_unlock);
             }
         }
@@ -789,17 +794,29 @@ fn records(policy: &Policy, kind: usize) -> &[PolicyRecord] {
     }
 }
 
-/// The local record position a replacement names: the decimal index of `policy.<kind>[<index>]` where `<kind>` is `kind`, the excepted record's kind, as spec loading requires of a replacement, or `None` for any other text.
-fn replacement_index(replacement: &str, kind: &str) -> Option<usize> {
-    let digits = replacement
+/// The path an exception names a source record by, `policy.<kind>.<id>`, or `None` for a record without an id, which none can name.
+fn policy_path<'a>(
+    record: &PolicyRecord,
+    kind: &str,
+    text: impl Fn(Sym) -> &'a str,
+) -> Option<String> {
+    record.id.map(|id| format!("policy.{kind}.{}", text(id)))
+}
+
+/// The position among `local`, the ligature's records of the excepted record's kind, of the one a replacement names, the first with the id of `policy.<kind>.<id>`. A ligature's own records precede those it inherits. `None` for any other text and where no record answers to it.
+fn replacement_index<'a>(
+    replacement: &str,
+    kind: &str,
+    local: &[PolicyRecord],
+    text: impl Fn(Sym) -> &'a str,
+) -> Option<usize> {
+    let id = replacement
         .strip_prefix("policy.")?
         .strip_prefix(kind)?
-        .strip_prefix('[')?
-        .strip_suffix(']')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
+        .strip_prefix('.')?;
+    local
+        .iter()
+        .position(|record| record.id.is_some_and(|held| text(held) == id))
 }
 
 fn stance_of(rune: &Rune, key: Sym) -> &Stance {
@@ -1878,11 +1895,11 @@ mod tests {
             &ligature,
             &[
                 "surface.exits.x-height",
-                "surface.unlocks[0]",
-                "policy.refuse[0]",
-                "policy.refuse[1]",
+                "surface.unlocks.ss03.baseline",
+                "policy.refuse.first",
+                "policy.refuse.second",
             ],
-            &[("policy.refuse[1]", "policy.refuse[1]")],
+            &[("policy.refuse.second", "policy.refuse.stand-in")],
         );
         let rune = ligature_of(&excepted);
         let joined = only_stance(rune);
@@ -1902,7 +1919,11 @@ mod tests {
             &tea_exits(&exits(&["baseline"])),
             &policy(&[(
                 "refuse",
-                &seq(&[&refusal("baseline", &before("qsMay", &[]), &[])]),
+                &seq(&[&refusal(
+                    "baseline",
+                    &before("qsMay", &[]),
+                    &[("id", "\"theirs\"")],
+                )]),
             )]),
             &stances(
                 &[
@@ -1913,7 +1934,11 @@ mod tests {
             ),
             &policy(&[(
                 "refuse",
-                &seq(&[&refusal("baseline", &before("qsIt", &[]), &[])]),
+                &seq(&[&refusal(
+                    "baseline",
+                    &before("qsIt", &[]),
+                    &[("id", "\"ours\"")],
+                )]),
             )]),
         ));
         let refused = |mappings: &[Mapped<'_>]| {
@@ -1945,11 +1970,11 @@ mod tests {
             "mappings[1]: qsPea_qsTea.joined is listed out of the spec's rune and stance order"
         );
         for replacement in [
-            "policy.refuse[1]",
-            "policy.prefer[0]",
-            "policy.refuse[x]",
-            "policy.refuse[0][1]",
-            "policy.refuse[0] ",
+            "policy.refuse.theirs",
+            "policy.prefer.ours",
+            "policy.refuse[0]",
+            "policy.refuse.",
+            "policy.refuse.ours ",
             "refuse",
         ] {
             assert_eq!(
@@ -1957,11 +1982,11 @@ mod tests {
                     "qsPea_qsTea",
                     "joined",
                     None,
-                    &["policy.refuse[0]"],
-                    &[("policy.refuse[0]", replacement)]
+                    &["policy.refuse.theirs"],
+                    &[("policy.refuse.theirs", replacement)]
                 )]),
                 format!(
-                    "mappings[0]: policy.refuse[0]'s replacement {replacement} is not policy.refuse[<index>] naming one of qsPea_qsTea's 1 refuse records"
+                    "mappings[0]: policy.refuse.theirs's replacement {replacement} is not policy.refuse.<id> naming one of qsPea_qsTea's 1 refuse records"
                 )
             );
         }
@@ -1972,13 +1997,15 @@ mod tests {
                 "qsPea_qsTea",
                 "joined",
                 None,
-                &["policy.refuse[0]"],
-                &[("policy.refuse[0]", "policy.refuse[0]")],
+                &["policy.refuse.theirs"],
+                &[("policy.refuse.theirs", "policy.refuse.ours")],
             )],
         )
         .expect("a replacement of the excepted record's kind resolves");
         assert_eq!(
-            replaced.mappings[0].replacements.get("policy.refuse[0]"),
+            replaced.mappings[0]
+                .replacements
+                .get("policy.refuse.theirs"),
             Some(&0)
         );
         let check = check_over(
@@ -1989,7 +2016,7 @@ mod tests {
                 "joined",
                 None,
                 &[],
-                &[("policy.refuse[0]", "unread")],
+                &[("policy.refuse.theirs", "unread")],
             )],
         )
         .expect("a replacement of a record no exception names is never read");
@@ -2276,26 +2303,35 @@ mod tests {
         );
     }
 
-    /// A replacement names its record as `policy.<kind>[<index>]` of the excepted record's kind, with nothing around it, and nothing else names one.
+    /// A replacement names its record as `policy.<kind>.<id>` of the excepted record's kind, with nothing around it, and nothing else names one.
     #[test]
     fn a_replacement_names_a_record_of_the_excepted_records_kind() {
-        assert_eq!(replacement_index("policy.contract[2]", "contract"), Some(2));
-        assert_eq!(
-            replacement_index("policy.contract[12]", "contract"),
-            Some(12)
-        );
+        let index = index_of(&outgoing_dump(
+            &tea_exits(&exits(&["baseline"])),
+            &policy(&[]),
+            &stances(&[("joined", &exits(&["baseline"]))], &[]),
+            &policy(&[(
+                "refuse",
+                &seq(&[
+                    &refusal("baseline", &before("qsMay", &[]), &[]),
+                    &refusal("baseline", &before("qsIt", &[]), &[("id", "\"named\"")]),
+                ]),
+            )]),
+        ));
+        let local = &ligature_of(&index).policy.refuse;
+        let named = |text: &str| replacement_index(text, "refuse", local, |id| index.resolve(id));
+        assert_eq!(named("policy.refuse.named"), Some(1));
         for other in [
-            "policy.extend[2]",
-            "policy.contract[2][3]",
-            "policy.contract",
-            "policy.contract[]",
-            "policy.contract[-1]",
-            "policy.contract[+1]",
-            "policy.contract[x]",
-            " policy.contract[2]",
-            "contract[2]",
+            "policy.extend.named",
+            "policy.refuse.other",
+            "policy.refuse",
+            "policy.refuse.",
+            "policy.refuse[1]",
+            "policy.refusenamed",
+            " policy.refuse.named",
+            "refuse.named",
         ] {
-            assert_eq!(replacement_index(other, "contract"), None, "{other}");
+            assert_eq!(named(other), None, "{other}");
         }
     }
 
@@ -2375,7 +2411,7 @@ mod tests {
             &tea,
             &stances(&[("joined", &exits(&["baseline"]))], &[]),
             &ligature,
-            &["surface.unlocks[0]"],
+            &["surface.unlocks.ss03.baseline"],
             &[],
         );
         let rune = ligature_of(&expected);
@@ -2885,13 +2921,16 @@ mod tests {
         );
         let replaced = outgoing_dump(
             &tea_exits(&exits(&["baseline"])),
-            &policy(&[("prefer", &seq(&[&yielding(&before("qsIt", &[]), &[])]))]),
+            &policy(&[(
+                "prefer",
+                &seq(&[&yielding(&before("qsIt", &[]), &[("id", "\"theirs\"")])]),
+            )]),
             &joined,
             &policy(&[(
                 "prefer",
                 &seq(&[&yielding(
                     &before("qsMay", &[]),
-                    &[("stance", "\"joined\"")],
+                    &[("id", "\"ours\""), ("stance", "\"joined\"")],
                 )]),
             )]),
         );
@@ -2903,8 +2942,8 @@ mod tests {
                     "qsPea_qsTea",
                     "joined",
                     None,
-                    &["policy.prefer[0]"],
-                    &[("policy.prefer[0]", "policy.prefer[0]")]
+                    &["policy.prefer.theirs"],
+                    &[("policy.prefer.theirs", "policy.prefer.ours")]
                 )]
             ),
             Verdict::Clean {

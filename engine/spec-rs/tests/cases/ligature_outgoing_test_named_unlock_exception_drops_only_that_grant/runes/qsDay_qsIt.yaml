@@ -23,7 +23,7 @@ stances:
           unjoined: safe
     outgoing:
       exceptions:
-        surface.unlocks[0]: This drawing keeps the exit without a feature.
+        surface.unlocks.ss04.baseline: This drawing keeps the exit without a feature.
 sequence:
 - qsDay
 - qsIt

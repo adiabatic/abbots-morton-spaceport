@@ -197,7 +197,8 @@ policy:
     why: |
       I would rather have ·Utter.!alt here when the letters around it can connect at either the baseline or x-height and don’t look better or worse one way or the other
   extend:
-  - exit: x-height
+  - id: longer-x-height-exit
+    exit: x-height
     by: 1
     when:
       right:

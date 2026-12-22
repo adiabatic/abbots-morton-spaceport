@@ -1,0 +1,39 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:25 at stances.sole.outgoing.exceptions: policy.refuse[0] names a record by its place in the list, and a record added above it would move it: write policy.refuse.source-rule\nrunes/qsDay_qsIt.yaml:25 at stances.sole.outgoing.exceptions: policy.refuse[1] names a record by its place in the list, and a record added above it would move it: give that record of qsIt an id: and write policy.refuse.<id>\nrunes/qsDay_qsIt.yaml:25 at stances.sole.outgoing.exceptions: policy.refuse[9] names a record by its place in the list, and a record added above it would move it: qsIt has no such record; write policy.refuse.<id> with the id: of the one you mean\nrunes/qsDay_qsIt.yaml:25 at stances.sole.outgoing.exceptions: surface.unlocks[0] names a record by its place in the list, and a record added above it would move it: write surface.unlocks.ss04.baseline, which names every ss04 unlock of that exit\nrunes/qsDay_qsIt.yaml:25 at stances.sole.outgoing.exceptions: surface.unlocks[1] names a record by its place in the list, and a record added above it would move it: qsIt.sole unlocks no exit there; write surface.unlocks.<feature>.<height> for the one you mean",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.exceptions",
+    "line": 25,
+    "message": "policy.refuse[0] names a record by its place in the list, and a record added above it would move it: write policy.refuse.source-rule"
+   },
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.exceptions",
+    "line": 25,
+    "message": "policy.refuse[1] names a record by its place in the list, and a record added above it would move it: give that record of qsIt an id: and write policy.refuse.<id>"
+   },
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.exceptions",
+    "line": 25,
+    "message": "policy.refuse[9] names a record by its place in the list, and a record added above it would move it: qsIt has no such record; write policy.refuse.<id> with the id: of the one you mean"
+   },
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.exceptions",
+    "line": 25,
+    "message": "surface.unlocks[0] names a record by its place in the list, and a record added above it would move it: write surface.unlocks.ss04.baseline, which names every ss04 unlock of that exit"
+   },
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.exceptions",
+    "line": 25,
+    "message": "surface.unlocks[1] names a record by its place in the list, and a record added above it would move it: qsIt.sole unlocks no exit there; write surface.unlocks.<feature>.<height> for the one you mean"
+   }
+  ]
+ }
+}

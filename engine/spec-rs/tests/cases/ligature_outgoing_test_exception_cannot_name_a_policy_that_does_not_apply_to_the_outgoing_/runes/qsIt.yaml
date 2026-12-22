@@ -24,7 +24,8 @@ stances:
           unjoined: safe
 policy:
   refuse:
-  - entry: baseline
+  - id: source-rule
+    entry: baseline
     when:
       right:
         family: qsDay

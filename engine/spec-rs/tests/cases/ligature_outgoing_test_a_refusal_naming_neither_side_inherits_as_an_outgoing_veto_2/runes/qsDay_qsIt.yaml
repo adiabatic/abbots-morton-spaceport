@@ -23,7 +23,7 @@ stances:
           unjoined: safe
     outgoing:
       exceptions:
-        policy.refuse[0]: The combined stroke still reaches this follower.
+        policy.refuse.source-rule: The combined stroke still reaches this follower.
 sequence:
 - qsDay
 - qsIt

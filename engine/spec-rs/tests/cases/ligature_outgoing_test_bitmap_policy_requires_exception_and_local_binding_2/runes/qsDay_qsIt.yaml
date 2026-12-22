@@ -23,7 +23,7 @@ stances:
           unjoined: safe
     outgoing:
       exceptions:
-        policy.contract[0]: The combined drawing uses its own binding.
+        policy.contract.source-rule: The combined drawing uses its own binding.
     bitmaps:
       shortened:
         bitmap:

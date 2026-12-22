@@ -138,13 +138,13 @@ def test_incoming_and_placement_policy_does_not_inherit(tmp_path, runes, kind, r
 
 
 def test_a_refusal_naming_neither_side_inherits_as_an_outgoing_veto(tmp_path, runes):
-    runes["qsIt"]["policy"] = {"refuse": [{"when": {"right": {"family": "qsDay"}}}]}
+    runes["qsIt"]["policy"] = {"refuse": [{"id": "source-rule", "when": {"right": {"family": "qsDay"}}}]}
     spec = _load(tmp_path, runes)
     assert spec.runes["qsDay_qsIt"].policy.refuse == (
         replace(spec.runes["qsIt"].policy.refuse[0], stance="sole"),
     )
     runes["qsDay_qsIt"]["stances"]["sole"]["outgoing"] = {
-        "exceptions": {"policy.refuse[0]": "The combined stroke still reaches this follower."}
+        "exceptions": {"policy.refuse.source-rule": "The combined stroke still reaches this follower."}
     }
     assert _load(tmp_path, runes).runes["qsDay_qsIt"].policy.refuse == ()
 
@@ -224,7 +224,7 @@ def test_named_unlock_exception_drops_only_that_grant(tmp_path, runes):
         {"feature": "ss04", "exit": "baseline"},
     ]
     runes["qsDay_qsIt"]["stances"]["sole"]["outgoing"] = {
-        "exceptions": {"surface.unlocks[0]": "This drawing keeps the exit without a feature."}
+        "exceptions": {"surface.unlocks.ss04.baseline": "This drawing keeps the exit without a feature."}
     }
     spec = _load(tmp_path, runes)
     assert spec.runes["qsDay_qsIt"].stances["sole"].surface.unlocks == ()
@@ -252,31 +252,40 @@ def test_bitmap_policy_requires_exception_and_local_binding(tmp_path, runes):
     source = runes["qsIt"]
     source["stances"]["sole"]["bitmaps"] = {"shortened": {"bitmap": [" "] * 6}}
     source["policy"] = {
-        "contract": [{"exit": "baseline", "bind": "shortened", "when": {"right": {"family": "qsDay"}}}]
+        "contract": [
+            {
+                "id": "source-rule",
+                "exit": "baseline",
+                "bind": "shortened",
+                "when": {"right": {"family": "qsDay"}},
+            }
+        ]
     }
     _error(tmp_path, runes, "binds a component bitmap")
     local = runes["qsDay_qsIt"]
     local["stances"]["sole"]["outgoing"] = {
-        "exceptions": {"policy.contract[0]": "The combined drawing uses its own binding."}
+        "exceptions": {"policy.contract.source-rule": "The combined drawing uses its own binding."}
     }
     local["stances"]["sole"]["bitmaps"] = {"shortened": {"bitmap": ["## "] * 6}}
     local["policy"] = deepcopy(source["policy"])
     _error(tmp_path, runes, "needs a replacements entry")
-    local["stances"]["sole"]["outgoing"]["replacements"] = {"policy.contract[0]": "policy.contract[0]"}
+    local["stances"]["sole"]["outgoing"]["replacements"] = {"policy.contract.source-rule": "policy.contract.source-rule"}
     spec = _load(tmp_path, runes)
     assert len(spec.runes["qsDay_qsIt"].policy.contract) == 1
     assert spec.runes["qsDay_qsIt"].stances["sole"].bitmaps["shortened"].rows == ("## ",) * 6
 
 
 def _replacement(runes: dict) -> dict:
-    runes["qsIt"]["policy"] = {"refuse": [{"exit": "baseline", "when": {"right": {"family": "qsDay"}}}]}
+    runes["qsIt"]["policy"] = {
+        "refuse": [{"id": "source-rule", "exit": "baseline", "when": {"right": {"family": "qsDay"}}}]
+    }
     runes["qsDay_qsIt"]["policy"] = {
-        "refuse": [{"exit": "baseline", "when": {"right": {"family": "qsMay"}}}],
-        "prefer": [{"cell": {"exit": "none"}, "over": {"exit": "baseline"}}],
+        "refuse": [{"id": "local-rule", "exit": "baseline", "when": {"right": {"family": "qsMay"}}}],
+        "prefer": [{"id": "local-yield", "cell": {"exit": "none"}, "over": {"exit": "baseline"}}],
     }
     declaration = {
-        "exceptions": {"policy.refuse[0]": "The combined stroke refuses a different follower."},
-        "replacements": {"policy.refuse[0]": "policy.refuse[0]"},
+        "exceptions": {"policy.refuse.source-rule": "The combined stroke refuses a different follower."},
+        "replacements": {"policy.refuse.source-rule": "policy.refuse.local-rule"},
     }
     runes["qsDay_qsIt"]["stances"]["sole"]["outgoing"] = declaration
     return declaration
@@ -295,17 +304,73 @@ def test_policy_replacement_requires_a_source_exception(tmp_path, runes):
     _error(tmp_path, runes, "excepted source policy")
 
 
-@pytest.mark.parametrize("replacement", ["policy.refuse[99]", "policy.prefer[0]"])
+@pytest.mark.parametrize("replacement", ["policy.refuse.missing", "policy.prefer.local-yield"])
 def test_policy_replacement_must_name_an_existing_local_record_of_the_same_kind(tmp_path, runes, replacement):
     declaration = _replacement(runes)
-    declaration["replacements"]["policy.refuse[0]"] = replacement
+    declaration["replacements"]["policy.refuse.source-rule"] = replacement
     _error(tmp_path, runes, "local record of the same kind")
 
 
 def test_a_non_ascii_index_in_a_replacement_is_refused_at_load(tmp_path, runes):
     declaration = _replacement(runes)
-    declaration["replacements"]["policy.refuse[0]"] = "policy.refuse[\u0660]"
+    declaration["replacements"]["policy.refuse.source-rule"] = "policy.refuse[\u0660]"
     _error(tmp_path, runes, "does not match required pattern")
+
+
+def _insert_first(runes: dict, family: str) -> None:
+    """Put a record ahead of each rune's refuse records, which moves the place of every one after it."""
+    for name in ("qsIt", "qsDay_qsIt"):
+        runes[name]["policy"]["refuse"].insert(
+            0, {"id": "inserted", "exit": "baseline", "when": {"right": {"family": family}}}
+        )
+
+
+def test_a_record_added_above_a_named_one_moves_no_exception_or_replacement(tmp_path, runes):
+    """The exception still drops the source record it names and the replacement still names its local one, wherever each stands in its list; the inserted source record inherits."""
+    _replacement(runes)
+    _insert_first(runes, "qsIt")
+    spec = _load(tmp_path, runes)
+    assert [record.id for record in spec.runes["qsDay_qsIt"].policy.refuse] == [
+        "inserted",
+        "local-rule",
+        "inserted",
+    ]
+
+
+def test_a_kind_alone_names_no_replacement(tmp_path, runes):
+    """`policy.refuse` with no id would take whatever refuse record the ligature has, so it is refused even where there is only one."""
+    declaration = _replacement(runes)
+    declaration["replacements"]["policy.refuse.source-rule"] = "policy.refuse"
+    _error(tmp_path, runes, "does not match required pattern")
+
+
+@pytest.mark.parametrize(
+    ("written", "instead"),
+    [
+        ("policy.refuse[0]", "write policy.refuse.source-rule"),
+        ("policy.refuse[1]", "give that record of qsIt an id: and write policy.refuse.<id>"),
+        ("policy.refuse[9]", "qsIt has no such record"),
+        ("surface.unlocks[0]", "write surface.unlocks.ss04.baseline"),
+        ("surface.unlocks[1]", "qsIt.sole unlocks no exit there"),
+    ],
+)
+def test_an_exception_that_names_a_record_by_its_place_is_refused(tmp_path, runes, written, instead):
+    declaration = _replacement(runes)
+    runes["qsIt"]["policy"]["refuse"].append({"exit": "baseline", "when": {"right": {"family": "qsMay"}}})
+    runes["qsIt"]["stances"]["sole"]["surface"]["unlocks"] = [
+        {"feature": "ss04", "exit": "baseline"},
+        {"feature": "ss04", "entry": "baseline"},
+    ]
+    declaration["exceptions"] = {written: "A reason."}
+    del declaration["replacements"]
+    _error(tmp_path, runes, f"{written} names a record by its place in the list")
+    _error(tmp_path, runes, instead)
+
+
+def test_a_replacement_that_names_a_record_by_its_place_is_refused(tmp_path, runes):
+    declaration = _replacement(runes)
+    declaration["replacements"]["policy.refuse.source-rule"] = "policy.refuse[0]"
+    _error(tmp_path, runes, "write policy.refuse.local-rule")
 
 
 @pytest.mark.parametrize(
@@ -314,7 +379,7 @@ def test_a_non_ascii_index_in_a_replacement_is_refused_at_load(tmp_path, runes):
         {"stance": "missing"},
         {"exception": "   "},
         {"exception": "A replacement stroke.", "stance": "sole"},
-        {"exceptions": {"policy.refuse[99]": "A stale reference."}},
+        {"exceptions": {"policy.refuse.missing": "A stale reference."}},
         {"exceptions": {"surface.entries.baseline": "An incoming row."}},
         {"exceptions": {"surface.exits.baseline": "   "}},
     ],
@@ -325,9 +390,11 @@ def test_invalid_or_stale_outgoing_declaration_is_rejected(tmp_path, runes, decl
 
 
 def test_exception_cannot_name_a_policy_that_does_not_apply_to_the_outgoing_stroke(tmp_path, runes):
-    runes["qsIt"]["policy"] = {"refuse": [{"entry": "baseline", "when": {"right": {"family": "qsDay"}}}]}
+    runes["qsIt"]["policy"] = {
+        "refuse": [{"id": "source-rule", "entry": "baseline", "when": {"right": {"family": "qsDay"}}}]
+    }
     runes["qsDay_qsIt"]["stances"]["sole"]["outgoing"] = {
-        "exceptions": {"policy.refuse[0]": "This is an incoming policy."}
+        "exceptions": {"policy.refuse.source-rule": "This is an incoming policy."}
     }
     _error(tmp_path, runes, "does not name an applicable inherited")
 
