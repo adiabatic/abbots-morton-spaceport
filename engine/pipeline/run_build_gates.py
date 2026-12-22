@@ -163,6 +163,7 @@ def _record_red(message: str, started: float, *, status: str, key: str | None) -
     """Settle run_build's green red over `key`, the key the run took before it read anything the key covers (`_settle_build_red`), then record the red check line (`_failed_check` with `message` and `status`), timed from `started`. So a hand run settles its red as the cycle settles a red run_build child (`artifact_cycle._do_run_build`), and no later `--gates-only` pass can stand on a green over the content this run refused or failed on. A `key` of None is a stop that found nothing against any content, a `--kern-only` pass overtaken before it published (`OVERTAKEN_STATUS`), and settles nothing."""
     from engine.tools.artifact_cycle import run_build_skip_fingerprint
 
+    _withdraw_overwritten_green()
     if key is not None:
         _settle_build_red(key, lambda: run_build_skip_fingerprint(run_build.REPO_ROOT))
     _record_cli_check(_failed_check("build", message, status), started)
@@ -385,6 +386,7 @@ def run_gates_only(out_dir: Path = run_build.OUT_DIR) -> None:
             run_build_key,
             "run_build",
             files_of=lambda: run_build_skip_files(run_build.REPO_ROOT),
+            wrote_font=False,
         )
         return
     if offenders:
@@ -400,23 +402,44 @@ def run_gates_only(out_dir: Path = run_build.OUT_DIR) -> None:
     console.warn(f"run_build: green, but this pass recorded no green — {why}")
 
 
+# The directory this invocation has begun to write under and holds no Stage A record for: set where the record is deleted before the first write (`_retract_stage_a`), and cleared where this run writes its own (`_settle_stage_a`) and as `main` starts. A record found there meanwhile is another run's (`_withdraw_overwritten_green`).
+_writing_under: Path | None = None
+
+
 def _retract_stage_a(out_dir: Path) -> None:
     """Delete the Stage A record under `out_dir`. Each run_build path captures the record's values (`fingerprint.stage_a`) before it reads an input, and calls this immediately before its first write under `out_dir`: the table build (`run_build.run`) on a build and the defect fields of pipeline_summary.json on a `--gates-only` pass. A build then writes the tables, Senior-Regular.otf and the summaries; a `--gates-only` pass writes the gate summaries. The artifact cycle trusts a matching record beside the summaries and Senior-Regular.otf (`artifact_cycle.stage_a_current`). So a run that writes under `out_dir` and then stops, fails a gate or raises before `_settle_stage_a` leaves no record to vouch for what it left: a corpus built over it carries null Stage A values, which `make verdict-ready` refuses, and the next cycle skips neither run_build nor the corpus build. A run that a check refuses, or that fails, before its first write (`gates_only_base`, a rune that does not load) has changed nothing the record vouches for, so it leaves the record as well: deleting it would keep the next cycle from skipping run_build and the corpus build once the edit is fixed or reverted, though no artifact changed. A `--kern-only` pass never deletes it: it runs only over a record that matches the sources, and replaces nothing the record vouches for but the font's `kern` lookup, which the corpus does not read (`run_build.kern_only_run`)."""
-    (Path(out_dir) / fingerprint.STAGE_A_FILENAME).unlink(missing_ok=True)
+    global _writing_under
+    _writing_under = Path(out_dir)
+    (_writing_under / fingerprint.STAGE_A_FILENAME).unlink(missing_ok=True)
+
+
+def _withdraw_overwritten_green() -> None:
+    """For a run that is going red after its first write under `out_dir`: when a Stage A record stands there, another run has passed since this one deleted it, and this one may have written over the files that run's records vouch for. Mark the green record as one whose artifacts are replaced (`green_record.mark_artifacts_replaced`) and delete the Stage A record, so the next pass builds. A run that has written nothing, or that no other has overlapped, changes neither."""
+    if _writing_under is None or not (_writing_under / fingerprint.STAGE_A_FILENAME).exists():
+        return
+    from engine.tools import cycle_paths
+    from engine.tools.green_record import mark_artifacts_replaced
+
+    mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
+    _retract_stage_a(_writing_under)
 
 
 def _settle_stage_a(out_dir: Path, values: Mapping[str, str]) -> None:
-    """Write the Stage A record under `out_dir` (`fingerprint.write_stage_a`) once a run's gates have passed: the values the run captured (`fingerprint.stage_a`) before it read its inputs, and only while the sources on disk still give them. A Stage A input edited while the run ran may have reached the artifacts after its values were captured, so a record of the captured values could match the sources again once the edit is reverted, beside artifacts built from the edit. The run warns and leaves no record instead, as `_settle_green` declines a green whose key moved. The check catches a Stage A edit still on disk at the settle, but not one made and reverted while the run was going: the run may have read the edit, and the record names the sources without it. `_settle_green`'s recompute has the same limit. The cycle never writes this record, so unlike a green it is written under `CYCLE_RUN_ENV` too."""
+    """Write the Stage A record under `out_dir` (`fingerprint.write_stage_a`) once a run's gates have passed: the values the run captured (`fingerprint.stage_a`) before it read its inputs, and only while the sources on disk still give them. A Stage A input edited while the run ran may have reached the artifacts after its values were captured, so a record of the captured values could match the sources again once the edit is reverted, beside artifacts built from the edit. The run warns and leaves no record instead, deleting one that another run wrote meanwhile, whose files this run may have written over, as `_settle_green` declines a green whose key moved. The check catches a Stage A edit still on disk at the settle, but not one made and reverted while the run was going: the run may have read the edit, and the record names the sources without it. `_settle_green`'s recompute has the same limit. The cycle never writes this record, so unlike a green it is written under `CYCLE_RUN_ENV` too."""
+    global _writing_under
     if fingerprint.stage_a(run_build.REPO_ROOT) != dict(values):
         console.warn(
             "run_build: green, but its Stage A inputs changed while it ran — Stage A record not written"
         )
+        _retract_stage_a(out_dir)
         return
     fingerprint.write_stage_a(out_dir, values)
+    _writing_under = None
 
 
 def _settle_build_red(key: str, recompute: Callable[[], str]) -> None:
-    """Settle a run_build invocation's red against run_build's green record (`green_record.settle_build_red`): a green over `key`, the key the run took before it read anything the key covers, is deleted while `recompute` still gives that key. Under `CYCLE_RUN_ENV` the cycle settles its child's red the same way, so a child leaves the record."""
+    """Settle a run_build invocation's red against run_build's green record (`green_record.settle_build_red`): a green over `key`, the key the run took before it read anything the key covers, is deleted while `recompute` still gives that key. Under `CYCLE_RUN_ENV` the cycle settles its child's red the same way, so a child leaves the record, but for the mark another run's green gets when this run wrote over its files (`_withdraw_overwritten_green`)."""
+    _withdraw_overwritten_green()
     if CYCLE_RUN_ENV in os.environ:
         return
     from engine.tools import cycle_paths
@@ -432,14 +455,22 @@ def _settle_green(
     recompute: Callable[[], str | None],
     label: str,
     files_of: Callable[[], dict[str, str] | None] | None = None,
+    *,
+    wrote_font: bool = True,
 ) -> None:
-    """Finalize a standalone green through `green_record.settle_green` and report publication or input drift. `CYCLE_RUN_ENV` gives the cycle ownership of recording and clearing a green, so here a child leaves its records untouched; the mark a build or a kern-only pass puts on run_build's record before it replaces the files (`green_record.mark_artifacts_replaced`) is about those files, not the outcome, so a child writes it too. `files_of` supplies the per-file digest lines behind the key, so a later skip miss can name the input that changed. A `key` of None is a run no key could be computed for, gate:conform's over a build whose behavior-class sidecar does not read (`artifact_cycle.conform_skip_fingerprint`), so its green is not recorded, and its red clears whatever green is there."""
+    """Finalize a standalone green through `green_record.settle_green` and report publication or input drift. `CYCLE_RUN_ENV` gives the cycle ownership of recording and clearing a green, so here a child leaves its records untouched; the mark a build or a kern-only pass puts on run_build's record before it replaces the files (`green_record.mark_artifacts_replaced`) is about those files, not the outcome, so a child writes it too. `files_of` supplies the per-file digest lines behind the key, so a later skip miss can name the input that changed. A `key` of None is a run no key could be computed for, gate:conform's over a build whose behavior-class sidecar does not read (`artifact_cycle.conform_skip_fingerprint`), so its green is not recorded, and its red clears whatever green is there.
+
+    When run_build's green is declined because an input moved, its record is marked again unless the run wrote no font (`wrote_font`, false for a `--gates-only` pass). The record can stand unmarked by then: a second run that began after the edit was put back may have gone green and recorded it while this one, begun over the edit, was still writing the font. No lock keeps two hand builds apart, so what the marks do not see is a run killed after another's green, and two runs whose writes interleave but whose keys both hold at their settles. An exclusive lock held from a full build's first write until its green is settled, which `run_build.kern_only_publication` is for a `--kern-only` pass, would close both.
+    """
     if CYCLE_RUN_ENV in os.environ:
         return
-    from engine.tools.green_record import settle_green
+    from engine.tools import cycle_paths
+    from engine.tools.green_record import mark_artifacts_replaced, settle_green
 
     if not settle_green(green_path, key, ok, recompute, files_of=files_of):
         if ok:
+            if wrote_font and green_path == cycle_paths.BUILD_GREEN:
+                mark_artifacts_replaced(green_path)
             why = (
                 "the build left nothing to key it on (behavior_classes.json is missing or does not read)"
                 if key is None
@@ -510,6 +541,7 @@ def run_conform_only(max_length: int, jobs: int, started: float) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    global _writing_under
     from engine.tools.artifact_cycle import conform_job_budget, conform_job_derivation
 
     conform_jobs = conform_job_budget(skip_gates=True, skip_corpus=True)
@@ -580,6 +612,7 @@ def main(argv: list[str] | None = None) -> None:
     jobs = max(1, stated)
     started = time.perf_counter()
     run_build._build_phase_lines.clear()
+    _writing_under = None
 
     if args.gates_only:
         with _recording_failure(_build_red(started)):

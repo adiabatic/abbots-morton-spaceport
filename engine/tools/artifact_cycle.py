@@ -102,6 +102,7 @@ from engine.tools.green_record import (  # noqa: E402
     _sha256_path,
     artifacts_replaced,
     clear_contradicted_green,
+    mark_artifacts_replaced,
     read_green_record,
     record_green,
     settle_build_red,
@@ -2985,6 +2986,8 @@ def _do_run_build(
                 lambda: run_build_skip_fingerprint(ROOT),
                 files_of=lambda: run_build_skip_files(ROOT),
             ):
+                if not gates_only:
+                    mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
                 emit.note(
                     "build", "run_build green, but its inputs changed while it ran — green not recorded"
                 )

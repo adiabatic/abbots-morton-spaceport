@@ -5428,6 +5428,34 @@ def test_do_run_build_gates_only_records_only_an_eligible_stable_rerun(
         assert "green not recorded" in capsys.readouterr().out
 
 
+def test_a_cycles_build_whose_inputs_moved_withdraws_a_green_another_build_recorded_meanwhile(
+    monkeypatch, tmp_path
+):
+    """The cycle's child builds an edit that is put back while it runs, and a hand build over the sources on disk records a green before the child writes its font. The child's green is declined, and the hand build's must not stand over the child's font."""
+    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
+    green = tmp_path / "build-green.json"
+    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
+    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {})
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-put-back")
+
+    def child(name, argv, **kwargs):
+        ac.record_green(green, "fp-put-back", files={})
+        _write_pass_summaries(files)
+        return _step(name)
+
+    gate = ac._do_run_build(
+        ac.CycleReport(),
+        spawn=child,
+        emit=ac._Emitter(),
+        registry=ac._ChildRegistry(),
+        record=True,
+        fingerprint="fp-edited",
+    )
+    assert gate is not None and gate.ok
+    assert ac.artifacts_replaced(ac.read_green_record(green))
+
+
 @pytest.mark.parametrize("gates_only", [False, True])
 def test_run_cycle_stops_before_corpus_and_land_on_a_nonzero_build_with_passing_summaries(
     monkeypatch, tmp_path, gates_only

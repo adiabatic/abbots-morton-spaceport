@@ -349,6 +349,7 @@ def test_a_cycle_spawned_run_publishes_no_checks_or_greens(monkeypatch, tmp_path
     assert _checks() == []
 
 
+RUNE = "glyph_data/runes/qsNo.yaml"
 KERN = "glyph_data/runes/qsNo.yaml#kern"
 ALLOW = "engine/contact-allow.yaml"
 
@@ -403,6 +404,58 @@ def test_a_font_edit_put_back_after_a_full_build_read_it_leaves_the_old_green_un
     record = ac.read_green_record(store)
     assert record is not None and record["fingerprint"] != sources.key()
     assert ac.kern_only_rebuild(record, dict(sources.lines)) == []
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+@pytest.mark.parametrize("pins", [True, False])
+@pytest.mark.parametrize("moved", [RUNE, KERN])
+def test_a_build_that_outlives_the_green_of_another_leaves_nothing_that_skips_on_its_font(
+    monkeypatch, tmp_path, moved, pins, cycle
+):
+    """Build A runs over an edit. The edit is put back while A runs, and a hand build B runs over the sources on disk and goes green. A then writes the edit's font last, and its key has moved. B's green, and B's Stage A record when the edit is one that record covers or A went red, describe a font no longer on disk, so neither may let a later pass skip, whether A passes or fails its pins, by hand or as a cycle's child."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {RUNE: "old", KERN: "old"})
+    monkeypatch.setattr(
+        run_build.fingerprint, "stage_a", lambda root: {"data": sources.lines[RUNE], "pipeline_code": "p"}
+    )
+    font = tmp_path / "Senior-Regular.otf"
+    stubbed, passing = run_build.run, run_build_gates.run_manual_pin_gate
+
+    def build_b(*args, **named):
+        font.write_text("old")
+        return stubbed(*args, **named)
+
+    def build_a(*args, **named):
+        sources.lines[moved] = "old"
+        with monkeypatch.context() as other:
+            other.delenv(ct.CYCLE_RUN_ENV, raising=False)
+            other.setattr(run_build, "run", build_b)
+            other.setattr(run_build_gates, "run_manual_pin_gate", passing)
+            run_build_gates.main([])
+        left = ac.read_green_record(store)
+        assert left is not None and left["fingerprint"] == sources.key()
+        # B runs in this process, where A's own note of what it is writing would have outlived it.
+        run_build_gates._writing_under = tmp_path
+        font.write_text("edit")
+        return stubbed(*args, **named)
+
+    if cycle:
+        monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
+    sources.lines[moved] = "edit"
+    monkeypatch.setattr(run_build, "run", build_a)
+    if pins:
+        run_build_gates.main([])
+    else:
+        failing = {"pass": False, "disagreements": [], "pins_in_scope": 4, "replayed": 4}
+        monkeypatch.setattr(run_build_gates, "run_manual_pin_gate", lambda spec: failing)
+        with pytest.raises(SystemExit):
+            run_build_gates.main([])
+    assert font.read_text() == "edit"
+    # A cycle settles its passing child's green itself (`_do_run_build`).
+    if not (cycle and pins):
+        left = ac.read_green_record(store)
+        assert left is not None and left["fingerprint"] != sources.key()
+    if moved == RUNE or not pins:
+        assert fingerprint.read_stage_a(tmp_path) is None
 
 
 def test_a_full_build_marks_the_green_before_its_first_write(monkeypatch, tmp_path):
